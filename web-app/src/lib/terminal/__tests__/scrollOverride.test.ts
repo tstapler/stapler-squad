@@ -83,3 +83,42 @@ describe("gesture scroll persistence", () => {
     expect(make({ getStorage: () => ({ getItem: boom, setItem: boom, removeItem: boom }) }).getGestureScroll()).toBe(true);
   });
 });
+
+describe("scrollOverride server default", () => {
+  it("setServerDefault_should_SeedOverride_When_NothingStored", () => {
+    const store = make();
+    store.setServerDefault("local");
+    expect(store.getOverride()).toBe("local");
+  });
+
+  it("setServerDefault_should_NotOverrideStoredValue", () => {
+    localStorage.setItem(SCROLL_OVERRIDE_KEY, "tui");
+    const store = make();
+    store.setServerDefault("local");
+    expect(store.getOverride()).toBe("tui");
+  });
+
+  it("setServerDefault_should_SurviveLocalStorageClear", () => {
+    const store = make();
+    store.setServerDefault("local");
+    localStorage.clear();
+    expect(store.getOverride()).toBe("local");
+  });
+
+  it("setServerDefault_should_BeNoop_When_AutoOrInvalid", () => {
+    const store = make();
+    const listener = jest.fn();
+    store.subscribe(listener);
+    store.setServerDefault("auto");
+    expect(store.getOverride()).toBe("auto");
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("setServerDefault_should_NotifySubscribers_When_EffectiveOverrideChanges", () => {
+    const store = make();
+    const listener = jest.fn();
+    store.subscribe(listener);
+    store.setServerDefault("tui");
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});

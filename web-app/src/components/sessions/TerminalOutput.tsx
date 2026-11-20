@@ -462,6 +462,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // requestScrollback call site funnels through requestScrollbackWithPill
   // below so the pill can't drift out of sync with which trigger fired.
   const { pillState, clearScrollLoadingState, startScrollLoadingTimers } = useScrollLoadingPill();
+  const [tooManyViewers, setTooManyViewers] = useState(false);
 
   // Task 1.4.5b — Cancel resets local fetch-in-flight state and clears the
   // pill without cancelling the in-flight server request (design/ux.md: a
@@ -695,7 +696,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // Metadata guard removed (R2.7): all scrollback — both initial and historical —
   // is now allowed to proceed. Initial load calls writeInitialContent(); paged
   // loads (subsequent calls with metadata) call prependScrollbackBatch().
-  const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number }) => {
+  const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number; tooManyViewers?: boolean }) => {
+    // Inline notice only while the latest response carries the flag; any later response clears it.
+    setTooManyViewers(metadata?.tooManyViewers === true);
     // Task 1.4.5b — the pill never persists past outcome delivery, for any
     // outcome including the unchanged tmux-native path.
     clearScrollLoadingState();
@@ -1424,7 +1427,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // useTerminalGestures calls this with a line count (Task 1.4.0c); the
   // trigger itself doesn't scale by drag magnitude, matching the wheel
   // trigger's deltaY-direction-only behavior.
-  const onAltScreenScrollUp = useCallback(() => triggerAltScreenScrollUp(), [triggerAltScreenScrollUp]);
+  const onAltScreenScrollUp = useCallback(() => {
+    if (scrollSettings.getOverride() !== "local") triggerAltScreenScrollUp();
+  }, [triggerAltScreenScrollUp]);
 
   // Story 3 (Task 3.4) — part 2 of usePooledTerminal (see that hook's call
   // site near the top of this component and its own doc comment for why
@@ -1503,7 +1508,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // listener on this element (confirmed by grep across XtermTerminal.tsx).
     const onWheel = (e: Event) => {
       const deltaY = (e as WheelEvent).deltaY;
-      if (altScreenActiveRef.current && deltaY < 0) {
+      if (altScreenActiveRef.current && deltaY < 0 && scrollSettings.getOverride() !== "local") {
         triggerAltScreenScrollUp();
       }
     };
@@ -2361,6 +2366,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           program={pillState.program}
           onCancel={handleCancelScrollLoading}
         />
+        {tooManyViewers && (
+          <div className={styles.noMoreHistoryLine} role="status" aria-live="polite" data-testid="scroll-too-many-viewers">
+            Showing terminal history: this session is open in more than one tab.
+          </div>
+        )}
         {/* Story 1.4.2 */}
         <ScrollSourceIndicator program={appScrollbackState.program} visible={appScrollbackState.active} />
         {/* Story 1.4.4 (Task 1.4.4b) — scoped to the AT_TOP outcome only; the

@@ -47,9 +47,9 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
   const listeners = new Set<() => void>();
 
   // Set once the user changes a value, so it wins over a storage that rejected the write.
-  let memoryOverride: ScrollOverride |  let memoryGesture: boolean | null = null;
-  let serverDefault: ScrollOverride | null = null;
+  let memoryOverride: ScrollOverride | null = null;
   let memoryGesture: boolean | null = null;
+  let serverDefault: ScrollOverride | null = null;
 
   const readRaw = (key: string): string | null => {
     try {

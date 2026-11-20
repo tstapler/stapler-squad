@@ -11,12 +11,14 @@ import { ViewportProvider } from "@/components/providers/ViewportProvider";
 import { CockpitShell } from "@/components/layout/CockpitShell";
 import { WindowsProvider } from "@/lib/window/WindowsProvider";
 import { mainContent } from "./layout.css";
+import { useServerScrollDefault } from "@/lib/hooks/useServerScrollDefault";
 
 /**
  * Provider and chrome tree shared by every entry point (the Bun entry).
  * `mainRef` is the router build's focus target after navigation (see `useFocusOnNavigate`).
  */
 export function RootShell({ children, mainRef }: { children: ReactNode; mainRef?: RefObject<HTMLElement | null> }) {
+  useServerScrollDefault();
   return (
     <ViewportProvider>
       <ErrorBoundary>
