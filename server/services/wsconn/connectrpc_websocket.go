@@ -3307,34 +3307,15 @@ type scrollbackRequestParams struct {
 // through to the unchanged tmux-native GetScrollbackHistory/ScrollbackResponse
 // path.
 func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, error) {
-	// Task 1.5.1c: flag-off short-circuits to the unchanged tmux-native path
-	// with zero new behavior, exactly as if AppScrollGate itself had failed —
-	// covers both onScrollbackRequest closures (streamViaControlMode and
-	// streamViaHub), since both route through this shared helper.
-	//
-	// The pre-check below only guards against ScrollGateNoCapability (the
-	// plain-shell case, per Task 1.3.3b's acceptance criteria: a program with
-	// no registered ScrollAdapter falls straight through, unchanged, and
-	// never gets an AppScrollbackResponse at all -- ScrollForwardOutcome_
-	// NO_CAPABILITY is a forward-compatible enum value never actually sent,
-	// per design/ux.md Surface 5). Every *other* gate failure -- crucially
-	// ScrollGateUnsupportedPath, the PathLegacyPerConnection case this
-	// -1 subscriberCount sentinel exists for -- must still reach
-	// Instance.ForwardScroll so its own internal AppScrollGate call can
-	// produce a typed BLOCKED outcome+reason the client can render (Surface 3,
-	// UX-AC-4/UX-AC-8). Gating on the full AppScrollGate(...) bool here, as a
-	// prior version of this code did, silently swallowed every non-capability
-	// failure into the tmux-native fallback -- a solo PathLegacyPerConnection
-	// session would show a real (mis-scrolled) tmux capture instead of the
-	// "isn't available for this session yet" toast, never a BLOCKED response.
-	//
-	// Default-on contract: NoCapability, NotAltScreen, NoActiveController and
-	// UnsafeStatus fall through silently (no BLOCKED toast); TooManyViewers also
-	// falls through but flags the response so the client can show an inline note.
+	// Flag-off, a read-only attach (nil writer), or any AppScrollGate failure all
+	// answer from tmux capture-pane with no BLOCKED toast. TooManyViewers also
+	// falls back but flags the response so the client can show an inline note.
+	// ForwardScroll runs only when the gate passes (or ForwardScroll's own
+	// re-check races to a typed BLOCKED outcome).
 	tooManyViewers := false
 	if p.writer != nil && config.LoadConfig().GetFeatureFlagWithDefault(featureflags.TerminalAppScrollForwardingClaudeFlagName, services.FeatureFlagDefault(featureflags.TerminalAppScrollForwardingClaudeFlagName)) {
 		_, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount)
-		tooManyViewers = gateFailure == instance.ScrollGateTooManyViewers
+		tooManyViewers = gateFailure == instance.ScrollGateTooManyViewers && p.subscriberCount > 1
 		if !silentScrollGateFallback(gateFailure) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			outcome, blockedReason, content, ferr := p.instance.ForwardScroll(ctx, p.subscriberCount, p.hub)
@@ -3363,7 +3344,7 @@ func silentScrollGateFallback(f instance.ScrollGateFailure) bool {
 	switch f {
 	case instance.ScrollGateNoCapability, instance.ScrollGateTooManyViewers,
 		instance.ScrollGateNotAltScreen, instance.ScrollGateUnsafeStatus,
-		instance.ScrollGateNoActiveController:
+		instance.ScrollGateNoActiveController, instance.ScrollGateUnsupportedPath:
 		return true
 	}
 	return false

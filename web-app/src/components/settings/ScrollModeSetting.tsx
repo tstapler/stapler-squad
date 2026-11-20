@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@connectrpc/connect";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { getConnectTransport } from "@/lib/api/transport";
-import { scrollSettings } from "@/lib/terminal/scrollOverride";
+import { scrollSettings, parseOverride } from "@/lib/terminal/scrollOverride";
 import type { ScrollOverride } from "@/lib/terminal/scrollRouting";
-import { parseScrollMode } from "@/lib/hooks/useServerScrollDefault";
 import {
   container,
   sectionTitle,
@@ -16,6 +15,9 @@ import {
   optionButtonActive,
   optionLabel,
   optionDescription,
+  optionDescriptionBlock,
+  errorText,
+  visuallyHidden,
 } from "./InputModeSetting.css";
 
 const OPTIONS: { value: ScrollOverride; label: string; description: string }[] = [
@@ -43,18 +45,21 @@ export function ScrollModeSetting() {
   const [saving, setSaving] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     const client = createClient(SessionService, getConnectTransport());
     client
       .getSessionDefaults({})
-      .then((res) => setCurrent(parseScrollMode(res.defaults?.scrollMode)))
+      .then((res) => setCurrent(parseOverride(res.defaults?.scrollMode)))
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
 
   const handleSelect = useCallback(
     async (value: ScrollOverride) => {
+      if (savingRef.current) return;
+      savingRef.current = true;
       const previous = current;
       setSaving(true);
       setError(null);
@@ -78,13 +83,16 @@ export function ScrollModeSetting() {
           autonomousMaxTurns: d?.autonomousMaxTurns ?? 0,
           scrollMode: value === "auto" ? "" : value,
         });
-        scrollSettings.setOverride(value);
+        // The saved value now governs this device too, replacing any per-device choice.
+        scrollSettings.clearOverride();
+        scrollSettings.setServerDefault(value);
         setCurrent(value);
         setAnnouncement(`${OPTIONS.find((o) => o.value === value)?.label ?? value} selected`);
       } catch {
         setCurrent(previous);
         setError("Failed to save scroll mode. Please try again.");
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
@@ -96,11 +104,11 @@ export function ScrollModeSetting() {
       <div>
         <h3 className={sectionTitle}>Scroll Mode</h3>
         <p className={sectionDescription}>
-          How the scroll button and mouse wheel page through history. Saved on the server, so it applies in every browser.
+          How the scroll button and mouse wheel page through history. Saved on the server for every browser; a per-device choice from the session scroll picker still wins on that device.
         </p>
       </div>
       {error && (
-        <p role="alert" style={{ color: "var(--color-error)" }}>
+        <p role="alert" className={errorText}>
           {error}
         </p>
       )}
@@ -116,24 +124,19 @@ export function ScrollModeSetting() {
                 value={opt.value}
                 checked={isActive}
                 onChange={() => handleSelect(opt.value)}
-                disabled={saving || loading}
+                disabled={loading}
                 aria-describedby={descId}
                 data-testid={`scroll-mode-option-${opt.value}`}
               />
               <span className={optionLabel}>{opt.label}</span>
-              <p id={descId} className={optionDescription}>
+              <span id={descId} className={`${optionDescription} ${optionDescriptionBlock}`}>
                 {opt.description}
-              </p>
+              </span>
             </label>
           );
         })}
       </div>
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        style={{ position: "absolute", width: 1, height: 1, overflow: "hidden" }}
-      >
+      <div role="status" aria-live="polite" aria-atomic="true" className={visuallyHidden}>
         {announcement}
       </div>
     </div>

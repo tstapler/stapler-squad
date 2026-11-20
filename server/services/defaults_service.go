@@ -152,7 +152,13 @@ func (d *DefaultsService) UpdateGlobalDefaults(
 	cfg.MaxAutoReworkIterations = int(req.Msg.MaxAutoReworkIterations)
 	cfg.AutonomousMaxTurns = int(req.Msg.AutonomousMaxTurns)
 	if req.Msg.ScrollMode != nil {
-		cfg.SessionDefaults.ScrollMode = req.Msg.GetScrollMode()
+		mode := req.Msg.GetScrollMode()
+		switch mode {
+		case "", "auto", "tui", "local":
+			cfg.SessionDefaults.ScrollMode = mode
+		default:
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scroll_mode must be one of auto, tui, local; got %q", mode))
+		}
 	}
 	cfg.MaxConcurrentBacklogWorkItems = int(req.Msg.MaxConcurrentBacklogWorkItems)
 	cfg.StaleSession.ThresholdMinutes = int(req.Msg.StaleSessionThresholdMinutes)

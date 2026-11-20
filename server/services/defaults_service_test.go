@@ -1049,4 +1049,9 @@ func TestUpdateGlobalDefaults_ScrollMode(t *testing.T) {
 	got, err := svc.GetSessionDefaults(context.Background(), connect.NewRequest(&sessionv1.GetSessionDefaultsRequest{}))
 	require.NoError(t, err)
 	assert.Equal(t, "tui", got.Msg.Defaults.ScrollMode)
+
+	bad := "sideways"
+	_, err = svc.UpdateGlobalDefaults(context.Background(), connect.NewRequest(&sessionv1.UpdateGlobalDefaultsRequest{ScrollMode: &bad}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
 }

@@ -59,10 +59,10 @@ func TestConfigSurfaceProof_TerminalAppScrollbackForwardingClaude_ChangesScrollb
 		result, err := scrollbackResultForRequest(scrollbackRequestParams{
 			writer:          testWriter(),
 			instance:        inst,
-			subscriberCount: -1,
+			subscriberCount: 2,
 			fallback:        func(string, string) (string, error) { return "tmux-native", nil },
 		})
 		require.NoError(t, err)
-		return result.AppScroll != nil
+		return result.TooManyViewers
 	}, false, true)
 }

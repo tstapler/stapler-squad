@@ -4,18 +4,13 @@ import { useEffect } from "react";
 import { createClient } from "@connectrpc/connect";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { getConnectTransport } from "@/lib/api/transport";
-import { scrollSettings } from "@/lib/terminal/scrollOverride";
-import type { ScrollOverride } from "@/lib/terminal/scrollRouting";
+import { scrollSettings, parseOverride } from "@/lib/terminal/scrollOverride";
 
 let fetched = false;
 
 /** Test seam: lets each test mount the hook as if on a fresh page load. */
 export function resetServerScrollDefaultFetchedForTest(): void {
   fetched = false;
-}
-
-export function parseScrollMode(raw: string | undefined): ScrollOverride {
-  return raw === "local" || raw === "tui" ? raw : "auto";
 }
 
 /**
@@ -31,7 +26,7 @@ export function useServerScrollDefault(): void {
     // abort-signal-exempt
     const request = client.getSessionDefaults({});
     request
-      .then((res) => scrollSettings.setServerDefault(parseScrollMode(res.defaults?.scrollMode)))
+      .then((res) => scrollSettings.setServerDefault(parseOverride(res.defaults?.scrollMode)))
       .catch((err) => {
         fetched = false; // allow a later mount to retry
         console.error("useServerScrollDefault: failed to fetch scroll_mode:", err);

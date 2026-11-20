@@ -25,11 +25,11 @@ describe("scrollOverride persistence", () => {
     expect(make().getOverride()).toBe("auto");
   });
 
-  it("scrollOverride_should_RemoveKey_When_SetToAuto", () => {
+  it("scrollOverride_should_PersistExplicitAuto_When_SetToAuto", () => {
     const store = make();
     store.setOverride("local");
     store.setOverride("auto");
-    expect(localStorage.getItem(SCROLL_OVERRIDE_KEY)).toBeNull();
+    expect(localStorage.getItem(SCROLL_OVERRIDE_KEY)).toBe("auto");
     expect(store.getOverride()).toBe("auto");
   });
 
@@ -120,5 +120,32 @@ describe("scrollOverride server default", () => {
     store.subscribe(listener);
     store.setServerDefault("tui");
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("scrollOverride server default layering", () => {
+  it("explicitAuto_should_BeatServerDefault_AfterReload", () => {
+    const first = make();
+    first.setServerDefault("local");
+    first.setOverride("auto");
+    const reloaded = make();
+    reloaded.setServerDefault("local");
+    expect(reloaded.getOverride()).toBe("auto");
+  });
+
+  it("clearOverride_should_LetServerDefaultGovern", () => {
+    const store = make();
+    store.setServerDefault("local");
+    store.setOverride("tui");
+    store.clearOverride();
+    expect(store.getOverride()).toBe("local");
+    expect(localStorage.getItem(SCROLL_OVERRIDE_KEY)).toBeNull();
+  });
+
+  it("memoryChoice_should_NotBeClobbered_ByLateServerSeed", () => {
+    const store = make();
+    store.setOverride("tui");
+    store.setServerDefault("local");
+    expect(store.getOverride()).toBe("tui");
   });
 });

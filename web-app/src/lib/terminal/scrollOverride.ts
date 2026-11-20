@@ -20,6 +20,8 @@ export interface ScrollSettingsStore {
   setOverride(value: ScrollOverride): void;
   getGestureScroll(): boolean;
   setGestureScroll(on: boolean): void;
+  /** Drops this device's own choice so the server default governs again. */
+  clearOverride(): void;
   /** Seeds the system-wide preference from server config; any stored per-device value still wins. */
   setServerDefault(value: ScrollOverride): void;
   /** Fires after any change; returns the unsubscribe function. */
@@ -36,8 +38,9 @@ function defaultStorage(): StorageLike | null {
   return typeof localStorage === "undefined" ? null : localStorage;
 }
 
-function parseOverride(raw: string | null | undefined): ScrollOverride {
-  return raw === "local" || raw === "tui" ? raw : DEFAULT_SCROLL_OVERRIDE;
+/** "auto" is a valid explicit choice; anything unknown falls back to the default. */
+export function parseOverride(raw: string | null | undefined): ScrollOverride {
+  return raw === "local" || raw === "tui" || raw === "auto" ? raw : DEFAULT_SCROLL_OVERRIDE;
 }
 
 export function createScrollSettings(options: ScrollSettingsOptions = {}): ScrollSettingsStore {
@@ -74,7 +77,7 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
   const getOverride = (): ScrollOverride => {
     if (memoryOverride !== null) return memoryOverride;
     const stored = readRaw(SCROLL_OVERRIDE_KEY);
-    if (stored === "local" || stored === "tui" || stored === "auto") return stored;
+    if (stored === "local" || stored === "tui" || stored === "auto") return parseOverride(stored);
     return serverDefault ?? DEFAULT_SCROLL_OVERRIDE;
   };
   const getGestureScroll = (): boolean =>
@@ -86,7 +89,7 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
     setOverride(value) {
       const previous = getOverride();
       memoryOverride = value;
-      write((s) => (value === "auto" ? s.removeItem(SCROLL_OVERRIDE_KEY) : s.setItem(SCROLL_OVERRIDE_KEY, value)));
+      write((s) => s.setItem(SCROLL_OVERRIDE_KEY, value));
       if (previous === value) return;
       onOverrideChange(previous, value);
       notify();
@@ -96,6 +99,12 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
       memoryGesture = on;
       write((s) => (on ? s.removeItem(GESTURE_SCROLL_KEY) : s.setItem(GESTURE_SCROLL_KEY, "off")));
       if (previous !== on) notify();
+    },
+    clearOverride() {
+      const previous = getOverride();
+      memoryOverride = null;
+      write((s) => s.removeItem(SCROLL_OVERRIDE_KEY));
+      if (getOverride() !== previous) notify();
     },
     setServerDefault(value) {
       const previous = getOverride();

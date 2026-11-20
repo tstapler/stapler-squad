@@ -61,12 +61,13 @@ func TestScrollbackResultForRequest_should_FallBackSilentlyToTmux_When_DefaultOn
 	}
 }
 
-func TestScrollbackResultForRequest_should_ReachForwardScroll_When_DefaultOnPathUnsupported(t *testing.T) {
+func TestScrollbackResultForRequest_should_FallBackSilently_When_PathUnsupported(t *testing.T) {
 	svctest.WithIsolatedStateDir(t)
 	inst := instance.NewScrollGateInstanceForTest(t, "claude", true, detection.StatusIdle)
 	result, err := scrollbackResultForRequest(scrollParams(inst, -1))
 	require.NoError(t, err)
-	require.NotNil(t, result.AppScroll, "UnsupportedPath keeps its typed BLOCKED response")
+	require.Nil(t, result.AppScroll, "legacy per-connection path must not toast BLOCKED")
+	require.False(t, result.TooManyViewers)
 }
 
 func TestScrollbackResultForRequest_should_UseTmux_When_FlagExplicitlyPersistedOff(t *testing.T) {
