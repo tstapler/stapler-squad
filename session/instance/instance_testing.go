@@ -26,6 +26,28 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm ProcessManager) *
 	return inst
 }
 
+// NewScrollGateInstanceForTest returns an Instance whose AppScrollGate inputs are
+// fixed: program, alt-screen state, and a registered status controller reporting status.
+func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
+	tb.Helper()
+	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
+	src := NewPiStatusSource(inst.Title, nil)
+	src.status.Store(int32(status))
+	mgr := NewInstanceStatusManager()
+	mgr.RegisterPiStatusSource(inst.Title, src)
+	inst.SetStatusManager(mgr)
+	return inst
+}
+
+// NewScrollGateInstanceWithoutControllerForTest is an alt-screen Instance with no
+// status controller, so AppScrollGate reports ScrollGateNoActiveController.
+func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
+	tb.Helper()
+	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
+	inst.SetStatusManager(NewInstanceStatusManager())
+	return inst
+}
+
 // NewUnstartedActiveInstanceForTest is NewStartedInstanceForTest for an Active Instance whose
 // Start() has not run (a boot-loaded record awaiting its first lazy restore).
 func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm ProcessManager) *Instance {

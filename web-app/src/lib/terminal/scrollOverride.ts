@@ -20,6 +20,8 @@ export interface ScrollSettingsStore {
   setOverride(value: ScrollOverride): void;
   getGestureScroll(): boolean;
   setGestureScroll(on: boolean): void;
+  /** Seeds the system-wide preference from server config; any stored per-device value still wins. */
+  setServerDefault(value: ScrollOverride): void;
   /** Fires after any change; returns the unsubscribe function. */
   subscribe(listener: () => void): () => void;
 }
@@ -45,7 +47,8 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
   const listeners = new Set<() => void>();
 
   // Set once the user changes a value, so it wins over a storage that rejected the write.
-  let memoryOverride: ScrollOverride | null = null;
+  let memoryOverride: ScrollOverride |  let memoryGesture: boolean | null = null;
+  let serverDefault: ScrollOverride | null = null;
   let memoryGesture: boolean | null = null;
 
   const readRaw = (key: string): string | null => {
@@ -67,7 +70,13 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
 
   const notify = () => listeners.forEach((l) => l());
 
-  const getOverride = (): ScrollOverride => memoryOverride ?? parseOverride(readRaw(SCROLL_OVERRIDE_KEY));
+  // Layering: in-memory choice > stored per-device value > server config > code default.
+  const getOverride = (): ScrollOverride => {
+    if (memoryOverride !== null) return memoryOverride;
+    const stored = readRaw(SCROLL_OVERRIDE_KEY);
+    if (stored === "local" || stored === "tui" || stored === "auto") return stored;
+    return serverDefault ?? DEFAULT_SCROLL_OVERRIDE;
+  };
   const getGestureScroll = (): boolean =>
     memoryGesture ?? (readRaw(GESTURE_SCROLL_KEY) === "off" ? false : DEFAULT_GESTURE_SCROLL);
 
@@ -87,6 +96,11 @@ export function createScrollSettings(options: ScrollSettingsOptions = {}): Scrol
       memoryGesture = on;
       write((s) => (on ? s.removeItem(GESTURE_SCROLL_KEY) : s.setItem(GESTURE_SCROLL_KEY, "off")));
       if (previous !== on) notify();
+    },
+    setServerDefault(value) {
+      const previous = getOverride();
+      serverDefault = value === "local" || value === "tui" ? value : null;
+      if (getOverride() !== previous) notify();
     },
     subscribe(listener) {
       listeners.add(listener);

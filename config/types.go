@@ -535,6 +535,11 @@ type SessionDefaults struct {
 	Aliases []AliasConfig `json:"aliases,omitempty"`
 	// Programs holds custom program definitions.
 	Programs []ProgramConfig `json:"programs,omitempty"`
+
+	// ScrollMode is the system-wide scroll routing preference: "" or "auto"
+	// (default), "tui" (always app-forwarded PageUp/Down) or "local" (always
+	// tmux capture-pane).
+	ScrollMode string `json:"scroll_mode,omitempty"`
 }
 
 // ProfileDefaults holds the configurable fields for a named profile.

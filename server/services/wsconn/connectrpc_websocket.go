@@ -3259,6 +3259,8 @@ func dispatchInputReadLoopFrame(p inputReadLoopParams, incomingData *sessionv1.T
 type ScrollbackResult struct {
 	Content   string
 	AppScroll *AppScrollResult
+	// TooManyViewers marks a tmux fallback caused by ScrollGateTooManyViewers.
+	TooManyViewers bool
 }
 
 // AppScrollResult carries one Instance.ForwardScroll call's result into the
@@ -3325,8 +3327,15 @@ func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, er
 	// failure into the tmux-native fallback -- a solo PathLegacyPerConnection
 	// session would show a real (mis-scrolled) tmux capture instead of the
 	// "isn't available for this session yet" toast, never a BLOCKED response.
-	if p.writer != nil && config.LoadConfig().GetFeatureFlag(featureflags.TerminalAppScrollForwardingClaudeFlagName) {
-		if _, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount); gateFailure != instance.ScrollGateNoCapability {
+	//
+	// Default-on contract: NoCapability, NotAltScreen, NoActiveController and
+	// UnsafeStatus fall through silently (no BLOCKED toast); TooManyViewers also
+	// falls through but flags the response so the client can show an inline note.
+	tooManyViewers := false
+	if p.writer != nil && config.LoadConfig().GetFeatureFlagWithDefault(featureflags.TerminalAppScrollForwardingClaudeFlagName, services.FeatureFlagDefault(featureflags.TerminalAppScrollForwardingClaudeFlagName)) {
+		_, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount)
+		tooManyViewers = gateFailure == instance.ScrollGateTooManyViewers
+		if !silentScrollGateFallback(gateFailure) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			outcome, blockedReason, content, ferr := p.instance.ForwardScroll(ctx, p.subscriberCount, p.hub)
 			cancel()
@@ -3345,7 +3354,19 @@ func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, er
 	}
 
 	content, err := p.fallback(p.startLine, p.endLine)
-	return ScrollbackResult{Content: content}, err
+	return ScrollbackResult{Content: content, TooManyViewers: tooManyViewers}, err
+}
+
+// silentScrollGateFallback reports whether a gate failure should answer from
+// tmux capture-pane without ever reaching ForwardScroll (and its BLOCKED toast).
+func silentScrollGateFallback(f instance.ScrollGateFailure) bool {
+	switch f {
+	case instance.ScrollGateNoCapability, instance.ScrollGateTooManyViewers,
+		instance.ScrollGateNotAltScreen, instance.ScrollGateUnsafeStatus,
+		instance.ScrollGateNoActiveController:
+		return true
+	}
+	return false
 }
 
 // handleScrollbackRequest answers a client's request for historical terminal
@@ -3389,6 +3410,7 @@ func handleScrollbackRequest(
 	}
 
 	sbResp := buildScrollbackResponse(sessionID, "", result.Content, offset, limit)
+	sbResp.GetScrollbackResponse().TooManyViewers = result.TooManyViewers
 	respBytes, merr := proto.Marshal(sbResp)
 	if merr != nil {
 		log.Error("[streamViaControlMode] failed to marshal scrollback response", "session", sessionID, "err", merr)

@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/protocol"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -51,8 +52,7 @@ func TestConfigSurfaceProof_TerminalResyncCompression_ChangesEnvelopeFlag(t *tes
 
 func TestConfigSurfaceProof_TerminalAppScrollbackForwardingClaude_ChangesScrollbackPath(t *testing.T) {
 	set := bkfFlagWriter(t)
-	inst := instance.NewStartedInstanceForTest(t, "bkf-scroll", &replyPM{})
-	inst.Program = "claude"
+	inst := instance.NewScrollGateInstanceForTest(t, "claude", true, detection.StatusIdle)
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(config.FeatureAppScrollForwardingClaude, setting.(bool))
