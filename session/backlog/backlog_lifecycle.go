@@ -946,7 +946,7 @@ type instanceBacklogListener struct {
 	instanceUUID string
 }
 
-func (il *instanceBacklogListener) OnLifecycleEvent(event domain.LifecycleEvent, _ string) {
+func (il *instanceBacklogListener) OnLifecycleEvent(event domain.LifecycleEvent, reason string) {
 	if !il.parent.enabled.Load() {
 		return
 	}
@@ -958,7 +958,7 @@ func (il *instanceBacklogListener) OnLifecycleEvent(event domain.LifecycleEvent,
 		// stale-work remediation) ends the session exactly as much as an
 		// unexpected exit does — the ItemSession bookkeeping and downstream
 		// reconciliation must not depend on which one happened. See BUG-027.
-		go il.parent.onSessionExited(il.instanceUUID)
+		go il.parent.onSessionExited(il.instanceUUID, domain.ClassifyLifecycleExitReason(reason))
 	}
 }
 
@@ -988,7 +988,7 @@ func (l *BacklogLifecycleListener) onSessionStarted(sessionUUID string) {
 }
 
 // onSessionExited drives the in_progress→review (or in_progress→done for skip_review_gate) transition.
-func (l *BacklogLifecycleListener) onSessionExited(sessionUUID string) {
+func (l *BacklogLifecycleListener) onSessionExited(sessionUUID, endReason string) {
 	ctx := context.Background()
 
 	is, err := l.storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
@@ -1026,8 +1026,8 @@ func (l *BacklogLifecycleListener) onSessionExited(sessionUUID string) {
 
 	// Record end time for all session roles (triage, review, work).
 	now := time.Now()
-	if err := l.storage.UpdateItemSessionEnded(ctx, is.ID, now); err != nil { //nolint:silenttransition bookkeeping timestamp; the zombie-session detector (reconcileStuckReviewItems) falls back to SessionLivenessChecker rather than relying solely on EndedAt, so a failed write here doesn't fully hide a dead session
-		log.Error("[BacklogLifecycle] UpdateItemSessionEnded error", "item_session", is.ID, "error", err)
+	if err := l.storage.UpdateItemSessionEndedWithReason(ctx, is.ID, now, endReason); err != nil { //nolint:silenttransition bookkeeping timestamp; the zombie-session detector (reconcileStuckReviewItems) falls back to SessionLivenessChecker rather than relying solely on EndedAt, so a failed write here doesn't fully hide a dead session
+		log.Error("[BacklogLifecycle] UpdateItemSessionEndedWithReason error", "item_session", is.ID, "error", err)
 	}
 
 	// Review sessions are handled by a dedicated post-verdict path: they don't

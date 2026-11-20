@@ -81,26 +81,49 @@ func (b *Backlog) ClaimDiagnoseNudgeAttempt(ctx context.Context, sessionUUID str
 	return n > 0, nil
 }
 
-// UpdateItemSessionEnded records the end time for an ItemSession.
+// UpdateItemSessionEnded records the end time for an ItemSession with an
+// unclassified ("unknown") reason unless an earlier writer already set one.
 func (b *Backlog) UpdateItemSessionEnded(ctx context.Context, id string, endedAt time.Time) error {
-	return b.UpdateItemSessionEndedWithReason(ctx, id, endedAt, "")
+	return b.UpdateItemSessionEndedWithReason(ctx, id, endedAt, domain.EndReasonUnknown)
 }
 
-// UpdateItemSessionEndedWithReason records the end time for an ItemSession alongside
-// classifyHeadlessCallError's bucket (or "" for a successful end) — see the end_reason
-// schema comment for why this exists: it lets orphan-recovery sweeps tell a call killed
-// by our own graceful shutdown apart from one that failed on its own merits.
+// UpdateItemSessionEndedWithReason records when and why an ItemSession ended.
+// First writer wins for ended_at, so a later tombstone or archival sweep cannot
+// push the end time away from the real exit; end_reason is only replaced while
+// it is blank or "unknown", so a specific cause is never clobbered by a later
+// generic write. A blank reason is stored as "unknown" so the column is never
+// empty on an ended row. See the end_reason schema comment for the value set.
 func (b *Backlog) UpdateItemSessionEndedWithReason(ctx context.Context, id string, endedAt time.Time, reason string) error {
+	return b.updateItemSessionEnded(ctx, id, endedAt, reason, nil)
+}
+
+// updateItemSessionEnded applies the first-writer-wins rules above; detail, when
+// non-nil, is written alongside a reason that actually took effect.
+func (b *Backlog) updateItemSessionEnded(ctx context.Context, id string, endedAt time.Time, reason string, detail *string) error {
 	parsedID, err := uuid.Parse(id)
 	if err != nil {
 		return fmt.Errorf("invalid id %q: %w", id, err)
 	}
+	if reason == "" {
+		reason = domain.EndReasonUnknown
+	}
 
-	_, err = b.client.ItemSession.UpdateOneID(parsedID).
-		SetEndedAt(endedAt).
-		SetEndReason(reason).
-		Save(ctx)
+	row, err := b.client.ItemSession.Get(ctx, parsedID)
 	if err != nil {
+		return fmt.Errorf("failed to set ended_at on item session %s: %w", id, err)
+	}
+
+	upd := b.client.ItemSession.UpdateOneID(parsedID)
+	if row.EndedAt == nil {
+		upd.SetEndedAt(endedAt)
+	}
+	if row.EndReason == "" || row.EndReason == domain.EndReasonUnknown {
+		upd.SetEndReason(reason)
+		if detail != nil {
+			upd.SetErrorDetail(*detail)
+		}
+	}
+	if _, err := upd.Save(ctx); err != nil {
 		return fmt.Errorf("failed to set ended_at on item session %s: %w", id, err)
 	}
 	return nil
@@ -111,20 +134,7 @@ func (b *Backlog) UpdateItemSessionEndedWithReason(ctx context.Context, id strin
 // underlying error text survives log rotation. A separate method keeps the many
 // detail-less callers of UpdateItemSessionEndedWithReason unchanged.
 func (b *Backlog) UpdateItemSessionEndedWithDetail(ctx context.Context, id string, endedAt time.Time, reason, detail string) error {
-	parsedID, err := uuid.Parse(id)
-	if err != nil {
-		return fmt.Errorf("invalid id %q: %w", id, err)
-	}
-
-	_, err = b.client.ItemSession.UpdateOneID(parsedID).
-		SetEndedAt(endedAt).
-		SetEndReason(reason).
-		SetErrorDetail(detail).
-		Save(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to set ended_at/error_detail on item session %s: %w", id, err)
-	}
-	return nil
+	return b.updateItemSessionEnded(ctx, id, endedAt, reason, &detail)
 }
 
 // UpdateItemSessionFailureCapture records the absolute path to a durable raw-output

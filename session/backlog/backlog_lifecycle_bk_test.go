@@ -165,7 +165,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_TransitionsToRevie
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -233,7 +233,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_SkipsTransition_Wh
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -293,7 +293,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_TriggersDequeue(t 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -366,7 +366,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_TransitionsToDone_
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -420,7 +420,7 @@ func TestBacklogLifecycleListener_OnSessionExited_ReviewSession_NoTransition(t *
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -450,7 +450,7 @@ func TestBacklogLifecycleListener_OnSessionExited_NotFound_NoError(t *testing.T)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(nonExistentUUID)
+		listener.onSessionExited(nonExistentUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -495,7 +495,7 @@ func TestBacklogLifecycleListener_OnSessionExited_ItemNotInProgress_NoTransition
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -4033,7 +4033,7 @@ func TestBacklogLifecycleListener_OnSessionExited_ReviewSession_RoutesToHandleRe
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(reviewIS.SessionUUID)
+		listener.onSessionExited(reviewIS.SessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -4099,7 +4099,7 @@ func TestBacklogLifecycleListener_HeadlessPoolAlone_NoLongerTriggersReviewGateSp
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -4163,7 +4163,7 @@ func TestReviewGateSpawn_should_FireForReviewToPrPending_When_AutomatedReviewGat
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
