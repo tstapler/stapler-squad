@@ -482,6 +482,22 @@ message FlowNotesSection {
   repeated string notes = 6;
 }
 
+message FlowExitRow {
+  string role = 1;
+  string end_reason = 2;
+  int32 count = 3;
+  string drill_key = 4;
+}
+
+// FlowExitsSection counts ended item sessions by role and end_reason.
+message FlowExitsSection {
+  FlowSectionStatus meta = 1;
+  int32 total = 2;
+  // Exits whose end_reason is blank or "unknown".
+  int32 unclassified = 3;
+  repeated FlowExitRow rows = 4;
+}
+
 // FlowSummary is the sectioned summary; an unselected section has status skipped.
 message FlowSummary {
   FlowMeta meta = 1;
@@ -494,6 +510,7 @@ message FlowSummary {
   FlowAnomaliesSection anomalies = 8;
   FlowTrendsSection trends = 9;
   FlowNotesSection notes = 10;
+  FlowExitsSection exits = 11;
 }
 
 // ---------------------------------------------------------------------------

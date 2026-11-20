@@ -41,7 +41,7 @@ func (ItemSession) Fields() []ent.Field {
 		field.String("end_reason").
 			Optional().
 			Default("").
-			Comment("Set only alongside ended_at for a headless (triage/review) call: classifyHeadlessCallError's bucket (\"shutdown\", \"timeout\", \"subprocess_start_error\", \"claude_not_found\", \"other\") or \"\" for a successful end / not yet classified. Lets orphan-recovery sweeps distinguish a call killed by our own graceful shutdown (retry immediately, no penalty) from a call that actually failed on its own merits (apply the normal backoff)."),
+			Comment("Set alongside ended_at on every session exit, any role: one of clean, crash, killed, turn_cap, idle_timeout, unknown, or a producer-specific value (pool_saturated, shutdown, parse_error, dispatch_failed, ...). Never blank on an ended row: the store writes unknown when no cause is known and keeps the first specific reason. For a headless (triage/review) call it is classifyHeadlessCallError's bucket (\"shutdown\", \"timeout\", \"subprocess_start_error\", \"claude_not_found\", \"other\") or \"\" for a successful end / not yet classified. Lets orphan-recovery sweeps distinguish a call killed by our own graceful shutdown (retry immediately, no penalty) from a call that actually failed on its own merits (apply the normal backoff)."),
 		field.String("error_detail").
 			Optional().
 			Default("").

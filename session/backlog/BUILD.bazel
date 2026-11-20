@@ -56,6 +56,7 @@ go_test(
     srcs = [
         "background_outcome_bk_test.go",
         "backlog_denied_guard_bk_test.go",
+        "backlog_end_reason_bk_test.go",
         "backlog_integration_bk_test.go",
         "backlog_item_prs_fixture_test.go",
         "backlog_lifecycle_archive_bk_test.go",

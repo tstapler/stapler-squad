@@ -888,7 +888,7 @@ func (s *BacklogService) TriggerTriage(
 		// where DB lock contention under -p made that window wide enough to hit
 		// reliably. Clearing triageInFlight before the status write closes it: by the
 		// time Ready is observable to any caller, this item is already re-triggerable.
-		_ = s.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+		_ = s.storage.UpdateItemSessionEndedWithReason(persistCtx, isID, time.Now(), domain.EndReasonClean) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		s.triageInFlight.Delete(itemID)
 
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}

@@ -558,7 +558,7 @@ Do not modify the code. Only write the review verdict.
 		if createErr != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review verdict: %w", createErr))
 		}
-		if endErr := s.storage.UpdateItemSessionEnded(cleanupCtx, is.ID, time.Now()); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition a few lines below (which does notify on failure) is what actually gates forward progress here
+		if endErr := s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, is.ID, time.Now(), domain.EndReasonClean); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition a few lines below (which does notify on failure) is what actually gates forward progress here
 			log.Warn("[TriggerReReview] UpdateItemSessionEnded failed", "error", endErr)
 		}
 
