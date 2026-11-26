@@ -1704,6 +1704,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaControlMode(stream *connectWebSock
 			// stream *generations*, not concurrent viewers, so it can't
 			// substitute for a real subscriber count.
 			return scrollbackResultForRequest(scrollbackRequestParams{
+				flags:           h.flags,
 				writer:          writer,
 				instance:        instance,
 				subscriberCount: -1,
@@ -2574,6 +2575,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 		},
 		onScrollbackRequest: func(startLine, endLine string) (ScrollbackResult, error) {
 			return scrollbackResultForRequest(scrollbackRequestParams{
+				flags:           h.flags,
 				writer:          upWriter.Writer(),
 				instance:        instance,
 				subscriberCount: hub.SubscriberCount(),
@@ -3310,6 +3312,8 @@ type AppScrollResult struct {
 // grouped per Fowler's "Introduce Parameter Object", mirroring
 // inputReadLoopParams's own precedent for this file.
 type scrollbackRequestParams struct {
+	// flags is the injected registry; nil (tests only) falls back to the core specs.
+	flags *featureflags.Registry
 	// writer is nil for a read-only attach: ForwardScroll types PageUp into the
 	// pane, so it is skipped and the tmux-native scrollback path answers.
 	writer          access.TerminalWriter
@@ -3345,7 +3349,11 @@ func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, er
 	// ForwardScroll runs only when the gate passes (or ForwardScroll's own
 	// re-check races to a typed BLOCKED outcome).
 	tooManyViewers := false
-	if p.writer != nil && config.LoadConfig().GetFeatureFlagWithDefault(featureflags.TerminalAppScrollForwardingClaudeFlagName, services.FeatureFlagDefault(featureflags.TerminalAppScrollForwardingClaudeFlagName)) {
+	flags := p.flags
+	if flags == nil {
+		flags = flagsvc.FlagRegistry()
+	}
+	if p.writer != nil && flags.Enabled(config.LoadConfig(), featureflags.TerminalAppScrollForwardingClaudeFlagName) {
 		_, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount)
 		tooManyViewers = gateFailure == instance.ScrollGateTooManyViewers && p.subscriberCount > 1
 		if !silentScrollGateFallback(gateFailure) {
