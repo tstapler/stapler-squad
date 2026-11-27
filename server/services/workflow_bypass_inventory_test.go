@@ -131,7 +131,7 @@ var bypassInventory = []bypassSite{
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.OverrideVerdict", 1, "GatedTransition as operator_override_verdict (Story 1.5.5a)"),
 
 	// Gate-routed in Story 1.5.5 (operator and agent writers).
-	gateRouted("server/services/notification_action_backlog.go", "backlogDecider.transition", 1, "forwards the operator's inline click to the transition handler as operator_notification_action"),
+	gateRouted("server/services/notifyactions/notification_action_backlog.go", "backlogDecider.transition", 1, "forwards the operator's inline click to the transition handler as operator_notification_action"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.SubmitManualReview", 1, "GatedTransition as operator_submit_manual_review (Story 1.5.5a)"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.ArchiveBacklogItem", 1, "GatedArchive as operator_archive_rpc (Story 1.5.5b)"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.UnarchiveBacklogItem", 1, "GatedUnarchive as operator_unarchive_rpc (Story 1.5.5b)"),
@@ -144,7 +144,7 @@ var bypassInventory = []bypassSite{
 
 	// Gated, Story 1.5.6 (system writers in server/services, the two operator triage writers,
 	// the rollbacks and the debug handler).
-	gated("server/services/autonomous_orchestration_service.go", "AutonomousOrchestrationService.advanceItemOnDriverComplete", 1, "GatedTransition as autonomous_complete"),
+	gated("server/services/autonomysvc/autonomous_orchestration_service.go", "AutonomousOrchestrationService.advanceItemOnDriverComplete", 1, "GatedTransition as autonomous_complete"),
 	gated("server/services/backlogsvc/backlog_service_triage.go", "BacklogService.TransitionWithGuard", 1, "GatedTransition; caller derived from target and actor (queue, claim, Jules dispatch)"),
 	gated("server/services/backlogsvc/backlog_service_triage.go", "BacklogService.AutoReopenAfterFailedReview", 1, "GatedTransition as auto_reopen_after_failed_review"),
 	gated("server/services/backlogsvc/backlog_service_triage.go", "BacklogService.rollbackFailedReopen", 1, "gate.Rollback (exempt, counted)"),
@@ -478,7 +478,7 @@ func anyDeclaresTarget(specs []domain.TransitionCallerSpec, to string) bool {
 // The autonomous_complete registry entry pins the set {ready}: toStatus is
 // assigned exactly once in onAutonomousDriverComplete, to BacklogStatusReady.
 func TestWorkflowBypassInventory_AutonomousCompleteTargetSetIsExactlyReady(t *testing.T) {
-	const file = "server/services/autonomous_orchestration_service.go"
+	const file = "server/services/autonomysvc/autonomous_orchestration_service.go"
 	var assigned []string
 	walkModuleFuncs(t, moduleRoot(t), func(rel string, fd *ast.FuncDecl) {
 		if rel != file {
