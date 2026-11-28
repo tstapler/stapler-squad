@@ -512,7 +512,7 @@ Loud = fails a default `go build`, `go test` or `make lint`. Silent = passes whi
 
 ## 8a. Every package over 10k
 
-**Status 2026-11-28** (`wc -l` over each directory's own `*.go` files minus `_test.go`, at `e95687f2f`): `server/services` (8,803) and `session` (9,451) are now under 10k. Still over 10k, and remaining work under the 2026-11-12 owner decision that every package goes under 10,000 non-test lines: `session/instance` 23,541 (plan: Track B of `session-hub-redesign-plan.md`), `server/services/backlogsvc` 16,016 (plan: Part 2 of `other-packages-under-10k-plan.md`), and, with no split plan yet, `server/mcp` 13,451, `server` 10,667 and `session/tmux` 10,454. `session/unfinished` was 10,186 and is 9,101 since its `linediff` and `commitwalk` leaves.
+**Status 2026-11-28** (`wc -l` over each directory's own `*.go` files minus `_test.go`, at `e95687f2f`): `server/services` (8,803) and `session` (9,451) are now under 10k. Still over 10k, and remaining work under the 2026-11-12 owner decision that every package goes under 10,000 non-test lines: `session/instance` 23,541 (plan: Track B of `session-hub-redesign-plan.md`), `server/services/backlogsvc` 16,016 (plan: Part 2 of `other-packages-under-10k-plan.md`), and, with no split plan yet, `server/mcp` 13,451 and `session/tmux` 10,454. Top-level `server` (10,667 at that commit) is under 10k since #1890 (8,987 at `406585c4f`), and `session/unfinished` (10,186) since its `linediff` and `commitwalk` leaves (9,101).
 
 The table below is the 2026-11-23 snapshot, before the split (V: `ls <dir>/*.go | grep -v _test.go | xargs cat | wc -l`, run 2026-11-23; matches the reviewer's table).
 
