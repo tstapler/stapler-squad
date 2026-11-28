@@ -274,8 +274,13 @@ jobs:
           path: profile.gz
           if-no-files-found: warn
 
-      # setup-bazel tars the disk cache in its post step; a live server (disk-cache GC runs 10s after idle,
-      # .bazelrc) mutates it mid-tar, tar exits 1 and no disk-Bazel entry is ever saved.
-      - name: Shut down Bazel before the cache save
-        if: always()
-        run: bazel shutdown
+      # setup-bazel tars the disk cache in its post step. A live server (disk-cache GC, .bazelrc) mutates it
+      # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
+      # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
+      - name: Free disk and stop Bazel before the cache save
+        if: ${{ !cancelled() }}
+        run: |
+          df -h /
+          bazel clean --expunge
+          df -h /
+          du -sh "$HOME/.cache/bazel-disk" || true
