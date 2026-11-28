@@ -45,8 +45,8 @@ actions or overlap other work with them, not to add parallelism flags.
 - Every `bazel build|test|run` call in `.github/workflows/bazel*.yml` passes `--config=ci`, except the `bazel cquery` calls in
   `bazel-macos.yml` (they must match the `--config=release --config=darwin_amd64` build to find its output) and the `bazel mod` call
   in `bazel-autofix.yml` (`bazel mod` rejects `build:` configs, per the comment there).
-- Disk cache: `bazel.yml` sets `cache-save` to true only on `main` (`setup-bazel` 0.19.0 defaults it to `true`), so PR runs restore but never save.
-  Why, and what it costs: `docs/reference/ci-job-budget.md`, "Cache policy".
+- Disk cache: `bazel-contrib/setup-bazel` 0.19.0 `cache-save` defaults to `true` and `bazel.yml` does not override it, so PR runs also save
+  the disk cache (`action.yml` at the 0.19.0 tag). The job still shows the cost: `Post Set up Bazel` took 52-61 s in the runs above.
 
 ## What is not parallelizable
 
