@@ -278,7 +278,7 @@ jobs:
       # mid-tar (tar exit 1), and on main, which also cross-compiles Windows, the output base leaves no room
       # for the archive (tar exit 2, ENOSPC). `clean --expunge` drops the output base and stops the server.
       - name: Free disk and stop Bazel before the cache save
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           df -h /
           bazel clean --expunge
