@@ -39,6 +39,9 @@ func TestScrollbackResultForRequest_should_FallBackSilentlyToTmux_When_DefaultOn
 		{"TooManyViewers", func(t *testing.T) *instance.Instance {
 			return instance.NewScrollGateInstanceForTest(t, "claude", true, detection.StatusIdle)
 		}, 2, true},
+		{"ZeroSubscribersNoViewerNotice", func(t *testing.T) *instance.Instance {
+			return instance.NewScrollGateInstanceForTest(t, "claude", true, detection.StatusIdle)
+		}, 0, false},
 		{"UnsafeStatus", func(t *testing.T) *instance.Instance {
 			return instance.NewScrollGateInstanceForTest(t, "claude", true, detection.StatusProcessing)
 		}, 1, false},
