@@ -14,6 +14,7 @@ server/services/devtools !server/web
 server/services/backlogsvc !server/web
 session/importer !server
 session/procbackend !server
+session/sshtransport !server
 server/services/wsconn !server/web
 server/services/backlogflow !server/web
 server/services/webhooktrigger !server/web
@@ -48,6 +49,8 @@ server/services/gatestats !server/web
 server/services/quota !server/web
 session/ptyio !server
 session/ptydiscovery !server
+session/unfinished/internal/linediff !server
+session/unfinished/internal/commitwalk !server
 session/hostclaim !server
 session/dialogpresence !server
 session/summaries !server
