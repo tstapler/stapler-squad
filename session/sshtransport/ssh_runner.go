@@ -394,11 +394,9 @@ func (r *SSHRunner) Run(ctx context.Context, dir, name string, args ...string) (
 // returned wait func, the first time it's called. A caller that never
 // calls wait() after a successful Start leaks that one reference (the
 // same caveat LocalRunner.Start's cmd.Wait carries for reaping the OS
-// process); there is currently no production caller of CommandRunner.Start
-// to observe this against (control_mode.go, the one long-lived piped use
-// case in this package, still talks to *exec.Cmd directly and explicitly
-// rejects remote CommandRunners -- see its IsRemote check -- pending
-// Epic 2.3's remote control-mode wiring).
+// process). The long-lived production caller is session/tmux's
+// startRemoteControlMode: StopControlMode calls wait(), but the paths that
+// drop a remote control-mode process on %exit or EOF do not.
 //
 // Like Run, a newSession failure here does not evict the shared client or
 // count against the reconnect backoff -- see Run's doc comment for why (a

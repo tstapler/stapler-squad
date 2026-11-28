@@ -49,7 +49,8 @@ func TestStartRemoteControlMode_TerminalRoundTrip(t *testing.T) {
 
 	srv := startRealExecTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
-	runner := newTestSSHRunner(t, "cm-roundtrip", srv.Addr, cfg)
+	pool := NewSSHClientPool()
+	runner := newTestSSHRunner(t, "cm-roundtrip", srv.Addr, cfg, WithSSHClientPool(pool))
 
 	socket := "test_cm_roundtrip_" + t.Name()
 	t.Cleanup(func() {
@@ -74,14 +75,20 @@ func TestStartRemoteControlMode_TerminalRoundTrip(t *testing.T) {
 	if err := sess.StartControlMode(); err != nil {
 		t.Fatalf("StartControlMode() error = %v", err)
 	}
-	defer func() {
-		if err := sess.StopControlMode(); err != nil {
-			t.Logf("StopControlMode() error = %v", err)
+	t.Cleanup(func() {
+		if t.Failed() {
+			_ = sess.StopControlMode()
+			_ = sess.StopControlMode()
 		}
-	}()
+	})
 
+	// A second caller shares the running channel; a second piped Start would mean the
+	// session did not keep the remote process it has to stop later.
+	if err := sess.StartControlMode(); err != nil {
+		t.Fatalf("second StartControlMode() error = %v", err)
+	}
 	if got := recorder.starts.Load(); got != 1 {
-		t.Fatalf("StartControlMode() started %d piped commands on the remote runner, want 1", got)
+		t.Fatalf("two StartControlMode() calls started %d piped commands on the remote runner, want 1", got)
 	}
 
 	subscriberID, updateCh := sess.SubscribeToControlModeUpdates()
@@ -143,5 +150,19 @@ waitForEcho:
 			t.Fatalf("timed out waiting for %q to appear in remote tmux capture-pane (over a second, independent SSH dial); last content: %q, last err: %v", marker, paneContent, err)
 		}
 		<-captureTick.C
+	}
+
+	// The last of the two paired stops closes the channel and returns its pool reference.
+	if err := sess.StopControlMode(); err != nil {
+		t.Fatalf("first StopControlMode() error = %v", err)
+	}
+	if got := pool.RefCount("cm-roundtrip"); got != 1 {
+		t.Fatalf("pool refs after one of two stops = %d, want 1 (channel still shared)", got)
+	}
+	if err := sess.StopControlMode(); err != nil {
+		t.Fatalf("second StopControlMode() error = %v", err)
+	}
+	if got := pool.RefCount("cm-roundtrip"); got != 0 {
+		t.Fatalf("pool refs after both stops = %d, want 0 (SSH channel leaked)", got)
 	}
 }
