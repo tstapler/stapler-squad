@@ -209,7 +209,7 @@ func TestCoalescing_LatestEventWins(t *testing.T) {
 // (server/services/notify/backlog_notifier.go's EventBusNotifier.Notify and the three
 // notify* helpers in backlog_service_triage.go) used to publish with an EMPTY
 // sessionID, even though the real backlog item ID was available and only went into
-// metadata["item_id"]. Since coalesceKey is "sessionID:notificationType", two
+// metadata["item_id"]. Since coalesceKey starts with "sessionID:notificationType", two
 // DIFFERENT items' same-type notifications landing in the same coalescing window
 // collapsed to the same key and only the last one survived to the persisted store —
 // even though the live toast for the dropped one still fired.
@@ -414,5 +414,38 @@ func TestCoalescing_NonNotificationEventsIgnored(t *testing.T) {
 	records := appender.getRecords()
 	if len(records) != 0 {
 		t.Errorf("expected 0 records for non-notification events, got %d", len(records))
+	}
+}
+
+// A generic alert for the same session and type in the same window must not
+// replace a question before it is stored.
+func TestCoalescing_QuestionSurvivesLaterAlertInSameWindow(t *testing.T) {
+	t.Parallel()
+	bus := events.NewEventBus(100)
+	defer bus.Close()
+	appender := &mockAppender{}
+	publish := func(id string, metadata map[string]string) {
+		bus.Publish(&events.Event{
+			Type:                 events.EventNotification,
+			Timestamp:            time.Now(),
+			SessionID:            "session-A",
+			NotificationID:       id,
+			NotificationType:     1,
+			NotificationMessage:  id,
+			NotificationMetadata: metadata,
+		})
+	}
+
+	stop := flushOnCancel(bus, appender)
+	publish("question", map[string]string{metaQuestionShape: "single"})
+	publish("alert", nil)
+	stop()
+
+	got := map[string]bool{}
+	for _, r := range appender.getRecords() {
+		got[r.ID] = true
+	}
+	if !got["question"] || !got["alert"] || len(got) != 2 {
+		t.Errorf("expected the question and the alert to both be stored, got %v", got)
 	}
 }

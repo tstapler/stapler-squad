@@ -11,11 +11,14 @@ import { test, expect, type APIRequestContext } from '@playwright/test';
 import {
   NotificationTray,
   ToastDeck,
+  holdToastEntrances,
   installWebSocketSendCounter,
+  openNotificationTray,
   openTerminalSession,
   readTerminalFacts,
   sendNotification,
   sendOnceStreamLive,
+  toastOverTray,
   watchStreamLive,
   waitForIdleFrames,
   webSocketSends,
@@ -108,6 +111,24 @@ test.describe('toast stack (desktop)', () => {
     expect(approval?.isRead ?? false).toBe(false);
     expect(approval?.isPendingDecision).toBe(true);
     expect(historyMutations).toEqual([]);
+  });
+});
+
+test.describe('toast stack beside the open tray (desktop)', () => {
+  test('toast_entering_beside_the_open_tray_should_not_take_pointer_hits_over_the_tray', async ({ page, request }) => {
+    const prefix = `toast-slide-${Date.now()}`;
+    const toast = new ToastDeck(page).toasts.filter({ hasText: 'Slides in' });
+    watchStreamLive(page);
+    await openNotificationTray(page, BASE_URL);
+    await holdToastEntrances(page);
+
+    await sendOnceStreamLive(page, async () => {
+      await sendNotification(request, BASE_URL, { sessionId: `${prefix}-0`, type: 'INPUT_REQUIRED', title: 'Slides in' });
+    }, [toast]);
+
+    const frame = await toastOverTray(toast);
+    expect(frame.overlapPx, 'the first frame of the slide reaches over the tray').toBeGreaterThan(0);
+    expect(frame.takesPointer).toBe(false);
   });
 });
 

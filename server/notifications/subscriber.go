@@ -77,7 +77,7 @@ func (b *coalescingBuffer) add(event *events.Event) (full bool) {
 	if record == nil {
 		return false
 	}
-	b.records[coalesceKey(record.SessionID, record.NotificationType)] = record
+	b.records[coalesceKey(record)] = record
 	return len(b.records) >= maxBufferSize
 }
 
@@ -170,9 +170,10 @@ func sweepExpiredUrgency(store *NotificationHistoryStore) {
 	}
 }
 
-// coalesceKey builds the dedup key for the coalescing buffer.
-func coalesceKey(sessionID string, notifType int32) string {
-	return fmt.Sprintf("%s:%d", sessionID, notifType)
+// coalesceKey builds the dedup key for the coalescing buffer. It includes questionKey, as the
+// store's collapse does, so a later alert cannot replace a question that is not yet stored.
+func coalesceKey(r *NotificationRecord) string {
+	return fmt.Sprintf("%s:%d:%s", r.SessionID, r.NotificationType, questionKey(r))
 }
 
 // eventToRecord converts an events.Event of type EventNotification into a NotificationRecord.
