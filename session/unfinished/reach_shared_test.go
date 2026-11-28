@@ -2,7 +2,7 @@ package unfinished
 
 import (
 	"context"
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"slices"
 	"testing"
 )

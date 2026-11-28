@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"github.com/tstapler/stapler-squad/session/unfinished/internal/testrepo"
 	"github.com/tstapler/stapler-squad/session/unfinished/repostate"
 )

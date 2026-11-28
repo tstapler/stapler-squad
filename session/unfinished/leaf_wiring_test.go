@@ -7,9 +7,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/linediff"
 	"github.com/tstapler/stapler-squad/session/unfinished/internal/testrepo"
-	"github.com/tstapler/stapler-squad/session/unfinished/linediff"
 )
 
 // The report is where the counters now owned by the linediff and commitwalk

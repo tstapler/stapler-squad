@@ -3,7 +3,7 @@ package unfinished
 import (
 	"testing"
 
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"github.com/tstapler/stapler-squad/session/unfinished/internal/testrepo"
 )
 

@@ -2,8 +2,8 @@ package unfinished
 
 import (
 	"fmt"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/linediff"
 	"github.com/tstapler/stapler-squad/session/unfinished/internal/testrepo"
-	"github.com/tstapler/stapler-squad/session/unfinished/linediff"
 	"os"
 	"path/filepath"
 	"strings"

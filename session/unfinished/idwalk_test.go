@@ -16,7 +16,7 @@ import (
 	"testing"
 
 	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"github.com/tstapler/stapler-squad/session/unfinished/internal/testrepo"
 
 	"github.com/tstapler/stapler-squad/session/unfinished/repostate"

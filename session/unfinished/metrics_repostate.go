@@ -8,8 +8,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
-	"github.com/tstapler/stapler-squad/session/unfinished/linediff"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/linediff"
 	"github.com/tstapler/stapler-squad/session/unfinished/repostate"
 )
 

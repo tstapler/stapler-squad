@@ -69,7 +69,23 @@ func TestFileDiffMemo_ShouldStayUnderBudgetAndCountEvictions_When10000Files(t *t
 }
 
 func TestFileDiffMemo_ShouldRefuseKey_WhenPathDoesNotExist(t *testing.T) {
+	t.Parallel()
 	if _, ok := NewFileDiffMemo(0, nil).KeyFor(filepath.Join(t.TempDir(), "missing"), plumbing.ZeroHash); ok {
 		t.Error("keyFor accepted a path that does not exist")
+	}
+}
+
+func TestSwapDiffMemo_ShouldReinstallPreviousMemo_WhenRestored(t *testing.T) {
+	// Not parallel: swaps the process-wide memo.
+	before := DiffMemoInstance()
+	swapped := NewFileDiffMemo(0, nil)
+	restore := SwapDiffMemo(swapped)
+	t.Cleanup(func() { activeDiffMemo.Store(before) })
+	if DiffMemoInstance() != swapped {
+		t.Fatal("SwapDiffMemo did not install the new memo")
+	}
+	restore()
+	if DiffMemoInstance() != before {
+		t.Error("restore left the swapped memo installed")
 	}
 }

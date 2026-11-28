@@ -2,8 +2,9 @@ package unfinished
 
 import (
 	"fmt"
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
 	"runtime"
+
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 )
 
 var _ oracleReader = (*GoGitVCSReader)(nil)

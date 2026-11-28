@@ -2,7 +2,7 @@ package unfinished
 
 import (
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/unfinished/commitwalk"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"github.com/tstapler/stapler-squad/session/unfinished/repostate"
 )
 

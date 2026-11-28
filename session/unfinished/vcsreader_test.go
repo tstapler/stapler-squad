@@ -15,8 +15,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	gitutil "github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/unfinished"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/linediff"
 	"github.com/tstapler/stapler-squad/session/unfinished/internal/testrepo"
-	"github.com/tstapler/stapler-squad/session/unfinished/linediff"
 )
 
 // initRepo creates a git repo at path with one commit and returns its path.
