@@ -2,6 +2,8 @@ package notifications
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -414,6 +416,38 @@ func TestCoalescing_NonNotificationEventsIgnored(t *testing.T) {
 	records := appender.getRecords()
 	if len(records) != 0 {
 		t.Errorf("expected 0 records for non-notification events, got %d", len(records))
+	}
+}
+
+// The store lists newest-first by append order, so a flush must append in publish
+// order. A replaced key takes the position of its latest event. Enough keys that
+// map iteration cannot match by chance.
+func TestCoalescing_FlushKeepsPublishOrder(t *testing.T) {
+	t.Parallel()
+	bus := events.NewEventBus(100)
+	defer bus.Close()
+	appender := &mockAppender{}
+
+	stop := flushOnCancel(bus, appender)
+	var want []string
+	for i := range 50 {
+		session := fmt.Sprintf("session-%d", i)
+		publishNotification(bus, session, 1, "first-"+session)
+		if i > 0 {
+			want = append(want, "first-"+session)
+		}
+	}
+	publishNotification(bus, "session-0", 1, "replacement")
+	want = append(want, "replacement")
+	stop()
+
+	records := appender.getRecords()
+	got := make([]string, 0, len(records))
+	for _, r := range records {
+		got = append(got, r.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("append order differs from publish order:\n got %v\nwant %v", got, want)
 	}
 }
 

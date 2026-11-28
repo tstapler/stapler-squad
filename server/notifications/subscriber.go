@@ -1,10 +1,13 @@
 package notifications
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 )
@@ -25,8 +28,8 @@ type Appender interface {
 }
 
 // StartSubscriber subscribes to the EventBus, filters for EventNotification events,
-// converts them to NotificationRecords, coalesces rapid-fire events for the same
-// (sessionID, notificationType) key within a 500ms window, and flushes them to the store.
+// converts them to NotificationRecords, coalesces rapid-fire events with the same
+// coalesceKey within a 500ms window, and flushes them to the store in publish order.
 // It stops when the context is canceled, flushing any remaining buffered records.
 //
 // The returned channel is closed once the subscriber goroutine has exited, after
@@ -56,15 +59,22 @@ func StartSubscriberWithInterval(ctx context.Context, bus *events.EventBus, stor
 	return done
 }
 
-// coalescingBuffer holds the latest record per (sessionID, notificationType) key
-// until flushed to the store. Used only from the subscriber goroutine.
+// coalescingBuffer holds the latest record per coalesceKey until flushed to the
+// store. Used only from the subscriber goroutine.
 type coalescingBuffer struct {
 	store   Appender
-	records map[string]*NotificationRecord
+	records map[string]bufferedRecord
+	added   uint64
+}
+
+// bufferedRecord remembers when its key was last published, so a flush keeps publish order.
+type bufferedRecord struct {
+	record *NotificationRecord
+	seq    uint64
 }
 
 func newCoalescingBuffer(store Appender) *coalescingBuffer {
-	return &coalescingBuffer{store: store, records: make(map[string]*NotificationRecord)}
+	return &coalescingBuffer{store: store, records: make(map[string]bufferedRecord)}
 }
 
 // add buffers the record for a notification event (latest wins) and reports
@@ -77,16 +87,19 @@ func (b *coalescingBuffer) add(event *events.Event) (full bool) {
 	if record == nil {
 		return false
 	}
-	b.records[coalesceKey(record)] = record
+	b.added++
+	b.records[coalesceKey(record)] = bufferedRecord{record: record, seq: b.added}
 	return len(b.records) >= maxBufferSize
 }
 
+// flush appends in publish order: the store lists newest-first by append order.
 func (b *coalescingBuffer) flush() {
-	for key, record := range b.records {
-		if err := b.store.Append(record); err != nil {
+	pending := slices.SortedFunc(maps.Values(b.records), func(x, y bufferedRecord) int { return cmp.Compare(x.seq, y.seq) })
+	clear(b.records)
+	for _, p := range pending {
+		if err := b.store.Append(p.record); err != nil {
 			log.Error("NotificationSubscriber failed to append notification", "err", err)
 		}
-		delete(b.records, key)
 	}
 }
 
