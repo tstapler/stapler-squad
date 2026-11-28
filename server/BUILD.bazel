@@ -191,6 +191,7 @@ go_library(
         "//session/search",
         "//session/sessionpr",
         "//session/sshremote",
+        "//session/sshtransport",
         "//session/stagecfg",
         "//session/streamhub",
         "//session/summaries",
