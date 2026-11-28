@@ -17,12 +17,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -72,19 +74,19 @@ func (r reasonSignature) key(pr githubpkg.LinkKey) string {
 	for _, h := range r.headers {
 		names = append(names, canonicalReasonForHeader(h))
 	}
-	return access.GuardSignature(pr, access.ReasonSetSignature(services.DropSubsumedChangesRequested(names)...))
+	return access.GuardSignature(pr, access.ReasonSetSignature(prs.DropSubsumedChangesRequested(names)...))
 }
 
 func canonicalReasonForHeader(h string) string {
 	switch {
 	case h == conflictHeader:
-		return services.ReasonNameMergeConflict
+		return prs.ReasonNameMergeConflict
 	case h == "## Failing CI checks":
-		return services.ReasonNameFailingChecks
+		return prs.ReasonNameFailingChecks
 	case strings.HasPrefix(h, "## Review: changes requested"):
-		return services.ReasonNameChangesRequested
+		return prs.ReasonNameChangesRequested
 	case h == "## Reviewer comments", h == "## PR comments":
-		return services.ReasonNameUnresolvedThreads
+		return prs.ReasonNameUnresolvedThreads
 	default:
 		return "other:" + h
 	}
@@ -351,15 +353,15 @@ func (s *BacklogService) steerActiveSessionForPRFix(ctx context.Context, itemID,
 	message := buildSteerMessage(program, fixContext)
 	outcome, deliverErr := s.sessionSteerer.SteerSessionGuarded(ctx, activeSessionUUID, candidate.key(s.prLinkKeyForItem(ctx, itemID)), message)
 	switch outcome {
-	case services.SteerGuardBusy, services.SteerDuplicate, services.SteerCoolingDown:
+	case access.SteerGuardBusy, access.SteerDuplicate, access.SteerCoolingDown:
 		// A manual nudge is in flight, just landed, or a just-failed write is cooling down; not a failure, retry next tick.
 		log.InfoLog().Printf("[AutoReopenForPRFix] steer for item=%s skipped by nudge guard (outcome=%s); retrying next tick", itemID, outcome)
 		return
-	case services.SteerBusy, services.SteerNoStatusSource, services.SteerNotTracked:
+	case access.SteerBusy, access.SteerNoStatusSource, access.SteerNotTracked:
 		// Session stopped being safely writable after the IsReadyForSteer check above.
 		s.degradeToRespawnBlocked(ctx, itemID, itemTitle, currentStatus, activeSessionUUID)
 		return
-	case services.SteerUnspecified:
+	case access.SteerUnspecified:
 		// An unset outcome must never read as delivered.
 		if deliverErr == nil {
 			deliverErr = errors.New("guarded steer returned an unspecified outcome")
@@ -482,7 +484,7 @@ func (s *BacklogService) notifyActiveSessionSteered(ctx context.Context, itemID,
 		s.eventBus.Publish(events.NewNotificationEvent(
 			itemID, "", uuid.New().String(),
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO),
-			services.DerivePriority(false, false), // urgent, important — success path, purely informational
+			notify.DerivePriority(false, false), // urgent, important — success path, purely informational
 			fmt.Sprintf("Steered active session — %s has %s", itemTitle, reasonPhrase),
 			fmt.Sprintf("%s — session %s was steered for %s.", itemTitle, activeSessionUUID, reasonPhrase),
 			map[string]string{"item_id": itemID},
@@ -511,7 +513,7 @@ func (s *BacklogService) notifyActiveSessionSteered(ctx context.Context, itemID,
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-		services.DerivePriority(false, true), // urgent, important — the only terminal signal the operator gets for this failure, but not time-critical
+		notify.DerivePriority(false, true), // urgent, important — the only terminal signal the operator gets for this failure, but not time-critical
 		fmt.Sprintf("Failed to steer active session — %s needs attention for %s", itemTitle, reasonPhrase),
 		body,
 		map[string]string{"item_id": itemID},

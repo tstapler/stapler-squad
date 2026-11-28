@@ -30,6 +30,24 @@ const (
 	fixturePkgSuffix = "/server/deliverygate/testdata/sinkfixture"
 )
 
+// notificationPackages publish notifications without naming
+// events.EventNotification (split out of server/services), so every Subscribe in
+// them is listed all the same.
+var notificationPackages = map[string]bool{
+	svcPkgPath:                     true, // publishes notifications; the converter that named the type is in sessionstream
+	svcPkgPath + "/sessionstream":  true,
+	svcPkgPath + "/approvals":      true,
+	svcPkgPath + "/autonomysvc":    true,
+	svcPkgPath + "/capacity":       true,
+	svcPkgPath + "/notify":         true,
+	svcPkgPath + "/notifyactions":  true,
+	svcPkgPath + "/prs":            true,
+	svcPkgPath + "/workflowrpc":    true,
+	svcPkgPath + "/reviewqueuerpc": true,
+	svcPkgPath + "/checkpointrpc":  true,
+	svcPkgPath + "/wakerpc":        true,
+}
+
 // finding is one scan hit, keyed "<kind>: <package path>.<identifier>".
 type finding string
 
@@ -45,11 +63,10 @@ var reviewedConsumers = map[finding]string{
 	"consumer: " + notifPkgPath + ".StartSubscriberWithInterval": "history store ingest; sits behind the bus publish filter",
 	"consumer: " + pushPkgPath + ".StartDeliverySubscriber":      "push fan-out; sits behind the bus publish filter plus the status-change gate",
 
-	// server/services references EventNotification (event_converter, producers),
-	// so every Subscribe there is listed; only WatchSessions forwards it.
-	"consumer: " + svcPkgPath + ".WatchSessions":  "forwards EventNotification to connected clients via event_converter (toasts); sits behind the bus publish filter",
-	"consumer: " + svcPkgPath + ".watchWorkflows": "workflow stream; ignores notifications",
-	"consumer: " + svcPkgPath + ".Run":            "guidance session reaper; reacts only to session deleted/archived events, ignores notifications",
+	// sessionstream references EventNotification (event_converter), so every
+	// Subscribe there is listed; only WatchSessions forwards it.
+	"consumer: " + svcPkgPath + "/sessionstream.WatchSessions": "forwards EventNotification to connected clients via event_converter (toasts); sits behind the bus publish filter",
+	"consumer: " + svcPkgPath + "/workflowrpc.watchWorkflows":  "workflow stream; ignores notifications",
 }
 
 // reviewedAppendCallers are the concrete NotificationHistoryStore.Append* call
@@ -62,7 +79,7 @@ var reviewedAppendCallers = map[finding]string{}
 var reviewedRawHiddenReads = map[finding]string{
 	"hidden: " + modulePath + "/server/services.instanceMatchesListFilters":    "session-list include_hidden filtering, not notification delivery",
 	"hidden: " + modulePath + "/server/services.externalMatchesListFilters":    "session-list include_hidden filtering for external sessions, not notification delivery",
-	"hidden: " + modulePath + "/server/services.WatchSessions":                 "session-stream include_hidden filtering, not notification delivery",
+	"hidden: " + modulePath + "/server/services/sessionstream.WatchSessions":   "session-stream include_hidden filtering, not notification delivery",
 	"hidden: " + modulePath + "/server/services/searchrpc.isAutomationSession": "automation-session classification",
 }
 
@@ -178,7 +195,7 @@ func scanFuncs(p *packages.Package, res scanResult, onlyServer bool) {
 	// events.EventNotification anywhere (the switch may sit in a helper or
 	// another file). Broad on purpose: a new Subscribe in such a package must be
 	// reviewed, even when it only wants other event types.
-	refsNotification := false
+	refsNotification := notificationPackages[p.PkgPath]
 	for _, f := range p.Syntax {
 		refsNotification = refsNotification || fileReferences(p, f, "EventNotification", eventsPkgPath, serverEventsPath)
 	}
@@ -290,10 +307,40 @@ func TestSinkGuard_ShouldRequireAllowlistReason_WhenNotifierImplEventNotificatio
 			product = append(product, p)
 		}
 	}
+	loaded := map[string]bool{}
+	for _, p := range product {
+		loaded[p.PkgPath] = true
+	}
+	for path := range notificationPackages {
+		if !loaded[path] {
+			t.Errorf("notificationPackages entry is stale (package not found): %s", path)
+		}
+	}
 	res := scan(t, product, false)
 	assertCovered(t, "notifier implementation", res.notifiers, reviewedNotifiers)
 	assertCovered(t, "EventNotification consumer", res.consumers, reviewedConsumers)
 	assertCovered(t, "NotificationHistoryStore.Append* caller", res.appendCallers, reviewedAppendCallers)
+}
+
+// A package in notificationPackages has every Subscribe listed even though it
+// never names events.EventNotification.
+func TestSinkGuard_ShouldListSubscribe_WhenPackageIsDeclaredNotificationHandling(t *testing.T) {
+	for _, leaf := range []string{"", "/sessionstream", "/approvals", "/autonomysvc", "/capacity", "/notify", "/notifyactions", "/prs", "/workflowrpc", "/reviewqueuerpc", "/checkpointrpc", "/wakerpc"} {
+		if !notificationPackages[svcPkgPath+leaf] {
+			t.Errorf("server/services%s must stay in notificationPackages", leaf)
+		}
+	}
+	quiet := modulePath + "/server/deliverygate/testdata/sinkfixture/quiet"
+	pkgs := loadPackages(t, "./server/deliverygate/testdata/sinkfixture/quiet")
+	want := finding("consumer: " + quiet + ".Listen")
+	if got := scan(t, pkgs, false).consumers; got[want] {
+		t.Fatalf("fixture must not be found by the EventNotification rule alone: %v", sortedKeys(got))
+	}
+	notificationPackages[quiet] = true
+	defer delete(notificationPackages, quiet)
+	if got := scan(t, pkgs, false).consumers; !got[want] {
+		t.Errorf("scan missed %s; found %v", want, sortedKeys(got))
+	}
 }
 
 // T-MX-07: raw session.Instance.Hidden reads in server non-test code are

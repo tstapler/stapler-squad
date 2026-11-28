@@ -661,7 +661,7 @@ func TestReviewQueuePoller_SkipIdleSession_StaysSuppressedAcrossPolls(t *testing
 	}
 
 	// Simulate the user clicking "Skip". The real skip handler
-	// (server/services/review_queue_service.go's AcknowledgeSession) calls exactly this
+	// (server/services/reviewqueuerpc/review_queue_service.go's AcknowledgeSession) calls exactly this
 	// method on the live instance — reuse it rather than reinventing the acknowledgment
 	// mechanism by poking timestamp fields directly.
 	inst.MarkAcknowledged()
@@ -1253,7 +1253,7 @@ func (s *stubApprovalMetadataProvider) GetApprovalMetadataBySession(sessionID st
 // TestReviewQueuePoller_EnrichesApprovalMetadata_ByUUID is the regression test for the bug
 // fixed alongside this test: ApprovalHandler.resolveSessionID stores PendingApproval.SessionID
 // keyed by the session's UUID (Title only as a fallback when no UUID exists — see
-// approval_handler.go's stableIDForData), but checkSession's enrichment step queried the
+// notify.StableIDForData), but checkSession's enrichment step queried the
 // provider by snap.Title. That mismatch silently dropped pending_approval_id (and therefore
 // the escalation reason) from every real queue item. This test seeds the stub provider ONLY
 // under the UUID key — pre-fix, the first (and only) lookup by Title would find nothing and

@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
 
 	connect "connectrpc.com/connect"
 	"github.com/creack/pty"
@@ -33,6 +34,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/rules"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -138,7 +140,7 @@ func TestCreateSession_should_ReturnAlreadyExists_When_TitleDuplicates(t *testin
 // TestCreateSession_should_ReturnWithinSLO_When_GithubURLResolutionIsSlow is
 // the anchor scenario for Epic 2.1 Story 2.1.1: instance
 // construction+save+publish must happen before the GitHub-URL clone runs, so
-// the RPC returns fast (well within createSessionTimeout's 150s budget --
+// the RPC returns fast (well within CreateSessionTimeout's 150s budget --
 // this asserts a much tighter practical bound) with status=CREATING and a
 // non-empty creation_progress, even though the injected githubResolver won't
 // return for several seconds. It also confirms the deferred clone actually
@@ -551,7 +553,7 @@ func TestCleanupPartialCreation_should_ReturnNil_When_NoWorktreeOrTmuxExists(t *
 
 	inst := &instance.Instance{Title: "cleanup-noop-test"}
 
-	err := cleanupPartialCreation(inst, false)
+	err := sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.NoError(t, err)
 }
@@ -563,7 +565,7 @@ func TestCleanupPartialCreation_should_ReturnNil_When_NoWorktreeOrTmuxExists(t *
 func TestCleanupPartialCreation_should_RemoveWorktree_When_CreatedBeforeTmuxStartup(t *testing.T) {
 	t.Parallel()
 
-	repoDir := newDraftPRTestRepo(t)
+	repoDir := svctest.NewDraftPRTestRepo(t)
 	wt, _, err := git.NewGitWorktree(repoDir, "cleanup-worktree-test")
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
@@ -571,7 +573,7 @@ func TestCleanupPartialCreation_should_RemoveWorktree_When_CreatedBeforeTmuxStar
 	inst := &instance.Instance{Title: "cleanup-worktree-test"}
 	inst.SetGitWorktree(wt) // also sets started=true — see SetGitWorktree's doc comment
 
-	err = cleanupPartialCreation(inst, false)
+	err = sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.NoError(t, err)
 	_, statErr := os.Stat(wt.GetWorktreePath())
@@ -586,7 +588,7 @@ func TestCleanupPartialCreation_should_RemoveWorktree_When_CreatedBeforeTmuxStar
 func TestCleanupPartialCreation_should_BeIdempotent_When_CalledTwice(t *testing.T) {
 	t.Parallel()
 
-	repoDir := newDraftPRTestRepo(t)
+	repoDir := svctest.NewDraftPRTestRepo(t)
 	wt, _, err := git.NewGitWorktree(repoDir, "cleanup-idempotent-test")
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
@@ -594,8 +596,8 @@ func TestCleanupPartialCreation_should_BeIdempotent_When_CalledTwice(t *testing.
 	inst := &instance.Instance{Title: "cleanup-idempotent-test"}
 	inst.SetGitWorktree(wt)
 
-	require.NoError(t, cleanupPartialCreation(inst, false))
-	err = cleanupPartialCreation(inst, false)
+	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, false))
+	err = sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.NoError(t, err, "second call must be a no-op, not an error, once resources are already gone")
 	_, statErr := os.Stat(wt.GetWorktreePath())
@@ -619,7 +621,7 @@ func TestCleanupPartialCreation_should_BeIdempotent_When_CalledTwice(t *testing.
 func TestCleanupPartialCreation_should_NotDeleteWorktree_When_ItLooksAliveDespiteNotStartedStatus(t *testing.T) {
 	t.Parallel()
 
-	repoDir := newDraftPRTestRepo(t)
+	repoDir := svctest.NewDraftPRTestRepo(t)
 	wt, _, err := git.NewGitWorktree(repoDir, "cleanup-alive-worktree-test")
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
@@ -630,7 +632,7 @@ func TestCleanupPartialCreation_should_NotDeleteWorktree_When_ItLooksAliveDespit
 	require.False(t, inst.Started(), "test setup must reproduce Started()==false with a live worktree still attached")
 	require.Equal(t, domain.Creating, inst.Status, "RecoverFromStopped resets Stopped to Creating")
 
-	err = cleanupPartialCreation(inst, false)
+	err = sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.NoError(t, err)
 	_, statErr := os.Stat(wt.GetWorktreePath())
@@ -659,7 +661,7 @@ func TestCleanupPartialCreation_should_NotKillTmuxSession_When_ItLooksAliveDespi
 	require.False(t, inst.Started(), "test setup must reproduce Started()==false with a live tmux session still attached")
 	require.True(t, inst.TmuxSessionExists(), "test setup must have a genuinely alive tmux session")
 
-	err := cleanupPartialCreation(inst, false)
+	err := sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.NoError(t, err)
 	assert.True(t, inst.TmuxSessionExists(), "tmux session must NOT be killed: it looks alive, so the guard must skip the destructive KillSession call")
@@ -690,7 +692,7 @@ func TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted(t *test
 
 	driver.StartSessionDriverForTest(t, inst, t.TempDir())
 
-	err := cleanupPartialCreation(inst, false)
+	err := sessioncreate.CleanupPartialCreation(inst, false)
 	require.NoError(t, err)
 	assert.True(t, inst.TmuxSessionExists(), "tmux session must survive: this test isolates the driver, not the defense-in-depth kill guard")
 
@@ -3376,7 +3378,7 @@ func TestCreateDirectorySession_HonorsSessionNameOverrideMap(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(testDir, "config.json"),
 		[]byte(`{"default_program": "claude", "feature_flags": {"tymux": true}, "tymux_session_overrides": {"`+sessionKey+`": false}}`), 0o644))
 
-	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), SessionSpawnOptions{Title: title, OneShot: true})
+	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), domain.SessionSpawnOptions{Title: title, OneShot: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = inst.Destroy() })
 
@@ -3400,7 +3402,7 @@ func TestCreateWorktreeSession_HonorsSessionNameOverrideMap(t *testing.T) {
 	worktreePath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, worktreePath)
 
-	inst, err := svc.CreateWorktreeSession(context.Background(), t.TempDir(), worktreePath, SessionSpawnOptions{Title: title, OneShot: true})
+	inst, err := svc.CreateWorktreeSession(context.Background(), t.TempDir(), worktreePath, domain.SessionSpawnOptions{Title: title, OneShot: true})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = inst.Destroy() })
 
@@ -3425,7 +3427,7 @@ func TestCreateDirectorySession_should_SetProgramFromOverride_When_ProgramOverri
 	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
 
-	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), SessionSpawnOptions{
+	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), domain.SessionSpawnOptions{
 		Title: "program-override-directory-session", Prompt: "do the thing", OneShot: true, ProgramOverride: "claude --model claude-sonnet-4-6",
 	})
 	require.NoError(t, err)
@@ -3448,7 +3450,7 @@ func TestCreateDirectorySession_should_UseResolvedProgram_When_ProgramOverrideEm
 	svctest.WithIsolatedStateDirPath(t, testDir)
 	require.NoError(t, os.WriteFile(filepath.Join(testDir, "config.json"), []byte(`{"default_program": "claude"}`), 0o644))
 
-	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), SessionSpawnOptions{
+	inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), domain.SessionSpawnOptions{
 		Title: "no-override-directory-session", Prompt: "do the thing", OneShot: true,
 	})
 	require.NoError(t, err)
@@ -3467,7 +3469,7 @@ func TestCreateWorktreeSession_should_SetProgramFromOverride_When_ProgramOverrid
 	worktreePath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, worktreePath)
 
-	inst, err := svc.CreateWorktreeSession(context.Background(), t.TempDir(), worktreePath, SessionSpawnOptions{
+	inst, err := svc.CreateWorktreeSession(context.Background(), t.TempDir(), worktreePath, domain.SessionSpawnOptions{
 		Title: "program-override-worktree-session", Prompt: "do the thing", OneShot: true, ProgramOverride: "claude --model claude-sonnet-4-6",
 	})
 	require.NoError(t, err)
@@ -3851,7 +3853,7 @@ func TestSpawnDiagnosticSession_RestrictsAllowedTools(t *testing.T) {
 	t.Cleanup(func() { _ = inst.Destroy() })
 
 	assert.Equal(t, instance.CategoryBacklog, inst.Category)
-	assert.Equal(t, diagnosticSessionAllowedTools, inst.AllowedTools)
+	assert.Equal(t, sessioncreate.DiagnosticSessionAllowedTools, inst.AllowedTools)
 	assert.NotContains(t, inst.AllowedTools, "write_to_session", "diagnostic sessions must not be allowed the general-purpose terminal-control tools")
 }
 
@@ -4212,7 +4214,7 @@ func TestSessionService_Shutdown_StopsAnalyticsFlushGoroutine(t *testing.T) {
 	require.NotPanics(t, svc.Shutdown, "a second Shutdown() call must be idempotent")
 
 	require.NotPanics(t, func() {
-		store.Record(AnalyticsEntry{SessionID: "sess-1", ToolName: "Bash"})
+		store.Record(rules.AnalyticsEntry{SessionID: "sess-1", ToolName: "Bash"})
 	}, "Record() after Shutdown() must stay a silent no-op, not panic")
 }
 
@@ -4263,9 +4265,8 @@ func TestNewSessionService_ClaudeSettingsWatcherWiredAndReachable(t *testing.T) 
 
 // TestNewSessionService_WiresApprovalServiceIntoRulesService is the
 // construction-order regression guard for Task 2.1.2b (validation.md Scope 4 /
-// Epic 2.1.2 — "gap — add"): after NewSessionService returns, rulesSvc's
-// approvalSvc field must be non-nil, so a future edit can't silently drop the
-// rulesSvc.SetApprovalService(approvalSvc) call without a test noticing.
+// Epic 2.1.2 — "gap — add"): a reconciliation pass only reaches the pending
+// approvals if NewSessionService passed the approval service to the rules service.
 func TestNewSessionService_WiresApprovalServiceIntoRulesService(t *testing.T) {
 	home := t.TempDir()
 	svctest.WithFakeHomePath(t, home)
@@ -4276,7 +4277,16 @@ func TestNewSessionService_WiresApprovalServiceIntoRulesService(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	require.NotNil(t, svc.rulesSvc)
-	assert.NotNil(t, svc.rulesSvc.approvalSvc, "rulesSvc.approvalSvc must be wired by NewSessionService")
+	pending := bashApproval("appr-wiring", "sess", "wiringprobe run", time.Now())
+	require.NoError(t, svc.GetApprovalStore().Create(pending))
+	svc.GetClassifier().ReplaceRules([]classifier.Rule{{
+		RuleMeta: classifier.RuleMeta{ID: "all-bash", Name: "All Bash", Enabled: true, Source: "user", Priority: 999},
+		ToolName: "Bash", Decision: classifier.AutoAllow,
+	}})
+	svc.rulesSvc.ReconcileNow()
+
+	_, stillPending := svc.GetApprovalStore().Get(pending.ID)
+	assert.False(t, stillPending, "the approval service must be wired into the rules service")
 }
 
 // TestLoadClaudeSettingsRulesAtStartup_CwdEqualsHome_NoDuplicateClaudeSettingsRules is the
@@ -4914,7 +4924,7 @@ func assertReachesActiveViaPipeline(t *testing.T, svc *SessionService, created *
 	require.NotEmpty(t, created.CreationProgress,
 		"CreateSession's synchronous response must publish an initial creation_progress message")
 
-	outcome, err := svc.awaitCreationTerminal(context.Background(), created.Id, awaitTimeout, pollInterval)
+	outcome, err := svc.AwaitCreationTerminal(context.Background(), created.Id, awaitTimeout)
 	require.NoError(t, err, "AwaitCreationTerminal must not error before the pipeline reaches a terminal status")
 	assert.Equal(t, domain.Active, outcome.Status,
 		"session must reach Active via the Background Resolution Pipeline, not %v (failure_reason=%q)",
@@ -4930,7 +4940,7 @@ func assertReachesActiveViaPipeline(t *testing.T, svc *SessionService, created *
 // TestCreateSession_should_ReachActiveViaPipeline above, which is the
 // plan's own named highest-risk mode) rather than hand-setting the field on
 // a fixture, so it actually exercises setPhase's storage.UpdateInstance
-// call in session_creation_pipeline.go.
+// call in sessioncreate/pipeline.go.
 func TestCreateSession_should_PersistCreationProgressUpdatedAt_When_PhaseTransitionsBeforeStarted(t *testing.T) {
 	const awaitTimeout = 30 * time.Second
 	const awaitPollInterval = 20 * time.Millisecond
@@ -4951,7 +4961,7 @@ func TestCreateSession_should_PersistCreationProgressUpdatedAt_When_PhaseTransit
 	// worktree...") both run, and are both persisted via setPhase's
 	// storage.UpdateInstance call, before Start() -- which flips
 	// Started()==true -- is ever invoked (see
-	// session_creation_pipeline.go's phase ordering). Capturing phase count
+	// sessioncreate/pipeline.go's phase ordering). Capturing phase count
 	// here (mirroring ModeIsRestart's own technique) proves at least one such
 	// pre-Started transition actually happened in this run, not just that
 	// the schema supports it.
@@ -5040,6 +5050,24 @@ func TestSessionService_ListTaggingRules_should_ReturnUpsertedRule_When_UpsertTa
 		}
 	}
 	assert.True(t, found, "expected a rule with output_tag=Hotfix in ListTaggingRules, got: %+v", listResp.Msg.GetRules())
+}
+
+// Pins the taggingrules.FireCounter wiring: the service must be built with the analytics store.
+func TestSessionService_ListTaggingRules_should_ReportFireCount_When_RuleFired(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := NewSessionService(storage, events.NewEventBus(100))
+	t.Cleanup(func() { svc.Shutdown() })
+	require.NoError(t, storage.RecordTaggingRuleFire(context.Background(), "seed-tag-bugfix", time.Now()))
+
+	listResp, err := svc.ListTaggingRules(context.Background(), connect.NewRequest(&sessionv1.ListTaggingRulesRequest{}))
+	require.NoError(t, err)
+
+	fires := map[string]int32{}
+	for _, r := range listResp.Msg.GetRules() {
+		fires[r.GetId()] = r.GetFireCount_7D()
+	}
+	assert.Equal(t, int32(1), fires["seed-tag-bugfix"])
 }
 
 // TestSessionService_UpsertTaggingRule_should_ReturnValidationError_When_OutputTagEmpty

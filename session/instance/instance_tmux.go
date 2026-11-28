@@ -828,10 +828,10 @@ func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
 		var session *tmux.TmuxSession
 		if snap.TmuxServerSocket != "" {
 			// nil registry: a reconnect loop on isolated sockets causes intermittent "exit status 1".
-			session = tmux.NewTmuxSessionWithServerSocket(snap.Title, program, tmuxPrefix, snap.TmuxServerSocket,
+			session = tmux.NewTmuxSessionWithServerSocket(snap.TmuxNameTitle(), program, tmuxPrefix, snap.TmuxServerSocket,
 				append([]tmux.TmuxSessionOption{tmux.WithRegistry(nil)}, opts...)...)
 		} else {
-			session = tmux.NewTmuxSessionWithPrefix(snap.Title, program, tmuxPrefix, opts...)
+			session = tmux.NewTmuxSessionWithPrefix(snap.TmuxNameTitle(), program, tmuxPrefix, opts...)
 		}
 		if extraEnv := i.buildExtraEnv(); len(extraEnv) > 0 {
 			session.SetExtraEnv(extraEnv)
@@ -869,7 +869,7 @@ func (i *Instance) updateProcessManagerForRestart(migrating bool, backendOverrid
 	// ProcessManager via the same factory CreateSession uses.
 	newPM, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{
 		Backend:      backendOverride,
-		SessionName:  i.Title,
+		SessionName:  i.Snapshot().TmuxNameTitle(),
 		Program:      ShellString(command),
 		Command:      command,
 		Prefix:       tmuxPrefix,
@@ -988,7 +988,7 @@ func (i *Instance) KillExternalSession() error {
 // HasUpdated reports whether terminal content has changed since the last check.
 // Returns (updated, hasPrompt) and side-effects terminal timestamps on change.
 func (i *Instance) HasUpdated() (updated bool, hasPrompt bool) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return false, false
 	}
 
@@ -1029,7 +1029,7 @@ func (i *Instance) Attach() (chan struct{}, error) {
 
 // SetPreviewSize sets the detached terminal dimensions for preview rendering.
 func (i *Instance) SetPreviewSize(width, height int) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return fmt.Errorf("cannot set preview size for instance that has not been started or " +
 			"is paused")
 	}
@@ -1111,7 +1111,7 @@ func (i *Instance) TmuxSessionExists() bool {
 // reconcileSessions Hibernated-but-alive and Crashed-but-alive cases exist as the
 // safety net for exactly that scenario.
 func (i *Instance) TmuxAlive() bool {
-	if i.Status == domain.Paused || i.Status == domain.Stopped || !i.started.Load() || !i.pm().HasSession() {
+	if status := i.gateStatus(); status == domain.Paused || status == domain.Stopped || !i.started.Load() || !i.pm().HasSession() {
 		return false
 	}
 	return i.pm().IsAlive()
@@ -1208,7 +1208,7 @@ func (i *Instance) PrepareRetainedTerminalView(ctx context.Context) (handled boo
 
 // terminalScreenReady separates retained-screen reads from process/input readiness.
 func (i *Instance) terminalScreenReady() bool {
-	if i.Snapshot().Status == domain.Paused {
+	if i.gateStatus() == domain.Paused {
 		return false
 	}
 	if i.started.Load() {
@@ -1418,7 +1418,7 @@ func (i *Instance) ResizePTYContext(ctx context.Context, cols, rows int) error {
 // This is a simple wrapper around TmuxSession.CapturePaneContent() for compatibility
 // with the terminal WebSocket handlers.
 func (i *Instance) CapturePaneContent() (string, error) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
 	return i.pm().CapturePaneContent()
@@ -1437,7 +1437,7 @@ const terminalResyncExecGateFastLaneFlagName = "terminal:resync-exec-gate-fast-l
 // non-tmux-backed instances (there is no fast lane to reach there, and the
 // plain call is a correct, if unoptimized, behavior).
 func (i *Instance) CapturePaneContentPriority() (string, error) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
 	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
@@ -1744,7 +1744,7 @@ func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
 // skip-and-retry branch (hub.go) couldn't recognize, plus logged a spurious
 // WARN on every restart.
 func (i *Instance) SetWindowSize(cols, rows int) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return streamhub.ErrSessionNotStarted
 	}
 	if i.pm().HasSession() {
@@ -1813,7 +1813,7 @@ func BuildSubmittableInputAndSubmit(input string) string {
 
 // SendKeys sends keys to the tmux session.
 func (i *Instance) SendKeys(keys string) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return fmt.Errorf("cannot send keys to instance that has not been started or is paused")
 	}
 	_, err := i.pm().SendKeys(keys)
@@ -1824,7 +1824,7 @@ func (i *Instance) SendKeys(keys string) error {
 // that provably wrote nothing (0, err) from one that may have written. Its only
 // caller is SubmitReplyOnce.
 func (i *Instance) SendKeysN(keys string) (int, error) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return 0, fmt.Errorf("cannot send keys to instance that has not been started or is paused")
 	}
 	return i.pm().SendKeys(keys)
@@ -1833,7 +1833,7 @@ func (i *Instance) SendKeysN(keys string) (int, error) {
 // SendInputViaControlMode sends raw bytes through the existing control mode connection,
 // avoiding the subprocess spawn overhead and timeout risk of exec.CommandContext.
 func (i *Instance) SendInputViaControlMode(ctx context.Context, data []byte) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return fmt.Errorf("cannot send input to instance that has not been started or is paused")
 	}
 	return i.pm().SendInputViaControlMode(ctx, data)

@@ -25,7 +25,7 @@ import (
 // this change (inst.Start(true) ran with no context deadline threaded into
 // its GitHub/worktree/tmux calls at all) -- 150s is therefore a new,
 // deliberately chosen cap, picked to align with the frontend's own SLO
-// expectation for CreateSession (createSessionTimeout in
+// expectation for CreateSession (CreateSessionTimeout in
 // server/services/session_service.go), not a preservation of a prior bound.
 // Intentionally shorter than the pipeline's own maxCreationResolutionTimeout
 // (10 min) so a genuinely slow pipeline degrades to the "still creating"
@@ -153,7 +153,7 @@ func (lh *lifecycleHandlers) createSession(ctx context.Context, req mcpgo.CallTo
 // call this directly with a much shorter timeout to exercise the
 // still_creating outcome (Story 2.3.4) without waiting out the real 150s
 // bound — the same interval-parameterized-implementation seam
-// AwaitCreationTerminal itself uses (server/services/session_creation_await.go).
+// AwaitCreationTerminal itself uses (server/services/sessioncreate/await.go).
 func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, req mcpgo.CallToolRequest, awaitTimeout time.Duration) (*mcpgo.CallToolResult, error) {
 	if !lh.createLimiter.allow("global") {
 		return errResult(ErrRateLimitExceeded, "create_session rate limit exceeded (max 3 per minute)",
@@ -320,13 +320,31 @@ func mcpSessionTypeToProto(sessionTypeStr string) (sessionv1.SessionType, error)
 // that slips past this pre-check (async-session-creation Epic 2.3, Story 2.3.1); a
 // SetTitleDirect caller has no such backstop, so callers of this helper on the rename
 // path must treat it as authoritative, not just a fast-path optimization.
+// renameStoredSession renames the live instance and its row, keyed on the old title.
+// A session with no row yet is only renamed in memory; the caller's save creates it.
+func renameStoredSession(store session.InstanceStore, inst *instance.Instance, title string) error {
+	oldTitle := inst.Title
+	inst.SetTitleDirect(title)
+	_, err := store.FindInstanceDataByID(oldTitle)
+	if errors.Is(err, domain.ErrInstanceDataNotFound) {
+		return nil
+	}
+	if err == nil {
+		err = store.UpdateInstanceMetadata(oldTitle, &title, nil, nil, nil)
+	}
+	if err != nil {
+		inst.SetTitleDirect(oldTitle)
+	}
+	return err
+}
+
 func titleCollisionResult(store session.InstanceStore, title string) *mcpgo.CallToolResult {
 	existing, err := store.ListInstanceData()
 	if err != nil {
 		return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), "")
 	}
 	for _, data := range existing {
-		if data.Title == title {
+		if data.ClaimsTitle(title) {
 			return errResult(ErrInvalidArgument, fmt.Sprintf("session with title %q already exists", title),
 				"Choose a different title.")
 		}
@@ -596,7 +614,11 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 		if errRes := titleCollisionResult(lh.store, title); errRes != nil {
 			return errRes, nil
 		}
-		inst.SetTitleDirect(title)
+		// Rename the row under its old title first: SaveInstances below looks rows up by
+		// title and would otherwise create a second row, orphaning the original.
+		if err := renameStoredSession(lh.store, inst, title); err != nil {
+			return errResult(ErrInternalError, fmt.Sprintf("rename: %v", err), ""), nil
+		}
 	}
 	if rawTags, ok := args["tags"]; ok {
 		var tags []string

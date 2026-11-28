@@ -28,6 +28,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/reviewqueue"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/errorregistry"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/external"
@@ -75,7 +77,7 @@ func newNarrowServerDeps(t *testing.T) *server.ServerDependencies {
 	sessionService := services.NewSessionService(storage, eventBus)
 	t.Cleanup(sessionService.Shutdown)
 
-	errorRegistry := services.NewErrorRegistry(storage.GetEntClient(), true)
+	errorRegistry := errorregistry.NewErrorRegistry(storage.GetEntClient(), true)
 	sessionService.SetErrorRegistry(errorRegistry)
 
 	statusManager := instance.NewInstanceStatusManager()
@@ -174,14 +176,14 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 	// the server; left set, they make later launch commands reference a proof
 	// config file instead of inlining the MCP URL (breaks -count>1 reruns of
 	// the *Wires*Provider tests, which assert on the inline URL).
-	prevProofs := services.DefaultMcpProofs()
+	prevProofs := approvals.DefaultMcpProofs()
 	t.Cleanup(func() {
-		services.SetDefaultMcpProofs(prevProofs)
+		approvals.SetDefaultMcpProofs(prevProofs)
 		instance.SetMCPProofProvider(nil)
 	})
 	// wireDepsIntoServer unconditionally calls SessionService.SetLifecycleContext,
 	// which starts CapacityMonitor's real Anthropic/Gemini QueryLimits polling
-	// (server/services/capacity_monitor.go, session_service.go:1387-1389) --
+	// (server/services/capacity/capacity_monitor.go, session_service.go:1387-1389) --
 	// independent of how ServerDependencies was constructed, so narrowing
 	// deps construction alone doesn't stop it. CapacityMonitor only makes an
 	// outbound HTTP call when CredentialChain.Resolve actually finds a

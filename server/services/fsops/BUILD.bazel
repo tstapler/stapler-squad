@@ -4,10 +4,12 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "fsops",
     srcs = [
+        "dir_cache.go",
         "dup_fd_unix.go",
         "dup_fd_windows.go",
         "exec_unix.go",
         "exec_windows.go",
+        "expand_tilde.go",
         "file_atomic.go",
         "file_backend.go",
         "file_backend_mem.go",
@@ -35,6 +37,7 @@ go_library(
         "@com_connectrpc_connect//:connect",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_metric//:metric",
+        "@org_golang_google_protobuf//proto",
     ] + select({
         "@rules_go//go/platform:windows": [
             "@org_golang_x_sys//windows",
@@ -52,6 +55,8 @@ alias(
 go_test(
     name = "fsops_test",
     srcs = [
+        "dir_cache_test.go",
+        "expand_tilde_test.go",
         "file_atomic_test.go",
         "file_backend_test.go",
         "file_codec_test.go",
@@ -60,6 +65,7 @@ go_test(
         "kernel_test.go",
         "path_resolver_test.go",
         "resolver_golden_test.go",
+        "target_directory_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":fsops"],
@@ -68,6 +74,7 @@ go_test(
         "//proto/session/v1:sessionv1_go",
         "//server/services/fsops/fsopstest",
         "//session/domain",
+        "//testutil",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/server/services/claimcheck"
 	"github.com/tstapler/stapler-squad/server/services/completionreview"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -80,7 +81,7 @@ func TestConfigSurfaceProof_SDDDefaultPipeline_ChangesNewItemDefault(t *testing.
 	set := bkfFlagWriter(t)
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(featureflags.SddDefaultPipelineFlagName, setting.(bool))
-		return SddDefaultPipelineEnabled(testFlagRegistry())
+		return flagsvc.SddDefaultPipelineEnabled(testFlagRegistry())
 	}, false, true)
 }
 
@@ -102,7 +103,7 @@ func (bkfForeignClaims) ForeignClaim(string) (hostclaim.ClaimRecord, bool) {
 
 func TestConfigSurfaceProof_CrossHostClaimDedup_ChangesClaimLookup(t *testing.T) {
 	set := bkfFlagWriter(t)
-	lookup := NewFlagGatedForeignClaimLookup(bkfForeignClaims{})
+	lookup := claimcheck.NewFlagGatedForeignClaimLookup(bkfForeignClaims{})
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(featureflags.CrossHostClaimDedupFlagName, setting.(bool))
 		_, found := lookup.ForeignClaim("https://example.test/issues/1")
@@ -162,4 +163,15 @@ func TestConfigSurfaceProof_Should_IncludeAllSixAttentionFlags_When_Run(t *testi
 			}, false, true)
 		})
 	}
+}
+
+// The flag is written through FeatureFlagService.UpdateFeatureFlag and read back through the same
+// fresh-config read BacklogService.OnEpicPlanningComplete gates on (backlogsvc's own tests cover the
+// gate; its package cannot be imported here without a cycle).
+func TestConfigSurfaceProof_EpicIntegrationChild_ChangesReader(t *testing.T) {
+	set := bkfFlagWriter(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.EpicIntegrationChildFlagName, setting.(bool))
+		return config.LoadConfig().GetFeatureFlag(featureflags.EpicIntegrationChildFlagName)
+	}, false, true)
 }

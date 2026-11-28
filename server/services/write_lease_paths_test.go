@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -11,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/sessionstream"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
@@ -54,24 +55,24 @@ func TestSteerInstanceGuarded_ShouldReturnSteerBusyWithoutFailureCooldown_WhenTh
 
 	out, err := fix.svc.SteerInstanceGuarded(context.Background(), inst, "sigA", "msg")
 	require.NoError(t, err)
-	assert.Equal(t, SteerBusy, out)
+	assert.Equal(t, access.SteerBusy, out)
 	assert.Empty(t, pm.writes())
 
 	held.Release()
 	out, err = fix.svc.SteerInstanceGuarded(context.Background(), inst, "sigA", "msg")
 	require.NoError(t, err)
-	assert.Equal(t, SteerDelivered, out, "no failure cooldown was recorded for the busy attempt")
+	assert.Equal(t, access.SteerDelivered, out, "no failure cooldown was recorded for the busy attempt")
 }
 
 func writeToSessionReq(id string) *connect.Request[sessionv1.WriteToSessionRequest] {
 	return connect.NewRequest(&sessionv1.WriteToSessionRequest{SessionId: id, Input: "ls", PressEnter: true})
 }
 
-func newLeaseTerminalService(t *testing.T, inst *instance.Instance) *TerminalService {
+func newLeaseTerminalService(t *testing.T, insts ...*instance.Instance) *sessionstream.TerminalService {
 	t.Helper()
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
-	poller.SetInstances([]*instance.Instance{inst})
-	ts := NewTerminalService()
+	poller.SetInstances(insts)
+	ts := sessionstream.NewTerminalService()
 	ts.SetPoller(poller)
 	return ts
 }
@@ -107,21 +108,4 @@ func TestWriteToSession_ShouldReturnFailedPreconditionWithZeroWrites_WhenTheLeas
 		}
 		return free
 	}, 5*time.Second, time.Millisecond)
-}
-
-// The default compactor is the chain's acquirer: a busy lease is an error the
-// monitor already logs, not a blocked cycle.
-func TestCapacityMonitorDefaultCompactor_ShouldReturnErrLeaseBusyWithZeroWrites_WhenTheLeaseIsHeld(t *testing.T) {
-	inst, pm := leaseTestInstance(t, "compactor-lease")
-	m := NewCapacityMonitor(CapacityMonitorParams{})
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
-	require.True(t, ok)
-
-	err := m.compactor(context.Background(), inst, "/compact")
-	require.ErrorIs(t, err, instance.ErrLeaseBusy)
-	assert.Empty(t, pm.writes())
-
-	held.Release()
-	require.NoError(t, m.compactor(context.Background(), inst, "/compact"))
-	assert.Equal(t, []string{"/compact", instance.EnterKeySequence}, pm.writes(), fmt.Sprint(pm.writes()))
 }

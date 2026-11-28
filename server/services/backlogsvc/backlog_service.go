@@ -29,9 +29,12 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/liveness"
@@ -49,11 +52,11 @@ import (
 type SessionCreator interface {
 	// CreateDirectorySession creates a directory-type session at path. See
 	// SessionSpawnOptions.ProgramOverride's doc comment for how program overrides apply.
-	CreateDirectorySession(ctx context.Context, path string, opts services.SessionSpawnOptions) (*instance.Instance, error)
+	CreateDirectorySession(ctx context.Context, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error)
 	// CreateWorktreeSession spawns a session inside an already-created git worktree at
 	// worktreePath. repoPath is the parent repo used for program resolution; worktreePath
 	// must already exist on disk before this is called.
-	CreateWorktreeSession(ctx context.Context, repoPath, worktreePath string, opts services.SessionSpawnOptions) (*instance.Instance, error)
+	CreateWorktreeSession(ctx context.Context, repoPath, worktreePath string, opts domain.SessionSpawnOptions) (*instance.Instance, error)
 }
 
 // RepoWatchRemover lets BacklogService tell the background unfinished-changes
@@ -81,13 +84,13 @@ type BacklogService struct {
 	cleanup        *cleanupWiring
 	sourceBackend  itemSourceBackend
 	sessionCreator SessionCreator
-	sessionStopper services.SessionStopper
-	sessionSteerer services.SessionSteerer
+	sessionStopper sessionports.SessionStopper
+	sessionSteerer sessionports.SessionSteerer
 	// verdictSteer* override the verdict-delivery readiness poll (zero = defaults); tests only.
 	verdictSteerPollInterval, verdictSteerReadyTimeout time.Duration
 	// verdictSteerLatest maps itemID -> latest verdict key (see dispatchVerdictSteer).
 	verdictSteerLatest sync.Map
-	autonomousStarter  services.AutonomousDriverStarter
+	autonomousStarter  sessionports.AutonomousDriverStarter
 	// repoWatchRemover tells the unfinished-changes scanner to stop watching a
 	// worktree path once it's removed from disk (BUG-034). nil-safe — wired via
 	// SetRepoWatchRemover.
@@ -98,14 +101,14 @@ type BacklogService struct {
 	oneShotRunner PRRunner
 	// staleWorkInspector snapshots and nudges a stale work session before
 	// RemediateStaleWorkSession restarts it. nil keeps the plain restart.
-	staleWorkInspector services.StaleWorkInspector
+	staleWorkInspector autonomysvc.StaleWorkInspector
 	// julesDispatcher drives DispatchToJules (backlog_service_jules.go). nil
 	// (the default — Jules disabled, or its dependencies unresolvable at
 	// startup) makes DispatchToJules return CodeFailedPrecondition pointing at
 	// Settings → Jules, mirroring checkEgressConsent's own message for the
 	// same underlying condition; wired via SetJulesDispatcher
 	// (server/dependencies.go, Task 2.4.4a).
-	julesDispatcher services.JulesDispatcher
+	julesDispatcher julesrpc.JulesDispatcher
 	cfg             *config.Config
 	flags           *featureflags.Registry
 	// repoSettings looks up a repo's merge settings for the stuck report; nil
@@ -153,6 +156,10 @@ type BacklogService struct {
 	// live feature-flag read (tests only).
 	claimWiring    atomic.Pointer[claimWiring]
 	claimDedupFlag func() bool
+	// epicIntegrationFlag overrides the epic_integration_child_enabled read; tests only.
+	epicIntegrationFlag func() bool
+	// integrationFailMu serializes OnIntegrationChildFailed (rare; one global lock is enough).
+	integrationFailMu sync.Mutex
 
 	// spawnInFlight is a per-backlog-item "at most one work-session spawn in
 	// flight" set, keyed by item ID, storing struct{} — the same LoadOrStore/
@@ -688,19 +695,19 @@ func (s *BacklogService) Shutdown() {
 }
 
 // SetStaleWorkInspector wires the optional inspect-and-nudge step of RemediateStaleWorkSession.
-func (s *BacklogService) SetStaleWorkInspector(i services.StaleWorkInspector) {
+func (s *BacklogService) SetStaleWorkInspector(i autonomysvc.StaleWorkInspector) {
 	s.staleWorkInspector = i
 }
 
 // SetSessionStopper wires the optional session stopper used to kill orphaned sessions on re-triage.
-func (s *BacklogService) SetSessionStopper(stopper services.SessionStopper) {
+func (s *BacklogService) SetSessionStopper(stopper sessionports.SessionStopper) {
 	s.sessionStopper = stopper
 }
 
 // SetSessionSteerer wires the optional session steerer used to inject a
 // PR-fix problem description into an already-active session instead of
 // skipping the respawn outright.
-func (s *BacklogService) SetSessionSteerer(steerer services.SessionSteerer) {
+func (s *BacklogService) SetSessionSteerer(steerer sessionports.SessionSteerer) {
 	s.sessionSteerer = steerer
 }
 
@@ -710,7 +717,7 @@ func (s *BacklogService) SetSessionSteerer(steerer services.SessionSteerer) {
 // field directly — mirrors SessionService.GetBacklogLifecycleListener's
 // wiring-test-support role (pre-mortem.md P2 #5: this is the first such
 // getter for this pattern on BacklogService).
-func (s *BacklogService) GetSessionSteerer() services.SessionSteerer {
+func (s *BacklogService) GetSessionSteerer() sessionports.SessionSteerer {
 	return s.sessionSteerer
 }
 
@@ -718,7 +725,7 @@ func (s *BacklogService) GetSessionSteerer() services.SessionSteerer {
 // alongside GetSessionSteerer since SetSessionStopper had the identical
 // untested-wiring gap (pre-mortem.md P2 #5) — fixing both costs one extra
 // assertion in the same test, not a second test file.
-func (s *BacklogService) GetSessionStopper() services.SessionStopper {
+func (s *BacklogService) GetSessionStopper() sessionports.SessionStopper {
 	return s.sessionStopper
 }
 
@@ -736,7 +743,7 @@ func (s *BacklogService) SetRepoWatchRemover(remover RepoWatchRemover) {
 
 // SetAutonomousDriverStarter wires the optional autonomous driver starter.
 // When set, SpawnSessionFromItem with autonomous=true will start an AutonomousDriver on the spawned instance.
-func (s *BacklogService) SetAutonomousDriverStarter(starter services.AutonomousDriverStarter) {
+func (s *BacklogService) SetAutonomousDriverStarter(starter sessionports.AutonomousDriverStarter) {
 	s.autonomousStarter = starter
 }
 
@@ -958,9 +965,11 @@ type triageResultJSON struct {
 // BuildStageConfigSnapshotFallback has nothing to reconstruct from.
 func backlogItemSummaryToProto(item *backlogdto.BacklogItemSummary, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
 	p := &sessionv1.BacklogItem{
-		Id:       item.ID,
-		PublicId: item.PublicIDRaw,
-		Title:    item.Title,
+		Id:                 item.ID,
+		PublicId:           item.PublicIDRaw,
+		IsIntegrationChild: item.IsIntegrationChild,
+		IntegrationChildId: item.IntegrationChildID,
+		Title:              item.Title,
 		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
 		Priority:   int32(item.Priority),
 		Status:     string(item.Status),
@@ -1054,6 +1063,8 @@ func backlogItemToProto(item *backlogdto.BacklogItemData, engine domain.Workflow
 	p := &sessionv1.BacklogItem{
 		WorkflowSuggestions: workflowSuggestionsToProto(backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions)),
 		Id:                  item.ID,
+		IsIntegrationChild:  item.IsIntegrationChild,
+		IntegrationChildId:  item.IntegrationChildID,
 		Title:               item.Title,
 		Description:         item.Description,
 		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
@@ -1335,7 +1346,7 @@ func (s *BacklogService) warnMissingWorktreeRow(is backlogdto.ItemSessionSummary
 		s.eventBus.Publish(events.NewNotificationEvent(
 			is.BacklogItemID, "", uuid.New().String(),
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-			services.DerivePriority(true, true), // urgent, important — cleanup silently could not find anything to remove
+			notify.DerivePriority(true, true), // urgent, important — cleanup silently could not find anything to remove
 			"Worktree row missing during item archival",
 			fmt.Sprintf("Session %s expected a git worktree but has no worktree row, so its on-disk directory (if any) could not be cleaned up.", is.SessionUUID),
 			map[string]string{"item_id": is.BacklogItemID},

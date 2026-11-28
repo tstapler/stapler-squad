@@ -19,7 +19,8 @@ import (
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/adapters"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/stuck"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -257,7 +258,7 @@ func (s *BacklogService) SnoozeStuckItem(
 	if req.Msg.ItemId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("item_id is required"))
 	}
-	reason := services.FromProtoStuckReason(req.Msg.Reason)
+	reason := adapters.FromProtoStuckReason(req.Msg.Reason)
 	if !reason.IsValid() {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid or unspecified reason"))
 	}
@@ -290,7 +291,7 @@ func (s *BacklogService) ResetStuckRemediation(
 	if req.Msg.ItemId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("item_id is required"))
 	}
-	reason := services.FromProtoStuckReason(req.Msg.Reason)
+	reason := adapters.FromProtoStuckReason(req.Msg.Reason)
 	if !reason.IsValid() {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid or unspecified reason"))
 	}
@@ -319,7 +320,7 @@ func (s *BacklogService) BulkResetStuckRemediation(
 
 	var reasonFilter *domain.StuckReason
 	if req.Msg.Reason != sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED {
-		reason := services.FromProtoStuckReason(req.Msg.Reason)
+		reason := adapters.FromProtoStuckReason(req.Msg.Reason)
 		if !reason.IsValid() {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid reason"))
 		}
@@ -364,7 +365,7 @@ func (s *BacklogService) notifyBulkResetParked(reasonFilter *domain.StuckReason,
 	s.eventBus.Publish(events.NewNotificationEvent(
 		sessionID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO),
-		services.DerivePriority(false, false), // urgent, important — a bulk-reset confirmation, purely informational
+		notify.DerivePriority(false, false), // urgent, important — a bulk-reset confirmation, purely informational
 		"Parked items reset",
 		fmt.Sprintf("Reset %d parked item%s (%s) — they'll get automated attempts again.",
 			resetCount, pluralSuffix(resetCount), scope),
@@ -446,7 +447,7 @@ func (s *BacklogService) TriggerRemediationNow(
 	if req.Msg.ItemId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("item_id is required"))
 	}
-	reason := services.FromProtoStuckReason(req.Msg.Reason)
+	reason := adapters.FromProtoStuckReason(req.Msg.Reason)
 	if !reason.IsValid() {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid or unspecified reason"))
 	}

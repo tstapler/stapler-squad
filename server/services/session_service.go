@@ -5,18 +5,43 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/tstapler/stapler-squad/server/services/searchrpc"
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/capacity"
+	"github.com/tstapler/stapler-squad/server/services/checkpointrpc"
+	"github.com/tstapler/stapler-squad/server/services/claudeconfig"
+	"github.com/tstapler/stapler-squad/server/services/debuglogs"
+	"github.com/tstapler/stapler-squad/server/services/errorregistry"
+	"github.com/tstapler/stapler-squad/server/services/fileops"
+	"github.com/tstapler/stapler-squad/server/services/githubrpc"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/pathcomplete"
+	"github.com/tstapler/stapler-squad/server/services/projectrpc"
+	"github.com/tstapler/stapler-squad/server/services/prs"
+	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
+	"github.com/tstapler/stapler-squad/server/services/searchrpc"
+	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
+	"github.com/tstapler/stapler-squad/server/services/sessiondefaults"
+	"github.com/tstapler/stapler-squad/server/services/slashcommands"
+	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
+	"github.com/tstapler/stapler-squad/server/services/tccrpc"
+	"github.com/tstapler/stapler-squad/server/services/webhooks"
+	"github.com/tstapler/stapler-squad/server/services/windowfocus"
+	"github.com/tstapler/stapler-squad/server/services/workflowrpc"
+	"github.com/tstapler/stapler-squad/server/services/workspacedb"
+	"github.com/tstapler/stapler-squad/server/services/workspacerpc"
+
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
@@ -29,20 +54,26 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/anthropicwire"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/artifactrpc"
 	"github.com/tstapler/stapler-squad/server/services/auditkit"
 	"github.com/tstapler/stapler-squad/server/services/claudesettings"
 	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/federation"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
+	"github.com/tstapler/stapler-squad/server/services/qareply"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/rules"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
+	"github.com/tstapler/stapler-squad/server/services/sessionstream"
+	"github.com/tstapler/stapler-squad/server/services/taggingrules"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
-	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/external"
-	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwiring"
 	"github.com/tstapler/stapler-squad/session/headless"
@@ -66,40 +97,16 @@ var _ sessionv1connect.SessionServiceHandler = (*SessionService)(nil)
 
 // Compile-time interface check: SessionService satisfies BacklogService's
 // consumer-defined SessionSteerer interface.
-var _ SessionSteerer = (*SessionService)(nil)
-
-// resumeIDRe validates the client-supplied resume_id field: must be a standard UUID.
-// createSessionTimeout bounds the synchronous portion of CreateSession (fast-fail
-// validation, config/remote/restart-source resolution, alias-existence check,
-// title-uniqueness check, and instance construction/persist/publish). As of
-// Epic 2.1 (async-session-creation), GitHub URL resolution (`git clone`, up to
-// ~120s for large repos per research) no longer runs on this synchronous path
-// -- it is deferred to the Background Resolution Pipeline (Epic 2.2, see
-// runBackgroundResolutionPipeline in session_creation_pipeline.go and its
-// own maxCreationResolutionTimeout), same as the tmux startup poll (~10s)
-// that already ran there. This value stays generous rather than being
-// tightened immediately, since other synchronous sub-operations (e.g. remote
-// SSH dial/worktree setup) can still be slow.
-const createSessionTimeout = 150 * time.Second
-
-var resumeIDRe = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var _ sessionports.SessionSteerer = (*SessionService)(nil)
 
 // testTmuxServerSocketCounter gives each SessionService created within a test binary run a
 // unique tmux -L socket suffix (combined with os.Getpid() for cross-process uniqueness), so
 // concurrent tests never contend on the same isolated socket. See SessionService.testTmuxServerSocket.
 var testTmuxServerSocketCounter uint64
 
-// ReactiveQueueManager is an interface to avoid circular dependencies.
-// The actual implementation is in server/review_queue_manager.go
-type ReactiveQueueManager interface {
-	AddStreamClient(ctx context.Context, filters interface{}) (<-chan *sessionv1.ReviewQueueEvent, string)
-	RemoveStreamClient(clientID string)
-	OnControllerStatusChange(inst *instance.Instance, newStatus detection.DetectedStatus)
-}
-
 // SessionService implements the SessionServiceHandler interface for ConnectRPC.
 type SessionService struct {
-	tccEnrichment     tccEnrichmentState
+	tccEnrichment     tccrpc.State
 	storage           session.InstanceStore
 	eventBus          *events.EventBus
 	statusManager     *instance.InstanceStatusManager
@@ -118,27 +125,18 @@ type SessionService struct {
 	guards *access.UnaryGuardsFlag
 	// guardBypass counts and rate-limits the guards-off bypass writes.
 	guardBypass guardBypassState
-	// reply is the Reply machinery (pending questions, idempotency, limiters,
-	// flag), built on first use; replyNow injects the clock in tests.
+	// reply is the Reply path and answer router, built on first use (replyService).
 	replyOnce sync.Once
-	reply     *replyState
-	replyNow  func() time.Time
-	// replyPeerAddr and replyControllerActive are test seams; nil means
-	// req.Peer().Addr and "the instance has a started status controller".
-	replyPeerAddr         func(connect.AnyRequest) string
-	replyControllerActive func(*instance.Instance) bool
-	// replyAfter injects the timer behind the send timeout and the closed-check
-	// polls (nil is time.After).
-	replyAfter func(time.Duration) <-chan time.Time
+	reply     *qareply.Service
 	// backlogLinks decides whether a hidden session is a live backlog review
 	// session (the O7 steer exemption).
 	backlogLinks BacklogLinkResolver
 
 	// actionDispatcher serves InvokeNotificationAction; nil reports FLAG_OFF.
-	actionDispatcher *NotificationActionDispatcher
+	actionDispatcher *notifyactions.NotificationActionDispatcher
 	// guidanceAcks tracks sent keystroke answers; ackCancel/ackDone stop its loop.
-	guidanceAcks *GuidanceAckDetector
-	hookReply    atomic.Pointer[hookReplyResolver]
+	guidanceAcks *guidance.GuidanceAckDetector
+	hookReply    atomic.Pointer[qareply.HookReplyResolver]
 	// dialogCanary and guidanceMirror are installed after construction (Story 3.3).
 	dialogCanary   atomic.Pointer[questionkit.DialogMatchCanary]
 	guidanceMirror atomic.Pointer[questionkit.GuidanceHookMirror]
@@ -194,20 +192,21 @@ type SessionService struct {
 	inFlightConversationClaims sync.Map
 
 	// Extracted domain services.
-	reviewQueueSvc  *ReviewQueueService
+	reviewQueueSvc  *reviewqueuerpc.ReviewQueueService
 	searchSvc       *searchrpc.SearchService
-	githubSvc       *GitHubService
-	workspaceSvc    *WorkspaceService
-	configSvc       *ConfigService
-	notificationSvc *NotificationService
-	approvalSvc     *ApprovalService
-	utilitySvc      *UtilityService
-	rulesSvc        *RulesService
+	githubSvc       *githubrpc.GitHubService
+	workspaceSvc    *workspacerpc.WorkspaceService
+	configSvc       *claudeconfig.ConfigService
+	notificationSvc *notify.NotificationService
+	approvalSvc     *approvals.ApprovalService
+	debugLogs       *debuglogs.Service
+	windowFocus     *windowfocus.Service
+	rulesSvc        *rules.RulesService
 	// taggingRulesSvc is exposed over ListTaggingRules/UpsertTaggingRule/DeleteTaggingRule
 	// (Phase 5 of the session-classifier-pipeline project). nil-safe: those RPC handlers
 	// guard with `if s.taggingRulesSvc == nil` and return CodeUnimplemented, mirroring the
 	// pattern documented for rulesSvc's own nil-safe accessors below.
-	taggingRulesSvc *TaggingRulesService
+	taggingRulesSvc *taggingrules.TaggingRulesService
 	// taggingEngine is the same live engine taggingRulesSvc mutates on CRUD — injected into
 	// every Instance (wireCallbacks) so session/instance_actor_setters.go's reclassifyTagsLocked
 	// fixpoint hook has a real rule set to evaluate (session-classifier-pipeline Epic 3.3/Task
@@ -231,7 +230,7 @@ type SessionService struct {
 	deleteSessionCleanupTimeout time.Duration
 
 	// databaseSvc handles workspace/database switcher RPCs.
-	databaseSvc *DatabaseService
+	databaseSvc *workspacedb.DatabaseService
 
 	// tmuxStreamerManager caches ExternalTmuxStreamer instances per tmux session
 	// name (main sessions and shell siblings alike). Wired in so StopShell can
@@ -241,23 +240,23 @@ type SessionService struct {
 
 	// userPRCache supplies enterprise hosts from dynamically-added GitHub
 	// accounts (gh CLI import, device auth) for CreateSession's GitHub URL
-	// detection — mirrors ListGitHubAccounts' host union in github_user_service.go.
+	// detection — mirrors ListGitHubAccounts' host union in githubrpc/github_user_service.go.
 	userPRCache *githubpkg.UserPRCache
 
 	// fileSvc handles file tree browsing RPCs (ListFiles, GetFileContent).
-	fileSvc *FileService
+	fileSvc *fileops.FileService
 
 	// pathCompletionSvc handles filesystem path completion RPCs.
-	pathCompletionSvc *PathCompletionService
+	pathCompletionSvc *pathcomplete.PathCompletionService
 
 	// slashCommandSvc resolves slash commands from disk and built-ins.
-	slashCommandSvc *SlashCommandService
+	slashCommandSvc *slashcommands.SlashCommandService
 
 	// defaultsSvc handles session defaults configuration RPCs.
-	defaultsSvc *DefaultsService
+	defaultsSvc *sessiondefaults.DefaultsService
 
 	// slackConfigSvc handles GetSlackConfig/UpdateSlackConfig/TestSlackWebhook RPCs.
-	slackConfigSvc *SlackConfigService
+	slackConfigSvc *notify.SlackConfigService
 
 	// julesConfigSvc handles GetJulesConfig/UpdateJulesConfig/
 	// TestJulesConnection/ConfirmEgressConsent RPCs (google-jules-integration
@@ -265,7 +264,9 @@ type SessionService struct {
 	// source registry, poller) are wired post-construction via
 	// SetJulesConfigDependencies once server/dependencies.go builds them
 	// (Task 2.4.4a), since Jules-enablement is only known after config load.
-	julesConfigSvc *JulesConfigService
+	julesConfigSvc *julesrpc.JulesConfigService
+	// julesUsage is re-applied whenever SetJulesConfigDependencies replaces julesConfigSvc.
+	julesUsage julesrpc.JulesUsageSnapshotter
 
 	// credChain resolves AI-provider credentials (Anthropic, Google, Jules)
 	// for capacityMonitor's limits clients. Its JulesCredentialSource starts
@@ -278,39 +279,39 @@ type SessionService struct {
 
 	// callbackConfigSvc handles GetCallbackConfig/UpdateCallbackConfig RPCs
 	// (webhook-triggers Phase 5, FR7).
-	callbackConfigSvc *CallbackConfigService
+	callbackConfigSvc *webhooks.CallbackConfigService
 
 	// streamHubRolloutSvc handles the stream-hub staged-rollout RPCs
 	// (terminal-multi-connection-streaming Story 3.3).
-	streamHubRolloutSvc *StreamHubRolloutService
+	streamHubRolloutSvc *streamhubrollout.StreamHubRolloutService
 
 	// launcherPresetsSvc handles the GetLauncherPresets RPC.
-	launcherPresetsSvc *LauncherPresetsService
+	launcherPresetsSvc *sessiondefaults.LauncherPresetsService
 
 	// projectSvc handles Project CRUD RPCs.
-	projectSvc *ProjectService
+	projectSvc *projectrpc.ProjectService
 
 	// checkpointSvc handles CreateCheckpoint/ListCheckpoints/ClearConversationState RPCs.
-	checkpointSvc *CheckpointService
+	checkpointSvc *checkpointrpc.CheckpointService
 
 	// artifactSvc handles RescanSessionArtifacts.
-	artifactSvc *ArtifactService
+	artifactSvc *artifactrpc.ArtifactService
 
 	// prCreationSvc handles DraftPullRequest/CreatePullRequest RPCs.
-	prCreationSvc *PRCreationService
+	prCreationSvc *prs.PRCreationService
 
 	// featureFlagSvc handles GetFeatureFlags/UpdateFeatureFlag RPCs.
 	featureFlagSvc *flagsvc.FeatureFlagService
 
 	// terminalSvc handles GetTerminalSnapshot/WriteToSession RPCs.
-	terminalSvc *TerminalService
+	terminalSvc *sessionstream.TerminalService
 
 	// promptStore persists prompt history for the "initial prompt" dropdown.
 	promptStore *prompts.PromptStore
 
 	// scrollbackMgr provides access to per-session scrollback sequence numbers
 	// for checkpoint creation. May be nil if not wired (seq defaults to 0).
-	scrollbackMgr ScrollbackSequencer
+	scrollbackMgr checkpointrpc.ScrollbackSequencer
 
 	// mcpServerURLFn lazily resolves the URL of the stapler-squad HTTP MCP
 	// endpoint. It is invoked (not read as a stored string) at the point of
@@ -322,7 +323,7 @@ type SessionService struct {
 
 	// errorRegistry persists deduplicated RPC errors to SQLite.
 	// May be nil when wired without an ent-backed storage (e.g. in tests).
-	errorRegistry *ErrorRegistry
+	errorRegistry *errorregistry.ErrorRegistry
 
 	// backlogLifecycleListener is wired to each newly created session so that
 	// backlog item state transitions fire when the session exits.
@@ -336,13 +337,13 @@ type SessionService struct {
 	sessionSummaryGenerator *summaries.SessionSummaryGenerator
 
 	// capacityMonitor tracks rate limits and triggers transitions.
-	capacityMonitor *CapacityMonitor
+	capacityMonitor *capacity.CapacityMonitor
 
 	// quotaGate feeds account-wide rate-limit detections into the quota
 	// headroom gate that pauses/resumes backlog automation. Late-wired via
 	// SetQuotaGate since QuotaGate needs backlogCtrl, which doesn't exist yet
 	// inside NewSessionService.
-	quotaGate *QuotaGate
+	quotaGate *quota.QuotaGate
 
 	// escapeEventsClient is the ent client for db/escape_events.db (escape analytics RPCs).
 	// May be nil when escape analytics is disabled or in tests that don't need it.
@@ -362,11 +363,11 @@ type SessionService struct {
 	headlessClient headless.PoolClient
 
 	// autonomousSvc manages the lifecycle of AutonomousDriver instances.
-	AutonomousSvc *AutonomousOrchestrationService
+	AutonomousSvc *autonomysvc.AutonomousOrchestrationService
 
 	// workflowSvc handles workflow CRUD and RunWorkflow RPC delegation.
 	// Injected after construction via SetWorkflowService to avoid bootstrapping cycle.
-	workflowSvc *WorkflowService
+	workflowSvc *workflowrpc.WorkflowService
 
 	// workflowRepo is used to populate the workflow meta cache.
 	// Injected via SetWorkflowRepository to avoid bootstrapping cycle.
@@ -433,7 +434,7 @@ type SessionService struct {
 	// creationResolutionTimeout bounds the Background Resolution Pipeline's
 	// (Epic 2.2) entire run end to end -- the Background Resolution
 	// Context is context.WithTimeout(context.WithoutCancel(rpcCtx),
-	// creationResolutionTimeout). Defaults to maxCreationResolutionTimeout;
+	// creationResolutionTimeout). Defaults to sessioncreate.DefaultResolutionTimeout;
 	// overridable directly in tests (same package, same pattern as
 	// githubResolver/testTmuxServerSocket above) to exercise the
 	// timeout-exceeded path without waiting the real 10 minutes.
@@ -599,12 +600,6 @@ type workflowMeta struct {
 	archiveAfterHours int
 }
 
-// ScrollbackSequencer is the minimal interface SessionService needs from ScrollbackManager.
-// Exported so server/dependencies.go can use warren.Set to validate this wiring at startup.
-type ScrollbackSequencer interface {
-	CurrentSequence(sessionID string) uint64
-}
-
 // Dependency-injection audit (ADR-001, Story 1.3):
 //
 // All Set* wiring methods on SessionService inject Phase 2 or Phase 3 dependencies —
@@ -713,10 +708,19 @@ func publishClaudeSettingsNotification(eventBus *events.EventBus, content claude
 	eventBus.Publish(events.NewNotificationEvent(
 		"", "System", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO),
-		DerivePriority(false, false), // urgent, important — informational config-reload notice
+		notify.DerivePriority(false, false), // urgent, important — informational config-reload notice
 		content.title, content.message,
 		map[string]string{"type": "claude_settings_reload", "origin": content.origin},
 	))
+}
+
+// startSharedRulesReload hot-reloads the user's shared_rules.yaml, except in test mode so
+// tests never read the developer's real home directory. Call it after SetApprovalService: its
+// first load reconciles pending approvals.
+func startSharedRulesReload(testMode bool, userHomeDir func() (string, error), start func(context.Context, string, time.Duration)) {
+	if home, err := userHomeDir(); err == nil && !testMode {
+		start(context.Background(), classifier.ConfigFileRulesPath(home), rules.ConfigFileRulesPollInterval)
+	}
 }
 
 // loadClaudeSettingsRulesAtStartup parses ~/.claude/settings.json (and project-level
@@ -738,59 +742,6 @@ func loadClaudeSettingsRulesAtStartup(classifierObj *classifier.RuleBasedClassif
 		message: fmt.Sprintf("%d rule(s) from your Claude settings are now active as stapler-squad auto-approval rules.", len(claudeSettingsRules)),
 		origin:  "startup",
 	})
-}
-
-// testModeGitHubResolver wraps session.ResolveGitHubInputCtxWithHosts with a
-// small artificial floor on how fast it can return, but ONLY under
-// config.IsIsolatedInstance() -- a no-op (returns the real resolver
-// directly) in every production/dev run. Deliberately IsIsolatedInstance(),
-// not the narrower IsTestMode(): the e2e harness's `stapler-squad --test-mode
-// --test-dir ...` process is a real compiled binary (STAPLER_SQUAD_TEST_DIR
-// set, not a `go test` binary), which IsTestMode() alone does not detect --
-// confirmed the hard way, this wrapper was a silent no-op against the e2e
-// server on the first attempt. Fixes a genuine e2e flake: the async creation
-// pipeline's Creating -> Failed transition for a GitHub-404 (accessibility.spec.ts's
-// "Cancel and Retry controls are keyboard-reachable" test, session-creation-async.spec.ts's
-// Epic 5.3 toast test) is a REAL network round trip, and on a fast/warm
-// connection it can complete in well under a second -- faster than a
-// Playwright test can reliably observe the Creating state and drive real
-// keyboard interaction against it (repro: 0-2 of 3 runs failed with the
-// Cancel button already gone by the time the test got to use it, even after
-// several rounds of test-side ordering/timing fixes). Those tests' own doc
-// comments already flagged "no backend test-mode hook exists yet to simulate
-// an actually-slow GitHub host resolution end-to-end" as a known gap -- this
-// is that hook. Safe for `go test` runs too: every existing unit test that
-// exercises this path overrides svc.githubResolver directly after
-// construction (see session_creation_pipeline_test.go, session_service_test.go,
-// session_service_create_test.go), which replaces this default outright, so
-// none of them see the added delay. STAPLER_SQUAD_TEST_GITHUB_RESOLVE_MIN_MS
-// overrides the floor (0 disables it entirely); unset defaults to 3000ms,
-// comfortably inside every existing e2e timeout that waits on this
-// transition (all >= 10s, most 30s).
-func testModeGitHubResolver() func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
-	if !config.IsIsolatedInstance() {
-		return instance.ResolveGitHubInputCtxWithHosts
-	}
-	minDelay := 3 * time.Second
-	if raw := os.Getenv("STAPLER_SQUAD_TEST_GITHUB_RESOLVE_MIN_MS"); raw != "" {
-		if ms, err := strconv.Atoi(raw); err == nil && ms >= 0 {
-			minDelay = time.Duration(ms) * time.Millisecond
-		}
-	}
-	if minDelay == 0 {
-		return instance.ResolveGitHubInputCtxWithHosts
-	}
-	return func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
-		start := time.Now()
-		localPath, ref, err := instance.ResolveGitHubInputCtxWithHosts(ctx, input, enterpriseHosts)
-		if elapsed := time.Since(start); elapsed < minDelay {
-			select {
-			case <-time.After(minDelay - elapsed):
-			case <-ctx.Done():
-			}
-		}
-		return localPath, ref, err
-	}
 }
 
 // NewSessionServiceWithSearchEngine is the dependency-injection seam for the search engine:
@@ -819,22 +770,22 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		log.Warn("failed to get config dir for approval persistence", "err", configErr)
 	}
 	approvalStore := approvalkit.NewApprovalStore(approvalFilePath)
-	reviewQueueSvc := NewReviewQueueService(reviewQueue, concStorage, eventBus)
+	reviewQueueSvc := reviewqueuerpc.NewReviewQueueService(reviewQueue, concStorage, eventBus)
 	reviewQueueSvc.SetApprovalStore(approvalStore)
 
-	notificationSvc := NewNotificationService(NewNotificationRateLimiter(10, 20), eventBus)
-	approvalSvc := NewApprovalService(approvalStore)
+	notificationSvc := notify.NewNotificationService(notify.NewNotificationRateLimiter(10, 20), eventBus)
+	approvalSvc := approvals.NewApprovalService(approvalStore)
 	approvalSvc.SetEventBus(eventBus)
 	approvalSvc.SetReviewQueueRemover(reviewQueue)
-	utilitySvc := NewUtilityService(approvalStore)
+	debugLogs := debuglogs.NewService(approvalStore, ServerStartTime)
 
 	// Build rules store, analytics store, and classifier for approval rules service.
-	rulesStore, rulesErr := NewRulesStore(concStorage)
+	rulesStore, rulesErr := rules.NewRulesStore(concStorage)
 	if rulesErr != nil {
 		log.Warn("failed to load rules store, using empty store", "err", rulesErr)
-		rulesStore = &RulesStore{storage: concStorage}
+		rulesStore = rules.NewEmptyRulesStore(concStorage)
 	}
-	analyticsStore := NewAnalyticsStore(concStorage)
+	analyticsStore := rules.NewAnalyticsStore(concStorage)
 	analyticsStore.Start(context.Background())
 	classifierObj := classifier.NewRuleBasedClassifier()
 	// Merge user rules into the classifier. Safe to call AddRules directly (bypassing
@@ -850,16 +801,16 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// Instance construction by a later phase of this project (session-classifier-pipeline
 	// Phase 3) — constructing it here just gives TaggingRulesService's CRUD/rebuild
 	// plumbing a real engine to target ahead of that wiring.
-	taggingRulesStore, taggingRulesErr := NewTaggingRulesStore(concStorage)
+	taggingRulesStore, taggingRulesErr := taggingrules.NewTaggingRulesStore(concStorage)
 	if taggingRulesErr != nil {
 		log.Warn("failed to load tagging rules store, using empty store", "err", taggingRulesErr)
-		taggingRulesStore = &TaggingRulesStore{storage: concStorage}
+		taggingRulesStore = taggingrules.NewEmptyTaggingRulesStore(concStorage)
 	}
 	taggingEngine := classifier.NewTaggingEngine()
 	if userTaggingRules := taggingRulesStore.ToRules(); len(userTaggingRules) > 0 {
 		taggingEngine.AddRules(userTaggingRules)
 	}
-	taggingRulesSvc := NewTaggingRulesService(taggingRulesStore, taggingEngine, analyticsStore)
+	taggingRulesSvc := taggingrules.NewTaggingRulesService(taggingRulesStore, taggingEngine, analyticsStore)
 
 	// Determine the server process's own working directory for claude-settings
 	// project-level scope. Empty cwd makes LoadClaudeSettingsRulesDetailed skip
@@ -887,32 +838,32 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	{
 		apiKey := os.Getenv("ANTHROPIC_API_KEY")
 		if c, backend := anthropicwire.NewBestAvailableAIClient(apiKey, anthropicwire.KnownCLIAgents); c != nil {
-			promptBuilder = &DefaultRulePromptBuilder{}
+			promptBuilder = &rules.DefaultRulePromptBuilder{}
 			aiClientImpl = c
 			log.Info("[SessionService] AI rule generation enabled", "backend", backend)
 		} else {
 			log.Info("[SessionService] AI rule generation unavailable: set ANTHROPIC_API_KEY or install claude/gemini/opencode CLI")
 		}
 	}
-	rulesSvc := NewRulesService(rulesStore, nil, analyticsStore, classifierObj, promptBuilder, anthropicwire.WrapRulesAIClient(aiClientImpl))
+	rulesSvc := rules.NewRulesService(rulesStore, nil, analyticsStore, classifierObj, promptBuilder, anthropicwire.WrapRulesAIClient(aiClientImpl))
 
 	// Wire the claude-settings file watcher: fsnotify-driven or manually-triggered
 	// (ReloadClaudeSettingsRules RPC) reloads both flow through this one callback, which
 	// hot-swaps the classifier's claude-settings rules and emits a visible reload event.
-	claudeSettingsWatcher := claudesettings.NewClaudeSettingsWatcher(cwd, func(rules []classifier.Rule, origin string, notify bool) {
-		rulesSvc.rebuildClaudeSettingsRules(rules)
-		log.Info("[ClaudeSettingsWatcher] reloaded claude-settings rules", "rule_count", len(rules), "origin", origin)
+	claudeSettingsWatcher := claudesettings.NewClaudeSettingsWatcher(cwd, func(reloaded []classifier.Rule, origin string, notify bool) {
+		rulesSvc.RebuildClaudeSettingsRules(reloaded)
+		log.Info("[ClaudeSettingsWatcher] reloaded claude-settings rules", "rule_count", len(reloaded), "origin", origin)
 		// notify is false for Start()'s initial priming reload — the operator already saw a
 		// startup activation notification if any rules exist, and nothing meaningful
 		// happened for this callback to report otherwise. A zero-rule result is also
 		// never notification-worthy, on any call: "0 rules reloaded" is a no-op from the
 		// operator's perspective whether it's the priming reload or a later real one.
-		if !notify || len(rules) == 0 {
+		if !notify || len(reloaded) == 0 {
 			return
 		}
 		publishClaudeSettingsNotification(eventBus, claudeSettingsNotificationContent{
 			title:   "Claude Settings Reloaded",
-			message: fmt.Sprintf("%d claude-settings rule(s) reloaded (%s).", len(rules), origin),
+			message: fmt.Sprintf("%d claude-settings rule(s) reloaded (%s).", len(reloaded), origin),
 			origin:  origin,
 		})
 	})
@@ -920,11 +871,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	rulesSvc.SetApprovalService(approvalSvc)
 	// Started after SetApprovalService: the first load reconciles pending approvals, which reads
 	// rs.approvalSvc unsynchronised.
-	// Hot-reload shared_rules.yaml (gated on IsTestMode like the claude-settings load above, so
-	// tests never read the developer's real home directory).
-	if home, homeErr := os.UserHomeDir(); homeErr == nil && !config.IsTestMode() {
-		rulesSvc.StartConfigFileRulesReload(context.Background(), classifier.ConfigFileRulesPath(home), configFileRulesPollInterval)
-	}
+	startSharedRulesReload(config.IsTestMode(), os.UserHomeDir, rulesSvc.StartConfigFileRulesReload)
 
 	// Initialize capacity monitor.
 	var capCfg config.CapacityConfig
@@ -943,8 +890,8 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	}
 	credChain := credkit.NewDefaultChain(directCfg)
 
-	var capRoleResolver SessionRoleResolver
-	var capTerminator SessionTerminator
+	var capRoleResolver capacity.SessionRoleResolver
+	var capTerminator capacity.SessionTerminator
 	if concStorage != nil {
 		capRoleResolver = func(ctx context.Context, sessionUUID string) string {
 			is, err := concStorage.GetItemSessionBySessionUUID(ctx, sessionUUID)
@@ -960,7 +907,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 			return stopGuardrailSession(ctx, concStorage, inst, reason)
 		}
 	}
-	capacityMonitor := NewCapacityMonitor(CapacityMonitorParams{
+	capacityMonitor := capacity.NewCapacityMonitor(capacity.CapacityMonitorParams{
 		Config:       capCfg,
 		EventBus:     eventBus,
 		RoleResolver: capRoleResolver,
@@ -981,7 +928,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		}
 	}
 
-	workspaceSvc := NewWorkspaceService(concStorage, eventBus)
+	workspaceSvc := workspacerpc.NewWorkspaceService(concStorage, eventBus)
 
 	svc := &SessionService{
 		storage:                     storage,
@@ -989,40 +936,39 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		eventBus:                    eventBus,
 		reviewQueueSvc:              reviewQueueSvc,
 		searchSvc:                   searchrpc.NewSearchService(searchEngine, search.NewSnippetGenerator(), 5*time.Minute),
-		githubSvc:                   NewGitHubService(concStorage),
+		githubSvc:                   githubrpc.NewGitHubService(concStorage),
 		workspaceSvc:                workspaceSvc,
-		configSvc:                   NewConfigService(),
+		configSvc:                   claudeconfig.NewConfigService(),
 		notificationSvc:             notificationSvc,
 		approvalSvc:                 approvalSvc,
-		utilitySvc:                  utilitySvc,
+		debugLogs:                   debugLogs,
+		windowFocus:                 windowfocus.NewService(),
 		rulesSvc:                    rulesSvc,
 		taggingRulesSvc:             taggingRulesSvc,
 		taggingEngine:               taggingEngine,
 		approvalStore:               approvalStore,
-		databaseSvc:                 NewDatabaseService(),
-		fileSvc:                     NewFileService(workspaceSvc),
-		pathCompletionSvc:           NewPathCompletionService(),
-		slashCommandSvc:             NewSlashCommandService(),
-		defaultsSvc:                 NewDefaultsService(),
-		slackConfigSvc:              NewSlackConfigService(NewSlackNotifier()),
-		julesConfigSvc:              NewJulesConfigService(nil, nil, nil),
-		callbackConfigSvc:           NewCallbackConfigService(),
-		streamHubRolloutSvc:         NewStreamHubRolloutService(nil),
-		launcherPresetsSvc:          NewLauncherPresetsService(),
-		projectSvc:                  NewProjectService(concStorage),
-		checkpointSvc:               NewCheckpointService(storage, eventBus),
-		artifactSvc:                 &ArtifactService{},
+		databaseSvc:                 workspacedb.NewDatabaseService(),
+		fileSvc:                     fileops.NewFileService(workspaceSvc),
+		pathCompletionSvc:           pathcomplete.NewPathCompletionService(),
+		slashCommandSvc:             slashcommands.NewSlashCommandService(),
+		defaultsSvc:                 sessiondefaults.NewDefaultsService(),
+		slackConfigSvc:              notify.NewSlackConfigService(notify.NewSlackNotifier()),
+		julesConfigSvc:              julesrpc.NewJulesConfigService(nil, nil, nil),
+		callbackConfigSvc:           webhooks.NewCallbackConfigService(),
+		streamHubRolloutSvc:         streamhubrollout.NewStreamHubRolloutService(nil),
+		launcherPresetsSvc:          sessiondefaults.NewLauncherPresetsService(),
+		projectSvc:                  projectrpc.NewProjectService(concStorage),
+		checkpointSvc:               checkpointrpc.NewCheckpointService(storage, eventBus),
 		featureFlagSvc:              flagsvc.NewFeatureFlagService(),
-		terminalSvc:                 NewTerminalService(),
+		terminalSvc:                 sessionstream.NewTerminalService(),
 		promptStore:                 newPromptStore(),
 		capacityMonitor:             capacityMonitor,
 		deleteSessionCleanupTimeout: defaultDeleteSessionCleanupTimeout,
 		credChain:                   credChain,
-		githubResolver:              testModeGitHubResolver(),
-		creationResolutionTimeout:   maxCreationResolutionTimeout,
+		githubResolver:              sessioncreate.TestModeGitHubResolver(),
+		creationResolutionTimeout:   sessioncreate.DefaultResolutionTimeout,
 	}
-	capacityMonitor.sessionSwitcher = svc
-	capacityMonitor.poller = svc
+	capacityMonitor.SetSessionPorts(svc, svc)
 
 	svc.guards = &access.UnaryGuardsFlag{}
 	svc.terminalSvc.SetGuardsFlag(svc.guards)
@@ -1054,8 +1000,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// Wire CheckpointService's instance-load fallback to this service's own
 	// loadInstancesWithWiring so ClearConversationState gets properly-wired instances.
 	svc.checkpointSvc.SetLoadInstancesFn(svc.loadInstancesWithWiring)
-	svc.artifactSvc.findInstance = svc.findInstance
-	svc.artifactSvc.allInstances = svc.allInstances
+	svc.artifactSvc = artifactrpc.NewArtifactService(svc.findInstance, svc.allInstances)
 
 	// Construct prCreationSvc with the shared storage/eventBus and a bound
 	// findInstance method value (narrow dependency, not the whole SessionService —
@@ -1063,11 +1008,11 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// backlogLifecycleListener are wired onto SessionService after construction
 	// (see the Set* wiring doc comment above NewSessionService), so they are nil
 	// here at construction time.
-	svc.prCreationSvc = NewPRCreationService(storage, eventBus, svc.headlessPool, svc.backlogLifecycleListener, svc.findInstance)
-	svc.streamHubRolloutSvc = NewStreamHubRolloutService(svc.findInstance)
+	svc.prCreationSvc = prs.NewPRCreationService(storage, eventBus, svc.headlessPool, svc.backlogLifecycleListener, svc.findInstance)
+	svc.streamHubRolloutSvc = streamhubrollout.NewStreamHubRolloutService(svc.findInstance)
 
 	// Wire the autonomous orchestration service with a storage getter closure.
-	autonomousSvc := NewAutonomousOrchestrationService(nil, eventBus)
+	autonomousSvc := autonomysvc.NewAutonomousOrchestrationService(nil, eventBus)
 	autonomousSvc.SetStorageGetter(func() *session.Storage {
 		if cs, ok := storage.(*session.Storage); ok {
 			return cs
@@ -1100,7 +1045,7 @@ func (s *SessionService) loadInstancesWithWiring() ([]*instance.Instance, error)
 	// Wire up dependencies on loaded instances
 	for _, inst := range instances {
 		inst.SetReviewQueue(s.reviewQueueSvc.GetQueue())
-		inst.SetNotifier(&EventBusNotifier{Bus: s.eventBus})
+		inst.SetNotifier(&notify.EventBusNotifier{Bus: s.eventBus})
 		if s.statusManager != nil {
 			inst.SetStatusManager(s.statusManager)
 		}
@@ -1194,7 +1139,7 @@ func (s *SessionService) wireGateFlag(gate *deliverygate.Gate) {
 		config.HiddenSessionGateFeatureFlag:              {}, // every gate flip takes the non-blocking path
 		featureflags.TerminalWriteLeaseFlagName:          terminalWriteLeaseAuditPolicy,
 		featureflags.HiddenSessionReadonlyGuardsFlagName: guardsFlagAuditPolicy,
-		featureflags.HiddenSessionReplyFlagName:          replyFlagAuditPolicy,
+		featureflags.HiddenSessionReplyFlagName:          qareply.FlagAuditPolicy,
 	})
 	ff.MergeAuditPolicies(flagsvc.NotificationActionsFlagAuditPolicies())
 	ff.MergeAuditPolicies(flagsvc.SessionMultiPRFlagAuditPolicies())
@@ -1346,12 +1291,6 @@ func (s *SessionService) setGitBackend(b backend.Backend) {
 		panic("services: setGitBackend called with a nil backend")
 	}
 	s.gitBackendOnce.Do(func() { s.gitBackend = b })
-}
-
-// remoteWorktreeOps builds the worktree ops for a remote runner, routing git through the
-// service's backend. The runner passed here is the value that reaches Backend as Remote.Runner.
-func (s *SessionService) remoteWorktreeOps(runner tmux.CommandRunner, host string) *git.RemoteWorktreeOps {
-	return git.NewRemoteWorktreeOps(runner, git.WithGitBackend(s.gitBackendOrDefault()), git.WithRemoteHost(host))
 }
 
 // Federation returns the federated-sessions view, nil unless host gossip is running.

@@ -131,7 +131,7 @@ var bypassInventory = []bypassSite{
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.OverrideVerdict", 1, "GatedTransition as operator_override_verdict (Story 1.5.5a)"),
 
 	// Gate-routed in Story 1.5.5 (operator and agent writers).
-	gateRouted("server/services/notification_action_backlog.go", "backlogDecider.transition", 1, "forwards the operator's inline click to the transition handler as operator_notification_action"),
+	gateRouted("server/services/notifyactions/notification_action_backlog.go", "backlogDecider.transition", 1, "forwards the operator's inline click to the transition handler as operator_notification_action"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.SubmitManualReview", 1, "GatedTransition as operator_submit_manual_review (Story 1.5.5a)"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.ArchiveBacklogItem", 1, "GatedArchive as operator_archive_rpc (Story 1.5.5b)"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.UnarchiveBacklogItem", 1, "GatedUnarchive as operator_unarchive_rpc (Story 1.5.5b)"),
@@ -144,7 +144,7 @@ var bypassInventory = []bypassSite{
 
 	// Gated, Story 1.5.6 (system writers in server/services, the two operator triage writers,
 	// the rollbacks and the debug handler).
-	gated("server/services/autonomous_orchestration_service.go", "AutonomousOrchestrationService.advanceItemOnDriverComplete", 1, "GatedTransition as autonomous_complete"),
+	gated("server/services/autonomysvc/autonomous_orchestration_service.go", "AutonomousOrchestrationService.advanceItemOnDriverComplete", 1, "GatedTransition as autonomous_complete"),
 	gated("server/services/backlogsvc/backlog_service_triage.go", "BacklogService.TransitionWithGuard", 1, "GatedTransition; caller derived from target and actor (queue, claim, Jules dispatch)"),
 	gated("server/services/backlogsvc/backlog_service_triage.go", "BacklogService.AutoReopenAfterFailedReview", 1, "GatedTransition as auto_reopen_after_failed_review"),
 	gated("server/services/backlogsvc/backlog_service_triage.go", "BacklogService.rollbackFailedReopen", 1, "gate.Rollback (exempt, counted)"),
@@ -178,10 +178,23 @@ var bypassInventory = []bypassSite{
 	gated("session/backlog_sync.go", "SyncLoop.transitionBackward", 1, "GatedTransition as sync_loop_backward"),
 }
 
-// walkModuleFuncs parses every non-test Go file under root (skipping web-app,
-// tools/lint, gen and dot or vendor directories) and calls visit for each
-// function declaration with a body, passing its module-relative file path.
+// walkModuleFuncs calls visit for each function declaration with a body in the
+// files walkModuleFiles parses.
 func walkModuleFuncs(t *testing.T, root string, visit func(rel string, fd *ast.FuncDecl)) {
+	t.Helper()
+	walkModuleFiles(t, root, func(rel string, f *ast.File) {
+		for _, decl := range f.Decls {
+			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
+				visit(rel, fd)
+			}
+		}
+	})
+}
+
+// walkModuleFiles parses every non-test Go file under root (skipping web-app,
+// tools/lint, gen and dot or vendor directories) and calls visit with its
+// module-relative path.
+func walkModuleFiles(t *testing.T, root string, visit func(rel string, f *ast.File)) {
 	t.Helper()
 	fset := token.NewFileSet()
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -208,11 +221,7 @@ func walkModuleFuncs(t *testing.T, root string, visit func(rel string, fd *ast.F
 		if perr != nil {
 			return fmt.Errorf("parse %s: %w", rel, perr)
 		}
-		for _, decl := range f.Decls {
-			if fd, ok := decl.(*ast.FuncDecl); ok && fd.Body != nil {
-				visit(rel, fd)
-			}
-		}
+		visit(rel, f)
 		return nil
 	})
 	require.NoError(t, err)
@@ -478,7 +487,7 @@ func anyDeclaresTarget(specs []domain.TransitionCallerSpec, to string) bool {
 // The autonomous_complete registry entry pins the set {ready}: toStatus is
 // assigned exactly once in onAutonomousDriverComplete, to BacklogStatusReady.
 func TestWorkflowBypassInventory_AutonomousCompleteTargetSetIsExactlyReady(t *testing.T) {
-	const file = "server/services/autonomous_orchestration_service.go"
+	const file = "server/services/autonomysvc/autonomous_orchestration_service.go"
 	var assigned []string
 	walkModuleFuncs(t, moduleRoot(t), func(rel string, fd *ast.FuncDecl) {
 		if rel != file {
@@ -556,6 +565,7 @@ var createInventory = []createSite{
 	{"server/mcp/tools_backlog_import_tracker.go", "backlogHandlers.importTrackerIssue", 1, classCreate, idleCreateReason},
 	{"server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.CreateBacklogItem", 1, classCreate, idleCreateReason + " (through its data literal)"},
 	{"server/services/backlogsvc/backlog_service_sync.go", "BacklogService.ImportGitHubIssue", 1, classCreate, idleCreateReason},
+	{"server/services/backlogsvc/backlog_service_epic.go", "BacklogService.createIntegrationFixChild", 1, classCreate, idleCreateReason + " (data literal sets no Status)"},
 	{"session/backlog_sync.go", "SyncLoop.SyncOne", 1, classCreateForwarder, "item comes from the source plugin's MapToBacklogItem (not resolvable here): the GitHub plugins set idea and the Jira and Linear plugins set no status"},
 
 	{"server/services/backlogmisc/backlog_debug_mutate_handler.go", "BacklogDebugMutateHandler.handleCreate", 1, classCreateDebug, debugCreateReason},

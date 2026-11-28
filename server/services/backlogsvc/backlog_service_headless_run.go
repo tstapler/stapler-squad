@@ -13,12 +13,17 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/itemsessions"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -117,7 +122,7 @@ func truncateErrorDetail(err error, maxRunes int) string {
 	if err == nil {
 		return ""
 	}
-	s := services.RedactErrorDetail(strings.Join(strings.Fields(err.Error()), " ")) // one line: it is embedded in a one-line stuck context
+	s := secretscan.RedactErrorDetail(strings.Join(strings.Fields(err.Error()), " ")) // one line: it is embedded in a one-line stuck context
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
@@ -215,7 +220,7 @@ func (s *BacklogService) TriggerReReview(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list item sessions: %w", err))
 	}
 
-	mostRecentReviewSession, mostRecentWorkSession := services.FindMostRecentSessions(sessions)
+	mostRecentReviewSession, mostRecentWorkSession := itemsessions.FindMostRecentSessions(sessions)
 
 	// 5. Note: We don't need to delete the old verdict; a new one will overwrite it when the re-review
 	// session submits its findings via the MCP tool.
@@ -247,7 +252,7 @@ func (s *BacklogService) TriggerReReview(
 					s.eventBus.Publish(events.NewNotificationEvent(
 						item.ID, "", uuid.New().String(),
 						int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-						services.DerivePriority(true, true), // urgent, important — needs investigation, not rework
+						notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
 						"Review blocked — branch drifted too far behind main",
 						fmt.Sprintf("%s — the branch could not be automatically synced with main. See the item's review history for the conflict details.", item.Title),
 						map[string]string{"item_id": item.ID},
@@ -342,7 +347,7 @@ Do not modify the code. Only write the review verdict.
 				s.eventBus.Publish(events.NewNotificationEvent(
 					item.ID, "", uuid.New().String(),
 					int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-					services.DerivePriority(true, true), // urgent, important — needs investigation, not rework
+					notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
 					"Review blocked — codebase directory missing",
 					fmt.Sprintf("%s — no diff could be computed and the fallback review directory is gone. Needs investigation.", item.Title),
 					map[string]string{"item_id": item.ID},
@@ -630,7 +635,7 @@ Do not modify the code. Only write the review verdict.
 	// (ce71ad1a) -- a stale pane under this exact title belonging to an unrelated
 	// item is refused, not silently killed.
 	if s.sessionStopper != nil {
-		if err := s.sessionStopper.KillTmuxSessionByTitle(ctx, title, services.NonEmptySessionUUIDs(sessions)...); errors.Is(err, services.ErrTmuxKillRefused) {
+		if err := s.sessionStopper.KillTmuxSessionByTitle(ctx, title, itemsessions.NonEmptySessionUUIDs(sessions)...); errors.Is(err, services.ErrTmuxKillRefused) {
 			log.Warn("re-review: stale tmux session not owned by this item, leaving it", "title", title, "err", err)
 		}
 	}
@@ -644,7 +649,7 @@ Do not modify the code. Only write the review verdict.
 		s.archiveItemWorkSessions(ctx, []backlogdto.ItemSessionSummary{*mostRecentReviewSession})
 	}
 
-	inst, spawnErr := s.sessionCreator.CreateDirectorySession(ctx, item.RepoPath, services.SessionSpawnOptions{
+	inst, spawnErr := s.sessionCreator.CreateDirectorySession(ctx, item.RepoPath, domain.SessionSpawnOptions{
 		Title:  title,
 		Prompt: reReviewPrompt,
 		Tags:   []string{"backlog:review"},

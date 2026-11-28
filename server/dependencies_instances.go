@@ -10,6 +10,10 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/reviewqueue"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/checkpointrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
+	"github.com/tstapler/stapler-squad/server/services/webhooks"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/cdp"
@@ -35,7 +39,7 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 	// Warren is designed for named scalar setters, not loop iterations. Left unwrapped.
 	for _, inst := range instances {
 		inst.SetReviewQueue(reviewQueue)
-		inst.SetNotifier(&services.EventBusNotifier{Bus: eventBus})
+		inst.SetNotifier(&notify.EventBusNotifier{Bus: eventBus})
 		inst.SetStatusManager(statusManager)
 		backlogLifecycleListener.WireToInstance(inst)
 		if sessionSummaryGenerator != nil {
@@ -296,7 +300,7 @@ func bootResumeDrivers(instances []*instance.Instance) {
 
 // buildReactiveQueue builds the reactive queue manager with its Slack notifier and the
 // shared callback dispatcher.
-func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.ReactiveQueueManager, *services.SlackNotifier) {
+func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.ReactiveQueueManager, *notify.SlackNotifier) {
 	storage, reviewQueue, statusManager, reviewQueuePoller, eventBus, sessionService := svc.Storage, svc.ReviewQueue, svc.StatusManager, svc.ReviewQueuePoller, svc.EventBus, svc.SessionService
 	// Step 8: ReactiveQueueManager
 	reactiveQueueMgr := reviewqueue.NewReactiveQueueManager(reviewQueue, reviewQueuePoller, eventBus, statusManager, storage)
@@ -310,7 +314,7 @@ func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.Reac
 	// constructed and wired — self-gating per-call when unconfigured (see
 	// slack_notifier.go's Notify*/MaybeNotify* no-op-when-unconfigured design),
 	// so no conditional construction is needed here.
-	slackNotifier := services.NewSlackNotifier()
+	slackNotifier := notify.NewSlackNotifier()
 	reactiveQueueMgr.SetSlackNotifier(slackNotifier)
 
 	// CallbackDispatcher (webhook-triggers Phase 5, FR7-FR9): a single shared
@@ -321,7 +325,7 @@ func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.Reac
 	// SetSharedBacklogConfig below. Wired to both the EntRepository (via
 	// Storage's forwarding setter, for on_session_complete/on_session_stale) and
 	// ReactiveQueueManager (for on_queue_item_created).
-	callbackDispatcher := services.NewCallbackDispatcher(cfg)
+	callbackDispatcher := webhooks.NewCallbackDispatcher(cfg)
 	storage.SetCallbackDispatcher(callbackDispatcher)
 	reactiveQueueMgr.SetCallbackDispatcher(callbackDispatcher)
 	// Share callbackDispatcher's live *config.Config instance (and its guarding
@@ -354,7 +358,7 @@ func wireExternalSessions(svc *ServiceDeps, historyLinker *importer.HistoryLinke
 		}
 		// Wire dependencies so the external session appears in the review queue
 		instance.SetReviewQueue(reviewQueue)
-		instance.SetNotifier(&services.EventBusNotifier{Bus: eventBus})
+		instance.SetNotifier(&notify.EventBusNotifier{Bus: eventBus})
 		instance.SetStatusManager(statusManager)
 		reviewQueuePoller.AddInstance(instance)
 		svc.PRStatusPoller.AddInstance(instance)
@@ -442,11 +446,11 @@ func wireSessionServiceRuntime(sessionService *services.SessionService, reactive
 
 	w3 := warren.NewWire("RuntimeDeps.SessionService")
 	// ReactiveQueueManager is an exported interface; cast to infer correct type param.
-	warren.Set(w3, "ReactiveQueueManager", sessionService.SetReactiveQueueManager, services.ReactiveQueueManager(reactiveQueueMgr))
+	warren.Set(w3, "ReactiveQueueManager", sessionService.SetReactiveQueueManager, reviewqueuerpc.ReactiveQueueManager(reactiveQueueMgr))
 	warren.Set(w3, "HistoryLinker", sessionService.SetHistoryLinker, historyLinker)
 	// SetInstances accepts a slice (non-comparable) so use SetAlways.
 	warren.SetAlways(w3, "HistoryLinker.Instances", historyLinker.SetInstances, instances)
-	warren.Set(w3, "ScrollbackManager", sessionService.SetScrollbackManager, services.ScrollbackSequencer(scrollbackManager))
+	warren.Set(w3, "ScrollbackManager", sessionService.SetScrollbackManager, checkpointrpc.ScrollbackSequencer(scrollbackManager))
 	warren.Set(w3, "ExternalDiscovery", sessionService.SetExternalDiscovery, externalDiscovery)
 	// UnfinishedWorkService is optional — nil when config directory is unavailable.
 	// Do not add to Warren Wire; nil is a valid production value documented on RuntimeDeps.

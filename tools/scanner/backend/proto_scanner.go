@@ -181,6 +181,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"DeletePipelineMode":          "backlog:delete-pipeline-mode",
 	"GetPipelineMode":             "backlog:get-pipeline-mode",
 	"ListPipelineModes":           "backlog:list-pipeline-modes",
+	"CreateEpicIntegrationChild":  "backlog:create-epic-integration-child",
 	"AddBacklogItemDependency":    "backlog:add-item-dependency",
 	"RemoveBacklogItemDependency": "backlog:remove-item-dependency",
 	"ListBacklogItemDependencies": "backlog:list-item-dependencies",
@@ -379,7 +380,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// remote.proto/headless.proto above, caught by TestMethodToIDCompleteness's
 	// glob. Wired fully (map entry + Makefile enumeration) like remote.proto,
 	// not left as a followup like headless.proto, since it was cheap here.
-	// Tagging-classifier RPCs (tagging_classifier_service.go).
+	// Tagging-classifier RPCs (session_service_escape_tagging.go delegates to taggingrules).
 	"GetTaggingClassifierConfig":    "tagging-classifier:get-config",
 	"UpdateTaggingClassifierConfig": "tagging-classifier:update-config",
 	"GetBackgroundModels":           "background-models:get",
@@ -434,13 +435,13 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"GetPendingGates":        "backlog:get-pending-gates",
 	// Tmux client/server version mismatch RPCs (session.proto) -- pre-existing
 	// collateral debt found by TestMethodToIDCompleteness: must match the
-	// "// +api: tmux:*" markers in server/services/tmux_version_status_service.go
+	// "// +api: tmux:*" markers in server/services/tmuxadmin/service.go
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"GetTmuxVersionStatus": "tmux:version-status",
 	"RestartTmuxServer":    "tmux:restart-server",
 	// Durable guidance-request RPCs (GuidanceRequestService in
 	// guidance_request.proto, #809) -- must match the "// +api:
-	// guidance-request:*" markers in server/services/guidance_request_service.go
+	// guidance-request:*" markers in server/services/guidance/guidance_request_service.go
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"CreateGuidanceRequest":          "guidance-request:create",
 	"AnswerGuidanceRequest":          "guidance-request:answer",
@@ -448,7 +449,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListGuidanceRequests":           "guidance-request:list",
 	"ListAllPendingGuidanceRequests": "guidance-request:list-all-pending",
 	// WakeTriggerService (wake_trigger.proto): must match the "// +api:
-	// wake-trigger:*" markers in server/services/wake_trigger_service.go.
+	// wake-trigger:*" markers in server/services/wakerpc/wake_trigger_service.go.
 	"ListWakeTriggers":       "wake-trigger:list",
 	"CancelWakeTrigger":      "wake-trigger:cancel",
 	"CreateOperatorReminder": "wake-trigger:remind",
@@ -460,7 +461,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"DismissFinding": "DismissFinding",
 	// Diagnose & Nudge RPCs (DiagnosticService in diagnose.proto, backlog item
 	// 68964304) -- must match the "// +api: session:diagnose-*" markers in
-	// server/services/diagnostic_service.go verbatim, same failure mode as
+	// server/services/diagnosesvc/diagnostic_service.go verbatim, same failure mode as
 	// the SearchGitHubRepos comment above.
 	"AssembleDiagnosticBundle": "session:diagnose-assemble-bundle",
 	"DispatchDiagnose":         "session:diagnose-dispatch",

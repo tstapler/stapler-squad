@@ -8,7 +8,8 @@ import (
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/prwatch"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/prs"
 )
 
 // Adapters from the server/prwatch ports onto the services they stand in for.
@@ -18,7 +19,7 @@ import (
 // prwatchSessionSteerer is the SessionService subset the steer adapter uses.
 type prwatchSessionSteerer interface {
 	IsHiddenSession(sessionUUID string) bool
-	SteerSessionGuarded(ctx context.Context, sessionUUID, sig, msg string) (services.SteerOutcome, error)
+	SteerSessionGuarded(ctx context.Context, sessionUUID, sig, msg string) (access.SteerOutcome, error)
 }
 
 // prwatchSteerer implements prwatch.Steerer. It checks IsHiddenSession, then
@@ -40,7 +41,7 @@ func (s prwatchSteerer) Steer(ctx context.Context, req prwatch.SteerRequest) (pr
 	if err != nil {
 		return prwatch.OutcomeFailed, err
 	}
-	kinds := make([]services.PRWatchKind, 0, len(req.Kinds))
+	kinds := make([]prs.PRWatchKind, 0, len(req.Kinds))
 	for _, k := range req.Kinds {
 		sk, err := prwatchKindToServices(k)
 		if err != nil {
@@ -48,41 +49,41 @@ func (s prwatchSteerer) Steer(ctx context.Context, req prwatch.SteerRequest) (pr
 		}
 		kinds = append(kinds, sk)
 	}
-	sig := services.PRWatchGuardSignature(ref.PRKey(req.PR), kinds...)
+	sig := prs.PRWatchGuardSignature(ref.PRKey(req.PR), kinds...)
 	out, err := s.svc.SteerSessionGuarded(ctx, req.SessionUUID, sig, req.Text)
 	return prwatchOutcome(out), err
 }
 
 // prwatchKindToServices refuses an unknown kind rather than defaulting.
-func prwatchKindToServices(k prwatch.Kind) (services.PRWatchKind, error) {
+func prwatchKindToServices(k prwatch.Kind) (prs.PRWatchKind, error) {
 	switch k {
 	case prwatch.KindCI:
-		return services.PRWatchKindCI, nil
+		return prs.PRWatchKindCI, nil
 	case prwatch.KindComment, prwatch.KindReviewComment:
-		return services.PRWatchKindComment, nil
+		return prs.PRWatchKindComment, nil
 	case prwatch.KindReview:
-		return services.PRWatchKindReview, nil
+		return prs.PRWatchKindReview, nil
 	}
-	return services.PRWatchKindUnspecified, fmt.Errorf("prwatch: unknown kind %q", k)
+	return prs.PRWatchKindUnspecified, fmt.Errorf("prwatch: unknown kind %q", k)
 }
 
-func prwatchOutcome(o services.SteerOutcome) prwatch.Outcome {
+func prwatchOutcome(o access.SteerOutcome) prwatch.Outcome {
 	switch o {
-	case services.SteerDelivered:
+	case access.SteerDelivered:
 		return prwatch.OutcomeDelivered
-	case services.SteerGuardBusy:
+	case access.SteerGuardBusy:
 		return prwatch.OutcomeGuardBusy
-	case services.SteerDuplicate:
+	case access.SteerDuplicate:
 		return prwatch.OutcomeDuplicate
-	case services.SteerCoolingDown:
+	case access.SteerCoolingDown:
 		return prwatch.OutcomeCoolingDown
-	case services.SteerBusy:
+	case access.SteerBusy:
 		return prwatch.OutcomeBusy
-	case services.SteerNoStatusSource:
+	case access.SteerNoStatusSource:
 		return prwatch.OutcomeNoStatusSource
-	case services.SteerNotTracked:
+	case access.SteerNotTracked:
 		return prwatch.OutcomeNotTracked
-	case services.SteerFailed:
+	case access.SteerFailed:
 		return prwatch.OutcomeFailed
 	}
 	return prwatch.OutcomeUnspecified

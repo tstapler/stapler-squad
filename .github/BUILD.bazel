@@ -6,3 +6,13 @@ exports_files(
     ],
     visibility = ["//tools/promo:__subpackages__"],
 )
+
+exports_files(
+    ["workflows/bazel.yml"],
+    visibility = ["//tools/bzl/scoping:__pkg__"],
+)
+
+exports_files(
+    ["workflows/main-ci.yml"],
+    visibility = ["//tools/ci/testshards:__pkg__"],
+)
