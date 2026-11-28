@@ -166,6 +166,9 @@ jobs:
           bazelisk-cache: true
           disk-cache: ${{ github.workflow }}
           repository-cache: true
+          # PR refs only restore: this job's ~5.4 GB PR entries pushed the repo past the 10 GB cap
+          # and evicted the lint Go cache (docs/reference/ci-job-budget.md, "Cache policy").
+          cache-save: ${{ github.ref == 'refs/heads/main' }}
 
       # Gate logic lives in tools/ci/bazel-gates (offline-testable); each failure prints its remedy command.
       # Run the built binary, not `bazel run`: the gazelle gate itself calls bazel and would wait on the server lock.

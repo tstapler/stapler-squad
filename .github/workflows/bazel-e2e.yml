@@ -112,6 +112,7 @@ jobs:
           bazelisk-cache: true
           disk-cache: bazel-e2e  # not github.workflow: its comma is an invalid cache-key character
           repository-cache: true
+          cache-save: ${{ github.ref == 'refs/heads/main' }}  # PR refs only restore; see bazel.yml
 
       - name: Build the binary
         run: |
