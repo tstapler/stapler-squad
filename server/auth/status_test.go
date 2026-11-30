@@ -260,3 +260,11 @@ func TestStatus_ShouldOmitHeaderHint_WhenPasskeyOnlyMode(t *testing.T) {
 	got, _ := getStatus(t, h.status, statusReq{})
 	assert.Equal(t, []string{"auth_enabled", "authenticated", "has_credentials", "login_methods", "setup_active"}, keysOf(got))
 }
+
+func TestHeaderHint_ShouldReturnEmpty_WhenHomeIsRootOrEmpty(t *testing.T) {
+	t.Parallel()
+	path := "/.stapler-squad/auth/local-api-token.header"
+	assert.Equal(t, "", HeaderHint(path, "/"))
+	assert.Equal(t, "", HeaderHint(path, ""))
+	assert.Equal(t, "", HeaderHint(path, "//"))
+}

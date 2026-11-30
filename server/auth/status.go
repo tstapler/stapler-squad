@@ -116,10 +116,11 @@ func writeStatus(w http.ResponseWriter, s SessionStatus) {
 // home-relative hint shown on the login page. It returns "" unless the path is
 // under home, has no "..", and uses only [A-Za-z0-9._/-].
 func HeaderHint(headerPath, home string) string {
-	if home == "" {
+	home = strings.TrimRight(home, "/")
+	if home == "" { // empty, or "/" which would make every absolute path look home-relative
 		return ""
 	}
-	rel, ok := strings.CutPrefix(headerPath, strings.TrimRight(home, "/")+"/")
+	rel, ok := strings.CutPrefix(headerPath, home+"/")
 	if !ok || rel == "" || strings.Contains(rel, "..") {
 		return ""
 	}
