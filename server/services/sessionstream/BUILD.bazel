@@ -59,6 +59,7 @@ go_test(
         "testmain_test.go",
         "watch_test.go",
     ],
+    data = [":go_sources"],  # keep: the send-keys guard parses this package's sources
     embed = [":sessionstream"],
     deps = [
         "//executor/safeexec",

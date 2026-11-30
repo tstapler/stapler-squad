@@ -42,12 +42,20 @@ type LeaseWedgePorts struct {
 // not push it, and it is stamped delivery_class=failure so the delivery gate
 // lets it through for a hidden session. It never releases a lease.
 func ScanLeaseWedges(now time.Time, include func(*instance.Instance) bool, p LeaseWedgePorts) int {
-	wedges := writelease.ScanWedgedLeases(now, writelease.LeaseWedgeWarnAfter, func(h writelease.Holder) bool {
-		inst, ok := h.(*instance.Instance)
-		return ok && (include == nil || include(inst))
-	})
-	for _, w := range wedges {
-		inst := w.Holder.(*instance.Instance) // the filter above admits nothing else
+	var filter func(writelease.Holder) bool // nil scans, and so WARNs for, every holder
+	if include != nil {
+		filter = func(h writelease.Holder) bool {
+			inst, ok := h.(*instance.Instance)
+			return ok && include(inst)
+		}
+	}
+	raised := 0
+	for _, w := range writelease.ScanWedgedLeases(now, writelease.LeaseWedgeWarnAfter, filter) {
+		inst, ok := w.Holder.(*instance.Instance)
+		if !ok {
+			continue // only a session has a tray to warn in
+		}
+		raised++
 		snap := inst.Snapshot()
 		meta := events.SessionScopedMetadata(
 			map[string]string{pkgevents.MetadataKeyDeliveryClass: pkgevents.DeliveryClassFailure},
@@ -63,7 +71,7 @@ func ScanLeaseWedges(now time.Time, include func(*instance.Instance) bool, p Lea
 		}
 		log.Warn("terminal_write_lease_wedge_notified", "session", snap.Title, "writer", w.Writer, "held", w.Held.Round(time.Second))
 	}
-	return len(wedges)
+	return raised
 }
 
 // StartLeaseWedgeWatcher calls scan on every tick until ctx ends; the goroutine

@@ -16,17 +16,17 @@ import (
 // AutonomousDriver's own defaults (session/autonomous) so every
 // driver-generated submission through SubmitDriverContent waits on the same
 // tuning unless a caller has its own configured values (as AutonomousDriver does).
-// Exported so callers outside the session package (server/mcp, server/services)
+// Exported so callers outside this package (server/mcp, server/services)
 // can drive SubmitDriverContent without duplicating these constants.
 const (
 	DefaultPaneSettlePollInterval = 150 * time.Millisecond
 	DefaultPaneSettleMaxWait      = 2 * time.Second
 )
 
-// maxInlinePromptBytes bounds how large i.Prompt can be before it is embedded
-// directly (shell-quoted) into the tmux new-session command string, versus
-// written to a temp file and referenced via command substitution (see
-// promptArg). tmux's client/server protocol caps the entire new-session
+// MaxInlinePromptBytes bounds how large an Instance's Prompt can be before it is
+// embedded directly (shell-quoted) into the tmux new-session command string,
+// versus written to a temp file and referenced via command substitution (see
+// promptArg in session/instance). It is also SendKeysChunked's chunk size. tmux's client/server protocol caps the entire new-session
 // command around 16KB -- measured empirically: `tmux new-session -d -s <name>
 // <command>` succeeds with a ~16KB command string and fails client-side with
 // "command too long" once the string crosses somewhere between 16000 and
@@ -47,14 +47,14 @@ const MaxInlinePromptBytes = 4096
 
 // EnterKeySequence is the byte sequence that submits a line of input to an
 // interactive terminal session, matching what a real terminal sends for a
-// physical Enter keypress in raw/cbreak mode (TapEnter, elsewhere in this
-// package, writes the same 0x0D byte directly to the PTY). Raw-mode TUIs —
+// physical Enter keypress in raw/cbreak mode (TapEnter, in session/instance,
+// writes the same 0x0D byte directly to the PTY). Raw-mode TUIs —
 // including the Claude Code CLI's Ink-based interface running inside these
 // tmux panes — read '\r' as submit; a bare '\n' is not recognized as Enter,
 // so text sent with only a trailing '\n' is written into the pane but never
 // actually submitted and sits unactioned in the input buffer indefinitely
 // (BUG-047). Every call site that appends an "Enter" to text sent via
-// SendKeys must use this constant (via BuildSubmittableInput, where
+// SendKeys must use this constant (via instance.BuildSubmittableInput, where
 // applicable) rather than hand-rolling its own terminator.
 const EnterKeySequence = "\r"
 
@@ -87,7 +87,7 @@ type PaneSubmitter interface {
 	keySender
 }
 
-// PaneOwnerVerifier is optionally implemented by paneSubmitters backed by a
+// PaneOwnerVerifier is optionally implemented by PaneSubmitters backed by a
 // real tmux pane; SubmitDriverContent calls it just before the first write.
 type PaneOwnerVerifier interface {
 	VerifyPaneOwner(ctx context.Context) error
@@ -105,12 +105,12 @@ type PaneOwnerVerifier interface {
 // LLM/driver-generated content terminated by Enter — never call
 // inst.SendKeys(content + EnterKeySequence) directly. BUG-031's single-write
 // pattern was fixed once (AutonomousDriver.run), then independently
-// reintroduced at two more call sites (session_driver.go's initial-prompt and
+// reintroduced at two more call sites (session/driver's initial-prompt and
 // backlog-nudge sends) before this consolidation; routing every call site
 // through one function is what stops a fourth one from repeating it.
-// TestSessionPackage_NoDirectSendKeysPlusEnterConcatenation enforces this
-// structurally: any new inst.SendKeys(x + EnterKeySequence) call site outside
-// this file fails that test.
+// TestWriteLeasePackage_NoDirectSendKeysPlusEnterConcatenation, and its
+// counterparts in the other writing packages (session/sendkeysguard), enforce
+// this structurally: an inst.SendKeys(x + EnterKeySequence) call site fails them.
 //
 // After the Enter write, it confirms the submit actually registered by
 // polling for a pane change (WaitForPaneUpdate) — a swallowed Enter is
@@ -261,7 +261,7 @@ func SendKeysWithTimeout(ctx context.Context, inst keySender, lease *HeldLease, 
 	}
 }
 
-// PaneCapturer is optionally implemented by paneSubmitters that can snapshot
+// PaneCapturer is optionally implemented by PaneSubmitters that can snapshot
 // their pane; *instance.Instance does.
 type PaneCapturer interface {
 	CapturePaneContent() (string, error)

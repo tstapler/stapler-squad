@@ -99,7 +99,8 @@ func CheckNoAppendCarriageReturnConcatenation(t reporter, dir string, exemptFile
 }
 
 // inspectFiles parses every non-test .go file in dir (other than those named
-// in exemptFiles) and invokes visit once per file.
+// in exemptFiles) and invokes visit once per file. Parsing no file is a
+// failure: a sandbox without the sources must not read as a clean package.
 func inspectFiles(t reporter, dir string, exemptFiles []string, visit func(*token.FileSet, *ast.File)) {
 	t.Helper()
 	exempt := make(map[string]bool, len(exemptFiles))
@@ -113,6 +114,7 @@ func inspectFiles(t reporter, dir string, exemptFiles []string, visit func(*toke
 	}
 
 	fset := token.NewFileSet()
+	parsed := 0
 	for _, path := range matches {
 		base := filepath.Base(path)
 		if exempt[base] || isGoTestFileName(base) {
@@ -123,7 +125,11 @@ func inspectFiles(t reporter, dir string, exemptFiles []string, visit func(*toke
 		if parseErr != nil {
 			t.Fatalf("parse %s: %v", path, parseErr)
 		}
+		parsed++
 		visit(fset, file)
+	}
+	if parsed == 0 {
+		t.Fatalf("no non-test .go files to scan in %s (under Bazel, add the sources to the test's data)", dir)
 	}
 }
 
@@ -211,7 +217,7 @@ func isEnterConcatBinaryExpr(e ast.Expr) bool {
 // isEnterKeySequenceRef matches a reference to EnterKeySequence whether
 // written as the bare identifier (inside the session package itself) or
 // package-qualified (writelease.EnterKeySequence, as every call site outside
-// the session package must write it).
+// package writelease must write it).
 func isEnterKeySequenceRef(e ast.Expr) bool {
 	switch expr := e.(type) {
 	case *ast.Ident:

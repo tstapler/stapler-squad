@@ -45,13 +45,17 @@ go_test(
         "instance_write_lease_pty_test.go",
         "pane_gate_wiring_test.go",
         "retry_state_test.go",
+        "sendkeys_guard_test.go",
         "session_driver_attempt_test.go",
         "session_driver_continuation_test.go",
         "session_driver_pr_scan_test.go",
         "session_driver_tail_test.go",
         "session_driver_test.go",
     ],
-    data = ["//session/detection:testdata"],
+    data = [
+        ":go_sources",  # keep: the send-keys guard parses this package's sources
+        "//session/detection:testdata",
+    ],
     embed = [":driver"],
     deps = [
         "//config",
@@ -66,6 +70,7 @@ go_test(
         "//session/internal/sessiontest",
         "//session/procbackend",
         "//session/queue",
+        "//session/sendkeysguard",
         "//session/tmux",
         "//session/writelease",
         "//testutil/wait",

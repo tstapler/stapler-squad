@@ -130,7 +130,7 @@ server/services/qareply files=8 loc=1599 imports=16
 server/services/rules files=6 loc=3264 imports=10
 server/services/prs files=9 loc=894 imports=14
 server/services/contentsearch files=5 loc=1329 imports=3
-server/services/autonomysvc files=5 loc=1976 imports=17
+server/services/autonomysvc files=5 loc=1984 imports=17
 server/services/sessiondefaults files=2 loc=946 imports=5
 server/services/claudeconfig files=1 loc=123 imports=2
 server/services/workspacedb files=1 loc=391 imports=6

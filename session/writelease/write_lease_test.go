@@ -108,6 +108,32 @@ func TestScanWedgedLeases_ShouldLeaveAnEpisodeUnseen_WhenIncludeRejectsIt(t *tes
 	assert.Len(t, writelease.ScanWedgedLeases(at, writelease.LeaseWedgeWarnAfter, mine), 1, "still a first sighting")
 }
 
+func TestHeldLease_ShouldReturnAtOnceAndFreeNothingTwice_WhenReleasedAgain(t *testing.T) {
+	t.Parallel()
+	h := &fakeHolder{seed: "twice"}
+	var slot writelease.Slot
+	l, ok := slot.Try(h, writelease.LeaseWriterOther)
+	require.True(t, ok)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		l.Release()
+		l.Release()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a second Release blocked")
+	}
+
+	next, ok := slot.Try(h, writelease.LeaseWriterOther)
+	require.True(t, ok)
+	defer next.Release()
+	_, ok = slot.Try(h, writelease.LeaseWriterOther)
+	assert.False(t, ok, "the repeated Release must not have freed the next holder's slot")
+}
+
 // Not parallel: it flips the process-wide DefaultLeaseFlag.
 func TestSlot_ShouldFollowDefaultLeaseFlagUnlessOneIsInjected_WhenAcquiring(t *testing.T) {
 	writelease.DefaultLeaseFlag.SetEnabled(false)

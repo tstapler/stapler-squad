@@ -35,7 +35,8 @@ const guardModulePath = "github.com/tstapler/stapler-squad"
 type guardConfig struct {
 	// writerTypes: a use of an object whose type is one of these names satisfies R1/R2.
 	writerTypes map[string]bool
-	// capabilityTypes: type name -> the one file that may construct it ("pkg/file.go" pins the exact package under server/services).
+	// capabilityTypes: type name -> the one file that may construct it. "session/pkg/file.go" pins that exact
+	// package; any other "pkg/file.go" pins the package under server/services.
 	capabilityTypes      map[string]string
 	constructorCallTypes map[string]bool
 	// primitiveMethods are UI-stream primitives matched by method name on module types.
@@ -58,7 +59,7 @@ func realGuardConfig() guardConfig {
 		writerTypes: map[string]bool{"TerminalWriter": true, "paneWriter": true},
 		capabilityTypes: map[string]string{
 			"paneWriter":           "terminal_access.go",
-			"HeldLease":            "write_lease.go",
+			"HeldLease":            "session/writelease/write_lease.go",
 			"steerAuthorization":   "steer_authorization.go",
 			"BacklogReviewLink":    "hidden_review_steer.go",
 			"PendingQuestionClaim": "questionkit/pending_question_store.go",
@@ -95,6 +96,7 @@ func realGuardConfig() guardConfig {
 func fixtureGuardConfig() guardConfig {
 	c := realGuardConfig()
 	c.exemptUnits = map[string]string{"sendInputToTmux": "fixture helper"}
+	c.capabilityTypes["HeldLease"] = "write_lease.go" // the fixture's stand-in lives in testdata
 	c.literalUnits = map[string]bool{"sendInputToTmux": true}
 	return c
 }
@@ -311,7 +313,12 @@ func (c guardConfig) checkCapabilityLiterals(pkgs []*packages.Package, pkgFilter
 		if strings.HasSuffix(file, "_test.go") {
 			return
 		}
-		if pin := c.capabilityTypes[typ]; file == pin || (strings.Contains(pin, "/") && p.PkgPath+"/"+file == guardModulePath+"/server/services/"+pin) {
+		pin := c.capabilityTypes[typ]
+		base := guardModulePath + "/server/services/"
+		if strings.HasPrefix(pin, "session/") {
+			base = guardModulePath + "/"
+		}
+		if file == pin || (strings.Contains(pin, "/") && p.PkgPath+"/"+file == base+pin) {
 			return
 		}
 		findings = append(findings, "capability-literal: "+how+" of "+typ+" in "+p.PkgPath+"/"+file)
