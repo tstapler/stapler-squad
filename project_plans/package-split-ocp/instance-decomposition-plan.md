@@ -1,13 +1,17 @@
 # `session/instance` decomposition under 10,000 lines (2026-11-30)
 
-Owner decision (2026-11-30): decompose `session/instance` architecturally so that it and every new package is under 10,000 non-test lines. This replaces section 3 and decision D1 of [remaining-packages-plan.md](remaining-packages-plan.md); its moves I1-I7 are kept as steps here. Measured on `origin/main` at `dac75ef1b`.
+Owner decision (2026-11-30): decompose `session/instance` architecturally so that it and every new package is under 10,000 non-test lines. This replaces section 3 and decision D1 of [remaining-packages-plan.md](remaining-packages-plan.md). Measured on `origin/main` at `dac75ef1b`.
 
 ## Verdict
 
-- Today: **23,543** lines in 86 non-test files (`wc -l`). The cap row is [`budget.txt:6`](../../tools/bzl/scoping/budget.txt) (`files=89 loc=24186 imports=42`).
-- Planned end: **about 9,370** (about 9,570 if each forwarder costs 8 lines instead of 5), in 23 PRs. This is a simulation, not a compiled result.
-- The margin is only about 430-630. Two reserve moves (about 420 lines) cover a short step.
-- No new package exceeds about 1,500 lines.
+- Today: **23,543** lines in 86 non-test files ([`budget.txt:6`](../../tools/bzl/scoping/budget.txt) caps it at `files=89 loc=24186 imports=42`).
+- Two moves are needed:
+  1. **Components** with their own state or role, used directly by consumers (`inst.Shells()`, `inst.Terminal()`) instead of through forwarders. This ends at about **11,300** (12,000 pessimistic), so it is not enough.
+  2. **A record layer**, `session/instance/record`: data fields, the lock, the actor, the snapshot and the writers, embedded by `Instance`. This ends at about **8,300** (9,300 pessimistic).
+- Margin: about 1,700 lines, 700 pessimistic. No comment trimming is counted.
+- The record package is about 3,130 lines; no other new package exceeds about 1,300.
+- This is a simulation. Nothing was moved or compiled.
+- The record split changes what the compiler protects. It needs the owner's approval (see the last section).
 
 ```
 cd session/instance && ls *.go | grep -v _test.go | xargs cat | wc -l   # 23543
@@ -15,166 +19,185 @@ cd session/instance && ls *.go | grep -v _test.go | xargs cat | wc -l   # 23543
 
 ## How the numbers were measured
 
-A throwaway `go/types` pass over the package (default tags, linux) recorded each top-level declaration's line span including its doc comment, the package symbols it references and the `Instance` fields it touches. A second pass over `./...` recorded outside users, and a third which module interfaces `*Instance` satisfies. Each declaration was then assigned to a step, and the residual computed as: lines today, minus moved declarations and emptied file headers, plus forwarders (5 or 8 lines per exported `Instance` method that moves), plus an allowance for port wiring (30 per component, 80 for `launch`), plus the lock shells that stay (below), minus moved struct-field comments.
+A throwaway `go/types` pass over the package (default tags, linux) recorded each top-level declaration's line span including its doc comment, the package symbols it references and the `Instance` fields it touches. A pass over `./...` with tests recorded outside users and every place a `*Instance` is converted to, or asserted against, an interface. Each declaration was assigned to a step.
 
-Measured facts the design rests on:
+Residual = lines today, minus moved declarations and emptied file headers, plus forwarders, accessors, port wiring and the lock shells that stay, minus struct fields that move into a component.
 
-- `Instance` has 516 methods (378 exported), 8,748 declaration lines in 43 files.
-- 86 packages and 268 non-test files outside the package use its symbols.
-- Declarations that do not reach `Instance` even transitively total 7,730 lines, so file and declaration moves alone cannot reach 10,000.
-- In the code that stays after the moves, comment blocks longer than 5 lines hold 650 lines beyond that ceiling.
+| Allowance | Nominal | Pessimistic |
+|---|---|---|
+| forwarder | 5 lines | 8 |
+| port wiring per component (`launch` 80, `pane` 60, `pi` 70) | about 30 | doubled |
+| lock shells | measured regions plus 6 per split writer | times 1.5 |
+| record glue (accessors, commit methods) | 150 | 400 |
 
-Not verified: nothing was moved, compiled or tested.
+## Corrections to the first version of this plan
 
-## Design: functional core in leaves, actor shell in `Instance`
+- `backlog.go` cannot move to `session/domain`: `session/domain/backlogdto` already imports `domain`, and `HasActiveJulesSession` takes a `backlogdto` type. `IsBacklogOriginatedSession` is also called from `server/services`. It stays; a new `session/backlogrole` leaf is a reserve (58 outside non-test files use its symbols).
+- The conversation-state split did not obey the lock rule, and the pi split had no ports. Both are redesigned below.
+- `instancecodec`, `instanceopts`, `instancevalues` and `instancehooks` are dropped.
+- The target no longer depends on trimming comments.
 
-Moving code to another package makes `i.mu`, `i.snapshot`, `*instanceState` and `sendSyncErr` unreachable from it, so the compiler enforces rule 1; review and tests enforce the rest.
+## Shape
 
-1. **Only the core takes `i.mu`, runs actor commands and publishes snapshots.** `Instance` stays at [`instance.go:86`](../../session/instance/instance.go); the actor at [`actor.go:55`](../../session/instance/actor.go) and `:169`; `Snapshot()` at `instance.go:1206`; `BuildSnapshot` at [`instance_snapshot.go:42`](../../session/instance/instance_snapshot.go).
-2. **Data fields stay flat on `Instance`.** Exported fields (`GitHub*`, `PRs`, `Tags`, `HistoryFilePath`, `Branch`, `Path`) do not move into structs, so composite literals, `BuildSnapshot` and `domain.InstanceSnapshot` are unchanged. A leaf receives values and returns new values; the core assigns them under the same lock, in the same command, then stores the snapshot as today.
-3. **Leaf inputs are built from the live fields the old code read, not from `Snapshot()`.** Inside an actor command the published snapshot is one command old, and the `Snapshot()` slow path takes `i.mu.RLock`, which is not reentrant. Code that reads `Snapshot()` today keeps reading it; no `*Locked` read changes to it. Timing matters too: `Restart` clears `piSession` under `piSessionMu` only for the duration of its launch-command build ([`instance.go:2645-2654`](../../session/instance/instance.go)), so the `launch` input must be built inside that window. See [instance-lock-free-reads.md](../../.claude/rules/instance-lock-free-reads.md).
-4. **A component that owns synchronization is a value field or embedded value with a usable zero value**, as `shellRegistryEmbed` and `writeLeaseState` are now. Many tests build `&Instance{}` literals, so no step may require a constructor to wire a component. It keeps its mutex type (`deadlock.Mutex` stays `deadlock.Mutex`).
-5. **Lock order is carried over, not redesigned.** `claudeSessionMu` is outside `i.mu` ([`instance_claude.go:36-41`](../../session/instance/instance_claude.go)). `prPersistMu` is held across an actor send in `persistPRAttach` ([`instance_pr_set.go:286`](../../session/instance/instance_pr_set.go)) and storage holds it across `ToInstanceData` ([`storage.go:176-178`](../../session/storage.go)), so it must never be taken inside an actor command. Any other component never calls its host while holding its own lock.
-6. **A port invoked from inside an actor command never reaches an actor-routed method** (`callActor` would send to its own mailbox).
-7. **No port exposes `Start`, `Restart`, `RecoverFromStopped`, a status transition or archival state changes.** Revival and status writes stay in the core. A text scan of every moved declaration found no `Instance` start, restart, recovery, transition or archive-write call. `noarchivedrevival`'s three instance files ([`analyzer.go:42-44`](../../tools/lint/noarchivedrevival/analyzer.go)) therefore keep their revival sites; for this reason `recoverFromStaleResume`, `switchWorkspaceLocked`, `SwitchProgram`, `HotRestoreIfLive` and `startLocked` do not move.
-8. **Ports are consumer-side and narrow.** `*Instance` satisfies them with exported methods where possible; a pure function takes an input struct instead.
-9. **Import direction.** Leaves are siblings (`session/<leaf>`), never under `session/instance/`, because `make pr-field-guard` excludes `session/instance/*` and that pathspec also matches subdirectories. `instance` imports leaves; a leaf never imports `instance`. Leaf-to-leaf edges are listed below, form no cycle in the PR order, and each needs the sibling in that leaf's `isolate_` row ([leaf-packages.md](../../.claude/rules/leaf-packages.md) rule 4). Because of rule 10, outside users of a moved exported symbol import the leaf directly, so these leaves have importers beyond `instance`.
-10. **No type aliases.** Moved exported types and functions are re-pointed by codemod. Exported methods keep a one-line forwarder on `Instance`, which preserves call sites and implicit interface satisfaction. Methods whose whole state moves into an embedded value (lifecycle listeners, driver run) are promoted and need none; any unexported one the core still calls (`hasLifecycleListeners`) must be exported.
+```
+consumers ──► component values returned by Instance accessors
+                    ▲
+session/instance  (runtime: construction, start/restart/pause/destroy, hibernate,
+                   hot restore, crash, workspace switch, process wiring)
+      │ embeds                                  │ owns component state, calls
+      ▼                                         ▼
+session/instance/record                    component leaves (session/<leaf>)
+      │                                         │
+      └──────────► value leaves ◄───────────────┘
+(record also imports the pure parts of prset and tagging, and one shells interface)
+```
 
-## What stays in the core
+## Rules
 
-Struct, options-based construction and load (`NewInstance`, `instanceFromData`); actor and `LiveInstance`; every actor setter and `*Locked` writer; `BuildSnapshot`; the state machine and `loadStatus`; `startLocked`, `Restart`, `Resume`, pause, stop and destroy; hot restore, crash, hibernate; `StartController`; `switchWorkspaceLocked`, `SwitchProgram`; process-manager construction and tmux wiring; the short terminal I/O methods that interfaces name; the forwarders.
+1. **Component state lives in a value field; the component is a view over it** returned by an accessor (`func (i *Instance) Shells() shells.Shells`). Zero values work, so `&Instance{}` literals in tests need no constructor. A component keeps its mutex type.
+2. **Consumers use the component, not forwarders.** An interface whose methods all live in one component is satisfied by that component. A forwarder stays only where one interface mixes components.
+3. **Components declare their own ports** (consumer-side). A component never imports `instance` or `record`; the status value it needs comes through its port.
+4. **A component never calls its host while holding its own lock.** One existing exception is carried over: `persistPRAttach` holds `prPersistMu` across an actor send ([`instance_pr_set.go:286`](../../session/instance/instance_pr_set.go)), and storage holds it across `ToInstanceData` ([`storage.go:176-178`](../../session/storage.go)). So `prPersistMu` is never taken inside an actor command.
+5. **A port reached from inside an actor command never reaches an actor-routed method.**
+6. **Inputs are built from the same live fields, at the same moment, as today**, not from `Snapshot()`: inside a command the snapshot is one command old, and its slow path takes `i.mu.RLock`, which is not reentrant.
+7. **No component or record method starts, restarts or revives a session.** `startLocked`, `transitionToLocked`, `HotRestoreIfLive`, `recoverFromStaleResume`, `switchWorkspaceLocked`, `SwitchProgram` and `RetryNow` stay in the runtime. A scan of the declarations assigned to components and to `record` found no such call.
+8. **No type aliases.** Outside users import the leaf that now owns a symbol.
+9. **Leaves are siblings (`session/<leaf>`), except `record`,** which is nested on purpose: `make pr-field-guard`'s `session/instance/*` exclusion and the [instance-lock-free-reads](../../.claude/rules/instance-lock-free-reads.md) glob (`session/instance/**`) then cover it without editing either.
 
-Lock shells stay beside moved logic and are counted in the residual: about 270 lines. Of these, 185 are measured lock regions (worktree setup 46, PR set 38, tagging 60, Claude conversation 21, checkpoint 14, pane I/O 6); the rest is an allowance of about 6 per split writer.
+## The record layer
+
+**Membership is a closure, not a list:** a declaration belongs if it touches only data, lock, actor and snapshot fields and references only other record declarations or pure component symbols; what passes that test but is not record content (`InstanceOptions`, the program-extension registry, load migrations, hibernate and metric helpers) is then taken out by hand. Result: 212 declarations (2,692 lines) plus about 440 lines of struct fields. It holds the actor ([`actor.go:55`](../../session/instance/actor.go)), `BuildSnapshot` ([`instance_snapshot.go:42`](../../session/instance/instance_snapshot.go)), the setters, `loadStatus`, the PR writers and the Claude conversation writers. `Instance` embeds `record.Record` by value, so field access, setters and interface satisfaction are promoted unchanged and need no forwarders.
+
+**Measured surface the split must export** (an upper bound; some symbols belong in the runtime instead):
+
+- 31 runtime declarations take `i.mu` (41 sites); 50 use an actor send or store the snapshot (57 sites).
+- 11 unexported record fields and 31 unexported record symbols are used by the runtime.
+- 1,027 keyed `instance.Instance{...}` literals in 278 files (9 non-test) set promoted fields and need a codemod to `Instance{Record: record.Record{...}}`.
+
+**Cost to weigh:** exported methods on an embedded type are promoted onto `*Instance`. `mu`, the actor and the commit methods become reachable by any importer, where today the compiler stops that. A new analyzer in `tools/lint` (the `noarchivedrevival` pattern) must restrict them to `session/instance`.
+
+**Claude conversation state.** The mutex, the data and every section that takes `claudeSessionMu` before `i.mu` move together into `record`, so that lock order ([`instance_claude.go:36-41`](../../session/instance/instance_claude.go)) never crosses a package:
+
+- Move whole: `ClearConversationState` (`instance_claude.go:325`), `SetHistoryInfo` (`:580`), `SetClaudeConversationUUID` and the locked readers.
+- Runtime code that writes under both locks calls a record commit method: `CommitConversation(uuid, historyPath)` for `TryExtractConversationUUID` (`:362`), `CommitReviveOutcome` for `startLocked` ([`instance.go:1716`](../../session/instance/instance.go)).
+- Runtime code in six files reads or writes `claudeSession` without the lock today. It gets an explicitly unsynchronized accessor, so behaviour is unchanged.
+- If the record split is rejected, all of this stays in `Instance`.
 
 ## Components
 
-"Source lines" is the measured size moved, before forwarders. New names do not collide with existing `session/` directories.
+| Package | Owns | Consumers use | Stays in `Instance` | Port |
+|---|---|---|---|---|
+| write lease (pilot, in flight) | lease semaphore and registry | pilot's choice (5 forwarders assumed) | accessors | owner UUID, tmux session |
+| `pane` | nothing (a role object: the process manager is swapped on restart, so the runtime owns it) | `inst.Terminal()`; satisfies 15 of today's interfaces (`streamhub.SessionController`, `wsconn.panePTY` and `resyncTarget`, ...) | `pm()`, status gate, `CaptureCurrentState`, 7 forwarders | process manager, gate, tmux name, controller preview. Widest port |
+| `shells` | registry, wait group, repository | `inst.Shells()` | nothing | path, title, tmux socket and name |
+| `sessiongoal` | cached goal | `inst.Goal()` | nothing | none |
+| `display` | VNC and CDP managers | `inst.Display()` | nothing | stable ID, status-change callback |
+| `driverrun` | driver mutex, stopper, wait group, counts | `inst.Driver()` | `destroyed` | title |
+| `restartguard` | restart counters, window, mutex | runtime only | nothing | title for logs |
+| `statusmgr` | status and controller managers | unchanged type, new import path | accessors | below |
+| `pisession` | `piSession`, `piSessionMu`, status source, start mutex | `inst.Pi()` | adapter and extension registry | below |
+| `launch` | trust store, prompt-file path | runtime only | builds `launch.Input` | input value |
+| `scrollfwd` | scroll lease, adapters, version check | `inst.Scroll().Forward(...)` | one kick-off call in `FinishInstanceConstruction` | capture, send input, scrollback, detected status |
+| `prset` | persister, `prPersistMu`, pending bits, action client | `inst.PRs()` | PR field writers | snapshot, tombstone-detach callback |
+| `tagging` | rules and tag manager (a service) | through `Instance` writers | `Tags` writes, snapshot store | tag context value, engine, recorder |
+| `gitwt` (existing) | the worktree manager it already owns, plus setup | through `Instance` | `Branch`, `Path` writes | values, git backend |
 
-| Package | What moves | Source lines | Owned state and lock | Stays in core | Port or input | Imports among the new leaves |
-|---|---|---|---|---|---|---|
-| pilot (in flight) | write lease, pane submit, lease metrics | 853 | `writeLeaseState`, its own semaphore and registry mutex | accessors on `Instance` | owner UUID, tmux session, title for logs | none |
-| `prrules` | `pr_set_rules`, `pr_poll_metrics`, `pr_set` | 372 | metrics | nothing | values | none |
-| `pistatus` | `pi_status_source*`, `pi_events`, `pi_exported` | 904 | `PiStatusSource` | nothing | values | none |
-| `claudeproc` | history detector and fork, session manager, stale-resume detector, `stripANSISimple` | 1,079 | detector, manager | nothing | values | none |
-| `repopath` | `repo_path`, worktree enricher, GitHub metadata, `ResolveSessionPath`, `PathEscapesRoot` | 1,271 | enricher queue | one 5-line method | values | none |
-| `procport` | process manager and capabilities, execution target, shells registry, `ShellLaunch` | 751 | `ShellRegistry` | nothing | interfaces | none |
-| `instancevalues` | canonical turn, session goal, event recorder, status mapping, tag manager, types, review state | 777 | `TagManager` (needs an exported check for `instance_tags.go`'s direct read) | nothing | values | none |
-| `scrollfwd` | scroll adapters, `ForwardScroll`, scroll gate, `IsClaude` | 834 | `scrollLease` | forwarder | capture, send-input, detected status | `instancevalues` |
-| `launch` | launch builders, MCP config and proof, prompt delivery, trust store, version check | 1,381 | trust store and `trustStoreMu`, prompt-file path | the builder that reads live fields into `launch.Input` | input struct, conversation UUID, effective root, stable ID | `scrollfwd`, `procport` |
-| `retrypolicy` | backoff, classification, retry decision, continuation prompts | 271 | none | `SetRetryProgress`, `RetryNow`, `Mark*` | values | `claudeproc` |
-| `statusmgr` | `InstanceStatusManager`, controller manager | 430 | manager maps and locks | accessors | snapshot values | `pistatus` |
-| `pibridge` | pi controller start/stop, program-extension registry | 328 | `piExtension`, `piSessionMu` | embedded field, `PiSessionID` writes | path, program, title, status manager | `pistatus`, `launch`, `statusmgr` |
-| `backendselect` | backend resolution, backend and worktree-mismatch metrics (`backlog.go` goes to `session/domain`) | 358 | metrics | `pinResolvedBackend`'s field write | values | `procport` |
-| `display` | VNC and CDP glue | 287 | the two managers | forwarders | stable ID, status-change callback | none |
-| `shells` | spawn, watch, stop, restart, reconcile | 472 | registry, wait group, repository | forwarders | path, title, tmux socket and name | `procport` |
-| `instancehooks` | lifecycle listeners, rate-limit and status callbacks, driver run state, restart-storm window | 386 | each group's own mutex, atomics and wait group | embedded value, `destroyed` | title, stable ID, controller | `retrypolicy` |
-| `paneio` | capture, resize, preview, pane exit and PTY session methods of 10 lines or more | 646 | none | `pm()`, status gate, `CaptureCurrentState`'s write | gate, process manager, tmux name (18 symbols: the widest port) | `procport`, `repopath` |
-| `worktreesetup` | first-time worktree setup, backlog worktree, VCS info and targets, switch worktree/revision | 735 | none | `Branch`, `Path`, git-manager assignment; `switchWorkspaceLocked` | values and git backend | `repopath` |
-| `historyport` | history adapter registry | 106 | registry | `SwitchProgram` | adapter interface | `instancevalues` |
-| `checkpointing` | checkpoint capture and fork file work | 260 | none | `NewInstance` call, `Checkpoints` writes | values; options built by the core | `claudeproc`, `instancevalues`, `historyport`, `backendselect` |
-| `prset` | PR set reducers, PR actions, persistence of links | 844 | persister, `prPersistMu`, pending bits, action client | PR field writes and snapshot store | `[]domain.PRView` in and out; detach callback | `prrules`, `repopath` |
-| `tagging` | rule reclassification, provenance, `SetTags`, LLM tag results | 317 | none | `Tags` and provenance writes | tagging context value, engine, recorder | `instancevalues` |
-| `claudeconv` | reattach, conversation UUID discovery and adoption, session-ID parsing | 529 | `claudeSessionMu`, `claudeSession`, cleared-at | history-field writes and snapshot store | detector, ownership guard, paths | `claudeproc` |
-| `instancecodec` | the snapshot-to-`InstanceData` literal | 127 | none | the actor read in `ToInstanceData` | snapshot plus the live values the literal reads | none |
-| `instanceopts` | `InstanceOptions` | 131 | none | `NewInstance` | none | `procport` |
+Value leaves (dependencies, not components): `programkind` (`IsClaude`, `IsPi` and the other program predicates and auto-approve flags), `repopath`, `claudeproc` (history files, adoption, session-ID parsing), `proccontract` (process manager contract, execution target, backend resolution), `canonical`, `sessionevents`, `retrypolicy`. Names do not collide with existing `session/` directories.
+
+**Ports that need care**
+
+- **`pisession`.** `piSessionMu` guards the `piSession` writes made by `SetPiSessionID` from the status reader goroutine, and `Restart` nils and restores the pointer ([`instance.go:2645-2654`](../../session/instance/instance.go)). All of it moves into the component. API: `SessionID()`, `SetSessionID(id)`, `WithSession(fn)`, `Suppress(hide bool) (restore func())` (same semantics: restore overwrites an ID set inside the window), `Supported(program)`, `Running()`, `Start(Host)`, `Stop(Host)`, where `Host` is title, path, program and a status registrar. The `launch` input is built inside the suppress window, from `SessionID()`.
+- **Program extensions.** `programExtension` methods take `*Instance` ([`instance_program_extension.go:19`](../../session/instance/instance_program_extension.go)). The interface and registry stay in `instance`; a small adapter implements it over `pisession`. The test that pins `&i.piExtension` ordering changes.
+- **`statusmgr`.** `GetStatus(*Instance)` ([`instance_status.go:123`](../../session/instance/instance_status.go)) becomes `GetStatus(StatusSubject)` with `GetTitle()` and `Snapshot()`. It reads the live title today, and `GetTitle` is that same raw read (`instance_terminal.go:26-28`). Callers still pass `*Instance`. `statusmgr` declares its own interface for the pi status source: `pisession` imports `statusmgr`, so the reverse import would be a cycle.
+- **`scrollfwd`.** `ForwardScroll` calls `kickOffClaudeVersionMismatchCheck`, so the version check moves with it, not into `launch` (which would form a cycle). It imports `programkind` and `statusmgr`.
+- **Leaf edges.** `retrypolicy` to `claudeproc`; `driverrun` to `retrypolicy`; `pisession` to `programkind`, `statusmgr`; `launch` to `programkind`; `pane` to `proccontract`; `scrollfwd` to `programkind`, `statusmgr`; `prset` to `repopath`; `gitwt` to `repopath`. `record` imports `canonical`, `sessionevents`, `programkind`, `prset`, `repopath`, `shells` (one repository interface) and `tagging`, so none of those may import `record`. With the `statusmgr` interface above there is no cycle. `launch` and `pane` also use `MaxInlinePromptBytes` and `EnterKeySequence`; the pilot decides their home.
 
 ## Ordered PRs
 
-Residual is the projected `session/instance` size after the PR merges, at 5 and 8 lines per forwarder. Cost classes are price-weighted (S mechanical codemod; M codemod plus a port or guard re-key; L shared-state change with several review rounds). "Outside files" counts non-test files that use a moved symbol.
+Residual is `session/instance` after the PR merges. "Outside" counts non-test and test files that use a moved symbol, which is the call-site churn. Cost classes are price-weighted (S codemod; M codemod plus port or guard re-key; L shared-state change with several review rounds).
 
-| PR | Content | Moved | Residual (5) | Residual (8) | Outside files | Class |
+| PR | Content | Moved | Nominal | Pessimistic | Outside (non-test / test) | Class |
 |---|---|---|---|---|---|---|
-| 1 | pilot: write lease and pane submit | 853 | 22,715 | 22,730 | 19 | L |
-| 2 | delete the second start path (below) | 278 | 22,442 | 22,460 | 0 | M |
-| 3 | `prrules`, `pistatus` (I1, I2) | 1,276 | 21,166 | 21,184 | 16 + 2 | S |
-| 4 | `claudeproc` (I3) | 1,079 | 20,087 | 20,105 | 11 | S |
-| 5 | `repopath` (I4) | 1,271 | 18,821 | 18,842 | 35 | M |
-| 6 | `procport` (I5) | 751 | 18,070 | 18,091 | 16 | M |
-| 7 | `instancevalues` (I7) | 777 | 17,293 | 17,314 | 19 | M |
-| 8 | `scrollfwd` (I6 plus forward and gate) | 834 | 16,494 | 16,518 | 1 | M |
-| 9 | `launch` | 1,381 | 15,184 | 15,211 | 8 | M |
-| 10 | `retrypolicy`, `statusmgr` | 701 | 14,543 | 14,570 | 5 + 18 | M |
-| 11 | `pibridge` | 328 | 14,260 | 14,296 | 1 | M |
-| 12 | `backendselect`, `display` | 645 | 13,688 | 13,739 | 19 + 4 | M |
-| 13 | `shells` | 472 | 13,296 | 13,377 | 5 | M |
-| 14 | `instancehooks` | 386 | 12,895 | 12,985 | 8 | L |
-| 15 | `paneio` | 646 | 12,420 | 12,591 | 20 | L |
-| 16 | `worktreesetup` | 735 | 11,822 | 11,999 | 4 | L |
-| 17 | `historyport`, `checkpointing` | 366 | 11,541 | 11,721 | 2 + 1 | M |
-| 18 | `prset` | 844 | 10,863 | 11,091 | 10 | L |
-| 19 | `tagging` | 317 | 10,670 | 10,904 | 3 | L |
-| 20 | `claudeconv` | 529 | 10,224 | 10,470 | 8 | L |
-| 21 | `instancecodec`, `instanceopts` | 258 | 9,976 | 10,222 | 4 for the options | M |
-| 22 | comment ceiling in what stays (400 of the 650 available) | 400 | 9,576 | 9,822 | 0 | S |
-| 23 | short terminal I/O methods that no satisfied interface names, behind `inst.Pane()` | 136 plus forwarders | **9,370** | **9,574** | 10 + 15 | M |
+| 1 | pilot: write lease and pane submit | 853 | 22,715 | 22,730 | 20 / 37 | L |
+| 2 | delete the second start path | 278 | 22,434 | 22,449 | 0 / 9 default tags (10 files with `integration`) | M |
+| 3 | record spike: compile a throwaway split, not merged, go or no-go | 0 | 22,434 | 22,449 | none | M |
+| 4 | `programkind`, `canonical`, `sessionevents` | 321 | 22,113 | 22,128 | 12 / 6 | S |
+| 5 | `repopath` | 1,271 | 20,842 | 20,857 | 35 / 25 | M |
+| 6 | `claudeproc` | 1,213 | 19,659 | 19,704 | 12 / 18 | M |
+| 7 | `proccontract` | 611 | 19,048 | 19,093 | 18 / 39 | M |
+| 8 | `shells` | 770 | 18,314 | 18,389 | 7 / 2 | M |
+| 9 | `sessiongoal`, `display` | 461 | 17,921 | 18,056 | 12 / 15 | M |
+| 10 | `retrypolicy`, `driverrun`, `restartguard` | 518 | 17,433 | 17,628 | 7 / 13 | L |
+| 11 | `statusmgr` | 485 | 16,968 | 17,183 | 19 / 60 | M |
+| 12 | `pisession` | 1,143 | 15,901 | 16,186 | 2 / 5 | L |
+| 13 | `launch` | 1,130 | 14,843 | 15,208 | 6 / 8 | M |
+| 14 | `pane` | 915 | 14,029 | 14,475 | 31 / 26 | L |
+| 15 | `scrollfwd` | 942 | 13,121 | 13,597 | 1 / 0 | M |
+| 16 | `prset` | 1,004 | 12,196 | 12,742 | 23 / 26 | L |
+| 17 | `tagging` | 402 | 11,918 | 12,542 | 3 / 6 | L |
+| 18 | worktree setup into `gitwt` | 735 | 11,300 | 12,003 | 4 / 3 | L |
+| 19 | record 1: data struct and the literal codemod | 440 | 10,860 | 11,613 | 278 files with literals | M |
+| 20 | record 2: lock, actor, snapshot, state, new analyzer | 855 | 10,155 | 11,158 | runtime only | L |
+| 21 | record 3: writers | 1,837 | **8,318** | **9,321** | runtime only | L |
 
-Notes on specific steps:
+- **PR 1.** The branch `refactor/instance-writelease` had no commits when measured, so its row is simulated from `main`. If nothing leaves `instance`, the end is about 9,150, but about 10,150 pessimistic, which would need reserves.
+- **PR 2.** `Instance.start` ([`instance.go:1747`](../../session/instance/instance.go)), `StartWithCleanup` and `NewInstanceWithCleanup` have no production caller. Ten test files in `session/` and three in the package use them (one needs the `integration` tag). Remove `startMu` and rewrite the comments that still reason about it (`instance.go:1295-1314` and `:1472-1473`, `instance_claude.go:106`, `session/gitwt/manager.go:25`, `session/instance_tagging_race_test.go`). The two paths differ, so list each assertion that depends on the old one first.
+- **PR 3.** No-go means PRs 19-21 are dropped and the target is missed; decide before spending the L-class PRs. The spike must show: lock and actor API, `LiveInstance` over a record-owned mailbox, the claude commit methods, and a clean `go vet` (copylocks).
+- **PR 14.** The 7 forwarders are `CapturePaneContent`, `GetPTYReader`, `HasUpdated`, `Preview`, `SendKeys`, `SendKeysN`, `WriteToPTY`, because `claudectl.InstanceContext` and the lease-carrying submit interfaces mix pane and other methods.
 
-- **PR 1.** Another agent is implementing it. The numbers are simulated from `main`'s three files, not read from its branch. Re-measure when it lands; if it keeps everything in `instance`, the end moves to about 10,200-10,400 and both reserves are needed, leaving only about 30-220 lines. The pilot and `launch` both use `EnterKeySequence` and `MaxInlinePromptBytes`; whichever lands first decides their home.
-- **PR 2.** `Instance.start` ([`instance.go:1747`](../../session/instance/instance.go)), `StartWithCleanup` (`:1735`) and `NewInstanceWithCleanup` (`:1368`) have no production caller: `grep -rnE 'StartWithCleanup|NewInstanceWithCleanup|\.start\(' --include='*.go' . | grep -v _test.go` matches in this package only their definitions and comments (its other matches are other types' `start`). Tests in 9 outside files and 3 in-package files migrate to `Start` plus `Destroy`. `startMu` is used only by `start`, so it goes too. The two paths differ, so first list each assertion that depends on the old one and keep or port it.
-- **PR 5.** Also takes `PathEscapesRoot`, which `paneio` needs.
-- **PR 21.** `InstanceOptions` has 47 outside test files.
-- **PRs 3 and 5.** The test hooks in `instance_testing.go` that are methods on `PiStatusSource` and `WorktreeEnricher` move with their types and stay non-test, since other packages call them. No test hook in `instance_testing.go` or `instance_hermetic_testing.go` can move into a `_test.go` file: each is used from outside the package or by a hook that is.
-- **PR 23.** `*Instance` satisfies module interfaces that name 16 of the 33 short terminal methods and 13 of the 28 `paneio` methods; those stay. The yield is the other 17 short methods (136 lines) plus the forwarders of 14 moved methods (70 at 5 lines each).
-- **PRs 3-8** are independent of each other except 7 before 8.
+**Checkpoints.** Re-measure after PR 11 (projected 16,968) and PR 18 (11,300). If `instance` is more than 300 over, take reserves.
 
-**Checkpoints.** Re-measure after PR 8 (projected 16,494) and PR 14 (projected 12,895). If the real number is more than 300 over, schedule a reserve then.
-
-**Reserves, in order.** R1 (250 lines available): finish the comment ceiling. R2 (about 170, the least certain figure here): make the actor mailbox a generic leaf over its owner type; this touches the concurrency core, so it is last.
+**Reserves** (not counted): checkpoint and fork service (244), Claude reattach decisions into `claudeproc` (153), `session/backlogrole` (130), finishing the comment ceiling (about 500 lines after the record split).
 
 ## Guards each step must re-key
 
-Every PR: lower the `session/instance` budget row to the measured value. Each new leaf raises the package's direct-import count (42 today), so carry a `scoping-budget-raise:` line when it exceeds the cap; add the leaf's budget, `boundaries.txt` and `isolate_` rows; add the leaf to the depguard allow-lists that admit `session/instance` (31 lines of `.golangci.yml` name it); `make gazelle` and `go run ./tools/bzl/scandata -fix .`; `make registry-generate`; `go test ./tools/ci/guardpaths`; the whole-tree lint and complexity checks in `leaf-packages.md`.
+Every PR: lower the `session/instance` budget row; add `scoping-budget-raise:` lines where the import cap (42) or `gitwt`'s row (`files=5 loc=913 imports=9`) is exceeded; add the leaf's budget, `boundaries.txt` and `isolate_` rows and the depguard allow-lists that admit `session/instance`; `make gazelle`, `scandata -fix`, `make registry-generate`, `go test ./tools/ci/guardpaths`, the whole-tree lint and complexity checks.
 
 | PR | Guard | Action |
 |---|---|---|
-| 1 | `server/services/terminal_write_guards_test.go` (`HeldLease` bound to a file name), `terminal_write_callers_test.go`, `terminal_write_pins_test.go`, `session/pane_submit_wiring_test.go:69` (`sendkeysguard`) | owned by the pilot; confirm each still scans the new package |
-| 3, 18 | `session/legacy_pr_readers_test.go:32-49` | re-key `pr_set_rules`, `instance_pr_edit`, `instance_pr_set`, `instance_terminal` rows |
-| 6, 7 | `session/instance/instance_status_gate_test.go` (`TestStatusWrites_should_GoThroughLoadStatus`) | it globs one directory; drop the `shell_registry` and `session_goal` allow rows and scan the new leaves |
-| any new leaf these reach | `server/mcp/import_set_guard_test.go`, `server/deliverygate/sink_guard_test.go` (keys on the `Instance` type) | confirm unaffected or add the leaf |
-| 8 | `testdata/BUILD.bazel` is hand-written (`tools/bzl/hand-build-files.txt:18`); `tests/e2e/fixtures/alt-screen-scroll-fixture.sh` and `tools/bzl/proto/buf-lint-baseline.txt` name the paths; `ForwardScroll` is a terminal-write primitive by method name | move fixtures and rows together; extend the write guards to the leaf |
-| 15, 23 | `terminal_write_callers_test.go:212` (`exemptFiles` has `instance_tmux.go`); resize primitives in `terminal_write_guards_test.go:70-73`; `feature_flag_service_test.go:683` (`instance_tmux.go\|<flag>`) | forwarders become the callers of the moved primitives; add exempt units and re-key |
-| 16 | `terminal_write_pins_test.go` lifecycle rows | `changeDirectory` and `switchWorkspaceLocked` stay in core, so no change is expected |
-| 19 | `instance_actor_setters_internal_test.go:24` (parses one file for `reclassifyTagsLocked` calls) | match the new call; mutation-check, since a stale name can pass |
-| 18 | `make pr-field-guard`, `session/pr_state_writer_guard_test.go` | the new leaf is not excluded, so reducers must not assign `inst.<field>` |
-| 20, 21 | `noarchivedrevival` file list (`instance_claude.go`, `instance_serialization.go` lose declarations) | no listed file may be emptied or renamed; `guardpaths` checks existence |
-| all lock-touching | `actor_cancel_test.go` (globs the package for actor-helper misuse) | unchanged, because leaves cannot call the helpers |
+| 1 | `terminal_write_guards_test.go`, `terminal_write_callers_test.go`, `terminal_write_pins_test.go`, `session/pane_submit_wiring_test.go:69` | pilot's; confirm each scans the new package |
+| 5, 16 | `session/legacy_pr_readers_test.go:32-49` | re-key moved files |
+| 8, 9, 11 | `instance_status_gate_test.go` (globs one directory) | drop stale allow rows; scan the leaves |
+| 12 | `instance_program_extension_test.go` | pin the adapter |
+| 14 | `terminal_write_callers_test.go:212` (`exemptFiles`, `exemptUnits`), write primitives by method name, `feature_flag_service_test.go:683` | key on the `pane` type; mutation-check |
+| 15 | `testdata/BUILD.bazel` (`hand-build-files.txt:18`), the e2e scroll fixture script, `buf-lint-baseline.txt`; `ForwardScroll` is a write primitive | move together; extend the write guards |
+| 17 | `instance_actor_setters_internal_test.go:24` | match the new call name; a stale name can pass |
+| 19-21 | `//session/instance:go_sources` does not glob subdirectories, and `session`, `server/services` and `guardpaths` tests read it | add `record` sources to their data, or the scans miss it |
+| 19-21 | `actor_cancel_test.go`, `instance_status_gate_test.go`, `TestAllTagRelevantSetters` | move to `record` and also scan `instance` |
+| 19-21 | `server/deliverygate/sink_guard_test.go` (matches the receiver type name `Instance`) | also match `Record`, or reads through it pass unseen |
+| 16, 18 | `make pr-field-guard`, `session/pr_state_writer_guard_test.go` | leaves must not assign `inst.<field>` |
+| 6, 21 | `noarchivedrevival` file list | listed files lose declarations but must not be emptied |
 
-This list comes from searching for path and symbol names; assume it is incomplete and grep for every moved symbol and file name before each PR.
+Assume this list is incomplete; grep for every moved symbol and file name before each PR.
 
 ## Test strategy
 
 The package has 76 test files (15,316 lines).
 
-- **Before moving**, pin behaviour where it is thin: launch-command strings per program, `ToInstanceData` round trip, PR reducer tables, tag fixpoint tables. A move PR changes no expected value.
-- **Facade tests stay in `instance`** and keep testing through `*Instance`; pure tests move with their code.
-- **Interface satisfaction:** a static use of a dropped method fails the build of `./...` with tests, but a runtime type assertion just returns false. Before dropping a forwarder (PR 23), grep for type assertions that name the method, including build-tagged files, and add a test per hit.
-- **Snapshot coverage:** after every write-shell split, assert `Snapshot()` shows the new value after the call, on both an actor-backed and a bare instance.
-- **Concurrency:** run the leaf and `instance` with `-race`; keep `instance_concurrency_test.go`, `instance_status_race_test.go` and `wire_callbacks_concurrency_test.go`; add a test per documented lock order (`claudeSessionMu`, `prPersistMu`).
-- **Hermeticity:** a leaf whose tests start processes needs the equivalent of `main_test.go`'s setup. Use `t.Parallel()`.
-- **Prove the gates:** mutation-check each moved branch and each extended guard; count RUN and PASS lines for any `-run` filter.
+- Pin behaviour first where thin: launch strings per program, `ToInstanceData` round trip, PR reducer and tag fixpoint tables, `Restart` with a pi session ID arriving inside the suppress window.
+- Move pure and component tests with their code; keep lifecycle tests on `Instance`.
+- A static use of a removed method fails the build; a runtime type assertion silently returns false. Before PRs 8-18, grep for assertions naming each removed method, including build-tagged files.
+- After every writer split, assert `Snapshot()` shows the new value, on actor-backed and bare instances.
+- `-race` on leaf, `record` and `instance`; one test per lock order (`claudeSessionMu` then `i.mu`; `prPersistMu` then actor).
+- Hermetic setup in any leaf that starts processes; `t.Parallel()`; mutation-check moved branches and extended guards.
 
 ## Risks
 
 | Risk | Mitigation |
 |---|---|
-| A write shell is split so that assignment and snapshot store leave the command or lock | design rule 2; one reviewer checklist item per L step |
-| A leaf input is built from a stale snapshot or reads a field without the lock the old code held | design rule 3; `-race` |
-| Self-send or lock inversion through a port | rules 5 and 6; ports are listed per leaf |
-| A directory-scoped guard silently stops covering moved code | the guard table; plant a violation in the leaf |
-| Forwarders cost more than estimated, or `main` grows the package | the 8-line column, checkpoints, reserves, lower the cap after every PR |
-| Wide ports (`paneio`, 18 symbols; `prset`, `claudeconv` about 10) make a leaf that is a file move with indirection | review the port in the PR; if it does not narrow, use PR 23's accessor shape instead |
-| About 25 new packages, some small and many named after `Instance` concerns | merge two before creating them if their ports coincide; the size rule only needs the total moved |
-| Per-package log levels are keyed by package path (`STAPLER_SQUAD_LOG_LEVELS`, [debug-with-logs.md](../../docs/how-to/debug-with-logs.md)), so a `session/instance` setting stops covering moved log lines | note it in each PR that moves log calls |
-| Merge conflicts on `.golangci.yml`, `budget.txt`, BUILD files | land one PR at a time after PR 8 |
+| The record split does not compile as drawn, or the exported surface is too wide | PR 3 spike before the component work |
+| Encapsulation of `mu` and the actor drops from compiler to lint | the analyzer in PR 20; keep the exported set small |
+| A write and its snapshot store end up in different commands or locks | rules 6 and 7; one reviewer checklist item per L step |
+| `pane`'s port stays as wide as the type it came from | review in PR 14; it holds no state, so folding it back is cheap |
+| Call-site churn conflicts with other work | one PR at a time for PRs 14, 16, 19 |
+| Per-package log levels are keyed by path (`STAPLER_SQUAD_LOG_LEVELS`) | note in each PR that moves log calls |
 
 ## Verified and inferred
 
-**Verified:** the totals, interface satisfaction for the terminal methods, declaration spans, method counts, outside-user counts, the references and field accesses behind each component's port, no cycle among the new leaves in this order, and no revival or status-transition call in any moved declaration.
+**Verified:** totals, declaration spans, outside-user counts, interface conversion sites, the field and symbol references behind each port and the record closure, the literal count, leaf edges other than the broken `statusmgr` cycle, and no revival call in component or record declarations.
 
-**Inferred:** every residual; forwarder, wiring and lock-shell sizes; that each split compiles as drawn; the comment-trim yield; the `backlog.go` move into `session/domain`; windows and build-tagged callers (the pass used default linux tags).
+**Inferred:** every residual and allowance; that any split compiles; that `scandata` handles a nested package; windows and build-tagged code (the passes used default linux tags).
 
-## Open questions
+## Open question for the owner
 
-None blocks the work. One judgement the owner may want to reverse: PR 22 counts about 400 lines of comment trimming (to the repository's 5-line comment ceiling) toward the target. Without it (and without reserve R1, which is the same kind of work) the end is about 9,770 to 9,970: still under, with only R2 (about 170) left as cover.
+**Approve the record layer?** It is the only measured route under 10,000: components alone end at 11,300-12,000, and adding every reserve and the whole comment ceiling (724 lines) still leaves about 10,050-10,750. Its price is exported lock and actor methods guarded by lint instead of the compiler, and a mechanical rewrite of about 1,000 test literals. The alternative is to stop after PR 18 with a standing cap exception.
