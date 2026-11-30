@@ -134,6 +134,26 @@ func TestSessionManager_ShouldLoadLegacyMethod_WhenRowHasNoOrBogusMethod(t *test
 	}
 }
 
+func TestSessionManager_ShouldLoadLegacyRowAsValidUntilExpiry_When_NoMethodField(t *testing.T) {
+	t.Parallel()
+	clock := &fakeClock{t: time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)}
+	path := filepath.Join(t.TempDir(), "auth-sessions.json")
+	row := `{"sessions":[{"token":"legacy","created_at":"2026-11-25T09:00:00Z","expires_at":"2026-11-25T11:00:00Z"}]}`
+	if err := os.WriteFile(path, []byte(row), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sm := NewSessionManager(path, WithClock(clock.Now))
+	t.Cleanup(sm.Close)
+
+	if !sm.ValidateAuthSession("legacy") {
+		t.Error("legacy row should validate before expiry")
+	}
+	clock.Advance(2 * time.Hour)
+	if sm.ValidateAuthSession("legacy") {
+		t.Error("legacy row should be invalid after expiry")
+	}
+}
+
 func TestMethodTypes_ShouldMatchAdr001Sets_WhenEnumeratingConstants(t *testing.T) {
 	t.Parallel()
 	stored := []SessionMethod{SessionMethodLocalCode, SessionMethodPasskey}
