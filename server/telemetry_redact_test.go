@@ -41,12 +41,12 @@ func TestTelemetryRedact_ShouldKeepCodeOutOfEverySpanAttribute_When_ExchangeServ
 		var dump strings.Builder
 		fmt.Fprintf(&dump, "%s|", span.Name())
 		for _, a := range span.Attributes() {
-			fmt.Fprintf(&dump, "%s=%s|", a.Key, a.Value.Emit())
+			fmt.Fprintf(&dump, "%s=%s|", a.Key, a.Value.String())
 		}
 		for _, e := range span.Events() {
 			fmt.Fprintf(&dump, "%s|", e.Name)
 			for _, a := range e.Attributes {
-				fmt.Fprintf(&dump, "%s=%s|", a.Key, a.Value.Emit())
+				fmt.Fprintf(&dump, "%s=%s|", a.Key, a.Value.String())
 			}
 		}
 		assert.Contains(t, dump.String(), "url.path=/auth/local-login", "the recorded attributes must include the path, so the scan sees real data")
