@@ -6,11 +6,11 @@ Owner decision (2026-11-30): decompose `session/instance` architecturally so tha
 
 - Today: **23,543** lines in 86 non-test files ([`budget.txt:6`](../../tools/bzl/scoping/budget.txt) caps it at `files=89 loc=24186 imports=42`).
 - Two moves are needed:
-  1. **Components** with their own state or role, used directly by consumers (`inst.Shells()`, `inst.Terminal()`) instead of through forwarders. This ends at about **11,300** (12,000 pessimistic), so it is not enough.
-  2. **A record layer**, `session/instance/record`: data fields, the lock, the actor, the snapshot and the writers, embedded by `Instance`. This ends at about **8,300** (9,300 pessimistic).
-- Margin: about 1,700 lines, 700 pessimistic. No comment trimming is counted.
+  1. **Components** with their own state or role, used directly by consumers (`inst.Shells()`, `inst.Terminal()`) instead of through forwarders. This ends at about **11,350** (12,050 pessimistic), so it is not enough.
+  2. **A record layer**, `session/instance/record`: data fields, the lock, the actor, the snapshot and the writers, embedded by `Instance`. This ends at about **8,350** (9,350 pessimistic).
+- Margin: about 1,650 lines, 650 pessimistic. No comment trimming is counted.
 - The record package is about 3,130 lines; no other new package exceeds about 1,300.
-- This is a simulation. Nothing was moved or compiled.
+- Apart from the pilot, this is a simulation: nothing else was moved or compiled.
 - The record split changes what the compiler protects. It needs the owner's approval (see the last section).
 
 ```
@@ -87,7 +87,7 @@ session/instance/record                    component leaves (session/<leaf>)
 
 | Package | Owns | Consumers use | Stays in `Instance` | Port |
 |---|---|---|---|---|
-| write lease (pilot, in flight) | lease semaphore and registry | pilot's choice (5 forwarders assumed) | accessors | owner UUID, tmux session |
+| `writelease` (pilot, committed) | the `Slot` value field, flag, registry, wedge scan | the package's types; lease acquisition through `Instance` | delegators in `instance_pane_write.go` | `writelease.Holder` |
 | `pane` | nothing (a role object: the process manager is swapped on restart, so the runtime owns it) | `inst.Terminal()`; satisfies 15 of today's interfaces (`streamhub.SessionController`, `wsconn.panePTY` and `resyncTarget`, ...) | `pm()`, status gate, `CaptureCurrentState`, 7 forwarders | process manager, gate, tmux name, controller preview. Widest port |
 | `shells` | registry, wait group, repository | `inst.Shells()` | nothing | path, title, tmux socket and name |
 | `sessiongoal` | cached goal | `inst.Goal()` | nothing | none |
@@ -110,7 +110,7 @@ Value leaves (dependencies, not components): `programkind` (`IsClaude`, `IsPi` a
 - **Program extensions.** `programExtension` methods take `*Instance` ([`instance_program_extension.go:19`](../../session/instance/instance_program_extension.go)). The interface and registry stay in `instance`; a small adapter implements it over `pisession`. The test that pins `&i.piExtension` ordering changes.
 - **`statusmgr`.** `GetStatus(*Instance)` ([`instance_status.go:123`](../../session/instance/instance_status.go)) becomes `GetStatus(StatusSubject)` with `GetTitle()` and `Snapshot()`. It reads the live title today, and `GetTitle` is that same raw read (`instance_terminal.go:26-28`). Callers still pass `*Instance`. `statusmgr` declares its own interface for the pi status source: `pisession` imports `statusmgr`, so the reverse import would be a cycle.
 - **`scrollfwd`.** `ForwardScroll` calls `kickOffClaudeVersionMismatchCheck`, so the version check moves with it, not into `launch` (which would form a cycle). It imports `programkind` and `statusmgr`.
-- **Leaf edges.** `retrypolicy` to `claudeproc`; `driverrun` to `retrypolicy`; `pisession` to `programkind`, `statusmgr`; `launch` to `programkind`; `pane` to `proccontract`; `scrollfwd` to `programkind`, `statusmgr`; `prset` to `repopath`; `gitwt` to `repopath`. `record` imports `canonical`, `sessionevents`, `programkind`, `prset`, `repopath`, `shells` (one repository interface) and `tagging`, so none of those may import `record`. With the `statusmgr` interface above there is no cycle. `launch` and `pane` also use `MaxInlinePromptBytes` and `EnterKeySequence`; the pilot decides their home.
+- **Leaf edges.** `retrypolicy` to `claudeproc`; `driverrun` to `retrypolicy`; `pisession` to `programkind`, `statusmgr`; `launch` to `programkind`; `pane` to `proccontract`; `scrollfwd` to `programkind`, `statusmgr`; `prset` to `repopath`; `gitwt` to `repopath`. `record` imports `canonical`, `sessionevents`, `programkind`, `prset`, `repopath`, `shells` (one repository interface) and `tagging`, so none of those may import `record`. With the `statusmgr` interface above there is no cycle. `launch` and `pane` also import `writelease`, where the pilot put `MaxInlinePromptBytes`.
 
 ## Ordered PRs
 
@@ -118,44 +118,44 @@ Residual is `session/instance` after the PR merges. "Outside" counts non-test an
 
 | PR | Content | Moved | Nominal | Pessimistic | Outside (non-test / test) | Class |
 |---|---|---|---|---|---|---|
-| 1 | pilot: write lease and pane submit | 853 | 22,715 | 22,730 | 20 / 37 | L |
-| 2 | delete the second start path | 278 | 22,434 | 22,449 | 0 / 9 default tags (10 files with `integration`) | M |
-| 3 | record spike: compile a throwaway split, not merged, go or no-go | 0 | 22,434 | 22,449 | none | M |
-| 4 | `programkind`, `canonical`, `sessionevents` | 321 | 22,113 | 22,128 | 12 / 6 | S |
-| 5 | `repopath` | 1,271 | 20,842 | 20,857 | 35 / 25 | M |
-| 6 | `claudeproc` | 1,213 | 19,659 | 19,704 | 12 / 18 | M |
-| 7 | `proccontract` | 611 | 19,048 | 19,093 | 18 / 39 | M |
-| 8 | `shells` | 770 | 18,314 | 18,389 | 7 / 2 | M |
-| 9 | `sessiongoal`, `display` | 461 | 17,921 | 18,056 | 12 / 15 | M |
-| 10 | `retrypolicy`, `driverrun`, `restartguard` | 518 | 17,433 | 17,628 | 7 / 13 | L |
-| 11 | `statusmgr` | 485 | 16,968 | 17,183 | 19 / 60 | M |
-| 12 | `pisession` | 1,143 | 15,901 | 16,186 | 2 / 5 | L |
-| 13 | `launch` | 1,130 | 14,843 | 15,208 | 6 / 8 | M |
-| 14 | `pane` | 915 | 14,029 | 14,475 | 31 / 26 | L |
-| 15 | `scrollfwd` | 942 | 13,121 | 13,597 | 1 / 0 | M |
-| 16 | `prset` | 1,004 | 12,196 | 12,742 | 23 / 26 | L |
-| 17 | `tagging` | 402 | 11,918 | 12,542 | 3 / 6 | L |
-| 18 | worktree setup into `gitwt` | 735 | 11,300 | 12,003 | 4 / 3 | L |
-| 19 | record 1: data struct and the literal codemod | 440 | 10,860 | 11,613 | 278 files with literals | M |
-| 20 | record 2: lock, actor, snapshot, state, new analyzer | 855 | 10,155 | 11,158 | runtime only | L |
-| 21 | record 3: writers | 1,837 | **8,318** | **9,321** | runtime only | L |
+| 1 | pilot: `session/writelease` (committed, measured) | 860 in the new package | 22,760 | 22,760 | 97 files changed | L |
+| 2 | delete the second start path | 278 | 22,479 | 22,479 | 0 / 9 default tags (10 files with `integration`) | M |
+| 3 | record spike: compile a throwaway split, not merged, go or no-go | 0 | 22,479 | 22,479 | none | M |
+| 4 | `programkind`, `canonical`, `sessionevents` | 321 | 22,158 | 22,158 | 12 / 6 | S |
+| 5 | `repopath` | 1,271 | 20,887 | 20,887 | 35 / 25 | M |
+| 6 | `claudeproc` | 1,213 | 19,704 | 19,734 | 12 / 18 | M |
+| 7 | `proccontract` | 611 | 19,093 | 19,123 | 18 / 39 | M |
+| 8 | `shells` | 770 | 18,359 | 18,419 | 7 / 2 | M |
+| 9 | `sessiongoal`, `display` | 461 | 17,966 | 18,086 | 12 / 15 | M |
+| 10 | `retrypolicy`, `driverrun`, `restartguard` | 518 | 17,478 | 17,658 | 7 / 13 | L |
+| 11 | `statusmgr` | 485 | 17,013 | 17,213 | 19 / 60 | M |
+| 12 | `pisession` | 1,143 | 15,946 | 16,216 | 2 / 5 | L |
+| 13 | `launch` | 1,130 | 14,888 | 15,238 | 6 / 8 | M |
+| 14 | `pane` | 915 | 14,074 | 14,505 | 31 / 26 | L |
+| 15 | `scrollfwd` | 942 | 13,166 | 13,627 | 1 / 0 | M |
+| 16 | `prset` | 1,004 | 12,241 | 12,772 | 23 / 26 | L |
+| 17 | `tagging` | 402 | 11,963 | 12,572 | 3 / 6 | L |
+| 18 | worktree setup into `gitwt` | 735 | 11,345 | 12,033 | 4 / 3 | L |
+| 19 | record 1: data struct and the literal codemod | 440 | 10,905 | 11,643 | 278 files with literals | M |
+| 20 | record 2: lock, actor, snapshot, state, new analyzer | 855 | 10,200 | 11,188 | runtime only | L |
+| 21 | record 3: writers | 1,837 | **8,363** | **9,351** | runtime only | L |
 
-- **PR 1.** The branch `refactor/instance-writelease` had no commits when measured, so its row is simulated from `main`. If nothing leaves `instance`, the end is about 9,150, but about 10,150 pessimistic, which would need reserves.
+- **PR 1.** Measured at `ec9d0f69e` on `refactor/instance-writelease` (local, not merged): `session/instance` is 22,760 lines in 84 files, `session/writelease` 860. The simulation had 22,715, so every later row is the simulated one plus 45 (nominal) or 30 (pessimistic). The branch was read, not built or tested here. It follows rule 1 (a value field plus a `Holder` port), added the new entry points to the caller guards, and needed import-budget raises in 7 caller packages; expect both in later PRs.
 - **PR 2.** `Instance.start` ([`instance.go:1747`](../../session/instance/instance.go)), `StartWithCleanup` and `NewInstanceWithCleanup` have no production caller. Ten test files in `session/` and three in the package use them (one needs the `integration` tag). Remove `startMu` and rewrite the comments that still reason about it (`instance.go:1295-1314` and `:1472-1473`, `instance_claude.go:106`, `session/gitwt/manager.go:25`, `session/instance_tagging_race_test.go`). The two paths differ, so list each assertion that depends on the old one first.
 - **PR 3.** No-go means PRs 19-21 are dropped and the target is missed; decide before spending the L-class PRs. The spike must show: lock and actor API, `LiveInstance` over a record-owned mailbox, the claude commit methods, and a clean `go vet` (copylocks).
 - **PR 14.** The 7 forwarders are `CapturePaneContent`, `GetPTYReader`, `HasUpdated`, `Preview`, `SendKeys`, `SendKeysN`, `WriteToPTY`, because `claudectl.InstanceContext` and the lease-carrying submit interfaces mix pane and other methods.
 
-**Checkpoints.** Re-measure after PR 11 (projected 16,968) and PR 18 (11,300). If `instance` is more than 300 over, take reserves.
+**Checkpoints.** Re-measure after PR 11 (projected 17,013) and PR 18 (11,345). If `instance` is more than 300 over, take reserves.
 
 **Reserves** (not counted): checkpoint and fork service (244), Claude reattach decisions into `claudeproc` (153), `session/backlogrole` (130), finishing the comment ceiling (about 500 lines after the record split).
 
 ## Guards each step must re-key
 
-Every PR: lower the `session/instance` budget row; add `scoping-budget-raise:` lines where the import cap (42) or `gitwt`'s row (`files=5 loc=913 imports=9`) is exceeded; add the leaf's budget, `boundaries.txt` and `isolate_` rows and the depguard allow-lists that admit `session/instance`; `make gazelle`, `scandata -fix`, `make registry-generate`, `go test ./tools/ci/guardpaths`, the whole-tree lint and complexity checks.
+Every PR: lower the `session/instance` budget row; add `scoping-budget-raise:` lines where the import cap (42) or `gitwt`'s row (`files=5 loc=913 imports=9`) is exceeded; raise the import rows of caller packages; add the leaf's budget, `boundaries.txt` and `isolate_` rows and the depguard allow-lists that admit `session/instance`; `make gazelle`, `scandata -fix`, `make registry-generate`, `go test ./tools/ci/guardpaths`, the whole-tree lint and complexity checks.
 
 | PR | Guard | Action |
 |---|---|---|
-| 1 | `terminal_write_guards_test.go`, `terminal_write_callers_test.go`, `terminal_write_pins_test.go`, `session/pane_submit_wiring_test.go:69` | pilot's; confirm each scans the new package |
+| 1 | `terminal_write_guards_test.go`, `terminal_write_callers_test.go`, `terminal_write_pins_test.go`, `session/pane_submit_wiring_test.go:69` | the pilot's; confirm each still scans `writelease` |
 | 5, 16 | `session/legacy_pr_readers_test.go:32-49` | re-key moved files |
 | 8, 9, 11 | `instance_status_gate_test.go` (globs one directory) | drop stale allow rows; scan the leaves |
 | 12 | `instance_program_extension_test.go` | pin the adapter |
@@ -200,4 +200,4 @@ The package has 76 test files (15,316 lines).
 
 ## Open question for the owner
 
-**Approve the record layer?** It is the only measured route under 10,000: components alone end at 11,300-12,000, and adding every reserve and the whole comment ceiling (724 lines) still leaves about 10,050-10,750. Its price is exported lock and actor methods guarded by lint instead of the compiler, and a mechanical rewrite of about 1,000 test literals. The alternative is to stop after PR 18 with a standing cap exception.
+**Approve the record layer?** It is the only measured route under 10,000: components alone end at 11,350-12,050, and adding every reserve and the whole comment ceiling (724 lines) still leaves about 10,100-10,800. Its price is exported lock and actor methods guarded by lint instead of the compiler, and a mechanical rewrite of about 1,000 test literals. The alternative is to stop after PR 18 with a standing cap exception.
