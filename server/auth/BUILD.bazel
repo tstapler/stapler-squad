@@ -42,6 +42,7 @@ go_test(
     name = "auth_test",
     srcs = [
         "claim_advertisement_test.go",
+        "handlers_characterization_test.go",
         "host_advertisement_test.go",
         "listener_test.go",
         "localtoken_test.go",
