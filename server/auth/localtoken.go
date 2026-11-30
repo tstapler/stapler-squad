@@ -95,7 +95,7 @@ func RegisterLocalLoginRoutes(mux *http.ServeMux, l *LocalLogin, withStatus bool
 // status reports auth state to the UI when no passkey subsystem is running.
 func (l *LocalLogin) status(w http.ResponseWriter, r *http.Request) {
 	st := SessionStatus{AuthEnabled: true}
-	if token, err := getAuthToken(r); err == nil {
+	if token, err := getAuthToken(r, l.validator.ValidateAuthSession); err == nil {
 		st.Authenticated = l.validator.ValidateAuthSession(token)
 	}
 	st.decorateWithCookieSession(r, l.validator, l.sessions.now())
@@ -159,10 +159,8 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A fresh sign-in must not leave an older 12h session alive.
-	for _, c := range r.Cookies() {
-		if c.Name == AuthCookieName && c.Value != "" {
-			l.sessions.RevokeAuthSession(c.Value)
-		}
+	for _, t := range presentedSessionTokens(r) {
+		l.sessions.RevokeAuthSession(t)
 	}
 	attrs := sessionCookieAttrs(r, CookiePolicyLocalCode, l.isTrustedProxyHost, l.listener)
 	log.Debug("local login cookie policy", "secure", attrs.Secure, "tls", r.TLS != nil)

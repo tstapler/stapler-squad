@@ -178,8 +178,9 @@ func isAPIPath(path string) bool {
 
 // authenticatedKind returns the credential that validated, or "".
 func authenticatedKind(r *http.Request, validator AuthValidator) string {
-	if cookie, err := r.Cookie("cs_auth"); err == nil && cookie.Value != "" {
-		if validator.ValidateAuthSession(cookie.Value) {
+	// Any live cs_auth wins: a stale or planted duplicate must not hide the real session.
+	for _, cookie := range r.Cookies() {
+		if cookie.Name == "cs_auth" && cookie.Value != "" && validator.ValidateAuthSession(cookie.Value) {
 			return CredentialCookie
 		}
 	}
