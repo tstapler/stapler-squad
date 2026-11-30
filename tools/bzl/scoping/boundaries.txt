@@ -167,3 +167,5 @@ server/services/sessionports !server/web
 server/actuator !server/web
 server/prwatchhost !server/web
 server/tlscert !server/web
+server/auth !server/services
+server/middleware !server/auth
