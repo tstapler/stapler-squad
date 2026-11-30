@@ -12,6 +12,7 @@ go_library(
         "hostguard.go",
         "logging.go",
         "probeguard.go",
+        "safenext.go",
         "static.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/middleware",

@@ -159,3 +159,39 @@ func TestAuth_should_Return401WithoutCookieOrBearer_When_NudgeProcedurePathAndVa
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.JSONEq(t, `{"error":"unauthorized"}`, w.Body.String())
 }
+
+// Mirrors the vector table in server/auth/safenext_test.go.
+func TestMiddlewareSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *testing.T) {
+	t.Parallel()
+	vectors := []string{
+		"", "evil", "/auth/local-login?code=c9", "/login", "/login/x", "/login?x=1", "%2Flogin",
+		"/auth/status", "/auth", "//evil.example.test", `/\evil.example.test`, `/a\b`, "/a%5Cb",
+		"/%2f%2fevil.example.test", "/a\r\nSet-Cookie: x=1", "/a\tb", "/a\x00b",
+		"/" + strings.Repeat("a", 3000), "https://evil.example.test", "javascript:alert(1)",
+		"/%252fLogin", "/%2561uth/status", "/x/../login", "/./login", "/%2e/login", "/x/%2e%2e/login",
+		"/login#frag", "/auth#frag", "/login%23x", "/a/../auth/status", "/%6cogin?%", "/%6cogin?q=%zz",
+		"/%2fauth?%2", "/%zz",
+	}
+	for _, v := range vectors {
+		assert.Equal(t, "/", safeNextPath(v), "vector %q", v)
+	}
+	for _, ok := range []string{"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%"} {
+		assert.Equal(t, ok, safeNextPath(ok), ok)
+	}
+}
+
+func TestAuthMiddleware_ShouldRedirectWithEncodedNext_When_NavigationHasNoCookie(t *testing.T) {
+	t.Parallel()
+	out := runAuth(t, liveValidator{}, httptest.NewRequest(http.MethodGet, "/sessions/abc?tab=diff&x=1", nil))
+	assert.Equal(t, http.StatusFound, out.code)
+	assert.Equal(t, "/login?next=%2Fsessions%2Fabc%3Ftab%3Ddiff%26x%3D1", out.loc)
+}
+
+func TestAuthMiddleware_ShouldRedirectToPlainLogin_When_NextIsRootOrUnsafe(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"/", "/x/../login", "/a%5Cb"} {
+		out := runAuth(t, liveValidator{}, httptest.NewRequest(http.MethodGet, target, nil))
+		assert.Equal(t, http.StatusFound, out.code, target)
+		assert.Equal(t, "/login", out.loc, target)
+	}
+}

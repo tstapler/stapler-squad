@@ -84,7 +84,7 @@ func Auth(validator AuthValidator, opts ...AuthOption) func(http.Handler) http.H
 					return
 				}
 				// Browser navigations → redirect to login page
-				http.Redirect(w, r, "/login", http.StatusFound)
+				http.Redirect(w, r, loginRedirectLocation(r), http.StatusFound)
 				return
 			}
 
