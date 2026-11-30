@@ -113,3 +113,28 @@ func TestHttpHandlersLogout_ShouldNotSetSecure_When_UnstampedPlainLoopbackAndSti
 	assert.Less(t, cookies[0].MaxAge, 0)
 	assert.False(t, h.sessions.ValidateAuthSession(token), "session must be revoked")
 }
+
+// A browser holding a Strict+Secure cookie sends only name and value; the clear
+// must still target the same name and path and revoke, whatever the request's
+// own attributes.
+func TestHttpHandlersLogout_ShouldClearAndRevoke_When_StrictSecureCookieSentFromUnstampedRequest(t *testing.T) {
+	t.Parallel()
+	h := newCharacterizationHandlers(t, false)
+	h.listener = stampedAs(ListenerUnknown)
+	token, err := h.sessions.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.Host = "localhost:8543"
+	req.AddCookie(&http.Cookie{Name: AuthCookieName, Value: token})
+	rec := httptest.NewRecorder()
+	h.logout(rec, req)
+
+	cookies := rec.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.Equal(t, AuthCookieName, cookies[0].Name)
+	assert.Equal(t, "/", cookies[0].Path)
+	assert.Empty(t, cookies[0].Value)
+	assert.Less(t, cookies[0].MaxAge, 0)
+	assert.False(t, h.sessions.ValidateAuthSession(token), "session must be revoked")
+}
