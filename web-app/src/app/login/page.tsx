@@ -10,7 +10,7 @@ import * as styles from "./login.css";
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { authEnabled, authenticated, hasCredentials, setupActive, loading, refresh } = useAuth();
+  const { authEnabled, authenticated, hasCredentials, setupActive, loading, loadState, refresh } = useAuth();
 
   const [status, setStatus] = useState<"idle" | "working" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
@@ -21,12 +21,13 @@ function LoginContent() {
 
   // If auth is not enabled or user is already authenticated, go home
   useEffect(() => {
-    if (!loading) {
+    // A failed status fetch says nothing about auth being off: never navigate on error.
+    if (!loading && loadState !== "error") {
       if (!authEnabled || authenticated) {
         router.replace("/");
       }
     }
-  }, [loading, authEnabled, authenticated, router]);
+  }, [loading, loadState, authEnabled, authenticated, router]);
 
   const handleLogin = async () => {
     setStatus("working");

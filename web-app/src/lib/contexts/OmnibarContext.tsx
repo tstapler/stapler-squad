@@ -6,6 +6,7 @@ import { Omnibar, OmnibarSessionData } from "@/components/sessions/Omnibar";
 import { useSessionService } from "@/lib/hooks/useSessionService";
 import { useWorkflows } from "@/lib/hooks/useWorkflows";
 import { useAuth } from "@/lib/contexts/AuthContext";
+import { canCallApi } from "@/lib/auth/authGate";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { getErrorMessage } from "@/lib/utils/connectError";
 import { SessionType } from "@/gen/session/v1/types_pb";
@@ -67,9 +68,9 @@ export function OmnibarProvider({ children }: OmnibarProviderProps) {
   const [initialInput, setInitialInput] = useState<string | undefined>(undefined);
   const [initialTitle, setInitialTitle] = useState<string | undefined>(undefined);
   const router = useRouter();
-  const { authEnabled, authenticated, loading: authLoading } = useAuth();
+  const auth = useAuth();
   const { createSession, runWorkflow: runWorkflowRPC } = useSessionService({
-    enabled: !authLoading && (!authEnabled || authenticated),
+    enabled: canCallApi(auth),
   });
   const { workflows } = useWorkflows();
   const { showActionToast } = useNotifications();
