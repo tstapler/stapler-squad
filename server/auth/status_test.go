@@ -269,3 +269,10 @@ func TestHeaderHint_ShouldReturnEmpty_WhenHomeIsRootOrEmpty(t *testing.T) {
 	assert.Equal(t, "", HeaderHint(path, ""))
 	assert.Equal(t, "", HeaderHint(path, "//"))
 }
+
+func TestSetLoginMethods_ShouldOmitHeaderHint_WhenLocalCodeNotListed(t *testing.T) {
+	t.Parallel()
+	var s SessionStatus
+	s.setLoginMethods([]string{"passkey"}, testHeaderHint)
+	assert.Empty(t, s.LocalTokenHeaderHint)
+}
