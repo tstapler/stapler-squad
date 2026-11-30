@@ -27,7 +27,7 @@ func newCharacterizationHandlers(t *testing.T, requireLocalAuth bool) *httpHandl
 func TestHttpHandlersLogout_ShouldKeepSecureStrictClear_WhenBeforeAndAfterExtraction(t *testing.T) {
 	t.Parallel()
 	h := newCharacterizationHandlers(t, false)
-	token, err := h.sessions.CreateAuthSession()
+	token, err := h.sessions.CreateAuthSession(SessionMethodLocalCode)
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)

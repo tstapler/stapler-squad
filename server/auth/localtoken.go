@@ -134,7 +134,7 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or expired code", http.StatusUnauthorized)
 		return
 	}
-	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL)
+	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL, SessionMethodLocalCode)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

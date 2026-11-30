@@ -250,7 +250,7 @@ func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displa
 		return "", fmt.Errorf("persist credential: %w", err)
 	}
 
-	token, err := h.session.CreateAuthSession()
+	token, err := h.session.CreateAuthSession(SessionMethodPasskey)
 	if err != nil {
 		return "", fmt.Errorf("create auth session: %w", err)
 	}
@@ -302,7 +302,7 @@ func (h *Handler) FinishLogin(ceremonyKey string, r *http.Request) (string, erro
 		log.Warn("auth: failed to update credential sign count", "err", updateErr)
 	}
 
-	token, err := h.session.CreateAuthSession()
+	token, err := h.session.CreateAuthSession(SessionMethodPasskey)
 	if err != nil {
 		return "", fmt.Errorf("create auth session: %w", err)
 	}

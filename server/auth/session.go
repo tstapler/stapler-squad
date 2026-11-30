@@ -65,10 +65,73 @@ const (
 	ceremonyLogin
 )
 
+// SessionMethod is how a stored session was created. The zero value marks a
+// legacy row written before the field existed.
+type SessionMethod string
+
+const (
+	// SessionMethodLegacy is the zero value: a row with no or an unrecognised method.
+	SessionMethodLegacy SessionMethod = ""
+	// SessionMethodLocalCode is a session minted by the one-time-code exchange.
+	SessionMethodLocalCode SessionMethod = "local_code"
+	// SessionMethodPasskey is a session minted by a WebAuthn ceremony.
+	SessionMethodPasskey SessionMethod = "passkey"
+)
+
+// UnmarshalJSON maps any unrecognised string to the legacy zero value so a
+// hand-edited or future-version file still loads.
+func (m *SessionMethod) UnmarshalJSON(b []byte) error {
+	var raw string
+	if err := json.Unmarshal(b, &raw); err != nil {
+		*m = SessionMethodLegacy
+		return nil //nolint:nilerr // a malformed method must not discard the session
+	}
+	switch SessionMethod(raw) {
+	case SessionMethodLocalCode, SessionMethodPasskey:
+		*m = SessionMethod(raw)
+	default:
+		*m = SessionMethodLegacy
+	}
+	return nil
+}
+
+// AuthMethod is the status-level, derived view of how a caller authenticated.
+// It is a superset of SessionMethod and is never stored.
+type AuthMethod string
+
+const (
+	AuthMethodLocalCode AuthMethod = "local_code"
+	AuthMethodPasskey   AuthMethod = "passkey"
+	// AuthMethodToken is the raw local API token presented as a cookie (no expiry).
+	AuthMethodToken AuthMethod = "token"
+	// AuthMethodUnknown is a legacy session row with no recorded method.
+	AuthMethodUnknown AuthMethod = "unknown"
+)
+
+// AuthMethod converts a stored method to its derived form; legacy becomes unknown.
+func (m SessionMethod) AuthMethod() AuthMethod {
+	switch m {
+	case SessionMethodLocalCode:
+		return AuthMethodLocalCode
+	case SessionMethodPasskey:
+		return AuthMethodPasskey
+	default:
+		return AuthMethodUnknown
+	}
+}
+
+// SessionInfo describes a live session for status reporting.
+type SessionInfo struct {
+	Method    SessionMethod
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
 type authSession struct {
-	Token     string    `json:"token"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Token     string        `json:"token"`
+	Method    SessionMethod `json:"method,omitempty"`
+	CreatedAt time.Time     `json:"created_at"`
+	ExpiresAt time.Time     `json:"expires_at"`
 }
 
 // NewSessionManager creates a SessionManager. If sessionsPath is non-empty,
@@ -179,13 +242,15 @@ func (sm *SessionManager) GetCeremony(key string) (webauthn.SessionData, bool) {
 	return c.data, true
 }
 
-// CreateAuthSession issues a new authenticated session token.
-func (sm *SessionManager) CreateAuthSession() (string, error) {
-	return sm.CreateAuthSessionTTL(authTokenTTL)
+// CreateAuthSession issues a new authenticated session token with the default TTL.
+func (sm *SessionManager) CreateAuthSession(method SessionMethod) (string, error) {
+	return sm.CreateAuthSessionTTL(authTokenTTL, method)
 }
 
-// CreateAuthSessionTTL issues a session token that expires after ttl.
-func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration) (string, error) {
+// CreateAuthSessionTTL issues a session token that expires after ttl and records
+// how it was created. method is a SessionMethod, not an AuthMethod, so the
+// derived-only values (token, unknown) cannot be stored without an explicit conversion.
+func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration, method SessionMethod) (string, error) {
 	token, err := randomHex(sessionTokenLength)
 	if err != nil {
 		return "", err
@@ -197,6 +262,7 @@ func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration) (string, error
 
 	sm.authSessions[token] = &authSession{
 		Token:     token,
+		Method:    method,
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
 	}
@@ -218,6 +284,23 @@ func (sm *SessionManager) ValidateAuthSession(token string) bool {
 		return false
 	}
 	return true
+}
+
+// SessionInfo returns the method and lifetime of a live session. Expired or
+// revoked tokens return false.
+func (sm *SessionManager) SessionInfo(token string) (SessionInfo, bool) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	s, ok := sm.authSessions[token]
+	if !ok {
+		return SessionInfo{}, false
+	}
+	if sm.now().After(s.ExpiresAt) {
+		delete(sm.authSessions, token)
+		return SessionInfo{}, false
+	}
+	return SessionInfo{Method: s.Method, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt}, true
 }
 
 // RevokeAuthSession invalidates a specific session token (logout).
