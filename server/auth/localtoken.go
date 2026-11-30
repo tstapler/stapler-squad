@@ -4,7 +4,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -162,17 +161,4 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 
 func (v *LocalValidator) isLocalToken(t string) bool {
 	return len(v.token) > 0 && subtle.ConstantTimeCompare([]byte(t), v.token) == 1
-}
-
-// safeNextPath returns next only if it is a same-origin absolute path; anything
-// else (scheme-relative "//evil", backslashes, full URLs) falls back to "/".
-func safeNextPath(next string) string {
-	const root = "/"
-	if next == "" || next[0] != '/' || strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n") {
-		return root
-	}
-	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" {
-		return root
-	}
-	return next
 }

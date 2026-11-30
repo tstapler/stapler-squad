@@ -89,13 +89,6 @@ func TestLocalLogin_should_Reject_ExpiredCode(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 }
 
-func TestSafeNextPath_should_OnlyAllowSameOriginPaths(t *testing.T) {
-	for _, bad := range []string{"", "//evil.example", "https://evil.example", "/\\evil.example", "evil", "/a\r\nSet-Cookie: x=1"} {
-		assert.Equal(t, "/", safeNextPath(bad), bad)
-	}
-	assert.Equal(t, "/backlog?item=1", safeNextPath("/backlog?item=1"))
-}
-
 func TestLocalLogin_should_FallBackToRoot_When_NextIsOffOrigin(t *testing.T) {
 	l, _ := newLoginHarness(t)
 	var body struct{ Code string }

@@ -1,0 +1,61 @@
+package auth
+
+import (
+	"net/url"
+	"strings"
+)
+
+// maxNextPathLen bounds the redirect target a client can make us echo back.
+const maxNextPathLen = 2048
+
+// safeNextPath returns next only if it is a same-origin absolute path that
+// cannot loop through the login page or smuggle a second origin; anything else
+// becomes "/". See ADR-006 decision 4.
+func safeNextPath(next string) string {
+	const root = "/"
+	if next == "" || len(next) > maxNextPathLen || next[0] != '/' {
+		return root
+	}
+	lower := strings.ToLower(next)
+	for _, enc := range []string{"%2f%2f", "%5c", "%0d", "%0a"} {
+		if strings.Contains(lower, enc) {
+			return root
+		}
+	}
+	// Check the raw value and up to two rounds of percent-decoding, so a
+	// double-encoded "/login" or "//" cannot slip past a single decode.
+	candidate := next
+	for round := 0; ; round++ {
+		if unsafeNextForm(candidate) {
+			return root
+		}
+		if round == 2 {
+			break
+		}
+		decoded, err := url.PathUnescape(candidate)
+		if err != nil || decoded == candidate {
+			break
+		}
+		candidate = decoded
+	}
+	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" {
+		return root
+	}
+	return next
+}
+
+// unsafeNextForm reports whether one decoding round of a next value is a
+// scheme-relative URL, contains a backslash or control character, or points at
+// the login page or /auth/* (which would loop or re-trigger the exchange).
+func unsafeNextForm(s string) bool {
+	if !strings.HasPrefix(s, "/") || strings.HasPrefix(s, "//") {
+		return true
+	}
+	for _, c := range s {
+		if c == '\\' || c < 0x20 || c == 0x7f {
+			return true
+		}
+	}
+	return s == "/login" || strings.HasPrefix(s, "/login/") || strings.HasPrefix(s, "/login?") ||
+		s == "/auth" || strings.HasPrefix(s, "/auth/") || strings.HasPrefix(s, "/auth?")
+}
