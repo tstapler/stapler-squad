@@ -54,7 +54,8 @@ type SessionStatus struct {
 
 // decorateWithCookieSession adds method and expiry when a cs_auth cookie
 // authenticates (cookie-only: a Bearer token never gets them). With several
-// cs_auth cookies the first one that validates wins.
+// cs_auth cookies the first one that validates wins; that is intentional and
+// matches A3's all-cookies middleware change (Story 1.1.7a).
 func (s *SessionStatus) decorateWithCookieSession(r *http.Request, a Authenticator, now time.Time) {
 	for _, c := range r.Cookies() {
 		if c.Name != AuthCookieName || c.Value == "" {

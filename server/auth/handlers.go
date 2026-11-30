@@ -392,8 +392,14 @@ func newSessionCookie(token string, attrs cookieAttrs) *http.Cookie {
 	}
 }
 
-// revokeAndClearCookie revokes the request's session (if any) and expires the cookie.
+// revokeAndClearCookie revokes every presented cs_auth value (a stale duplicate
+// cookie must not survive logout), the Bearer token if any, and expires the cookie.
 func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionManager, attrs cookieAttrs) {
+	for _, c := range r.Cookies() {
+		if c.Name == AuthCookieName && c.Value != "" {
+			sm.RevokeAuthSession(c.Value)
+		}
+	}
 	if token, err := getAuthToken(r); err == nil {
 		sm.RevokeAuthSession(token)
 	}

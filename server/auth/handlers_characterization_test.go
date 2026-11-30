@@ -49,6 +49,25 @@ func TestHttpHandlersLogout_ShouldKeepSecureStrictClear_WhenBeforeAndAfterExtrac
 	assert.False(t, h.sessions.ValidateAuthSession(token), "session must be revoked")
 }
 
+func TestHttpHandlersLogout_ShouldRevokeEveryPresentedCookie_WhenTwoCsAuthCookiesSent(t *testing.T) {
+	t.Parallel()
+	h := newCharacterizationHandlers(t, false)
+	first, err := h.sessions.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	second, err := h.sessions.CreateAuthSession(SessionMethodPasskey)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: AuthCookieName, Value: first})
+	req.AddCookie(&http.Cookie{Name: AuthCookieName, Value: second})
+	rec := httptest.NewRecorder()
+	h.logout(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.False(t, h.sessions.ValidateAuthSession(first))
+	assert.False(t, h.sessions.ValidateAuthSession(second))
+}
+
 func TestHttpHandlersStatus_ShouldKeepFourBaseKeysExactly_WhenWaNilAndRequireLocalAuth(t *testing.T) {
 	t.Parallel()
 	h := newCharacterizationHandlers(t, true)
