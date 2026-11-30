@@ -59,7 +59,7 @@ func TestHttpHandlersStatus_ShouldKeepFourBaseKeysExactly_WhenWaNilAndRequireLoc
 	h.status(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"auth_enabled":true,"has_credentials":false,"authenticated":false,"setup_active":false}`, rec.Body.String())
+	assert.JSONEq(t, `{"auth_enabled":true,"has_credentials":false,"authenticated":false,"setup_active":false,"login_methods":["local_code"]}`, rec.Body.String())
 }
 
 func TestHttpHandlersStatus_ShouldKeepLoopbackShortcut_WhenNoAuth(t *testing.T) {
@@ -72,5 +72,5 @@ func TestHttpHandlersStatus_ShouldKeepLoopbackShortcut_WhenNoAuth(t *testing.T) 
 	h.status(rec, req)
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, `{"auth_enabled":false,"has_credentials":false,"authenticated":true,"setup_active":false}`, rec.Body.String())
+	assert.JSONEq(t, `{"auth_enabled":false,"has_credentials":false,"authenticated":true,"setup_active":false,"login_methods":[]}`, rec.Body.String())
 }

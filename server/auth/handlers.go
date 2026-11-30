@@ -64,6 +64,7 @@ type httpHandlers struct {
 	// requireLocalAuth disables the loopback-RemoteAddr shortcut in status.
 	requireLocalAuth bool
 	listener         ListenerResolver
+	headerHint       string
 }
 
 // RouteOption customizes RegisterRoutes.
@@ -98,29 +99,35 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	st := SessionStatus{HasCredentials: h.store.HasCredentials(), SetupActive: h.setup.IsActive()}
+
 	// Local clients bypass auth entirely.
 	if IsLocalhostRequest(r) && !h.requireLocalAuth {
-		jsonResponse(w, baseStatus(false, h.store.HasCredentials(), true, h.setup.IsActive()))
+		st.Authenticated = true
+		st.setLoginMethods(nil, "")
+		writeStatus(w, st)
 		return
 	}
 
-	// Check if caller is already authenticated
-	authenticated := false
+	st.AuthEnabled = h.wa != nil || h.requireLocalAuth
 	if token, err := getAuthToken(r); err == nil {
-		authenticated = h.sessions.ValidateAuthSession(token)
+		st.Authenticated = h.sessions.ValidateAuthSession(token)
 	}
-
-	jsonResponse(w, baseStatus(h.wa != nil || h.requireLocalAuth, h.store.HasCredentials(), authenticated, h.setup.IsActive()))
+	st.decorateWithCookieSession(r, h.sessions, h.sessions.now())
+	st.setLoginMethods(h.loginMethods(), h.headerHint)
+	writeStatus(w, st)
 }
 
-// baseStatus assembles the four keys every /auth/status response carries.
-func baseStatus(authEnabled, hasCredentials, authenticated, setupActive bool) map[string]interface{} {
-	return map[string]interface{}{
-		"auth_enabled":    authEnabled,
-		"has_credentials": hasCredentials,
-		"authenticated":   authenticated,
-		"setup_active":    setupActive,
+// loginMethods lists what is mounted on the shared mux, not per listener.
+func (h *httpHandlers) loginMethods() []string {
+	var m []string
+	if h.requireLocalAuth {
+		m = append(m, loginMethodLocalCode)
 	}
+	if h.wa != nil {
+		m = append(m, loginMethodPasskey)
+	}
+	return m
 }
 
 // beginRegistration starts a WebAuthn registration ceremony.
