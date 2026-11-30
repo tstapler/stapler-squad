@@ -75,6 +75,7 @@ import {
   sheetGrabberRow,
   sheetScrim,
   statusSlot,
+  statusLine,
   trayAttention,
   trayCounts,
   trayBanner,
@@ -912,16 +913,18 @@ export function NotificationPanel() {
         {/* Banner, "N new", failure strip and "As of" share one reserved slot, outside the scroll region. */}
         <div ref={setSlotEl} className={statusSlot} data-testid="tray-status-slot">
           <OfflineBanner online={!isOffline} testId="tray-banner-offline" />
-          {traySegment !== "background" && newCount > 0 && (
-            <button type="button" className={newPill} data-testid="tray-new-pill" onClick={mergeNew}>{/* analytics-exempt */}
-              {newCount} new
-            </button>
-          )}
-          {traySegment !== "background" && historyLastUpdatedAt !== null && (
-            <p className={asOfLine} data-testid="tray-as-of">
-              As of {formatClockTime(historyLastUpdatedAt)}
-            </p>
-          )}
+          <div className={statusLine}>
+            {traySegment !== "background" && newCount > 0 && (
+              <button type="button" className={newPill} data-testid="tray-new-pill" onClick={mergeNew}>{/* analytics-exempt */}
+                {newCount} new
+              </button>
+            )}
+            {traySegment !== "background" && historyLastUpdatedAt !== null && (
+              <p className={asOfLine} data-testid="tray-as-of">
+                As of {formatClockTime(historyLastUpdatedAt)}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Notification List */}

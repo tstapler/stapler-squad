@@ -1246,6 +1246,13 @@ export const statusSlot = style({
   flexShrink: 0,
 });
 
+/** The pill and "As of" share one line: stacked they outgrow the slot and push every row down. */
+export const statusLine = style({
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "center",
+});
+
 export const newPill = style({
   minHeight: "44px",
   padding: "0 16px",
