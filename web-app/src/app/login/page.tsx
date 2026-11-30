@@ -1,16 +1,19 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { usePageView } from "@/lib/analytics/usePageView";
 import { useRouter, useSearchParams } from "@/lib/nav";
 import { loginWithPasskey, registerPasskey } from "@/lib/auth/passkey";
 import { useAuth } from "@/lib/contexts/AuthContext";
+import { safeNextPath } from "@/lib/auth/safeNextPath";
 import * as styles from "./login.css";
+import { CheckingStatus, LoginFrame, ServerErrorPanel } from "./LoginStatusPanels";
+import { TokenModeLogin } from "./TokenModeLogin";
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { authEnabled, authenticated, hasCredentials, setupActive, loading, loadState, refresh } = useAuth();
+  const { authEnabled, authenticated, hasCredentials, setupActive, loading, loadState, errorKind, loginMethods, refresh } = useAuth();
 
   const [status, setStatus] = useState<"idle" | "working" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
@@ -19,15 +22,17 @@ function LoginContent() {
   const setupToken = searchParams.get("setup_token") ?? undefined;
   const isSetup = !hasCredentials || !!setupToken;
 
-  // If auth is not enabled or user is already authenticated, go home
+  // If auth is not enabled or user is already authenticated, go home (or to the validated `next`), once.
+  const redirected = useRef(false);
   useEffect(() => {
     // A failed status fetch says nothing about auth being off: never navigate on error.
-    if (!loading && loadState !== "error") {
+    if (!loading && loadState !== "error" && !redirected.current) {
       if (!authEnabled || authenticated) {
-        router.replace("/");
+        redirected.current = true;
+        router.replace(authenticated ? safeNextPath(searchParams.get("next") ?? "/") : "/");
       }
     }
-  }, [loading, loadState, authEnabled, authenticated, router]);
+  }, [loading, loadState, authEnabled, authenticated, router, searchParams]);
 
   const handleLogin = async () => {
     setStatus("working");
@@ -55,27 +60,10 @@ function LoginContent() {
     }
   };
 
-  if (loading) {
-    return (
-      <main id="main-content" className={styles.container}>
-        <div className={styles.card}>
-          <p className={styles.hint}>Checking auth status…</p>
-        </div>
-      </main>
-    );
-  }
-
-  if (loadState === "error") {
-    return (
-      <main id="main-content" className={styles.container}>
-        <div className={styles.card}>
-          <p className={styles.error} role="alert">Can&apos;t reach the sign-in status check.</p>
-          <button onClick={() => void refresh()} className="btn btn-primary">{/* analytics-exempt */}
-            Retry
-          </button>
-        </div>
-      </main>
-    );
+  if (loading) return <LoginFrame><CheckingStatus /></LoginFrame>;
+  if (loadState === "error") return <LoginFrame><ServerErrorPanel errorKind={errorKind} onRetry={refresh} /></LoginFrame>;
+  if (loginMethods?.includes("local_code")) {
+    return <LoginFrame wide><TokenModeLogin reason={searchParams.get("reason")} error={searchParams.get("error")} /></LoginFrame>;
   }
 
   return (

@@ -44,7 +44,7 @@ describe("login page and a failed status fetch", () => {
     render(<LoginPage />);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
-    expect(screen.getByRole("alert").textContent).toMatch(/can.t reach the sign-in status check/i);
+    expect(screen.getByRole("heading", { name: "Can't reach the server" })).toBeInTheDocument();
     expect(mockAuth.refresh).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: /passkey/i })).toBeNull();
   });
