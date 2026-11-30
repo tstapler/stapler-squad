@@ -134,6 +134,7 @@ func TestStatus_ShouldSetNoStoreAndVaryCookie_WhenAnyResponse(t *testing.T) {
 		_, hdr := getStatus(t, fn, statusReq{addr: "127.0.0.1:1"})
 		assert.Equal(t, "no-store", hdr.Get("Cache-Control"), name)
 		assert.Contains(t, hdr.Values("Vary"), "Cookie", name)
+		assert.Contains(t, hdr.Values("Vary"), "Authorization", name)
 	}
 }
 

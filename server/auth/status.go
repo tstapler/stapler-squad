@@ -104,10 +104,11 @@ func (s *SessionStatus) setLoginMethods(methods []string, headerHint string) {
 	}
 }
 
-// writeStatus sends s as uncacheable JSON that varies by cookie.
+// writeStatus sends s as uncacheable JSON that varies by cookie and Authorization.
 func writeStatus(w http.ResponseWriter, s SessionStatus) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Vary", "Cookie")
+	w.Header().Add("Vary", "Authorization")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(s) //nolint:errcheck
 }
