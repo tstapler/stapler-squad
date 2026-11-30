@@ -165,7 +165,7 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	attrs := sessionCookieAttrs(r, CookiePolicyLocalCode, l.isTrustedProxyHost, l.listener)
-	log.Debug("local login cookie policy", "secure", attrs.Secure, "tls", r.TLS != nil, "forwarded_proto", r.Header.Get("X-Forwarded-Proto"), "host", r.Host)
+	log.Debug("local login cookie policy", "secure", attrs.Secure, "tls", r.TLS != nil)
 	c := newSessionCookie(tok, attrs)
 	c.MaxAge = int(localLoginSessionTTL.Seconds())
 	c.Expires = l.now().Add(localLoginSessionTTL)
