@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -49,10 +50,22 @@ func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool
 	}
 	sessions := sharedAuthSessions(configDir)
 	validator := serverauth.NewLocalValidator(sessions, token)
-	serverauth.RegisterLocalLoginRoutes(srv.Mux(), serverauth.NewLocalLogin(sessions, validator), withStatusRoute)
+	login := serverauth.NewLocalLogin(sessions, validator, serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)))
+	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute)
 	srv.SetupAuth(middleware.Auth(validator), middleware.AuthRequires(validator))
 	log.Info("local listener auth enabled", "token_file", localtoken.Path(configDir))
 	return nil
+}
+
+// localTokenHeaderHint is the home-relative path of the token header file the
+// login page tells the user to read. It follows configDir, so instance and
+// workspace modes are right by construction. Empty when it cannot be shown safely.
+func localTokenHeaderHint(configDir string) string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return serverauth.HeaderHint(localtoken.HeaderPath(configDir), home)
 }
 
 // requireLoopbackListenAddr rejects any :8543 listen address that is not

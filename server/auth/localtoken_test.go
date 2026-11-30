@@ -17,7 +17,7 @@ func TestLocalValidator_should_AcceptTokenOrSession_And_RejectOthers(t *testing.
 	sessions := NewSessionManager("")
 	t.Cleanup(sessions.Close)
 	v := NewLocalValidator(sessions, "tok")
-	sess, err := sessions.CreateAuthSession()
+	sess, err := sessions.CreateAuthSession(SessionMethodLocalCode)
 	require.NoError(t, err)
 
 	assert.True(t, v.ValidateAuthSession("tok"))
@@ -46,7 +46,7 @@ func mint(l *LocalLogin, bearer string) *httptest.ResponseRecorder {
 
 func TestLocalLogin_should_Reject_MintWithoutLocalToken(t *testing.T) {
 	l, sessions := newLoginHarness(t)
-	sess, err := sessions.CreateAuthSession()
+	sess, err := sessions.CreateAuthSession(SessionMethodLocalCode)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, mint(l, "").Code)
 	assert.Equal(t, http.StatusUnauthorized, mint(l, "wrong").Code)
@@ -183,7 +183,7 @@ func TestLocalLogin_should_ServeMinimalStatus_When_RegisteredWithoutPasskeySubsy
 	}
 	assert.Equal(t, false, get("")["authenticated"])
 	assert.Equal(t, true, get("")["auth_enabled"])
-	sess, err := sessions.CreateAuthSession()
+	sess, err := sessions.CreateAuthSession(SessionMethodLocalCode)
 	require.NoError(t, err)
 	assert.Equal(t, true, get(sess)["authenticated"])
 

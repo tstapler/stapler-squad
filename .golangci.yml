@@ -83,6 +83,16 @@ linters:
               desc: "core packages (session/config/log) must not import the server layer"
             - pkg: "github.com/tstapler/stapler-squad/server/**"
               desc: "core packages must not import server subpackages"
+        # server/auth sits below the server layer: it must not import its parent package.
+        # Verified by probe: a plain pkg prefix-matches (denying server/middleware too), so the
+        # trailing `$` anchors it to the parent package only.
+        no_server_in_auth:
+          files:
+            - "**/server/auth/**"
+            - "!**/*_test.go"
+          deny:
+            - pkg: "github.com/tstapler/stapler-squad/server$"
+              desc: "server/auth must not import the parent server package; inject behavior through options"
         # Packages split out by ADR-010 (Epic 13) stay off the ent ORM: persistence reaches them through the core's
         # interfaces. Transitive reach is checked by `scoping boundaries` (tools/bzl/scoping/boundaries.txt).
         scoped_packages_off_ent:

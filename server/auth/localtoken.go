@@ -31,6 +31,17 @@ func NewLocalValidator(sessions *SessionManager, token string) *LocalValidator {
 	return &LocalValidator{Sessions: sessions, token: []byte(token)}
 }
 
+// Authenticate resolves t to the raw local token (method token, no expiry) or a live session.
+func (v *LocalValidator) Authenticate(t string) (AuthInfo, bool) {
+	if v.isLocalToken(t) {
+		return AuthInfo{Method: AuthMethodToken}, true
+	}
+	if v.Sessions == nil {
+		return AuthInfo{}, false
+	}
+	return v.Sessions.Authenticate(t)
+}
+
 // ValidateAuthSession reports whether t is the local API token or a live session.
 func (v *LocalValidator) ValidateAuthSession(t string) bool {
 	if len(v.token) > 0 && subtle.ConstantTimeCompare([]byte(t), v.token) == 1 {
@@ -50,11 +61,18 @@ type LocalLogin struct {
 	mu    sync.Mutex
 	codes map[string]time.Time
 	now   func() time.Time
+
+	listener   ListenerResolver
+	headerHint string
 }
 
 // NewLocalLogin builds the code-exchange handlers. sessions must be non-nil.
-func NewLocalLogin(sessions *SessionManager, validator *LocalValidator) *LocalLogin {
-	return &LocalLogin{validator: validator, sessions: sessions, codes: map[string]time.Time{}, now: time.Now}
+func NewLocalLogin(sessions *SessionManager, validator *LocalValidator, opts ...LocalLoginOption) *LocalLogin {
+	l := &LocalLogin{validator: validator, sessions: sessions, codes: map[string]time.Time{}, now: time.Now, listener: DefaultListenerResolver}
+	for _, o := range opts {
+		o(l)
+	}
+	return l
 }
 
 // RegisterLocalLoginRoutes registers the code mint and exchange endpoints. With
@@ -70,17 +88,13 @@ func RegisterLocalLoginRoutes(mux *http.ServeMux, l *LocalLogin, withStatus bool
 
 // status reports auth state to the UI when no passkey subsystem is running.
 func (l *LocalLogin) status(w http.ResponseWriter, r *http.Request) {
-	authenticated := false
-	if c, err := r.Cookie(AuthCookieName); err == nil {
-		authenticated = l.validator.ValidateAuthSession(c.Value)
+	st := SessionStatus{AuthEnabled: true}
+	if token, err := getAuthToken(r); err == nil {
+		st.Authenticated = l.validator.ValidateAuthSession(token)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{ //nolint:errcheck
-		"auth_enabled":    true,
-		"has_credentials": false,
-		"authenticated":   authenticated,
-		"setup_active":    false,
-	})
+	st.decorateWithCookieSession(r, l.validator, l.sessions.now())
+	st.setLoginMethods([]string{loginMethodLocalCode}, l.headerHint)
+	writeStatus(w, st)
 }
 
 func (l *LocalLogin) mintCode(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +142,7 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid or expired code", http.StatusUnauthorized)
 		return
 	}
-	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL)
+	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL, SessionMethodLocalCode)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
