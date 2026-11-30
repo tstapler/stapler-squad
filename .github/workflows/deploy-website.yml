@@ -164,19 +164,14 @@ jobs:
       - name: Generate protos and build web UI
         uses: ./.github/actions/prepare
 
-      # The demo seeder is built here too: it imports session/, which needs the generated code the record job lacks.
-      - name: Build binary and demo seeder
-        run: |
-          go build -o stapler-squad .
-          go build -o seed-demo ./tests/demo/seed
+      - name: Build binary
+        run: go build -o stapler-squad .
 
       - name: Upload binary
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7
         with:
           name: ssq-binary
-          path: |
-            stapler-squad
-            seed-demo
+          path: stapler-squad
           retention-days: 1
 
   # Records the demo clips and shots against the current app; nothing is committed,
@@ -204,7 +199,7 @@ jobs:
         with:
           submodules: true
 
-      # Go is only for `go run ./tools/promo/cmd/mediatool refresh` inside the record script.
+      # Go is only for `go run ./tests/demo/seed` inside the record script.
       - name: Set up Go
         uses: ./.github/actions/setup-go-cached
         with:
@@ -236,13 +231,12 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/promo-plan"
           cp "$RUNNER_TEMP"/dl/promo-plan/* "$RUNNER_TEMP/promo-plan"/
-          chmod +x "$RUNNER_TEMP/promo-plan"/mediatool "$RUNNER_TEMP/promo-plan"/termcheck "$RUNNER_TEMP/dl/ssq-binary/stapler-squad" "$RUNNER_TEMP/dl/ssq-binary/seed-demo"
+          chmod +x "$RUNNER_TEMP/promo-plan"/mediatool "$RUNNER_TEMP/promo-plan"/termcheck "$RUNNER_TEMP/dl/ssq-binary/stapler-squad"
           echo "setup (apt, Chromium, deps) took $(( $(date +%s) - SETUP_T0 )) s" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record, trim and brand the clips
         env:
           SSQ_BIN: ${{ runner.temp }}/dl/ssq-binary/stapler-squad
-          SSQ_SEED_BIN: ${{ runner.temp }}/dl/ssq-binary/seed-demo
           ONLY: ${{ matrix.only }}
         run: scripts/record-website-demos.sh --out "$RUNNER_TEMP/media-out" --only "$ONLY" --scenario all
 

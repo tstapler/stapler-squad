@@ -18,17 +18,11 @@ export async function groupBy(page: Page, value: 'tag' | 'branch'): Promise<void
   await page.locator(GROUP_BY).selectOption(value);
 }
 
-/** On a phone the window shows one pane at a time; panes are picked from the "Switch pane" sheet. */
-export const PANE_SWITCHER = 'role=button[name=/^Switch pane/]';
-
-export async function showPane(page: Page, title: string): Promise<void> {
-  await page.locator(PANE_SWITCHER).tap();
-  // An option's name also carries branch and program, so match on the title it contains.
-  await page.getByRole('dialog', { name: 'Switch pane' }).getByRole('option').filter({ hasText: title }).first().tap();
-}
+/** On a phone the window shows one pane at a time; the session list is the "Sessions" pane tab. */
+export const SESSIONS_PANE_TAB = 'role=tab[name="Sessions"]';
 
 export async function showSessionList(page: Page): Promise<void> {
-  await showPane(page, 'Sessions');
+  await page.locator(SESSIONS_PANE_TAB).tap();
   await page.locator(ROW).first().waitFor();
 }
 
