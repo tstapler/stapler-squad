@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,7 +108,12 @@ func exchangeSignInCode(t *testing.T, chain http.Handler, hdr map[string]string)
 	t.Helper()
 	mint := chainDo(chain, http.MethodPost, "/auth/local-login/code", "localhost:8543", map[string]string{"Authorization": "Bearer " + chainLocalToken}, nil)
 	require.Equal(t, http.StatusOK, mint.Code)
-	code := strings.TrimSpace(strings.Split(strings.Split(mint.Body.String(), `"code":"`)[1], `"`)[0])
+	var minted struct {
+		Code string `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(mint.Body.Bytes(), &minted), "mint body: %s", mint.Body.String())
+	require.NotEmpty(t, minted.Code)
+	code := minted.Code
 	return chainDo(chain, http.MethodGet, "/auth/local-login?code="+code+"&next=/sessions/abc", chainProxyHost, hdr, nil)
 }
 
