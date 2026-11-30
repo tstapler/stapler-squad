@@ -6,8 +6,28 @@ import React, {
   useEffect,
   useState,
   useCallback,
+  useRef,
 } from "react";
-import { getAuthStatus, logout as doLogout } from "@/lib/auth/passkey";
+import {
+  getAuthStatus,
+  logout as doLogout,
+  type AuthMethod,
+  type AuthStatus,
+  type AuthStatusErrorKind,
+  AuthStatusError,
+  type LoginMethod,
+} from "@/lib/auth/passkey";
+import { markSessionAuthenticated } from "@/lib/auth/authEvents";
+import type { ExpiryWarning } from "@/lib/auth/expiryWarning";
+import { useExpiryWatcher } from "@/lib/auth/useExpiryWatcher";
+import { useSessionClock } from "@/lib/auth/useSessionClock";
+import { assignLocation } from "@/lib/nav";
+import { closeAllClientSockets } from "@/lib/transport/socketRegistry";
+
+/** Floor between focus- or visibility-triggered status refreshes (REQ-12). */
+export const AUTH_REFRESH_INTERVAL_MS = 30_000;
+
+export type AuthLoadState = "loading" | "ready" | "error";
 
 interface AuthState {
   /** Whether the server has passkey auth enabled at all. */
@@ -20,53 +40,141 @@ interface AuthState {
   setupActive: boolean;
   /** True while the initial status check is in flight. */
   loading: boolean;
+  /** `error` means the last status fetch failed; the other fields then hold the last known values. */
+  loadState?: AuthLoadState;
+  /** Why the last fetch failed, when `loadState` is `error`. */
+  errorKind?: AuthStatusErrorKind;
+  /** How the current session was established. */
+  method?: AuthMethod;
+  /** Seconds left at the last status fetch; see `remainingSeconds` for the live value. */
+  expiresInSeconds?: number;
+  /** Absent means a legacy server: treat as passkey only. */
+  loginMethods?: LoginMethod[];
+  /** Server's path to the local-token header file, for the sign-in command. */
+  localTokenHeaderHint?: string;
 }
 
-interface AuthContextValue extends AuthState {
+export interface AuthContextValue extends AuthState {
   /** Re-check auth status (call after login/register). */
   refresh: () => Promise<void>;
-  /** Log out the current session. */
-  logout: () => Promise<void>;
+  /** Close this tab's sockets, revoke the session, then go to the login page; `ok:false` leaves the page as it is. */
+  logout: () => Promise<{ ok: boolean; error?: unknown }>;
+  /** Live seconds until expiry, counted locally; undefined when the session does not expire. */
+  remainingSeconds?: number;
+  expiryWarning?: ExpiryWarning;
+  /** The floor between focus refreshes, exposed so tests can drive it with fake timers. */
+  refreshIntervalMs?: number;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AuthState>({
-    authEnabled: false,
-    authenticated: false,
-    hasCredentials: false,
-    setupActive: false,
-    loading: true,
-  });
+const INITIAL_STATE: AuthState = {
+  authEnabled: false,
+  authenticated: false,
+  hasCredentials: false,
+  setupActive: false,
+  loading: true,
+  loadState: "loading",
+};
 
-  const refresh = useCallback(async () => {
+function stateFromStatus(status: AuthStatus): AuthState {
+  return {
+    authEnabled: status.auth_enabled,
+    authenticated: status.authenticated,
+    hasCredentials: status.has_credentials,
+    setupActive: status.setup_active,
+    loading: false,
+    loadState: "ready",
+    method: status.method,
+    expiresInSeconds: status.expires_in_seconds,
+    loginMethods: status.login_methods,
+    localTokenHeaderHint: status.local_token_header_hint,
+  };
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AuthState>(INITIAL_STATE);
+  const [fetchCount, setFetchCount] = useState(0);
+  const lastFetchAt = useRef<number | null>(null);
+  const signingOut = useRef(false);
+
+  /** Fetches status and resolves to its `authenticated`, or undefined when the fetch failed. */
+  const fetchStatus = useCallback(async (): Promise<boolean | undefined> => {
+    lastFetchAt.current = performance.now();
     try {
       const status = await getAuthStatus();
-      setState({
-        authEnabled: status.auth_enabled,
-        authenticated: status.authenticated,
-        hasCredentials: status.has_credentials,
-        setupActive: status.setup_active,
-        loading: false,
-      });
-    } catch {
-      // Server unreachable or auth not configured – treat as not-authenticated
-      setState((prev) => ({ ...prev, loading: false, authEnabled: false }));
+      if (status.authenticated) markSessionAuthenticated();
+      setState(stateFromStatus(status));
+      setFetchCount((n) => n + 1);
+      return status.authenticated;
+    } catch (err) {
+      // A failed fetch says nothing about whether auth is on: keep the last known state.
+      const errorKind = err instanceof AuthStatusError ? err.kind : "network";
+      setState((prev) => ({ ...prev, loading: false, loadState: "error", errorKind }));
+      return undefined;
     }
   }, []);
 
+  const refresh = useCallback(async () => {
+    await fetchStatus();
+  }, [fetchStatus]);
+
+  const refreshIfDue = useCallback(() => {
+    const last = lastFetchAt.current;
+    if (last !== null && performance.now() - last < AUTH_REFRESH_INTERVAL_MS) return;
+    void fetchStatus();
+  }, [fetchStatus]);
+
   const logout = useCallback(async () => {
-    await doLogout();
-    await refresh();
-  }, [refresh]);
+    signingOut.current = true;
+    closeAllClientSockets();
+    try {
+      const accepted = await doLogout();
+      if (!accepted) throw new Error("logout was not accepted by the server");
+    } catch (error) {
+      signingOut.current = false;
+      return { ok: false, error };
+    }
+    assignLocation("/login?reason=signed_out");
+    return { ok: true };
+  }, []);
 
   useEffect(() => {
-    refresh();
-  }, [refresh]);
+    void fetchStatus();
+  }, [fetchStatus]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshIfDue();
+    };
+    window.addEventListener("focus", refreshIfDue);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", refreshIfDue);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [refreshIfDue]);
+
+  const clock = useSessionClock({
+    expiresInSeconds: state.authenticated ? state.expiresInSeconds : undefined,
+    anchorKey: fetchCount,
+    confirm: async () => (await fetchStatus()) !== false,
+  });
+
+  const isSigningOut = useCallback(() => signingOut.current, []);
+  useExpiryWatcher({ authenticated: state.authenticated, settled: state.loadState === "ready", suppressed: isSigningOut });
 
   return (
-    <AuthContext.Provider value={{ ...state, refresh, logout }}>
+    <AuthContext.Provider
+      value={{
+        ...state,
+        refresh,
+        logout,
+        remainingSeconds: clock.remainingSeconds,
+        expiryWarning: clock.warning,
+        refreshIntervalMs: AUTH_REFRESH_INTERVAL_MS,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

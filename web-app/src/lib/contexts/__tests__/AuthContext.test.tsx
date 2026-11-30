@@ -1,0 +1,180 @@
+import { act, render, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { markSessionAuthenticated, onSessionExpired } from "@/lib/auth/authEvents";
+import { AuthStatusError, getAuthStatus, type AuthStatus } from "@/lib/auth/passkey";
+import { AuthProvider, useAuth } from "../AuthContext";
+
+jest.mock("@/lib/auth/passkey", () => ({
+  ...jest.requireActual("@/lib/auth/passkey"),
+  getAuthStatus: jest.fn(),
+  logout: jest.fn(),
+}));
+jest.mock("@/lib/nav", () => jest.requireActual("@/lib/nav/impl.memory"));
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { assignedLocations } = require("@/lib/nav/impl.memory") as typeof import("@/lib/nav/impl.memory");
+
+const mockedStatus = getAuthStatus as jest.MockedFunction<typeof getAuthStatus>;
+
+const base: AuthStatus = { auth_enabled: true, has_credentials: false, authenticated: true, setup_active: false };
+const wrapper = ({ children }: { children: ReactNode }) => <AuthProvider>{children}</AuthProvider>;
+
+async function mount() {
+  const hook = renderHook(() => useAuth(), { wrapper });
+  await act(async () => undefined);
+  return hook;
+}
+
+describe("AuthProvider", () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date("2026-11-30T12:00:00Z") });
+    mockedStatus.mockReset();
+    assignedLocations.length = 0;
+    markSessionAuthenticated();
+    window.history.pushState(null, "", "/sessions/abc");
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("AuthProvider_should_SetLoadStateErrorAndKeepAuthEnabled_When_FetchRejects", async () => {
+    mockedStatus.mockResolvedValueOnce({ ...base, authenticated: false });
+    const { result } = await mount();
+    expect(result.current.authEnabled).toBe(true);
+
+    mockedStatus.mockRejectedValueOnce(new AuthStatusError("html", "proxy page"));
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(result.current.loadState).toBe("error");
+    expect(result.current.errorKind).toBe("html");
+    expect(result.current.authEnabled).toBe(true);
+    expect(result.current.loading).toBe(false);
+    expect(assignedLocations).toEqual([]);
+  });
+
+  it("AuthProvider_should_NotForceAuthDisabled_When_FirstFetchFails", async () => {
+    mockedStatus.mockRejectedValueOnce(new AuthStatusError("network", "offline"));
+
+    const { result } = await mount();
+
+    expect(result.current.loadState).toBe("error");
+    expect(result.current.errorKind).toBe("network");
+    expect(result.current.loading).toBe(false);
+    expect(assignedLocations).toEqual([]);
+  });
+
+  it("AuthProvider_should_ExposeMethodExpiryAndLoginMethods_When_StatusLoads", async () => {
+    mockedStatus.mockResolvedValueOnce({ ...base, method: "local_code", expires_in_seconds: 600, login_methods: ["local_code"], local_token_header_hint: "x/y" });
+
+    const { result } = await mount();
+
+    expect(result.current).toMatchObject({
+      loadState: "ready",
+      method: "local_code",
+      expiresInSeconds: 600,
+      loginMethods: ["local_code"],
+      localTokenHeaderHint: "x/y",
+      remainingSeconds: 600,
+      expiryWarning: "soon",
+    });
+  });
+
+  it("AuthProvider_should_FetchStatusOncePerLoad_When_Mounted", async () => {
+    mockedStatus.mockResolvedValue(base);
+
+    await mount();
+
+    expect(mockedStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("AuthProvider_should_NotPoll_When_NoFocusOrVisibilityEvent", async () => {
+    mockedStatus.mockResolvedValue(base);
+    await mount();
+
+    await act(async () => void jest.advanceTimersByTime(10 * 60_000));
+
+    expect(mockedStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("AuthProvider_should_NotRefreshMoreOftenThan30s_When_FocusEventsBurst", async () => {
+    mockedStatus.mockResolvedValue(base);
+    const { result } = await mount();
+    mockedStatus.mockClear();
+
+    for (let i = 0; i < 10; i++) {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        jest.advanceTimersByTime(2000);
+      });
+    }
+    expect(mockedStatus.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(mockedStatus).not.toHaveBeenCalled();
+
+    await act(async () => void jest.advanceTimersByTime(result.current.refreshIntervalMs ?? 0));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    expect(result.current.refreshIntervalMs).toBe(30000);
+    expect(mockedStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("AuthProvider_should_CallExpiredHandlerOnce_When_ClockExpiryConfirmedUnauthenticated", async () => {
+    const handler = jest.fn();
+    const off = onSessionExpired(handler);
+    mockedStatus.mockResolvedValueOnce({ ...base, expires_in_seconds: 5 });
+    await mount();
+    mockedStatus.mockResolvedValue({ ...base, authenticated: false });
+
+    await act(async () => void jest.advanceTimersByTime(6000));
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ reason: "expired" });
+    expect(assignedLocations).toEqual([]);
+    off();
+  });
+
+  it("AuthProvider_should_NotCallExpiredHandler_When_ConfirmingRefetchAuthenticated", async () => {
+    const handler = jest.fn();
+    const off = onSessionExpired(handler);
+    mockedStatus.mockResolvedValueOnce({ ...base, expires_in_seconds: 5 });
+    await mount();
+    mockedStatus.mockResolvedValue({ ...base, expires_in_seconds: 43200 });
+
+    await act(async () => void jest.advanceTimersByTime(6000));
+
+    expect(handler).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("AuthProvider_should_RedirectToLoginWithNext_When_ExpiredAndNoHandler", async () => {
+    mockedStatus.mockResolvedValueOnce({ ...base, expires_in_seconds: 5 });
+    await mount();
+    mockedStatus.mockResolvedValue({ ...base, authenticated: false });
+
+    await act(async () => void jest.advanceTimersByTime(6000));
+
+    expect(assignedLocations).toEqual(["/login?reason=expired&next=%2Fsessions%2Fabc"]);
+  });
+
+  it("AuthProvider_should_NotTreatSignedOutVisitorAsExpired_When_NeverAuthenticated", async () => {
+    const handler = jest.fn();
+    const off = onSessionExpired(handler);
+    mockedStatus.mockResolvedValue({ ...base, authenticated: false });
+
+    await mount();
+
+    expect(handler).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("AuthProvider_should_RenderChildren_When_Mounted", async () => {
+    mockedStatus.mockResolvedValue(base);
+    const { findByText } = render(<AuthProvider>hello</AuthProvider>);
+
+    expect(await findByText("hello")).toBeTruthy();
+  });
+});
