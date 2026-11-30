@@ -2,6 +2,7 @@
 
 import React, {
   createContext,
+  useMemo,
   useContext,
   useEffect,
   useState,
@@ -17,15 +18,15 @@ import {
   AuthStatusError,
   type LoginMethod,
 } from "@/lib/auth/passkey";
-import { markSessionAuthenticated } from "@/lib/auth/authEvents";
-import type { ExpiryWarning } from "@/lib/auth/expiryWarning";
+import { markSessionAuthenticated, setSigningOut } from "@/lib/auth/authEvents";
+import { SessionClockProvider } from "@/lib/auth/SessionClockContext";
 import { useExpiryWatcher } from "@/lib/auth/useExpiryWatcher";
-import { useSessionClock } from "@/lib/auth/useSessionClock";
+import { REFRESH_FLOOR_MS } from "@/lib/auth/useSessionClock";
 import { assignLocation } from "@/lib/nav";
 import { closeAllClientSockets } from "@/lib/transport/socketRegistry";
 
 /** Floor between focus- or visibility-triggered status refreshes (REQ-12). */
-export const AUTH_REFRESH_INTERVAL_MS = 30_000;
+export const AUTH_REFRESH_INTERVAL_MS = REFRESH_FLOOR_MS;
 
 export type AuthLoadState = "loading" | "ready" | "error";
 
@@ -50,18 +51,18 @@ interface AuthState {
   expiresInSeconds?: number;
   /** Absent means a legacy server: treat as passkey only. */
   loginMethods?: LoginMethod[];
-  /** Server's path to the local-token header file, for the sign-in command. */
+  /** Server's path to the local-token header file. Untrusted input until the sign-in command builder allowlists it (B2). */
   localTokenHeaderHint?: string;
 }
 
 export interface AuthContextValue extends AuthState {
   /** Re-check auth status (call after login/register). */
   refresh: () => Promise<void>;
-  /** Close this tab's sockets, revoke the session, then go to the login page; `ok:false` leaves the page as it is. */
+  /**
+   * Close this tab's sockets, revoke the session, then go to the login page. `ok:false` leaves the page
+   * as it is, with its streams already closed: the caller must offer a retry (no reload).
+   */
   logout: () => Promise<{ ok: boolean; error?: unknown }>;
-  /** Live seconds until expiry, counted locally; undefined when the session does not expire. */
-  remainingSeconds?: number;
-  expiryWarning?: ExpiryWarning;
   /** The floor between focus refreshes, exposed so tests can drive it with fake timers. */
   refreshIntervalMs?: number;
 }
@@ -96,7 +97,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(INITIAL_STATE);
   const [fetchCount, setFetchCount] = useState(0);
   const lastFetchAt = useRef<number | null>(null);
-  const signingOut = useRef(false);
 
   /** Fetches status and resolves to its `authenticated`, or undefined when the fetch failed. */
   const fetchStatus = useCallback(async (): Promise<boolean | undefined> => {
@@ -126,13 +126,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [fetchStatus]);
 
   const logout = useCallback(async () => {
-    signingOut.current = true;
+    setSigningOut(true);
     closeAllClientSockets();
     try {
       const accepted = await doLogout();
       if (!accepted) throw new Error("logout was not accepted by the server");
     } catch (error) {
-      signingOut.current = false;
+      setSigningOut(false);
       return { ok: false, error };
     }
     assignLocation("/login?reason=signed_out");
@@ -155,27 +155,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshIfDue]);
 
-  const clock = useSessionClock({
-    expiresInSeconds: state.authenticated ? state.expiresInSeconds : undefined,
-    anchorKey: fetchCount,
-    confirm: async () => (await fetchStatus()) !== false,
-  });
+  useExpiryWatcher({ authenticated: state.authenticated, settled: state.loadState === "ready" });
 
-  const isSigningOut = useCallback(() => signingOut.current, []);
-  useExpiryWatcher({ authenticated: state.authenticated, settled: state.loadState === "ready", suppressed: isSigningOut });
+  const confirm = useCallback(async () => (await fetchStatus()) !== false, [fetchStatus]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ ...state, refresh, logout, refreshIntervalMs: AUTH_REFRESH_INTERVAL_MS }),
+    [state, refresh, logout],
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        ...state,
-        refresh,
-        logout,
-        remainingSeconds: clock.remainingSeconds,
-        expiryWarning: clock.warning,
-        refreshIntervalMs: AUTH_REFRESH_INTERVAL_MS,
-      }}
-    >
-      {children}
+    <AuthContext.Provider value={value}>
+      <SessionClockProvider
+        expiresInSeconds={state.authenticated ? state.expiresInSeconds : undefined}
+        anchorKey={fetchCount}
+        confirm={confirm}
+      >
+        {children}
+      </SessionClockProvider>
     </AuthContext.Provider>
   );
 }

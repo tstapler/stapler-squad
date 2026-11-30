@@ -2,6 +2,7 @@ import { act, render, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { markSessionAuthenticated, onSessionExpired } from "@/lib/auth/authEvents";
 import { AuthStatusError, getAuthStatus, type AuthStatus } from "@/lib/auth/passkey";
+import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
 import { AuthProvider, useAuth } from "../AuthContext";
 
 jest.mock("@/lib/auth/passkey", () => ({
@@ -67,17 +68,46 @@ describe("AuthProvider", () => {
   it("AuthProvider_should_ExposeMethodExpiryAndLoginMethods_When_StatusLoads", async () => {
     mockedStatus.mockResolvedValueOnce({ ...base, method: "local_code", expires_in_seconds: 600, login_methods: ["local_code"], local_token_header_hint: "x/y" });
 
-    const { result } = await mount();
+    const both = renderHook(() => ({ auth: useAuth(), clock: useSessionClockValue() }), { wrapper });
+    await act(async () => undefined);
 
-    expect(result.current).toMatchObject({
+    expect(both.result.current.auth).toMatchObject({
       loadState: "ready",
       method: "local_code",
       expiresInSeconds: 600,
       loginMethods: ["local_code"],
       localTokenHeaderHint: "x/y",
-      remainingSeconds: 600,
-      expiryWarning: "soon",
     });
+    expect(both.result.current.clock).toEqual({ remainingSeconds: 600, warning: "soon" });
+  });
+
+  it("AuthProvider_should_NotRerenderUseAuthConsumers_When_ClockTicks", async () => {
+    mockedStatus.mockResolvedValue({ ...base, expires_in_seconds: 600 });
+    let authRenders = 0;
+    let clockRenders = 0;
+    const Probe = () => {
+      useAuth();
+      authRenders++;
+      return null;
+    };
+    const ClockProbe = () => {
+      useSessionClockValue();
+      clockRenders++;
+      return null;
+    };
+    render(
+      <AuthProvider>
+        <Probe />
+        <ClockProbe />
+      </AuthProvider>,
+    );
+    await act(async () => undefined);
+    const before = { authRenders, clockRenders };
+
+    await act(async () => void jest.advanceTimersByTime(10_000));
+
+    expect(authRenders).toBe(before.authRenders);
+    expect(clockRenders).toBeGreaterThan(before.clockRenders);
   });
 
   it("AuthProvider_should_FetchStatusOncePerLoad_When_Mounted", async () => {

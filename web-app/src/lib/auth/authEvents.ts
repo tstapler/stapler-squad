@@ -6,6 +6,12 @@ export type SessionExpiredHandler = (event: { reason: SessionExpiredReason }) =>
 let handler: SessionExpiredHandler | null = null;
 // Module state, not sessionStorage: it must reset on reload, or a second expiry would go unnoticed.
 let notifiedFor: string | null = null;
+let signingOut = false;
+
+/** While true, expiry events are dropped: a 401 racing a deliberate logout must not navigate. */
+export function setSigningOut(value: boolean): void {
+  signingOut = value;
+}
 
 /** Registers the overlay handler (last one wins); returns the function that removes it. */
 export function onSessionExpired(fn: SessionExpiredHandler): () => void {
@@ -20,7 +26,7 @@ export function onSessionExpired(fn: SessionExpiredHandler): () => void {
  * for the same `next`. Returns false when it was suppressed as a repeat.
  */
 export function runSessionExpired(reason: SessionExpiredReason, next: string, fallback: () => void): boolean {
-  if (notifiedFor === next) return false;
+  if (signingOut || notifiedFor === next) return false;
   notifiedFor = next;
   if (handler) handler({ reason });
   else fallback();

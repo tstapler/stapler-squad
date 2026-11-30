@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { expiryWarning, type ExpiryWarning } from "./expiryWarning";
 
 const TICK_MS = 1000;
+/** Floor between status refetches: focus refreshes and retries of a confirming refetch. */
+export const REFRESH_FLOOR_MS = 30_000;
 
 export interface SessionClockOptions {
   /** `expires_in_seconds` from the latest status; undefined means no expiry (or signed out). */
@@ -29,6 +31,7 @@ export function useSessionClock({ expiresInSeconds, anchorKey, confirm }: Sessio
   const [, setAnchorVersion] = useState(0);
   const [confirmedExpired, setConfirmedExpired] = useState(false);
   const confirming = useRef(false);
+  const lastConfirmAt = useRef<number | null>(null);
   const confirmRef = useRef(confirm);
   confirmRef.current = confirm;
 
@@ -37,6 +40,7 @@ export function useSessionClock({ expiresInSeconds, anchorKey, confirm }: Sessio
     setNow(performance.now());
     setAnchorVersion((v) => v + 1);
     setConfirmedExpired(false);
+    lastConfirmAt.current = null;
   }, [expiresInSeconds, anchorKey]);
 
   const remainingAt = useCallback((at: number): number | undefined => {
@@ -48,6 +52,9 @@ export function useSessionClock({ expiresInSeconds, anchorKey, confirm }: Sessio
   const confirmIfExpired = useCallback(
     (at: number) => {
       if (remainingAt(at) !== 0 || confirming.current) return;
+      // Offline, or a status that stays at 0 seconds: retry at the floor, not every tick.
+      if (lastConfirmAt.current !== null && at - lastConfirmAt.current < REFRESH_FLOOR_MS) return;
+      lastConfirmAt.current = at;
       confirming.current = true;
       confirmRef.current()
         .then((stillAuthenticated) => {

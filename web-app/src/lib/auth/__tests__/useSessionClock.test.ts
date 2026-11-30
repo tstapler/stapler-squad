@@ -99,4 +99,15 @@ describe("useSessionClock", () => {
     expect(result.current.remainingSeconds).toBeUndefined();
     expect(result.current.warning).toBe("none");
   });
+
+  it("useSessionClock_should_RetryConfirmAtFloorNotEveryTick_When_ConfirmKeepsFailing", async () => {
+    const confirm = jest.fn().mockRejectedValue(new Error("offline"));
+    setup(2, confirm);
+
+    await act(async () => void jest.advanceTimersByTime(20_000));
+    expect(confirm).toHaveBeenCalledTimes(1);
+
+    await act(async () => void jest.advanceTimersByTime(15_000));
+    expect(confirm).toHaveBeenCalledTimes(2);
+  });
 });

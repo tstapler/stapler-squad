@@ -1,4 +1,4 @@
-import { markSessionAuthenticated, onSessionExpired, reauthReload, reloadAfterReauth, runSessionExpired } from "../authEvents";
+import { markSessionAuthenticated, setSigningOut, onSessionExpired, reauthReload, reloadAfterReauth, runSessionExpired } from "../authEvents";
 
 describe("authEvents", () => {
   beforeEach(() => markSessionAuthenticated());
@@ -39,5 +39,16 @@ describe("authEvents", () => {
 
     expect(spy).toHaveBeenCalledTimes(1);
     spy.mockRestore();
+  });
+
+  it("runSessionExpired_should_DropEvent_When_SigningOut", () => {
+    const fallback = jest.fn();
+    setSigningOut(true);
+
+    expect(runSessionExpired("expired", "/a", fallback)).toBe(false);
+    setSigningOut(false);
+
+    expect(fallback).not.toHaveBeenCalled();
+    expect(runSessionExpired("expired", "/a", fallback)).toBe(true);
   });
 });
