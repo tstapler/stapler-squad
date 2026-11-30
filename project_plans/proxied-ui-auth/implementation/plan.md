@@ -45,13 +45,13 @@ Research claims confirmed or changed during planning and review:
 | `AuthMethod` | The **derived** status value: `local_code`, `passkey`, `token` (raw local token in a cookie, never stored), `unknown` (legacy row) | Computed from `SessionMethod` plus raw-token detection; TS string-literal union with the same wire strings |
 | `SessionInfo` | Read-only view of an `AuthSession`: `Method`, `CreatedAt`, `ExpiresAt` | Returned by `SessionManager.SessionInfo(token)` |
 | `SessionStatus` | The `/auth/status` response: typed struct, existing four keys plus `login_methods`, optional `local_token_header_hint`, and for cookie-authenticated callers `method`, `expires_at`, `expires_in_seconds` | Built by a decorator shared by both handlers; base keys stay per-handler |
-| `Authenticator` | Narrow consumer-side interface `Authenticate(token) (SessionInfo, bool)` | Implemented by `LocalValidator` and `SessionManager` |
+| `Authenticator` | Narrow consumer-side interface `Authenticate(token) (AuthInfo, bool)`, where `AuthInfo{Method AuthMethod, ExpiresAt, HasExpiry}` (a raw local token cannot be a stored `SessionMethod`) | Implemented by `LocalValidator` and `SessionManager` |
 | `LoginMethod` | A way to sign in that the shared mux actually mounts: `local_code` or `passkey` | `login_methods` is an array; absent means legacy passkey; not per-listener |
 | `SignInCode` | Single-use code with a 60s TTL minted by `POST /auth/local-login/code`, exchanged at `GET /auth/local-login?code=` | Never logged, never a metric label, never a span attribute |
 | `LocalLogin` | Server handler set for code mint, exchange, status and (new) logout in token mode | `server/auth/localtoken.go` |
 | `LocalValidator` | `AuthValidator` that accepts the raw local token or a live session | Raw-token cookie reports `method:"token"`, no expiry |
 | `TrustedProxyHost` | Hostname from `STAPLER_SQUAD_TRUSTED_PROXY_HOSTS` that a same-box proxy forwards to the loopback listener | From PR #1826; reached via new `Server.IsTrustedProxyHost`, injected as `func(string) bool` |
-| `ListenerResolver` | Injected `func(*http.Request) string` returning `local`, `remote` or `unknown` from the request stamp | Supplied by `local_auth.go`; `server/auth` does not import `access`; handed to handlers by the option `WithListener(ListenerResolver)` |
+| `ListenerResolver` | Injected `func(*http.Request) string` returning `local`, `remote` or `unknown` from the request stamp | Supplied by `local_auth.go`; `server/auth` does not import `access`; handed to handlers by `WithListener(ListenerResolver)` (a `RouteOption`) and `WithLoginListener(ListenerResolver)` (a `LocalLoginOption`) |
 | `remoteRouteOptions` | Helper in `local_auth.go` returning the `[]serverauth.RouteOption` (listener resolver, trusted-host predicate, metrics, cookie policy, optional gate) for the single shared `RegisterRoutes` call | The `main.go:1497` call site becomes `RegisterRoutes(..., remoteRouteOptions(srv, requireLocalAuth)...)` |
 | `CookiePolicy` | `LocalCode`, `PasskeyRemote`, `PasskeyProxy`: picks `Secure` rule and `SameSite` for set and clear | ADR-002 table |
 | `SessionCookieAttrs` | Name, Path, `HttpOnly`, `Secure`, `SameSite`, `MaxAge` used both to set and to clear the cookie | One builder, driven by `CookiePolicy` |
@@ -249,7 +249,7 @@ Phase 2 (flag off by default; needs A1-A3 merged)
 - Files: `server/trusted_proxy_hosts.go`, `server/trusted_proxy_hosts_test.go`, `.golangci.yml`, `tools/bzl/scoping/boundaries.txt`, a package-`server` literal-equality test, generated BUILD files
 
 ##### Task 1.1.0c: `ListenerResolver` seam (XS)
-- `type ListenerResolver func(*http.Request) string` plus default returning `unknown`, in `server/auth/listener.go`; one option named `WithListener(ListenerResolver)` (a `RouteOption` for `httpHandlers`, a `LocalLoginOption` for `LocalLogin`) hands it to both; Tasks 1.1.4c, 2.2.2a and 2.2.3a use this identifier. `local_auth.go` supplies the real closure in Task 1.1.4c (it imports `access`; `server/auth` does not).
+- `type ListenerResolver func(*http.Request) string` plus default returning `unknown`, in `server/auth/listener.go`; two options hand it over because Go cannot overload one name across two option types: `WithListener(ListenerResolver)` is the `RouteOption` for `httpHandlers`, `WithLoginListener(ListenerResolver)` the `LocalLoginOption` for `LocalLogin` (same pair for the header hint: `WithHeaderHint`, `WithLoginHeaderHint`). In Tasks 1.1.4c, 2.2.2a and 2.2.3a read `WithListener` as `WithLoginListener` wherever it is passed to `NewLocalLogin`. `local_auth.go` supplies the real closure in Task 1.1.4c (it imports `access`; `server/auth` does not).
 - Files: `server/auth/listener.go`
 
 #### Story 1.1.1: Behavior-preserving extraction in `handlers.go` (Refactor-first)
@@ -1115,3 +1115,7 @@ Sources: `implementation/architecture-review.md` (B1, C1-C9, R1, R2, nitpicks N1
 2. Is there a `server`-package predicate for "is a trusted proxy host"? **VERIFIED no.** Only unexported `Server.trustedProxyHostList` exists (`server/trusted_proxy_hosts.go:56`); `local_auth.go` is `package main`. Task 1.1.0b adds the exported lazy accessor `IsTrustedProxyHost`; a forwarded-proto rule usable for `Secure` is defined in ADR-002 decision 2 (`X-Forwarded-Proto: https` honored only on a trusted host).
 3. Is Story 0.1.1 a rebase? **VERIFIED no, a fast-forward.** `git log --oneline origin/main..HEAD | wc -l` prints 0 and `git rev-list --count HEAD..origin/main` prints 498.
 4. Listener model (ADR-004): `StartRemote` shares `srv.Mux()` (its doc comment says "sharing the same route mux"), `RegisterRoutes` runs once from `initRemoteAuth` (`main.go:1497`) only when `remoteAccessFlag || cfg.PasskeyEnabled` (`main.go:543`); `:8543` is stamped `ListenerLocal` (`server/guarded_procedures.go:137`) and `:8444` `ListenerRemote` (`server/server.go:2148`). VERIFIED by reading.
+
+### Implementation deviations (PR A1, #1897)
+
+- Option names are paired (`WithListener`/`WithLoginListener`, `WithHeaderHint`/`WithLoginHeaderHint`); `Authenticator` returns `AuthInfo`; the depguard entry is `server$` (a bare package entry prefix-matches `server/middleware`); `cookieAttrs` stands in for `CookiePolicy` until Task 1.1.4b; `LocalLogin.status` accepts a Bearer token for `authenticated` (no method or expiry); the `server` scoping budget rose by 27 LOC.
