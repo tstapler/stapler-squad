@@ -5,7 +5,7 @@ import { createAuthInterceptor } from "../config";
 
 jest.mock("@/lib/nav", () => jest.requireActual("@/lib/nav/impl.memory"));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { assignedLocations } = require("@/lib/nav/impl.memory") as typeof import("@/lib/nav/impl.memory");
+const { assignedLocations } = require("@/lib/nav/impl.memory") as { assignedLocations: string[] };
 
 function failWith(code: Code, url = "http://localhost/api/session.v1.SessionService/ListSessions") {
   const call = createAuthInterceptor()(async () => {

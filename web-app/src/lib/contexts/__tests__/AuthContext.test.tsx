@@ -11,7 +11,7 @@ jest.mock("@/lib/auth/passkey", () => ({
 }));
 jest.mock("@/lib/nav", () => jest.requireActual("@/lib/nav/impl.memory"));
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { assignedLocations } = require("@/lib/nav/impl.memory") as typeof import("@/lib/nav/impl.memory");
+const { assignedLocations } = require("@/lib/nav/impl.memory") as { assignedLocations: string[] };
 
 const mockedStatus = getAuthStatus as jest.MockedFunction<typeof getAuthStatus>;
 

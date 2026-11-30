@@ -1,3 +1,4 @@
+import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 import "@/lib/nav/__tests__/fetch-globals";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
@@ -12,7 +13,7 @@ jest.mock("@/lib/nav", () => ({
 jest.mock("@/components/providers/ViewportProvider", () => ({ ViewportProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
 jest.mock("@/components/ui/ErrorBoundary", () => ({ ErrorBoundary: ({ children }: { children: ReactNode }) => <>{children}</> }));
 jest.mock("@/lib/contexts/AuthContext", () => {
-  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
   const value = makeAuthContextValue();
   return { useAuth: () => value, AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</> };
 });

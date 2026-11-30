@@ -1,3 +1,4 @@
+import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 import { renderHook } from "@testing-library/react";
 import React from "react";
 import {
@@ -15,7 +16,7 @@ jest.mock("@/lib/nav", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/hooks/useSessionService", () => ({ useSessionService: jest.fn() }));
 jest.mock("@/lib/hooks/useSessionNotifications", () => ({ useSessionNotifications: jest.fn(() => jest.fn()) }));
 jest.mock("@/lib/contexts/AuthContext", () => {
-  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
   const value = makeAuthContextValue({ authenticated: true });
   return { useAuth: () => value };
 });
