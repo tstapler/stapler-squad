@@ -117,6 +117,14 @@ test('deployWorkflow_should_RunFreshnessBesideLegacyFallback_When_YamlParsed', (
   assert.ok(!/PROMO_FRESHNESS_ENFORCE/.test(text), 'flags live in git, not repo variables');
 });
 
+// The record job generates no ent or proto code, so `go run ./tests/demo/seed` cannot compile there.
+test('deployWorkflow_should_HandRecordShardsABuiltSeeder_When_YamlParsed', () => {
+  const doc = loadDeploy();
+  assert.ok(doc.jobs.binary.steps.some((step) => step.run?.includes('go build -o seed-demo ./tests/demo/seed')), 'binary job builds the seeder');
+  const record = doc.jobs.record.steps.find((step) => step.run?.includes('scripts/record-website-demos.sh'));
+  assert.match(String(record?.env?.SSQ_SEED_BIN), /seed-demo$/, 'record uses the built seeder');
+});
+
 // Task 2.4.1h: the OCR step is blocking (no continue-on-error), emits Tesseract TSV for the
 // confidence rule, and runs before the shard upload.
 test('OCR step blocks the upload and feeds the confidence rule', () => {
