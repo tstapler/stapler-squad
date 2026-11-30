@@ -32,7 +32,11 @@ export async function showSessionList(page: Page): Promise<void> {
   await page.locator(ROW).first().waitFor();
 }
 
-/** The terminal tab paints "Initializing..." until its stream connects; capture only the live view. */
+/** The terminal tab shows a loading overlay until its stream connects and paints; capture only the live view. */
 export async function terminalConnected(page: Page): Promise<void> {
   await page.getByText('Connected', { exact: true }).first().waitFor({ timeout: 30_000 });
+  await page
+    .getByText(/^(Initializing terminal|Starting session|Loading terminal content)\.\.\.$/)
+    .first()
+    .waitFor({ state: 'hidden', timeout: 30_000 });
 }

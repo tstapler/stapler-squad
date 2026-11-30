@@ -3,7 +3,7 @@
 // tour (website/tests/unit/mobile-shots.test.ts keeps the two in step). `backlog` is off by
 // default, so the recorder turns it on and reads it back first; `flagsEnabled` mirrors that.
 import type { Page } from '@playwright/test';
-import { PANE_SWITCHER, ROW, showPane, showSessionList } from '../dashboard';
+import { PANE_SWITCHER, ROW, showPane, showSessionList, terminalConnected } from '../dashboard';
 import type { ShotListSpec, ShotSpec } from '../scene';
 
 export const flagsEnabled: string[] = ['backlog'];
@@ -24,6 +24,7 @@ export const MOBILE_SHOTS: readonly ShotSpec[] = [
       await page.locator(ROW).filter({ hasText: 'refactor-session-store' }).first().tap();
       await showPane(page, 'refactor-session-store');
       await page.locator('[data-testid="toolbar-toggle"]').waitFor();
+      await terminalConnected(page);
     },
   }),
   mobile({ name: 'backlog-mobile', route: '/backlog/board', landmark: 'nav[aria-label="Backlog views"]' }),
