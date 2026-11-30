@@ -1,8 +1,10 @@
-// Twin of server/auth/safenext.go (ADR-006 decision 4); both run one vector table.
+// Mirror of server/auth/safenext.go (ADR-006 decision 4). The vector tables are hand-mirrored: keep
+// safeNextPath.test.ts, server/auth/safenext_test.go and server/safenext_drift_test.go in step.
 // Returns `next` only if it is a same-origin path that cannot loop through login or smuggle an origin; else "/".
 
 const ROOT = "/";
 const MAX_NEXT_PATH_LEN = 2048;
+const BAD_PERCENT = /%(?![0-9a-fA-F]{2})/;
 const ENCODED_FORBIDDEN = ["%2f%2f", "%5c", "%0d", "%0a"];
 
 function hasControlOrBackslash(s: string): boolean {
@@ -37,14 +39,15 @@ function unescapePath(candidate: string): string | null {
   const queryAt = candidate.search(/[?#]/);
   const head = queryAt >= 0 ? candidate.slice(0, queryAt) : candidate;
   const tail = queryAt >= 0 ? candidate.slice(queryAt) : "";
-  try {
-    return decodeURIComponent(head) + tail;
-  } catch {
-    return null;
-  }
+  // Like Go's url.PathUnescape: only a `%` without two hex digits is an error; undecodable bytes are fine.
+  if (BAD_PERCENT.test(head)) return null;
+  return head.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) + tail;
 }
 
 function isSameOriginPath(next: string): boolean {
+  // Go's url.Parse rejects a malformed escape in the fragment (the query is not validated).
+  const hashAt = next.indexOf("#");
+  if (hashAt >= 0 && BAD_PERCENT.test(next.slice(hashAt + 1))) return false;
   try {
     const u = new URL(next, "http://same-origin.invalid");
     return u.origin === "http://same-origin.invalid";

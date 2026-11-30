@@ -25,6 +25,13 @@ export const browserNavigation = {
   assign: (path: string): void => window.location.assign(path),
 };
 
+/** Same-origin paths only: a scheme, `//host` or backslash form would leave the site. */
+export function assertSameOriginPath(path: string): void {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) {
+    throw new Error(`assignLocation: refusing non-path target ${JSON.stringify(path)}`);
+  }
+}
+
 export function pushTrayEntryInHistory(replace = false): void {
   pushHistoryMarkerInHistory(TRAY_MARKER, true, replace);
 }

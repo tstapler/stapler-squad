@@ -35,12 +35,16 @@ describe("createAuthInterceptor", () => {
     expect(assignedLocations).toEqual(["/login?reason=expired"]);
   });
 
-  it("interceptor_should_NotNavigate_When_401FromAuthPathOrSecondIn401InOneLoad", async () => {
+  it("interceptor_should_NotNavigate_When_401FromAuthPath", async () => {
     await failWith(Code.Unauthenticated, "http://localhost/auth/status");
-    expect(assignedLocations).toEqual([]);
 
+    expect(assignedLocations).toEqual([]);
+  });
+
+  it("interceptor_should_NavigateOnce_When_SecondUnauthenticatedInOneLoad", async () => {
     await failWith(Code.Unauthenticated);
     await failWith(Code.Unauthenticated);
+
     expect(assignedLocations).toHaveLength(1);
   });
 

@@ -213,6 +213,20 @@ export function navContract(harness: NavHarness): void {
       }
     });
 
+    it.each(["https://evil.example.test", "//evil.example.test", "/\\evil.example.test", "evil", ""])(
+      "assignLocation refuses the non-path target %j",
+      (target) => {
+        mount("/");
+        const watch = harness.watchAssign();
+        try {
+          expect(() => impl.assignLocation(target)).toThrow(/refusing/);
+          expect(watch.paths()).toEqual([]);
+        } finally {
+          watch.stop();
+        }
+      },
+    );
+
     it("pushHistoryMarker adds a keyed marker to the state; replace reuses the entry", () => {
       mount("/");
       window.history.replaceState({ ...window.history.state, keep: 1 }, "");

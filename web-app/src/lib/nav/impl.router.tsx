@@ -1,6 +1,6 @@
 import { forwardRef, useCallback, useMemo, useRef } from "react";
 import { Link as RouterLink, Navigate, useLocation, useNavigate, useSearchParams as useRouterSearchParams } from "react-router";
-import { browserNavigation, pushHistoryMarkerInHistory, pushTrayEntryInHistory, replaceHashInHistory } from "./history";
+import { assertSameOriginPath, browserNavigation, pushHistoryMarkerInHistory, pushTrayEntryInHistory, replaceHashInHistory } from "./history";
 import type { NavigateOptions, NavImpl, NavLinkProps, NavRouter, NavSearchParams, RedirectProps } from "./impl.types";
 import { normalizePathname } from "./normalize";
 
@@ -71,7 +71,10 @@ export function useReplaceSearch(): (search: string) => void {
   );
 }
 
-export const assignLocation = (path: string): void => browserNavigation.assign(path);
+export const assignLocation = (path: string): void => {
+  assertSameOriginPath(path);
+  browserNavigation.assign(path);
+};
 export const replaceHash = replaceHashInHistory;
 export const pushTrayEntry = pushTrayEntryInHistory;
 export const pushHistoryMarker = pushHistoryMarkerInHistory;

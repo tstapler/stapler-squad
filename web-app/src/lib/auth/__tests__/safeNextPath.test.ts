@@ -1,6 +1,6 @@
 import { safeNextPath } from "../safeNextPath";
 
-// Twin of TestSafeNextPath_* in server/auth/safenext_test.go: keep both vector tables identical.
+// Hand-mirror of TestSafeNextPath_* in server/auth/safenext_test.go (and server/safenext_drift_test.go): keep the tables in step.
 const rootVectors = [
   "",
   "evil",
@@ -36,16 +36,18 @@ const rootVectors = [
   "/%6cogin?q=%zz",
   "/%2fauth?%2",
   "/%zz",
+  "/a#%",
+  "/a?%zz#%",
 ];
 
-const preserved = ["/sessions/abc?tab=diff", "/sessions/abc?tab=diff#term", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%"];
+const preserved = ["/sessions/abc?tab=diff", "/sessions/abc?tab=diff#term", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%", "/%ff"];
 
 describe("safeNextPath", () => {
-  it.each(rootVectors)("safeNextPath_should_ReturnRoot_When_VectorIsLoopInjectionOrOverlong %j", (vector) => {
+  it.each(rootVectors)("safeNextPath_should_MirrorServerVectors_When_SameTableRun (root) %j", (vector) => {
     expect(safeNextPath(vector)).toBe("/");
   });
 
-  it.each(preserved)("safeNextPath_should_PreservePath_When_SafeSameOriginPath %s", (ok) => {
+  it.each(preserved)("safeNextPath_should_MirrorServerVectors_When_SameTableRun (kept) %s", (ok) => {
     expect(safeNextPath(ok)).toBe(ok);
   });
 

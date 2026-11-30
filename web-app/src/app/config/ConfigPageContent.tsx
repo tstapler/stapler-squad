@@ -341,7 +341,7 @@ export function ConfigPageContent() {
     setPasskeyStatus("working");
     setPasskeyMsg("");
     try {
-      await doLogout();
+      if (!(await doLogout())) throw new Error("The server did not revoke the sessions. Try again.");
       await refreshAuth();
       setPasskeyStatus("success");
       setPasskeyMsg("All sessions revoked.");

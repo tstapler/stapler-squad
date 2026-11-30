@@ -2,7 +2,7 @@
 
 import { createContext, forwardRef, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { MouseEvent, ReactNode } from "react";
-import { pushHistoryMarkerInHistory, pushTrayEntryInHistory, replaceHashInHistory, replaceSearchInHistory } from "./history";
+import { assertSameOriginPath, pushHistoryMarkerInHistory, pushTrayEntryInHistory, replaceHashInHistory, replaceSearchInHistory } from "./history";
 import type { NavImpl, NavLinkProps, NavRouter, NavSearchParams, RedirectProps } from "./impl.types";
 import { normalizePathname } from "./normalize";
 
@@ -107,6 +107,7 @@ export function useReplaceSearch(): (search: string) => void {
 /** Paths passed to `assignLocation`, oldest first; tests read and clear it. */
 export const assignedLocations: string[] = [];
 export const assignLocation = (path: string): void => {
+  assertSameOriginPath(path);
   assignedLocations.push(path);
 };
 export const replaceHash = replaceHashInHistory;
