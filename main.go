@@ -1496,7 +1496,12 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	go setupMgr.WatchFile(ctx, setupTokenPath)
 
 	// Register auth routes on the shared mux (accessible via both servers).
-	serverauth.RegisterRoutes(srv.Mux(), waHandler, sessions, store, setupMgr, inviteMgr, caFile, displayHost, remotePort, serverauth.RequireLocalAuth(requireLocalAuth))
+	routeOpts := []serverauth.RouteOption{serverauth.RequireLocalAuth(requireLocalAuth)}
+	if requireLocalAuth {
+		// Only token login shows the hint; passkey-only mode must not leak it.
+		routeOpts = append(routeOpts, serverauth.WithHeaderHint(localTokenHeaderHint(configDir)))
+	}
+	serverauth.RegisterRoutes(srv.Mux(), waHandler, sessions, store, setupMgr, inviteMgr, caFile, displayHost, remotePort, routeOpts...)
 
 	return &remoteAuthSetup{
 		ConfigDir: configDir,

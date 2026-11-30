@@ -32,6 +32,7 @@ func RegisterRoutes(mux *http.ServeMux, waHandler *Handler, sessions *SessionMan
 		caPath:        tlsCAPath,
 		primaryDomain: primaryDomain,
 		remotePort:    remotePort,
+		listener:      DefaultListenerResolver,
 	}
 	for _, o := range opts {
 		o(h)
@@ -62,6 +63,8 @@ type httpHandlers struct {
 	remotePort    int
 	// requireLocalAuth disables the loopback-RemoteAddr shortcut in status.
 	requireLocalAuth bool
+	listener         ListenerResolver
+	headerHint       string
 }
 
 // RouteOption customizes RegisterRoutes.
@@ -96,29 +99,35 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	st := SessionStatus{HasCredentials: h.store.HasCredentials(), SetupActive: h.setup.IsActive()}
+
 	// Local clients bypass auth entirely.
 	if IsLocalhostRequest(r) && !h.requireLocalAuth {
-		jsonResponse(w, map[string]interface{}{
-			"auth_enabled":    false,
-			"has_credentials": h.store.HasCredentials(),
-			"authenticated":   true,
-			"setup_active":    h.setup.IsActive(),
-		})
+		st.Authenticated = true
+		st.setLoginMethods(nil, "")
+		writeStatus(w, st)
 		return
 	}
 
-	// Check if caller is already authenticated
-	authenticated := false
+	st.AuthEnabled = h.wa != nil || h.requireLocalAuth
 	if token, err := getAuthToken(r); err == nil {
-		authenticated = h.sessions.ValidateAuthSession(token)
+		st.Authenticated = h.sessions.ValidateAuthSession(token)
 	}
+	st.decorateWithCookieSession(r, h.sessions, h.sessions.now())
+	st.setLoginMethods(h.loginMethods(), h.headerHint)
+	writeStatus(w, st)
+}
 
-	jsonResponse(w, map[string]interface{}{
-		"auth_enabled":    h.wa != nil || h.requireLocalAuth,
-		"has_credentials": h.store.HasCredentials(),
-		"authenticated":   authenticated,
-		"setup_active":    h.setup.IsActive(),
-	})
+// loginMethods lists what is mounted on the shared mux, not per listener.
+func (h *httpHandlers) loginMethods() []string {
+	var m []string
+	if h.requireLocalAuth {
+		m = append(m, loginMethodLocalCode)
+	}
+	if h.wa != nil {
+		m = append(m, loginMethodPasskey)
+	}
+	return m
 }
 
 // beginRegistration starts a WebAuthn registration ceremony.
@@ -276,20 +285,7 @@ func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if token, err := getAuthToken(r); err == nil {
-		h.sessions.RevokeAuthSession(token)
-	}
-
-	// Clear cookie
-	http.SetCookie(w, &http.Cookie{
-		Name:     AuthCookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
+	revokeAndClearCookie(w, r, h.sessions, defaultCookieAttrs)
 
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -374,17 +370,47 @@ func getAuthToken(r *http.Request) (string, error) {
 	return "", fmt.Errorf("no auth token")
 }
 
-func setAuthCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{
+// cookieAttrs are the security attributes of the session cookie.
+type cookieAttrs struct {
+	Secure   bool
+	SameSite http.SameSite
+}
+
+var defaultCookieAttrs = cookieAttrs{Secure: true, SameSite: http.SameSiteStrictMode}
+
+// newSessionCookie builds the cs_auth cookie carrying token for AuthTokenTTL.
+func newSessionCookie(token string, attrs cookieAttrs) *http.Cookie {
+	return &http.Cookie{
 		Name:     AuthCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(AuthTokenTTL().Seconds()),
 		Expires:  time.Now().Add(AuthTokenTTL()),
 		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
+		Secure:   attrs.Secure,
+		SameSite: attrs.SameSite,
+	}
+}
+
+// revokeAndClearCookie revokes every presented cs_auth value (a stale duplicate
+// cookie must not survive logout), the Bearer token if any, and expires the cookie.
+func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionManager, attrs cookieAttrs) {
+	for _, c := range r.Cookies() {
+		if c.Name == AuthCookieName && c.Value != "" {
+			sm.RevokeAuthSession(c.Value)
+		}
+	}
+	if token, err := getAuthToken(r); err == nil {
+		sm.RevokeAuthSession(token)
+	}
+	c := newSessionCookie("", attrs)
+	c.MaxAge = -1
+	c.Expires = time.Time{}
+	http.SetCookie(w, c)
+}
+
+func setAuthCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, newSessionCookie(token, defaultCookieAttrs))
 }
 
 // generateInvite creates a new one-time invite token. Requires an authenticated
