@@ -58,9 +58,11 @@ jest.mock("@/lib/contexts/NotificationContext", () => ({
 }));
 jest.mock("@/lib/utils/notificationGrouping", () => ({ countNeedsAttention: () => 0 }));
 jest.mock("@/lib/contexts/OmnibarContext", () => ({ useOmnibar: () => ({ open: jest.fn() }) }));
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authenticated: false, authEnabled: false }),
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue();
+  return { useAuth: () => value };
+});
 jest.mock("@/lib/hooks/useHandedness", () => ({
   useHandedness: () => ({ leftHanded: false, toggleHandedness: jest.fn() }),
   HANDEDNESS_KEY: "stapler-squad:left-handed",

@@ -11,7 +11,11 @@ jest.mock("@/lib/nav", () => ({
 }));
 jest.mock("@/components/providers/ViewportProvider", () => ({ ViewportProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
 jest.mock("@/components/ui/ErrorBoundary", () => ({ ErrorBoundary: ({ children }: { children: ReactNode }) => <>{children}</> }));
-jest.mock("@/lib/contexts/AuthContext", () => ({ AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</> }));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue();
+  return { useAuth: () => value, AuthProvider: ({ children }: { children: ReactNode }) => <>{children}</> };
+});
 jest.mock("@/app/layout.css", () => ({ mainContent: "main-content" }));
 jest.mock("@/components/layout/CockpitShell", () => ({ CockpitShell: ({ children }: { children: ReactNode }) => <div data-testid="cockpit">{children}</div> }));
 jest.mock("@/components/system/TCCEnrichmentBanner", () => ({ TCCEnrichmentBanner: () => null }));

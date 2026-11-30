@@ -57,9 +57,11 @@ jest.mock("@/lib/hooks/useWorkflows", () => ({
   useWorkflows: () => ({ workflows: mockWorkflows }),
 }));
 
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authEnabled: false, authenticated: false, loading: false }),
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue();
+  return { useAuth: () => value };
+});
 
 jest.mock("@/lib/hooks/useAliases", () => ({
   useAliases: () => ({ aliases: [] }),

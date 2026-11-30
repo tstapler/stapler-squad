@@ -10,9 +10,11 @@ jest.mock("@/components/providers/ViewportProvider", () => ({
 jest.mock("@/components/ui/ErrorBoundary", () => ({
   ErrorBoundary: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue();
+  return { useAuth: () => value, AuthProvider: ({ children }: { children: React.ReactNode }) => <>{children}</> };
+});
 jest.mock("./layout.css", () => ({ mainContent: "main-content-class" }));
 jest.mock("./Providers", () => ({
   Providers: ({ children }: { children: React.ReactNode }) => <>{children}</>,

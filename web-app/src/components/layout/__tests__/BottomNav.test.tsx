@@ -45,9 +45,11 @@ jest.mock("@/lib/contexts/AnalyticsContext", () => ({
 }));
 
 // Mock AuthContext
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authenticated: false, authEnabled: false }),
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue();
+  return { useAuth: () => value };
+});
 
 // Mock NotificationContext
 const mockTogglePanel = jest.fn();

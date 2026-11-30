@@ -14,7 +14,11 @@ import type { SessionServiceContextValue } from "./SessionServiceContext";
 jest.mock("@/lib/nav", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/hooks/useSessionService", () => ({ useSessionService: jest.fn() }));
 jest.mock("@/lib/hooks/useSessionNotifications", () => ({ useSessionNotifications: jest.fn(() => jest.fn()) }));
-jest.mock("@/lib/contexts/AuthContext", () => ({ useAuth: () => ({ authEnabled: false, authenticated: true, loading: false }) }));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue({ authenticated: true });
+  return { useAuth: () => value };
+});
 jest.mock("@/lib/contexts/NotificationContext", () => ({
   useNotifications: () => ({
     refreshHistory: jest.fn(),

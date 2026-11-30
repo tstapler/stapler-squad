@@ -4,9 +4,11 @@ import AccountPage from "../page";
 
 jest.mock("@/lib/nav", () => ({ useRouter: () => ({ replace: jest.fn() }) }));
 jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: () => {} }));
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authEnabled: true, authenticated: true, loading: false }),
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual<typeof import("@/test-utils/authContextMock")>("@/test-utils/authContextMock");
+  const value = makeAuthContextValue({ authEnabled: true, authenticated: true });
+  return { useAuth: () => value };
+});
 jest.mock("@/lib/auth/passkey", () => ({
   generateInvite: jest.fn(),
   listCredentials: jest.fn().mockResolvedValue([]),
