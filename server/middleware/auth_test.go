@@ -195,3 +195,38 @@ func TestAuthMiddleware_ShouldRedirectToPlainLogin_When_NextIsRootOrUnsafe(t *te
 		assert.Equal(t, "/login", out.loc, target)
 	}
 }
+
+func TestAuthMiddleware_ShouldAcceptRequest_When_SecondCsAuthCookieIsLive(t *testing.T) {
+	t.Parallel()
+	v := liveValidator{"t1": true}
+	for name, values := range map[string][]string{
+		"stale then live": {"stale", "t1"},
+		"live then stale": {"t1", "stale"},
+		"empty then live": {"", "t1"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+		for _, val := range values {
+			req.AddCookie(&http.Cookie{Name: "cs_auth", Value: val})
+		}
+		out := runAuth(t, v, req)
+		assert.True(t, out.reached, name)
+		assert.Equal(t, CredentialCookie, out.kind, name)
+	}
+}
+
+func TestAuthMiddleware_ShouldRedirectOnce_When_TwoUnknownCookies(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequest(http.MethodGet, "/sessions/abc", nil)
+	req.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale1"})
+	req.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale2"})
+	out := runAuth(t, liveValidator{"t1": true}, req)
+	assert.False(t, out.reached)
+	assert.Equal(t, http.StatusFound, out.code)
+	assert.Equal(t, "/login?next=%2Fsessions%2Fabc", out.loc)
+
+	// The login page is exempt, so following the redirect never bounces again.
+	login := httptest.NewRequest(http.MethodGet, out.loc, nil)
+	login.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale1"})
+	login.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale2"})
+	assert.True(t, runAuth(t, liveValidator{"t1": true}, login).reached)
+}

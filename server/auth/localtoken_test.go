@@ -413,3 +413,21 @@ func TestExchange_ShouldSetSecureLaxCookie_When_TrustedHostWithForwardedHttps(t 
 	assert.Equal(t, http.SameSiteLaxMode, proxied.SameSite)
 	assert.False(t, exchangeCookie("localhost:8543").Secure)
 }
+
+func TestLogout_ShouldRevokeEveryPresentedCsAuth_When_TwoLiveCookies(t *testing.T) {
+	t.Parallel()
+	_, sessions, mux := newLogoutHarness(t)
+	t1, err := sessions.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	t2, err := sessions.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+
+	rec := postLogout(mux, "localhost:8543", "", t1, t2)
+	require.Equal(t, http.StatusOK, rec.Code)
+	for _, tok := range []string{t1, t2} {
+		_, live := sessions.SessionInfo(tok)
+		assert.False(t, live)
+	}
+	require.Len(t, rec.Result().Cookies(), 1, "one host-only clearing cookie")
+	assert.Equal(t, -1, rec.Result().Cookies()[0].MaxAge)
+}
