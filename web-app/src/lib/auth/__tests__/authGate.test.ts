@@ -13,8 +13,11 @@ describe("canCallApi", () => {
     expect(canCallApi({ ...base, authEnabled: true })).toBe(false);
   });
 
-  it("canCallApi_should_BeFalse_When_StatusFetchFailed", () => {
+  it("canCallApi_should_BeFalse_When_NeverSettledAndStatusFetchFailed", () => {
     expect(canCallApi({ ...base, loadState: "error" })).toBe(false);
-    expect(canCallApi({ ...base, loadState: "error", authEnabled: true, authenticated: true })).toBe(false);
+  });
+
+  it("canCallApi_should_StayTrue_When_ReadyThenRefreshFailed", () => {
+    expect(canCallApi({ ...base, loadState: "error", hasLoaded: true, authEnabled: true, authenticated: true })).toBe(true);
   });
 });

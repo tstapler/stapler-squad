@@ -48,6 +48,7 @@ describe("AuthProvider", () => {
     });
 
     expect(result.current.loadState).toBe("error");
+    expect(result.current.hasLoaded).toBe(true);
     expect(result.current.errorKind).toBe("html");
     expect(result.current.authEnabled).toBe(true);
     expect(result.current.loading).toBe(false);
@@ -61,6 +62,7 @@ describe("AuthProvider", () => {
 
     expect(result.current.loadState).toBe("error");
     expect(result.current.errorKind).toBe("network");
+    expect(result.current.hasLoaded).toBeUndefined();
     expect(result.current.loading).toBe(false);
     expect(assignedLocations).toEqual([]);
   });

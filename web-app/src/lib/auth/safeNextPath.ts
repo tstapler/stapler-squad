@@ -39,6 +39,7 @@ function unescapePath(candidate: string): string | null {
   const queryAt = candidate.search(/[?#]/);
   const head = queryAt >= 0 ? candidate.slice(0, queryAt) : candidate;
   const tail = queryAt >= 0 ? candidate.slice(queryAt) : "";
+  // Bytes decode as Latin-1: enough for the safety checks, never used to build output.
   // Like Go's url.PathUnescape: only a `%` without two hex digits is an error; undecodable bytes are fine.
   if (BAD_PERCENT.test(head)) return null;
   return head.replace(/%([0-9a-fA-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) + tail;

@@ -1,5 +1,5 @@
 import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
-import { render } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import LoginPage from "../page";
 
@@ -36,5 +36,16 @@ describe("login page and a failed status fetch", () => {
     render(<LoginPage />);
 
     expect(mockReplace).toHaveBeenCalledWith("/");
+  });
+
+  it("loginPage_should_ShowErrorAndRetryNotSetupCard_When_StatusFetchFailed", () => {
+    mockAuth = auth({ loadState: "error" });
+
+    render(<LoginPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(screen.getByRole("alert").textContent).toMatch(/can.t reach the sign-in status check/i);
+    expect(mockAuth.refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: /passkey/i })).toBeNull();
   });
 });

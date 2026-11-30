@@ -41,6 +41,8 @@ interface AuthState {
   setupActive: boolean;
   /** True while the initial status check is in flight. */
   loading: boolean;
+  /** True once any status fetch has succeeded; a later failure keeps the last known values. */
+  hasLoaded?: boolean;
   /** `error` means the last status fetch failed; the other fields then hold the last known values. */
   loadState?: AuthLoadState;
   /** Why the last fetch failed, when `loadState` is `error`. */
@@ -86,6 +88,7 @@ function stateFromStatus(status: AuthStatus): AuthState {
     setupActive: status.setup_active,
     loading: false,
     loadState: "ready",
+    hasLoaded: true,
     method: status.method,
     expiresInSeconds: status.expires_in_seconds,
     loginMethods: status.login_methods,

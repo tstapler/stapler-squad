@@ -65,6 +65,19 @@ function LoginContent() {
     );
   }
 
+  if (loadState === "error") {
+    return (
+      <main id="main-content" className={styles.container}>
+        <div className={styles.card}>
+          <p className={styles.error} role="alert">Can&apos;t reach the sign-in status check.</p>
+          <button onClick={() => void refresh()} className="btn btn-primary">{/* analytics-exempt */}
+            Retry
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main id="main-content" className={styles.container}>
       <div className={styles.card}>

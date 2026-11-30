@@ -272,7 +272,7 @@ function CredentialRow({
 export default function AccountPage() {
   usePageView();
   const router = useRouter();
-  const { authEnabled, authenticated, loading: authLoading } = useAuth();
+  const { authEnabled, authenticated, loading: authLoading, loadState: authLoadState, refresh: refreshAuth } = useAuth();
 
   const [credentials, setCredentials] = useState<CredentialInfo[]>([]);
   const [credsLoading, setCredsLoading] = useState(true);
@@ -325,6 +325,17 @@ export default function AccountPage() {
     return (
       <main id="main-content" className={s.page}>
         <p className={s.emptyState}>Loading…</p>
+      </main>
+    );
+  }
+
+  if (authLoadState === "error") {
+    return (
+      <main id="main-content" className={s.page}>
+        <p className={s.emptyState} role="alert">Can&apos;t reach the sign-in status check.</p>
+        <button onClick={() => void refreshAuth()} className="btn btn-primary">{/* analytics-exempt */}
+          Retry
+        </button>
       </main>
     );
   }
