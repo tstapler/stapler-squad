@@ -10,10 +10,9 @@ import (
 // maxNextPathLen bounds the redirect target a client can make us echo back.
 const maxNextPathLen = 2048
 
-// safeNextPath is a copy of server/auth's safeNextPath: layering forbids middleware importing
-// server/auth (tools/bzl/scoping/boundaries.txt: server/middleware !server/auth). A drift test in
-// package server runs one vector table through both. It returns next only if it is a same-origin absolute path that
-// cannot loop through the login page or smuggle a second origin; anything else becomes "/".
+// safeNextPath copies server/auth's (boundaries.txt: server/middleware !server/auth); a drift test
+// in package server runs one vector table through both. It returns next only if it is a
+// same-origin path that cannot loop through login or smuggle an origin; else "/".
 func safeNextPath(next string) string {
 	const root = "/"
 	if next == "" || len(next) > maxNextPathLen || next[0] != '/' {

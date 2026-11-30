@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -109,7 +110,7 @@ func TestGetAuthToken_ShouldFallThroughToBearer_When_CookiesStaleAndBearerValid(
 	}
 }
 
-func TestPresentedSessionTokens_ShouldDedupeAndCapAtEight_When_ManyCookiesSent(t *testing.T) {
+func TestPresentedSessionTokens_ShouldDedupeAndCap_When_ManyCookiesSent(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{"t1", "t2"}, presentedSessionTokens(requestWithCsAuth(http.MethodPost, "/auth/logout", "t1", "t2", "t1")),
 		"logout revokes once per distinct token")
@@ -119,18 +120,17 @@ func TestPresentedSessionTokens_ShouldDedupeAndCapAtEight_When_ManyCookiesSent(t
 	require.NoError(t, err)
 	h := newStatusHandlers(sm, nil, true, false, "")
 
-	many := make([]string, 0, 100)
-	for i := 0; i < 7; i++ {
-		many = append(many, "stale"+string(rune('a'+i)))
+	cookiesWithLiveAt := func(pos int) []string {
+		vals := make([]string, 100)
+		for i := range vals {
+			vals[i] = "stale" + strconv.Itoa(i)
+		}
+		vals[pos] = live
+		return vals
 	}
-	many = append(many, live) // 8th distinct value
-	for i := 0; i < 92; i++ {
-		many = append(many, "extra"+string(rune('a'+i%26))+string(rune('a'+i/26)))
-	}
-	r := requestWithCsAuth(http.MethodGet, "/auth/credentials", many...)
+	r := requestWithCsAuth(http.MethodGet, "/auth/credentials", cookiesWithLiveAt(maxPresentedSessionTokens-1)...)
 	assert.Len(t, presentedSessionTokens(r), maxPresentedSessionTokens)
-	assert.True(t, h.isAuthorisedBySession(r), "a live value within the first 8 passes")
-
-	beyond := append(append([]string{}, many[:7]...), "x1", live)
-	assert.False(t, h.isAuthorisedBySession(requestWithCsAuth(http.MethodGet, "/", beyond...)), "a live value past the cap is ignored")
+	assert.True(t, h.isAuthorisedBySession(r), "the 32nd distinct value is tried")
+	assert.False(t, h.isAuthorisedBySession(requestWithCsAuth(http.MethodGet, "/", cookiesWithLiveAt(maxPresentedSessionTokens)...)),
+		"the 33rd is ignored")
 }

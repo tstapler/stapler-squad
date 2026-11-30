@@ -48,6 +48,7 @@ func acceptedByAuth(t *testing.T, mux http.Handler, vector string) string {
 func acceptedByMiddleware(t *testing.T, vector string) string {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	// The Opaque URL bypasses the /login and /auth exemptions on purpose, so every vector reaches the redirect.
 	req.URL = &url.URL{Opaque: vector}
 	rec := httptest.NewRecorder()
 	middleware.Auth(rejectNone{})(http.NotFoundHandler()).ServeHTTP(rec, req)

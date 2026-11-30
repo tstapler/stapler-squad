@@ -232,7 +232,7 @@ func TestAuthMiddleware_ShouldRedirectOnce_When_TwoUnknownCookies(t *testing.T) 
 	assert.True(t, runAuth(t, liveValidator{"t1": true}, login).reached)
 }
 
-func TestAuthMiddleware_ShouldTryOnlyFirstEightDistinctCookies_When_ManySent(t *testing.T) {
+func TestAuthMiddleware_ShouldTryOnlyFirst32DistinctCookies_When_ManySent(t *testing.T) {
 	t.Parallel()
 	v := liveValidator{"live": true}
 	build := func(liveAt int) *http.Request {
@@ -246,6 +246,6 @@ func TestAuthMiddleware_ShouldTryOnlyFirstEightDistinctCookies_When_ManySent(t *
 		}
 		return req
 	}
-	assert.True(t, runAuth(t, v, build(7)).reached, "8th distinct value is tried")
-	assert.False(t, runAuth(t, v, build(8)).reached, "values past the cap are ignored")
+	assert.True(t, runAuth(t, v, build(31)).reached, "32nd distinct value is tried")
+	assert.False(t, runAuth(t, v, build(32)).reached, "values past the cap are ignored")
 }

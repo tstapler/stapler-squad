@@ -69,6 +69,25 @@ func TestHttpHandlersLogout_ShouldRevokeEveryPresentedCookie_WhenTwoCsAuthCookie
 	assert.False(t, h.sessions.ValidateAuthSession(second))
 }
 
+func TestHttpHandlersLogout_ShouldRevokeCookieAndBearer_WhenBothPresented(t *testing.T) {
+	t.Parallel()
+	h := newCharacterizationHandlers(t, false)
+	cookie, err := h.sessions.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	bearer, err := h.sessions.CreateAuthSession(SessionMethodPasskey)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: AuthCookieName, Value: cookie})
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	rec := httptest.NewRecorder()
+	h.logout(rec, req)
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.False(t, h.sessions.ValidateAuthSession(cookie))
+	assert.False(t, h.sessions.ValidateAuthSession(bearer), "the remote handler revokes a Bearer even when cookies are present")
+}
+
 func TestHttpHandlersStatus_ShouldKeepFourBaseKeysExactly_WhenWaNilAndRequireLocalAuth(t *testing.T) {
 	t.Parallel()
 	h := newCharacterizationHandlers(t, true)

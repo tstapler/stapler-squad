@@ -93,8 +93,8 @@ func Auth(validator AuthValidator, opts ...AuthOption) func(http.Handler) http.H
 	}
 }
 
-// maxCookieLookups mirrors server/auth.maxPresentedSessionTokens.
-const maxCookieLookups = 8
+// maxCookieLookups mirrors server/auth.maxPresentedSessionTokens (see its tradeoff note).
+const maxCookieLookups = 32
 
 type credentialKindKey struct{}
 

@@ -363,10 +363,10 @@ func (h *httpHandlers) isAuthorisedBySession(r *http.Request) bool {
 	return h.sessions.ValidateAuthSession(token)
 }
 
-// maxPresentedSessionTokens caps how many distinct cs_auth values a request can make us look up:
-// each lookup takes the session lock, and the cookie jar is attacker-influenced before sign-in.
-// Values beyond the cap are ignored.
-const maxPresentedSessionTokens = 8
+// maxPresentedSessionTokens caps the distinct cs_auth values tried per request; the rest are
+// ignored. A sibling origin can flood the cookie jar, so a low cap could lock out a user whose live
+// value sorts after it; a lookup is only a mutex-guarded map hit, so 32 is cheap.
+const maxPresentedSessionTokens = 32
 
 // presentedSessionTokens returns up to maxPresentedSessionTokens distinct non-empty cs_auth values
 // the request carries, in order. A planted or stale duplicate cookie must not hide a live one, so
@@ -439,8 +439,8 @@ func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionMan
 		sm.RevokeAuthSession(t)
 	}
 	if revokeBearer {
-		if token, err := getAuthToken(r, nil); err == nil && !revoked[token] {
-			sm.RevokeAuthSession(token)
+		if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " && !revoked[authHeader[7:]] {
+			sm.RevokeAuthSession(authHeader[7:])
 		}
 	}
 	c := newSessionCookie("", attrs)
