@@ -104,6 +104,11 @@ export function useReplaceSearch(): (search: string) => void {
   );
 }
 
+/** Paths passed to `assignLocation`, oldest first; tests read and clear it. */
+export const assignedLocations: string[] = [];
+export const assignLocation = (path: string): void => {
+  assignedLocations.push(path);
+};
 export const replaceHash = replaceHashInHistory;
 export const pushTrayEntry = pushTrayEntryInHistory;
 export const pushHistoryMarker = pushHistoryMarkerInHistory;
@@ -115,6 +120,7 @@ export const memoryImpl = {
   Link,
   Redirect,
   useReplaceSearch,
+  assignLocation,
   replaceHash,
   pushTrayEntry,
   pushHistoryMarker,

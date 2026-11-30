@@ -20,6 +20,11 @@ export function pushHistoryMarkerInHistory(key: string, value: unknown, replace 
   else window.history.pushState(state, "");
 }
 
+/** Seam over `window.location.assign`, which jsdom will not let a test stub. */
+export const browserNavigation = {
+  assign: (path: string): void => window.location.assign(path),
+};
+
 export function pushTrayEntryInHistory(replace = false): void {
   pushHistoryMarkerInHistory(TRAY_MARKER, true, replace);
 }

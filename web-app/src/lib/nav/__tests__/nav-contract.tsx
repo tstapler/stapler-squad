@@ -15,6 +15,8 @@ export interface NavHarness {
   keptScroll(): boolean;
   /** After `<Redirect to>` mounted, whether the implementation redirected to `to`; `shown` is what the hooks report. */
   redirectedTo(to: string, shown: string | null): boolean;
+  /** Starts recording `assignLocation`; the returned reader gives the paths assigned so far and stops the recording when `stop` runs. */
+  watchAssign(): { paths(): string[]; stop(): void };
   /** Parts a harness cannot observe. */
   observes: { linkClick: boolean; replaceSearchHooks: boolean; scrollOption: boolean };
 }
@@ -198,6 +200,17 @@ export function navContract(harness: NavHarness): void {
       expect(window.history.state).toEqual(expect.objectContaining({ ssqTray: true }));
       impl.pushTrayEntry(true);
       expect(window.history.length).toBe(before + 1);
+    });
+
+    it("assignLocation records a hard navigation to the given path", () => {
+      mount("/");
+      const watch = harness.watchAssign();
+      try {
+        impl.assignLocation("/login?x=1");
+        expect(watch.paths()).toEqual(["/login?x=1"]);
+      } finally {
+        watch.stop();
+      }
     });
 
     it("pushHistoryMarker adds a keyed marker to the state; replace reuses the entry", () => {

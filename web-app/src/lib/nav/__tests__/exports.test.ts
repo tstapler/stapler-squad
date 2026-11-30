@@ -2,6 +2,7 @@
 const facade = jest.requireActual<Record<string, unknown>>("../index");
 
 const ALLOWED = [
+  "assignLocation",
   "Link",
   "Redirect",
   "enumParam",
