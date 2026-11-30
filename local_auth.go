@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server"
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	"github.com/tstapler/stapler-squad/server/middleware"
+	"github.com/tstapler/stapler-squad/server/services/access"
 )
 
 //nolint:gochecknoglobals // process-wide singleton: local and remote listeners must share one session store
@@ -50,11 +52,48 @@ func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool
 	}
 	sessions := sharedAuthSessions(configDir)
 	validator := serverauth.NewLocalValidator(sessions, token)
-	login := serverauth.NewLocalLogin(sessions, validator, serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)))
+	login := serverauth.NewLocalLogin(sessions, validator,
+		serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)),
+		serverauth.WithLoginListener(listenerOf),
+		serverauth.WithLoginTrustedProxyHost(srv.IsTrustedProxyHost),
+		serverauth.WithLoginAllowedOrigin(srv.IsAllowedOrigin),
+	)
 	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute)
 	srv.SetupAuth(middleware.Auth(validator), middleware.AuthRequires(validator))
 	log.Info("local listener auth enabled", "token_file", localtoken.Path(configDir))
 	return nil
+}
+
+// listenerOf reports the listener the request chain stamped on the context.
+// server/auth cannot import services/access, so it receives this as a func.
+func listenerOf(r *http.Request) string {
+	if rec, ok := access.RequestRecordFrom(r.Context()); ok {
+		switch rec.Listener {
+		case access.ListenerLocal:
+			return serverauth.ListenerLocal
+		case access.ListenerRemote:
+			return serverauth.ListenerRemote
+		}
+	}
+	return serverauth.ListenerUnknown
+}
+
+// remoteRouteOptions are the options for the shared serverauth.RegisterRoutes
+// call. The mux is shared with :8543, so every option here must also be right
+// for requests that are not stamped remote.
+func remoteRouteOptions(srv *server.Server, requireLocalAuth bool) []serverauth.RouteOption {
+	opts := []serverauth.RouteOption{
+		serverauth.RequireLocalAuth(requireLocalAuth),
+		serverauth.WithListener(listenerOf),
+		serverauth.WithTrustedProxyHost(srv.IsTrustedProxyHost),
+	}
+	if requireLocalAuth {
+		// Only token login shows the hint; passkey-only mode must not leak it.
+		if configDir, err := config.GetConfigDir(); err == nil {
+			opts = append(opts, serverauth.WithHeaderHint(localTokenHeaderHint(configDir)))
+		}
+	}
+	return opts
 }
 
 // localTokenHeaderHint is the home-relative path of the token header file the
