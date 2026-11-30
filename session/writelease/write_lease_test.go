@@ -69,8 +69,43 @@ func TestSlot_ShouldAnswerBusyNotTheContextError_WhenAZeroWaitAcquireFindsItHeld
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := slot.Acquire(ctx, h, writelease.LeaseWriterOther, 0)
-	require.ErrorIs(t, err, writelease.ErrLeaseBusy, "a zero wait is a Try")
+	// Repeated: a zero-length timer racing ctx.Done would pick busy only some of the time.
+	for range 100 {
+		_, err := slot.Acquire(ctx, h, writelease.LeaseWriterOther, 0)
+		require.ErrorIs(t, err, writelease.ErrLeaseBusy, "a zero wait is a Try")
+	}
+}
+
+func TestSlot_ShouldNeverTakeTheSlot_WhenAcquiringWithTheFlagOff(t *testing.T) {
+	t.Parallel()
+	h := &fakeHolder{seed: "off"}
+	var slot writelease.Slot
+	flag := &writelease.LeaseFlag{}
+	flag.SetEnabled(false)
+	slot.SetFlag(h, flag)
+
+	a, err := slot.Acquire(context.Background(), h, writelease.LeaseWriterMCP, 0)
+	require.NoError(t, err)
+	t.Cleanup(a.Release)
+	flag.SetEnabled(true)
+	b, ok := slot.Try(h, writelease.LeaseWriterMCP)
+	require.True(t, ok, "a lease taken with the flag off serializes nothing")
+	b.Release()
+}
+
+func TestScanWedgedLeases_ShouldLeaveAnEpisodeUnseen_WhenIncludeRejectsIt(t *testing.T) {
+	t.Parallel()
+	h := &fakeHolder{seed: "rejected"}
+	var slot writelease.Slot
+	l, ok := slot.Try(h, writelease.LeaseWriterReply)
+	require.True(t, ok)
+	t.Cleanup(l.Release)
+	at := l.AcquiredAtForTest().Add(writelease.LeaseWedgeWarnAfter)
+	mine := func(other writelease.Holder) bool { return other == writelease.Holder(h) }
+
+	assert.Empty(t, writelease.ScanWedgedLeases(at, writelease.LeaseWedgeWarnAfter, func(writelease.Holder) bool { return false }))
+	assert.Zero(t, h.titles, "a rejected holder is not logged")
+	assert.Len(t, writelease.ScanWedgedLeases(at, writelease.LeaseWedgeWarnAfter, mine), 1, "still a first sighting")
 }
 
 // Not parallel: it flips the process-wide DefaultLeaseFlag.

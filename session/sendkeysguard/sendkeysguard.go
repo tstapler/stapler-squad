@@ -64,12 +64,12 @@ func CheckNoSingleWriteEnterConcatenation(t reporter, dir string, exemptFiles ..
 			if isEnterConcatBinaryExpr(arg) {
 				pos := fset.Position(call.Pos())
 				t.Errorf("%s: SendKeys(x + EnterKeySequence) single-write concatenation found — "+
-					"this is the BUG-031 pattern; use session.SubmitDriverContent instead", pos)
+					"this is the BUG-031 pattern; use writelease.SubmitDriverContent instead", pos)
 			}
 			if isBuildSubmittableInputCall(arg) {
 				pos := fset.Position(call.Pos())
 				t.Errorf("%s: SendKeys(BuildSubmittableInput...(...)) single-write concatenation found — "+
-					"this is the BUG-031 pattern; use session.SubmitDriverContent instead", pos)
+					"this is the BUG-031 pattern; use writelease.SubmitDriverContent instead", pos)
 			}
 			return true
 		})
