@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -229,4 +230,22 @@ func TestAuthMiddleware_ShouldRedirectOnce_When_TwoUnknownCookies(t *testing.T) 
 	login.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale1"})
 	login.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale2"})
 	assert.True(t, runAuth(t, liveValidator{"t1": true}, login).reached)
+}
+
+func TestAuthMiddleware_ShouldTryOnlyFirstEightDistinctCookies_When_ManySent(t *testing.T) {
+	t.Parallel()
+	v := liveValidator{"live": true}
+	build := func(liveAt int) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+		for i := 0; i < 100; i++ {
+			val := fmt.Sprintf("stale%d", i)
+			if i == liveAt {
+				val = "live"
+			}
+			req.AddCookie(&http.Cookie{Name: "cs_auth", Value: val})
+		}
+		return req
+	}
+	assert.True(t, runAuth(t, v, build(7)).reached, "8th distinct value is tried")
+	assert.False(t, runAuth(t, v, build(8)).reached, "values past the cap are ignored")
 }

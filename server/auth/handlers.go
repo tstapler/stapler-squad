@@ -363,8 +363,14 @@ func (h *httpHandlers) isAuthorisedBySession(r *http.Request) bool {
 	return h.sessions.ValidateAuthSession(token)
 }
 
-// presentedSessionTokens returns the distinct non-empty cs_auth values the request carries, in
-// order. A planted or stale duplicate cookie must not hide a live one, so readers take all of them.
+// maxPresentedSessionTokens caps how many distinct cs_auth values a request can make us look up:
+// each lookup takes the session lock, and the cookie jar is attacker-influenced before sign-in.
+// Values beyond the cap are ignored.
+const maxPresentedSessionTokens = 8
+
+// presentedSessionTokens returns up to maxPresentedSessionTokens distinct non-empty cs_auth values
+// the request carries, in order. A planted or stale duplicate cookie must not hide a live one, so
+// readers take all of them.
 func presentedSessionTokens(r *http.Request) []string {
 	var tokens []string
 	seen := map[string]bool{}
@@ -372,29 +378,39 @@ func presentedSessionTokens(r *http.Request) []string {
 		if c.Name == AuthCookieName && c.Value != "" && !seen[c.Value] {
 			seen[c.Value] = true
 			tokens = append(tokens, c.Value)
+			if len(tokens) == maxPresentedSessionTokens {
+				break
+			}
 		}
 	}
 	return tokens
 }
 
 // getAuthToken extracts the auth token from the cookies or Authorization header. With several
-// cs_auth cookies it returns the first that valid accepts (valid may be nil, then the first one).
+// cs_auth cookies it returns the first that valid accepts; when none does and a Bearer token
+// validates it returns that, matching middleware.Auth. valid may be nil, then the first cookie
+// (or the Bearer) is returned unchecked.
 func getAuthToken(r *http.Request, valid func(string) bool) (string, error) {
-	// Cookie (browser clients)
-	if tokens := presentedSessionTokens(r); len(tokens) > 0 {
-		if valid != nil {
-			for _, t := range tokens {
-				if valid(t) {
-					return t, nil
-				}
+	bearer := ""
+	if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " {
+		bearer = authHeader[7:]
+	}
+	tokens := presentedSessionTokens(r)
+	if valid != nil {
+		for _, t := range tokens {
+			if valid(t) {
+				return t, nil
 			}
 		}
+		if bearer != "" && valid(bearer) {
+			return bearer, nil
+		}
+	}
+	if len(tokens) > 0 {
 		return tokens[0], nil
 	}
-	// Bearer token (API/headless clients)
-	authHeader := r.Header.Get("Authorization")
-	if len(authHeader) > 7 && authHeader[:7] == "Bearer " {
-		return authHeader[7:], nil
+	if bearer != "" {
+		return bearer, nil
 	}
 	return "", fmt.Errorf("no auth token")
 }

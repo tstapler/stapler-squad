@@ -93,6 +93,9 @@ func Auth(validator AuthValidator, opts ...AuthOption) func(http.Handler) http.H
 	}
 }
 
+// maxCookieLookups mirrors server/auth.maxPresentedSessionTokens.
+const maxCookieLookups = 8
+
 type credentialKindKey struct{}
 
 // Credential kinds recorded by Auth. They say which credential was presented, nothing more: a
@@ -178,10 +181,19 @@ func isAPIPath(path string) bool {
 
 // authenticatedKind returns the credential that validated, or "".
 func authenticatedKind(r *http.Request, validator AuthValidator) string {
-	// Any live cs_auth wins: a stale or planted duplicate must not hide the real session.
+	// Any live cs_auth wins: a stale or planted duplicate must not hide the real session. At most
+	// maxCookieLookups distinct values are tried (each takes the session lock); the rest are ignored.
+	tried := map[string]bool{}
 	for _, cookie := range r.Cookies() {
-		if cookie.Name == "cs_auth" && cookie.Value != "" && validator.ValidateAuthSession(cookie.Value) {
+		if cookie.Name != "cs_auth" || cookie.Value == "" || tried[cookie.Value] {
+			continue
+		}
+		tried[cookie.Value] = true
+		if validator.ValidateAuthSession(cookie.Value) {
 			return CredentialCookie
+		}
+		if len(tried) == maxCookieLookups {
+			break
 		}
 	}
 	// Bearer token (API/headless clients)

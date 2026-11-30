@@ -89,3 +89,48 @@ func TestAuthPackage_ShouldNotReadSingleCookie_When_SourcesScanned(t *testing.T)
 		assert.NotContains(t, string(src), needle, "%s reads only the first cookie; use presentedSessionTokens", f)
 	}
 }
+
+func TestGetAuthToken_ShouldFallThroughToBearer_When_CookiesStaleAndBearerValid(t *testing.T) {
+	t.Parallel()
+	l, sm, _ := newStatusLocalLogin(t)
+	bearer, err := sm.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	h := newStatusHandlers(sm, nil, true, false, "")
+
+	r := requestWithCsAuth(http.MethodGet, "/auth/status", "stale")
+	r.RemoteAddr = "203.0.113.9:4000"
+	r.Header.Set("Authorization", "Bearer "+bearer)
+	assert.True(t, h.isAuthorisedBySession(r))
+
+	for name, fn := range map[string]http.HandlerFunc{"local": l.status, "handlers": h.status} {
+		rec := httptest.NewRecorder()
+		fn(rec, r)
+		assert.Contains(t, rec.Body.String(), `"authenticated":true`, name)
+	}
+}
+
+func TestPresentedSessionTokens_ShouldDedupeAndCapAtEight_When_ManyCookiesSent(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"t1", "t2"}, presentedSessionTokens(requestWithCsAuth(http.MethodPost, "/auth/logout", "t1", "t2", "t1")),
+		"logout revokes once per distinct token")
+
+	sm, _ := newStatusSessions(t)
+	live, err := sm.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	h := newStatusHandlers(sm, nil, true, false, "")
+
+	many := make([]string, 0, 100)
+	for i := 0; i < 7; i++ {
+		many = append(many, "stale"+string(rune('a'+i)))
+	}
+	many = append(many, live) // 8th distinct value
+	for i := 0; i < 92; i++ {
+		many = append(many, "extra"+string(rune('a'+i%26))+string(rune('a'+i/26)))
+	}
+	r := requestWithCsAuth(http.MethodGet, "/auth/credentials", many...)
+	assert.Len(t, presentedSessionTokens(r), maxPresentedSessionTokens)
+	assert.True(t, h.isAuthorisedBySession(r), "a live value within the first 8 passes")
+
+	beyond := append(append([]string{}, many[:7]...), "x1", live)
+	assert.False(t, h.isAuthorisedBySession(requestWithCsAuth(http.MethodGet, "/", beyond...)), "a live value past the cap is ignored")
+}
