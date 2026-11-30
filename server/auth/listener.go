@@ -12,6 +12,9 @@ const (
 // ListenerResolver reports which listener served a request: ListenerLocal,
 // ListenerRemote or ListenerUnknown. The server package supplies the real one
 // because server/auth cannot import the listener stamp's package.
+//
+// The resolver is injected via WithListener/WithLoginListener but has no
+// consumers yet; they arrive in A2 (Story 1.1.4).
 type ListenerResolver func(*http.Request) string
 
 // DefaultListenerResolver is used when no resolver is injected; it never guesses.
