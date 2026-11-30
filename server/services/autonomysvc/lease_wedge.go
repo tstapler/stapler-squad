@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // LeaseWedgeScanInterval is how often wedged write leases are scanned.
@@ -35,18 +36,22 @@ type LeaseWedgePorts struct {
 }
 
 // ScanLeaseWedges raises one tray-level WARNING per wedge episode (one
-// acquisition that outlived session.LeaseWedgeWarnAfter) among the instances
+// acquisition that outlived writelease.LeaseWedgeWarnAfter) among the instances
 // include accepts (nil accepts all) and returns how many it raised. The event is
 // type WARNING at medium priority, so the push subscriber's shouldNotify does
 // not push it, and it is stamped delivery_class=failure so the delivery gate
 // lets it through for a hidden session. It never releases a lease.
 func ScanLeaseWedges(now time.Time, include func(*instance.Instance) bool, p LeaseWedgePorts) int {
-	wedges := instance.ScanWedgedLeases(now, instance.LeaseWedgeWarnAfter, include)
+	wedges := writelease.ScanWedgedLeases(now, writelease.LeaseWedgeWarnAfter, func(h writelease.Holder) bool {
+		inst, ok := h.(*instance.Instance)
+		return ok && (include == nil || include(inst))
+	})
 	for _, w := range wedges {
-		snap := w.Instance.Snapshot()
+		inst := w.Holder.(*instance.Instance) // the filter above admits nothing else
+		snap := inst.Snapshot()
 		meta := events.SessionScopedMetadata(
 			map[string]string{pkgevents.MetadataKeyDeliveryClass: pkgevents.DeliveryClassFailure},
-			p.LinkedItemID(w.Instance))
+			p.LinkedItemID(inst))
 		p.Bus.Publish(events.NewNotificationEvent(
 			snap.UUID, snap.Title, fmt.Sprintf("lease-wedge-%s-%d", snap.UUID, w.AcquisitionID),
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),

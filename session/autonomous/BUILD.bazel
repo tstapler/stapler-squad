@@ -28,6 +28,7 @@ go_library(
         "//session/instance",
         "//session/scrollback",
         "//session/tmux",
+        "//session/writelease",
         "@com_github_linkdata_deadlock//:deadlock",
     ],
 )
@@ -70,6 +71,7 @@ go_test(
         "//session/procbackend",
         "//session/scrollback",
         "//session/tmux",
+        "//session/writelease",
         "@com_github_google_uuid//:uuid",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

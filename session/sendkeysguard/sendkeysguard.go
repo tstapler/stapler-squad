@@ -2,10 +2,10 @@
 // BUG-031: a shared checker, callable from any package's tests, that fails
 // if a call site concatenates submitted content and an Enter/carriage-return
 // keystroke into a single write instead of sending them as two separate
-// writes with a settle-wait in between (session.SubmitDriverContent). A
+// writes with a settle-wait in between (writelease.SubmitDriverContent). A
 // single-write submit lands inside Claude Code's Ink-TUI paste-detection
 // window and gets folded into the pasted block instead of registering as
-// submit — see session.SubmitDriverContent's doc comment for the full story.
+// submit — see writelease.SubmitDriverContent's doc comment for the full story.
 //
 // This logic originated as a session-package-only test
 // (TestSessionPackage_NoDirectSendKeysPlusEnterConcatenation); it was
@@ -210,7 +210,7 @@ func isEnterConcatBinaryExpr(e ast.Expr) bool {
 
 // isEnterKeySequenceRef matches a reference to EnterKeySequence whether
 // written as the bare identifier (inside the session package itself) or
-// package-qualified (session.EnterKeySequence, as every call site outside
+// package-qualified (writelease.EnterKeySequence, as every call site outside
 // the session package must write it).
 func isEnterKeySequenceRef(e ast.Expr) bool {
 	switch expr := e.(type) {

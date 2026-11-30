@@ -58,7 +58,7 @@ func realGuardConfig() guardConfig {
 		writerTypes: map[string]bool{"TerminalWriter": true, "paneWriter": true},
 		capabilityTypes: map[string]string{
 			"paneWriter":           "terminal_access.go",
-			"HeldLease":            "instance_write_lease.go",
+			"HeldLease":            "write_lease.go",
 			"steerAuthorization":   "steer_authorization.go",
 			"BacklogReviewLink":    "hidden_review_steer.go",
 			"PendingQuestionClaim": "questionkit/pending_question_store.go",
@@ -519,7 +519,7 @@ func TestGuardChecks_ShouldFail_WhenFixtureHasAUiFunctionThatIgnoresOrLacksTheWr
 		}
 	}
 	for _, f := range lits {
-		for _, defining := range []string{"/terminal_access.go", "/instance_write_lease.go", "/steer_authorization.go", "/hidden_review_steer.go"} {
+		for _, defining := range []string{"/terminal_access.go", "/write_lease.go", "/steer_authorization.go", "/hidden_review_steer.go"} {
 			if strings.HasSuffix(f, defining) {
 				t.Errorf("check (a) flagged the defining file: %s", f)
 			}

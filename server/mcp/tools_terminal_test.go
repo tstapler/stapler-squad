@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/sendkeysguard"
 	"github.com/tstapler/stapler-squad/session/streamhub"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // TestMCPPackage_NoDirectSendKeysPlusEnterConcatenation is the server/mcp
@@ -26,11 +27,11 @@ func TestMCPPackage_NoDirectSendKeysPlusEnterConcatenation(t *testing.T) {
 }
 
 // TestSubmitErrResult_MapsErrSubmitNotConfirmedToDistinctErrorCode is the
-// direct AC-5 test: a swallowed submit (session.ErrSubmitNotConfirmed) must
+// direct AC-5 test: a swallowed submit (writelease.ErrSubmitNotConfirmed) must
 // surface as an explicit, distinguishable error — not the generic internal
 // error every other SendKeys failure gets, and not success.
 func TestSubmitErrResult_MapsErrSubmitNotConfirmedToDistinctErrorCode(t *testing.T) {
-	res := submitErrResult(instance.ErrSubmitNotConfirmed, "message")
+	res := submitErrResult(writelease.ErrSubmitNotConfirmed, "message")
 	m := parseResult(t, res)
 
 	if success, _ := m["success"].(bool); success {

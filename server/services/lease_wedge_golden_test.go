@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 var updateLeaseWedgeGolden = flag.Bool("update-lease-wedge-golden", false, "rewrite testdata/lease_wedge.golden")
@@ -45,12 +46,12 @@ func TestLeaseWedgeGolden(t *testing.T) {
 		e.svc.DeliveryGate().Index().Replace([]deliverygate.Entry{
 			{UUID: uuid, Title: inst.Title, TmuxName: "ssq_golden_" + name, Hidden: inst.Hidden, Kind: deliverygate.KindReview},
 		})
-		lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+		lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 		require.True(t, ok)
 
 		// ScanLeaseWedges sweeps every lease in the process, so only this
 		// instance's events are recorded.
-		e.svc.ScanLeaseWedges(time.Now().Add(instance.LeaseWedgeWarnAfter + time.Second))
+		e.svc.ScanLeaseWedges(time.Now().Add(writelease.LeaseWedgeWarnAfter + time.Second))
 		lease.Release()
 
 		fmt.Fprintf(&out, "=== %s\n", name)

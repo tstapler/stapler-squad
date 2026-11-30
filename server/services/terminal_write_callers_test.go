@@ -203,7 +203,8 @@ func realCallerConfig() callerConfig {
 			"SessionService.steerHiddenReviewViaBacklogLink", "SessionService.SteerActiveSession",
 			"SessionService.SteerInstanceGuarded", "SessionService.SteerSessionGuarded",
 		),
-		leaseConstructors:  set("Instance.TryTerminalWriteLease", "Instance.AcquireTerminalWriteLease"),
+		leaseConstructors: set("Instance.TryTerminalWriteLease", "Instance.AcquireTerminalWriteLease",
+			"Slot.Try", "Slot.Acquire"),
 		accessConstructors: set("AccessForUnary"),
 		lifecycle:          set("Instance.Restart", "Instance.SwitchProgram", "Instance.SetAutoApprove", "Instance.changeDirectory"),
 		exemptPkgs: []string{
@@ -249,7 +250,8 @@ func (c callerConfig) scanCallers(pkgs []*packages.Package, pkgFilter func(strin
 				if !ok || !watched(key) {
 					return
 				}
-				if c.exemptUnits[strings.SplitN(u.name, ".func", 2)[0]] && (strings.HasSuffix(p.PkgPath, "/session") || strings.HasSuffix(p.PkgPath, "/session/instance")) {
+				if c.exemptUnits[strings.SplitN(u.name, ".func", 2)[0]] && (strings.HasSuffix(p.PkgPath, "/session") || strings.HasSuffix(p.PkgPath, "/session/instance") ||
+					strings.HasSuffix(p.PkgPath, "/session/writelease")) {
 					return
 				}
 				name := strings.TrimPrefix(strings.TrimPrefix(p.PkgPath, guardModulePath), "/")

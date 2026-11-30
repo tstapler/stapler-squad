@@ -1,0 +1,50 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "writelease",
+    srcs = [
+        "pane_submit.go",
+        "write_lease.go",
+        "write_lease_metrics.go",
+        "write_lease_testing.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/writelease",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//executor/safeexec",
+        "//log",
+        "//session/tmux",
+        "//telemetry",
+        "@com_github_google_uuid//:uuid",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":writelease",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "writelease_test",
+    srcs = ["write_lease_test.go"],
+    deps = [
+        ":writelease",
+        "//session/sendkeysguard",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

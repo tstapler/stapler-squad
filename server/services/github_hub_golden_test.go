@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 var updateGitHubHubGolden = flag.Bool("update-github-hub-golden", false, "rewrite testdata/github_hub.golden")
@@ -85,7 +86,7 @@ func TestGitHubHubGolden(t *testing.T) {
 	ask("fetch-other", domain.Active, func(f *askFixFixture) { f.fetcher.err = errors.New("boom") }, protoRef(12))
 	ask("verify-fails", domain.Active, func(f *askFixFixture) { f.rec.verifyErr = errors.New("pane gone") }, protoRef(12))
 	ask("write-fails", domain.Active, func(f *askFixFixture) { f.rec.writeErr = errors.New("write boom") }, protoRef(12))
-	ask("lease-busy", domain.Active, func(f *askFixFixture) { f.rec.writeErr = instance.ErrLeaseBusy }, protoRef(12))
+	ask("lease-busy", domain.Active, func(f *askFixFixture) { f.rec.writeErr = writelease.ErrLeaseBusy }, protoRef(12))
 	ask("busy", domain.Active, func(f *askFixFixture) {
 		f.svc.guardedSteer.ready = func(*instance.Instance) notReadyReason { return notReadyBusy }
 	}, protoRef(12))

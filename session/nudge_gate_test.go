@@ -82,3 +82,12 @@ func TestVerifyPaneOwnershipBeforeWrite_AllowsMatchingIdentity(t *testing.T) {
 
 	require.NoError(t, err)
 }
+
+// The method SubmitDriverContent calls must reach the same marker check.
+func TestVerifyPaneOwner_ShouldRefuse_WhenATmuxPaneReportsAnotherOwner(t *testing.T) {
+	inst := newRealTmuxInstanceForNudgeTest(t, uuid.New().String(), uuid.New().String())
+
+	err := inst.VerifyPaneOwner(context.Background())
+
+	require.ErrorContains(t, err, "pane ownership mismatch")
+}

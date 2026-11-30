@@ -22,6 +22,7 @@ go_library(
         "//session/instance",
         "//session/paneactivity",
         "//session/tmux",
+        "//session/writelease",
         "@com_github_spaolacci_murmur3//:murmur3",
     ],
 )
@@ -66,6 +67,7 @@ go_test(
         "//session/procbackend",
         "//session/queue",
         "//session/tmux",
+        "//session/writelease",
         "//testutil/wait",
         "@com_github_creack_pty//:pty",
         "@com_github_stretchr_testify//assert",

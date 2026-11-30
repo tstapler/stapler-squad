@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/nudgeoutcomes"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // stallNudgeRestartTimeout is the driver warm-up after a nudge, the value triage uses.
@@ -242,7 +243,7 @@ func classifyNudgeError(err error) (outcome nudgeOutcome, leavePane bool) {
 		return nudgeOutcomeSlotUnavailable, false
 	case errors.Is(err, autonomous.ErrNudgeTargetNotIdle):
 		return nudgeOutcomeNotIdle, false
-	case errors.Is(err, instance.ErrLeaseBusy):
+	case errors.Is(err, writelease.ErrLeaseBusy):
 		return nudgeOutcomeLeaseBusy, false
 	case errors.Is(err, autonomous.ErrNudgeSlotUnavailable):
 		return nudgeOutcomeSlotUnavailable, false

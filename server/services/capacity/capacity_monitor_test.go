@@ -376,7 +376,7 @@ func TestConsecutiveIdleWaitTurns(t *testing.T) {
 }
 
 // fakeCompactor records every SessionCompactor invocation for assertions,
-// standing in for session.SubmitContentWithEnter (which needs a real
+// standing in for writelease.SubmitContentWithEnter (which needs a real
 // tmux-backed *session.Instance) so idle-wait-loop tests can run against the
 // same struct-literal *session.Instance the other CapacityMonitor tests use.
 type fakeCompactor struct {
