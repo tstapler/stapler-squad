@@ -4,9 +4,12 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tstapler/stapler-squad/log"
 )
 
 const (
@@ -63,6 +66,9 @@ type LocalLogin struct {
 
 	listener   ListenerResolver
 	headerHint string
+
+	isTrustedProxyHost func(string) bool
+	isAllowedOrigin    func(string) bool
 }
 
 // NewLocalLogin builds the code-exchange handlers. sessions must be non-nil.
@@ -75,13 +81,14 @@ func NewLocalLogin(sessions *SessionManager, validator *LocalValidator, opts ...
 }
 
 // RegisterLocalLoginRoutes registers the code mint and exchange endpoints. With
-// withStatus it also registers a minimal /auth/status for the UI; leave it false
-// when RegisterRoutes (remote access) already owns that path.
+// withStatus it also registers a minimal /auth/status and /auth/logout for the
+// UI; leave it false when RegisterRoutes (remote access) already owns those paths.
 func RegisterLocalLoginRoutes(mux *http.ServeMux, l *LocalLogin, withStatus bool) {
 	mux.HandleFunc("POST /auth/local-login/code", l.mintCode)
 	mux.HandleFunc("GET /auth/local-login", l.exchange)
 	if withStatus {
 		mux.HandleFunc("GET /auth/status", l.status)
+		mux.HandleFunc("POST /auth/logout", l.logout)
 	}
 }
 
@@ -132,13 +139,18 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// The URL carries a one-time code: never leak it through Referer.
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
 	code := r.URL.Query().Get("code")
+	next := safeNextPath(r.URL.Query().Get("next"))
 	l.mu.Lock()
 	exp, ok := l.codes[code]
 	delete(l.codes, code) // single use, valid or not
 	l.mu.Unlock()
 	if !ok || l.now().After(exp) {
-		http.Error(w, "invalid or expired code", http.StatusUnauthorized)
+		// One generic outcome for expired, used and unknown codes (no oracle).
+		http.Redirect(w, r, loginErrorLocation(next), http.StatusFound)
 		return
 	}
 	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL, SessionMethodLocalCode)
@@ -146,17 +158,46 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     AuthCookieName,
-		Value:    tok,
-		Path:     "/",
-		MaxAge:   int(localLoginSessionTTL.Seconds()),
-		HttpOnly: true,
-		Secure:   r.TLS != nil, // the local listener is plain HTTP on loopback
-		SameSite: http.SameSiteLaxMode,
-	})
+	// A fresh sign-in must not leave an older 12h session alive.
+	for _, c := range r.Cookies() {
+		if c.Name == AuthCookieName && c.Value != "" {
+			l.sessions.RevokeAuthSession(c.Value)
+		}
+	}
+	attrs := sessionCookieAttrs(r, CookiePolicyLocalCode, l.isTrustedProxyHost, l.listener)
+	log.Debug("local login cookie policy", "secure", attrs.Secure, "tls", r.TLS != nil, "forwarded_proto", r.Header.Get("X-Forwarded-Proto"), "host", r.Host)
+	c := newSessionCookie(tok, attrs)
+	c.MaxAge = int(localLoginSessionTTL.Seconds())
+	c.Expires = l.now().Add(localLoginSessionTTL)
+	http.SetCookie(w, c)
+	http.Redirect(w, r, next, http.StatusFound)
+}
+
+// loginErrorLocation is the login page URL for a failed code exchange, keeping
+// the validated target so the user lands there after signing in again.
+func loginErrorLocation(next string) string {
+	q := url.Values{"error": {"invalid_code"}}
+	if next != "/" {
+		q.Set("next", next)
+	}
+	return "/login?" + q.Encode()
+}
+
+// logout revokes every cs_auth session the request presents and clears the
+// cookie. It never revokes a Bearer token, and a raw local-token cookie is only
+// cleared. A request that carries an Origin must come from an allowed one.
+func (l *LocalLogin) logout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && (l.isAllowedOrigin == nil || !l.isAllowedOrigin(origin)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	revokeAndClearCookie(w, r, l.sessions, sessionCookieAttrs(r, CookiePolicyLocalCode, l.isTrustedProxyHost, l.listener), false)
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, safeNextPath(r.URL.Query().Get("next")), http.StatusFound)
+	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
 func (v *LocalValidator) isLocalToken(t string) bool {

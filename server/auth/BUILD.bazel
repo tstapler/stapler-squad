@@ -5,6 +5,7 @@ go_library(
     name = "auth",
     srcs = [
         "claim_advertisement.go",
+        "cookie.go",
         "handlers.go",
         "host_advertisement.go",
         "hostname_guard.go",
@@ -44,6 +45,7 @@ go_test(
     name = "auth_test",
     srcs = [
         "claim_advertisement_test.go",
+        "cookie_test.go",
         "handlers_characterization_test.go",
         "host_advertisement_test.go",
         "listener_test.go",
