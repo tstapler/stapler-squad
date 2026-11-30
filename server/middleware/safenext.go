@@ -10,8 +10,9 @@ import (
 // maxNextPathLen bounds the redirect target a client can make us echo back.
 const maxNextPathLen = 2048
 
-// safeNextPath is a copy of server/auth's safeNextPath (middleware must not import server/auth);
-// both run the same vector table. It returns next only if it is a same-origin absolute path that
+// safeNextPath is a copy of server/auth's safeNextPath: layering forbids middleware importing
+// server/auth (tools/bzl/scoping/boundaries.txt: server/middleware !server/auth). A drift test in
+// package server runs one vector table through both. It returns next only if it is a same-origin absolute path that
 // cannot loop through the login page or smuggle a second origin; anything else becomes "/".
 func safeNextPath(next string) string {
 	const root = "/"

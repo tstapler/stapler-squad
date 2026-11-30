@@ -332,6 +332,7 @@ go_test(
         "quota_listener_test.go",
         "remote_listener_actions_integration_test.go",
         "review_queue_lookup_adapter_test.go",
+        "safenext_drift_test.go",
         "server_auth_chain_test.go",
         "server_gatestats_test.go",
         "server_hostguard_test.go",
