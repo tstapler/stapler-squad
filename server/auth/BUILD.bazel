@@ -9,6 +9,7 @@ go_library(
         "host_advertisement.go",
         "hostname_guard.go",
         "invite.go",
+        "listener.go",
         "localtoken.go",
         "qrcode.go",
         "session.go",
@@ -42,6 +43,7 @@ go_test(
     srcs = [
         "claim_advertisement_test.go",
         "host_advertisement_test.go",
+        "listener_test.go",
         "localtoken_test.go",
         "session_test.go",
         "webauthn_test.go",

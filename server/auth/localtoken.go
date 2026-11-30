@@ -50,11 +50,17 @@ type LocalLogin struct {
 	mu    sync.Mutex
 	codes map[string]time.Time
 	now   func() time.Time
+
+	listener ListenerResolver
 }
 
 // NewLocalLogin builds the code-exchange handlers. sessions must be non-nil.
-func NewLocalLogin(sessions *SessionManager, validator *LocalValidator) *LocalLogin {
-	return &LocalLogin{validator: validator, sessions: sessions, codes: map[string]time.Time{}, now: time.Now}
+func NewLocalLogin(sessions *SessionManager, validator *LocalValidator, opts ...LocalLoginOption) *LocalLogin {
+	l := &LocalLogin{validator: validator, sessions: sessions, codes: map[string]time.Time{}, now: time.Now, listener: DefaultListenerResolver}
+	for _, o := range opts {
+		o(l)
+	}
+	return l
 }
 
 // RegisterLocalLoginRoutes registers the code mint and exchange endpoints. With

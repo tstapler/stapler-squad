@@ -32,6 +32,7 @@ func RegisterRoutes(mux *http.ServeMux, waHandler *Handler, sessions *SessionMan
 		caPath:        tlsCAPath,
 		primaryDomain: primaryDomain,
 		remotePort:    remotePort,
+		listener:      DefaultListenerResolver,
 	}
 	for _, o := range opts {
 		o(h)
@@ -62,6 +63,7 @@ type httpHandlers struct {
 	remotePort    int
 	// requireLocalAuth disables the loopback-RemoteAddr shortcut in status.
 	requireLocalAuth bool
+	listener         ListenerResolver
 }
 
 // RouteOption customizes RegisterRoutes.
