@@ -88,6 +88,14 @@ func TestIsTrustedProxyHost_ShouldLowercaseAndStripPortAndStayLazy_When_ListSetA
 	assert.True(t, isTrusted("app.example.test"))
 }
 
+func TestIsTrustedProxyHost_ShouldMatchCaseInsensitively_When_ConfiguredHostIsMixedCase(t *testing.T) {
+	t.Parallel()
+	s := &Server{}
+	s.SetTrustedProxyHosts([]string{"App.Example.Test"})
+	assert.True(t, s.IsTrustedProxyHost("app.example.test"))
+	assert.True(t, s.IsTrustedProxyHost("APP.EXAMPLE.TEST:8543"))
+}
+
 func TestIsTrustedProxyHost_ShouldReturnFalse_When_HostNotListed(t *testing.T) {
 	t.Parallel()
 	s := &Server{}

@@ -72,7 +72,7 @@ func (s *Server) IsTrustedProxyHost(host string) bool {
 		return false
 	}
 	for _, t := range s.trustedProxyHostList() {
-		if t == host {
+		if strings.EqualFold(t, host) {
 			return true
 		}
 	}
