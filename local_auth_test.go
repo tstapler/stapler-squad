@@ -34,7 +34,7 @@ func TestLocalTokenHeaderHint_ShouldFollowConfigDir_WhenDefaultInstanceAndWorksp
 	assert.Empty(t, localTokenHeaderHint("/not/under/home"))
 }
 
-func TestRemoteRouteOptions_ShouldStampListenerAwareLogoutCookies_When_RegisteredOnSharedMux(t *testing.T) {
+func TestRemoteRouteOptions_ShouldReturnWithListenerOption_WhenBuildingSharedMux(t *testing.T) {
 	t.Parallel()
 	sessions := serverauth.NewSessionManager("")
 	t.Cleanup(sessions.Close)
@@ -69,6 +69,26 @@ func TestRemoteRouteOptions_ShouldStampListenerAwareLogoutCookies_When_Registere
 		assert.False(t, c.Secure, "plain loopback follows the request-derived rule: %q", unstamped)
 		assert.Equal(t, http.SameSiteLaxMode, c.SameSite)
 	}
+}
+
+func TestRemoteRouteOptions_ShouldDowngradeRemoteLogoutToLax_When_ListenerOptionOmitted(t *testing.T) {
+	t.Parallel()
+	sessions := serverauth.NewSessionManager("")
+	t.Cleanup(sessions.Close)
+	mux := http.NewServeMux()
+	opts := remoteRouteOptions(&server.Server{}, true)
+	serverauth.RegisterRoutes(mux, nil, sessions, &serverauth.CredentialStore{}, serverauth.NewSetupManager(), serverauth.NewInviteManager(), "", "", 0,
+		opts[:1]...) // RequireLocalAuth only: no WithListener
+	tok, err := sessions.CreateAuthSession(serverauth.SessionMethodLocalCode)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/auth/logout", nil)
+	req.AddCookie(&http.Cookie{Name: serverauth.AuthCookieName, Value: tok})
+	rec := httptest.NewRecorder()
+	access.WithRequestRecord(access.ListenerRemote, true)(mux).ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	cookies := rec.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.Equal(t, http.SameSiteLaxMode, cookies[0].SameSite, "without the listener option the stamp is ignored")
 }
 
 func TestListenerOf_ShouldMapStampedListenerAndNeverGuess_When_RequestUnstamped(t *testing.T) {
