@@ -33,11 +33,20 @@ func safeNextPath(next string) string {
 		if round == 2 {
 			break
 		}
-		decoded, err := url.PathUnescape(candidate)
-		if err != nil || decoded == candidate {
+		// Decode only the path: a stray "%" in the query must not end the loop
+		// early, while a malformed escape in the path itself is rejected.
+		head, tail := candidate, ""
+		if i := strings.IndexAny(candidate, "?#"); i >= 0 {
+			head, tail = candidate[:i], candidate[i:]
+		}
+		decoded, err := url.PathUnescape(head)
+		if err != nil {
+			return root
+		}
+		if decoded == head {
 			break
 		}
-		candidate = decoded
+		candidate = decoded + tail
 	}
 	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" {
 		return root
