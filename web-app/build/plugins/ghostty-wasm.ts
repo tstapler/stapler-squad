@@ -70,14 +70,19 @@ export function chooseGhosttyWasm(stockWasm: string, ownWasm: string = OWN_WASM_
   return ownWasm;
 }
 
+/** Bun copies the specifier into the source map, so a real path would make the build differ per checkout. */
+export const WASM_SPECIFIER = "ssq:ghostty-vt.wasm";
+
 export function ghosttyWasmPlugin(): BunPlugin {
   return {
     name: "ghostty-wasm",
     setup: (b) => {
-      b.onLoad({ filter: GHOSTTY_ENTRY }, ({ path: p }) => ({
-        contents: externalizeGhosttyWasm(readFileSync(p, "utf8"), chooseGhosttyWasm(path.join(path.dirname(p), "ghostty-vt.wasm"))),
-        loader: "js",
-      }));
+      let wasm = "";
+      b.onResolve({ filter: new RegExp(`^${WASM_SPECIFIER}$`) }, () => ({ path: wasm }));
+      b.onLoad({ filter: GHOSTTY_ENTRY }, ({ path: p }) => {
+        wasm = chooseGhosttyWasm(path.join(path.dirname(p), "ghostty-vt.wasm"));
+        return { contents: externalizeGhosttyWasm(readFileSync(p, "utf8"), WASM_SPECIFIER), loader: "js" };
+      });
     },
   };
 }
