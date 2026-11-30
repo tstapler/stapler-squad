@@ -43,6 +43,7 @@ go_test(
         "claim_advertisement_test.go",
         "host_advertisement_test.go",
         "localtoken_test.go",
+        "session_test.go",
         "webauthn_test.go",
     ],
     embed = [":auth"],

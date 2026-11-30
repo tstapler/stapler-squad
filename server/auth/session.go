@@ -41,6 +41,15 @@ type SessionManager struct {
 	sessionsPath string                  // file path for persistence; empty = in-memory only
 	stopCleanup  chan struct{}           // closed by Close to stop the cleanup goroutine
 	closeOnce    sync.Once
+	now          func() time.Time // injected clock; defaults to the wall clock
+}
+
+// SessionManagerOption customizes NewSessionManager.
+type SessionManagerOption func(*SessionManager)
+
+// WithClock replaces the wall clock, so expiry is deterministic in tests.
+func WithClock(now func() time.Time) SessionManagerOption {
+	return func(sm *SessionManager) { sm.now = now }
 }
 
 type ceremony struct {
@@ -65,12 +74,16 @@ type authSession struct {
 // NewSessionManager creates a SessionManager. If sessionsPath is non-empty,
 // auth sessions are loaded from and persisted to that file so they survive
 // server restarts (user stays logged in across rebuilds).
-func NewSessionManager(sessionsPath string) *SessionManager {
+func NewSessionManager(sessionsPath string, opts ...SessionManagerOption) *SessionManager {
 	sm := &SessionManager{
 		ceremonies:   make(map[string]*ceremony),
 		authSessions: make(map[string]*authSession),
 		sessionsPath: sessionsPath,
 		stopCleanup:  make(chan struct{}),
+		now:          time.Now,
+	}
+	for _, o := range opts {
+		o(sm)
 	}
 	if sessionsPath != "" {
 		sm.loadFromDisk()
@@ -98,7 +111,7 @@ func (sm *SessionManager) loadFromDisk() {
 		log.Warn("auth: failed to parse sessions file", "err", err)
 		return
 	}
-	now := time.Now()
+	now := sm.now()
 	loaded := 0
 	for _, s := range p.Sessions {
 		if now.Before(s.ExpiresAt) {
@@ -115,7 +128,7 @@ func (sm *SessionManager) saveToDisk() {
 	if sm.sessionsPath == "" {
 		return
 	}
-	now := time.Now()
+	now := sm.now()
 	var sessions []*authSession
 	for _, s := range sm.authSessions {
 		if now.Before(s.ExpiresAt) {
@@ -145,7 +158,7 @@ func (sm *SessionManager) StoreCeremony(kind ceremonyKind, data webauthn.Session
 
 	sm.ceremonies[key] = &ceremony{
 		data:      data,
-		expiresAt: time.Now().Add(ceremonySessionTTL),
+		expiresAt: sm.now().Add(ceremonySessionTTL),
 		kind:      kind,
 	}
 	return key, nil
@@ -158,7 +171,7 @@ func (sm *SessionManager) GetCeremony(key string) (webauthn.SessionData, bool) {
 	defer sm.mu.Unlock()
 
 	c, ok := sm.ceremonies[key]
-	if !ok || time.Now().After(c.expiresAt) {
+	if !ok || sm.now().After(c.expiresAt) {
 		delete(sm.ceremonies, key)
 		return webauthn.SessionData{}, false
 	}
@@ -178,7 +191,7 @@ func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration) (string, error
 		return "", err
 	}
 
-	now := time.Now()
+	now := sm.now()
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
@@ -200,7 +213,7 @@ func (sm *SessionManager) ValidateAuthSession(token string) bool {
 	if !ok {
 		return false
 	}
-	if time.Now().After(s.ExpiresAt) {
+	if sm.now().After(s.ExpiresAt) {
 		delete(sm.authSessions, token)
 		return false
 	}
@@ -244,7 +257,7 @@ func (sm *SessionManager) cleanup() {
 
 // removeExpired deletes expired ceremonies/auth sessions and persists the result.
 func (sm *SessionManager) removeExpired() {
-	now := time.Now()
+	now := sm.now()
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	for k, c := range sm.ceremonies {
