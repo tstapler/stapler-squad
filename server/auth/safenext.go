@@ -2,6 +2,7 @@ package auth
 
 import (
 	"net/url"
+	"path"
 	"strings"
 )
 
@@ -56,6 +57,18 @@ func unsafeNextForm(s string) bool {
 			return true
 		}
 	}
-	return s == "/login" || strings.HasPrefix(s, "/login/") || strings.HasPrefix(s, "/login?") ||
-		s == "/auth" || strings.HasPrefix(s, "/auth/") || strings.HasPrefix(s, "/auth?")
+	return isLoopPath(cleanedPathOf(s))
+}
+
+// cleanedPathOf drops the query and fragment (both end the path) and resolves
+// dot-segments, so "/x/../login" and "/login#f" compare as "/login".
+func cleanedPathOf(s string) string {
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	return path.Clean(s)
+}
+
+func isLoopPath(p string) bool {
+	return p == "/login" || strings.HasPrefix(p, "/login/") || p == "/auth" || strings.HasPrefix(p, "/auth/")
 }

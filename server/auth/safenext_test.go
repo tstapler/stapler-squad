@@ -33,6 +33,14 @@ func TestSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *t
 		"javascript:alert(1)",
 		"/%252fLogin",
 		"/%2561uth/status",
+		"/x/../login",
+		"/./login",
+		"/%2e/login",
+		"/x/%2e%2e/login",
+		"/login#frag",
+		"/auth#frag",
+		"/login%23x",
+		"/a/../auth/status",
 	}
 	for _, v := range vectors {
 		assert.Equal(t, "/", safeNextPath(v), "vector %q", v)
@@ -41,7 +49,7 @@ func TestSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *t
 
 func TestSafeNextPath_ShouldPreservePath_When_SessionsAbcWithQuery(t *testing.T) {
 	t.Parallel()
-	for _, ok := range []string{"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/login#x", "/login%23x", "/Login", "/authx"} {
+	for _, ok := range []string{"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/Login", "/authx"} {
 		assert.Equal(t, ok, safeNextPath(ok), ok)
 	}
 }
