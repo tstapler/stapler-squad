@@ -12,6 +12,7 @@ go_library(
         "invite.go",
         "listener.go",
         "localtoken.go",
+        "metrics.go",
         "qrcode.go",
         "safenext.go",
         "session.go",
@@ -31,6 +32,8 @@ go_library(
         "@com_github_go_webauthn_webauthn//webauthn",
         "@com_github_gofrs_flock//:flock",
         "@com_github_skip2_go_qrcode//:go-qrcode",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
         "@org_golang_x_time//rate",
     ],
 )
@@ -51,6 +54,7 @@ go_test(
         "host_advertisement_test.go",
         "listener_test.go",
         "localtoken_test.go",
+        "metrics_test.go",
         "safenext_test.go",
         "session_test.go",
         "status_test.go",
@@ -59,9 +63,12 @@ go_test(
     embed = [":auth"],
     deps = [
         "//envtest",
+        "//log",
         "//session/hostclaim",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_otel_sdk_metric//:metric",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
     ],
 )
 

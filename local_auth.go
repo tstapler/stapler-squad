@@ -14,6 +14,7 @@ import (
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/telemetry"
 )
 
 //nolint:gochecknoglobals // process-wide singleton: local and remote listeners must share one session store
@@ -27,7 +28,8 @@ var (
 // same auth-sessions.json would overwrite each other's persisted sessions.
 func sharedAuthSessions(configDir string) *serverauth.SessionManager {
 	authSessionsOnce.Do(func() {
-		authSessions = serverauth.NewSessionManager(filepath.Join(configDir, "auth-sessions.json"))
+		authSessions = serverauth.NewSessionManager(filepath.Join(configDir, "auth-sessions.json"),
+			serverauth.WithMetrics(telemetry.GetMeter()))
 	})
 	return authSessions
 }
@@ -57,6 +59,7 @@ func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool
 		serverauth.WithLoginListener(listenerOf),
 		serverauth.WithLoginTrustedProxyHost(srv.IsTrustedProxyHost),
 		serverauth.WithLoginAllowedOrigin(srv.IsAllowedOrigin),
+		serverauth.WithLoginMetrics(telemetry.GetMeter()),
 	)
 	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute)
 	srv.SetupAuth(middleware.Auth(validator), middleware.AuthRequires(validator))
@@ -86,6 +89,7 @@ func remoteRouteOptions(srv *server.Server, requireLocalAuth bool) []serverauth.
 		serverauth.RequireLocalAuth(requireLocalAuth),
 		serverauth.WithListener(listenerOf),
 		serverauth.WithTrustedProxyHost(srv.IsTrustedProxyHost),
+		serverauth.WithRouteMetrics(telemetry.GetMeter()),
 	}
 	if requireLocalAuth {
 		// Only token login shows the hint; passkey-only mode must not leak it.

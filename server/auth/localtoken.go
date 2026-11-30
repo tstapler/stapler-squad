@@ -69,6 +69,8 @@ type LocalLogin struct {
 
 	isTrustedProxyHost func(string) bool
 	isAllowedOrigin    func(string) bool
+
+	metrics *authMetrics
 }
 
 // NewLocalLogin builds the code-exchange handlers. sessions must be non-nil.
@@ -128,6 +130,7 @@ func (l *LocalLogin) mintCode(w http.ResponseWriter, r *http.Request) {
 	}
 	l.codes[code] = now.Add(loginCodeTTL)
 	l.mu.Unlock()
+	log.Info("auth_code_mint", "listener", listenerLabel(l.listener(r)))
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]string{"code": code}) //nolint:errcheck
@@ -150,6 +153,8 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 	l.mu.Unlock()
 	if !ok || l.now().After(exp) {
 		// One generic outcome for expired, used and unknown codes (no oracle).
+		l.metrics.recordLogin(SessionMethodLocalCode, false)
+		log.Info("auth_code_exchange", "result", loginResultFail, "listener", listenerLabel(l.listener(r)))
 		http.Redirect(w, r, loginErrorLocation(next), http.StatusFound)
 		return
 	}
@@ -163,7 +168,10 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		l.sessions.RevokeAuthSession(t)
 	}
 	attrs := sessionCookieAttrs(r, CookiePolicyLocalCode, l.isTrustedProxyHost, l.listener)
-	log.Debug("local login cookie policy", "secure", attrs.Secure, "tls", r.TLS != nil)
+	log.Debug("local login cookie policy", "secure", attrs.Secure, "tls", r.TLS != nil,
+		"forwarded_proto", r.Header.Get("X-Forwarded-Proto"), "trusted_host", l.isTrustedProxyHost != nil && l.isTrustedProxyHost(r.Host))
+	l.metrics.recordLogin(SessionMethodLocalCode, true)
+	log.Info("auth_code_exchange", "result", loginResultOK, "listener", listenerLabel(l.listener(r)))
 	c := newSessionCookie(tok, attrs)
 	c.MaxAge = int(localLoginSessionTTL.Seconds())
 	c.Expires = l.now().Add(localLoginSessionTTL)
@@ -193,6 +201,7 @@ func (l *LocalLogin) logout(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	recordLogoutAudit(r, l.sessions, l.listener, l.metrics)
 	revokeAndClearCookie(w, r, l.sessions, sessionCookieAttrs(r, CookiePolicyLocalCode, l.isTrustedProxyHost, l.listener), false)
 	w.Header().Set("Cache-Control", "no-store")
 	jsonResponse(w, map[string]interface{}{"ok": true})

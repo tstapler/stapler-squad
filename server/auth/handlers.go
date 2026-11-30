@@ -68,6 +68,7 @@ type httpHandlers struct {
 	// isTrustedProxyHost feeds the Secure decision for cookies set or cleared
 	// on requests that are not stamped remote.
 	isTrustedProxyHost func(string) bool
+	metrics            *authMetrics
 }
 
 // RouteOption customizes RegisterRoutes.
@@ -272,11 +273,13 @@ func (h *httpHandlers) finishLogin(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.wa.FinishLogin(ceremonyKey, r)
 	if err != nil {
+		h.metrics.recordLogin(SessionMethodPasskey, false)
 		log.Error("auth: finish login failed", "err", err)
 		http.Error(w, fmt.Sprintf("login failed: %v", err), http.StatusUnauthorized)
 		return
 	}
 
+	h.metrics.recordLogin(SessionMethodPasskey, true)
 	setAuthCookie(w, token)
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -288,6 +291,7 @@ func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	recordLogoutAudit(r, h.sessions, h.listener, h.metrics)
 	revokeAndClearCookie(w, r, h.sessions, sessionCookieAttrs(r, CookiePolicyPasskeyRemote, h.isTrustedProxyHost, h.listener), true)
 
 	jsonResponse(w, map[string]interface{}{"ok": true})
