@@ -72,3 +72,11 @@ func TestSessionCookieAttrs_ShouldUseDerivedRule_When_PasskeyProxyPolicy(t *test
 	got := sessionCookieAttrs(cookieReq("app.example.test", "https"), CookiePolicyPasskeyProxy, trustedHostOnly, DefaultListenerResolver)
 	assert.Equal(t, cookieAttrs{Secure: true, SameSite: http.SameSiteLaxMode}, got)
 }
+
+func TestSessionCookieAttrs_ShouldUseDerivedRule_When_PolicyUnknown(t *testing.T) {
+	t.Parallel()
+	got := sessionCookieAttrs(cookieReq("app.example.test", "https"), CookiePolicy(99), trustedHostOnly, stampedAs(ListenerRemote))
+	assert.Equal(t, cookieAttrs{Secure: true, SameSite: http.SameSiteLaxMode}, got)
+	got = sessionCookieAttrs(cookieReq("localhost:8543", ""), CookiePolicy(99), trustedHostOnly, stampedAs(ListenerRemote))
+	assert.Equal(t, cookieAttrs{Secure: false, SameSite: http.SameSiteLaxMode}, got)
+}

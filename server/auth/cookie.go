@@ -33,8 +33,15 @@ var passkeyRemoteAttrs = cookieAttrs{Secure: true, SameSite: http.SameSiteStrict
 // predicates are injected (server/auth cannot import the server package) and
 // may be nil, which never grants Secure or the remote listener.
 func sessionCookieAttrs(r *http.Request, policy CookiePolicy, isTrustedProxyHost func(string) bool, listener ListenerResolver) cookieAttrs {
-	if policy == CookiePolicyPasskeyRemote && listener != nil && listener(r) == ListenerRemote {
-		return passkeyRemoteAttrs
+	switch policy {
+	case CookiePolicyPasskeyRemote:
+		if listener != nil && listener(r) == ListenerRemote {
+			return passkeyRemoteAttrs
+		}
+	case CookiePolicyLocalCode, CookiePolicyPasskeyProxy:
+	default:
+		// An unknown policy gets the request-derived rule, never a stricter or
+		// looser one by accident.
 	}
 	return cookieAttrs{Secure: requestIsSecure(r, isTrustedProxyHost), SameSite: http.SameSiteLaxMode}
 }
