@@ -32,6 +32,7 @@ alias(
 go_test(
     name = "middleware_test",
     srcs = [
+        "auth_characterization_test.go",
         "auth_test.go",
         "bodylimit_test.go",
         "built_assets_test.go",
