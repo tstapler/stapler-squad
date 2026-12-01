@@ -983,6 +983,44 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/session/domain/backlogdto
             - github.com/tstapler/stapler-squad/session/instance$
+        # backlogsvc/backlogproto holds the stateless backlog proto converters; it never imports backlogsvc or the services hub.
+        isolate_backlogproto:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/backlogproto/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/backlog/liveness$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlog/stuck$
+            - github.com/tstapler/stapler-squad/session/backlogstore$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/stagecfg$
+            - github.com/tstapler/stapler-squad/session/workflowengine$
+        # backlogsvc/backlogkernel holds what BacklogService and its handler leaves share; it never imports backlogsvc.
+        isolate_backlogkernel:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/backlogkernel/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlogaux$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/stagecfg$
         # sessionports holds the session-control ports; it never imports the services hub.
         isolate_sessionports:
           list-mode: strict
@@ -1673,7 +1711,8 @@ linters:
             # session/ent imports were never actually checked despite not being on the exclusion
             # list. Same family as the backlog_service_*.go / session_summary_service.go splits
             # already grandfathered above; not newly introduced.
-            - "!**/server/services/backlogsvc/backlog_service_pipeline_mode.go"
+            - "!**/server/services/backlogsvc/backlogproto/pipeline_mode.go"
+            - "!**/server/services/backlogsvc/backlogproto/pipeline_mode_test.go"
             - "!**/server/services/backlogsvc/backlog_service_ship.go"
             - "!**/server/services/backlogsvc/backlog_service_ship_status.go"
             - "!**/server/services/summaryrpc/session_summary_service_test.go"

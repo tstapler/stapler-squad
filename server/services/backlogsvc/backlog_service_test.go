@@ -21,6 +21,8 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -882,10 +884,10 @@ func TestListBacklogItems_DefaultView_ShowsDoneButHidesArchived(t *testing.T) {
 	assert.Contains(t, archivedTitles, "archived item for default view", "IncludeArchived:true must reveal archived items")
 }
 
-// ─── backlogItemToProto ───────────────────────────────────────────────────────
+// ─── BacklogItemToProto ───────────────────────────────────────────────────────
 
 // TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMode
-// verifies backlogItemToProto maps a non-default PipelineMode onto the proto
+// verifies BacklogItemToProto maps a non-default PipelineMode onto the proto
 // BacklogItem's optional pipeline_mode field (Story 1.4.5).
 func TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMode(t *testing.T) {
 	t.Parallel()
@@ -895,7 +897,7 @@ func TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMod
 		PipelineMode: "quick",
 	}
 
-	p := backlogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
+	p := backlogproto.BacklogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
 
 	require.NotNil(t, p.PipelineMode)
 	assert.Equal(t, "quick", *p.PipelineMode)
@@ -906,7 +908,7 @@ func TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMod
 // in detail" gap: BacklogStatusEvent.Note (the human-readable reason for a transition,
 // e.g. "auto-reopened after FAIL verdict") and the BacklogProgressNote history (the
 // implementer's report_progress audit trail) were both durably persisted already but
-// never made it onto the wire — backlogItemToProto must now include both.
+// never made it onto the wire — BacklogItemToProto must now include both.
 func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgressNotesPresent(t *testing.T) {
 	t.Parallel()
 	note := "auto-reopened after FAIL verdict"
@@ -922,7 +924,7 @@ func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgres
 			{ID: "pn-1", CriterionIndex: 0, Note: "implemented the dedent fix", Status: "done"},
 		},
 		// [validation.md Gap 2 / Epic 8.7] proves the OTHER read path — the
-		// eager-load -> BacklogItemData.ActivityNotes -> backlogItemToProto
+		// eager-load -> BacklogItemData.ActivityNotes -> BacklogItemToProto
 		// mapper chain — actually carries ActivityNotes, distinct from
 		// get_backlog_item's rendering (Epic 8.6), which never touches this
 		// mapper at all.
@@ -931,7 +933,7 @@ func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgres
 		},
 	}
 
-	p := backlogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
+	p := backlogproto.BacklogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
 
 	require.Len(t, p.StatusEvents, 2)
 	require.NotNil(t, p.StatusEvents[0].Note)
@@ -954,7 +956,7 @@ func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgres
 }
 
 // TestBacklogItemToProto_should_PopulateAllowedTransitions_When_ItemIsOnCustomStage
-// is the regression test for the CRITICAL wire-up bug: backlogItemToProto used
+// is the regression test for the CRITICAL wire-up bug: BacklogItemToProto used
 // to compute AllowedTransitions from a hardcoded, package-level
 // DefaultWorkflowEngine (protoWorkflowEngine) instead of the caller's real
 // s.engine, so any item sitting on a CUSTOM stage always got an empty
@@ -1074,12 +1076,12 @@ func TestCheckWorkStageBudget_should_NeverLog_When_ThresholdIsNil(t *testing.T) 
 	assert.Empty(t, buf.String(), "an item with no configured threshold must never log a budget warning")
 }
 
-// ─── backlogItemSummaryToProto ─────────────────────────────────────────────────
+// ─── BacklogItemSummaryToProto ─────────────────────────────────────────────────
 
 // TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyStatus
 // is the regression test for the empty Force-status dropdown bug: ListBacklogItems
-// (backed by backlogItemSummaryToProto) previously omitted AllowedTransitions
-// entirely, unlike GetBacklogItem (backed by backlogItemToProto). AllowedTransitions
+// (backed by BacklogItemSummaryToProto) previously omitted AllowedTransitions
+// entirely, unlike GetBacklogItem (backed by BacklogItemToProto). AllowedTransitions
 // is a pure function of status, so summary and full protos must always agree.
 func TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyStatus(t *testing.T) {
 	statuses := []domain.BacklogStatus{
@@ -1098,10 +1100,10 @@ func TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyS
 		t.Run(string(status), func(t *testing.T) {
 			engine := workflowengine.NewDefaultWorkflowEngine()
 			summary := &backlogdto.BacklogItemSummary{ID: "item-1", Status: status}
-			summaryProto := backlogItemSummaryToProto(summary, engine, nil)
+			summaryProto := backlogproto.BacklogItemSummaryToProto(summary, engine, nil)
 
 			full := &backlogdto.BacklogItemData{ID: "item-1", Status: string(status)}
-			fullProto := backlogItemToProto(full, engine, nil)
+			fullProto := backlogproto.BacklogItemToProto(full, engine, nil)
 
 			assert.Equal(t, fullProto.AllowedTransitions, summaryProto.AllowedTransitions)
 			assert.NotEmpty(t, summaryProto.AllowedTransitions, "status %q should have outbound transitions", status)
@@ -1111,9 +1113,9 @@ func TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyS
 
 // TestBacklogItemSummaryToProto_should_SetPlanGatingFields is the regression
 // test for the board-card "Approve Plan" flip-to-"Trigger Triage" bug:
-// ListBacklogItems (backed by backlogItemSummaryToProto) previously zero-
+// ListBacklogItems (backed by BacklogItemSummaryToProto) previously zero-
 // valued SkipPlanning/PlanApproved/PlanArtifactsPath/PlanRejectionReason
-// entirely, unlike GetBacklogItem (backed by backlogItemToProto). The web
+// entirely, unlike GetBacklogItem (backed by BacklogItemToProto). The web
 // UI's getAvailableActions (itemActions.ts) derives a ready item's primary
 // card action directly from these fields, so any live-update/resync path
 // that happened to route through the summary conversion (e.g. a second
@@ -1133,7 +1135,7 @@ func TestBacklogItemSummaryToProto_should_SetPlanGatingFields(t *testing.T) {
 		PlanRejectionReason: "needs more detail",
 	}
 	engine := workflowengine.NewDefaultWorkflowEngine()
-	summaryProto := backlogItemSummaryToProto(summary, engine, nil)
+	summaryProto := backlogproto.BacklogItemSummaryToProto(summary, engine, nil)
 
 	full := &backlogdto.BacklogItemData{
 		ID:                  "item-1",
@@ -1143,7 +1145,7 @@ func TestBacklogItemSummaryToProto_should_SetPlanGatingFields(t *testing.T) {
 		PlanArtifactsPath:   "/repo/.stapler-squad/plans/item-1",
 		PlanRejectionReason: "needs more detail",
 	}
-	fullProto := backlogItemToProto(full, engine, nil)
+	fullProto := backlogproto.BacklogItemToProto(full, engine, nil)
 
 	assert.Equal(t, fullProto.SkipPlanning, summaryProto.SkipPlanning)
 	assert.Equal(t, fullProto.PlanApproved, summaryProto.PlanApproved)
@@ -3684,7 +3686,7 @@ func TestTriggerReReview_CapabilitySelfCheckFails_RecordsUnverifiableWithoutAtte
 // TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot verifies that
 // a Note written via report_progress onto the live item's AcceptanceCriteria after
 // the work session's AcSnapshot was captured at spawn time is merged into the
-// snapshot returned by resolveACSnapshot, so TriggerReReview doesn't hand the
+// snapshot returned by ResolveACSnapshot, so TriggerReReview doesn't hand the
 // reviewer a stale, note-less AC list.
 func TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot(t *testing.T) {
 	t.Parallel()
@@ -3693,7 +3695,7 @@ func TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot(t *testing
 
 	workSession := &backlogdto.ItemSessionSummary{AcSnapshot: staleSnapshot}
 
-	result := resolveACSnapshot(workSession, liveAC)
+	result := backlogkernel.ResolveACSnapshot(workSession, liveAC)
 
 	require.Len(t, result, 1)
 	assert.Equal(t, "finished via report_progress", result[0].Note)
@@ -3706,14 +3708,14 @@ func TestResolveACSnapshot_NoWorkSession_ReturnsLiveAC(t *testing.T) {
 	t.Parallel()
 	liveAC := domain.AcCriteriaJSON(`[{"index":0,"text":"Do the thing","status":"done","note":"live note"}]`)
 
-	result := resolveACSnapshot(nil, liveAC)
+	result := backlogkernel.ResolveACSnapshot(nil, liveAC)
 
 	require.Len(t, result, 1)
 	assert.Equal(t, "live note", result[0].Note)
 	assert.Equal(t, domain.AcStatusDone, result[0].Status)
 }
 
-// ─── T-11: Auto-triage, double-trigger guard, itemSessionToProto ─────────────
+// ─── T-11: Auto-triage, double-trigger guard, ItemSessionToProto ─────────────
 
 // TestCreateBacklogItem_SkipsTriageWhenSkipTriageTrue: skip_triage=true → triage_triggered=false,
 // no CreateDirectorySession call.
@@ -3818,7 +3820,7 @@ func TestItemSessionToProto_MapsTriageResult(t *testing.T) {
 	require.NoError(t, loadErr)
 	require.Len(t, sessions, 1)
 
-	proto := itemSessionToProto(sessions[0], nil)
+	proto := backlogproto.ItemSessionToProto(sessions[0], nil)
 	require.NotNil(t, proto.TriageResult, "TriageResult should be populated")
 	assert.Equal(t, "looks good", proto.TriageResult.Summary)
 	require.Len(t, proto.TriageResult.Suggestions, 1)
@@ -3856,7 +3858,7 @@ func TestItemSessionToProto_HandlesInvalidTriageResultJSON(t *testing.T) {
 	require.NotPanics(t, func() {
 		sessions, _ := storage.ListItemSessions(t.Context(), item.ID)
 		if len(sessions) > 0 {
-			proto := itemSessionToProto(sessions[0], nil)
+			proto := backlogproto.ItemSessionToProto(sessions[0], nil)
 			// TriageResult should be nil because JSON was invalid.
 			assert.Nil(t, proto.TriageResult)
 		}
