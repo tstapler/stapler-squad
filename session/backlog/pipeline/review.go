@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/gitprovider"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/vc"
 )
@@ -438,7 +439,7 @@ func BuildReviewCallOptions(diff, codebaseWorkDir string) (systemPrompt string, 
 			headless.CallOptions{
 				WorkDir:        codebaseWorkDir,
 				AllowedTools:   headless.CodebaseReadAllowedTools,
-				PermissionMode: instance.PermissionModeBypassPermissions,
+				PermissionMode: launch.PermissionModeBypassPermissions,
 			},
 			headless.CodebaseReadCallTimeout,
 			"codebase-read"

@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 // TestParseHeadlessVerdictResult_ValidJSON verifies that well-formed JSON is parsed correctly.
@@ -706,7 +707,7 @@ func TestBuildReviewCallOptions_EmptyDiff_ReturnsCodebaseAccessOptionsAndShortTi
 	assert.Equal(t, headless.HeadlessReviewSystemPromptWithCodebaseAccess(), systemPrompt)
 	assert.Equal(t, "/some/worktree", opts.WorkDir)
 	assert.Equal(t, headless.CodebaseReadAllowedTools, opts.AllowedTools)
-	assert.Equal(t, instance.PermissionModeBypassPermissions, opts.PermissionMode)
+	assert.Equal(t, launch.PermissionModeBypassPermissions, opts.PermissionMode)
 	assert.Empty(t, opts.DisallowedTools, "DisallowedTools must be empty now that the Bash grant it backed was reverted (ADR-001 2026-07-15 addendum)")
 	assert.Equal(t, headless.CodebaseReadCallTimeout, callTimeout)
 	assert.Equal(t, "codebase-read", path)
