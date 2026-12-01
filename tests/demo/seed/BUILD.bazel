@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "seed_lib",
@@ -27,4 +28,18 @@ filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
     visibility = ["//tools/bzl/scandata:__pkg__"],
+)
+
+go_test(
+    name = "seed_test",
+    srcs = ["main_test.go"],
+    embed = [":seed_lib"],
+    deps = [
+        "//proto/session/v1:sessionv1_go",
+        "//proto/session/v1:sessionv1connect_go",
+        "//server/services/backlogsvc",
+        "//session",
+        "//tests/demo/scenario",
+        "@com_connectrpc_connect//:connect",
+    ],
 )
