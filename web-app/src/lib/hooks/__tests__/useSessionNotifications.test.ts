@@ -16,16 +16,20 @@
  */
 
 import { renderHook, act } from "@testing-library/react";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 
 // ── Mocks ──────────────────────────────────────────────────────────────────
 
 jest.mock("@connectrpc/connect", () => ({
+  ...jest.requireActual("@connectrpc/connect"),
   createClient: jest.fn(),
 }));
 
 jest.mock("@connectrpc/connect-web", () => ({
   createConnectTransport: jest.fn(),
 }));
+
+jest.mock("@/lib/api/transport", () => ({ getConnectTransport: jest.fn() }));
 
 jest.mock("@/gen/session/v1/session_pb", () => ({
   SessionService: {},
@@ -573,6 +577,31 @@ describe("useSessionNotifications", () => {
 
       expect(mockAddToHistoryOnly).toHaveBeenCalledWith(
         expect.objectContaining({ isPendingDecision: false }),
+      );
+    });
+  });
+
+  describe("focus window", () => {
+    it.each([
+      ["another device", () => Promise.reject(new ConnectError("no", Code.PermissionDenied)),
+        "Focus Window works only in a browser on the computer running Stapler Squad."],
+      ["an unsuccessful reply", () => Promise.resolve({ success: false, message: "Application 'Code' is not running" }),
+        "Application 'Code' is not running"],
+      ["a failed call", () => Promise.reject(new Error("offline")), "Could not focus the window."],
+    ])("tells the user when the request meets %s", async (_name, focusWindow, message) => {
+      jest.spyOn(console, "warn").mockImplementation(() => {});
+      (createClient as jest.Mock).mockReturnValue({ focusWindow });
+      const { result } = renderHook(() => useSessionNotifications({ enableAudio: false }));
+      act(() => {
+        result.current({ ...makeEvent(NT.WARNING), metadata: { source_app: "Code" } });
+      });
+
+      await act(async () => {
+        await mockAddNotification.mock.calls[0][0].onFocusWindow();
+      });
+
+      expect(mockAddNotification).toHaveBeenLastCalledWith(
+        expect.objectContaining({ title: "Focus Window", message }),
       );
     });
   });
