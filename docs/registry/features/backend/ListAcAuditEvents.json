@@ -5,10 +5,10 @@
   "method": "ListAcAuditEvents",
   "protoFile": "proto/session/v1/backlog.proto",
   "markerFound": true,
-  "handlerFile": "server/services/backlogsvc/ac_audit.go",
+  "handlerFile": "server/services/backlogsvc/reads/ac_audit.go",
   "tested": true,
   "testIds": [
     "TestListAcAuditEvents_should_ReturnTrailOldestFirst"
   ],
-  "lastModified": "2026-11-09T16:27:32.800538989-08:00"
+  "lastModified": "2026-12-01T02:12:21.265882451-08:00"
 }

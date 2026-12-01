@@ -73,7 +73,7 @@ func TestVNCProxyHandler_VNCPortZero_Returns503(t *testing.T) {
 	inst := newTestInstanceForVNC(t)
 
 	// Verify precondition: noop VNC manager returns Port()==0.
-	if inst.VNCManager().Port() != 0 {
+	if inst.Display().VNCManager().Port() != 0 {
 		t.Skip("VNC is running on this host with a non-zero port; skipping 503 path test")
 	}
 

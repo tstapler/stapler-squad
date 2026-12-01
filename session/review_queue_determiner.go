@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // waitingForAgentStuckThreshold bounds how long the no-controller path trusts
@@ -63,7 +64,7 @@ type StatusDeterminer interface {
 	Determine(
 		inst *instance.Instance,
 		content string,
-		statusInfo instance.InstanceStatusInfo,
+		statusInfo statusmgr.InstanceStatusInfo,
 		detector detection.TerminalDetector,
 		opts DeterminerOptions,
 	) DetectionResult
@@ -158,7 +159,7 @@ func (d *DefaultStatusDeterminer) checkUncommitted(inst *instance.Instance, v *v
 func (d *DefaultStatusDeterminer) Determine(
 	inst *instance.Instance,
 	content string,
-	statusInfo instance.InstanceStatusInfo,
+	statusInfo statusmgr.InstanceStatusInfo,
 	detector detection.TerminalDetector,
 	opts DeterminerOptions,
 ) DetectionResult {
@@ -212,7 +213,7 @@ func (d *DefaultStatusDeterminer) Determine(
 
 // determineFromController handles sessions with an active controller. It reports true when
 // the session should be removed from the queue.
-func (d *DefaultStatusDeterminer) determineFromController(inst *instance.Instance, statusInfo instance.InstanceStatusInfo, opts DeterminerOptions, v *verdict) (remove bool) {
+func (d *DefaultStatusDeterminer) determineFromController(inst *instance.Instance, statusInfo statusmgr.InstanceStatusInfo, opts DeterminerOptions, v *verdict) (remove bool) {
 	// Status-based conditions (approval, input required, error) take priority over idle
 	// state: they are explicit user prompts, even if terminal activity looks "active".
 	// PendingApprovals counts alongside StatusNeedsApproval because the controller may

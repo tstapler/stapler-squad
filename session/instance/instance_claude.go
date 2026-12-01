@@ -20,7 +20,7 @@ import (
 )
 
 // claudeExtension holds Claude Code conversation-resume session state.
-// Unlike piExtension (instance_pi_status.go), this is populated for a
+// Unlike the pi state (session/pisession), this is populated for a
 // session regardless of Program -- e.g. HistoryLinker and AgyAdapter (Import)
 // populate claudeSession for non-claude programs too, and initTmuxSession
 // (instance_tmux.go) reads claudeSession unconditionally before dispatching

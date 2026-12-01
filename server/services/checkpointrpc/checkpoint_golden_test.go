@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 var updateCheckpointGolden = flag.Bool("update-checkpoint-golden", false, "rewrite testdata/checkpoint.golden")
@@ -71,7 +72,7 @@ func TestCheckpointGolden(t *testing.T) {
 	clearState("loader-error", "golden-cp")
 	svc.SetLoadInstancesFn(func() ([]*instance.Instance, error) { return []*instance.Instance{inst}, nil })
 	clearState("loader", "golden-cp")
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{inst})
 	svc.SetPoller(poller)
 	list("poller", "golden-cp")

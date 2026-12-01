@@ -172,7 +172,7 @@ func (i *Instance) PreviewBlocked() bool {
 // PreviewContext(ctx) with the loop's own cancellable ctx instead — an
 // in-flight Preview() call here previously blocked the driver goroutine from
 // ever reaching its `defer cancel()` on stop, leaking the capture-pane
-// subprocess across StopSessionDriver/Destroy().
+// subprocess across Driver().Stop/Destroy().
 func (i *Instance) Preview() (string, error) {
 	if i.PreviewBlocked() {
 		return "", nil
@@ -225,7 +225,7 @@ func (i *Instance) CapturePaneContentFinal() (string, error) {
 // caller that cancels ctx can kill an already-running capture-pane process
 // rather than only giving up on waiting for it. Used by the SessionDriver
 // polling loop (session_driver.go), whose stop channel needs to interrupt a
-// capture already in flight so StopSessionDriver's bounded join can't stall
+// capture already in flight so Driver().Stop's bounded join can't stall
 // on a stuck subprocess — see runGatedWith's doc comment in
 // session/tmux/exec_gate.go for why the gate's own timeout doesn't cover
 // this. Falls back to the plain, non-cancellable Preview() for backends that

@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 var updateNotifyGolden = flag.Bool("update-notify-golden", false, "rewrite testdata/notify_slack_payloads.golden")
@@ -178,7 +179,7 @@ func TestSendNotification_ShouldRateLimitByRequestedIDAndPublishNothing_WhenBurs
 	published, _ := bus.Subscribe(ctx)
 	// A zero refill rate makes the single burst token the whole budget.
 	ns := NewNotificationService(NewNotificationRateLimiter(0, 1), bus)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{{Title: "noisy", UUID: "uuid-noisy"}})
 	ns.SetReviewQueuePoller(poller)
 

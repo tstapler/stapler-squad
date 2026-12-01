@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
@@ -137,7 +138,7 @@ func (h *goalHandlers) setSessionGoal(ctx context.Context, req mcpgo.CallToolReq
 	}
 
 	// Parse tasks array if provided.
-	var tasks []instance.TaskNode
+	var tasks []sessiongoal.TaskNode
 	if tasksRaw, ok := args["tasks"]; ok && tasksRaw != nil {
 		b, err := json.Marshal(tasksRaw)
 		if err != nil {
@@ -148,7 +149,7 @@ func (h *goalHandlers) setSessionGoal(ctx context.Context, req mcpgo.CallToolReq
 		}
 	}
 
-	if err := instance.ValidateTaskDepth(tasks, 1); err != nil {
+	if err := sessiongoal.ValidateTaskDepth(tasks, 1); err != nil {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
@@ -173,7 +174,7 @@ func (h *goalHandlers) setSessionGoal(ctx context.Context, req mcpgo.CallToolReq
 
 	// Update in-memory cache if the instance is loaded.
 	if resolvedInst != nil {
-		resolvedInst.SetSessionGoalCached(goalData)
+		resolvedInst.Goal().SetCached(goalData)
 		if h.eventBus != nil {
 			h.eventBus.Publish(events.NewSessionUpdatedEvent(resolvedInst, []string{"goal"}))
 		}
@@ -247,7 +248,7 @@ func (h *goalHandlers) updateSessionTask(ctx context.Context, req mcpgo.CallTool
 	if !ok || newStatus == "" {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "status is required", ""), nil
 	}
-	if !instance.IsValidTaskStatus(newStatus) {
+	if !sessiongoal.IsValidTaskStatus(newStatus) {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid status %q: must be one of pending, in_progress, done, blocked", newStatus), ""), nil
 	}
 
@@ -277,7 +278,7 @@ func (h *goalHandlers) updateSessionTask(ctx context.Context, req mcpgo.CallTool
 	// Update in-memory cache.
 	inst, _ := h.findInstanceByUUID(callerUUID)
 	if inst != nil {
-		inst.SetSessionGoalCached(updatedGoal)
+		inst.Goal().SetCached(updatedGoal)
 		if h.eventBus != nil {
 			h.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"goal"}))
 		}
@@ -389,7 +390,7 @@ func (h *goalHandlers) findInstanceByUUID(uuid string) (*instance.Instance, *mcp
 // isValidGoalStatus returns true if s is a recognized goal status value.
 func isValidGoalStatus(s string) bool {
 	switch s {
-	case instance.GoalStatusIdle, instance.GoalStatusWorking, instance.GoalStatusBlocked, instance.GoalStatusDone:
+	case sessiongoal.GoalStatusIdle, sessiongoal.GoalStatusWorking, sessiongoal.GoalStatusBlocked, sessiongoal.GoalStatusDone:
 		return true
 	}
 	return false

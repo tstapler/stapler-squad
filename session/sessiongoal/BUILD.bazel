@@ -1,0 +1,36 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "sessiongoal",
+    srcs = ["goal.go"],
+    importpath = "github.com/tstapler/stapler-squad/session/sessiongoal",
+    visibility = ["//visibility:public"],
+    deps = ["//session/ptyio"],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":sessiongoal",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "sessiongoal_test",
+    srcs = [
+        "goal_test.go",
+        "main_test.go",
+    ],
+    embed = [":sessiongoal"],
+    deps = ["//session/internal/sessiontest"],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

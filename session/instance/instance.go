@@ -17,22 +17,26 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/ansi"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
-	"github.com/tstapler/stapler-squad/session/cdp"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/display"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/restartguard"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tymux"
-	"github.com/tstapler/stapler-squad/session/vnc"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -459,17 +463,11 @@ type Instance struct {
 	// (claudeSession/claudeSessionMu/conversationClearedAt), embedded
 	// anonymously so those fields stay accessible as i.claudeSession etc.
 	// See claudeExtension's doc comment (instance_claude.go) for why this is
-	// always populated regardless of Program, unlike piExtension below.
+	// always populated regardless of Program, unlike piState below.
 	claudeExtension
 
-	// piExtension holds pi-coding-agent controller and session state
-	// (piSession/piSessionMu/piStatusSrc/piStatusStartMu), embedded
-	// anonymously so those fields stay accessible as i.piSession etc. See
-	// piExtension's doc comment (instance_pi_status.go) -- it implements
-	// programExtension so StartController/StopController
-	// (instance_controller.go) dispatch to it instead of growing another
-	// if-branch.
-	piExtension
+	// piState holds the pi session data and status source; reach it through Pi().
+	piState pisession.State
 
 	// Review queue integration for tracking sessions needing attention
 	reviewQueue *queue.ReviewQueue
@@ -498,7 +496,7 @@ type Instance struct {
 	notifier InstanceNotifier
 
 	// controllerManager owns the claudectl.ClaudeController and InstanceStatusManager references.
-	controllerManager ControllerManager
+	controllerManager statusmgr.ControllerManager
 
 	// Instance type and management metadata
 	// InstanceType indicates whether this is a squad-managed or external instance
@@ -534,15 +532,8 @@ type Instance struct {
 	claudeTrustStoreImpl claudeTrustStore
 	// gitManager owns the git worktree and diff stats.
 	gitManager gitwt.Manager
-	// vncManager owns the Xvfb + x11vnc lifecycle for this session.
-	// Always non-nil after NewInstance() — on unsupported platforms or missing deps,
-	// a no-op manager is returned. VNCManager() returns it for external access.
-	vncManager vnc.VNCProcessManager
-	// cdpManager owns the Chrome DevTools Protocol screencast lifecycle for this
-	// session. Always non-nil after NewInstance() — when Chrome is absent, a
-	// no-op manager is returned. CDPManager() returns it for external access.
-	cdpManager cdp.CDPStreamManager
-
+	// displayState owns the VNC and CDP managers; use Display().
+	displayState display.State
 	// tagManager provides CRUD operations for session tags.
 	// Backed by a pointer to Instance.Tags for zero-sync compatibility with
 	// callers that read inst.Tags directly.
@@ -550,7 +541,7 @@ type Instance struct {
 
 	// altScreenTracker is a stateful scanner over this instance's PTY output
 	// stream (see ObserveAltScreenTransition), not observable state itself --
-	// excluded from InstanceSnapshot like gitManager/vncManager/cdpManager
+	// excluded from InstanceSnapshot like gitManager/displayState
 	// above. Its own internal state is not mu-guarded; callers must serialize
 	// ObserveAltScreenTransition calls for a given instance (one logical PTY
 	// output stream has one writer at a time).
@@ -629,52 +620,19 @@ type Instance struct {
 	// Use sendSyncErr / send for writes and Snapshot() for reads.
 	// Not reentrant: fn passed to sendSyncErr must not call sendSyncErr or Snapshot.
 	mu sync.RWMutex
-	// driverRunning tracks whether a SessionDriver goroutine is active for this instance.
-	// Guarded by CompareAndSwap — see StartSessionDriver.
-	driverRunning atomic.Bool
 	// retryInFlight guards every restart path (automated backoff-expiry,
 	// restart-grace, manual RetryNow) against running concurrently for the
 	// same instance. Claimed inside restartForRetry via CAS; the only other
 	// claimant is HotRestoreIfLive, so it cannot interleave with a restart.
-	// See session/retry_state.go's restartForRetry.
+	// See restartForRetry (session/driver).
 	retryInFlight atomic.Bool
 	// hotRestoreMu serializes HotRestoreIfLive for this instance.
 	hotRestoreMu deadlock.Mutex
 	// hotAttaching is set for the duration of a HotRestoreIfLive Start: the backing
 	// process pre-exists the attempt, so a failed Start must release it, never kill it.
 	hotAttaching atomic.Bool
-	// driverStopper carries the stop/done signaling pair for the current
-	// SessionDriver run, if one has ever been started. Set by StartSessionDriver,
-	// read by StopSessionDriver (called from Destroy) to signal and join the
-	// driver goroutine so it cannot outlive Destroy().
-	driverStopper atomic.Pointer[sessionDriverStopper]
-	// driverMu serializes StartSessionDriver/StopSessionDriver access to
-	// driverRunning/driverStopper/driverDestroyed as one atomic unit. Without
-	// it, CreateSession's async initialization goroutine (which calls
-	// instance.Start(true) and StartSessionDriver well after the RPC has
-	// already returned and the instance is discoverable via
-	// FindLiveInstance — see server/services/session_service.go) can call
-	// StartSessionDriver *after* a fast-following DeleteSession's Destroy()
-	// has already run StopSessionDriver and found no stopper yet, orphaning a
-	// driver goroutine that nothing will ever signal to stop.
-	driverMu sync.Mutex
-	// driverDestroyed is set by StopSessionDriver (called from Destroy)
-	// while holding driverMu, and checked by StartSessionDriver under the
-	// same lock: once an instance has been destroyed, no later
-	// StartSessionDriver call may spawn a new driver goroutine for it, no
-	// matter how late that call arrives relative to Destroy().
-	driverDestroyed bool
-	// driverGoroutines counts live driver goroutines (the initial one plus any
-	// restartForRetry continuation) so driverRunning clears only when the last
-	// one exits. Guarded by driverMu, like driverRunning's transitions.
-	driverGoroutines int
-	// driverWG tracks the SessionDriver goroutine (runSessionDriver or its
-	// handleDriverFailure-spawned restart) so tests can join it before
-	// t.TempDir() cleanup runs via JoinSessionDriver. StopSessionDriver
-	// (called from Destroy) is the production stop/signal mechanism;
-	// driverWG exists only so tests that don't call Destroy can still wait
-	// for the goroutine to finish before their tempdir is removed.
-	driverWG sync.WaitGroup
+	// driverState owns the SessionDriver slot, stop signal and join; use Driver().
+	driverState driverrun.State
 	// hibernateWG tracks the hibernateProcessLocked/resumeFromHibernationLocked
 	// goroutines so tests can join them before t.TempDir() cleanup runs.
 	// See JoinHibernation.
@@ -697,23 +655,16 @@ type Instance struct {
 	// which can lag well behind Destroy() returning) notices on its very next
 	// driverPollInterval tick and exits immediately instead of continuing to
 	// call SendKeys/AcquireExecSlot against a torn-down session, as a
-	// defense-in-depth fallback alongside driverStopper's proactive
+	// defense-in-depth fallback alongside Driver().Stop's proactive
 	// cancellation. Zero-value safe (false) so the many `&Instance{}`
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
 
-	// sessionGoal is the cached goal state for this session.
-	// Always use GetSessionGoal/SetSessionGoalCached accessors.
-	sessionGoal ptyio.Locked[*SessionGoalData]
+	// goalState is the cached goal; use Goal().
+	goalState sessiongoal.State
 
-	// restartCount and recentRestartTimes track rapid restarts for storm detection.
-	restartCount       int64
-	recentRestartTimes []time.Time
-	restartMu          deadlock.Mutex
-	// restartStormUntil blocks further Start() attempts until this time once
-	// trackRestartRate observes a crash loop (see its doc comment) — zero
-	// means no active cooldown.
-	restartStormUntil time.Time
+	// restartGuard blocks Start() once a crash loop is observed.
+	restartGuard restartguard.Guard
 
 	// restartTriggerMu serializes every setter that can trigger a restart on an
 	// Active instance (SwitchProgram, SetAutoApprove) so a manual program-switch
@@ -1149,9 +1100,9 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 
 	// Initialize the VNC manager (noop when deps are absent or platform is not Linux).
 	cfg := config.LoadConfig()
-	instance.initVNCManager(cfg)
+	instance.Display().InitVNC(cfg)
 	// Initialize the CDP manager (noop when Chrome is absent on any platform).
-	instance.initCDPManager(cfg)
+	instance.Display().InitCDP(cfg)
 
 	FinishInstanceConstruction(instance)
 	if opts.GitHubPRNumber > 0 {
@@ -1274,19 +1225,6 @@ func (i *Instance) finishFirstTimeSetup() error {
 	return nil
 }
 
-// GetSessionGoal returns a thread-safe shallow copy of the current SessionGoalData (nil if not set).
-// A copy is returned so callers cannot mutate the shared struct.
-func (i *Instance) GetSessionGoal() *SessionGoalData {
-	var result *SessionGoalData
-	i.sessionGoal.Read(func(g *SessionGoalData) {
-		if g != nil {
-			copy := *g // shallow copy — Tasks slice is immutable after set
-			result = &copy
-		}
-	})
-	return result
-}
-
 // HasGitHubPR reports whether a GitHub PR has been associated with this session.
 // Safe for use from any goroutine.
 func (i *Instance) HasGitHubPR() bool {
@@ -1306,13 +1244,6 @@ func (i *Instance) SetContextHealth(v domain.ContextHealthVerdict) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
 		setContextHealthLocked(s, v)
 		return nil
-	})
-}
-
-// SetSessionGoalCached atomically updates the in-memory sessionGoal cache.
-func (i *Instance) SetSessionGoalCached(g *SessionGoalData) {
-	i.sessionGoal.Write(func(sg **SessionGoalData) {
-		*sg = g
 	})
 }
 
@@ -1410,10 +1341,10 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	log.Info("starting instance", "session", i.Title, "path", i.Path, "program", i.Program, "first_time_setup", firstTimeSetup)
 
 	if !firstTimeSetup {
-		if err := i.checkRestartStorm(); err != nil {
+		if err := i.restartGuard.Check(func() string { return i.Title }); err != nil {
 			return err
 		}
-		i.trackRestartRate()
+		i.restartGuard.Track(func() string { return i.Title })
 	}
 
 	if i.Title == "" {
@@ -1485,8 +1416,8 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			everHadHistory := i.EverHadConversationHistory
 			i.claudeSessionMu.RUnlock()
 			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, everHadHistory)
-			i.startVNCDisplay(context.Background())
-			i.allocateCDPPort()
+			i.Display().StartVNCDisplay(context.Background())
+			i.Display().AllocateCDPPort()
 			i.applyLaunchEnv()
 			if err := i.pm().Start(startPath); err != nil {
 				setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
@@ -1511,8 +1442,8 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 		} else {
 			// HotRestore: tmux never died, so nothing was ever at risk of loss.
 			reviveOutcome = domain.ReviveOutcomeResumeLive
-			i.startVNCDisplay(context.Background())
-			i.allocateCDPPort()
+			i.Display().StartVNCDisplay(context.Background())
+			i.Display().AllocateCDPPort()
 			workDir := i.GetPath()
 			if i.gitManager.HasWorktree() {
 				workDir = i.gitManager.GetWorktreePath()
@@ -1611,8 +1542,8 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 				return setupErr
 			}
 		} else {
-			i.startVNCDisplay(context.Background())
-			i.allocateCDPPort()
+			i.Display().StartVNCDisplay(context.Background())
+			i.Display().AllocateCDPPort()
 			i.applyLaunchEnv()
 			if err := i.pm().Start(startPath); err != nil {
 				if i.gitManager.HasWorktree() {
@@ -1652,8 +1583,8 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i.snapshot.Store(snap)
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
 
-	i.startVNCServer(context.Background())
-	i.startCDP(context.Background())
+	i.Display().StartVNCServer(context.Background())
+	i.Display().StartCDP(context.Background())
 	log.ForSession(i.Title).Info("session started", "first_time_setup", firstTimeSetup)
 	log.Debug("skipping controller startup, will be started after wiring", "session", i.Title, "firstTimeSetup", firstTimeSetup)
 
@@ -1668,8 +1599,8 @@ func (i *Instance) cleanupAfterFailedStart(firstTimeSetup bool) error {
 	if firstTimeSetup {
 		return i.Kill()
 	}
-	i.stopVNC()
-	i.stopCDP()
+	i.Display().StopVNC()
+	i.Display().StopCDP()
 	// A session that ran before this attempt is released, not killed.
 	if r, ok := proccontract.CapabilityOf[proccontract.AdoptedSessionReleaser](i.pm()); ok && r.ReleaseAdoptedSession() {
 		return nil
@@ -1707,7 +1638,7 @@ func (i *Instance) CheckWorktreeRemovable() error {
 	return nil
 }
 
-// destroyChainTimeout bounds Destroy()'s stopVNC/stopCDP/KillSession/
+// destroyChainTimeout bounds Destroy()'s StopVNC/StopCDP/KillSession/
 // CleanupWorktree chain so a hung subsystem (e.g. a wedged x11vnc/CDP
 // process, or a git worktree removal stuck on a locked index) can't block
 // Destroy() indefinitely. KillSession's own tmux subprocess is already
@@ -1748,7 +1679,7 @@ func (i *Instance) destroy(force bool) error {
 	// every single non-pi session's destroy; nil-checked since not every
 	// deployment wires SetPiExtensionHealthForgetter (e.g. tests).
 	if programkind.IsPi(i.Program) {
-		if forgetter := getPiExtensionHealthForgetter(); forgetter != nil {
+		if forgetter := pisession.PiExtensionHealthForgetter(); forgetter != nil {
 			forgetter(i.GetStableID())
 		}
 	}
@@ -1762,13 +1693,13 @@ func (i *Instance) destroy(force bool) error {
 	// instance.Start(true) and StartSessionDriver after this Destroy() call
 	// begins (the instance is discoverable via FindLiveInstance well before
 	// that goroutine finishes — see server/services/session_service.go's
-	// CreateSession trackCleanup goroutine). Calling StopSessionDriver here
+	// CreateSession trackCleanup goroutine). Calling Driver().Stop here
 	// unconditionally — even while started is still false — sets
-	// driverDestroyed so a StartSessionDriver call arriving later for this
+	// the destroyed mark so a StartSessionDriver call arriving later for this
 	// instance refuses to start a driver goroutine that nothing would ever
 	// be able to stop, so it cannot keep polling Preview() (and thus
 	// re-resolving config via the tmux exec gate) after Destroy() returns.
-	StopSessionDriver(i)
+	i.Driver().Stop()
 
 	if !i.started.Load() {
 		// If instance was never started, just return success
@@ -1790,7 +1721,7 @@ func (i *Instance) destroy(force bool) error {
 	}
 }
 
-// destroyChain runs the actual stopVNC/stopCDP/KillSession/CleanupWorktree
+// destroyChain runs the actual StopVNC/StopCDP/KillSession/CleanupWorktree
 // teardown sequence. Split out of Destroy() so it can be bounded by
 // destroyChainTimeout without losing track of the goroutine it runs in.
 func (i *Instance) destroyChain(force bool) error {
@@ -1798,9 +1729,9 @@ func (i *Instance) destroyChain(force bool) error {
 	// doc comment. No-op for local sessions (always nil there).
 	i.stopRemoteApprovalRelay()
 	// Stop VNC before killing tmux (x11vnc must stop before Xvfb).
-	i.stopVNC()
+	i.Display().StopVNC()
 	// Stop CDP screencast goroutines and clean up wrapper scripts.
-	i.stopCDP()
+	i.Display().StopCDP()
 
 	var errs []error
 
@@ -2299,29 +2230,13 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	// Suppress pi's --session resume injection (buildLaunchCommand reads
-	// i.piSession directly for piProgram, unlike claude's explicit
-	// claudeSessionID param) unless both IsPi(i.Program) and the pi-support
-	// feature flag are true — mirroring the claudeSessionID capture above's
-	// gating intent. The field itself is restored afterward rather than
-	// cleared outright, so a stale piSession isn't lost if the flag is later
-	// re-enabled.
-	//
-	// Guarded by piSessionMu (not i.mu), mirroring claudeSessionMu's usage:
-	// this used to rely on Stop() always having joined SetPiSessionID's only
-	// writer goroutine before Restart reached this code, an argument Bug 2
-	// broke (a disabled flag could skip stopPiStatusSource entirely, leaving
-	// that goroutine alive). The lock makes this safe structurally instead.
-	i.piSessionMu.Lock()
-	restorePiSession := i.piSession
-	if !programkind.IsPi(i.Program) || !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) {
-		i.piSession = nil
-	}
-	i.piSessionMu.Unlock()
+	// Suppress pi's --session resume injection (the launch builder reads the pi
+	// session ID itself, unlike claude's explicit claudeSessionID param) unless
+	// pi is supported for this program, mirroring the claudeSessionID capture
+	// above's gating intent.
+	restorePiSession := i.piState.Suppress(!i.piState.Supported(i.Program))
 	command := i.launchCommand(claudeSessionID)
-	i.piSessionMu.Lock()
-	i.piSession = restorePiSession
-	i.piSessionMu.Unlock()
+	restorePiSession()
 
 	i.LaunchCommand = command.ShellString()
 

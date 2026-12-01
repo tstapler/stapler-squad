@@ -522,9 +522,9 @@ func observeDeadPane(title string, src stopSource, exitCode int, exitSignal stri
 // exited abnormally outside the startup grace window. Auto-refresh: attempt
 // the same kill+cold-restore respawn used inside the grace window for every
 // crash, not just ones right after a restart. This is safe unconditionally
-// because Start(false) already runs through checkRestartStorm/trackRestartRate
-// (session/instance_tmux.go) -- a genuine crash loop trips that breaker and
-// refuses to restart, so this can't spin forever forking tmux subprocesses.
+// because Start(false) runs the breaker's Check/Track (startLocked in
+// session/instance/instance.go, breaker in session/restartguard/guard.go) -- a
+// genuine crash loop trips it, so this can't spin forever forking tmux subprocesses.
 // Only give up and surface a user-visible Crashed banner once the respawn
 // attempt itself fails.
 func handleCrashedPane(instance *instance.Instance, exitCode int, exitSignal string, result *HealthCheckResult) {

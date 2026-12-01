@@ -34,6 +34,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 const charWait = 10 * time.Second
@@ -142,7 +143,7 @@ func newCharEnv(t *testing.T, withPoller bool) *charEnv {
 	e.svc = NewSessionService(e.storage, e.bus)
 	t.Cleanup(func() { e.svc.Shutdown() })
 	if withPoller {
-		e.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+		e.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 		e.svc.SetReviewQueuePoller(e.poller)
 	}
 

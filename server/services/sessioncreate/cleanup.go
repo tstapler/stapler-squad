@@ -47,14 +47,14 @@ func CleanupPartialCreation(instance *instancepkg.Instance, force bool) error {
 	}
 
 	// BUG-099: this branch never called Destroy(), so it never called
-	// StopSessionDriver — leaving a SessionDriver goroutine the async
+	// Driver().Stop — leaving a SessionDriver goroutine the async
 	// creation pipeline was still racing to start completely unstoppable.
 	// Call it unconditionally, mirroring Destroy()'s own top-of-function
 	// call, so any StartSessionDriver arriving after this point refuses to
-	// start (driverDestroyed). See docs/bugs/fixed/BUG-099-*.md.
-	instancepkg.StopSessionDriver(instance)
+	// start (the destroyed mark). See docs/bugs/fixed/BUG-099-*.md.
+	instance.Driver().Stop()
 
-	// Re-check Started() immediately after StopSessionDriver: if a
+	// Re-check Started() immediately after Driver().Stop: if a
 	// concurrent Instance.Start() completed while we were stopping the
 	// driver, the instance is now fully started and must go through
 	// Destroy()'s full teardown (VNC/CDP, diff-stats, EventStopped) instead
