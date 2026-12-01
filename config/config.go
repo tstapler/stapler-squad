@@ -1137,7 +1137,7 @@ func (c *Config) WorkflowAttachmentDirOrDefault() (string, error) {
 }
 
 // PromptCacheDirOrDefault returns the resolved directory for temp-file-backed
-// session launch prompts (see Instance.promptArg). "prompt-cache" under
+// session launch prompts (see session/launch's promptArg). "prompt-cache" under
 // GetConfigDir() — see HibernationCheckpointDirOrDefault's doc comment for why
 // this routes through GetConfigDir() rather than a hardcoded ~/.stapler-squad path.
 func (c *Config) PromptCacheDirOrDefault() (string, error) {

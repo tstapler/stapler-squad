@@ -471,6 +471,21 @@ linters:
             - github.com/tstapler/stapler-squad/session/programkind$
             - github.com/tstapler/stapler-squad/session/statusmgr$
             - github.com/tstapler/stapler-squad/telemetry$
+        # session/launch builds a session's launch command from an Input value; it never imports
+        # session, session/instance or server.
+        isolate_launch:
+          list-mode: strict
+          files:
+            - "**/session/launch/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/localtoken$
+            - github.com/tstapler/stapler-squad/session/launchcmd$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/writelease$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -792,6 +807,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/headless
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/launch$
             - github.com/tstapler/stapler-squad/session/panereply
             - github.com/tstapler/stapler-squad/session/prpoller
             - github.com/tstapler/stapler-squad/session/queue
@@ -1593,6 +1609,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/headless$
             - github.com/tstapler/stapler-squad/session/importer$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/launch$
             - github.com/tstapler/stapler-squad/session/proccontract$
             - github.com/tstapler/stapler-squad/session/programkind$
             - github.com/tstapler/stapler-squad/session/repopath$
@@ -1754,6 +1771,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git
             - github.com/tstapler/stapler-squad/session/hostclaim
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/launch$
             - github.com/tstapler/stapler-squad/session/sessiongoal$
             - github.com/tstapler/stapler-squad/session/writelease
             - github.com/tstapler/stapler-squad/session/itemlink
@@ -1788,6 +1806,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/itemlink$
+            - github.com/tstapler/stapler-squad/session/launch$
           deny:
             - pkg: github.com/tstapler/stapler-squad/server/services
               desc: "the composition root supplies services through ports"

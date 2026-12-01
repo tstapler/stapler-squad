@@ -35,6 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/prpoller"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/scrollback"
@@ -180,7 +181,7 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 	prevProofs := approvals.DefaultMcpProofs()
 	t.Cleanup(func() {
 		approvals.SetDefaultMcpProofs(prevProofs)
-		instance.SetMCPProofProvider(nil)
+		launch.SetMCPProofProvider(nil)
 	})
 	// wireDepsIntoServer unconditionally calls SessionService.SetLifecycleContext,
 	// which starts CapacityMonitor's real Anthropic/Gemini QueryLimits polling

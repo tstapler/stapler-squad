@@ -1,4 +1,4 @@
-package instance
+package launch
 
 import (
 	"bytes"
@@ -29,10 +29,10 @@ func TestChoosePromptDelivery(t *testing.T) {
 	// Every launch builder is an agent kind; an unrecognised program has no builder
 	// and so is covered by promptChannelNone below.
 	channels := map[string]promptChannel{"unrecognised": promptChannelNone}
-	for _, b := range launchBuilders {
+	for _, b := range builders {
 		channels[fmt.Sprintf("%T", b)] = b.PromptChannel()
 	}
-	require.Equal(t, promptChannelArgv, (&claudeLaunchBuilder{}).PromptChannel())
+	require.Equal(t, promptChannelArgv, (&claudeBuilder{}).PromptChannel())
 
 	for name, ch := range channels {
 		for _, mode := range modes {
@@ -167,15 +167,16 @@ func TestLargePromptReachesAgentByteIdentical(t *testing.T) {
 			t.Run(rname+"/"+tc.name, func(t *testing.T) {
 				agent := newFakeAgent(t)
 				prompt := awkwardPrompt(tc.size)
-				inst := &Instance{Program: agent.path, OneShot: tc.oneShot, Prompt: prompt, UUID: "e2e-" + rname + "-" + tc.name}
-				t.Cleanup(inst.cleanupPromptFile)
+				var s State
+				in := Input{ConfiguredProgram: agent.path, OneShot: tc.oneShot, Prompt: prompt, PromptKey: "e2e-" + rname + "-" + tc.name}
+				t.Cleanup(s.CleanupPromptFile)
 				mode := promptInteractive
 				if tc.oneShot {
 					mode = promptNonInteractive
 				}
 				require.Equal(t, tc.delivery, choosePromptDelivery(promptChannelArgv, mode, len(prompt)))
 
-				cmd := inst.launchCommand("")
+				cmd := s.Command(in)
 				run(t, cmd)
 
 				switch tc.delivery {
@@ -221,24 +222,25 @@ func lastArg(t *testing.T, a fakeAgent) string {
 }
 
 func TestReferenceFilePromptIsStableAcrossRelaunches(t *testing.T) {
-	inst := &Instance{Program: "claude", Prompt: awkwardPrompt(launchcmd.MaxArgBytes + 10), UUID: "relaunch-stable"}
-	t.Cleanup(inst.cleanupPromptFile)
+	var s State
+	in := Input{ConfiguredProgram: "claude", Prompt: awkwardPrompt(launchcmd.MaxArgBytes + 10), PromptKey: "relaunch-stable"}
+	t.Cleanup(s.CleanupPromptFile)
 
-	first := inst.launchCommand("").ShellString()
-	second := inst.launchCommand("").ShellString()
+	first := s.Command(in).ShellString()
+	second := s.Command(in).ShellString()
 
 	assert.Equal(t, first, second, "a relaunch must reuse the same prompt file")
 	assert.Equal(t, 1, strings.Count(first, "--add-dir"))
 }
 
 func TestLargePromptFileRemovedOnCleanup(t *testing.T) {
-	inst := &Instance{Program: "claude", OneShot: true, Prompt: awkwardPrompt(launchcmd.MaxArgBytes), UUID: "cleanup-" + time.Now().Format("150405.000")}
-	cmd := inst.launchCommand("")
+	var s State
+	cmd := s.Command(Input{ConfiguredProgram: "claude", OneShot: true, Prompt: awkwardPrompt(launchcmd.MaxArgBytes), PromptKey: "cleanup-" + time.Now().Format("150405.000")})
 	require.NotEmpty(t, cmd.StdinFile)
 	_, err := os.Stat(cmd.StdinFile)
 	require.NoError(t, err)
 
-	inst.cleanupPromptFile()
+	s.CleanupPromptFile()
 
 	_, err = os.Stat(cmd.StdinFile)
 	assert.True(t, os.IsNotExist(err))
@@ -247,8 +249,8 @@ func TestLargePromptFileRemovedOnCleanup(t *testing.T) {
 func TestNonClaudeKindsNeverGetALaunchPrompt(t *testing.T) {
 	prompt := awkwardPrompt(2 * 1024 * 1024)
 	for _, program := range []string{"pi", "opencode", "agy", "gemini", "aider"} {
-		inst := &Instance{Program: program, Prompt: prompt}
-		got := inst.launchCommand("")
+		var s State
+		got := s.Command(Input{ConfiguredProgram: program, Prompt: prompt})
 		assert.Empty(t, got.StdinFile, program)
 		assert.Less(t, len(got.ShellString()), 1024, program)
 	}

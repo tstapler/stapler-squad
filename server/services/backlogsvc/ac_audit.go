@@ -12,7 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 const maxAuditUserAgent = 200
@@ -35,7 +35,7 @@ func acActorFromRequest(ctx context.Context, h http.Header, peerAddr string) dom
 	if h.Get("Sec-Fetch-Site") == "same-origin" {
 		actor.Source = "ui"
 	}
-	sid, proof := strings.TrimSpace(h.Get("X-Stapler-Session-UUID")), h.Get(instance.MCPProofHeader)
+	sid, proof := strings.TrimSpace(h.Get("X-Stapler-Session-UUID")), h.Get(launch.MCPProofHeader)
 	switch {
 	case sid != "" || proof != "":
 		actor.Class = domain.AcActorAgentSession

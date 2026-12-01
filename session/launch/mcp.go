@@ -1,10 +1,10 @@
-package instance
+package launch
 
-// instance_tmux_mcp.go holds the per-session MCP credential plumbing of
-// ADR-007 rule 0: the proof is delivered only through 0600 files, never argv
-// and never the tmux environment. The minting side lives in server/services
-// (McpProofs); session reaches it through the injected provider because
-// server/services imports session.
+// mcp.go holds the per-session MCP credential plumbing of ADR-007 rule 0: the
+// proof is delivered only through 0600 files, never argv and never the tmux
+// environment. The minting side lives in server/services (McpProofs); session
+// reaches it through the injected provider because server/services imports
+// session.
 
 import (
 	"encoding/json"
@@ -71,23 +71,41 @@ func MCPProofFilePresent(configDir, sessionUUID string) bool {
 // unit tests) or ok=false means no proof is emitted.
 var mcpProofProvider atomic.Pointer[func(sessionUUID string) (string, bool)]
 
-// mcpProofHeaderValue returns this session's proof, or "" when none is available.
-func (i *Instance) mcpProofHeaderValue() string {
+// SetMCPProofProvider installs the process-wide source of per-session MCP
+// proofs (ADR-007 rule 0), wired from server because session cannot import
+// server/services. Process-wide rather than per session so every launch path
+// (create, resume, restart) sees it without per-call-site wiring; nil, or a
+// provider returning ok=false, means no proof is emitted.
+func SetMCPProofProvider(fn func(sessionUUID string) (headerValue string, ok bool)) {
+	if fn == nil {
+		mcpProofProvider.Store(nil)
+		return
+	}
+	mcpProofProvider.Store(&fn)
+}
+
+// mcpProofHeaderValue returns the session's proof, or "" when none is available.
+func mcpProofHeaderValue(sessionUUID string) string {
 	p := mcpProofProvider.Load()
-	if p == nil || !ValidMCPSessionUUID(i.UUID) {
+	if p == nil || !ValidMCPSessionUUID(sessionUUID) {
 		return ""
 	}
-	value, ok := (*p)(i.UUID)
+	value, ok := (*p)(sessionUUID)
 	if !ok {
 		return ""
 	}
 	return value
 }
 
-// BuildLaunchCommandForTest exposes buildLaunchCommand to cross-package
-// spawn-path tests (server/mcp).
-func (i *Instance) BuildLaunchCommandForTest(resumeSessionID string) string {
-	return i.buildLaunchCommand(resumeSessionID)
+// resolveMCPServerURL returns the MCP server URL for this launch: the provider's, or
+// in.MCPURLFallback when no provider is wired or it resolves empty.
+func resolveMCPServerURL(in Input) string {
+	if in.MCPURLProvider != nil {
+		if url := (*in.MCPURLProvider)(); url != "" {
+			return url
+		}
+	}
+	return in.MCPURLFallback
 }
 
 func marshalMCPServerConfig(url string, headers map[string]string) string {
@@ -126,14 +144,41 @@ type mcpCredentials struct {
 	Proof string // per-session proof header value; "" when none
 }
 
+// claudeMCPConfigArgs returns the --mcp-config flag and its shell-quoted JSON value.
+// Uses the Streamable HTTP transport (type "http") pointing at mcpURL, with the
+// session UUID passed as a request header. The server middleware at /mcp extracts
+// X-Stapler-Session-UUID and injects it into the request context for tool handlers.
+// Both "http" and "streamable-http" are accepted by the Claude CLI for --mcp-config.
+//
+// When the local API token exists (require_local_auth), the config carries an
+// Authorization header and is written to a 0600 file whose path is passed instead
+// of the JSON, so the token never appears in the process's argv.
+func claudeMCPConfigArgs(in Input, mcpURL string) (launchcmd.Flag, launchcmd.Literal) {
+	dir, err := config.GetConfigDir()
+	if err != nil {
+		dir = ""
+	}
+	token := ""
+	if dir != "" {
+		token = localtoken.FromConfigDir(dir)
+	}
+	return claudeMCPConfigArgsWithToken(in, mcpURL, dir, token)
+}
+
+// claudeMCPConfigArgsWithToken adds the session's MCP proof (when a provider is
+// wired) to the credentials; see claudeMCPConfigArgsWithCredentials.
+func claudeMCPConfigArgsWithToken(in Input, mcpURL, configDir, token string) (launchcmd.Flag, launchcmd.Literal) {
+	return claudeMCPConfigArgsWithCredentials(in, mcpURL, configDir, mcpCredentials{Token: token, Proof: mcpProofHeaderValue(in.SessionUUID)})
+}
+
 // claudeMCPConfigArgsWithCredentials builds the --mcp-config flag. Secrets
 // (the local API token, the session proof) are written only to a 0600 file
 // whose path is the argument. The inline fallback never carries a secret: when
 // the file cannot be written the session launches without them (its identity
 // is then unverified and the five identity-gated tools refuse it, fail closed).
-func (i *Instance) claudeMCPConfigArgsWithCredentials(mcpURL, configDir string, creds mcpCredentials) (launchcmd.Flag, launchcmd.Literal) {
-	public := map[string]string{"X-Stapler-Session-UUID": i.UUID}
-	secret := map[string]string{"X-Stapler-Session-UUID": i.UUID}
+func claudeMCPConfigArgsWithCredentials(in Input, mcpURL, configDir string, creds mcpCredentials) (launchcmd.Flag, launchcmd.Literal) {
+	public := map[string]string{"X-Stapler-Session-UUID": in.SessionUUID}
+	secret := map[string]string{"X-Stapler-Session-UUID": in.SessionUUID}
 	if creds.Token != "" {
 		secret["Authorization"] = "Bearer " + creds.Token
 	}
@@ -147,11 +192,11 @@ func (i *Instance) claudeMCPConfigArgsWithCredentials(mcpURL, configDir string, 
 	if len(secret) == len(public) {
 		return inline()
 	}
-	if configDir == "" || !ValidMCPSessionUUID(i.UUID) {
+	if configDir == "" || !ValidMCPSessionUUID(in.SessionUUID) {
 		log.Warn("mcp config: no usable config dir for a credential-bearing config; launching without credentials")
 		return inline()
 	}
-	path, err := writeMCPConfigFile(configDir, i.UUID+".json", []byte(marshalMCPServerConfig(mcpURL, secret)))
+	path, err := writeMCPConfigFile(configDir, in.SessionUUID+".json", []byte(marshalMCPServerConfig(mcpURL, secret)))
 	if err != nil {
 		log.Warn("mcp config: could not write credential-bearing config file; launching without credentials", "err", err)
 		return inline()
@@ -164,18 +209,18 @@ func (i *Instance) claudeMCPConfigArgsWithCredentials(mcpURL, configDir string, 
 // stays in the 0600 proof file; the per-session config references it with
 // OpenCode's {file:} substitution and only the config's path is in the
 // command (spike S5, Task 0.5e).
-func (i *Instance) opencodeMCPEnv() (launchcmd.EnvVar, bool) {
+func opencodeMCPEnv(in Input) (launchcmd.EnvVar, bool) {
 	configDir, err := config.GetConfigDir()
-	if err != nil || i.mcpProofHeaderValue() == "" || !MCPProofFilePresent(configDir, i.UUID) {
+	if err != nil || mcpProofHeaderValue(in.SessionUUID) == "" || !MCPProofFilePresent(configDir, in.SessionUUID) {
 		return launchcmd.EnvVar{}, false
 	}
-	mcpURL := i.resolveMCPServerURLFrom(i.mcpServerURLProvider.Load())
+	mcpURL := resolveMCPServerURL(in)
 	if mcpURL == "" {
 		return launchcmd.EnvVar{}, false
 	}
 	headers := map[string]string{
-		"X-Stapler-Session-UUID": i.UUID,
-		MCPProofHeader:           "{file:" + MCPProofFilePath(configDir, i.UUID) + "}",
+		"X-Stapler-Session-UUID": in.SessionUUID,
+		MCPProofHeader:           "{file:" + MCPProofFilePath(configDir, in.SessionUUID) + "}",
 	}
 	if token := localtoken.FromConfigDir(configDir); token != "" {
 		headers["Authorization"] = "Bearer " + token
@@ -186,7 +231,7 @@ func (i *Instance) opencodeMCPEnv() (launchcmd.EnvVar, bool) {
 	if err != nil { // unreachable: only strings
 		return launchcmd.EnvVar{}, false
 	}
-	path, err := writeMCPConfigFile(configDir, i.UUID+opencodeConfigName, cfg)
+	path, err := writeMCPConfigFile(configDir, in.SessionUUID+opencodeConfigName, cfg)
 	if err != nil {
 		log.Warn("mcp config: could not write OpenCode config; launching without a verified credential", "err", err)
 		return launchcmd.EnvVar{}, false

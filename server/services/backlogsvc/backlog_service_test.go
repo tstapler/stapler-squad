@@ -30,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/scrollback"
@@ -3349,7 +3350,7 @@ func TestTriggerReReview_EmptyDiff_UsesWorkDirAndCodebaseAccessPrompt(t *testing
 	call := pool.firstCall()
 	assert.Equal(t, repoDir, call.workDir, "empty-diff re-review must be granted WorkDir access to the codebase")
 	assert.Equal(t, headless.CodebaseReadAllowedTools, call.allowedTools)
-	assert.Equal(t, instance.PermissionModeBypassPermissions, call.permissionMode)
+	assert.Equal(t, launch.PermissionModeBypassPermissions, call.permissionMode)
 	assert.Equal(t, headless.HeadlessReviewSystemPromptWithCodebaseAccess(), call.systemPrompt)
 
 	outcome, err := storage.GetMostRecentReviewVerdictForItem(t.Context(), itemID)
