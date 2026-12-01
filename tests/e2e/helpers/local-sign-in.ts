@@ -1,0 +1,54 @@
+import * as fs from 'fs';
+import type { BrowserContext, Page } from '@playwright/test';
+import { TestServer } from './test-server';
+
+/**
+ * Sign-in for a token-mode (`requireLocalAuth`) e2e server, the same way a person does it: the local
+ * token header file mints a single-use code, the browser exchanges the code for a session cookie.
+ *
+ * Sanctioned exception to the pool URL rule (ADR-005): the pool server run by global-setup is not in
+ * token mode, so callers reach their own opt-in server through its TestServer object (getBaseUrl()),
+ * never through baseUrl() or the raw TEST_SERVER_URL/BASE_URL env vars.
+ */
+export async function mintSignInCode(server: TestServer): Promise<string> {
+  const header = (await fs.promises.readFile(server.getLocalTokenHeaderPath(), 'utf8')).trim();
+  const separator = header.indexOf(':');
+  const response = await fetch(`${server.getBaseUrl()}/auth/local-login/code`, {
+    method: 'POST',
+    headers: { [header.slice(0, separator).trim()]: header.slice(separator + 1).trim() },
+  });
+  if (!response.ok) throw new Error(`mint sign-in code failed: ${response.status}`);
+  const { code } = (await response.json()) as { code: string };
+  return code;
+}
+
+/** Absolute sign-in link for a freshly minted code, as the printed command would show it. */
+export async function signInLink(server: TestServer): Promise<string> {
+  return `${server.getBaseUrl()}/auth/local-login?code=${await mintSignInCode(server)}`;
+}
+
+/** Mints a code and opens the link in `page`; the server answers 302 with a session cookie. */
+export async function signInThroughLink(page: Page, server: TestServer): Promise<void> {
+  await page.goto(await signInLink(server));
+}
+
+/** Pre-dismisses the first-visit tours for an opt-in server's origin (the config's storageState only covers the pool origin). */
+export async function dismissTours(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    localStorage.setItem('stapler-squad:onboarded', 'true');
+    localStorage.setItem('stapler-squad:backlog-onboarded', 'true');
+  });
+}
+
+/** Boots one token-mode server; the caller stops it in afterAll. */
+export async function startTokenModeServer(label: string): Promise<TestServer> {
+  const server = new TestServer({
+    port: 0,
+    testDir: `/tmp/stapler-squad-test-${label}-${process.pid}`,
+    seedSessions: 0,
+    liveSeedSessions: 0,
+    requireLocalAuth: true,
+  });
+  await server.start();
+  return server;
+}
