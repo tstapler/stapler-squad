@@ -37,6 +37,17 @@ describe("SessionExpiredOverlay dialog prefetch", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
+  it("SessionExpiredOverlay_should_NotLoadDialogChunk_When_AuthDisabled", async () => {
+    jest.useFakeTimers();
+    mockAuth = signedInAuth({ authEnabled: false, expiresInSeconds: 2520 });
+
+    render(<Page />);
+    await act(async () => void jest.advanceTimersByTime(5000));
+    jest.useRealTimers();
+
+    expect(mockDialogLoaded).not.toHaveBeenCalled();
+  });
+
   it("SessionExpiredOverlay_should_MakePageInertSynchronously_When_ExpiryFires", async () => {
     mockAuth = signedInAuth({ authenticated: false, expiresInSeconds: undefined });
     render(<Page />);
