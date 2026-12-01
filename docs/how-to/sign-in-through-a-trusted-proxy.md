@@ -18,7 +18,7 @@ Sign in to a stapler-squad UI that sits behind a reverse proxy, using a one-time
    https://<proxy-host>/auth/local-login?code=<code>
    ```
 
-4. Open the link in the browser that showed the login page. The server exchanges the code for a session cookie and sends you to the UI. The More sheet's session row shows how long the session lasts.
+4. Open the link in the browser that showed the login page. The server exchanges the code for a session cookie and sends you to the UI. The header chip (above 768px) and the More sheet's session row show how long the session lasts.
 
 The link works once and expires after 60 seconds. A used, expired or unknown code returns you to `/login` with a notice; run the command again for a new link.
 
@@ -28,7 +28,7 @@ A sign-in session lasts 12 hours. The session row counts down. A banner warns be
 
 ## Sign out
 
-Use "Sign out" in the More sheet (the bottom-nav layout, below 900px wide). The header chip menu has the same action, but the desktop shell does not mount the chip yet, so on a wide window resize below 900px to reach Sign out. Sign-out:
+Use "Sign out" in the header chip menu (above 768px wide) or in the More sheet (the bottom-nav layout, below 900px wide). Sign-out:
 
 - ends the stapler-squad session only. Your workspace sign-in and the proxy's own login are unchanged;
 - clears the session cookie on this browser and revokes the session on the server;
@@ -80,7 +80,7 @@ Owner checklist. Run it on a build of the B3 branch head (the PR A and PR B stac
 |---|---|---|---|
 | 1 | `Host` preserved | The proxy host reaches the server unchanged. If the proxy rewrites it, Sign out must still work, because the `Origin` check uses the allowed-origin set. | |
 | 2 | Cookie `Secure` behind TLS | In devtools, `Set-Cookie` after the exchange shows `Secure` and `SameSite=Lax`, proving `X-Forwarded-Proto` arrives. | |
-| 3 | Sign-in | The page shows the command, the link opens, and the More-sheet session row appears (the header chip is not mounted in the desktop shell yet). | |
+| 3 | Sign-in | The page shows the command, the link opens, and the header chip (above 768px) or the More-sheet session row appears. | |
 | 4 | Sign-out | The `POST /auth/logout` with the proxy `Origin` returns 200, the cookie is cleared, and a reload stays signed out. | |
 | 5 | Expiry | A pre-expiry banner shows, then the overlay after expiry. Use a short-TTL build, or record a partial check. | |
 | 6 | Screen reader | VoiceOver on the desktop browser, and VoiceOver or TalkBack on the phone, read the login page, the chip popover and the two expiry announcements. Fewer than three live-region messages in a 12-minute pass (UX-67). | |

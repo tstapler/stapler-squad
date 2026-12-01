@@ -43,7 +43,7 @@ test.describe('token mode (require_local_auth)', () => {
   });
 
   test('tokenMode_should_RunFullJourneyOnIsolatedServer_When_OptInRequireLocalAuth', async ({ page }) => {
-    // Phone width: the More-sheet row is the sign-out surface the live shell mounts (see the fixme below).
+    // Phone width: the More-sheet row is the sign-out surface the live shell mounts.
     await page.setViewportSize({ width: 375, height: 800 });
     await page.goto(`${server.getBaseUrl()}/login`);
     await expect(page.getByTestId('signin-command')).toBeVisible();
@@ -63,15 +63,13 @@ test.describe('token mode (require_local_auth)', () => {
     expect((await fetch(`${server.getBaseUrl()}/api/ping`)).status).toBe(401);
   });
 
-  // DEFECT FOUND BY THIS SPEC: AuthIndicator lives in components/layout/Header.tsx, which only tests import;
-  // the live desktop shell (CockpitShell + DrawerNav) never mounts it, so desktop has no chip or sign-out.
-  test.fixme('tokenMode_should_ShowChipAndSignOut_When_DesktopSignedInByLink', async ({ page }) => {
+  test('tokenMode_should_ShowChipAndSignOut_When_DesktopSignedInByLink', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInThroughLink(page, server);
     const chip = page.getByRole('button', { name: /^Signed in with sign-in link, expires in .* Open account menu/ });
     await expect(chip).toBeVisible();
     await chip.click();
-    const menu = page.getByRole('group', { name: 'Session' });
+    const menu = page.getByRole('group', { name: 'Session', exact: true });
     await expect(menu).toContainText('Method: Sign-in link');
     await menu.getByRole('button', { name: 'Sign out' }).click();
     await expect(page).toHaveURL(/\/login\?reason=signed_out/);

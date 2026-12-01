@@ -107,9 +107,7 @@ test.describe('token mode a11y and layout', () => {
     expect(cls).toBeLessThan(MAX_CLS);
   });
 
-  // Header.tsx (AuthIndicator, the chip) is imported only by tests: the live shell is CockpitShell + DrawerNav.
-  // Un-fixme these when the chip is mounted in the live shell.
-  test.fixme('ux31_should_ShowChipAbove768AndAlwaysHaveAccountEntry_When_ResizedAcrossWidths', async ({ page }) => {
+  test('ux31_should_ShowChipAbove768AndAlwaysHaveAccountEntry_When_ResizedAcrossWidths', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInThroughLink(page, server);
     const chip = page.getByRole('button', { name: /^Signed in with sign-in link/ });
@@ -119,7 +117,9 @@ test.describe('token mode a11y and layout', () => {
       if (chipVisible) {
         await expect(chip, `chip at ${width}`).toBeVisible();
         await chip.click();
-        await expect(page.getByRole('link', { name: 'Account' }), `Account at ${width}`).toBeVisible();
+        // The bottom-nav More sheet also holds an Account link below 900px, so scope to the chip menu.
+        const menu = page.getByRole('group', { name: 'Session', exact: true });
+        await expect(menu.getByRole('link', { name: 'Account' }), `Account at ${width}`).toBeVisible();
         await chip.click();
       } else {
         await expect(chip, `chip at ${width}`).toBeHidden();
@@ -130,7 +130,7 @@ test.describe('token mode a11y and layout', () => {
     }
   });
 
-  test.fixme('ux33_should_ShowFocusRingAndHeight32_When_TabbedOntoChip', async ({ page }) => {
+  test('ux33_should_ShowFocusRingAndHeight32_When_TabbedOntoChip', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInThroughLink(page, server);
     const chip = page.getByRole('button', { name: /^Signed in with sign-in link/ });
@@ -185,7 +185,7 @@ test.describe('token mode a11y and layout', () => {
   });
 
   test('ux56_should_ReachSignOutInTwoTaps_When_PhoneViewport', async ({ page }) => {
-    // Desktop half is the fixme in auth-token-mode.spec.ts (no chip in the live shell).
+    // Desktop half is tokenMode_should_ShowChipAndSignOut_When_DesktopSignedInByLink in auth-token-mode.spec.ts.
     await page.setViewportSize({ width: 375, height: 800 });
     await signInThroughLink(page, server);
     await page.getByRole('button', { name: 'More navigation options' }).click();
