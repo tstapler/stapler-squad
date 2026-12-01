@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "webhooktrigger",
     srcs = [
+        "delivery_claim.go",
         "generic_webhook_handler.go",
         "github_webhook_handler.go",
         "github_webhook_pr_fix.go",
@@ -41,6 +42,7 @@ go_test(
     name = "webhooktrigger_test",
     srcs = [
         "generic_webhook_handler_test.go",
+        "github_webhook_claim_test.go",
         "github_webhook_dedup_test.go",
         "github_webhook_handler_test.go",
         "github_webhook_pr_fix_test.go",

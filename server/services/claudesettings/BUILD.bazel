@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "claudesettings",
     srcs = [
+        "claude_settings_input_rules.go",
         "claude_settings_parser.go",
         "claude_settings_path_rules.go",
         "claude_settings_watcher.go",
@@ -27,6 +28,8 @@ alias(
 go_test(
     name = "claudesettings_test",
     srcs = [
+        "claude_settings_casefold_test.go",
+        "claude_settings_deny_coverage_test.go",
         "claude_settings_golden_test.go",
         "claude_settings_parser_test.go",
         "claude_settings_path_rules_test.go",

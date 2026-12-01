@@ -1156,9 +1156,15 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 // isStartupDialog returns true when output contains a Claude Code startup
 // interactive prompt that requires a numbered-menu response (e.g. the
 // "Do you trust this folder?" safety check shown on first launch in a new
-// working directory).
+// working directory). A tool permission prompt is never one, even if the text
+// it asks about contains these phrases.
 func isStartupDialog(output string) bool {
 	lower := strings.ToLower(output)
+	for _, marker := range []string{"do you want to ", "don't ask again", "allow reading", "allow writing", "allow executing"} {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
 	return (strings.Contains(lower, "trust this folder") ||
 		strings.Contains(lower, "is this a project you created") ||
 		strings.Contains(lower, "quick safety check")) &&

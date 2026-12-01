@@ -28,9 +28,9 @@ func newHookIPCState(deps *ServerDependencies) *hookIPCState {
 }
 
 // setDomainChecker must be called before Start.
-func (s *hookIPCState) setDomainChecker(d *domainage.DomainAgeChecker) {
+func (s *hookIPCState) setDomainChecker(d *domainage.DomainAgeChecker, sessions liveInstanceFinder) {
 	if s != nil && s.classifier != nil {
-		s.classifier.SetDomainChecker(d)
+		s.classifier.SetDomainChecker(d, sessions)
 	}
 }
 

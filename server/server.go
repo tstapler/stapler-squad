@@ -1079,7 +1079,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Shared with the PreToolUse IPC classifier so one cache serves both hooks.
 	domainChecker := domainage.NewDomainAgeChecker(true)
 	approvalHandler.SetDomainChecker(domainChecker)
-	srv.hookIPC.setDomainChecker(domainChecker)
+	srv.hookIPC.setDomainChecker(domainChecker, deps.SessionService)
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.

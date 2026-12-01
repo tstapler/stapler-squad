@@ -79,7 +79,7 @@ func FormatSecretDenyMessage(patternName string) string {
 const redactedPlaceholder = "[redacted]"
 
 // privateKeyBlock matches a whole PEM private key, through the end of text if unterminated.
-var privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN[A-Z ]+PRIVATE KEY-----.*?(?:-----END[A-Z ]+PRIVATE KEY-----|\z)`)
+var privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN[A-Z ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END[A-Z ]*PRIVATE KEY(?: BLOCK)?-----|\z)`)
 
 // RedactSecrets replaces every span of text matching a known secret pattern
 // with [redacted] and reports whether anything was replaced. Unlike

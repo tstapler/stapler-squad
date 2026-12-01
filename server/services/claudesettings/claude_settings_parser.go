@@ -193,7 +193,8 @@ const claudeSettingsDenyPriorityOffset = 750
 //   - "Bash"           -- match any Bash invocation
 //   - "Bash(git log*)" -- match Bash where command starts with "git log"
 //   - "Read"           -- match any Read invocation
-//   - "Read(./x/**)"   -- file tools match by target path, see applyFileRule
+//   - "Read(./x/**)"   -- file tools match by target path, see fileRules
+//   - "WebFetch(domain:x)" -- other tools match their input, see inputRule
 //
 // Command glob wildcards (*) are converted to regex (.*).
 func claudeAllowsToRules(allows []string, basePriority int, label string) []classifier.Rule {
@@ -239,8 +240,11 @@ func claudePatternsToRules(patterns []string, priority int, label, idPrefix stri
 		toolName := pattern[:idx]
 		spec := strings.TrimSuffix(pattern[idx+1:], ")")
 		if isFileTool(toolName) {
-			applyFileRule(&rule, toolName, spec, label)
-			rules = append(rules, rule)
+			rules = append(rules, fileRules(rule, toolName, spec, label)...)
+			continue
+		}
+		if !isCommandTool(toolName) {
+			rules = append(rules, inputRule(rule, toolName, spec))
 			continue
 		}
 		rule.ToolName = toolName

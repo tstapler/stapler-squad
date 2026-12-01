@@ -7,6 +7,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/services/domainage"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // domainFindings is what the age check says about the domains a command names. A
@@ -36,17 +37,35 @@ func domainResult(reason string) classifier.ClassificationResult {
 	}
 }
 
-// checkDomains looks every domain up, waiting for RDAP; it stops at the first new one.
-func checkDomains(ctx context.Context, checker *domainage.DomainAgeChecker, command string) domainFindings {
+// interactiveSession reports whether id names a live Stapler Squad session running
+// Claude's TUI rather than "-p". A prompt nobody can answer is a denial there, so
+// every other caller keeps the earlier domain handling.
+func interactiveSession(finder liveSessionFinder, id string) bool {
+	if finder == nil || id == "" {
+		return false
+	}
+	inst := finder.FindLiveInstance(id)
+	return inst != nil && !instance.IsOneShot(inst) && !inst.Snapshot().OneShot
+}
+
+// checkDomains looks every domain up, waiting for RDAP; it stops at the first new
+// one. When not interactive it extracts as before and ignores failed lookups.
+func checkDomains(ctx context.Context, checker *domainage.DomainAgeChecker, command string, interactive bool) domainFindings {
 	var found domainFindings
 	if checker == nil || command == "" {
 		return found
 	}
-	for _, domain := range domainage.ExtractDomainsFromCommand(command) {
+	extract := domainage.ExtractDomainsLegacy
+	if interactive {
+		extract = domainage.ExtractDomainsFromCommand
+	}
+	for _, domain := range extract(command) {
 		isNew, err := checker.IsNewlyRegistered(ctx, domain)
 		if err != nil {
 			log.Warn("[ApprovalHandler] domain age check error", "domain", domain, "err", err)
-			found.unverified = domain
+			if interactive {
+				found.unverified = domain
+			}
 			continue
 		}
 		if isNew {

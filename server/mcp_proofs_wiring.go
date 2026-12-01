@@ -13,8 +13,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/launch"
 )
 
-// liveInstanceFinder is the slice of SessionService the MCP identity
-// middleware needs to prove a verified caller still has a session.
+// liveInstanceFinder is the slice of SessionService used by the MCP identity
+// middleware (to prove a verified caller still has a session) and the hook IPC.
 type liveInstanceFinder interface {
 	FindLiveInstance(id string) *instance.Instance
 }

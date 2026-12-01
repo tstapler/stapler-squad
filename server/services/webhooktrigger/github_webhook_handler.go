@@ -62,6 +62,9 @@ type GitHubWebhookHandler struct {
 	// mirroring firstPRFixDelivery's once-per-boot pattern above, so a live but
 	// misconfigured webhook tunnel doesn't spam one line per delivery.
 	prEventWebhooksOffWarning sync.Once
+
+	// inFlight holds the body keys being processed; see claimDelivery.
+	inFlight sync.Map
 }
 
 // NewGitHubWebhookHandler constructs a GitHubWebhookHandler. prFixRouter may be nil

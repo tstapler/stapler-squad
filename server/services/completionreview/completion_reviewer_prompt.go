@@ -28,8 +28,7 @@ func buildCompletionReviewUserPrompt(itemContext string) string {
 // secretscan goes first: it removes whole private-key blocks, which the
 // name/value patterns would otherwise split.
 func redactForReview(s string) string {
-	s, _ = secretscan.RedactSecrets(s)
-	return artifacts.Redact(s)
+	return artifacts.Redact(secretscan.RedactForModel(s))
 }
 
 // ParseReviewOutcome extracts the learnings from raw model output, tolerating markdown fences

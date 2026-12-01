@@ -663,18 +663,14 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 	}
 
 	// Delivery-level dedup (AC0) — see ExistsByDeliveryID's doc comment for why this
-	// can't reuse claimTriggerFireEvent's unique-index claim. A lookup failure fails
-	// open rather than blocking a legitimate delivery.
-	if h.fireEvents != nil {
-		duplicate, dupErr := h.fireEvents.ExistsByDeliveryID(ctx, deliveryID)
-		if dupErr != nil {
-			log.Warn("[GitHubWebhookHandler] delivery-dedup check failed, proceeding without dedup", "delivery_id", deliveryID, "err", dupErr)
-		} else if duplicate {
-			log.Info("[GitHubWebhookHandler] duplicate delivery, skipping reprocessing", "delivery_id", headerID, "dedup_key", deliveryID, "event_type", eventType)
-			w.WriteHeader(http.StatusOK)
-			return
-		}
+	// can't reuse claimTriggerFireEvent's unique-index claim.
+	release, fresh := h.claimDelivery(ctx, deliveryID)
+	if !fresh {
+		log.Info("[GitHubWebhookHandler] duplicate delivery, skipping reprocessing", "delivery_id", headerID, "dedup_key", deliveryID, "event_type", eventType)
+		w.WriteHeader(http.StatusOK)
+		return
 	}
+	defer release()
 
 	if h.prFixRouter == nil {
 		persistTriggerFireEvent(ctx, h.fireEvents, session.TriggerFireEventInput{

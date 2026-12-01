@@ -57,6 +57,7 @@ go_test(
         "session_driver_pr_scan_test.go",
         "session_driver_tail_test.go",
         "session_driver_test.go",
+        "startup_dialog_permission_test.go",
     ],
     data = [
         ":go_sources",  # keep: the send-keys guard parses this package's sources

@@ -5,22 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/net/publicsuffix"
-
 	"github.com/tstapler/stapler-squad/log"
 )
-
-// urlPattern captures the authority of http/https URLs in shell commands, stopping at
-// the characters that end a URL in shell syntax.
-var urlPattern = regexp.MustCompile("https?://([^\\s/'\"\\\\?#()<>|;&`,]+)")
 
 // privateSuffixes are not delegated in public DNS, so they have no registration date.
 var privateSuffixes = []string{".local", ".localhost", ".localdomain", ".internal", ".lan", ".home.arpa", ".home", ".corp", ".test", ".invalid", ".example"}
@@ -80,40 +72,6 @@ func NewDomainAgeChecker(enabled bool) *DomainAgeChecker {
 // SetTransport replaces the RDAP client's transport; tests use it to fake RDAP.
 func (d *DomainAgeChecker) SetTransport(rt http.RoundTripper) {
 	d.httpClient.Transport = rt
-}
-
-// ExtractDomainsFromCommand parses network-relevant Bash commands and returns the
-// eTLD+1 (registered domain) for each URL found, deduplicated.
-func ExtractDomainsFromCommand(cmd string) []string {
-	matches := urlPattern.FindAllStringSubmatch(cmd, -1)
-	seen := make(map[string]bool)
-	var domains []string
-
-	for _, m := range matches {
-		host := m[1]
-		host = host[strings.LastIndex(host, "@")+1:] // userinfo is not the host
-		// Strip port number.
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		host = strings.TrimRight(host, ".:")
-		// Skip IP addresses — no WHOIS needed.
-		if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
-			continue
-		}
-		// Reduce to eTLD+1 (registered domain).
-		registered, err := publicsuffix.EffectiveTLDPlusOne(host)
-		if err != nil || registered == "" {
-			registered = host
-		}
-		registered = strings.ToLower(registered)
-
-		if !seen[registered] {
-			seen[registered] = true
-			domains = append(domains, registered)
-		}
-	}
-	return domains
 }
 
 // IsNewlyRegistered returns true if the domain was registered within the threshold

@@ -410,7 +410,7 @@ func (h *ApprovalHandler) HandlePermissionRequest(w http.ResponseWriter, r *http
 	// escalate immediately regardless of other rules. A domain whose age cannot be
 	// determined is escalated after the rules run, so a rule deny still applies.
 	command, _ := payload.ToolInput["command"].(string)
-	domains := checkDomains(r.Context(), h.domainChecker, command)
+	domains := checkDomains(r.Context(), h.domainChecker, command, interactiveSession(h.liveFinder, sessionID))
 	if domains.newDomain != "" {
 		log.ForSession(sessionID).Info("[ApprovalHandler] escalating — newly-registered domain", "tool", payload.ToolName, "domain", domains.newDomain, "escalation_category", "domain-age")
 		escalation = newDomainResult(h.domainChecker, domains.newDomain)

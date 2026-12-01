@@ -20,6 +20,7 @@ type HookClassifier struct {
 	deduper      *HookDeduper
 	replier      HookReplier
 	domains      *domainage.DomainAgeChecker
+	sessions     liveSessionFinder
 }
 
 // SetHookReplier lets the classifier answer AskUserQuestion hooks from stored
@@ -27,15 +28,22 @@ type HookClassifier struct {
 func (h *HookClassifier) SetHookReplier(r HookReplier) { h.replier = r }
 
 // SetDomainChecker makes a command naming a new or not yet checked domain return
-// "ask" instead of allowing or deferring. Call it before serving.
-func (h *HookClassifier) SetDomainChecker(d *domainage.DomainAgeChecker) { h.domains = d }
+// "ask" instead of allowing or deferring, in interactive sessions only (see
+// interactiveSession). Call it before serving.
+func (h *HookClassifier) SetDomainChecker(d *domainage.DomainAgeChecker, sessions liveSessionFinder) {
+	h.domains, h.sessions = d, sessions
+}
+
+// HasDomainChecker lets the composition root's wiring be tested.
+func (h *HookClassifier) HasDomainChecker() bool { return h.domains != nil && h.sessions != nil }
 
 // askForDomain replaces any non-deny result when the domain check objects. The
 // "ask" raises a permission prompt, where the PermissionRequest handler repeats the
 // check with time to wait for the lookup.
-func (h *HookClassifier) askForDomain(payload classifier.PermissionRequestPayload, env map[string]string, result classifier.ClassificationResult) (classifier.ClassificationResult, bool) {
-	command, _ := payload.ToolInput["command"].(string)
-	if h.domains == nil || command == "" || result.Decision == classifier.AutoDeny {
+func (h *HookClassifier) askForDomain(request hookipc.ClassificationEnvelope, env map[string]string, result classifier.ClassificationResult) (classifier.ClassificationResult, bool) {
+	command, _ := request.Payload.ToolInput["command"].(string)
+	if h.domains == nil || command == "" || result.Decision == classifier.AutoDeny ||
+		!interactiveSession(h.sessions, request.Context.Env[SessionUUIDEnv]) {
 		return result, false
 	}
 	if escalation, ask := cachedDomainEscalation(h.domains, classifier.ExpandEnvVars(command, env)); ask {
@@ -91,10 +99,10 @@ func (h *HookClassifier) classify(request hookipc.ClassificationEnvelope) (hooki
 	started := time.Now()
 	classificationContext := h.contextCache.Get(request.Payload.Cwd)
 	classificationContext.Cwd = request.Payload.Cwd
-	classificationContext.Env = cloneEnvironment(request.Context.Env)
+	classificationContext.Env = commandEnvironment(request)
 	result := h.policy.Classify(request.Payload, classificationContext)
 	reply.Output = preToolUseOutput(result)
-	if escalation, ask := h.askForDomain(request.Payload, classificationContext.Env, result); ask {
+	if escalation, ask := h.askForDomain(request, classificationContext.Env, result); ask {
 		result = escalation
 		reply.Output = &hookipc.HookOutput{HookSpecificOutput: hookipc.HookSpecificOutput{
 			HookEventName:            "PreToolUse",
@@ -113,6 +121,19 @@ func (h *HookClassifier) classify(request hookipc.ClassificationEnvelope) (hooki
 		h.analytics.RecordFromResult(request.Payload, result, request.Payload.SessionID, "", time.Since(started).Milliseconds(), source)
 	}
 	return reply, nil
+}
+
+// commandEnvironment is the environment rules see. The session UUID is sent to
+// identify the caller, so it is left out unless the command refers to it.
+func commandEnvironment(request hookipc.ClassificationEnvelope) map[string]string {
+	env := cloneEnvironment(request.Context.Env)
+	if command, _ := request.Payload.ToolInput["command"].(string); !strings.Contains(command, SessionUUIDEnv) {
+		delete(env, SessionUUIDEnv)
+	}
+	if len(env) == 0 {
+		return nil
+	}
+	return env
 }
 
 func cloneEnvironment(environment map[string]string) map[string]string {

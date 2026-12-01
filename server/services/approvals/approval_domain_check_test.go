@@ -14,6 +14,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/services/domainage"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -37,6 +38,22 @@ func rateLimitedDomainChecker() *domainage.DomainAgeChecker {
 	return checker
 }
 
+const testSessionUUID = "11111111-1111-4111-8111-111111111111"
+
+// interactiveFinder resolves every id to a TUI session.
+func interactiveFinder() liveSessionFinder {
+	return &fakeApprovalLiveInstanceFinder{inst: &instance.Instance{Title: "s", UUID: testSessionUUID}}
+}
+
+// headlessFinders are the sessions whose domain handling must not change.
+func headlessFinders() map[string]liveSessionFinder {
+	return map[string]liveSessionFinder{
+		"one-shot":     &fakeApprovalLiveInstanceFinder{inst: &instance.Instance{Title: "s", UUID: testSessionUUID, OneShot: true}},
+		"review role":  &fakeApprovalLiveInstanceFinder{inst: &instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{"backlog:review"}}},
+		"unidentified": &fakeApprovalLiveInstanceFinder{},
+	}
+}
+
 func TestHandlePermissionRequest_should_AskAHuman_When_TheDomainLookupFails(t *testing.T) {
 	t.Parallel()
 	for name, checker := range map[string]func() *domainage.DomainAgeChecker{
@@ -47,6 +64,7 @@ func TestHandlePermissionRequest_should_AskAHuman_When_TheDomainLookupFails(t *t
 			t.Parallel()
 			e := newAutonomousEnv(5*time.Second, classifier.AutoAllow)
 			e.h.SetDomainChecker(checker())
+			e.h.SetLiveInstanceFinder(interactiveFinder())
 			queued := resolveWhenQueued(t, e.store)
 
 			rr := postPermissionRequestWithCommand(t, e.h, "s", "Bash", newDomainCmd)
@@ -58,11 +76,30 @@ func TestHandlePermissionRequest_should_AskAHuman_When_TheDomainLookupFails(t *t
 	}
 }
 
+func TestHandlePermissionRequest_should_IgnoreAFailedLookup_When_SessionIsHeadless(t *testing.T) {
+	t.Parallel()
+	for name, finder := range headlessFinders() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, store := newTestHandler(5 * time.Second)
+			h.SetClassifier(&countingClassifier{decision: classifier.AutoAllow})
+			h.SetDomainChecker(failingDomainChecker())
+			h.SetLiveInstanceFinder(finder)
+
+			rr := postPermissionRequestWithCommand(t, h, "s", "Bash", newDomainCmd)
+
+			assert.Equal(t, "allow", decisionBehavior(t, rr))
+			assert.Empty(t, store.ListAll())
+		})
+	}
+}
+
 func TestHandlePermissionRequest_should_KeepTheDeny_When_TheDomainLookupFailsAndARuleDenies(t *testing.T) {
 	t.Parallel()
 	h, store := newTestHandler(5 * time.Second)
 	h.SetClassifier(&countingClassifier{decision: classifier.AutoDeny})
 	h.SetDomainChecker(failingDomainChecker())
+	h.SetLiveInstanceFinder(interactiveFinder())
 
 	rr := postPermissionRequestWithCommand(t, h, "s", "Bash", newDomainCmd)
 
@@ -70,18 +107,24 @@ func TestHandlePermissionRequest_should_KeepTheDeny_When_TheDomainLookupFailsAnd
 	assert.Empty(t, store.ListAll())
 }
 
-func preToolUse(t *testing.T, policy classifier.ClassificationDecision, checker *domainage.DomainAgeChecker, command string) string {
+func preToolUseAs(t *testing.T, finder liveSessionFinder, policy classifier.ClassificationDecision, checker *domainage.DomainAgeChecker, command string) string {
 	t.Helper()
 	service := NewHookClassifier(&hookPolicyStub{result: classifier.ClassificationResult{Decision: policy}}, nil)
-	service.SetDomainChecker(checker)
+	service.SetDomainChecker(checker, finder)
 	request := hookRequest("Bash")
 	request.Payload.ToolInput = map[string]interface{}{"command": command}
+	request.Context.Env = map[string]string{SessionUUIDEnv: testSessionUUID}
 	reply, err := service.Classify(context.Background(), request)
 	require.NoError(t, err)
 	if reply.Output == nil {
 		return ""
 	}
 	return reply.Output.HookSpecificOutput.PermissionDecision
+}
+
+func preToolUse(t *testing.T, policy classifier.ClassificationDecision, checker *domainage.DomainAgeChecker, command string) string {
+	t.Helper()
+	return preToolUseAs(t, interactiveFinder(), policy, checker, command)
 }
 
 func TestHookClassifier_Classify_should_NotAllow_When_TheDomainIsNewOrUnchecked(t *testing.T) {
@@ -91,6 +134,15 @@ func TestHookClassifier_Classify_should_NotAllow_When_TheDomainIsNewOrUnchecked(
 	assert.Equal(t, "deny", preToolUse(t, classifier.AutoDeny, failingDomainChecker(), newDomainCmd))
 	assert.Equal(t, "allow", preToolUse(t, classifier.AutoAllow, failingDomainChecker(), "curl https://github.com/a"))
 	assert.Equal(t, "allow", preToolUse(t, classifier.AutoAllow, failingDomainChecker(), "ls"))
+}
+
+// A "-p" run turns "ask" into a denial, so headless sessions get no PreToolUse check.
+func TestHookClassifier_Classify_should_LeaveTheResultAlone_When_SessionIsHeadless(t *testing.T) {
+	t.Parallel()
+	for name, finder := range headlessFinders() {
+		assert.Equal(t, "allow", preToolUseAs(t, finder, classifier.AutoAllow, failingDomainChecker(), newDomainCmd), name)
+		assert.Equal(t, "", preToolUseAs(t, finder, classifier.Escalate, failingDomainChecker(), newDomainCmd), name)
+	}
 }
 
 // The hook must answer within its client's 100ms budget, so it never waits for
