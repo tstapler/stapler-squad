@@ -65,6 +65,10 @@ type httpHandlers struct {
 	requireLocalAuth bool
 	listener         ListenerResolver
 	headerHint       string
+	// isTrustedProxyHost feeds the Secure decision for cookies set or cleared
+	// on requests that are not stamped remote.
+	isTrustedProxyHost func(string) bool
+	metrics            *authMetrics
 }
 
 // RouteOption customizes RegisterRoutes.
@@ -110,7 +114,7 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 	}
 
 	st.AuthEnabled = h.wa != nil || h.requireLocalAuth
-	if token, err := getAuthToken(r); err == nil {
+	if token, err := getAuthToken(r, h.sessions.ValidateAuthSession); err == nil {
 		st.Authenticated = h.sessions.ValidateAuthSession(token)
 	}
 	st.decorateWithCookieSession(r, h.sessions, h.sessions.now())
@@ -269,11 +273,13 @@ func (h *httpHandlers) finishLogin(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.wa.FinishLogin(ceremonyKey, r)
 	if err != nil {
+		h.metrics.recordLogin(SessionMethodPasskey, false)
 		log.Error("auth: finish login failed", "err", err)
 		http.Error(w, fmt.Sprintf("login failed: %v", err), http.StatusUnauthorized)
 		return
 	}
 
+	h.metrics.recordLogin(SessionMethodPasskey, true)
 	setAuthCookie(w, token)
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -285,7 +291,8 @@ func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	revokeAndClearCookie(w, r, h.sessions, defaultCookieAttrs)
+	recordLogoutAudit(r, h.sessions, h.listener, h.metrics)
+	revokeAndClearCookie(w, r, h.sessions, sessionCookieAttrs(r, CookiePolicyPasskeyRemote, h.isTrustedProxyHost, h.listener), true)
 
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -329,7 +336,7 @@ func (h *httpHandlers) serveCACert(w http.ResponseWriter, r *http.Request) {
 // a valid setup token, or a valid invite token in the query string.
 // Tokens are NOT consumed here — consume them explicitly after the ceremony.
 func (h *httpHandlers) isAuthorised(r *http.Request) bool {
-	if token, err := getAuthToken(r); err == nil {
+	if token, err := getAuthToken(r, h.sessions.ValidateAuthSession); err == nil {
 		if h.sessions.ValidateAuthSession(token) {
 			return true
 		}
@@ -349,34 +356,64 @@ func (h *httpHandlers) isAuthorised(r *http.Request) bool {
 // long-lived auth session cookie or Bearer token (not a setup/invite token).
 // Used for endpoints that require an already-authenticated user.
 func (h *httpHandlers) isAuthorisedBySession(r *http.Request) bool {
-	token, err := getAuthToken(r)
+	token, err := getAuthToken(r, h.sessions.ValidateAuthSession)
 	if err != nil {
 		return false
 	}
 	return h.sessions.ValidateAuthSession(token)
 }
 
-// getAuthToken extracts the auth token from the cookie or Authorization header.
-func getAuthToken(r *http.Request) (string, error) {
-	// Cookie (browser clients)
-	if cookie, err := r.Cookie(AuthCookieName); err == nil && cookie.Value != "" {
-		return cookie.Value, nil
+// maxPresentedSessionTokens caps the distinct cs_auth values tried per request; the rest are
+// ignored. A sibling origin can flood the cookie jar, so a low cap could lock out a user whose live
+// value sorts after it; a lookup is only a mutex-guarded map hit, so 32 is cheap.
+const maxPresentedSessionTokens = 32
+
+// presentedSessionTokens returns up to maxPresentedSessionTokens distinct non-empty cs_auth values
+// the request carries, in order. A planted or stale duplicate cookie must not hide a live one, so
+// readers take all of them.
+func presentedSessionTokens(r *http.Request) []string {
+	var tokens []string
+	seen := map[string]bool{}
+	for _, c := range r.Cookies() {
+		if c.Name == AuthCookieName && c.Value != "" && !seen[c.Value] {
+			seen[c.Value] = true
+			tokens = append(tokens, c.Value)
+			if len(tokens) == maxPresentedSessionTokens {
+				break
+			}
+		}
 	}
-	// Bearer token (API/headless clients)
-	authHeader := r.Header.Get("Authorization")
-	if len(authHeader) > 7 && authHeader[:7] == "Bearer " {
-		return authHeader[7:], nil
+	return tokens
+}
+
+// getAuthToken extracts the auth token from the cookies or Authorization header. With several
+// cs_auth cookies it returns the first that valid accepts; when none does and a Bearer token
+// validates it returns that, matching middleware.Auth. valid may be nil, then the first cookie
+// (or the Bearer) is returned unchecked.
+func getAuthToken(r *http.Request, valid func(string) bool) (string, error) {
+	bearer := ""
+	if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " {
+		bearer = authHeader[7:]
+	}
+	tokens := presentedSessionTokens(r)
+	if valid != nil {
+		for _, t := range tokens {
+			if valid(t) {
+				return t, nil
+			}
+		}
+		if bearer != "" && valid(bearer) {
+			return bearer, nil
+		}
+	}
+	if len(tokens) > 0 {
+		return tokens[0], nil
+	}
+	if bearer != "" {
+		return bearer, nil
 	}
 	return "", fmt.Errorf("no auth token")
 }
-
-// cookieAttrs are the security attributes of the session cookie.
-type cookieAttrs struct {
-	Secure   bool
-	SameSite http.SameSite
-}
-
-var defaultCookieAttrs = cookieAttrs{Secure: true, SameSite: http.SameSiteStrictMode}
 
 // newSessionCookie builds the cs_auth cookie carrying token for AuthTokenTTL.
 func newSessionCookie(token string, attrs cookieAttrs) *http.Cookie {
@@ -392,16 +429,19 @@ func newSessionCookie(token string, attrs cookieAttrs) *http.Cookie {
 	}
 }
 
-// revokeAndClearCookie revokes every presented cs_auth value (a stale duplicate
-// cookie must not survive logout), the Bearer token if any, and expires the cookie.
-func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionManager, attrs cookieAttrs) {
-	for _, c := range r.Cookies() {
-		if c.Name == AuthCookieName && c.Value != "" {
-			sm.RevokeAuthSession(c.Value)
-		}
+// revokeAndClearCookie revokes every distinct presented cs_auth value (a stale
+// duplicate cookie must not survive logout), the Bearer token too when
+// revokeBearer is set, and expires the cookie.
+func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionManager, attrs cookieAttrs, revokeBearer bool) {
+	revoked := map[string]bool{}
+	for _, t := range presentedSessionTokens(r) {
+		revoked[t] = true
+		sm.RevokeAuthSession(t)
 	}
-	if token, err := getAuthToken(r); err == nil {
-		sm.RevokeAuthSession(token)
+	if revokeBearer {
+		if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " && !revoked[authHeader[7:]] {
+			sm.RevokeAuthSession(authHeader[7:])
+		}
 	}
 	c := newSessionCookie("", attrs)
 	c.MaxAge = -1
@@ -410,7 +450,7 @@ func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionMan
 }
 
 func setAuthCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, newSessionCookie(token, defaultCookieAttrs))
+	http.SetCookie(w, newSessionCookie(token, passkeyRemoteAttrs))
 }
 
 // generateInvite creates a new one-time invite token. Requires an authenticated

@@ -276,3 +276,44 @@ func TestSetLoginMethods_ShouldOmitHeaderHint_WhenLocalCodeNotListed(t *testing.
 	s.setLoginMethods([]string{"passkey"}, testHeaderHint)
 	assert.Empty(t, s.LocalTokenHeaderHint)
 }
+
+func TestStatus_ShouldAuthenticate_When_StaleThenLiveOrLiveThenStaleCookie(t *testing.T) {
+	t.Parallel()
+	l, sm, _ := newStatusLocalLogin(t)
+	live, err := sm.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	h := newStatusHandlers(sm, nil, true, false, "")
+
+	for name, fn := range map[string]http.HandlerFunc{"local": l.status, "handlers": h.status} {
+		for order, values := range map[string][]string{"stale first": {"stale", live}, "live first": {live, "stale"}} {
+			r := httptest.NewRequest(http.MethodGet, "/auth/status", nil)
+			r.RemoteAddr = "203.0.113.9:4000"
+			for _, v := range values {
+				r.AddCookie(&http.Cookie{Name: AuthCookieName, Value: v})
+			}
+			w := httptest.NewRecorder()
+			fn(w, r)
+			var out map[string]interface{}
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+			assert.Equal(t, true, out["authenticated"], name+" "+order)
+			assert.Equal(t, string(SessionMethodLocalCode), out["method"], name+" "+order)
+		}
+	}
+}
+
+func TestStatus_ShouldReportUnauthenticated_When_OnlyStaleEmptyOrWrongCaseCookies(t *testing.T) {
+	t.Parallel()
+	l, sm, _ := newStatusLocalLogin(t)
+	live, err := sm.CreateAuthSession(SessionMethodLocalCode)
+	require.NoError(t, err)
+	r := httptest.NewRequest(http.MethodGet, "/auth/status", nil)
+	r.RemoteAddr = "203.0.113.9:4000"
+	r.AddCookie(&http.Cookie{Name: AuthCookieName, Value: "stale"})
+	r.AddCookie(&http.Cookie{Name: AuthCookieName, Value: ""})
+	r.AddCookie(&http.Cookie{Name: "CS_AUTH", Value: live})
+	w := httptest.NewRecorder()
+	l.status(w, r)
+	var out map[string]interface{}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+	assert.Equal(t, false, out["authenticated"])
+}

@@ -57,11 +57,8 @@ type SessionStatus struct {
 // cs_auth cookies the first one that validates wins; that is intentional and
 // matches A3's all-cookies middleware change (Story 1.1.7a).
 func (s *SessionStatus) decorateWithCookieSession(r *http.Request, a Authenticator, now time.Time) {
-	for _, c := range r.Cookies() {
-		if c.Name != AuthCookieName || c.Value == "" {
-			continue
-		}
-		info, ok := a.Authenticate(c.Value)
+	for _, token := range presentedSessionTokens(r) {
+		info, ok := a.Authenticate(token)
 		if !ok {
 			continue
 		}

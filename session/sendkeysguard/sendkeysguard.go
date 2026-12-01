@@ -215,7 +215,7 @@ func isEnterConcatBinaryExpr(e ast.Expr) bool {
 }
 
 // isEnterKeySequenceRef matches a reference to EnterKeySequence whether
-// written as the bare identifier (inside the session package itself) or
+// written as the bare identifier (inside package writelease itself) or
 // package-qualified (writelease.EnterKeySequence, as every call site outside
 // package writelease must write it).
 func isEnterKeySequenceRef(e ast.Expr) bool {
