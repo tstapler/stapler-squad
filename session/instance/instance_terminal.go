@@ -79,16 +79,6 @@ func (i *Instance) MatchesID(id string) bool {
 	return false
 }
 
-// SetTitle sets the title of the instance. Returns an error if the instance has started.
-// We can't change the title once it's been used for a tmux session etc.
-func (i *Instance) SetTitle(title string) error {
-	if i.started.Load() {
-		return fmt.Errorf("cannot change title of a started instance")
-	}
-	i.Title = title
-	return nil
-}
-
 // Rename renames this session. Validates title constraints and updates UpdatedAt.
 func (i *Instance) Rename(newTitle string) error {
 	// Validate title length

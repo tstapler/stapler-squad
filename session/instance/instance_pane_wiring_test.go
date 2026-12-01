@@ -45,22 +45,38 @@ func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 	assert.False(t, paneHost{plain}.AutoYes())
 }
 
-func TestPaneHost_should_WaitForTheRestartSwap_When_ProbingTheManager(t *testing.T) {
+// A restart swaps the manager while holding pmMu. The probe must observe the swap only through
+// the lock: its read is ordered after the swap, so it sees the new manager, and -race reports an
+// unlocked read as a race with the write below.
+func TestPaneHost_should_ReadTheManagerUnderPmMu_When_ARestartIsSwappingIt(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Title: "probe"}
 	inst.processManager = meaningfulPM{}
+	swapped := recordingIOPM{calls: map[string]int{}}
 	inst.pmMu.Lock()
 	got := make(chan proccontract.ProcessManager, 1)
 	go func() { got <- paneHost{inst}.WiredManager() }()
 
-	select {
-	case <-got:
-		t.Fatal("the probe read the manager while a restart held pmMu")
-	case <-time.After(50 * time.Millisecond):
-	}
+	inst.processManager = swapped
 	inst.pmMu.Unlock()
 
-	assert.NotNil(t, <-got)
+	assert.Equal(t, proccontract.ProcessManager(swapped), <-got)
+}
+
+func TestPaneHost_should_ReadAutoYesFromThePublishedSnapshot(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "auto-yes", Status: domain.Active}
+	FinishInstanceConstruction(inst)
+	host := paneHost{inst}
+	assert.False(t, host.AutoYes())
+
+	inst.AutoYes = true // an unpublished write: only the snapshot read stays false
+	assert.False(t, host.AutoYes(), "the host reads the published snapshot, not the field")
+
+	inst.SetAutoYes(true)
+
+	assert.True(t, host.AutoYes())
+	assert.True(t, inst.Snapshot().AutoYes)
 }
 
 func TestPaneHost_should_LeaveAnUnwiredManagerNil_When_OnlyProbed(t *testing.T) {
