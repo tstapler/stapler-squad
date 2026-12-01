@@ -30,7 +30,7 @@ require (
 	github.com/gliderlabs/ssh v0.3.8
 	github.com/go-git/go-git/v5 v5.19.3
 	github.com/go-webauthn/webauthn v0.16.1
-	github.com/gofrs/flock v0.12.1
+	github.com/gofrs/flock v0.13.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/klauspost/compress v1.20.3
@@ -52,11 +52,11 @@ require (
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.70.0
 	go.opentelemetry.io/otel v1.46.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.44.0
-	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.39.0
+	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.44.0
 	go.opentelemetry.io/otel/sdk v1.46.0
 	go.opentelemetry.io/otel/sdk/metric v1.46.0
 	go.opentelemetry.io/otel/trace v1.46.0
-	go.opentelemetry.io/otelc/pkg v0.0.0-20260915134854-341ba5764ca3
+	go.opentelemetry.io/otelc/pkg v0.0.0
 	go.uber.org/goleak v1.3.0
 	golang.org/x/net v0.58.0
 	golang.org/x/sys v0.47.0
@@ -91,7 +91,6 @@ require (
 	go4.org/mem v0.0.0-20240501181205-ae6ca9944745 // indirect
 	go4.org/netipx v0.0.0-20231129151722-fdeea329fbba // indirect
 	golang.zx2c4.com/wireguard/windows v0.5.3 // indirect
-	gotest.tools/v3 v3.5.2 // indirect
 	modernc.org/libc v1.74.4 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
@@ -100,6 +99,46 @@ require (
 require (
 	github.com/grafana/pyroscope-go v1.2.8
 	github.com/grafana/pyroscope-go/godeltaprof v0.1.9
+	go.opentelemetry.io/otelc/instrumentation/database/sql v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel/init v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel/sdk/trace v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel/trace v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/google.golang.org/grpc/client v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/google.golang.org/grpc/server v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/log v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/log/slog v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/net/http/client v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/net/http/server v0.0.0-00010101000000-000000000000
+	go.opentelemetry.io/otelc/instrumentation/runtime v0.0.0-00010101000000-000000000000
+)
+
+require (
+	github.com/beorn7/perks v1.0.1 // indirect
+	github.com/dave/dst v0.27.4 // indirect
+	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
+	github.com/prometheus/client_golang v1.23.2 // indirect
+	github.com/prometheus/client_model v0.6.2 // indirect
+	github.com/prometheus/common v0.69.0 // indirect
+	github.com/prometheus/otlptranslator v1.0.0 // indirect
+	github.com/prometheus/procfs v0.20.1 // indirect
+	github.com/urfave/cli/v3 v3.10.1 // indirect
+	github.com/valyala/bytebufferpool v1.0.0 // indirect
+	github.com/valyala/fasttemplate v1.2.2 // indirect
+	go.opentelemetry.io/contrib/bridges/prometheus v0.69.0 // indirect
+	go.opentelemetry.io/contrib/exporters/autoexport v0.69.0 // indirect
+	go.opentelemetry.io/contrib/instrumentation/runtime v0.69.0 // indirect
+	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc v0.20.0 // indirect
+	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.20.0 // indirect
+	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp v1.44.0 // indirect
+	go.opentelemetry.io/otel/exporters/prometheus v0.66.0 // indirect
+	go.opentelemetry.io/otel/exporters/stdout/stdoutlog v0.20.0 // indirect
+	go.opentelemetry.io/otel/exporters/stdout/stdoutmetric v1.44.0 // indirect
+	go.opentelemetry.io/otel/exporters/stdout/stdouttrace v1.45.0 // indirect
+	go.opentelemetry.io/otel/log v0.20.0 // indirect
+	go.opentelemetry.io/otel/sdk/log v0.20.0 // indirect
+	go.opentelemetry.io/otelc/instrumentation v0.0.0-00010101000000-000000000000 // indirect
+	go.opentelemetry.io/otelc/pkg/runtime v0.0.0-00010101000000-000000000000 // indirect
 )
 
 require (
@@ -212,6 +251,7 @@ require (
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.46.0 // indirect
 	go.opentelemetry.io/otel/metric v1.46.0
+	go.opentelemetry.io/otelc v1.0.1 // indirect
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.uber.org/mock v0.6.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
@@ -230,3 +270,35 @@ require (
 )
 
 replace github.com/go-git/go-git/v5 => github.com/tstapler/go-git/v5 v5.19.3-ssq.5
+
+tool go.opentelemetry.io/otelc/tool/cmd/otelc
+
+replace go.opentelemetry.io/otelc/instrumentation/runtime => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/runtime
+
+replace go.opentelemetry.io/otelc/instrumentation/google.golang.org/grpc/server => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/google.golang.org/grpc/server
+
+replace go.opentelemetry.io/otelc/instrumentation => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation
+
+replace go.opentelemetry.io/otelc/instrumentation/net/http/client => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/net/http/client
+
+replace go.opentelemetry.io/otelc/instrumentation/database/sql => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/database/sql
+
+replace go.opentelemetry.io/otelc/pkg/runtime => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/pkg/runtime
+
+replace go.opentelemetry.io/otelc/instrumentation/net/http/server => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/net/http/server
+
+replace go.opentelemetry.io/otelc/instrumentation/google.golang.org/grpc/client => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/google.golang.org/grpc/client
+
+replace go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel/init => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/go.opentelemetry.io/otel/init
+
+replace go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel/trace => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/go.opentelemetry.io/otel/trace
+
+replace go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/go.opentelemetry.io/otel
+
+replace go.opentelemetry.io/otelc/pkg => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/pkg
+
+replace go.opentelemetry.io/otelc/instrumentation/log => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/log
+
+replace go.opentelemetry.io/otelc/instrumentation/log/slog => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/log/slog
+
+replace go.opentelemetry.io/otelc/instrumentation/go.opentelemetry.io/otel/sdk/trace => /Users/tstapler/.stapler-squad/workspaces/6eb0b580fa0331d5/worktrees/triage-cb380de7-1de5-492a-9fcc-fe3812d8872e_18ed016f2bdfc5b8/.otelc-build/instrumentation/go.opentelemetry.io/otel/sdk/trace
