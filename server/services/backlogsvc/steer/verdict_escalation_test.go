@@ -1,4 +1,4 @@
-package backlogsvc
+package steer
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -33,14 +35,15 @@ func TestFlaggedForOwner_should_SkipCriteriaAlreadyDoneOrWaived(t *testing.T) {
 		domain.CriterionVerdict{CriterionIndex: 1, Outcome: domain.ReviewVerdictFail, FailureClass: domain.FailureClassEnvironmental},
 		domain.CriterionVerdict{CriterionIndex: 2, Outcome: domain.ReviewVerdictFail},
 	)
-	got := flaggedForOwner(raw, criteria)
+	got := FlaggedForOwner(raw, criteria)
 	require.Len(t, got, 1)
 	assert.Equal(t, 1, got[0].CriterionIndex)
 }
 
 func TestEscalateVerdictToOwner_should_AskOnce_And_HonourTheAnswer(t *testing.T) {
 	t.Parallel()
-	svc, storage, _ := newTestBacklogServiceWithBus(t)
+	svc, _, _ := newTestHandlers(t, activeSessionUUIDPrimary, "claude")
+	storage := svc.storage
 	ctx := context.Background()
 	raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "c", Status: domain.AcStatusPending}})
 	require.NoError(t, err)
@@ -48,8 +51,8 @@ func TestEscalateVerdictToOwner_should_AskOnce_And_HonourTheAnswer(t *testing.T)
 	require.NoError(t, err)
 	flagged := []domain.CriterionVerdict{{CriterionIndex: 0, Outcome: domain.ReviewVerdictFail, FailureClass: domain.FailureClassUnattainable, Evidence: "cannot reproduce"}}
 
-	require.True(t, svc.escalateVerdictToOwner(ctx, item, flagged), "first call parks and raises a request")
-	require.True(t, svc.escalateVerdictToOwner(ctx, item, flagged), "a pending request keeps it parked")
+	require.True(t, svc.EscalateVerdictToOwner(ctx, item, flagged), "first call parks and raises a request")
+	require.True(t, svc.EscalateVerdictToOwner(ctx, item, flagged), "a pending request keeps it parked")
 	rows, _, _, err := storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, rows, 1, "the sweep must not raise a duplicate request")
@@ -60,7 +63,7 @@ func TestEscalateVerdictToOwner_should_AskOnce_And_HonourTheAnswer(t *testing.T)
 
 	_, err = storage.AnswerGuidanceRequest(ctx, mustParseUUID(t, rows[0].ID), ownerChoiceFixed)
 	require.NoError(t, err)
-	assert.False(t, svc.escalateVerdictToOwner(ctx, item, flagged), "owner fixed it: rework may proceed")
+	assert.False(t, svc.EscalateVerdictToOwner(ctx, item, flagged), "owner fixed it: rework may proceed")
 }
 
 func mustParseUUID(t *testing.T, id string) uuid.UUID {
@@ -72,7 +75,8 @@ func mustParseUUID(t *testing.T, id string) uuid.UUID {
 
 func TestEscalateVerdictToOwner_should_KeepFullEvidence_When_LongerThan300Runes(t *testing.T) {
 	t.Parallel()
-	svc, storage, _ := newTestBacklogServiceWithBus(t)
+	svc, _, _ := newTestHandlers(t, activeSessionUUIDPrimary, "claude")
+	storage := svc.storage
 	ctx := context.Background()
 	raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "c", Status: domain.AcStatusPending}})
 	require.NoError(t, err)
@@ -81,9 +85,25 @@ func TestEscalateVerdictToOwner_should_KeepFullEvidence_When_LongerThan300Runes(
 	evidence := strings.Repeat("e", 500) + " END"
 	flagged := []domain.CriterionVerdict{{CriterionIndex: 0, Outcome: domain.ReviewVerdictFail, FailureClass: domain.FailureClassUnattainable, Evidence: evidence}}
 
-	require.True(t, svc.escalateVerdictToOwner(ctx, item, flagged))
+	require.True(t, svc.EscalateVerdictToOwner(ctx, item, flagged))
 	rows, _, _, err := storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Contains(t, rows[0].QuestionText, evidence, "the page expands long text, so storage must not truncate it")
+}
+
+// The bus is optional: with none installed the request is still raised, without a publish.
+func TestEscalateVerdictToOwner_should_RaiseTheRequest_When_NoEventBusIsInstalled(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	h := New(Deps{Storage: storage, EventBus: func() *events.EventBus { return nil }})
+	ctx := context.Background()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "t", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+
+	require.True(t, h.EscalateVerdictToOwner(ctx, item, []domain.CriterionVerdict{{FailureClass: domain.FailureClassUnattainable}}))
+
+	rows, _, _, err := storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, item.ID, 0)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
 }

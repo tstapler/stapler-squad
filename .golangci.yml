@@ -1045,6 +1045,34 @@ linters:
             - github.com/tstapler/stapler-squad/session/pipelinemode$
             - github.com/tstapler/stapler-squad/session/stagecfg$
             - github.com/tstapler/stapler-squad/session/workflowengine$
+        # backlogsvc/steer holds the PR-fix, verdict-steer and ship handlers BacklogService embeds; it never imports backlogsvc.
+        isolate_steer:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/steer/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/events$
+            - github.com/tstapler/stapler-squad/server/services/access$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/server/services/itemsessions$
+            - github.com/tstapler/stapler-squad/server/services/notify$
+            - github.com/tstapler/stapler-squad/server/services/prs$
+            - github.com/tstapler/stapler-squad/server/services/sessionports$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/markerstore$
         # sessionports holds the session-control ports; it never imports the services hub.
         isolate_sessionports:
           list-mode: strict
@@ -1791,8 +1819,8 @@ linters:
             # already grandfathered above; not newly introduced.
             - "!**/server/services/backlogsvc/backlogproto/pipeline_mode.go"
             - "!**/server/services/backlogsvc/backlogproto/pipeline_mode_test.go"
-            - "!**/server/services/backlogsvc/backlog_service_ship.go"
-            - "!**/server/services/backlogsvc/backlog_service_ship_status.go"
+            - "!**/server/services/backlogsvc/steer/ship.go"
+            - "!**/server/services/backlogsvc/steer/ship_status.go"
             - "!**/server/services/summaryrpc/session_summary_service_test.go"
             - "!**/server/services/backlogsvc/backlog_service_sync.go"
             - "!**/server/services/webhooktrigger/github_webhook_handler.go"
@@ -2046,6 +2074,10 @@ linters:
       # backlog_service_query.go, backlog_service_lifecycle.go, backlog_service_triage.go
       # removed-in: refactor/storage-interface-cleanup (P6)
       - path: "server/services/backlogsvc/backlog_service.*\\.go"
+        linters: [forbidigo]
+        text: "ent\\.IsNotFound"
+      # The ship RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.
+      - path: "server/services/backlogsvc/steer/ship.*\\.go"
         linters: [forbidigo]
         text: "ent\\.IsNotFound"
       # session/ is the legitimate ent-wrapping layer; allowed to reference ent.IsNotFound

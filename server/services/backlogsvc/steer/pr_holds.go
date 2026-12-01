@@ -1,4 +1,4 @@
-package backlogsvc
+package steer
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -15,27 +14,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
-// attachPRSet fills the item detail's pull_requests (the derived set) and pr_holds
-// (why cleanup is held). Detail responses only: list responses never carry holds (K11).
-// Off unless reader:backlog is on, so flag off the fields stay empty.
-func (s *BacklogService) attachPRSet(ctx context.Context, p *sessionv1.BacklogItem, item *backlogdto.BacklogItemData) {
-	if !s.cleanup.scopeOn() {
-		return
-	}
-	views, err := s.storage.ItemPRs(ctx, item.ID)
-	if err != nil {
-		log.WarningLog().Printf("[GetBacklogItem] item PR set unreadable for %s: %v", item.ID, err)
-		return
-	}
-	p.PullRequests = adapters.SessionPullRequests(views, "")
-	p.PrHolds = s.prHolds(ctx, item, views)
-}
-
-// populatePRCounts fills each stuck row's pr_count / pr_merged_count from the
+// PopulatePRCounts fills each stuck row's pr_count / pr_merged_count from the
 // item's derived PR set. It is a no-op unless reader:backlog is on, and a failed
 // read leaves that row's counts at 0 ("not computed").
-func (s *BacklogService) populatePRCounts(ctx context.Context, items []*sessionv1.StuckBacklogItem) {
-	if !s.cleanup.scopeOn() {
+func (s *DeliveryHandlers) PopulatePRCounts(ctx context.Context, items []*sessionv1.StuckBacklogItem) {
+	if !s.scopeOn() {
 		return
 	}
 	for _, it := range items {
@@ -59,10 +42,10 @@ func countItemPRs(views []domain.PRView) (total, merged int32) {
 	return total, merged
 }
 
-// prHolds derives the held lines from the same facts the gate reads: non-terminal PRs
+// PRHolds derives the held lines from the same facts the gate reads: non-terminal PRs
 // of the derived set, superseded rounds' non-terminal PRs, a live work session, and a
 // live session past the max hold. The client never recomputes a hold.
-func (s *BacklogService) prHolds(ctx context.Context, item *backlogdto.BacklogItemData, views []domain.PRView) []*sessionv1.PrHold {
+func (s *DeliveryHandlers) PRHolds(ctx context.Context, item *backlogdto.BacklogItemData, views []domain.PRView) []*sessionv1.PrHold {
 	holds := prs.NonTerminalPRHolds(views, "")
 	inSet := map[domain.PRRef]bool{}
 	for _, v := range views {
@@ -78,7 +61,7 @@ func (s *BacklogService) prHolds(ctx context.Context, item *backlogdto.BacklogIt
 
 // supersededRoundHolds names non-terminal PRs only an earlier round's session links:
 // the verdict ignores them but they still hold that round's worktree.
-func (s *BacklogService) supersededRoundHolds(ctx context.Context, sessions []backlogdto.ItemSessionSummary, inSet map[domain.PRRef]bool) []*sessionv1.PrHold {
+func (s *DeliveryHandlers) supersededRoundHolds(ctx context.Context, sessions []backlogdto.ItemSessionSummary, inSet map[domain.PRRef]bool) []*sessionv1.PrHold {
 	var uuids []string
 	for _, is := range sessions {
 		if is.Role == instance.SessionRoleWork && is.SessionUUID != "" {
@@ -103,8 +86,8 @@ func (s *BacklogService) supersededRoundHolds(ctx context.Context, sessions []ba
 
 // liveWorkHolds reports SESSION_ACTIVE while the newest work session is live, and
 // MAX_HOLD instead once the first merge is older than the max hold.
-func (s *BacklogService) liveWorkHolds(ctx context.Context, sessions []backlogdto.ItemSessionSummary, views []domain.PRView) []*sessionv1.PrHold {
-	probe := s.cleanup.ruleLProbe()
+func (s *DeliveryHandlers) liveWorkHolds(ctx context.Context, sessions []backlogdto.ItemSessionSummary, views []domain.PRView) []*sessionv1.PrHold {
+	probe := s.ruleLProbe()
 	if probe == nil {
 		return nil
 	}

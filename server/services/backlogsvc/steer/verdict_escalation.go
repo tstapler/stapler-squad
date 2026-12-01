@@ -1,4 +1,4 @@
-package backlogsvc
+package steer
 
 import (
 	"context"
@@ -22,9 +22,9 @@ const (
 	ownerChoiceLeave = "Leave it"
 )
 
-// flaggedForOwner returns the verdicts of the latest review that more rework cannot resolve
+// FlaggedForOwner returns the verdicts of the latest review that more rework cannot resolve
 // and whose criterion is still unmet (a waiver or completion since then clears the flag).
-func flaggedForOwner(perCriterionJSON string, criteria []domain.AcCriterion) []domain.CriterionVerdict {
+func FlaggedForOwner(perCriterionJSON string, criteria []domain.AcCriterion) []domain.CriterionVerdict {
 	var verdicts []domain.CriterionVerdict
 	if err := json.Unmarshal([]byte(perCriterionJSON), &verdicts); err != nil {
 		return nil
@@ -42,10 +42,10 @@ func flaggedForOwner(perCriterionJSON string, criteria []domain.AcCriterion) []d
 	return out
 }
 
-// escalateVerdictToOwner raises one owner-action request for the first flagged criterion
+// EscalateVerdictToOwner raises one owner-action request for the first flagged criterion
 // instead of reopening the worker blindly. It returns true when the item should stay in
 // review (a request is pending or was just raised).
-func (s *BacklogService) escalateVerdictToOwner(ctx context.Context, item *backlogdto.BacklogItemData, flagged []domain.CriterionVerdict) bool {
+func (s *DeliveryHandlers) EscalateVerdictToOwner(ctx context.Context, item *backlogdto.BacklogItemData, flagged []domain.CriterionVerdict) bool {
 	v := flagged[0]
 	id, err := uuid.Parse(item.ID)
 	if err != nil {
@@ -73,8 +73,8 @@ func (s *BacklogService) escalateVerdictToOwner(ctx context.Context, item *backl
 		log.Info("[AutoReopenAfterFailedReview] owner escalation not created", "item", item.ID, "error", err)
 		return true
 	}
-	if s.eventBus != nil {
-		s.eventBus.Publish(events.NewNotificationEvent(
+	if bus := s.eventBus(); bus != nil {
+		bus.Publish(events.NewNotificationEvent(
 			item.ID, "", uuid.New().String(),
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INPUT_REQUIRED),
 			int32(sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_HIGH),
@@ -87,7 +87,7 @@ func (s *BacklogService) escalateVerdictToOwner(ctx context.Context, item *backl
 
 // priorEscalation finds an earlier request with the same text, so a sweep that re-runs the
 // router neither re-asks a pending question nor re-asks one the owner already answered.
-func (s *BacklogService) priorEscalation(ctx context.Context, itemID, questionText string) (*domain.GuidanceRequestData, bool) {
+func (s *DeliveryHandlers) priorEscalation(ctx context.Context, itemID, questionText string) (*domain.GuidanceRequestData, bool) {
 	rows, _, _, err := s.storage.ListGuidanceRequestsForScope(ctx, domain.RequestScopeBacklogItem, itemID, 0)
 	if err != nil {
 		return nil, false
@@ -115,12 +115,12 @@ func mustJSON(v []string) string {
 // ResumeAfterOwnerWaiver continues an item parked in review once the owner waived the
 // criterion that blocked it. The waived criterion no longer counts as unmet, so the normal
 // failed-review reopen runs; if the item moved on already this is a no-op.
-func (s *BacklogService) ResumeAfterOwnerWaiver(ctx context.Context, itemID string) {
+func (s *DeliveryHandlers) ResumeAfterOwnerWaiver(ctx context.Context, itemID string) {
 	item, err := s.storage.GetBacklogItem(ctx, itemID)
 	if err != nil || domain.BacklogStatus(item.Status) != domain.BacklogStatusReview {
 		return
 	}
-	if err := s.AutoReopenAfterFailedReview(ctx, itemID); err != nil {
+	if err := s.autoReopenAfterFailedReview(ctx, itemID); err != nil {
 		log.Warn("[ResumeAfterOwnerWaiver] reopen failed", "item", itemID, "error", err)
 	}
 }
