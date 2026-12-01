@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // Adapters from the server/wakes ports onto the services they stand in for.
@@ -42,7 +43,7 @@ func (s wakeSteerer) WriteWake(ctx context.Context, sessionUUID, text string) (w
 type instancePane struct{ inst *instance.Instance }
 
 func (p instancePane) Lock() (wakes.PaneLease, bool) {
-	lease, ok := p.inst.TryTerminalWriteLease(instance.LeaseWriterSteer)
+	lease, ok := p.inst.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
 		return nil, false
 	}
@@ -51,7 +52,7 @@ func (p instancePane) Lock() (wakes.PaneLease, bool) {
 
 type instanceLease struct {
 	inst  *instance.Instance
-	lease *instance.HeldLease
+	lease *writelease.HeldLease
 }
 
 func (l *instanceLease) Capture() (string, error) { return l.inst.CapturePaneContent() }
@@ -65,7 +66,7 @@ func (l *instanceLease) Submit(ctx context.Context, text string) error {
 		l.lease.Release()
 		return err
 	}
-	return instance.SubmitContentWithEnter(ctx, l.inst, l.lease, text)
+	return writelease.SubmitContentWithEnter(ctx, l.inst, l.lease, text)
 }
 
 // wakeAdmission is BacklogService.Admit (the WIP cap); without a backlog

@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // guardsEnv is a steerEnv whose service has the guards flag wired to the flag
@@ -75,7 +76,7 @@ func TestUnaryGuards_ShouldAcceptHiddenTargetWhenReadonlyGuardsFlagOffAndRejectW
 	e.setGuards(false)
 	_, err = ts.WriteToSession(context.Background(), writeToSessionReq("flag-hidden"))
 	require.NoError(t, err, "flag off: accepted as on main")
-	assert.Equal(t, []string{"ls", instance.EnterKeySequence}, hidden.pm.writes())
+	assert.Equal(t, []string{"ls", writelease.EnterKeySequence}, hidden.pm.writes())
 	assert.Equal(t, access.TerminalReadOnly, access.AccessFor(hidden.inst), "the stream drops are not behind the flag")
 
 	e.setGuards(true)
@@ -114,7 +115,7 @@ func TestUnaryGuards_ShouldKeepTypedPathAndAuditInBothFlagStates_AndAuditGuardBy
 
 	// A non-qualifying hidden target is allowed while off, audited as guard_bypass.
 	require.NoError(t, e.steer(e.localCtx(), diag.inst.Title, "bypass"))
-	assert.Equal(t, []string{"bypass", instance.EnterKeySequence}, diag.pm.writes())
+	assert.Equal(t, []string{"bypass", writelease.EnterKeySequence}, diag.pm.writes())
 	assert.EqualValues(t, 1, e.count(steerOutcomeGuardBypass))
 	assert.Equal(t, uint64(1), e.fix.svc.guardBypass.count.Load())
 

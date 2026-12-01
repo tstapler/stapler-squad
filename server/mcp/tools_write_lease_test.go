@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func submitHarnessInstance(th *terminalHandlers) *instance.Instance {
@@ -20,7 +21,7 @@ func TestMCPWriteTools_ShouldReturnRetryableWriteInProgressWithZeroWrites_WhenTh
 	t.Parallel()
 	th, pm := newSubmitHarness(t)
 	inst := submitHarnessInstance(th)
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 
 	calls := map[string]func() (map[string]interface{}, error){
@@ -53,7 +54,7 @@ func TestMCPWriteTools_ShouldReturnRetryableWriteInProgressWithZeroWrites_WhenTh
 	m, err := calls["write_to_session"]()
 	require.NoError(t, err)
 	assert.Equal(t, true, m["success"])
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // T-WL-04 (nudge half): a busy lease never consumes the dispatch's one nudge attempt.
@@ -65,7 +66,7 @@ func TestWriteNudge_ShouldNotConsumeTheNudgeAttempt_WhenTheLeaseIsBusy(t *testin
 	target := instance.NewStartedInstanceForTest(t, "nudge-target", pm)
 	ctx := context.Background()
 
-	held, ok := target.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := target.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 	res := dh.writeNudge(ctx, sessUUID, target, "please continue")
 	require.NotNil(t, res)
@@ -75,6 +76,6 @@ func TestWriteNudge_ShouldNotConsumeTheNudgeAttempt_WhenTheLeaseIsBusy(t *testin
 	held.Release()
 	assert.Nil(t, dh.writeNudge(ctx, sessUUID, target, "please continue"),
 		"the attempt was not claimed while busy, so the retry is allowed and writes")
-	assert.Equal(t, []string{"please continue", instance.EnterKeySequence}, pm.writes())
-	instance.AssertLeaseFree(t, target)
+	assert.Equal(t, []string{"please continue", writelease.EnterKeySequence}, pm.writes())
+	writelease.AssertLeaseFree(t, target)
 }

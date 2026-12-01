@@ -18,10 +18,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // steerRecordingPM captures SendKeys traffic and reports one pane change after
-// each write so session.SubmitDriverContent's settle/confirm polls succeed.
+// each write so writelease.SubmitDriverContent's settle/confirm polls succeed.
 type steerRecordingPM struct {
 	instance.ProcessManager
 	mu      sync.Mutex
@@ -120,7 +121,7 @@ func TestUpdateSessionSteer_ShouldSucceedOnMain_WhenHiddenLinkedReviewSession(t 
 	}))
 	require.NoError(t, err)
 	require.NotNil(t, resp.Msg.Session)
-	assert.Equal(t, []string{msg, instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{msg, writelease.EnterKeySequence}, pm.writes())
 }
 
 // CapturePaneContent reports no capture so submit confirmation falls back to HasUpdated.

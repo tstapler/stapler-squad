@@ -25,29 +25,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
-
-// maxInlinePromptBytes bounds how large i.Prompt can be before it is embedded
-// directly (shell-quoted) into the tmux new-session command string, versus
-// written to a temp file and referenced via command substitution (see
-// promptArg). tmux's client/server protocol caps the entire new-session
-// command around 16KB -- measured empirically: `tmux new-session -d -s <name>
-// <command>` succeeds with a ~16KB command string and fails client-side with
-// "command too long" once the string crosses somewhere between 16000 and
-// 16500 bytes -- and that budget also has to cover the rest of the claude
-// invocation (--mcp-config JSON, --allowedTools, --permission-mode, etc.) plus
-// tmux's own session-name/workdir/env args, not just the prompt. 4KB leaves
-// generous headroom for all of that.
-//
-// This is the exact failure that broke backlog review-gate spawns: a large
-// description plus many acceptance criteria (each carrying a verbose
-// self-reported implementation note) pushed the review prompt alone past
-// tmux's limit, so `tmux new-session` rejected the command outright with
-// "command too long" on every single attempt, and
-// BacklogLifecycle.ReconcileStuckReviewGates kept re-spawning the identical,
-// permanently-doomed command every ~8 minutes with no operator-visible signal
-// beyond a repeating log line.
-const MaxInlinePromptBytes = 4096
 
 // defaultPromptFileCleanupDelay is how long promptArg waits before removing a
 // temp-file-backed prompt (see promptArg), unless overridden per-instance via
@@ -619,7 +598,7 @@ func promptFileDir() string {
 }
 
 func (i *Instance) promptArg() launchcmd.Arg {
-	if len(i.Prompt) < MaxInlinePromptBytes {
+	if len(i.Prompt) < writelease.MaxInlinePromptBytes {
 		return launchcmd.Literal(i.Prompt)
 	}
 	f, err := os.CreateTemp(promptFileDir(), "prompt-*.txt")
@@ -1780,19 +1759,6 @@ func (i *Instance) RefreshTmuxClient() error {
 	return i.pm().RefreshClient()
 }
 
-// EnterKeySequence is the byte sequence that submits a line of input to an
-// interactive terminal session, matching what a real terminal sends for a
-// physical Enter keypress in raw/cbreak mode (TapEnter, elsewhere in this
-// package, writes the same 0x0D byte directly to the PTY). Raw-mode TUIs —
-// including the Claude Code CLI's Ink-based interface running inside these
-// tmux panes — read '\r' as submit; a bare '\n' is not recognized as Enter,
-// so text sent with only a trailing '\n' is written into the pane but never
-// actually submitted and sits unactioned in the input buffer indefinitely
-// (BUG-047). Every call site that appends an "Enter" to text sent via
-// SendKeys must use this constant (via BuildSubmittableInput, where
-// applicable) rather than hand-rolling its own terminator.
-const EnterKeySequence = "\r"
-
 // BuildSubmittableInput appends EnterKeySequence to input when pressEnter is
 // true, so SendKeys submits the line instead of leaving it unsubmitted in
 // the input buffer. pressEnter stays a parameter because some callers
@@ -1801,7 +1767,7 @@ const EnterKeySequence = "\r"
 // BuildSubmittableInputAndSubmit instead.
 func BuildSubmittableInput(input string, pressEnter bool) string {
 	if pressEnter {
-		return input + EnterKeySequence
+		return input + writelease.EnterKeySequence
 	}
 	return input
 }

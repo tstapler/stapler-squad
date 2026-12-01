@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // scriptedPool replays steps in order; the last step repeats. A step with err
@@ -218,7 +219,7 @@ func TestAutonomousDriver_StopReasonPerExit(t *testing.T) {
 	t.Run("lease timeout", func(t *testing.T) {
 		h := newStopHarness(t, &scriptedPool{steps: []poolStep{{resp: "NEXT_MESSAGE: hello"}}}, 3, idleSrc)
 		h.driver.turnLeaseWait = 20 * time.Millisecond
-		held, err := h.inst.AcquireTerminalWriteLease(h.ctx, instance.LeaseWriterSteer, time.Second)
+		held, err := h.inst.AcquireTerminalWriteLease(h.ctx, writelease.LeaseWriterSteer, time.Second)
 		if err != nil {
 			t.Fatalf("acquire: %v", err)
 		}
