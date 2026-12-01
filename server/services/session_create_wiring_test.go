@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
@@ -118,7 +119,7 @@ func TestCreateDeps_ShouldReadTheServiceFieldsAtCallTime_When_SettersRunLater(t 
 	svc.creationResolutionTimeout = time.Second
 	assert.Equal(t, time.Second, deps.ResolutionTimeout())
 	resolved := false
-	svc.githubResolver = func(context.Context, string, []string) (string, *instance.GitHubRef, error) {
+	svc.githubResolver = func(context.Context, string, []string) (string, *repopath.GitHubRef, error) {
 		resolved = true
 		return "", nil, nil
 	}

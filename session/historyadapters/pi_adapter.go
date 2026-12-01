@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -30,7 +31,7 @@ func (a *PiAdapter) CanHandle(program string) bool {
 	return strings.Contains(strings.ToLower(program), "pi")
 }
 
-func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]instance.CanonicalTurn, error) {
+func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]canonical.CanonicalTurn, error) {
 	sessionID := inst.PiSessionID()
 
 	if sessionID == "" {
@@ -53,7 +54,7 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 	defer file.Close()
 
 	reader := instance.NewPiEventReader(file)
-	var turns []instance.CanonicalTurn
+	var turns []canonical.CanonicalTurn
 	turnIdx := 0
 
 	for {
@@ -66,10 +67,10 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 		}
 
 		if toolEv, ok := event.(instance.PiToolExecutionStartEvent); ok {
-			turn := instance.CanonicalTurn{
-				Role: instance.RoleAssistant,
-				Blocks: []instance.CanonicalBlock{
-					instance.NewToolUseBlock(toolEv.ToolCallID, toolEv.ToolName, toolEv.Args),
+			turn := canonical.CanonicalTurn{
+				Role: canonical.RoleAssistant,
+				Blocks: []canonical.CanonicalBlock{
+					canonical.NewToolUseBlock(toolEv.ToolCallID, toolEv.ToolName, toolEv.Args),
 				},
 				Timestamp: time.Now(),
 				TurnIndex: turnIdx,
@@ -83,10 +84,10 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 					textParts = append(textParts, c.Text)
 				}
 			}
-			turn := instance.CanonicalTurn{
-				Role: instance.RoleUser,
-				Blocks: []instance.CanonicalBlock{
-					instance.NewToolResultBlock(resultEv.ToolCallID, resultEv.ToolName, strings.Join(textParts, "\n"), resultEv.IsError),
+			turn := canonical.CanonicalTurn{
+				Role: canonical.RoleUser,
+				Blocks: []canonical.CanonicalBlock{
+					canonical.NewToolResultBlock(resultEv.ToolCallID, resultEv.ToolName, strings.Join(textParts, "\n"), resultEv.IsError),
 				},
 				Timestamp: time.Now(),
 				TurnIndex: turnIdx,
@@ -99,7 +100,7 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 	return turns, nil
 }
 
-func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, inst *instance.Instance) error {
+func (a *PiAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *instance.Instance) error {
 	sessionID := inst.PiSessionID()
 
 	if sessionID == "" {
@@ -141,7 +142,7 @@ func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, 
 	for _, turn := range turns {
 		for _, block := range turn.Blocks {
 			switch block.Kind {
-			case instance.BlockKindToolUse:
+			case canonical.BlockKindToolUse:
 				ev := instance.PiToolExecutionStartEvent{
 					Type:       "tool_execution_start",
 					ToolCallID: block.ToolID,
@@ -152,7 +153,7 @@ func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, 
 					_, _ = file.Write(b)
 					_, _ = file.Write([]byte("\n"))
 				}
-			case instance.BlockKindToolResult:
+			case canonical.BlockKindToolResult:
 				ev := instance.PiToolExecutionEndEvent{
 					Type:       "tool_execution_end",
 					ToolCallID: block.ToolResultID,

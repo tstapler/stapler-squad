@@ -10,7 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/prwatch"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // prwatchSessionView is the steerer subset the Sessions adapter needs;
@@ -41,7 +41,7 @@ func detectRemote(path string) (owner, repo, host string, resolved bool) {
 	if path == "" {
 		return "", "", "", true
 	}
-	e := instance.ActiveWorktreeEnricher()
+	e := repopath.ActiveWorktreeEnricher()
 	if e == nil {
 		return "", "", "", false
 	}

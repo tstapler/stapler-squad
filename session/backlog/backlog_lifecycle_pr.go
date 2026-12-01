@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
 
@@ -145,7 +146,7 @@ func defaultPRPendingCheckerFactory(repoPath string) prPendingChecker {
 // unchanged when no PR exists — see reconcileOrphanedAgentPRs, which treats
 // that as "no match yet", not a failure.
 func defaultOrphanedPRFinder(ctx context.Context, repoPath, branch string) (*github.PRInfo, error) {
-	ref, err := github.GetOwnerRepoFromRemote(repoPath, instance.EnterpriseHostsForRemoteParsing())
+	ref, err := github.GetOwnerRepoFromRemote(repoPath, repopath.EnterpriseHostsForRemoteParsing())
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +162,7 @@ func defaultOrphanedPRFinder(ctx context.Context, repoPath, branch string) (*git
 // production default installed by newListenerBase for
 // verifyPRBelongsToItem's live-GitHub re-check.
 func defaultPRByNumberFinder(ctx context.Context, repoPath string, prNumber int) (*github.PRInfo, error) {
-	ref, err := github.GetOwnerRepoFromRemote(repoPath, instance.EnterpriseHostsForRemoteParsing())
+	ref, err := github.GetOwnerRepoFromRemote(repoPath, repopath.EnterpriseHostsForRemoteParsing())
 	if err != nil {
 		return nil, err
 	}
@@ -604,7 +605,7 @@ func (l *BacklogLifecycleListener) shipViaAgentOrFallback(ctx context.Context, i
 	// call below simply no-ops with a (deliberately ignored) precondition
 	// error rather than double-applying anything.
 	prNumber := 0
-	if ref, parseErr := instance.ParseGitHubURL(prURL); parseErr == nil {
+	if ref, parseErr := repopath.ParseGitHubURL(prURL); parseErr == nil {
 		prNumber = ref.PRNumber
 	}
 	// BUG-063: prNumber<=0 (an unparseable/irrelevant prURL — e.g. the agent's
@@ -857,7 +858,7 @@ func (l *BacklogLifecycleListener) autoMergePreflight(repoPath, itemID string) b
 	if seam.Cached == nil || seam.Fetch == nil {
 		return false
 	}
-	ref, err := github.GetOwnerRepoFromRemote(repoPath, instance.EnterpriseHostsForRemoteParsing())
+	ref, err := github.GetOwnerRepoFromRemote(repoPath, repopath.EnterpriseHostsForRemoteParsing())
 	if err != nil || !ref.IsValid() {
 		return false
 	}
@@ -2131,7 +2132,7 @@ func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, r
 		if item.PrNumber != prNumber {
 			continue
 		}
-		ref, refErr := github.GetOwnerRepoFromRemote(item.RepoPath, instance.EnterpriseHostsForRemoteParsing())
+		ref, refErr := github.GetOwnerRepoFromRemote(item.RepoPath, repopath.EnterpriseHostsForRemoteParsing())
 		if refErr != nil || !ref.IsValid() {
 			continue
 		}

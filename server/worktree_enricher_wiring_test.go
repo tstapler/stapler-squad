@@ -6,15 +6,15 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // BuildRuntimeDeps calls installWorktreeEnricher before LoadInstances; it must
 // register the enricher that instance loading consults and the shutdown hook must stop it.
 func TestInstallWorktreeEnricher_RegistersAndStops(t *testing.T) {
-	t.Cleanup(func() { instance.SetWorktreeEnricher(nil) })
-	e := installWorktreeEnricher(context.Background(), instance.WorktreeEnricherConfig{})
-	require.Same(t, e, instance.ActiveWorktreeEnricher())
-	instance.StopWorktreeEnricher()
-	require.Nil(t, instance.ActiveWorktreeEnricher())
+	t.Cleanup(func() { repopath.SetWorktreeEnricher(nil) })
+	e := installWorktreeEnricher(context.Background(), repopath.WorktreeEnricherConfig{})
+	require.Same(t, e, repopath.ActiveWorktreeEnricher())
+	repopath.StopWorktreeEnricher()
+	require.Nil(t, repopath.ActiveWorktreeEnricher())
 }

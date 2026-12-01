@@ -81,7 +81,7 @@ var wantToolDefinitionHashes = map[string]string{
 	"list_approval_rules":            "bdbaa81d1c53df2c",
 	"list_backlog_items":             "4e141e154ce663dc",
 	"list_flow_deadlock_candidates":  "c811ef5338c39df6",
-	"list_flow_drilldown":            "9f8134cb87039733",
+	"list_flow_drilldown":            "0d2a25ff5223ab05",
 	"list_flow_thrash_episodes":      "7ec1fcfc1d1bf613",
 	"list_github_prs":                "6d4dd748fc8a3bfd",
 	"list_session_branches":          "b135f253096b0dfd",

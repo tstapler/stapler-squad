@@ -1,4 +1,5 @@
-package instance
+// Package canonical is the provider-neutral conversation turn model that history adapters translate through.
+package canonical
 
 import (
 	"encoding/json"

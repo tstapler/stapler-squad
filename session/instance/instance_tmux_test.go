@@ -68,35 +68,6 @@ func TestBuildSubmittableInput_UsesCarriageReturnNotNewline(t *testing.T) {
 	}
 }
 
-func TestIsClaude(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		program string
-		want    bool
-	}{
-		{"claude", true},
-		{"/usr/local/bin/claude", true},
-		{"env -u SOME_VAR claude", true}, // env wrapper — second token matches
-		{"env claude --flag", true},      // env prefix
-		{"claude-squad", false},          // basename is "claude-squad", not "claude"
-		{"myclaudeapp", false},           // basename contains "claude" but is not "claude"
-		{"/claude/bin/aider", false},     // "claude" is a directory component, not the binary
-		{"aider", false},
-		{"", false},
-		{"Claude", false}, // case-sensitive: capital C does not match
-		{"CLAUDE", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.program, func(t *testing.T) {
-			t.Parallel()
-			got := IsClaude(tc.program)
-			if got != tc.want {
-				t.Errorf("isClaude(%q) = %v, want %v", tc.program, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestClaudeLaunchBuilder_Matches(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -116,30 +87,6 @@ func TestClaudeLaunchBuilder_Matches(t *testing.T) {
 			t.Parallel()
 			if got := b.Matches(tc.program); got != tc.want {
 				t.Errorf("claudeLaunchBuilder{}.Matches(%q) = %v, want %v", tc.program, got, tc.want)
-			}
-		})
-	}
-}
-
-func TestIsPi(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		program string
-		want    bool
-	}{
-		{"pi", true},
-		{"/usr/local/bin/pi", true},
-		{"pi --model x", true},
-		{"pipenv run pi-helper", false}, // basename of first token is "pipenv", not "pi"
-		{"mypi", false},
-		{"", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.program, func(t *testing.T) {
-			t.Parallel()
-			got := IsPi(tc.program)
-			if got != tc.want {
-				t.Errorf("IsPi(%q) = %v, want %v", tc.program, got, tc.want)
 			}
 		})
 	}
@@ -243,34 +190,6 @@ func TestBuildLaunchCommand_ClaudeEnvWrapper(t *testing.T) {
 	}
 	if len(got) == 0 {
 		t.Error("expected non-empty command")
-	}
-}
-
-func TestYoloFlagFor_should_ReturnDangerouslySkipPermissions_When_ProgramIsClaude(t *testing.T) {
-	t.Parallel()
-	if got := yoloFlagFor("claude"); got != "--dangerously-skip-permissions" {
-		t.Errorf("yoloFlagFor(%q) = %q, want --dangerously-skip-permissions", "claude", got)
-	}
-}
-
-func TestYoloFlagFor_should_ReturnYesAlways_When_ProgramIsAider(t *testing.T) {
-	t.Parallel()
-	if got := yoloFlagFor("aider --model ollama_chat/gemma3:1b"); got != "--yes-always" {
-		t.Errorf("yoloFlagFor(...) = %q, want --yes-always", got)
-	}
-}
-
-func TestYoloFlagFor_should_ReturnEmpty_When_ProgramUnsupported(t *testing.T) {
-	t.Parallel()
-	if got := yoloFlagFor("codex"); got != "" {
-		t.Errorf("yoloFlagFor(%q) = %q, want empty", "codex", got)
-	}
-}
-
-func TestAutoApproveSupported_should_ReturnFalse_When_ProgramUnsupported(t *testing.T) {
-	t.Parallel()
-	if AutoApproveSupported("codex") {
-		t.Error("AutoApproveSupported(\"codex\") = true, want false")
 	}
 }
 

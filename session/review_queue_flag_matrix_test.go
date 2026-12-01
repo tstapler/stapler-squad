@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 // matrixFlags mirrors the six attention-inbox flags (server/services.AttentionFlags).
@@ -94,7 +95,7 @@ func matrixRows() []matrixRow {
 
 // raisedRecorder records AttentionRaised titles; every other event is a no-op.
 type raisedRecorder struct {
-	instance.NoopSessionEventRecorder
+	sessionevents.NoopSessionEventRecorder
 	mu     sync.Mutex
 	raised []string
 }
