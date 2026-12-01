@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -79,7 +80,7 @@ func TestBuildLaunchCommand_LargePromptSurvivesRealTmuxNewSession(t *testing.T) 
 
 	// Step 1: reproduce the original bug directly against tmux -- an inline
 	// command embedding the oversized prompt must be rejected.
-	inlineCmd := "echo " + shellQuote(prompt)
+	inlineCmd := "echo " + launchcmd.Quote(prompt)
 	out, err := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", reproSocket,
 		"new-session", "-d", "-s", "repro-inline", inlineCmd).CombinedOutput()
 	if err == nil {
