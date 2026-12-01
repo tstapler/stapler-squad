@@ -130,7 +130,8 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        featureflags.TerminalAppScrollForwardingClaudeFlagName,
-		Description: "Forward Claude Code's own PageUp scroll keybinding into its fullscreen conversation view instead of tmux-native scrollback capture, for eligible sessions (AppScrollGate: adapter coverage, alt-screen active, idle status, exactly one connected viewer). Flag-off always falls through to the unchanged tmux-native scrollback path, regardless of AppScrollGate's verdict. Default: off.",
+		Description: "Forward Claude Code's own PageUp scroll keybinding into its fullscreen conversation view instead of tmux-native scrollback capture, for eligible sessions (AppScrollGate: adapter coverage, alt-screen active, idle status, exactly one connected viewer). Flag-off always falls through to the unchanged tmux-native scrollback path, regardless of AppScrollGate's verdict. Sessions that fail AppScrollGate fall back silently to tmux capture-pane. Default: on. To opt out, turn this flag off in Settings > Feature Flags (persists false), or set session_defaults.scroll_mode to \"local\" so the web client stops forwarding page keys (client-side only; the server gate is unchanged).",
+		Default:     true,
 	},
 	{
 		Name:        piSupportFlagName,
