@@ -106,7 +106,8 @@ func TestMaybeLogStatus_should_LogEveryHundredthAttempt_WithinThePeriod(t *testi
 	for n, wantLogged := range map[int64]bool{50: false, 99: false, 100: true, 101: false, 200: true} {
 		r := &completionReviewer{}
 		r.attempts.Store(n)
-		recent := time.Now().UnixNano()
+		// A stored stamp strictly older than "now" so a coarse clock cannot make the CAS look like a no-op.
+		recent := time.Now().Add(-time.Minute).UnixNano()
 		r.lastStatusLog.Store(recent)
 		r.maybeLogStatus()
 		assert.Equal(t, wantLogged, r.lastStatusLog.Load() != recent, "attempts=%d", n)
