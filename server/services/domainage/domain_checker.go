@@ -51,7 +51,9 @@ const (
 
 	defaultMaxEntries = 4096
 	defaultMaxPending = 16
-	maxQueued         = 256
+	defaultMaxQueued  = 256
+	// maxPauseRetries bounds how often one prefetched domain waits out a rate-limit pause.
+	maxPauseRetries = 3
 
 	// maxParallelLookups bounds simultaneous RDAP requests from every caller.
 	maxParallelLookups = 3
@@ -88,10 +90,23 @@ type DomainAgeChecker struct {
 	queue      []string
 	maxEntries int
 	maxPending int
+	maxQueued  int
 	now        func() time.Time
-	slots      chan struct{} // one token per RDAP request in flight
-	backoff    time.Time     // no requests before this, after a 429
+	sleep      func(time.Duration)
+	slots      chan struct{}      // one token per RDAP request in flight
+	backoff    time.Time          // no requests before this, after a 429
+	flights    map[string]*flight // lookups in progress, one per domain
 }
+
+// flight is one lookup in progress; everyone asking for the domain waits on it.
+type flight struct {
+	done chan struct{}
+	date time.Time
+	err  error
+}
+
+// errPaused is returned while lookups are paused after a rate-limit answer.
+var errPaused = errors.New("RDAP is rate limiting lookups")
 
 // NewDomainAgeChecker creates a DomainAgeChecker with sensible defaults.
 // Set enabled=false to disable RDAP lookups (no-op mode).
@@ -106,8 +121,11 @@ func NewDomainAgeChecker(enabled bool) *DomainAgeChecker {
 		enabled:    enabled,
 		maxEntries: defaultMaxEntries,
 		maxPending: defaultMaxPending,
+		maxQueued:  defaultMaxQueued,
 		now:        time.Now,
+		sleep:      time.Sleep,
 		slots:      make(chan struct{}, maxParallelLookups),
+		flights:    make(map[string]*flight),
 	}
 }
 
@@ -164,29 +182,47 @@ func (d *DomainAgeChecker) Prefetch(domain string) {
 		return
 	}
 	if len(d.pending) >= d.maxPending {
-		if len(d.queue) < maxQueued {
-			if d.queued == nil {
-				d.queued = make(map[string]bool)
-			}
-			d.queued[domain] = true
-			d.queue = append(d.queue, domain)
-		}
+		d.enqueueLocked(domain)
 		return
 	}
 	d.startPrefetchLocked(domain)
 }
 
+// enqueueLocked queues domain; when the queue is full the oldest entry makes room, since
+// the newest request is the one a command is waiting on.
+func (d *DomainAgeChecker) enqueueLocked(domain string) {
+	if d.queued == nil {
+		d.queued = make(map[string]bool)
+	}
+	if len(d.queue) >= d.maxQueued && len(d.queue) > 0 {
+		delete(d.queued, d.queue[0])
+		d.queue = d.queue[1:]
+	}
+	if d.maxQueued > 0 {
+		d.queued[domain] = true
+		d.queue = append(d.queue, domain)
+	}
+}
+
 // startPrefetchLocked runs domain, then the queued domains in turn, in one goroutine.
+// A rate-limit pause delays a domain; it is looked up again when the pause ends.
 func (d *DomainAgeChecker) startPrefetchLocked(domain string) {
 	if d.pending == nil {
 		d.pending = make(map[string]bool)
 	}
 	d.pending[domain] = true
 	go func() {
-		for domain != "" {
-			if _, err := d.IsNewlyRegistered(context.Background(), domain); err != nil {
+		for retries := 0; domain != ""; {
+			_, err := d.IsNewlyRegistered(context.Background(), domain)
+			if wait := d.backoffRemaining(); err != nil && wait > 0 && retries < maxPauseRetries && d.pausedBy(err) {
+				retries++
+				d.sleep(wait)
+				continue
+			}
+			if err != nil {
 				log.Debug("[DomainAgeChecker] prefetch failed", "domain", domain, "err", err)
 			}
+			retries = 0
 			d.mu.Lock()
 			delete(d.pending, domain)
 			domain = d.nextQueuedLocked()
@@ -196,6 +232,12 @@ func (d *DomainAgeChecker) startPrefetchLocked(domain string) {
 			d.mu.Unlock()
 		}
 	}()
+}
+
+// pausedBy reports whether err is a rate-limit answer or the pause that follows one.
+func (d *DomainAgeChecker) pausedBy(err error) bool {
+	var limited *rateLimitedError
+	return errors.Is(err, errPaused) || errors.As(err, &limited)
 }
 
 func (d *DomainAgeChecker) nextQueuedLocked() string {
@@ -210,8 +252,12 @@ func (d *DomainAgeChecker) nextQueuedLocked() string {
 	return ""
 }
 
-// exempt reports whether domain needs no age check at all. A host that depends on
-// shell expansion is never exempt, whatever suffix it appears to end in.
+// exempt reports whether domain needs no age check at all: the known-safe hosts,
+// single-label names, and names under the private suffixes (.local, .internal, .lan,
+// .home, .corp and the like). Those are not delegated in public DNS, so they have no
+// registration date to age; they stay exempt for that reason, not as a judgement that
+// they are safe. A host that depends on shell expansion is never exempt, whatever
+// suffix it appears to end in.
 func (d *DomainAgeChecker) exempt(domain string) bool {
 	if !d.enabled {
 		return true
@@ -253,16 +299,48 @@ func (d *DomainAgeChecker) NewDomainThreshold() time.Duration {
 }
 
 // lookupRegistrationDate returns the registration date for a domain, using the cache.
+// Callers asking for a domain already being looked up wait for that lookup instead of
+// sending another request; if its caller gave up they take over.
 func (d *DomainAgeChecker) lookupRegistrationDate(ctx context.Context, domain string) (time.Time, error) {
-	d.mu.RLock()
-	entry, ok := d.cache[domain]
-	d.mu.RUnlock()
-	if ok && !d.expired(entry) {
-		return entry.registrationDate, entry.failure
-	}
+	for {
+		d.mu.Lock()
+		if entry, ok := d.cache[domain]; ok && !d.expired(entry) {
+			d.mu.Unlock()
+			return entry.registrationDate, entry.failure
+		}
+		if running, ok := d.flights[domain]; ok {
+			d.mu.Unlock()
+			select {
+			case <-running.done:
+			case <-ctx.Done():
+				return time.Time{}, ctx.Err()
+			}
+			if gaveUp(running.err) && ctx.Err() == nil {
+				continue
+			}
+			return running.date, running.err
+		}
+		own := &flight{done: make(chan struct{})}
+		d.flights[domain] = own
+		d.mu.Unlock()
 
+		own.date, own.err = d.fetchAndStore(ctx, domain)
+		d.mu.Lock()
+		delete(d.flights, domain)
+		d.mu.Unlock()
+		close(own.done)
+		return own.date, own.err
+	}
+}
+
+func gaveUp(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// fetchAndStore asks RDAP and remembers the answer, unless the caller gave up.
+func (d *DomainAgeChecker) fetchAndStore(ctx context.Context, domain string) (time.Time, error) {
 	if wait := d.backoffRemaining(); wait > 0 {
-		return time.Time{}, fmt.Errorf("RDAP is rate limiting lookups; not asking again for %s", wait.Round(time.Second))
+		return time.Time{}, fmt.Errorf("%w; not asking again for %s", errPaused, wait.Round(time.Second))
 	}
 	select {
 	case d.slots <- struct{}{}:

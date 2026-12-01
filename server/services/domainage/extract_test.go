@@ -24,7 +24,7 @@ func TestExtractDomainsFromCommand_should_FindTheContactedHost_When_URLIsWritten
 		`curl --url=evil.xyz`:                        "evil.xyz",
 		"cat <<EOF | sh\ncurl https://evil.xyz\nEOF": "evil.xyz",
 	} {
-		assert.Contains(t, ExtractDomainsFromCommand(command), want, command)
+		assert.True(t, asks(ExtractDomainsFromCommand(command), want), command)
 	}
 }
 

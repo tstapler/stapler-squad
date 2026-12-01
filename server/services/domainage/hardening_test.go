@@ -65,7 +65,7 @@ func TestExtractDomainsFromCommand_should_FindHosts_When_ClientIsNotHTTP(t *test
 		`wget "$TARGET"`:                               "$target",
 		`curl https://evil%2fx.xyz/`:                   "evil%2fx.xyz",
 	} {
-		assert.Contains(t, ExtractDomainsFromCommand(command), want, command)
+		assert.True(t, asks(ExtractDomainsFromCommand(command), want), command)
 	}
 }
 

@@ -26,6 +26,9 @@ func newDomainResult(checker *domainage.DomainAgeChecker, domain string) classif
 }
 
 func unverifiedDomainResult(domain string) classifier.ClassificationResult {
+	if domain == domainage.Unverified {
+		return domainResult("The hosts this command contacts could not be determined from its text; confirm it before allowing.")
+	}
 	return domainResult(fmt.Sprintf("The registration age of domain %q could not be verified; confirm it before allowing.", domain))
 }
 
@@ -119,9 +122,9 @@ func checkDomainsTogether(ctx context.Context, checker *domainage.DomainAgeCheck
 
 // cachedDomainEscalation never waits on the network: a domain without a cached
 // answer is escalated while its lookup runs in the background.
-func cachedDomainEscalation(checker *domainage.DomainAgeChecker, command string, env map[string]string) (classifier.ClassificationResult, bool) {
+func cachedDomainEscalation(checker *domainage.DomainAgeChecker, command string) (classifier.ClassificationResult, bool) {
 	var unverified string
-	for _, domain := range domainage.ExtractDomainsFromCommandWithEnv(command, env) {
+	for _, domain := range domainage.ExtractDomainsFromCommand(command) {
 		isNew, known := checker.Cached(domain)
 		switch {
 		case isNew:

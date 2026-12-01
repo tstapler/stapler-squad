@@ -6,7 +6,6 @@ go_library(
     srcs = [
         "domain_checker.go",
         "extract.go",
-        "extract_env.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/services/domainage",
     visibility = ["//visibility:public"],
@@ -26,9 +25,11 @@ alias(
 go_test(
     name = "domainage_test",
     srcs = [
+        "bypass_test.go",
         "domainage_golden_test.go",
         "extract_test.go",
         "hardening_test.go",
+        "queue_test.go",
         "round3_test.go",
     ],
     data = glob(["testdata/**"]),
