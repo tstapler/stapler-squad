@@ -1058,6 +1058,32 @@ linters:
             - github.com/tstapler/stapler-squad/session/pipelinemode$
             - github.com/tstapler/stapler-squad/session/stagecfg$
             - github.com/tstapler/stapler-squad/session/workflowengine$
+        # backlogsvc/reads holds the read and watch handlers BacklogService embeds; it never imports backlogsvc.
+        isolate_reads:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/reads/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/events$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/server/services/internal/streammetrics$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlog/stuck$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/tokens$
         # backlogsvc/steer holds the PR-fix, verdict-steer and ship handlers BacklogService embeds; it never imports backlogsvc.
         isolate_steer:
           list-mode: strict
@@ -1817,7 +1843,7 @@ linters:
             - "!**/server/services/workflowrpc/workflow_golden_test.go"
             - "!**/server/services/workflowrpc/workflow_service_test.go"
             - "!**/server/services/workflowrpc/workflow_service.go"
-            - "!**/server/services/backlogsvc/backlog_service_query.go"
+            - "!**/server/services/backlogsvc/reads/query.go"
             - "!**/server/services/backlogsvc/backlog_service_lifecycle.go"
             - "!**/server/services/backlogsvc/backlog_service_triage.go"
             - "!**/server/services/backlogsvc/backlog_service_headless_run.go"
@@ -2085,9 +2111,13 @@ linters:
       # server/services/backlogsvc/backlog_service*.go still calls ent.IsNotFound directly —
       # excluded until the storage-interface cleanup refactor (P6). The glob covers
       # the base file AND all split files created in Phase 3 (P1):
-      # backlog_service_query.go, backlog_service_lifecycle.go, backlog_service_triage.go
+      # backlog_service_lifecycle.go, backlog_service_triage.go
       # removed-in: refactor/storage-interface-cleanup (P6)
       - path: "server/services/backlogsvc/backlog_service.*\\.go"
+        linters: [forbidigo]
+        text: "ent\\.IsNotFound"
+      # The query RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.
+      - path: "server/services/backlogsvc/reads/query\\.go"
         linters: [forbidigo]
         text: "ent\\.IsNotFound"
       # The ship RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.

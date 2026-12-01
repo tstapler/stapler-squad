@@ -3,7 +3,7 @@ package backlogsvc
 // backlog_service_stuck.go — RPC handlers for the stuck-backlog-item read
 // surface (ListStuckBacklogItems, SnoozeStuckItem), Phase 3 (Epic 3.1) of the
 // backlog-stuck-item-visibility feature. ListStuckBacklogItems is a pure read
-// (mirrors backlog_service_query.go patterns); SnoozeStuckItem is a small
+// (mirrors reads/query.go patterns); SnoozeStuckItem is a small
 // state mutation (mirrors backlog_service_lifecycle.go patterns). Both are
 // kept together in this file since they were added as a single RPC surface.
 

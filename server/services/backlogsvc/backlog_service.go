@@ -2,7 +2,7 @@ package backlogsvc
 
 // backlog_service.go — core struct, constructor, setter methods, and shared helpers
 // for BacklogService. RPC handlers are split across:
-//   - backlog_service_query.go    (read-only handlers)
+//   - reads/                      (read and watch handlers)
 //   - backlog_service_lifecycle.go (state-mutation handlers)
 //   - backlog_service_triage.go   (session spawning + triage orchestration)
 
@@ -29,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/reads"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
@@ -85,6 +86,8 @@ type BacklogService struct {
 	// DeliveryHandlers serves the ship RPCs and owns PR-fix/verdict steering state
 	// and the late-set steerer and one-shot runner; its methods are promoted.
 	*steer.DeliveryHandlers
+	// ReadHandlers serves the read and watch RPCs; its methods are promoted.
+	*reads.ReadHandlers
 
 	storage           *session.Storage
 	cleanup           *cleanupWiring
@@ -478,6 +481,17 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
 		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
 		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+	})
+	s.ReadHandlers = reads.New(reads.Deps{
+		Storage:              storage,
+		Engine:               engine,
+		EventBus:             func() *events.EventBus { return s.eventBus },
+		TokenData:            func() (tokens.TokenStoreReader, *tokens.PricingTable) { return s.tokenStore, s.pricing },
+		EnterpriseHosts:      s.EnterpriseHosts,
+		AttachDependencies:   s.attachDependencies,
+		AttachPRSet:          s.attachPRSet,
+		BuildCostLookup:      s.buildCostLookup,
+		CheckWorkStageBudget: s.checkWorkStageBudget,
 	})
 	return s
 }

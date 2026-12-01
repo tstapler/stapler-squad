@@ -1,12 +1,12 @@
-package backlogsvc
+package reads
 
-// backlog_service_events_test.go — proto shape tests for BacklogItemEvent
-// (Story 1.1.1) plus the full WatchBacklogItems handler test suite (Epic
-// 3.2, project_plans/backlog-event-driven-updates/implementation/plan.md).
+// events_test.go — proto shape tests for BacklogItemEvent (Story 1.1.1) plus
+// the full WatchBacklogItems handler test suite (Epic 3.2,
+// project_plans/backlog-event-driven-updates/implementation/plan.md).
 //
 // The handler tests drive svc.watchBacklogItems directly through the
 // backlogItemEventSender interface (Task 3.1.1a) rather than a fake
-// connect.ServerStream[T] — see backlog_service_events.go's doc comment for
+// connect.ServerStream[T] — see events.go's doc comment for
 // why the latter is not constructible against this repo's vendored
 // connectrpc.com/connect v1.19.0.
 
@@ -105,25 +105,21 @@ func (f *fakeBacklogItemEventSender) Sent() []*sessionv1.BacklogItemEvent {
 	return out
 }
 
-// newTestBacklogServiceWithBus builds a BacklogService backed by a real
-// *session.Storage (SQLite in a temp dir, via the package's shared
-// createTestStorage helper) and a real *events.EventBus — watchBacklogItems
-// is exercised end-to-end against genuine storage/bus behavior, only the
-// sender at the RPC boundary is faked.
-func newTestBacklogServiceWithBus(t *testing.T) (*BacklogService, *session.Storage, *events.EventBus) {
+// newTestReadHandlersWithBus builds the handlers over a real *session.Storage and
+// a real *events.EventBus — watchBacklogItems is exercised end-to-end against
+// genuine storage/bus behavior, only the sender at the RPC boundary is faked.
+func newTestReadHandlersWithBus(t *testing.T) (*ReadHandlers, *session.Storage, *events.EventBus) {
 	t.Helper()
 	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	bus := events.NewEventBus(100)
-	svc.SetEventBus(bus)
-	return svc, storage, bus
+	return newTestReadHandlers(storage, bus), storage, bus
 }
 
 // runWatchBacklogItems starts svc.watchBacklogItems in a goroutine and
 // returns a channel that receives its error once ctx is canceled (or it
 // otherwise returns). Callers must eventually cancel ctx and then receive
 // from the returned channel (with a timeout) to confirm a clean return.
-func runWatchBacklogItems(ctx context.Context, svc *BacklogService, msg *sessionv1.WatchBacklogItemsRequest, sender backlogItemEventSender) <-chan error {
+func runWatchBacklogItems(ctx context.Context, svc *ReadHandlers, msg *sessionv1.WatchBacklogItemsRequest, sender backlogItemEventSender) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		done <- svc.watchBacklogItems(ctx, msg, sender)
@@ -135,7 +131,7 @@ func runWatchBacklogItems(ctx context.Context, svc *BacklogService, msg *session
 
 func TestWatchBacklogItems_should_sendSnapshotEventsForAllItems_When_AfterSeqIsZero(t *testing.T) {
 	t.Parallel()
-	svc, storage, _ := newTestBacklogServiceWithBus(t)
+	svc, storage, _ := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	item1, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Item 1", Status: string(domain.BacklogStatusReady)})
@@ -170,14 +166,14 @@ func TestWatchBacklogItems_should_sendSnapshotEventsForAllItems_When_AfterSeqIsZ
 // Task 3.2.1c bullet says to assert "zero snapshot events" for replayed
 // events. That text predates the pre-mortem P2 #4 repair loop, which added
 // Task 3.1.1c's unconditional forceIsSnapshot(...) call (see
-// backlog_service_events.go) — every event delivered through this branch is
+// events.go) — every event delivered through this branch is
 // now REQUIRED to have is_snapshot forced to true, per Story 3.1.1's own
 // (later-added) acceptance criterion and the shipped Epic 3.1 code. This
 // test asserts the actual, current, correct behavior (is_snapshot: true on
 // every replayed event) rather than the stale bullet text.
 func TestWatchBacklogItems_should_replayBufferedEventsInSeqOrder_When_AfterSeqIsGreaterThanZero(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Replay item", Status: string(domain.BacklogStatusReview)})
@@ -236,12 +232,12 @@ func TestWatchBacklogItems_should_replayBufferedEventsInSeqOrder_When_AfterSeqIs
 // exactly between the handler's Subscribe() and EventsSince() calls — pure
 // goroutine-scheduling races cannot do this reliably (confirmed: no
 // existing precedent in this repo's WatchSessions tests, which don't cover
-// this scenario at all). withTestAfterSubscribeHook (backlog_service_events.go)
+// this scenario at all). withTestAfterSubscribeHook (events.go)
 // is a minimal test-only seam added specifically to make this race
 // reproducible on every run rather than only occasionally.
 func TestWatchBacklogItems_should_deliverRaceWindowEventExactlyOnceAsSnapshot_When_PublishedBetweenSubscribeAndEventsSince(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Race item", Status: string(domain.BacklogStatusReview)})
@@ -298,7 +294,7 @@ func TestWatchBacklogItems_should_deliverRaceWindowEventExactlyOnceAsSnapshot_Wh
 
 func TestWatchBacklogItems_should_forwardLiveEvent_When_PublishedWhileStreamIsLive(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Live item", Status: string(domain.BacklogStatusInProgress)})
@@ -337,7 +333,7 @@ func TestWatchBacklogItems_should_forwardLiveEvent_When_PublishedWhileStreamIsLi
 
 func TestWatchBacklogItems_should_excludeNonMatchingItems_When_StatusFilterAppliedToSnapshot(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	matching, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "In progress item", Status: string(domain.BacklogStatusInProgress)})
@@ -394,7 +390,7 @@ func TestWatchBacklogItems_should_excludeNonMatchingItems_When_StatusFilterAppli
 // NOTE ON DEVIATION FROM THE ORIGINAL ASSERTION: this test originally
 // asserted `assert.Empty(t, sender.Sent(), ...)` — literally zero bytes on
 // the wire for a zero-match connection. That is precisely the hang bug found
-// during the e2e pass (see backlog_service_events.go's watchBacklogItems doc
+// during the e2e pass (see events.go's watchBacklogItems doc
 // comment on the snapshot-complete marker): a genuinely empty send leaves
 // the client's `for await` loop parked forever, never reaching
 // connectionState "live". The handler now always sends exactly one
@@ -402,7 +398,7 @@ func TestWatchBacklogItems_should_excludeNonMatchingItems_When_StatusFilterAppli
 // unblock on; this test asserts that corrected behavior instead.
 func TestWatchBacklogItems_should_returnEmptySnapshot_When_StatusFilterMatchesNoItems(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	_, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "In progress item", Status: string(domain.BacklogStatusInProgress)})
@@ -456,7 +452,7 @@ func TestWatchBacklogItems_should_returnEmptySnapshot_When_StatusFilterMatchesNo
 // from a healthy connection with real items.
 func TestWatchBacklogItems_should_sendSnapshotCompleteMarker_When_BacklogIsGenuinelyEmpty(t *testing.T) {
 	t.Parallel()
-	svc, _, bus := newTestBacklogServiceWithBus(t)
+	svc, _, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	sender := &fakeBacklogItemEventSender{}
@@ -496,7 +492,7 @@ func TestWatchBacklogItems_should_sendSnapshotCompleteMarker_When_BacklogIsGenui
 
 func TestWatchBacklogItems_should_excludeNonMatchingItems_When_CategoryFilterAppliedToSnapshot(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	matching, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Repo A item", Status: string(domain.BacklogStatusReady), RepoPath: "/repo/a"})
@@ -540,7 +536,7 @@ func TestWatchBacklogItems_should_excludeNonMatchingItems_When_CategoryFilterApp
 
 func TestWatchBacklogItems_should_onlyForwardMatchingLiveEvents_When_StatusFilterIsSet(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	matchItem, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Matches filter", Status: string(domain.BacklogStatusInProgress)})
@@ -615,7 +611,7 @@ func TestWatchBacklogItems_should_onlyForwardMatchingLiveEvents_When_StatusFilte
 func TestWatchBacklogItems_should_returnUnimplemented_When_EventBusIsNil(t *testing.T) {
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil) // eventBus left nil (no SetEventBus call)
+	svc := newTestReadHandlers(storage, nil) // no bus installed
 
 	sender := &fakeBacklogItemEventSender{}
 	err := svc.watchBacklogItems(context.Background(), &sessionv1.WatchBacklogItemsRequest{}, sender)
@@ -629,7 +625,7 @@ func TestWatchBacklogItems_should_returnUnimplemented_When_EventBusIsNil(t *test
 
 func TestWatchBacklogItems_should_unsubscribeAndReturn_When_ContextIsCanceled(t *testing.T) {
 	t.Parallel()
-	svc, storage, bus := newTestBacklogServiceWithBus(t)
+	svc, storage, bus := newTestReadHandlersWithBus(t)
 	ctx := context.Background()
 
 	// Seed one item and wait for its snapshot to be sent before canceling —
