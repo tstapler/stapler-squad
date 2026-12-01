@@ -2,7 +2,9 @@ package sshtransport
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync/atomic"
@@ -52,7 +54,7 @@ func TestStartRemoteControlMode_TerminalRoundTrip(t *testing.T) {
 	pool := NewSSHClientPool()
 	runner := newTestSSHRunner(t, "cm-roundtrip", srv.Addr, cfg, WithSSHClientPool(pool))
 
-	socket := "test_cm_roundtrip_" + t.Name()
+	socket := fmt.Sprintf("test_cm_roundtrip_%d_%d", os.Getpid(), time.Now().UnixNano())
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -66,7 +68,10 @@ func TestStartRemoteControlMode_TerminalRoundTrip(t *testing.T) {
 	recorder := &startCountingRunner{CommandRunner: runner}
 	sess := tmux.NewTmuxSessionWithServerSocket("cm-roundtrip-session", "cat", tmux.TmuxPrefix, socket, tmux.WithCommandRunner(recorder), tmux.WithRegistry(nil))
 
-	ctx := context.Background()
+	// Bounded: a control-mode command gets no reply if the tmux client dies, and an
+	// unbounded wait outlives the CI job budget, so no stack dump is printed.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	workDir := t.TempDir()
 	if err := sess.EnsureRemoteSession(ctx, workDir); err != nil {
 		t.Fatalf("EnsureRemoteSession() error = %v", err)
