@@ -115,7 +115,7 @@ func TestForwardScroll_should_LogPathAndOutcome_When_AnyRequestCompletes(t *test
 // ScrollAdapter gets exactly one log.Warn, not one per scroll attempt.
 func TestForwardScroll_should_LogCoverageGapWarningOnlyOnce_When_ProgramHasNoRegisteredScrollAdapter(t *testing.T) {
 	h := fixturetest.InstallRecordingHandler(t)
-	program := "bash-" + t.Name() // unique per test: scrollForwardCoverageGapLogged is a package-level, cross-test sync.Map
+	program := "bash-" + uniqueTestKey(t) // unique per test: scrollForwardCoverageGapLogged is a package-level, cross-test sync.Map
 	inst := &Instance{Title: t.Name(), Program: program}
 
 	for range 2 {

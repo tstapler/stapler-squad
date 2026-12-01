@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 // attachDirtyWorktree gives inst a real worktree holding an untracked file and returns that
@@ -29,6 +30,19 @@ func attachDirtyWorktree(t *testing.T, inst *instance.Instance, name string) str
 	precious := filepath.Join(wt.GetWorktreePath(), "precious.txt")
 	require.NoError(t, os.WriteFile(precious, []byte("uncommitted work"), 0o644))
 	return precious
+}
+
+// Destroy() is skipped for an unstarted session, but a shell can already exist; deleting it must stop it.
+func TestCleanupPartialCreation_should_StopShells_When_SessionNeverStarted(t *testing.T) {
+	t.Parallel()
+	inst := &instance.Instance{Title: "cleanup-shells"}
+	inst.Shells().AddShellInMemory(&shells.Shell{ID: "a", Status: shells.ShellStatusRunning})
+
+	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, false))
+
+	got := inst.Shells().ListShellsInMemory()
+	require.Len(t, got, 1)
+	assert.Equal(t, shells.ShellStatusStopped, got[0].Status)
 }
 
 func TestCleanupPartialCreation_should_KeepDirtyWorktree_When_NotForced(t *testing.T) {

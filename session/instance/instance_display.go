@@ -14,7 +14,7 @@ func (i *Instance) Display() display.Display {
 type displayHost struct{ i *Instance }
 
 func (h displayHost) StableID() string { return h.i.GetStableID() }
-func (h displayHost) Title() string    { return h.i.Title }
+func (h displayHost) Title() string    { return h.i.Snapshot().Title }
 
 // NotifyStateChange re-uses the status-change callback (wired by the reactive queue manager
 // through SetStatusChangeCallback) to refresh the queue and emit a WatchSessions SessionUpdated
