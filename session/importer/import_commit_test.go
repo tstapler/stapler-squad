@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -21,9 +21,9 @@ import (
 // for the fd-based fast path. This keeps commit tests focused on the
 // persist/start/suspend orchestration rather than history-file correlation,
 // which is already covered by import_correlate_test.go.
-func newNotFoundDetector(t *testing.T) *instance.HistoryFileDetector {
+func newNotFoundDetector(t *testing.T) *claudeproc.HistoryFileDetector {
 	t.Helper()
-	return instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir())
+	return claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir())
 }
 
 func TestCommitImportExternalSession_ReturnsErrCorrelationDrifted_When_FreshKindDiffersFromExpected(t *testing.T) {

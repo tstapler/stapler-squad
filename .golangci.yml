@@ -330,6 +330,19 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/queue$
+        # session/claudeproc reads the Claude CLI's history files and session store; it never imports
+        # session, session/instance or server.
+        isolate_claudeproc:
+          list-mode: strict
+          files:
+            - "**/session/claudeproc/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/procinfo$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -1362,6 +1375,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/autonomous$
             - github.com/tstapler/stapler-squad/session/backlog$
             - github.com/tstapler/stapler-squad/session/claudehistory$
+            - github.com/tstapler/stapler-squad/session/claudeproc$
             - github.com/tstapler/stapler-squad/session/detection$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$

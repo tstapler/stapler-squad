@@ -3,11 +3,11 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9453 imports=52
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=79 loc=20942 imports=44
+session/instance files=75 loc=19782 imports=44
 session/sshtransport files=3 loc=1153 imports=1
 session/tmux files=32 loc=9053 imports=8
 session/procbackend files=9 loc=2214 imports=10
-session/historyadapters files=10 loc=1863 imports=6
+session/historyadapters files=10 loc=1863 imports=7
 session/webhookstore files=4 loc=583 imports=5
 session/guidancestore files=8 loc=1112 imports=9
 session/flowstore files=8 loc=918 imports=11
@@ -31,10 +31,11 @@ session/programkind files=1 loc=105 imports=1
 session/canonical files=1 loc=125 imports=0
 session/sessionevents files=1 loc=85 imports=2
 session/repopath files=5 loc=1271 imports=9
+session/claudeproc files=6 loc=1204 imports=3
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10
 session/dialogpresence files=1 loc=149 imports=0
-session/summaries files=8 loc=1539 imports=12
+session/summaries files=8 loc=1539 imports=13
 session/migrations files=9 loc=572 imports=5
 session/cmdexec files=4 loc=1418 imports=4
 session/gitwt files=5 loc=913 imports=9
@@ -44,7 +45,7 @@ session/unfinished files=44 loc=8965 imports=16
 session/unfinished/internal/linediff files=6 loc=522 imports=0
 session/unfinished/internal/commitwalk files=6 loc=613 imports=0
 session/ptydiscovery files=1 loc=853 imports=7
-session/importer files=13 loc=2173 imports=12
+session/importer files=13 loc=2173 imports=13
 session/itemsources files=8 loc=1731 imports=7
 session/backlog files=13 loc=8148 imports=24
 session/backlog/chains files=3 loc=733 imports=9
@@ -80,7 +81,7 @@ server/services/secretscan files=3 loc=134 imports=0
 server/services/credkit files=2 loc=589 imports=3
 server/services/anthropicwire files=6 loc=824 imports=7
 server/services/approvalkit files=1 loc=468 imports=2
-session/driver files=5 loc=1630 imports=11
+session/driver files=5 loc=1631 imports=12
 session/external files=3 loc=1227 imports=8
 session/sweeper files=3 loc=892 imports=7
 session/autonomous files=9 loc=2101 imports=12
@@ -116,7 +117,7 @@ server/services/completionreview files=3 loc=412 imports=10
 server/services/hookrecv files=2 loc=408 imports=2
 server/services/forwardsync files=2 loc=618 imports=9
 server/services/piextension files=2 loc=281 imports=1
-server/services/searchrpc files=8 loc=1877 imports=11
+server/services/searchrpc files=8 loc=1878 imports=12
 server/services/adminmisc files=4 loc=521 imports=6
 server/services/escapecode files=2 loc=569 imports=7
 server/services/triggerlimit files=1 loc=65 imports=0
@@ -159,7 +160,7 @@ server/services/hookinstall files=1 loc=236 imports=4
 server/services/artifactrpc files=3 loc=653 imports=9
 server/services/vcsstatus files=4 loc=853 imports=6
 server/services/sessionstream files=10 loc=1557 imports=19
-server/services/sessioncreate files=16 loc=3270 imports=35
+server/services/sessioncreate files=16 loc=3271 imports=36
 server/services/workspacerpc files=1 loc=569 imports=14
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=392 imports=10

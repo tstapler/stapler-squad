@@ -71,6 +71,9 @@ session/sessionevents !github
 session/sessionevents !session/instance
 session/repopath !server
 session/repopath !session/instance
+session/claudeproc !server
+session/claudeproc !github
+session/claudeproc !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

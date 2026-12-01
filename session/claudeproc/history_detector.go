@@ -1,4 +1,6 @@
-package instance
+// Package claudeproc reads what the Claude CLI leaves behind: conversation history files and
+// which of them a session may adopt, the CLI session store, session IDs and stale-resume output.
+package claudeproc
 
 import (
 	"bufio"

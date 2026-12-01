@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/autonomous"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/driver"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -4507,7 +4508,7 @@ func TestCreateSession_should_ReachActiveViaPipeline(t *testing.T) {
 		// (session/history_detector_test.go): ~/.claude/projects/<encoded
 		// repoDir>/<uuid>.jsonl.
 		const preExistingUUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-		projDir := filepath.Join(home, ".claude", "projects", instance.ClaudeProjectDirName(repoDir))
+		projDir := filepath.Join(home, ".claude", "projects", claudeproc.ClaudeProjectDirName(repoDir))
 		require.NoError(t, os.MkdirAll(projDir, 0o755))
 		preExistingHistoryPath := filepath.Join(projDir, preExistingUUID+".jsonl")
 		require.NoError(t, os.WriteFile(preExistingHistoryPath, []byte(`{"sessionId":"`+preExistingUUID+`"}`+"\n"), 0o644))

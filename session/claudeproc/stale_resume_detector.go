@@ -1,4 +1,4 @@
-package instance
+package claudeproc
 
 import (
 	"bytes"
@@ -144,4 +144,55 @@ func containsAnyPattern(exitContent []byte, patterns []string) bool {
 		}
 	}
 	return false
+}
+
+// isStaleResumeExit returns true when the PTY exit tail contains CLI errors
+// indicating a stale or expired resume argument for program.
+func IsStaleResumeExit(program string, exitContent []byte) bool {
+	detector := resolveStaleResumeDetector(program)
+	return detector.IsStaleResumeExit(exitContent)
+}
+
+// stripANSISimple removes ANSI CSI/OSC/single-char escape sequences so that
+// pattern matching works regardless of terminal colour output.  It is intentionally
+// minimal — only the forms emitted by common terminal programs are handled.
+func stripANSISimple(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	i := 0
+	for i < len(b) {
+		if b[i] != 0x1b {
+			out = append(out, b[i])
+			i++
+			continue
+		}
+		if i+1 >= len(b) {
+			break
+		}
+		switch b[i+1] {
+		case '[': // CSI: ESC [ <params> <final>
+			i += 2
+			for i < len(b) && b[i] >= 0x20 && b[i] <= 0x3f {
+				i++
+			}
+			if i < len(b) && b[i] >= 0x40 && b[i] <= 0x7e {
+				i++
+			}
+		case ']': // OSC: ESC ] ... ST or BEL
+			i += 2
+			for i < len(b) {
+				if b[i] == 0x07 {
+					i++
+					break
+				}
+				if b[i] == 0x1b && i+1 < len(b) && b[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		default: // ESC + single char
+			i += 2
+		}
+	}
+	return out
 }
