@@ -143,7 +143,15 @@ export function SessionExpiredOverlay() {
   };
 
   if (phase === "closed") return null;
-  if (phase === "collapsed") return createPortal(<SessionExpiredBar onReopen={() => setPhase("open")} />, document.body);
+  if (phase === "collapsed") {
+    const reopen = () => {
+      // Escape restores the element focused before this reopen; the bar button is about to unmount, so it never counts.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && !active.closest('[data-testid="session-expired-bar"]')) previousFocus.current = active;
+      setPhase("open");
+    };
+    return createPortal(<SessionExpiredBar onReopen={reopen} />, document.body);
+  }
 
   const proxy = loadState === "error" && errorKind === "html";
   const phrase = lastMethod.current ? METHOD_PHRASE[lastMethod.current] : undefined;
