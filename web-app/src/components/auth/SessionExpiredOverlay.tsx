@@ -1,0 +1,194 @@
+"use client";
+// +feature: auth:session-expired-overlay
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { onSessionExpired, reloadAfterReauth } from "@/lib/auth/authEvents";
+import { clockTime, methodLabel } from "@/lib/auth/sessionDisplay";
+import { navigateToLogin } from "@/lib/config";
+import { useAuth } from "@/lib/contexts/AuthContext";
+import { actionButton, quietButton } from "./authSurface.css";
+import { SessionExpiredBar } from "./SessionExpiredBar";
+import { SignInCommand } from "./SignInCommand";
+import * as styles from "./SessionExpiredOverlay.css";
+
+type Phase = "closed" | "open" | "collapsed";
+
+const TITLE_ID = "session-expired-title";
+const DESC_ID = "session-expired-desc";
+const NOT_YET = "Not signed in yet.";
+const UNREACHABLE = "Can't reach the server";
+const FOCUSABLE = 'input, button, a[href], [tabindex="0"]';
+
+/**
+ * Modal alertdialog shown in place when the session ends (a 401 or a confirmed expiry). It never
+ * unmounts or inerts the page, so drafts survive; "Keep looking" collapses it to a bar.
+ */
+export function SessionExpiredOverlay() {
+  const { authenticated, method, loadState, errorKind, refresh } = useAuth();
+  const [phase, setPhase] = useState<Phase>("closed");
+  const [endedAt, setEndedAt] = useState<Date>(() => new Date());
+  const [message, setMessage] = useState("");
+  const [checking, setChecking] = useState(false);
+  const phaseRef = useRef<Phase>("closed");
+  phaseRef.current = phase;
+  const lastMethod = useRef(method);
+  if (authenticated && method) lastMethod.current = method;
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inFlight = useRef(false);
+  const reloaded = useRef(false);
+
+  useEffect(
+    () =>
+      onSessionExpired(() => {
+        if (phaseRef.current !== "closed") return;
+        previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setEndedAt(new Date());
+        setMessage("");
+        setPhase("open");
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    if (phase === "open") headingRef.current?.focus();
+  }, [phase]);
+
+  const check = useCallback(
+    async (manual: boolean) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      if (manual) setChecking(true);
+      const result = await refresh();
+      inFlight.current = false;
+      setChecking(false);
+      if (result === true) {
+        if (!reloaded.current) {
+          reloaded.current = true;
+          reloadAfterReauth();
+        }
+      } else if (manual) {
+        setMessage(result === false ? NOT_YET : UNREACHABLE);
+      }
+    },
+    [refresh],
+  );
+  const checkRef = useRef(check);
+  checkRef.current = check;
+
+  useEffect(() => {
+    if (phase === "closed") return undefined;
+    const onReturn = () => void checkRef.current(false);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") onReturn();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [phase]);
+
+  const collapse = () => {
+    const previous = previousFocus.current;
+    if (previous?.isConnected) previous.focus();
+    setPhase("collapsed");
+  };
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      collapse();
+      return;
+    }
+    if (e.key !== "Tab" || !dialogRef.current) return;
+    const stops = [headingRef.current, ...Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE))].filter(
+      (el): el is HTMLElement => el !== null,
+    );
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    } else if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    }
+  };
+
+  if (phase === "closed") return null;
+  if (phase === "collapsed") return <SessionExpiredBar onReopen={() => setPhase("open")} />;
+
+  const proxy = loadState === "error" && errorKind === "html";
+  const label = lastMethod.current ? methodLabel(lastMethod.current) : null;
+
+  return (
+    <div className={styles.backdrop}>
+      <div
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby={TITLE_ID}
+        aria-describedby={DESC_ID}
+        className={styles.dialog}
+        onKeyDown={onKeyDown}
+      >
+        <h2 id={TITLE_ID} ref={headingRef} tabIndex={-1} className={styles.heading}>
+          {proxy ? "Your workspace sign-in expired" : `Your session ended at ${clockTime(endedAt)}`}
+        </h2>
+        <p id={DESC_ID} className={styles.body}>
+          {proxy
+            ? "The proxy in front of Stapler Squad needs you to sign in again. Reloading discards anything you have not sent. Copy it first, then reload."
+            : `Your work on this page is still here. Sign in again and the page will reload.${label && label.short ? ` You were signed in with a ${label.long.toLowerCase()}.` : ""}`}
+        </p>
+        {proxy ? (
+          <div className={styles.buttonRow}>
+            <button type="button" className={actionButton} onClick={reloadAfterReauth}>{/* analytics-exempt */}
+              Reload page
+            </button>
+            <button type="button" className={quietButton} onClick={collapse}>{/* analytics-exempt */}
+              Keep looking at the page
+            </button>
+          </div>
+        ) : (
+          <>
+            <ol className={styles.steps}>
+              <li>
+                Run this on the workspace
+                <div className={styles.stepBody}>
+                  <SignInCommand testId="overlay-command" nameInput="when-unset" />
+                </div>
+              </li>
+              <li>Open the link it prints in this browser</li>
+              <li>
+                <button
+                  type="button"
+                  className={quietButton}
+                  aria-busy={checking}
+                  aria-disabled={checking}
+                  onClick={() => void check(true)}
+                >
+                  {/* analytics-exempt */}
+                  {checking ? "Checking..." : "Check again"}
+                </button>
+              </li>
+            </ol>
+            <p className={styles.status} role="status" data-testid="overlay-check-status">{message}</p>
+            <div className={styles.buttonRow}>
+              <button type="button" className={quietButton} onClick={() => navigateToLogin("expired")}>{/* analytics-exempt */}
+                Go to sign-in page
+              </button>
+              <button type="button" className={quietButton} onClick={collapse}>{/* analytics-exempt */}
+                Keep looking at the page
+              </button>
+            </div>
+            <p className={styles.hint}>Go to sign-in page leaves this page, so anything you have not sent is lost.</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

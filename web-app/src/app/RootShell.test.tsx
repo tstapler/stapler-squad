@@ -2,7 +2,8 @@ import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/
 import * as fs from "fs";
 import * as path from "path";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
+import { markSessionAuthenticated, runSessionExpired } from "@/lib/auth/authEvents";
 import { RootShell } from "./RootShell";
 
 jest.mock("@/components/providers/ViewportProvider", () => ({
@@ -55,6 +56,24 @@ describe("RootShell", () => {
     const shell = screen.getByTestId("cockpit-shell");
     expect(shell).toContainElement(screen.getByTestId("notification-panel"));
     expect(main).not.toContainElement(screen.getByTestId("notification-panel"));
+  });
+
+  it("RootShell_should_MountBannerAndOverlayOnce_When_SharedAuthMockProvided", () => {
+    markSessionAuthenticated();
+    const { unmount } = render(<RootShell><span>child</span></RootShell>);
+    expect(screen.getByTestId("expiry-announcer")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+
+    act(() => {
+      runSessionExpired("expired", "/", jest.fn());
+    });
+
+    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    unmount();
+    markSessionAuthenticated();
+    const fallback = jest.fn();
+    runSessionExpired("expired", "/", fallback);
+    expect(fallback).toHaveBeenCalledTimes(1);
   });
 
   it("attaches mainRef to the layout main and makes it a programmatic focus target", () => {
