@@ -263,3 +263,26 @@ func TestSearchService_should_ReportUnsynced_When_FullRebuildCancelledAfterFirst
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, ss.indexSynced(), "a cancelled rebuild leaves a partial index; searches must not trust the closed syncedCh")
 }
+
+// aliveForFirstCheckCtx passes SyncNow's up-front check and is cancelled from then on.
+type aliveForFirstCheckCtx struct {
+	context.Context
+	checks int
+}
+
+func (c *aliveForFirstCheckCtx) Err() error {
+	if c.checks++; c.checks == 1 {
+		return nil
+	}
+	return context.Canceled
+}
+
+func TestSearchService_should_AbandonHistoryLoad_When_CancelledDuringSync(t *testing.T) {
+	seedManySessions(t, 1)
+	ss := setupSearchService()
+
+	err := ss.SyncNow(&aliveForFirstCheckCtx{Context: t.Context()})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.Nil(t, ss.historySnap.Load(), "a load cancelled midway must not publish a history snapshot")
+}

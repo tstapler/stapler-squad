@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 	"golang.org/x/term"
 )
 
@@ -65,14 +66,14 @@ func TestWedgedWrite_ShouldKeepTheLeaseAndPauseAndDeleteShouldCompleteWhileItIsW
 			}
 			inst := (&instance.Instance{Title: "wedged-" + tc.name, Status: domain.Active, Permissions: domain.GetManagedPermissions()}).WithProcessManagerForTest(pm)
 			inst.MarkStarted()
-			inst.SetLeaseFlag(&instance.LeaseFlag{})
+			inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
-			lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterSteer)
+			lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 			require.True(t, ok)
-			err = instance.SendKeysWithTimeout(context.Background(), inst, lease, strings.Repeat("x", 4<<20), 100*time.Millisecond)
+			err = writelease.SendKeysWithTimeout(context.Background(), inst, lease, strings.Repeat("x", 4<<20), 100*time.Millisecond)
 			require.ErrorIs(t, err, context.DeadlineExceeded, "the write must wedge on the unread PTY")
 
-			_, ok = inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+			_, ok = inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 			require.False(t, ok, "no forced release: the wedged write still holds the lease")
 
 			// Pause (which closes the PTY) completes while the write is wedged.
@@ -96,7 +97,7 @@ func TestWedgedWrite_ShouldKeepTheLeaseAndPauseAndDeleteShouldCompleteWhileItIsW
 			}
 
 			// Observed, not asserted: whether the closes above woke the write.
-			if l, free := inst.TryTerminalWriteLease(instance.LeaseWriterOther); free {
+			if l, free := inst.TryTerminalWriteLease(writelease.LeaseWriterOther); free {
 				l.Release()
 				t.Logf("%s: the PTY close woke the blocked write", tc.name)
 			} else {

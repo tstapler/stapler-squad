@@ -15,6 +15,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func TestChoosePromptDelivery(t *testing.T) {
@@ -63,7 +64,7 @@ func wantPromptDelivery(ch promptChannel, mode promptMode, size int) PromptDeliv
 }
 
 func TestPromptLimitsMatchLinux(t *testing.T) {
-	assert.Equal(t, 4096, MaxInlinePromptBytes)
+	assert.Equal(t, 4096, writelease.MaxInlinePromptBytes)
 	assert.Equal(t, 131072, launchcmd.MaxArgBytes)
 }
 

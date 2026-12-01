@@ -439,11 +439,15 @@ func (e *SearchEngine) IncrementalSyncContext(ctx context.Context, history *clau
 	startTime := time.Now()
 	result := &SyncResult{}
 
-	// Scanned once per pass, before taking any lock. Not cancellable: the checks below own
-	// what a cancelled pass must still record, and the scan takes well under a second.
-	transcripts, err := claudehistory.ScanTranscripts(context.WithoutCancel(ctx), "")
+	// Scanned once per pass, before taking any lock. It takes seconds on a large
+	// history, so it must stop on cancel or it holds up server shutdown.
+	transcripts, err := claudehistory.ScanTranscripts(ctx, "")
 	if err != nil {
-		return nil, err
+		if ctx.Err() == nil {
+			return nil, err
+		}
+		// Cancelled: go on so beginSync records the pass; it reads no transcript.
+		transcripts = &claudehistory.Transcripts{}
 	}
 
 	changed, rebuilt, err := e.beginSync(ctx, history, transcripts, result)

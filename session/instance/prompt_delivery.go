@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // promptChannel is how an agent kind accepts a prompt at process start.
@@ -51,7 +52,7 @@ func choosePromptDelivery(ch promptChannel, mode promptMode, size int) PromptDel
 	switch {
 	case size == 0 || ch == promptChannelNone:
 		return PromptNone
-	case size < MaxInlinePromptBytes:
+	case size < writelease.MaxInlinePromptBytes:
 		return PromptInline
 	case size < launchcmd.MaxArgBytes:
 		return PromptFileBacked

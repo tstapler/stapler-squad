@@ -155,6 +155,35 @@ export class ToastDeck {
   }
 }
 
+/** Holds every toast that starts entering from now on at the first frame of its slide, so the frame can be inspected. */
+export async function holdToastEntrances(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.addEventListener('animationstart', (e) => {
+      const el = e.target as HTMLElement;
+      if (el.dataset.testid !== 'toast') return;
+      for (const a of el.getAnimations()) {
+        a.pause();
+        a.currentTime = 0;
+      }
+    });
+  });
+}
+
+/**
+ * Where a toast's box (as transformed right now) overlaps the tray: the overlap width in px, and whether a
+ * pointer at the middle of that overlap would hit the toast rather than the tray.
+ */
+export async function toastOverTray(toast: Locator): Promise<{ overlapPx: number; takesPointer: boolean }> {
+  return toast.evaluate((el) => {
+    const t = el.getBoundingClientRect();
+    const tray = document.querySelector('[data-testid="notification-tray"]')!.getBoundingClientRect();
+    const left = Math.max(t.left, tray.left);
+    const right = Math.min(t.right, tray.right, window.innerWidth);
+    const hit = document.elementFromPoint((left + right) / 2, (t.top + t.bottom) / 2);
+    return { overlapPx: right - left, takesPointer: el.contains(hit) };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Notification tray
 // ---------------------------------------------------------------------------

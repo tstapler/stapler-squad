@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +23,7 @@ import (
 func leaseInstance(t *testing.T, uuid string) *instance.Instance {
 	t.Helper()
 	inst := &instance.Instance{Title: "lease-" + uuid, UUID: uuid}
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	return inst
 }
 
@@ -31,7 +32,7 @@ func leaseInstance(t *testing.T, uuid string) *instance.Instance {
 func waitLeaseFree(t *testing.T, inst *instance.Instance) {
 	t.Helper()
 	require.Eventually(t, func() bool {
-		l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		if ok {
 			l.Release()
 		}
@@ -45,7 +46,7 @@ func TestWriteLease_ShouldNotDeadlockOrInvertLockOrder_WhenDriverSteerNudgeAndSt
 	pm := &stuckDialogProcessManager{dialogText: "idle"}
 	inst := (&instance.Instance{Title: "lock-order", Status: domain.Active}).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
 	var wg sync.WaitGroup
 	run := func(f func()) {
@@ -59,13 +60,13 @@ func TestWriteLease_ShouldNotDeadlockOrInvertLockOrder_WhenDriverSteerNudgeAndSt
 	}
 	run(func() { _ = sendAnswerKeyUnderLease(inst) }) // driver tick
 	run(func() {                                      // steer: acquire, then a status read while held
-		if l, err := inst.AcquireTerminalWriteLease(context.Background(), instance.LeaseWriterSteer, time.Millisecond); err == nil {
+		if l, err := inst.AcquireTerminalWriteLease(context.Background(), writelease.LeaseWriterSteer, time.Millisecond); err == nil {
 			_ = inst.Snapshot()
 			l.Release()
 		}
 	})
 	run(func() { // nudge
-		if l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterNudge); ok {
+		if l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterNudge); ok {
 			l.Release()
 		}
 	})
@@ -82,7 +83,7 @@ func TestWriteLease_ShouldNotDeadlockOrInvertLockOrder_WhenDriverSteerNudgeAndSt
 	case <-time.After(10 * time.Second):
 		t.Fatal("deadlock: lease acquirers and the status poller did not finish")
 	}
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 type warnRecord struct {
@@ -131,40 +132,40 @@ func TestWriteLease_ShouldRaiseTheHeldSecondsGaugeAndLogOneWedgeWarnPerMinuteAnd
 	t.Cleanup(func() { log.SetSlogDefaultForTest(prev) })
 
 	inst := leaseInstance(t, "wedge")
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 	t0 := lease.AcquiredAtForTest()
-	scanMine := func(now time.Time, warnAfter time.Duration) []instance.WedgedLease {
-		return instance.ScanWedgedLeases(now, warnAfter, func(i *instance.Instance) bool { return i == inst })
+	scanMine := func(now time.Time, warnAfter time.Duration) []writelease.WedgedLease {
+		return writelease.ScanWedgedLeases(now, warnAfter, func(h writelease.Holder) bool { return h == writelease.Holder(inst) })
 	}
-	mine := func(ws []instance.WedgedLease) int { return len(ws) }
+	mine := func(ws []writelease.WedgedLease) int { return len(ws) }
 	title := inst.Title
 
-	assert.InDelta(t, 45, instance.LeaseHeldSeconds(instance.LeaseWriterReply, t0.Add(45*time.Second)), 1.0)
-	assert.Zero(t, instance.LeaseHeldSeconds(instance.LeaseWriterMCP, t0.Add(45*time.Second)), "other writers' gauge is unaffected")
+	assert.InDelta(t, 45, writelease.LeaseHeldSeconds(writelease.LeaseWriterReply, t0.Add(45*time.Second)), 1.0)
+	assert.Zero(t, writelease.LeaseHeldSeconds(writelease.LeaseWriterMCP, t0.Add(45*time.Second)), "other writers' gauge is unaffected")
 
-	assert.Zero(t, mine(scanMine(t0.Add(instance.LeaseWedgeWarnAfter-time.Second), instance.LeaseWedgeWarnAfter)))
+	assert.Zero(t, mine(scanMine(t0.Add(writelease.LeaseWedgeWarnAfter-time.Second), writelease.LeaseWedgeWarnAfter)))
 	assert.Zero(t, cap.count("terminal_write_lease_wedged", title))
 
-	assert.Equal(t, 1, mine(scanMine(t0.Add(instance.LeaseWedgeWarnAfter), instance.LeaseWedgeWarnAfter)), "first sighting")
+	assert.Equal(t, 1, mine(scanMine(t0.Add(writelease.LeaseWedgeWarnAfter), writelease.LeaseWedgeWarnAfter)), "first sighting")
 	assert.Equal(t, 1, cap.count("terminal_write_lease_wedged", title))
 
-	assert.Zero(t, mine(scanMine(t0.Add(instance.LeaseWedgeWarnAfter+30*time.Second), instance.LeaseWedgeWarnAfter)), "same episode is not a first sighting")
+	assert.Zero(t, mine(scanMine(t0.Add(writelease.LeaseWedgeWarnAfter+30*time.Second), writelease.LeaseWedgeWarnAfter)), "same episode is not a first sighting")
 	assert.Equal(t, 1, cap.count("terminal_write_lease_wedged", title), "at most one WARN a minute")
 
-	assert.Zero(t, mine(scanMine(t0.Add(instance.LeaseWedgeWarnAfter+instance.LeaseWedgeWarnEvery), instance.LeaseWedgeWarnAfter)))
+	assert.Zero(t, mine(scanMine(t0.Add(writelease.LeaseWedgeWarnAfter+writelease.LeaseWedgeWarnEvery), writelease.LeaseWedgeWarnAfter)))
 	assert.Equal(t, 2, cap.count("terminal_write_lease_wedged", title))
 
 	// Never force-released: the driver tick skips, the steer and nudge get a retryable busy.
-	busyBefore := instance.LeaseBusyTotal(instance.LeaseWriterDriver)
-	assert.ErrorIs(t, sendAnswerKeyUnderLease(inst), instance.ErrLeaseBusy)
-	assert.Greater(t, instance.LeaseBusyTotal(instance.LeaseWriterDriver), busyBefore, "busy counter increments")
-	_, ok = inst.TryTerminalWriteLease(instance.LeaseWriterNudge)
+	busyBefore := writelease.LeaseBusyTotal(writelease.LeaseWriterDriver)
+	assert.ErrorIs(t, sendAnswerKeyUnderLease(inst), writelease.ErrLeaseBusy)
+	assert.Greater(t, writelease.LeaseBusyTotal(writelease.LeaseWriterDriver), busyBefore, "busy counter increments")
+	_, ok = inst.TryTerminalWriteLease(writelease.LeaseWriterNudge)
 	assert.False(t, ok)
 
 	lease.Release()
-	instance.AssertLeaseFree(t, inst)
-	assert.Zero(t, instance.LeaseHeldSeconds(instance.LeaseWriterReply, t0.Add(time.Hour)), "a released lease leaves the gauge")
+	writelease.AssertLeaseFree(t, inst)
+	assert.Zero(t, writelease.LeaseHeldSeconds(writelease.LeaseWriterReply, t0.Add(time.Hour)), "a released lease leaves the gauge")
 }
 
 // T-WL-04 (latch half): a busy lease is not a dialog attempt.
@@ -173,9 +174,9 @@ func TestAutomatedWriters_ShouldNotCountABusyLeaseAsADialogAttemptAndStillAnswer
 	pm := &stuckDialogProcessManager{dialogText: trustDialogText}
 	inst := (&instance.Instance{Title: "latch", Status: domain.Active}).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 
 	var latch dialogAnswerState
@@ -191,7 +192,7 @@ func TestAutomatedWriters_ShouldNotCountABusyLeaseAsADialogAttemptAndStillAnswer
 	st := answerDialogOnce(&latch, trustDialogText, send, inst.Title, "startup dialog")
 	require.Equal(t, dialogAwaitingDismissal, st)
 	require.EqualValues(t, 1, pm.sendKeysCount.Load(), "answered once after the lease freed")
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // T-WL-04 (nudge half): the idle nudge skips the tick and does not latch.
@@ -200,22 +201,22 @@ func TestAttemptBacklogNudge_ShouldSkipTheTickAndWriteNothing_WhenTheLeaseIsBusy
 	pm := &stuckDialogProcessManager{dialogText: "idle"}
 	inst := (&instance.Instance{Title: "nudge-busy", Status: domain.Active}).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
-	held, _ := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	held, _ := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	got := attemptBacklogNudge(context.Background(), inst, time.Hour)
 	assert.True(t, got.IsZero(), "a skipped tick leaves nudgeSentAt unset so the next tick nudges")
 	assert.Zero(t, pm.sendKeysCount.Load())
 	held.Release()
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // T-WL-09
 func TestInitialPrompt_ShouldNotCountALeaseApiErrorTowardTheAttemptLimitNorMarkSent_WhenSubmitDriverContentReturnsErrNoLeaseOrErrLeaseMismatch(t *testing.T) {
-	for _, leaseErr := range []error{instance.ErrNoLease, instance.ErrLeaseMismatch} {
+	for _, leaseErr := range []error{writelease.ErrNoLease, writelease.ErrLeaseMismatch} {
 		t.Run(leaseErr.Error(), func(t *testing.T) {
 			prev := submitInitialPrompt
-			submitInitialPrompt = func(_ context.Context, _ *instance.Instance, l *instance.HeldLease, _ string) error {
+			submitInitialPrompt = func(_ context.Context, _ *instance.Instance, l *writelease.HeldLease, _ string) error {
 				l.Release()
 				return leaseErr
 			}
@@ -224,7 +225,7 @@ func TestInitialPrompt_ShouldNotCountALeaseApiErrorTowardTheAttemptLimitNorMarkS
 			pm := &stuckDialogProcessManager{dialogText: "> "}
 			inst := (&instance.Instance{Title: "initial-lease-err", Status: domain.Active}).WithProcessManagerForTest(pm)
 			inst.MarkStarted()
-			inst.SetLeaseFlag(&instance.LeaseFlag{})
+			inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
 			var sent bool
 			var sentAt time.Time
@@ -233,7 +234,7 @@ func TestInitialPrompt_ShouldNotCountALeaseApiErrorTowardTheAttemptLimitNorMarkS
 
 			assert.False(t, sent, "must not markSent")
 			assert.Equal(t, 2, attempts, "must not count toward the attempt limit")
-			instance.AssertLeaseFree(t, inst)
+			writelease.AssertLeaseFree(t, inst)
 		})
 	}
 }
@@ -243,8 +244,8 @@ func TestInitialPrompt_ShouldConsumeNoAttempt_WhenTheLeaseIsBusy(t *testing.T) {
 	pm := &stuckDialogProcessManager{dialogText: "> "}
 	inst := (&instance.Instance{Title: "initial-busy", Status: domain.Active}).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
-	held, _ := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
+	held, _ := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 
 	var sent bool
 	var sentAt time.Time

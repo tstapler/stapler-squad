@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/panereply"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // pane_reply_core.go is the claim, audit, write-lease, DialogMatch and
@@ -199,7 +200,7 @@ func newQuestionReplyWriter(a access.TerminalAccess, target AnswerTarget, claim 
 
 // SubmitReply writes the digit through panereply.SubmitReplyOnce under lease. It
 // never calls SubmitContentWithEnter: that primitive writes a blind second Enter.
-func (w *QuestionReplyWriter) SubmitReply(ctx context.Context, lease *instance.HeldLease, digit byte, beforeFirstByte func() error) (panereply.ReplyStage, error) {
+func (w *QuestionReplyWriter) SubmitReply(ctx context.Context, lease *writelease.HeldLease, digit byte, beforeFirstByte func() error) (panereply.ReplyStage, error) {
 	return panereply.SubmitReplyOnce(ctx, w.inst, lease, digit, panereply.ReplyOptions{
 		Dialog:          w.claim.Question().Dialog,
 		BeforeFirstByte: beforeFirstByte,
@@ -293,7 +294,7 @@ func (e *replyWriteError) Error() string { return "reply refused before the firs
 // before-first-byte checks and the one write. consumed is true when the digit
 // may have reached the pane.
 func (c *PaneReplyCore) writeUnderLease(ctx context.Context, target AnswerTarget, in replyInput, claim questionkit.PendingQuestionClaim, inst *instance.Instance) (res questionkit.ReplyOutcomeResult, stage string, consumed bool) {
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	if !ok {
 		return questionkit.ReplyOutcomeResult{Outcome: sessionv1.ReplyOutcome_REPLY_OUTCOME_NOT_SENT}, replyStageLeaseBusy, false
 	}
