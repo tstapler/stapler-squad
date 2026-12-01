@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A FIFO would block the open and git itself does not follow a linked .gitignore.
+// As git does, the loaders read only a regular .gitignore.
 func TestGitignoreLoaders_ShouldSkipIgnoreFilesThatAreNotRegular(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()

@@ -39,8 +39,7 @@ func worktreeSession(t *testing.T, archived, hidden, worktreeOnDisk bool) *Works
 	return ws
 }
 
-// Reads fall back to the main checkout once a worktree is gone; a finished
-// (archived or hidden) session must not be answered from there.
+// A finished (archived or hidden) session without its worktree reports it unavailable.
 func TestGetWorkspace_ShouldRefuseTheFallbackCheckout_When_SessionIsArchivedOrHidden(t *testing.T) {
 	for name, c := range map[string]struct {
 		archived, hidden, onDisk bool

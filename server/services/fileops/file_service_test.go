@@ -935,7 +935,7 @@ func TestServeFileRaw_SVG(t *testing.T) {
 	}
 }
 
-func TestServeFileRaw_ShouldSandboxEveryScriptCapableType(t *testing.T) {
+func TestServeFileRaw_ShouldSetDocumentHeadersByType(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	cases := map[string]string{

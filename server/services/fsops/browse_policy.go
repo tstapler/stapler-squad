@@ -205,7 +205,7 @@ func withinDir(dir, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// withinDirFold is withinDir for refusals, so a case-insensitive volume cannot rename past them.
+// withinDirFold is withinDir for exclusions, which ignore case like a case-insensitive volume.
 func withinDirFold(dir, path string) bool {
 	return withinDir(strings.ToLower(dir), strings.ToLower(path))
 }

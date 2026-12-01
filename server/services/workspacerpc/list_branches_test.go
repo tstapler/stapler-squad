@@ -85,7 +85,7 @@ func TestShortRefName_MatchesGitForTheKindsABranchPickerLists(t *testing.T) {
 	}
 }
 
-func TestWorkspaceService_ListBranches_RefusesALinkInHomeThatLeavesIt(t *testing.T) {
+func TestWorkspaceService_ListBranches_ChecksTheResolvedPath(t *testing.T) {
 	home, outside := t.TempDir(), t.TempDir()
 	svctest.WithFakeHomePath(t, home)
 	link := filepath.Join(home, "repo")

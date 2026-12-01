@@ -9,8 +9,7 @@ import (
 // htmlSandbox matches the Files viewer's preview iframe: scripts run, in an opaque origin.
 const htmlSandbox = "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads"
 
-// SetUserContentHeaders marks a response carrying a file from disk, so that one a
-// browser would render as a document does not share the app's origin.
+// SetUserContentHeaders sets the response headers for a file read from disk.
 func SetUserContentHeaders(h http.Header, contentType string) {
 	h.Set("Content-Type", contentType)
 	h.Set("X-Content-Type-Options", "nosniff")

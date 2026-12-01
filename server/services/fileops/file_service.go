@@ -470,8 +470,8 @@ func collectAllGitignorePatterns(rootPath string) []gitignore.Pattern {
 	return patterns
 }
 
-// readIgnoreFile returns the patterns of dir's .gitignore. Anything but a regular
-// file is ignored: git does not follow a linked one, and a FIFO would block.
+// readIgnoreFile returns the patterns of dir's .gitignore. As git does, it reads
+// only a regular file.
 func readIgnoreFile(dir string, domain []string) []gitignore.Pattern {
 	name := filepath.Join(dir, ".gitignore")
 	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() {

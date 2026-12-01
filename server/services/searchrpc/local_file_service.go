@@ -164,7 +164,7 @@ func (s *LocalFileService) ServeLocalFile(w http.ResponseWriter, r *http.Request
 		writeBrowseError(w, filePath, "not found", err)
 		return
 	}
-	// Opened through an os.Root so a link swapped in after Resolve cannot leave the allowed area.
+	// Opened through an os.Root, relative to the area Resolve chose.
 	root, err := os.OpenRoot(browsed.Root)
 	if err != nil {
 		writeBrowseError(w, filePath, "not found", err)
@@ -181,7 +181,7 @@ func (s *LocalFileService) ServeLocalFile(w http.ResponseWriter, r *http.Request
 		http.Error(w, "path is a directory; use /api/local/files/list", http.StatusBadRequest)
 		return
 	}
-	// A FIFO or device would block the open or never end.
+	// Only regular files are served.
 	if !info.Mode().IsRegular() {
 		http.Error(w, "not a regular file", http.StatusForbidden)
 		return

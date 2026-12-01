@@ -69,7 +69,7 @@ func TestLocalFileService_ShouldServeRootsAndRefuseLinksOutOfThem(t *testing.T) 
 	}
 }
 
-func TestServeLocalFile_ShouldSandboxHTML(t *testing.T) {
+func TestServeLocalFile_ShouldSetDocumentHeadersOnHTML(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	for _, name := range []string{"page.html", "noext"} {
