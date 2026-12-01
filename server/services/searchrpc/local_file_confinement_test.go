@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -64,6 +65,25 @@ func TestLocalFileService_ShouldServeRootsAndRefuseLinksOutOfThem(t *testing.T) 
 		svc.ServeLocalFile(w, req)
 		if w.Code != want {
 			t.Errorf("serve %s: status = %d, want %d", filepath.Base(path), w.Code, want)
+		}
+	}
+}
+
+func TestServeLocalFile_ShouldSandboxHTML(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, name := range []string{"page.html", "noext"} {
+		path := filepath.Join(root, name)
+		if err := os.WriteFile(path, []byte("<!DOCTYPE html><p>hi</p>"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.URL.Path = path
+		NewLocalFileService(unconfinedBrowsePolicy).ServeLocalFile(w, req)
+		csp := w.Header().Get("Content-Security-Policy")
+		if !strings.HasPrefix(csp, "sandbox") || strings.Contains(csp, "allow-same-origin") {
+			t.Errorf("%s: Content-Security-Policy = %q", name, csp)
 		}
 	}
 }

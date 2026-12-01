@@ -457,32 +457,42 @@ func collectAllGitignorePatterns(rootPath string) []gitignore.Pattern {
 			return nil
 		}
 
-		giPath := filepath.Join(path, ".gitignore")
-		// #nosec G304 -- path is enumerated by filepath.WalkDir(rootPath, ...) above, so
-		// it never escapes the trusted rootPath tree, and ".gitignore" is a literal suffix.
-		f, openErr := os.Open(giPath)
-		if openErr != nil {
-			return nil
-		}
-
 		relDir, relErr := filepath.Rel(rootPath, path)
 		var domain []string
 		if relErr == nil && relDir != "." && relDir != "" {
 			domain = strings.Split(filepath.ToSlash(relDir), "/")
 		}
 
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			patterns = append(patterns, gitignore.ParsePattern(line, domain))
-		}
-		_ = f.Close()
+		patterns = append(patterns, readIgnoreFile(path, domain)...)
 		return nil
 	})
 
+	return patterns
+}
+
+// readIgnoreFile returns the patterns of dir's .gitignore. Anything but a regular
+// file is ignored: git does not follow a linked one, and a FIFO would block.
+func readIgnoreFile(dir string, domain []string) []gitignore.Pattern {
+	name := filepath.Join(dir, ".gitignore")
+	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	// #nosec G304 -- dir comes from a walk of, or a resolved path in, the session tree.
+	f, err := os.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+
+	var patterns []gitignore.Pattern
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		patterns = append(patterns, gitignore.ParsePattern(line, domain))
+	}
 	return patterns
 }
 
@@ -519,24 +529,7 @@ func loadGitignorePatterns(rootPath, targetDir string) []gitignore.Pattern {
 			domain = strings.Split(filepath.ToSlash(rel), "/")
 		}
 
-		gitignorePath := filepath.Join(dir, ".gitignore")
-		// #nosec G304 -- dir is built from rootPath/targetDir's own dirChain (both already
-		// resolved/cleaned by the caller), and ".gitignore" is a literal suffix.
-		f, openErr := os.Open(gitignorePath)
-		if openErr != nil {
-			continue
-		}
-
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			line := scanner.Text()
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			patterns = append(patterns, gitignore.ParsePattern(line, domain))
-		}
-		_ = f.Close()
+		patterns = append(patterns, readIgnoreFile(dir, domain)...)
 	}
 
 	return patterns
@@ -632,16 +625,14 @@ func (fs *FileService) ServeFileRaw(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("Content-Type", contentType)
-
-	// Sandbox SVG to prevent XSS via embedded scripts.
-	if strings.Contains(contentType, "svg") {
-		w.Header().Set("Content-Security-Policy", "sandbox")
+	isHTML := strings.HasPrefix(contentType, "text/html") || ext == ".html" || ext == ".htm"
+	if isHTML {
+		contentType = "text/html; charset=utf-8"
 	}
+	// PDF gets no CSP sandbox (it breaks Chrome's PDFium renderer).
+	fsops.SetUserContentHeaders(w.Header(), contentType)
 
-	// PDF: prevent MIME-sniffing; do NOT apply CSP sandbox (it breaks Chrome's PDFium renderer).
 	if isPDF {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
 		cd := mime.FormatMediaType("inline", map[string]string{
 			"filename": absName,
 		})
@@ -660,7 +651,6 @@ func (fs *FileService) ServeFileRaw(w http.ResponseWriter, r *http.Request) {
 	// URLs. A <base href> tag doesn't work here: this endpoint identifies the file via a
 	// query parameter, and per URL resolution rules a relative reference discards the
 	// base's query string entirely, so the browser would request the wrong URL.
-	isHTML := strings.HasPrefix(contentType, "text/html") || ext == ".html" || ext == ".htm"
 	if isHTML && !download {
 		dir := ""
 		if idx := strings.LastIndex(relPath, "/"); idx >= 0 {
@@ -679,7 +669,6 @@ func (fs *FileService) ServeFileRaw(w http.ResponseWriter, r *http.Request) {
 		}
 
 		body := []byte(rewriteRelativeHTMLLinks(string(rawContent), sessionID, dir))
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
 		_, _ = w.Write(body)
 		return

@@ -3,6 +3,8 @@ package searchrpc
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -191,9 +193,31 @@ func (s *LocalFileService) ServeLocalFile(w http.ResponseWriter, r *http.Request
 	}
 	defer func() { _ = f.Close() }()
 
+	contentType, err := localContentType(f, filePath)
+	if err != nil {
+		writeBrowseError(w, filePath, "not found", err)
+		return
+	}
+
 	log.Info("[LocalFileService] serve", "path", filePath)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	fsops.SetUserContentHeaders(w.Header(), contentType)
 	http.ServeContent(w, r, filepath.Base(filePath), info.ModTime(), f)
+}
+
+// localContentType resolves the type the way http.ServeContent would, ahead of it.
+func localContentType(f io.ReadSeeker, path string) (string, error) {
+	if t := mime.TypeByExtension(filepath.Ext(path)); t != "" {
+		return t, nil
+	}
+	buf := make([]byte, 512)
+	n, err := io.ReadFull(f, buf)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return "", err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	return http.DetectContentType(buf[:n]), nil
 }
 
 func writeBrowseError(w http.ResponseWriter, path, notFound string, err error) {

@@ -65,6 +65,7 @@ go_test(
         "files_telemetry_test.go",
         "flags_test.go",
         "gitignore_cache_test.go",
+        "gitignore_nonregular_test.go",
         "helpers_test.go",
         "range_limiter_wire_test.go",
         "testmain_test.go",

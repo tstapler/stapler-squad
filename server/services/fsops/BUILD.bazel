@@ -23,6 +23,7 @@ go_library(
         "fsops.go",
         "mem_fixture.go",
         "path_resolver.go",
+        "served_content.go",
         "settings_file_atomic_write.go",
         "shared.go",
     ],

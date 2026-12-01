@@ -136,13 +136,24 @@ func (ws *WorkspaceService) findInstanceFast(id string) (*instancepkg.Instance, 
 	return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", id))
 }
 
-// GetWorkspace implements WorkspaceProvider.
+// GetWorkspace implements WorkspaceProvider. An archived or hidden session whose
+// worktree is gone is refused, because reads would otherwise fall back to the main
+// checkout. With its own directory still on disk it stays readable.
 func (ws *WorkspaceService) GetWorkspace(sessionID string) (domain.Workspace, error) {
 	inst, err := ws.findInstanceFast(sessionID)
 	if err != nil {
 		return domain.Workspace{}, err
 	}
-	return inst.Workspace(), nil
+	workspace := inst.Workspace()
+	if workspace.ActiveDir != workspace.ExistingDir {
+		if inst.IsArchived() {
+			return domain.Workspace{}, fileops.ArchivedSessionRefusal()
+		}
+		if inst.Snapshot().Hidden {
+			return domain.Workspace{}, fileops.HiddenSessionRefusal()
+		}
+	}
+	return workspace, nil
 }
 
 // CheckWriteAccess is the WriteGuard for file saves: archived sessions are refused (a

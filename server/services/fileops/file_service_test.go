@@ -935,6 +935,27 @@ func TestServeFileRaw_SVG(t *testing.T) {
 	}
 }
 
+func TestServeFileRaw_ShouldSandboxEveryScriptCapableType(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cases := map[string]string{
+		"page.html": "<p>hi</p>", "page.htm": "<p>hi</p>", "noext": "<!DOCTYPE html><p>hi</p>",
+		"page.xhtml": "<html xmlns='http://www.w3.org/1999/xhtml'/>", "data.xml": "<a/>", "image.svg": "<svg/>",
+	}
+	for name, content := range cases {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(content), 0o600))
+	}
+	svc := NewFileService(&fakeWorkspaceProvider{existingDir: root})
+	for name := range cases {
+		resp := serveFileRawRequest(t, svc, name, "")
+		require.NoError(t, resp.Body.Close())
+		csp := resp.Header.Get("Content-Security-Policy")
+		assert.Truef(t, strings.HasPrefix(csp, "sandbox"), "%s: Content-Security-Policy = %q", name, csp)
+		assert.NotContainsf(t, csp, "allow-same-origin", "%s", name)
+		assert.Equalf(t, "nosniff", resp.Header.Get("X-Content-Type-Options"), "%s", name)
+	}
+}
+
 func TestServeFileRaw_HTML_RewritesRelativeLinks(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
