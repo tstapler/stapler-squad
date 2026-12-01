@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -110,6 +111,10 @@ func uploadsDirIn(workspace string) (string, error) {
 	rel, err := filepath.Rel(workspace, target)
 	if err != nil || !filepath.IsLocal(rel) {
 		return "", errors.New("uploads is outside the session directory")
+	}
+	// A directory of its own: not the session directory itself, nor repository internals.
+	if rel == "." || slices.ContainsFunc(strings.Split(rel, string(filepath.Separator)), func(c string) bool { return strings.EqualFold(c, ".git") }) {
+		return "", errors.New("uploads must be a directory of its own")
 	}
 	return rel, nil
 }

@@ -25,11 +25,14 @@ import (
 
 // DatabaseService implements the database/workspace switcher RPC methods.
 // It is stateless: each call reads the filesystem directly.
-type DatabaseService struct{}
+type DatabaseService struct {
+	// restart replaces the server process after a workspace switch; tests swap it out.
+	restart func()
+}
 
 // NewDatabaseService creates a DatabaseService.
 func NewDatabaseService() *DatabaseService {
-	return &DatabaseService{}
+	return &DatabaseService{restart: execRestart}
 }
 
 // ListDatabases returns all discovered workspace databases with metadata.
@@ -58,7 +61,7 @@ func (ds *DatabaseService) ListDatabases(
 
 	for _, ws := range workspaces {
 		sessionCount := countSessionsInDB(ws.ConfigDir)
-		isCurrent := ws.ConfigDir == currentDir
+		isCurrent := sameDir(ws.ConfigDir, currentDir)
 		if isCurrent {
 			currentWorkspaceID = ws.WorkspaceID
 		}
@@ -151,9 +154,11 @@ func (ds *DatabaseService) SwitchDatabase(
 
 	// Security: target must be under baseDir
 	targetDir = filepath.Clean(targetDir)
-	if _, ok := resolveUnder(baseDir, targetDir); !ok {
+	resolved, ok := resolveUnder(baseDir, targetDir)
+	if !ok {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be under %s", baseDir))
 	}
+	targetDir = resolved // what is stored is where the workspace is now, not a name that can be re-pointed
 
 	// Verify target directory exists
 	if _, err := os.Stat(targetDir); err != nil {
@@ -168,7 +173,7 @@ func (ds *DatabaseService) SwitchDatabase(
 	// Schedule exec-restart after a short delay so the response can be sent first
 	go func() {
 		time.Sleep(150 * time.Millisecond)
-		execRestart()
+		ds.restart()
 	}()
 
 	return connect.NewResponse(&sessionv1.SwitchDatabaseResponse{
@@ -204,8 +209,15 @@ func (ds *DatabaseService) MergeDatabase(
 	if !ok {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database must be under %s", baseDir))
 	}
-	if _, err := os.Stat(sourceDB); err != nil {
+	// Held open so that, once attached, the file can be checked to still be this one.
+	// #nosec G304 -- sourceDB passed resolveUnder above.
+	held, err := os.Open(sourceDB)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("source database not found: %s", sourceDB))
+	}
+	defer held.Close()
+	if !fileMatchesPath(held, sourceDB) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database changed while it was opened"))
 	}
 
 	currentDir, err := config.GetConfigDir()
@@ -219,7 +231,7 @@ func (ds *DatabaseService) MergeDatabase(
 
 	destDB := filepath.Join(currentDir, "sessions.db")
 
-	imported, skipped, err := mergeSessions(ctx, destDB, sourceDB)
+	imported, skipped, err := mergeSessionsChecked(ctx, destDB, sourceDB, func() bool { return fileMatchesPath(held, sourceDB) })
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("merge failed: %w", err))
 	}
@@ -271,9 +283,25 @@ func sameDir(a, b string) bool {
 	return a == b || (aerr == nil && berr == nil && os.SameFile(ai, bi))
 }
 
+// fileMatchesPath reports whether f is still the file at path.
+func fileMatchesPath(f *os.File, path string) bool {
+	held, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Stat(path)
+	return err == nil && os.SameFile(held, named)
+}
+
 // mergeSessions copies sessions from sourceDB into destDB.
 // Returns (imported, skipped, error).
 func mergeSessions(ctx context.Context, destDB, sourceDB string) (int, int, error) {
+	return mergeSessionsChecked(ctx, destDB, sourceDB, nil)
+}
+
+// mergeSessionsChecked is mergeSessions that calls stillSource, when set, right after the
+// ATTACH and merges only if it says the attached file is the one that was checked.
+func mergeSessionsChecked(ctx context.Context, destDB, sourceDB string, stillSource func() bool) (int, int, error) {
 	db, err := sql.Open("sqlite", sqlitedsn.New(destDB).WithBusyTimeout(5000*time.Millisecond).Build()) //nolint:norawdb merge/restore destination is a user-supplied file
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to open destination database: %w", err)
@@ -317,6 +345,9 @@ func mergeSessions(ctx context.Context, destDB, sourceDB string) (int, int, erro
 		return 0, 0, fmt.Errorf("failed to attach source database: %w", err)
 	}
 	defer func() { _, _ = conn.ExecContext(context.Background(), "DETACH src") }()
+	if stillSource != nil && !stillSource() {
+		return 0, 0, fmt.Errorf("source database changed while it was attached")
+	}
 
 	// Run migration. No interpolated values remain in this script.
 	mergeSQL := `

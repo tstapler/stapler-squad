@@ -468,7 +468,7 @@ func (t *TmuxSession) EnsureRemoteSession(ctx context.Context, workDir string) e
 // silently attaching, and that specific failure must not be reported as
 // "session creation failed" when the session in fact exists.
 func (t *TmuxSession) createRemoteSession(ctx context.Context, runner CommandRunner, workDir string) error {
-	newArgs := []string{"new-session", "-A", "-d", "-s", t.sanitizedName, "-c", startDirArg(workDir), t.program}
+	newArgs := []string{"new-session", "-A", "-d", "-s", t.sanitizedName, "-c", StartDirArg(workDir), t.program}
 	newArgs = Socket(t.serverSocket).Args(newArgs...)
 	newName, newArgs := wrapRemoteCommand(Binary(), newArgs)
 	newCtx, newCancel := context.WithTimeout(ctx, LongRunningCommandTimeout)

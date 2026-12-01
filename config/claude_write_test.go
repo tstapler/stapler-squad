@@ -23,7 +23,7 @@ func newEditorFixture(t *testing.T) editorFixture {
 	for _, d := range []string{f.claude, filepath.Join(f.home, "dotfiles"), filepath.Join(f.home, ".ssh")} {
 		require.NoError(t, os.MkdirAll(d, 0o750))
 	}
-	f.mgr = &ClaudeConfigManager{claudeDir: f.claude}
+	f.mgr = &ClaudeConfigManager{claudeDir: f.claude, home: f.home}
 	return f
 }
 

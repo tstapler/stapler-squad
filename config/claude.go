@@ -55,6 +55,9 @@ type ConfigFile struct {
 type ClaudeConfigManager struct {
 	// claudeDir is the path to the ~/.claude directory
 	claudeDir string
+	// home is the user's home directory, where the other sensitive files live and the
+	// dotfiles roots are.
+	home string
 	// locker replaces the package lock in tests.
 	locker readWriteLocker
 }
@@ -77,13 +80,14 @@ func (m *ClaudeConfigManager) lock() readWriteLocker {
 
 // editablePath resolves filename to one of the files ListConfigs offers: a non-hidden
 // regular file directly in claudeDir. A link may lead elsewhere (dotfile managers),
-// but not to a file with a hidden name nor to any of claudeDir's hidden files.
-// writeTarget further limits where a save through a link may go.
-func editablePath(claudeDir, filename string) (string, error) {
+// but not to a file with a hidden name nor to any sensitive file (claudeDir's hidden
+// files, ~/.claude.json, ~/.ssh and the like), whatever it is called. writeTarget
+// further limits where a save through a link may go.
+func (m *ClaudeConfigManager) editablePath(filename string) (string, error) {
 	if filename != filepath.Base(filename) || strings.HasPrefix(filename, ".") {
 		return "", fmt.Errorf("%w: %q is not an editable config file", ErrInvalidConfig, filename)
 	}
-	path, err := resolveConfigPath(claudeDir, filename)
+	path, err := resolveConfigPath(m.claudeDir, filename)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
@@ -97,8 +101,8 @@ func editablePath(claudeDir, filename string) (string, error) {
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: %q is not a regular file", ErrInvalidConfig, filename)
 	}
-	if isHiddenFile(claudeDir, info) {
-		return "", fmt.Errorf("%w: %q is another name for a hidden file", ErrInvalidConfig, filename)
+	if m.isSensitiveFile(info) {
+		return "", fmt.Errorf("%w: %q is another name for a sensitive file", ErrInvalidConfig, filename)
 	}
 	return path, nil
 }
@@ -113,6 +117,7 @@ func NewClaudeConfigManager() (*ClaudeConfigManager, error) {
 
 	return &ClaudeConfigManager{
 		claudeDir: claudeDir,
+		home:      filepath.Dir(claudeDir), // GetClaudeDir is <home>/.claude
 	}, nil
 }
 
@@ -189,7 +194,7 @@ func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
 	m.lock().RLock()
 	defer m.lock().RUnlock()
 
-	filePath, err := editablePath(m.claudeDir, filename)
+	filePath, err := m.editablePath(filename)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +249,7 @@ func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
 		if entry.IsDir() {
 			continue
 		}
-		filePath, err := editablePath(m.claudeDir, entry.Name())
+		filePath, err := m.editablePath(entry.Name())
 		if err != nil {
 			continue
 		}
@@ -287,7 +292,7 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		}
 	}
 
-	filePath, err := editablePath(m.claudeDir, filename)
+	filePath, err := m.editablePath(filename)
 	if err != nil {
 		return err
 	}
@@ -297,7 +302,7 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		return fmt.Errorf("failed to create Claude directory: %w", err)
 	}
 
-	target, mode, err := writeTarget(m.claudeDir, filePath)
+	target, mode, err := m.writeTarget(filePath)
 	if err != nil {
 		return err
 	}
@@ -320,14 +325,21 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 	return nil
 }
 
-// unwritableHomeDirs are never written through a link.
-var unwritableHomeDirs = []string{".ssh", ".gnupg", ".aws", ".kube", ".stapler-squad"} //nolint:gochecknoglobals
+// dotfilesRoots are where dotfile managers (stow-style trees, chezmoi) keep what
+// ~/.claude links to, relative to the home directory. A link is written through only
+// into a regular file in one of them, or in claudeDir itself: the editor writes the
+// agent's own settings and the files its manager provides, not whatever a link names.
+var dotfilesRoots = []string{"dotfiles", ".dotfiles", "dots", ".dots", ".local/share/chezmoi"} //nolint:gochecknoglobals
+
+// neverWritten are directory names that are not written through a link anywhere
+// below a dotfiles root.
+var neverWritten = []string{".git", ".ssh", ".gnupg", ".aws", ".kube", ".stapler-squad"} //nolint:gochecknoglobals
 
 // writeTarget says where saving path writes and with which mode. A plain or new file
-// is replaced in place (0600). A link (dotfile managers) is kept and its target
-// written, keeping the target's mode, when the target is under the home directory or
-// claudeDir and outside unwritableHomeDirs.
-func writeTarget(claudeDir, path string) (string, os.FileMode, error) {
+// is replaced in place (0600). A link is kept and its target written, keeping the
+// target's mode, when the target is a regular file below claudeDir or a dotfiles root
+// of the configured home (never inside neverWritten directories).
+func (m *ClaudeConfigManager) writeTarget(path string) (string, os.FileMode, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
 		return path, 0600, nil
@@ -344,26 +356,45 @@ func writeTarget(claudeDir, path string) (string, os.FileMode, error) {
 	if err != nil {
 		return "", 0, refused
 	}
-	home := filepath.Dir(claudeDir)
-	if !resolvesWithin(home, target) && !resolvesWithin(claudeDir, target) {
+	if !targetInfo.Mode().IsRegular() {
 		return "", 0, refused
 	}
-	for _, dir := range unwritableHomeDirs {
-		if resolvesWithin(filepath.Join(home, dir), target) {
-			return "", 0, refused
+	roots := []string{m.claudeDir}
+	if m.home != "" {
+		for _, r := range dotfilesRoots {
+			roots = append(roots, filepath.Join(m.home, filepath.FromSlash(r)))
 		}
 	}
-	return target, targetInfo.Mode().Perm(), nil
+	for _, root := range roots {
+		if rel, ok := relWithin(root, target); ok && !hasNeverWritten(rel) {
+			return target, targetInfo.Mode().Perm(), nil
+		}
+	}
+	return "", 0, refused
 }
 
-// resolvesWithin reports whether the already resolved path is dir, resolved, or below it.
-func resolvesWithin(dir, path string) bool {
+// relWithin returns path relative to dir (resolved) when the already resolved path is below it.
+func relWithin(dir, path string) (string, bool) {
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return false
+		return "", false
 	}
 	rel, err := filepath.Rel(realDir, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return rel, true
+}
+
+func hasNeverWritten(rel string) bool {
+	for _, comp := range strings.Split(rel, string(filepath.Separator)) {
+		for _, name := range neverWritten {
+			if strings.EqualFold(comp, name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // replaceFile writes data to a fresh temporary file and renames it onto path, so
@@ -385,22 +416,45 @@ func replaceFile(path string, data []byte, mode os.FileMode) (err error) {
 	return os.Rename(tmp.Name(), path)
 }
 
-// isHiddenFile reports whether info is one of claudeDir's hidden files under another
-// name (a symlink or hard link).
-func isHiddenFile(claudeDir string, info os.FileInfo) bool {
-	entries, err := os.ReadDir(claudeDir)
-	if err != nil {
+// sensitiveHomePaths are home-relative files (and directories, whose files count) that
+// must not appear in the editor under another name.
+var sensitiveHomePaths = []string{ //nolint:gochecknoglobals
+	".claude.json", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", ".vault-token",
+	".bash_history", ".zsh_history", ".ssh", ".gnupg", ".aws", ".kube", ".docker",
+}
+
+// isSensitiveFile reports whether info is one of claudeDir's hidden files, or a
+// sensitive file of the home directory, under another name (a symlink or hard link).
+func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo) bool {
+	if entries, err := os.ReadDir(m.claudeDir); err == nil {
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".") && sameFileAt(info, filepath.Join(m.claudeDir, entry.Name())) {
+				return true
+			}
+		}
+	}
+	if m.home == "" {
 		return false
 	}
-	for _, entry := range entries {
-		if !strings.HasPrefix(entry.Name(), ".") {
-			continue
-		}
-		if hidden, err := os.Stat(filepath.Join(claudeDir, entry.Name())); err == nil && os.SameFile(info, hidden) {
+	for _, rel := range sensitiveHomePaths {
+		path := filepath.Join(m.home, rel)
+		if sameFileAt(info, path) {
 			return true
+		}
+		if entries, err := os.ReadDir(path); err == nil { // a directory: its files count
+			for _, entry := range entries {
+				if sameFileAt(info, filepath.Join(path, entry.Name())) {
+					return true
+				}
+			}
 		}
 	}
 	return false
+}
+
+func sameFileAt(info os.FileInfo, path string) bool {
+	other, err := os.Stat(path)
+	return err == nil && os.SameFile(info, other)
 }
 
 // ValidateJSON validates a JSON configuration file against a schema

@@ -36,6 +36,7 @@ go_test(
     ],
     embed = [":shells"],
     deps = [
+        "//executor/safeexec",
         "//session/domain",
         "//session/internal/sessiontest",
         "@com_github_stretchr_testify//assert",

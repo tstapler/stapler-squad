@@ -1,9 +1,13 @@
 package uploads
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,24 +34,52 @@ func NewFileUploadHandler(dir string) *FileUploadHandler {
 	if err := os.MkdirAll(dir, pasteDirMode); err != nil {
 		log.Error("[FileUpload] cannot create paste dir", "dir", dir, "err", err)
 	}
-	if isRealDir(dir) {
-		cleanOldPasteFiles(dir)
-	} else {
-		log.Error("[FileUpload] paste dir is not a plain directory", "dir", dir)
-	}
+	cleanOldPasteFiles(dir)
 	return &FileUploadHandler{dir: dir}
 }
 
-// isRealDir reports whether dir itself is a directory, not a link to one: it sits in
-// the shared temp directory.
-func isRealDir(dir string) bool {
-	info, err := os.Lstat(dir)
-	return err == nil && info.IsDir()
+// openPasteDir opens dir, which sits in the shared temp directory, for writing paste
+// files. It must be a directory (not a link) of the current user; its mode is brought
+// to 0700. What is returned is checked to be the directory that was inspected, so
+// nothing later goes through a name that could have been replaced.
+func openPasteDir(dir string) (*os.Root, error) {
+	d, err := openDirNoFollow(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = d.Close() }()
+	info, err := d.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || !ownedByCurrentUser(info) {
+		return nil, errors.New("paste directory is not a directory of this user")
+	}
+	if info.Mode().Perm() != pasteDirMode {
+		if err := d.Chmod(pasteDirMode); err != nil {
+			return nil, err
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || !os.SameFile(opened, info) {
+		_ = root.Close()
+		return nil, errors.New("paste directory changed while it was opened")
+	}
+	return root, nil
 }
 
 // cleanOldPasteFiles removes paste files older than maxPasteFileAge to prevent tmpfs bloat.
 func cleanOldPasteFiles(dir string) {
-	entries, err := os.ReadDir(dir)
+	root, err := openPasteDir(dir)
+	if err != nil {
+		log.Error("[FileUpload] paste dir is not usable", "dir", dir, "err", err)
+		return
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return
 	}
@@ -60,11 +92,31 @@ func cleanOldPasteFiles(dir string) {
 		if err != nil || info.ModTime().After(cutoff) {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
-		if removeErr := os.Remove(path); removeErr == nil {
-			log.Info("[FileUpload] evicted old paste file", "path", path)
+		if removeErr := root.Remove(entry.Name()); removeErr == nil {
+			log.Info("[FileUpload] evicted old paste file", "path", filepath.Join(dir, entry.Name()))
 		}
 	}
+}
+
+// createPaste makes a new file "paste-<random><ext>" in root.
+func createPaste(root *os.Root, ext string) (*os.File, string, error) {
+	var lastErr error
+	for range 100 {
+		n, err := rand.Int(rand.Reader, big.NewInt(1<<32))
+		if err != nil {
+			return nil, "", err
+		}
+		name := fmt.Sprintf("paste-%s%s", n, ext)
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, uploadFileMode)
+		if err == nil {
+			return f, name, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+		lastErr = err
+	}
+	return nil, "", lastErr
 }
 
 type fileUploadRequest struct {
@@ -119,33 +171,30 @@ func (h *FileUploadHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if !isRealDir(h.dir) {
-		log.Error("[FileUpload] paste dir is not a plain directory", "dir", h.dir)
-		http.Error(w, "failed to save file", http.StatusInternalServerError)
-		return
-	}
-
-	// Use os.CreateTemp so the kernel guarantees a unique filename (no collision risk).
-	f, err := os.CreateTemp(h.dir, "paste-*"+ext)
+	root, err := openPasteDir(h.dir)
 	if err != nil {
-		log.Error("[FileUpload] create temp file failed", "err", err)
+		log.Error("[FileUpload] paste dir is not usable", "dir", h.dir, "err", err)
 		http.Error(w, "failed to save file", http.StatusInternalServerError)
 		return
 	}
-	path := f.Name()
+	defer func() { _ = root.Close() }()
+
+	f, name, err := createPaste(root, ext)
+	if err != nil {
+		log.Error("[FileUpload] create file failed", "err", err)
+		http.Error(w, "failed to save file", http.StatusInternalServerError)
+		return
+	}
+	path := filepath.Join(h.dir, name)
 
 	if _, err := f.Write(data); err != nil {
 		_ = f.Close()
-		_ = os.Remove(path)
+		_ = root.Remove(name)
 		log.Error("[FileUpload] write failed", "err", err)
 		http.Error(w, "failed to save file", http.StatusInternalServerError)
 		return
 	}
 	_ = f.Close()
-
-	if err := os.Chmod(path, uploadFileMode); err != nil {
-		log.Error("[FileUpload] chmod failed", "err", err)
-	}
 
 	log.Info("[FileUpload] saved file", "bytes", len(data), "path", path)
 

@@ -124,7 +124,7 @@ server/services/auditkit files=1 loc=468 imports=2
 server/services/questionkit files=13 loc=1830 imports=9
 server/services/flagsvc files=8 loc=1726 imports=15
 server/services/remote files=1 loc=561 imports=5
-server/services/uploads files=3 loc=733 imports=3
+server/services/uploads files=5 loc=809 imports=3
 server/services/summaryrpc files=2 loc=444 imports=8
 server/services/claudesettings files=2 loc=591 imports=2
 server/services/completionreview files=3 loc=412 imports=10
@@ -154,7 +154,7 @@ server/services/contentsearch files=5 loc=1329 imports=3
 server/services/autonomysvc files=5 loc=1984 imports=17
 server/services/sessiondefaults files=2 loc=956 imports=5
 server/services/claudeconfig files=1 loc=131 imports=2
-server/services/workspacedb files=1 loc=442 imports=6
+server/services/workspacedb files=1 loc=474 imports=6
 server/services/capacity files=1 loc=862 imports=10
 server/services/julesrpc files=3 loc=882 imports=10
 server/services/updatecheck files=1 loc=157 imports=5

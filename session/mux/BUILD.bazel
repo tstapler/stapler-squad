@@ -43,6 +43,7 @@ go_test(
         "discovery_skip_test.go",
         "multiplexer_test.go",
         "socket_registry_test.go",
+        "start_dir_test.go",
         "testmain_test.go",
         "tmux_options_test.go",
         "tmux_socket_test.go",

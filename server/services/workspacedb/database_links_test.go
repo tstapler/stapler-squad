@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 )
 
 // linkInBaseDir creates <home>/.stapler-squad/<unique> pointing at target.
@@ -58,4 +59,36 @@ func TestMergeDatabase_ShouldJudgeTheSourceFileByWhereItResolves(t *testing.T) {
 	require.NoError(t, os.Symlink(elsewhere, filepath.Join(source, "sessions.db")))
 
 	assert.Equal(t, connect.CodeInvalidArgument, mergeCode(source))
+}
+
+// Serial: it switches HOME to a directory of its own.
+func TestSwitchDatabase_ShouldStoreWhereTheWorkspaceReallyIs(t *testing.T) {
+	home := svctest.WithFakeHome(t)
+	baseDir := filepath.Join(home, ".stapler-squad")
+	real := filepath.Join(baseDir, "workspaces", "switch-real")
+	require.NoError(t, os.MkdirAll(real, 0o750))
+	link := filepath.Join(baseDir, "switch-link")
+	require.NoError(t, os.Symlink(real, link))
+	svc := &DatabaseService{restart: func() {}}
+
+	_, err := svc.SwitchDatabase(context.Background(), connect.NewRequest(&sessionv1.SwitchDatabaseRequest{ConfigDir: link}))
+
+	require.NoError(t, err)
+	stored, err := os.ReadFile(filepath.Join(baseDir, "preferred_workspace"))
+	require.NoError(t, err)
+	assert.Equal(t, real, string(stored))
+}
+
+func TestFileMatchesPath_ShouldNoticeASwappedFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	require.NoError(t, os.WriteFile(path, []byte("a"), 0o600))
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	assert.True(t, fileMatchesPath(f, path))
+
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.WriteFile(path, []byte("b"), 0o600))
+	assert.False(t, fileMatchesPath(f, path))
 }

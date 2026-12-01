@@ -3,12 +3,13 @@ package shells
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 )
 
 type pathHost struct {
@@ -80,7 +81,7 @@ func TestRestartShell_ShouldCheckTheStoredWorkingDirAgain(t *testing.T) {
 	t.Parallel()
 	gone := filepath.Join(t.TempDir(), "gone")
 	socket := "ssq-shells-restart-" + filepath.Base(t.TempDir())
-	t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+	t.Cleanup(func() { _ = safeexec.CommandContext(context.Background(), "tmux", "-L", socket, "kill-server").Run() })
 	var s State
 	view := s.View(pathHost{activeDir: gone, socket: socket})
 	view.AddShellInMemory(&Shell{ID: "a", Command: "true", WorkingDir: gone})
