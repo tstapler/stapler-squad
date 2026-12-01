@@ -648,8 +648,8 @@ func (s *WorkflowService) ListTriggerFireEvents(
 // for its own sendCtx calls.
 const archiveInstanceTimeout = 2 * time.Second
 
-// archiveMatchingInstances marks the in-memory instances of workflowID archived,
-// skipping the ones ArchiveWorkflowSessions' DB predicate also skips.
+// archiveMatchingInstances marks the eligible in-memory instances of workflowID archived;
+// eligible mirrors the calling RPC's DB predicate.
 //
 // The CAS in SetArchivedAtIfNilCtx makes the ArchivedAt write idempotent — it
 // does not make the whole check atomic: the status predicates below run on the
@@ -657,16 +657,13 @@ const archiveInstanceTimeout = 2 * time.Second
 // archived while Active. That residual is by design, and is repaired by the
 // load-time self-heal in fromInstanceData (see ADR-001,
 // superseded-rework-session-retirement).
-func archiveMatchingInstances(ctx context.Context, instances []*instance.Instance, workflowID string, now time.Time) {
+func archiveMatchingInstances(ctx context.Context, instances []*instance.Instance, workflowID string, now time.Time, eligible func(*instance.Instance) bool) {
 	for _, inst := range instances {
 		if inst == nil {
 			continue
 		}
 		snap := inst.Snapshot()
-		if snap.WorkflowID != workflowID || snap.ArchivedAt != nil {
-			continue
-		}
-		if inst.IsActive() || inst.IsCreating() || inst.IsPaused() {
+		if snap.WorkflowID != workflowID || snap.ArchivedAt != nil || !eligible(inst) {
 			continue
 		}
 		// Actor-routed, not a raw field write: IsArchived() reads the published
@@ -722,7 +719,7 @@ func (ws *WorkflowService) ArchiveWorkflowSessions(
 
 	// Update in-memory instances for any that are still in the poller.
 	if ws.poller != nil {
-		archiveMatchingInstances(ctx, ws.poller.GetInstances(), req.Msg.WorkflowId, now)
+		archiveMatchingInstances(ctx, ws.poller.GetInstances(), req.Msg.WorkflowId, now, func(i *instance.Instance) bool { return !i.IsActive() && !i.IsCreating() && !i.IsPaused() })
 	}
 
 	log.Info("[WorkflowService] ArchiveWorkflowSessions completed",
@@ -772,6 +769,9 @@ func (ws *WorkflowService) DeleteWorkflowFailedSessions(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("delete workflow failed sessions: %w", err))
 	}
 
+	if ws.poller != nil { // live instances must see the archive too (ADR-001 guards read IsArchived)
+		archiveMatchingInstances(ctx, ws.poller.GetInstances(), req.Msg.WorkflowId, now, func(i *instance.Instance) bool { return i.IsStopped() && i.LastMeaningfulOutputTime().IsZero() })
+	}
 	log.Info("[WorkflowService] DeleteWorkflowFailedSessions completed",
 		"workflow_id", req.Msg.WorkflowId, "archived_count", updated)
 

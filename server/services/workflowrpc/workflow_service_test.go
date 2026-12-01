@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -980,6 +981,34 @@ func TestArchiveWorkflowSessions_should_PublishSnapshotSoIsArchivedIsTrue_When_A
 		"IsArchived() must be true after ArchiveWorkflowSessions — a raw field write leaves the published snapshot stale")
 	assert.False(t, active.IsArchived(),
 		"control: an Active session is deliberately skipped by ArchiveWorkflowSessions")
+}
+
+// Same guard as the archive test above: the bulk DB archive alone leaves the live
+// instance un-archived, so every ADR-001 guard still treats it as revivable.
+func TestDeleteWorkflowFailedSessions_should_PublishSnapshotSoIsArchivedIsTrue_When_ArchivingInMemoryInstance(t *testing.T) {
+	t.Parallel()
+	svc := createTestWorkflowService(t)
+	ctx := context.Background()
+
+	workflowID := uuid.New().String()
+
+	failed := &instance.Instance{Title: "wf-delete-failed", Status: domain.Stopped, WorkflowID: workflowID}
+	productive := &instance.Instance{Title: "wf-delete-productive", Status: domain.Stopped, WorkflowID: workflowID}
+	productive.SetLastMeaningfulOutput(time.Now())
+	active := &instance.Instance{Title: "wf-delete-active", Status: domain.Active, WorkflowID: workflowID}
+
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
+	poller.SetInstances([]*instance.Instance{failed, productive, active})
+	svc.SetPoller(poller)
+
+	_, err := svc.DeleteWorkflowFailedSessions(ctx, connect.NewRequest(&sessionv1.DeleteWorkflowFailedSessionsRequest{
+		WorkflowId: workflowID,
+	}))
+	require.NoError(t, err)
+
+	assert.True(t, failed.IsArchived(), "a Stopped session with no meaningful output must be archived in memory too")
+	assert.False(t, productive.IsArchived(), "control: a Stopped session with output is not a failed session")
+	assert.False(t, active.IsArchived(), "control: an Active session is never archived by this RPC")
 }
 
 func TestRunWorkflow_Attachments_ValidatedAndPassedToScheduler(t *testing.T) {
