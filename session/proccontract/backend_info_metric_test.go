@@ -1,11 +1,9 @@
-package instance
+package proccontract
 
 import (
 	"context"
 	"sort"
 	"testing"
-
-	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,7 +20,7 @@ import (
 func collectBackendInfo(t *testing.T) []string {
 	t.Helper()
 	var rm metricdata.ResourceMetrics
-	require.NoError(t, fixturetest.TestPiMetricReader.Collect(context.Background(), &rm))
+	require.NoError(t, metricReader.Collect(context.Background(), &rm))
 	var pairs []string
 	for _, sm := range rm.ScopeMetrics {
 		for _, m := range sm.Metrics {

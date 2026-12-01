@@ -1,4 +1,7 @@
-package instance
+// Package proccontract is the contract between session.Instance and its process backends: the
+// ProcessManager interface and optional capabilities, the factory hook, the execution target and
+// the backend resolution rules. session/procbackend implements it.
+package proccontract
 
 import (
 	"context"
@@ -127,10 +130,10 @@ type BackendKeyed interface {
 	BackendKey() domain.ProcessManagerBackend
 }
 
-// processManagerBackendKey returns the backend a ProcessManager actually is, or ""
+// ProcessManagerBackendKey returns the backend a ProcessManager actually is, or ""
 // when it declares none (nil or a test fake).
 func ProcessManagerBackendKey(pm ProcessManager) domain.ProcessManagerBackend {
-	if k, ok := capabilityOf[BackendKeyed](pm); ok {
+	if k, ok := CapabilityOf[BackendKeyed](pm); ok {
 		return k.BackendKey()
 	}
 	return ""
@@ -163,9 +166,26 @@ type ProcessManagerFactory func(ctx context.Context, defaultBackend domain.Proce
 // ProcessManagerFactoryHook is assigned once, in session/backend_wiring.go's init().
 var ProcessManagerFactoryHook ProcessManagerFactory
 
-func newProcessManager(ctx context.Context, defaultBackend domain.ProcessManagerBackend, opts ProcessManagerOptions) (ProcessManager, error) {
+func NewFromFactory(ctx context.Context, defaultBackend domain.ProcessManagerBackend, opts ProcessManagerOptions) (ProcessManager, error) {
 	if ProcessManagerFactoryHook == nil {
 		panic("session: ProcessManagerFactory not registered (session/backend_wiring.go's init must set ProcessManagerFactoryHook)")
 	}
 	return ProcessManagerFactoryHook(ctx, defaultBackend, opts)
+}
+
+// ShellLaunch turns configured program text into a LaunchCommand; nil when the text is empty.
+func ShellLaunch(text string) launchcmd.LaunchCommand {
+	cmd, err := launchcmd.FromShell(text)
+	if err != nil {
+		return nil
+	}
+	return cmd
+}
+
+// ShellString renders command for backends that run shell text; "" for nil.
+func ShellString(command launchcmd.LaunchCommand) string {
+	if command == nil {
+		return ""
+	}
+	return command.ShellString()
 }

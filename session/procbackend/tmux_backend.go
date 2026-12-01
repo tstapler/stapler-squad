@@ -5,7 +5,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -25,7 +25,7 @@ func NewTmuxBackend(mgr tmux.TmuxManager) *TmuxBackend {
 func (b *TmuxBackend) TmuxManager() tmux.TmuxManager { return b.mgr }
 
 // WireLaunch builds the tmux session for spec.Program and installs it on the manager.
-func (b *TmuxBackend) WireLaunch(spec instance.LaunchSpec) {
+func (b *TmuxBackend) WireLaunch(spec proccontract.LaunchSpec) {
 	var opts []tmux.TmuxSessionOption
 	if mgr, ok := b.mgr.(*TmuxProcessManager); ok {
 		// Kills a leftover pane process before a restart so it can't race the new one.
@@ -44,15 +44,15 @@ func (b *TmuxBackend) AppendLaunchEnv(env ...string) {
 // --- Capabilities (see process_capabilities.go) ---
 
 var (
-	_ instance.ExitStatusReporter   = (*TmuxBackend)(nil)
-	_ instance.OrphanProber         = (*TmuxBackend)(nil)
-	_ instance.PriorityCapturer     = (*TmuxBackend)(nil)
-	_ instance.ContextCapturer      = (*TmuxBackend)(nil)
-	_ instance.AltScreenQuerier     = (*TmuxBackend)(nil)
-	_ instance.CachedScreenCapturer = (*TmuxBackend)(nil)
-	_ instance.PaneCwdReporter      = (*TmuxBackend)(nil)
-	_ instance.RemoteSessionEnsurer = (*TmuxBackend)(nil)
-	_ instance.TmuxSessionAccessor  = (*TmuxBackend)(nil)
+	_ proccontract.ExitStatusReporter   = (*TmuxBackend)(nil)
+	_ proccontract.OrphanProber         = (*TmuxBackend)(nil)
+	_ proccontract.PriorityCapturer     = (*TmuxBackend)(nil)
+	_ proccontract.ContextCapturer      = (*TmuxBackend)(nil)
+	_ proccontract.AltScreenQuerier     = (*TmuxBackend)(nil)
+	_ proccontract.CachedScreenCapturer = (*TmuxBackend)(nil)
+	_ proccontract.PaneCwdReporter      = (*TmuxBackend)(nil)
+	_ proccontract.RemoteSessionEnsurer = (*TmuxBackend)(nil)
+	_ proccontract.TmuxSessionAccessor  = (*TmuxBackend)(nil)
 )
 
 var errNoTmuxProcessManager = errors.New("session: backend has no tmux process manager")
@@ -251,4 +251,4 @@ func (b *TmuxBackend) SetOnExitCallback(fn func(string)) { b.mgr.SetOnExitCallba
 func (b *TmuxBackend) ResetExitOnce()                    { b.mgr.ResetExitOnce() }
 
 // compile-time check that *TmuxBackend satisfies ProcessManager.
-var _ instance.ProcessManager = (*TmuxBackend)(nil)
+var _ proccontract.ProcessManager = (*TmuxBackend)(nil)

@@ -9,13 +9,14 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // slowPanePM models the tmux exec behind GetPanePID: it blocks for delay
 // (a timer wait, like a subprocess wait) and then reports no live pane so the
 // path fallback runs.
 type slowPanePM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	delay time.Duration
 	calls *atomic.Int64
 }

@@ -71,6 +71,7 @@ go_test(
         "//session/internal/fixturetest",
         "//session/internal/sessiontest",
         "//session/procbackend",
+        "//session/proccontract",
         "//session/scrollback",
         "//session/sendkeysguard",
         "//session/tmux",

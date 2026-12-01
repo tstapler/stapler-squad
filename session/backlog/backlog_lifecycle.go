@@ -2075,7 +2075,7 @@ func (l *BacklogLifecycleListener) selfHealStuck(ctx context.Context, er *sessio
 			resolve = row.ItemStatus != domain.BacklogStatusReview
 		case domain.StuckReasonVerdictUndelivered:
 			// Point-of-success resolve is resolveVerdictUndeliveredLogged
-			// (server/services/backlog_service_verdict_steer.go); this is the
+			// (server/services/backlogsvc/steer/verdict_steer.go); this is the
 			// backstop for every other way the item can leave review (ships,
 			// reopens for rework, is manually moved, etc.) without that call
 			// ever firing.

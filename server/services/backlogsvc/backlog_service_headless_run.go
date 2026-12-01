@@ -590,7 +590,7 @@ Do not modify the code. Only write the review verdict.
 		// that it has actually landed on main, and this path (unlike the RPC
 		// handler) has no override_reason escape hatch — if it can't verify, it
 		// must leave the item in review rather than silently mark it done. The
-		// item's "Ship PR" action (backlog_service_ship.go) is the intended
+		// item's "Ship PR" action (steer/ship.go) is the intended
 		// recovery path once left here (docs/tasks/backlog-feature-improvement.md,
 		// 2026-07-18 update).
 		if overall == domain.ReviewVerdictPass {

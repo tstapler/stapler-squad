@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/tstapler/stapler-squad/session/claudectl"
@@ -245,7 +246,7 @@ func TestExtractPRURL_NoURL(t *testing.T) {
 // TestAutonomousDriver_run_should_*/TestAutonomousDriver_SuppressesDuplicateNudge_When_PaneUnchanged
 // tests below).
 type fakeSendKeysProcessManager struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	mu            sync.Mutex
 	sent          []string
 	failOn        map[int]bool // 1-based call index -> force an error for that call

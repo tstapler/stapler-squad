@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 )
 
@@ -44,7 +45,7 @@ func (v cookieValidator) ValidateAuthSession(tok string) bool { return tok == v.
 
 // countingPane stands in for the tmux pane: every keystroke is counted.
 type countingPane struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	sends atomic.Int32
 }
 

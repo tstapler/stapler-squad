@@ -10,13 +10,14 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // livenessPM reports a fixed pane liveness; every other ProcessManager call
 // panics via the nil embedded interface, so a test fails loudly if the stall
 // path starts touching the pane.
 type livenessPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	alive bool
 }
 
