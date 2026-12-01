@@ -10,6 +10,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -37,23 +38,23 @@ func registerSuggestWorkflowActionTool(s *mcpserver.MCPServer, dh *diagnoseHandl
 }
 
 func (dh *diagnoseHandlers) suggestWorkflowAction(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 	args := req.GetArguments()
 	itemID, _ := args["item_id"].(string)
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	recommendation, _ := args["recommendation"].(string)
 	recommendation = strings.TrimSpace(recommendation)
 	if recommendation == "" || len(recommendation) > maxWorkflowRecommendationLen {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("recommendation is required and must be at most %d chars", maxWorkflowRecommendationLen), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("recommendation is required and must be at most %d chars", maxWorkflowRecommendationLen), ""), nil
 	}
 	actionType, _ := args["action_type"].(string)
 	if !slices.Contains(backlogdto.WorkflowSuggestionActionTypes, actionType) {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("action_type must be one of %v", backlogdto.WorkflowSuggestionActionTypes), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("action_type must be one of %v", backlogdto.WorkflowSuggestionActionTypes), ""), nil
 	}
 	if _, errRes := resolveDiagnoseItemLink(ctx, dh.storage, callerUUID, itemID); errRes != nil {
 		return errRes, nil
@@ -62,10 +63,10 @@ func (dh *diagnoseHandlers) suggestWorkflowAction(ctx context.Context, req mcpgo
 		ActionType: actionType, Recommendation: recommendation, SessionUUID: callerUUID,
 	})
 	if errors.Is(appendErr, backlogdto.ErrDuplicateWorkflowSuggestion) || errors.Is(appendErr, backlogdto.ErrTooManyWorkflowSuggestions) {
-		return errResult(ErrInvalidArgument, appendErr.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, appendErr.Error(), ""), nil
 	}
 	if appendErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("record workflow suggestion: %v", appendErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("record workflow suggestion: %v", appendErr), ""), nil
 	}
 	return mcpgo.NewToolResultText(fmt.Sprintf("Workflow suggestion %s recorded for item %s", id, itemID)), nil
 }
@@ -86,35 +87,35 @@ func registerReportHarnessGapTool(s *mcpserver.MCPServer, dh *diagnoseHandlers) 
 func (dh *diagnoseHandlers) reportHarnessGap(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	args := req.GetArguments()
 	originID, _ := args["item_id"].(string)
-	if err := validateUUID(originID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(originID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	title, _ := args["title"].(string)
 	evidence, _ := args["evidence"].(string)
 	if strings.TrimSpace(title) == "" || strings.TrimSpace(evidence) == "" {
-		return errResult(ErrInvalidArgument, "title and evidence are required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "title and evidence are required", ""), nil
 	}
 	if len(title) > maxHarnessGapTitleLen {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("title must be at most %d chars", maxHarnessGapTitleLen), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("title must be at most %d chars", maxHarnessGapTitleLen), ""), nil
 	}
 	if len(evidence) > maxHarnessGapEvidenceBytes {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("evidence must be at most %d bytes", maxHarnessGapEvidenceBytes), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("evidence must be at most %d bytes", maxHarnessGapEvidenceBytes), ""), nil
 	}
 	severity, _ := args["severity"].(string)
 	if severity == "" {
 		severity = harnessGapSeverityDefault
 	}
 	if !slices.Contains(harnessGapSeverities, severity) {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("severity must be one of %v", harnessGapSeverities), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("severity must be one of %v", harnessGapSeverities), ""), nil
 	}
 	origin, getErr := dh.storage.GetBacklogItem(ctx, originID)
 	if getErr != nil {
-		return errResult(ErrItemNotFound, fmt.Sprintf("originating item %s: %v", originID, getErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("originating item %s: %v", originID, getErr), ""), nil
 	}
 	if errRes := dh.checkHarnessGapCap(ctx, origin.ID); errRes != nil {
 		return errRes, nil
 	}
-	callerUUID := callerSessionUUIDForAudit(ctx)
+	callerUUID := mcpkit.CallerSessionUUIDForAudit(ctx)
 	created, createErr := dh.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:       title,
 		Description: harnessGapDescription(evidence, severity, callerUUID, origin),
@@ -125,7 +126,7 @@ func (dh *diagnoseHandlers) reportHarnessGap(ctx context.Context, req mcpgo.Call
 		Labels:      []string{"harness:bug", "auto-diagnose"},
 	})
 	if createErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("create harness-gap item: %v", createErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create harness-gap item: %v", createErr), ""), nil
 	}
 	linkNote := ""
 	if depErr := dh.storage.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: origin.ID, BlockedID: created.ID}); depErr != nil {
@@ -145,7 +146,7 @@ func harnessGapDescription(evidence, severity, sessionUUID string, origin *backl
 func (dh *diagnoseHandlers) checkHarnessGapCap(ctx context.Context, originID string) *mcpgo.CallToolResult {
 	_, blocking, err := dh.storage.ListBacklogItemDependencies(ctx, originID)
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("check harness-gap cap: %v", err), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("check harness-gap cap: %v", err), "")
 	}
 	open := 0
 	for _, ref := range blocking {
@@ -158,7 +159,7 @@ func (dh *diagnoseHandlers) checkHarnessGapCap(ctx context.Context, originID str
 		}
 	}
 	if open >= maxOpenHarnessGapsPerOrigin {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("item already has %d open harness:bug items; resolve or reuse them instead of filing more", open), "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("item already has %d open harness:bug items; resolve or reuse them instead of filing more", open), "")
 	}
 	return nil
 }

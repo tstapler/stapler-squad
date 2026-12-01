@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
@@ -153,14 +154,14 @@ func TestCreateSession_should_ReturnWithinSLO_When_GithubURLResolutionIsSlow(t *
 	resolvedPath := t.TempDir()
 	const resolveDelay = 2 * time.Second
 	resolved := make(chan struct{})
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		select {
 		case <-time.After(resolveDelay):
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
 		}
 		defer close(resolved)
-		return resolvedPath, &instance.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
 	}
 
 	start := time.Now()
@@ -4790,7 +4791,7 @@ func TestCreateSession_should_LeaveNoGoroutines_When_HammeredWithFailRetryCancel
 		pollInterval  = 20 * time.Millisecond
 	)
 
-	failingResolver := func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	failingResolver := func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		select {
 		case <-time.After(10 * time.Millisecond):
 		case <-ctx.Done():

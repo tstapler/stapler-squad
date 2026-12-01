@@ -17,6 +17,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/scrollback"
@@ -168,7 +169,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 	}
 
 	newConvUUID := ""
-	var turns []CanonicalTurn
+	var turns []canonical.CanonicalTurn
 	hasCanonicalForked := false
 
 	if cp.CanonicalPath != "" && cp.CanonicalTurnIndex > 0 {
@@ -176,7 +177,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 			defer f.Close()
 			dec := json.NewDecoder(f)
 			for {
-				var turn CanonicalTurn
+				var turn canonical.CanonicalTurn
 				if err := dec.Decode(&turn); err == io.EOF {
 					break
 				} else if err != nil {

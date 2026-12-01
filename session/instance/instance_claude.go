@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // claudeExtension holds Claude Code conversation-resume session state.
@@ -314,7 +315,7 @@ func (i *Instance) HasClaudeSession() bool {
 // SupportsTranscript reports whether this instance's program ever gets a
 // Claude conversation transcript linked (only the claude binary does).
 func (i *Instance) SupportsTranscript() bool {
-	return IsClaude(i.Snapshot().Program)
+	return programkind.IsClaude(i.Snapshot().Program)
 }
 
 // ClearConversationState removes the stored Claude conversation UUID and history

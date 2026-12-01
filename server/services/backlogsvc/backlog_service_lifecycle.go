@@ -30,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
 
@@ -425,7 +426,7 @@ func (s *BacklogService) UpdateBacklogItem(
 		prURL = *req.Msg.PrUrl
 		prNumber = int(*req.Msg.PrNumber)
 		// Same cheap, no-network cross-check reportPRCreated does
-		// (server/mcp/tools_backlog.go) before ever touching storage: a
+		// (server/mcp/backlogtools/tools_backlog.go) before ever touching storage: a
 		// typo'd URL/number pair fails fast here.
 		//
 		// Known, deliberately-scoped-out gap (code review, security pass):
@@ -440,8 +441,8 @@ func (s *BacklogService) UpdateBacklogItem(
 		// local repo-name cross-check would close part of this without a
 		// network call, but is new capability (resolving the item's git
 		// remote), not a quick fix — tracked as a follow-up.
-		ref, parseErr := instance.ParseGitHubURL(prURL)
-		if parseErr != nil || ref.Type != instance.GitHubRefTypePR {
+		ref, parseErr := repopath.ParseGitHubURL(prURL)
+		if parseErr != nil || ref.Type != repopath.GitHubRefTypePR {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("pr_url is not a recognizable GitHub PR URL: %v", parseErr))
 		}

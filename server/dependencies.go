@@ -47,6 +47,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/prpoller"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/summaries"
@@ -1034,11 +1035,11 @@ func (a *scannerSource) GetWorktrees() []prpoller.WorktreeScanItem {
 // installWorktreeEnricher starts and registers the process-wide worktree enricher
 // that instance loading consults (stopped by session.StopWorktreeEnricher). Any
 // previously registered enricher is stopped first.
-func installWorktreeEnricher(ctx context.Context, cfg instance.WorktreeEnricherConfig) *instance.WorktreeEnricher {
-	instance.StopWorktreeEnricher()
-	e := instance.NewWorktreeEnricher(cfg)
+func installWorktreeEnricher(ctx context.Context, cfg repopath.WorktreeEnricherConfig) *repopath.WorktreeEnricher {
+	repopath.StopWorktreeEnricher()
+	e := repopath.NewWorktreeEnricher(cfg)
 	e.Start(ctx)
-	instance.SetWorktreeEnricher(e)
+	repopath.SetWorktreeEnricher(e)
 	return e
 }
 

@@ -98,7 +98,7 @@ Notes:
 | `wake_duplicate_delivery_total` | counter | none | same |
 | `wake_reconcile_digest_total` | counter | none | same |
 | `peer_help_total` | counter | `state`: `waiting`, `answered`, `rejected`, `not_sent`, `escalated`. | `server/wakes/metrics.go`; incremented in `server/mcp/tools_peer_help.go` and `server/wakes/escalator.go` |
-| `mcp_caller_gate_denied_total` | counter | `tool`, `role` (`work`, `triage`, `review`, `diagnose`) | `server/wakes/metrics.go`; incremented in `server/mcp/caller_identity_gate.go` |
+| `mcp_caller_gate_denied_total` | counter | `tool`, `role` (`work`, `triage`, `review`, `diagnose`) | `server/wakes/metrics.go`; incremented in `server/mcp/mcpkit/caller_identity_gate.go` |
 | `mcp_identity_unverified_total` | counter | `tool` | same |
 | `wake_fires_per_session` | histogram; buckets 0, 1, 2, 3, 5, 8, 13, 21, 34, 55 | none. One sample per session, taken when the session is deleted or archived. | `server/wakes/metrics_session.go` |
 | `agent_schedule_wakeup_calls_total` | counter | `role`: `work`, `triage`, `review`, `diagnose`, `jules_work`, `external`, `unlinked`, `unknown`. | `server/services/questionkit/notification_quality_metrics.go` |

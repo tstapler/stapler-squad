@@ -88,7 +88,7 @@ func (b *Backlog) CreateBacklogItem(ctx context.Context, data backlogdto.Backlog
 // trail TransitionBacklogItemStatus writes, so a non-"user" trigger (e.g. an
 // agent auto-archiving a verified duplicate) is attributed correctly instead
 // of always showing as a manual action — see reportDuplicate's unclaimed-item
-// path in server/mcp/tools_backlog.go.
+// path in server/mcp/backlogtools/tools_backlog.go.
 func (b *Backlog) RawArchiveBacklogItem(ctx context.Context, id string, precondition *backlogdto.BacklogItemPrecondition, triggeredBy, note string) (*backlogdto.BacklogItemData, error) {
 	parsedID, err := b.ResolveBacklogItemLookup(ctx, id)
 	if err != nil {
@@ -443,7 +443,7 @@ func (b *Backlog) RawTransitionBacklogItemStatusWithNote(ctx context.Context, id
 //
 // Not part of the Repository interface — Storage type-asserts s.repo to
 // *EntRepository to call this, the same pattern already used for
-// ListItemSessions (see server/mcp/tools_backlog.go's listItemSessionsFn doc
+// ListItemSessions (see server/mcp/backlogtools/tools_backlog.go's listItemSessionsFn doc
 // comment): EntRepository has no second real implementation to abstract
 // this over, so adding it to the interface would be pure speculation
 // (see the `interface-pollution-checklist` skill).

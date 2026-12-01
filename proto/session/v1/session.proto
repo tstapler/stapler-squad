@@ -3048,6 +3048,9 @@ message SessionDefaultsConfig {
   // Max turns one autonomous-driver session may run. The response always echoes the
   // resolved value (default 30, bounded [1, 200]).
   int32 autonomous_max_turns = 15;
+  // System-wide scroll routing: empty/'auto' (default), 'tui' (always app-forwarded
+  // PageUp/Down) or 'local' (always tmux capture-pane). Seeds the client's scroll settings.
+  string scroll_mode = 16;
 }
 
 // RetryPolicyConfig describes the automated crash/stall retry policy: how
@@ -3129,6 +3132,9 @@ message UpdateGlobalDefaultsRequest {
   RetryPolicyConfig retry_policy = 12;
   // 0 = use the server default (30). See SessionDefaultsConfig.autonomous_max_turns.
   int32 autonomous_max_turns = 13;
+  // Absent keeps the stored value; present-but-empty clears it (restores 'auto'). UpdateGlobalDefaults
+  // otherwise replaces every field, so partial callers must send the full current defaults.
+  optional string scroll_mode = 14;
 }
 
 message UpdateGlobalDefaultsResponse {

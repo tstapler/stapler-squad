@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // claudeTrustStore records that claude has been pre-authorized to skip its
@@ -178,7 +179,7 @@ func (i *Instance) trustStore() claudeTrustStore {
 // startup-latency optimization (skip a dialog) at worst, never something
 // session creation should fail over.
 func (i *Instance) markWorkingDirTrusted() {
-	if !IsClaude(i.Program) {
+	if !programkind.IsClaude(i.Program) {
 		return
 	}
 	dir := i.GetEffectiveRootDir()

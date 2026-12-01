@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/nudgeoutcomes"
@@ -30,7 +32,7 @@ func TestNudgeSession_should_CountSkippedCap_When_NudgeCapAlreadyReached(t *test
 	require.NoError(t, err)
 
 	dh := &diagnoseHandlers{storage: storage}
-	_, err = dh.nudgeSession(WithSessionUUID(ctx, sessUUID), makeToolReq(map[string]interface{}{
+	_, err = dh.nudgeSession(mcpkit.WithSessionUUID(ctx, sessUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id":      itemID,
 		"session_id":   uuid.New().String(),
 		"stuck_reason": string(domain.StuckReasonBouncing),

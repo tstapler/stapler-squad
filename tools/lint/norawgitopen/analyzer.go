@@ -7,7 +7,7 @@
 // against the wrong gitdir — not an error, a real-but-wrong result (e.g. HEAD
 // resolving to a stale SHA from before the worktree was created). This was found
 // duplicated, and wrong, at every one of 15+ call sites across session/git and
-// session/repo_path.go. session/git.OpenRepo is the single source of truth for the
+// session/repopath/repo_path.go. session/git.OpenRepo is the single source of truth for the
 // correct options; every repo open must go through it.
 package norawgitopen
 

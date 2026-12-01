@@ -1,5 +1,7 @@
 package instance
 
+import "github.com/tstapler/stapler-squad/session/programkind"
+
 // ClaudeScrollAdapter is the ScrollAdapter for Claude Code sessions. Story
 // 1.2.1's live spike confirmed PageUp (\x1b[5~) scrolls Claude Code's
 // fullscreen conversation view -- GestureForwardStrategy, not the
@@ -25,7 +27,7 @@ func (a *ClaudeScrollAdapter) Name() string {
 // class of bug named in Tech Debt Disposition), since two independent
 // implementations of the same rule can never re-diverge.
 func (a *ClaudeScrollAdapter) CanHandle(program string) bool {
-	return IsClaude(program)
+	return programkind.IsClaude(program)
 }
 
 // claudeScrollAdapterZeroValue guards against a zero-value ClaudeScrollAdapter{}

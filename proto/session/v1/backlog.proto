@@ -2340,6 +2340,9 @@ enum StuckReason {
   // automated claim was denied by the workflow engine; the denied_* fields on
   // StuckBacklogItem say which edge and why.
   STUCK_REASON_TRANSITION_DENIED = 25;
+  // STUCK_REASON_OVERSIZED_SCOPE: see domain.StuckReasonOversizedScope — triage split
+  // the item into sibling items because its estimated scope exceeded the diff budget.
+  STUCK_REASON_OVERSIZED_SCOPE = 26;
 }
 
 // StuckBacklogItem is a single open (unresolved, un-snoozed) BacklogStuckState

@@ -65,6 +65,7 @@ go_test(
         "session_multi_pr_flag_test.go",
         "stream_hub_rollout_test.go",
         "tcc_consent_test.go",
+        "triage_split_test.go",
         "types_test.go",
         "update_config_w21a_test.go",
         "workspace_meta_test.go",

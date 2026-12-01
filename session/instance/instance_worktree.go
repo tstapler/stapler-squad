@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -279,7 +280,7 @@ func (i *Instance) newWorktreeFromResolvedBase() (*git.GitWorktree, string, erro
 	branchName := git.ResolveBranchName(i.Branch, i.Title)
 	runner := i.executionTarget().Runner()
 
-	resolvedRepo, err := ResolveMainRepoRoot(i.Path)
+	resolvedRepo, err := repopath.ResolveMainRepoRoot(i.Path)
 	if err != nil {
 		resolvedRepo = i.Path
 	}
@@ -382,14 +383,14 @@ func CreateBacklogWorktree(repoPath, branchSuffix, baseBranch string) (string, e
 	// add) to the real repo root, not to whatever worktree path repoPath happened
 	// to be stored as — see its doc comment for why that matters (WithRepoWorktreeLock's
 	// lock key and RemoveWorktree's cleanup both key off this path).
-	resolvedRepo, err := ResolveMainRepoRoot(repoPath)
+	resolvedRepo, err := repopath.ResolveMainRepoRoot(repoPath)
 	if err != nil {
 		return "", fmt.Errorf("CreateBacklogWorktree: %w", err)
 	}
 
 	var worktreePath string
 	err = git.WithRepoWorktreeLock(resolvedRepo, func() error {
-		if err := RepairCorruptedGitRepo(resolvedRepo); err != nil {
+		if err := repopath.RepairCorruptedGitRepo(resolvedRepo); err != nil {
 			return err
 		}
 		branchName := BacklogWorkBranchName(branchSuffix)
@@ -800,7 +801,7 @@ func (i *Instance) DetectAndPopulateWorktreeInfo() error {
 		return nil
 	}
 
-	info, err := DetectWorktree(detectPath)
+	info, err := repopath.DetectWorktree(detectPath)
 	if err != nil {
 		return err
 	}
@@ -824,7 +825,7 @@ func (i *Instance) worktreeDetectPath() string {
 }
 
 // applyWorktreeInfo publishes a detection result through the instance actor.
-func (i *Instance) applyWorktreeInfo(info *WorktreeInfo) error {
+func (i *Instance) applyWorktreeInfo(info *repopath.WorktreeInfo) error {
 	return i.sendSyncErr(func(s *instanceState) error {
 		applyWorktreeDetectionLocked(s, info)
 		return nil
@@ -836,7 +837,7 @@ func (i *Instance) applyWorktreeInfo(info *WorktreeInfo) error {
 // WorktreeEnricher it detects synchronously, as before; with one it applies a
 // cached result if ready and otherwise leaves the fields empty for the next load.
 func (i *Instance) populateWorktreeInfoOnLoad() {
-	enricher := activeWorktreeEnricher.Load()
+	enricher := repopath.ActiveWorktreeEnricher()
 	if enricher == nil {
 		if err := i.DetectAndPopulateWorktreeInfo(); err != nil {
 			log.Warn("failed to detect worktree info", "session", i.Title, "err", err)
@@ -859,7 +860,7 @@ func (i *Instance) populateWorktreeInfoOnLoad() {
 		return
 	}
 	info := cached.Info
-	if info.isEmptyDetection() {
+	if info.IsEmptyDetection() {
 		// "No .git here" can be stale (a recreated worktree) and would flip a persisted IsWorktree.
 		return
 	}
@@ -878,4 +879,10 @@ const instanceMainBranch = "main"
 // (not a snapshot field) because the manager is a behaviour object.
 func (i *Instance) GitManager() *gitwt.Manager {
 	return &i.gitManager
+}
+
+// WorkspaceKey returns this instance's workspace identity. See domain.WorkspaceKey
+// for the derivation rules.
+func (i *Instance) WorkspaceKey() string {
+	return domain.WorkspaceKey(i.GitHubOwner, i.GitHubRepo, i.MainRepoPath, i.Path)
 }

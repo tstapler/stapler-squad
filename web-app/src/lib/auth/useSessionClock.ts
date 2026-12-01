@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { expiryWarning, type ExpiryWarning } from "./expiryWarning";
+import { REFRESH_FLOOR_MS } from "./refreshFloor";
 
 const TICK_MS = 1000;
-/** Floor between status refetches: focus refreshes and retries of a confirming refetch. */
-export const REFRESH_FLOOR_MS = 30_000;
+export { REFRESH_FLOOR_MS };
 
 export interface SessionClockOptions {
   /** `expires_in_seconds` from the latest status; undefined means no expiry (or signed out). */

@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -346,17 +347,21 @@ func TestPruneRPC_ShouldRejectUnauthenticatedAndLogRemoteAddrAndHaveNoMCPTool_Wh
 
 func assertNoMCPToolFor(t *testing.T, names ...string) {
 	t.Helper()
-	files, err := filepath.Glob(filepath.Join("..", "..", "mcp", "*.go"))
-	require.NoError(t, err)
-	require.NotEmpty(t, files)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
+	scanned := map[string]bool{}
+	require.NoError(t, filepath.WalkDir(filepath.Join("..", "..", "mcp"), func(f string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(f, ".go") || strings.HasSuffix(f, "_test.go") {
+			return err
 		}
 		b, err := os.ReadFile(f)
 		require.NoError(t, err)
+		scanned[filepath.Base(filepath.Dir(f))] = true
 		for _, n := range names {
 			assert.NotContains(t, strings.ToLower(string(b)), strings.ToLower(n), "%s must not expose the prune RPC", f)
 		}
+		return nil
+	}))
+	// A leaf missing here is missing from this test's Bazel data, which would pass vacuously.
+	for _, pkg := range []string{"mcp", "backlogtools", "mcpkit"} {
+		assert.True(t, scanned[pkg], "no source scanned in %s", pkg)
 	}
 }

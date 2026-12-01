@@ -14,14 +14,14 @@ import (
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/access"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
 
 func TestTCCEnrichmentRPC_ConsentAndUnknownRoot(t *testing.T) {
 	t.Parallel()
 	gate := tcc.NewConsentGate(func(string) tcc.Result { return tcc.Result{Protected: true, Root: "/protected"} }, nil, nil)
-	e := instance.NewWorktreeEnricher(instance.WorktreeEnricherConfig{Ready: gate.Ready, Probe: func(string) (*instance.WorktreeInfo, error) { return &instance.WorktreeInfo{}, nil }})
+	e := repopath.NewWorktreeEnricher(repopath.WorktreeEnricherConfig{Ready: gate.Ready, Probe: func(string) (*repopath.WorktreeInfo, error) { return &repopath.WorktreeInfo{}, nil }})
 	defer e.Stop()
 	svc := &testService{}
 	svc.SetTCCEnrichment(gate, e, true)
@@ -50,9 +50,9 @@ func TestTCCEnrichmentRPC_UnparksOnlyConsentedRoots(t *testing.T) {
 		return tcc.Result{Protected: true, Root: filepath.Dir(path)}
 	}, nil, nil)
 	probes := make(chan string, 3)
-	e := instance.NewWorktreeEnricher(instance.WorktreeEnricherConfig{Workers: 1, Ready: gate.Ready, Probe: func(path string) (*instance.WorktreeInfo, error) {
+	e := repopath.NewWorktreeEnricher(repopath.WorktreeEnricherConfig{Workers: 1, Ready: gate.Ready, Probe: func(path string) (*repopath.WorktreeInfo, error) {
 		probes <- path
-		return &instance.WorktreeInfo{}, nil
+		return &repopath.WorktreeInfo{}, nil
 	}})
 	ctx, cancel := context.WithCancel(context.Background())
 	e.Start(ctx)
@@ -114,7 +114,7 @@ func TestTCCEnrichmentRPC_Disabled(t *testing.T) {
 
 type tccDenialFixture struct {
 	gate  *tcc.ConsentGate
-	e     *instance.WorktreeEnricher
+	e     *repopath.WorktreeEnricher
 	svc   *testService
 	clock *atomic.Int64
 	err   atomic.Value // holds a boxed error returned by the probe
@@ -131,17 +131,17 @@ func newTCCDenialFixture(t *testing.T, probeErr error) *tccDenialFixture {
 	f.gate = tcc.NewConsentGate(func(string) tcc.Result {
 		return tcc.Result{Protected: true, Root: "/protected", Service: tcc.FilesAndFolders}
 	}, nil, nil)
-	f.e = instance.NewWorktreeEnricher(instance.WorktreeEnricherConfig{
+	f.e = repopath.NewWorktreeEnricher(repopath.WorktreeEnricherConfig{
 		Ready:     f.gate.Ready,
 		ResultTTL: time.Minute,
 		Now:       func() time.Time { return base.Add(time.Duration(f.clock.Load())) },
 		OnResult:  f.gate.ObserveResult,
-		Probe: func(string) (*instance.WorktreeInfo, error) {
+		Probe: func(string) (*repopath.WorktreeInfo, error) {
 			defer func() { f.probe <- struct{}{} }()
 			if err := f.err.Load().(boxedErr).err; err != nil {
 				return nil, err
 			}
-			return &instance.WorktreeInfo{}, nil
+			return &repopath.WorktreeInfo{}, nil
 		},
 	})
 	ctx, cancel := context.WithCancel(context.Background())

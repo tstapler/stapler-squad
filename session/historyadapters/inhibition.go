@@ -2,7 +2,7 @@ package historyadapters
 
 import (
 	"encoding/json"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"regexp"
 )
 
@@ -45,19 +45,19 @@ func (ie *InhibitionEngine) SanitizeString(s string) string {
 }
 
 // SanitizeTurn applies inhibition rules to all blocks within a CanonicalTurn.
-func (ie *InhibitionEngine) SanitizeTurn(turn instance.CanonicalTurn) instance.CanonicalTurn {
-	sanitizedBlocks := make([]instance.CanonicalBlock, 0, len(turn.Blocks))
+func (ie *InhibitionEngine) SanitizeTurn(turn canonical.CanonicalTurn) canonical.CanonicalTurn {
+	sanitizedBlocks := make([]canonical.CanonicalBlock, 0, len(turn.Blocks))
 	for _, block := range turn.Blocks {
 		sanitizedBlock := block
 
 		switch block.Kind {
-		case instance.BlockKindText, instance.BlockKindThinking:
+		case canonical.BlockKindText, canonical.BlockKindThinking:
 			sanitizedBlock.Text = ie.SanitizeString(block.Text)
 
-		case instance.BlockKindToolResult:
+		case canonical.BlockKindToolResult:
 			sanitizedBlock.ToolResultContent = ie.SanitizeString(block.ToolResultContent)
 
-		case instance.BlockKindToolUse:
+		case canonical.BlockKindToolUse:
 			if len(block.ToolArgs) > 0 {
 				var rawArgs map[string]interface{}
 				if err := json.Unmarshal(block.ToolArgs, &rawArgs); err == nil {
@@ -77,8 +77,8 @@ func (ie *InhibitionEngine) SanitizeTurn(turn instance.CanonicalTurn) instance.C
 }
 
 // SanitizeTurns applies inhibition rules to a slice of CanonicalTurns.
-func (ie *InhibitionEngine) SanitizeTurns(turns []instance.CanonicalTurn) []instance.CanonicalTurn {
-	sanitized := make([]instance.CanonicalTurn, len(turns))
+func (ie *InhibitionEngine) SanitizeTurns(turns []canonical.CanonicalTurn) []canonical.CanonicalTurn {
+	sanitized := make([]canonical.CanonicalTurn, len(turns))
 	for i, t := range turns {
 		sanitized[i] = ie.SanitizeTurn(t)
 	}

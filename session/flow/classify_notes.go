@@ -21,7 +21,7 @@ import (
 //     review verdict" (:2128), "auto-reopened for PR fix (CI/review)" (:2525). Correction:
 //     "all work sessions ended" is not in that file; it is the in_progress>review note at
 //     session/transition_gate.go:315. The agent bounce note "request_review recovering
-//     stale/blocked review" is at server/mcp/tools_backlog.go:1506.
+//     stale/blocked review" is at server/mcp/backlogtools/tools_backlog.go.
 
 // noteRule maps a note prefix to the Cause it labels.
 type noteRule struct {

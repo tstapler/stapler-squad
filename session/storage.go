@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -977,7 +978,7 @@ func (s *Storage) CreateBacklogItem(ctx context.Context, data backlogdto.Backlog
 	// absolute" validation instead of letting it reject the input as
 	// intended (see TestTriggerTriage_should_RejectRelativeRepoPath_Before_CreatingAnyItemSession).
 	if data.RepoPath != "" && filepath.IsAbs(data.RepoPath) {
-		if resolved, err := instance.ResolveMainRepoRoot(data.RepoPath); err == nil {
+		if resolved, err := repopath.ResolveMainRepoRoot(data.RepoPath); err == nil {
 			data.RepoPath = resolved
 		}
 	}
@@ -1111,7 +1112,7 @@ func (s *Storage) RawTransitionBacklogItemStatus(ctx context.Context, id string,
 // correcting an already-recorded PR to a different one (a reassignment, e.g.
 // the tracked branch was polluted and the real PR was opened from a clean
 // one instead). Used by both the agent-initiated report_pr_created MCP tool
-// (server/mcp/tools_backlog.go, Epic 3.1), the reconciliation backstop
+// (server/mcp/backlogtools/tools_backlog.go, Epic 3.1), the reconciliation backstop
 // detector (BacklogLifecycleListener.reconcileOrphanedAgentPRs, Epic 3.2),
 // and the manual-override RPC (server/services/backlog_service_lifecycle.go)
 // — see "PR Metadata Capture Fix", project_plans/backlog-agent-communication/implementation/plan.md.
@@ -1153,7 +1154,7 @@ func (s *Storage) RawTransitionBacklogItemStatus(ctx context.Context, id string,
 // state, and the new PR's author — nil (or a guard failing any of those
 // checks) is rejected outright with ErrPRReassignmentNotAllowed. This
 // function does not itself call GitHub — that verification stays in the
-// caller (server/mcp/tools_backlog.go's reportPRCreated is the only caller
+// caller (server/mcp/backlogtools/tools_backlog.go's reportPRCreated is the only caller
 // today with that machinery) — but centralizing the *requirement* here
 // means every caller of this shared primitive gets the same guarantee: a
 // caller with no way to produce a valid guard (e.g. the manual-override RPC
@@ -1762,7 +1763,7 @@ func (s *Storage) ResolveLatestWorkCommit(ctx context.Context, sessionUUID, repo
 	if wt.BranchName == "" {
 		return ""
 	}
-	sha, revErr := instance.ResolveBranchTip(ctx, repoPath, wt.BranchName)
+	sha, revErr := repopath.ResolveBranchTip(ctx, repoPath, wt.BranchName)
 	if revErr != nil {
 		log.Warn("[Storage] ResolveLatestWorkCommit: rev-parse failed", "branch", wt.BranchName, "repo_path", repoPath, "error", revErr)
 		return ""

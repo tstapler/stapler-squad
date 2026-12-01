@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 
@@ -533,7 +534,7 @@ func TestApplyWorktreeDetectionLocked_ConcurrentWithSetGitHubResolution_NoRace(t
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 
-	info := &WorktreeInfo{IsWorktree: true, MainRepoRoot: "/tmp/main-repo", GitHubOwner: "detected-owner", GitHubRepo: "detected-repo"}
+	info := &repopath.WorktreeInfo{IsWorktree: true, MainRepoRoot: "/tmp/main-repo", GitHubOwner: "detected-owner", GitHubRepo: "detected-repo"}
 
 	const iterations = 200
 	start := make(chan struct{})
