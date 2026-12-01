@@ -20,11 +20,11 @@ package backlogsvc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
 
 	"connectrpc.com/connect"
@@ -252,7 +252,7 @@ func backlogItemMatchesFilters(item *backlogdto.BacklogItemData, msg *sessionv1.
 func snapshotEventsForItems(ctx context.Context, storage *session.Storage, engine domain.WorkflowEngine, items []*backlogdto.BacklogItemData, costFor func(tmuxUUID string) float64, checkBudget func(itemID string, thresholdUSD *float64, totalCostUSD float64)) []*sessionv1.BacklogItemEvent {
 	protoItems := make([]*sessionv1.BacklogItem, len(items))
 	for i, item := range items {
-		protoItems[i] = backlogItemToProto(item, engine, costFor)
+		protoItems[i] = backlogproto.BacklogItemToProto(item, engine, costFor)
 	}
 	enrichItemsSessionsWorktreeData(ctx, storage, protoItems)
 	attachUnresolvedBlockersTo(ctx, storage, protoItems)
@@ -309,7 +309,7 @@ func convertEventToBacklogItemEvent(ctx context.Context, storage *session.Storag
 	if payload.Item != nil {
 		itemID = payload.Item.ID
 	}
-	protoItem := backlogItemToProtoOrNil(payload.Item, engine, costFor)
+	protoItem := backlogproto.BacklogItemToProtoOrNil(payload.Item, engine, costFor)
 	enrichItemSessionsWorktreeData(ctx, storage, protoItem)
 	if protoItem != nil {
 		attachUnresolvedBlockersTo(ctx, storage, []*sessionv1.BacklogItem{protoItem})
@@ -334,7 +334,7 @@ func convertEventToBacklogItemEvent(ctx context.Context, storage *session.Storag
 		out.Event = &sessionv1.BacklogItemEvent_VerdictRecorded{
 			VerdictRecorded: &sessionv1.BacklogItemVerdictRecordedEvent{
 				ItemId:     itemID,
-				Verdict:    reviewVerdictDataToProto(payload.Verdict, evt.Timestamp),
+				Verdict:    backlogproto.ReviewVerdictDataToProto(payload.Verdict, evt.Timestamp),
 				Item:       protoItem,
 				IsSnapshot: payload.IsSnapshot,
 			},
@@ -371,7 +371,7 @@ func convertEventToBacklogItemEvent(ctx context.Context, storage *session.Storag
 		out.Event = &sessionv1.BacklogItemEvent_ActivityNoteAdded{
 			ActivityNoteAdded: &sessionv1.BacklogItemActivityNoteAddedEvent{
 				ItemId: itemID,
-				Note:   activityNoteDataToProto(payload.ActivityNote),
+				Note:   backlogproto.ActivityNoteDataToProto(payload.ActivityNote),
 			},
 		}
 
@@ -397,81 +397,6 @@ func convertEventToBacklogItemEvent(ctx context.Context, storage *session.Storag
 	}
 
 	return out
-}
-
-// backlogItemToProtoOrNil is backlogItemToProto's nil-safe counterpart:
-// backlogItemToProto dereferences item unconditionally, but
-// BacklogItemEventPayload.Item may legitimately be nil (defensive only —
-// production publishers always populate it) so every call site here must
-// guard first.
-func backlogItemToProtoOrNil(item *backlogdto.BacklogItemData, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
-	if item == nil {
-		return nil
-	}
-	return backlogItemToProto(item, engine, costFor)
-}
-
-// activityNoteDataToProto converts a backlogdto.ActivityNoteData (the payload
-// carried by BacklogChangeActivityNoteAdded) to the wire
-// sessionv1.BacklogActivityNote. Nil-safe: BacklogItemChange.ActivityNote is
-// only guaranteed non-nil when Kind == ChangeActivityNoteAdded, but this is
-// called unconditionally from that switch case, so a defensive nil check
-// still guards against a caller bug rather than trusting the invariant.
-func activityNoteDataToProto(n *backlogdto.ActivityNoteData) *sessionv1.BacklogActivityNote {
-	if n == nil {
-		return nil
-	}
-	return &sessionv1.BacklogActivityNote{
-		Id:                 n.ID,
-		Message:            n.Message,
-		AuthorSessionUuid:  n.AuthorSessionUUID,
-		AuthorSessionTitle: n.AuthorSessionTitle,
-		CreatedAt:          timestamppb.New(n.CreatedAt),
-	}
-}
-
-// reviewVerdictDataToProto converts a backlogdto.ReviewVerdictData (the payload
-// carried by BacklogChangeVerdictRecorded) to the wire sessionv1.ReviewVerdict.
-// ReviewVerdictData has no Id/CreatedAt of its own (it is a save-input DTO,
-// session/backlogstore), so CreatedAt is set from the event's own
-// timestamp and Id is left empty — this mirrors itemSessionToProto's
-// ReviewVerdict-building logic (backlog_service.go) minus those two fields.
-func reviewVerdictDataToProto(v *backlogdto.ReviewVerdictData, occurredAt time.Time) *sessionv1.ReviewVerdict {
-	if v == nil {
-		return nil
-	}
-	p := &sessionv1.ReviewVerdict{
-		OverallOutcome: string(v.OverallOutcome),
-		Summary:        v.Summary,
-		// #nosec G115 -- a token count for one review's diff; bounded by realistic
-		// diff/LLM-context sizes, nowhere near int32 range.
-		DiffTokenCount: int32(v.DiffTokenCount),
-		DiffTruncated:  v.DiffTruncated,
-		OverrideBy:     v.OverrideBy,
-		OverrideReason: v.OverrideReason,
-		CreatedAt:      timestamppb.New(occurredAt),
-	}
-	if v.OverrideAt != nil {
-		p.OverrideAt = timestamppb.New(*v.OverrideAt)
-	}
-	if v.PerCriterion != "" {
-		var cvs []domain.CriterionVerdict
-		if err := json.Unmarshal([]byte(v.PerCriterion), &cvs); err == nil {
-			p.PerCriterion = make([]*sessionv1.CriterionVerdict, len(cvs))
-			for i, cv := range cvs {
-				p.PerCriterion[i] = &sessionv1.CriterionVerdict{
-					// #nosec G115 -- index into one backlog item's acceptance-criteria
-					// list, bounded by realistic AC list length (a handful of entries).
-					CriterionIndex: int32(cv.CriterionIndex),
-					Outcome:        string(cv.Outcome),
-					Evidence:       cv.Evidence,
-					FailureClass:   string(cv.FailureClass),
-					ProposedWaiver: cv.ProposedWaiver,
-				}
-			}
-		}
-	}
-	return p
 }
 
 // forceIsSnapshot sets is_snapshot: true on whichever oneof variant evt has

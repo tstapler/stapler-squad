@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/itemsessions"
 	"github.com/tstapler/stapler-squad/server/services/notify"
@@ -1224,7 +1225,7 @@ func (s *BacklogService) spawnSessionAfterGates(
 
 	return connect.NewResponse(&sessionv1.SpawnSessionFromItemResponse{
 		SessionUuid: inst.UUID,
-		ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 	}), nil
 }
 

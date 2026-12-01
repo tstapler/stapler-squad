@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/secretscan"
 
 	"connectrpc.com/connect"
@@ -259,7 +260,7 @@ func (s *BacklogService) TriggerReReview(
 					))
 				}
 				return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-					ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+					ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 				}), nil
 			}
 		}
@@ -354,7 +355,7 @@ Do not modify the code. Only write the review verdict.
 				))
 			}
 			return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-				ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+				ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 			}), nil
 		}
 
@@ -446,7 +447,7 @@ Do not modify the code. Only write the review verdict.
 			}
 			log.Warn("[TriggerReReview] headless re-review complete", "item", item.ID, "outcome", domain.ReviewVerdictUnverifiable, "path", reviewPath, "duration_ms", time.Since(callStart).Milliseconds())
 			return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-				ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+				ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 			}), nil
 		}
 
@@ -492,7 +493,7 @@ Do not modify the code. Only write the review verdict.
 				}
 				log.Warn("[TriggerReReview] headless re-review complete", "item", item.ID, "outcome", domain.ReviewVerdictUnverifiable, "path", reviewPath, "duration_ms", time.Since(callStart).Milliseconds())
 				return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-					ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+					ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 				}), nil
 			}
 			// Persist a best-effort audit record of the failed call before returning the
@@ -609,7 +610,7 @@ Do not modify the code. Only write the review verdict.
 		}
 
 		return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-			ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+			ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 		}), nil
 	}
 
@@ -690,6 +691,6 @@ Do not modify the code. Only write the review verdict.
 	}
 
 	return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-		ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 	}), nil
 }

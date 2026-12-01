@@ -15,6 +15,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	gh "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/backlog/stuck"
@@ -24,26 +25,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
-
-// sourceSyncEventToProto converts a SourceSyncEventData to its proto representation.
-func sourceSyncEventToProto(ev backlogdto.SourceSyncEventData) *sessionv1.SourceSyncEvent {
-	// Counts below are per-sync-run tallies of GitHub issues processed in a single
-	// SyncGitHubIssues call, bounded by that run's result-page size — nowhere near
-	// int32 overflow.
-	p := &sessionv1.SourceSyncEvent{
-		Id:           ev.ID,
-		StartedAt:    timestamppb.New(ev.StartedAt),
-		ItemsCreated: int32(ev.ItemsCreated), // #nosec G115 -- GitHub sync item count for one sync operation, bounded by realistic repo/backlog scale, never attacker-inflated
-		ItemsUpdated: int32(ev.ItemsUpdated), // #nosec G115 -- GitHub sync item count for one sync operation, bounded by realistic repo/backlog scale, never attacker-inflated
-		ItemsSkipped: int32(ev.ItemsSkipped), // #nosec G115 -- GitHub sync item count for one sync operation, bounded by realistic repo/backlog scale, never attacker-inflated
-		ItemsErrored: int32(ev.ItemsErrored), // #nosec G115 -- GitHub sync item count for one sync operation, bounded by realistic repo/backlog scale, never attacker-inflated
-		ErrorMessage: ev.ErrorMessage,
-	}
-	if ev.FinishedAt != nil {
-		p.FinishedAt = timestamppb.New(*ev.FinishedAt)
-	}
-	return p
-}
 
 // --- GetBacklogItem ---
 
@@ -88,7 +69,7 @@ func (s *BacklogService) GetBacklogItem(
 		item.ItemSessions = isSessions
 	}
 
-	p := backlogItemToProto(item, s.engine, s.buildCostLookup())
+	p := backlogproto.BacklogItemToProto(item, s.engine, s.buildCostLookup())
 	s.attachDependencies(ctx, p)
 	enrichItemSessionsWorktreeData(ctx, s.storage, p)
 	s.attachPRSet(ctx, p, item)
@@ -101,7 +82,7 @@ func (s *BacklogService) GetBacklogItem(
 
 // enrichItemSessionsWorktreeData populates WorktreeBranch/WorktreePath on each
 // of p's ItemSessions from the ent Worktree join, keyed by session UUID.
-// BacklogItemData/ItemSessionSummary (the domain struct backlogItemToProto
+// BacklogItemData/ItemSessionSummary (the domain struct BacklogItemToProto
 // converts from) carries no worktree fields of its own — every code path that
 // turns a BacklogItemData into a wire BacklogItem must call this or the
 // fields silently stay empty on the frontend. That gap is exactly what broke
@@ -198,7 +179,7 @@ func (s *BacklogService) ListBacklogItems(
 	protoItems := make([]*sessionv1.BacklogItem, len(summaries))
 	costFor := s.buildCostLookup()
 	for i := range summaries {
-		protoItems[i] = backlogItemSummaryToProto(&summaries[i], s.engine, costFor)
+		protoItems[i] = backlogproto.BacklogItemSummaryToProto(&summaries[i], s.engine, costFor)
 		annotateDuplicatePending(protoItems[i], summaries[i].ItemSessions)
 	}
 	s.attachUnresolvedBlockers(ctx, protoItems)
@@ -225,7 +206,7 @@ func (s *BacklogService) ListItemSources(
 
 	protoSources := make([]*sessionv1.ItemSource, len(sources))
 	for i := range sources {
-		protoSources[i] = itemSourceToProto(&sources[i])
+		protoSources[i] = backlogproto.ItemSourceToProto(&sources[i])
 	}
 
 	return connect.NewResponse(&sessionv1.ListItemSourcesResponse{
@@ -259,7 +240,7 @@ func (s *BacklogService) SuggestNextItem(
 
 	top := &items[0]
 	return connect.NewResponse(&sessionv1.SuggestNextItemResponse{
-		Item: backlogItemToProto(top, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(top, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -287,7 +268,7 @@ func (s *BacklogService) GetSyncHistory(
 
 	protoEvents := make([]*sessionv1.SourceSyncEvent, 0, len(events))
 	for _, ev := range events {
-		protoEvents = append(protoEvents, sourceSyncEventToProto(ev))
+		protoEvents = append(protoEvents, backlogproto.SourceSyncEventToProto(ev))
 	}
 
 	return connect.NewResponse(&sessionv1.GetSyncHistoryResponse{Events: protoEvents, Truncated: truncated}), nil

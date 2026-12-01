@@ -134,6 +134,7 @@ filegroup(
         "//server/services/backlogflow:go_sources",
         "//server/services/backlogmisc:go_sources",
         "//server/services/backlogsvc:go_sources",
+        "//server/services/backlogsvc/backlogproto:go_sources",
         "//server/services/capacity:go_sources",
         "//server/services/capturetap:go_sources",
         "//server/services/checkpointrpc:go_sources",
