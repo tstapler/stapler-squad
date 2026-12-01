@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9457 imports=56
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=60 loc=14843 imports=50
+session/instance files=60 loc=14846 imports=50
 session/sshtransport files=3 loc=1153 imports=1
 session/tmux files=32 loc=9053 imports=8
 session/procbackend files=9 loc=2220 imports=10
@@ -41,7 +41,7 @@ session/driverrun files=1 loc=200 imports=2
 session/restartguard files=1 loc=85 imports=1
 session/statusmgr files=2 loc=449 imports=4
 session/pisession files=6 loc=1128 imports=8
-session/launch files=7 loc=1179 imports=6
+session/launch files=7 loc=1177 imports=6
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10
 session/dialogpresence files=1 loc=149 imports=0

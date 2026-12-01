@@ -26,6 +26,7 @@ func TestWireMCPProofs_should_InstallProviderSweepStaleAndCleanOnDelete(t *testi
 	require.NoError(t, err)
 	prevKeys, prevMcp := approvals.DefaultHookProofs(), approvals.DefaultMcpProofs()
 	approvals.SetDefaultHookProofs(keys)
+	launch.SetMCPProofProvider(nil) // so only wireMCPProofs can satisfy the launch below
 	t.Cleanup(func() {
 		approvals.SetDefaultHookProofs(prevKeys)
 		approvals.SetDefaultMcpProofs(prevMcp)
@@ -47,6 +48,11 @@ func TestWireMCPProofs_should_InstallProviderSweepStaleAndCleanOnDelete(t *testi
 	require.NotNil(t, proofs, "self-check passed and proofs were installed")
 	assert.NoFileExists(t, launch.MCPProofFilePath(dir, "dead"), "startup sweep")
 	assert.FileExists(t, launch.MCPProofFilePath(dir, "kept"))
+
+	// A launch now consults the installed provider, which writes the session's proof file.
+	var launcher launch.State
+	launcher.Command(launch.Input{ConfiguredProgram: "claude", SessionUUID: "launched", MCPURLFallback: "http://localhost:8543/mcp"})
+	assert.FileExists(t, launch.MCPProofFilePath(dir, "launched"), "proof provider installed")
 
 	// Deleting a session removes its proof file (the subscriber is asynchronous).
 	require.NoError(t, proofs.EnsureFile("doomed"))

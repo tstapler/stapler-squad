@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/writelease"
@@ -244,6 +245,21 @@ func TestLargePromptFileRemovedOnCleanup(t *testing.T) {
 
 	_, err = os.Stat(cmd.StdinFile)
 	assert.True(t, os.IsNotExist(err))
+}
+
+// The prompt may hold anything the user pasted, so only the owner can read the file.
+func TestLargePromptFileIsOwnerOnly(t *testing.T) {
+	envtest.NewIsolatedStateDir(t) // a fresh dir, so no earlier file with an older mode is reused
+	for _, oneShot := range []bool{true, false} {
+		var s State
+		t.Cleanup(s.CleanupPromptFile)
+
+		s.Command(Input{ConfiguredProgram: "claude", OneShot: oneShot, Prompt: awkwardPrompt(launchcmd.MaxArgBytes), PromptKey: "mode"})
+
+		path := s.promptFile.Load()
+		require.NotNil(t, path)
+		requirePerm(t, *path, 0o600)
+	}
 }
 
 func TestNonClaudeKindsNeverGetALaunchPrompt(t *testing.T) {

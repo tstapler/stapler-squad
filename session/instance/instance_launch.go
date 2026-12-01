@@ -37,29 +37,32 @@ func (i *Instance) launchCommand(claudeSessionID string) launchcmd.ExecCommand {
 	return i.launchState.Command(i.launchInput(claudeSessionID))
 }
 
-// launchInput reads the live fields the launch command is built from.
+// launchInput copies what the launch command is built from.
 func (i *Instance) launchInput(claudeSessionID string) launch.Input {
-	// One Snapshot() read: SetProgram mutates Program under i.mu, so two raw reads
-	// could observe different values (.claude/rules/instance-lock-free-reads.md).
+	// Session fields come from one Snapshot(): setters write them concurrently
+	// (.claude/rules/instance-lock-free-reads.md).
 	snap := i.Snapshot()
+	promptKey := snap.UUID
+	if promptKey == "" {
+		promptKey = snap.Title // as GetStableID does
+	}
 	return launch.Input{
-		Title:              i.Title,
-		Program:            i.Program,
+		Title:              snap.Title,
 		ConfiguredProgram:  snap.Program,
 		CLIFlags:           snap.CLIFlags,
 		EnvVars:            snap.EnvVars,
-		ExtraArgs:          i.ExtraArgs,
-		SessionUUID:        i.UUID,
-		PromptKey:          i.GetStableID(),
-		Prompt:             i.Prompt,
+		ExtraArgs:          snap.ExtraArgs,
+		SessionUUID:        snap.UUID,
+		PromptKey:          promptKey,
+		Prompt:             snap.Prompt,
 		ResumeSessionID:    claudeSessionID,
 		PiSessionID:        i.piState.SessionID(),
-		PermissionMode:     i.PermissionMode,
-		AppendSystemPrompt: i.AppendSystemPrompt,
-		AllowedTools:       i.AllowedTools,
-		AutoYes:            i.AutoYes,
-		AutoApprove:        i.AutoApprove,
-		OneShot:            i.OneShot,
+		PermissionMode:     snap.PermissionMode,
+		AppendSystemPrompt: snap.AppendSystemPrompt,
+		AllowedTools:       snap.AllowedTools,
+		AutoYes:            snap.AutoYes,
+		AutoApprove:        snap.AutoApprove,
+		OneShot:            snap.OneShot,
 		// Loaded once, so a concurrent SetMCPServerURLProvider cannot split one launch.
 		MCPURLProvider: i.mcpServerURLProvider.Load(),
 		MCPURLFallback: snap.MCPServerURL,

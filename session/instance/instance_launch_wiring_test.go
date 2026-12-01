@@ -13,8 +13,7 @@ import (
 )
 
 // Every Input field gets a distinct value, so a dropped or crossed assignment fails. The
-// snapshot is published before Program and friends change, which pins which fields are read
-// from it and which live.
+// fields change after the snapshot is published, which pins that none is read raw.
 func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{
@@ -25,15 +24,18 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 		AutoYes: true, AutoApprove: true, OneShot: true,
 	}
 	inst.snapshot.Store(BuildSnapshot(inst))
-	inst.Program, inst.CLIFlags, inst.MCPServerURL = "live-program", "--live-flag", "http://live/mcp"
-	inst.EnvVars = map[string]string{"LIVE": "1"}
+	inst.Title, inst.UUID, inst.Prompt = "raw-title", "raw-uuid", "raw-prompt"
+	inst.Program, inst.CLIFlags, inst.MCPServerURL = "raw-program", "--raw-flag", "http://raw/mcp"
+	inst.EnvVars, inst.ExtraArgs = map[string]string{"RAW": "1"}, []string{"raw-extra"}
+	inst.PermissionMode, inst.AppendSystemPrompt, inst.AllowedTools = "raw-mode", "raw-system", "raw-tools"
+	inst.AutoYes, inst.AutoApprove, inst.OneShot = false, false, false
 	inst.piState.SetSessionID("in-pi")
 	inst.SetMCPServerURLProvider(func() string { return "http://provider/mcp" })
 
 	got := inst.launchInput("in-resume")
 
 	assert.Equal(t, launch.Input{
-		Title: "in-title", Program: "live-program", ConfiguredProgram: "snap-program",
+		Title: "in-title", ConfiguredProgram: "snap-program",
 		CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"}, ExtraArgs: []string{"extra"},
 		SessionUUID: "in-uuid", PromptKey: "in-uuid", Prompt: "in-prompt",
 		ResumeSessionID: "in-resume", PiSessionID: "in-pi",
@@ -53,6 +55,42 @@ func TestLaunchInput_should_KeyPromptFilesByTitle_When_NoUUID(t *testing.T) {
 
 	assert.Equal(t, "legacy-title", inst.launchInput("").PromptKey)
 	assert.Nil(t, inst.launchInput("").MCPURLProvider, "no provider must stay nil so nothing is logged")
+}
+
+// Run under -race: building a launch command must not read fields the setters are writing.
+func TestLaunchCommand_should_NotRace_When_SettersRunConcurrently(t *testing.T) {
+	t.Parallel()
+	for _, program := range []string{"pi", "claude", "opencode", "aider"} {
+		t.Run(program, func(t *testing.T) {
+			t.Parallel()
+			inst := &Instance{Title: "race-" + program, UUID: "race-uuid-" + program, Program: program}
+			inst.Snapshot() // publish before the writers start
+
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for k := range 50 {
+					inst.SetProgram(program)
+					inst.SetAutoYes(k%2 == 0)
+					assert.NoError(t, inst.SetAutoApprove(k%2 == 0, nil))
+					inst.SetTitleDirect("race-renamed-" + program)
+				}
+			}()
+			for range 50 {
+				inst.buildLaunchCommand("")
+			}
+			<-done
+		})
+	}
+}
+
+// A tmux relaunch asks for the command again and must resume the current conversation.
+func TestCurrentLaunchCommand_should_ResumeTheCurrentConversation_When_OneIsRecorded(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "relaunch", UUID: "relaunch-uuid", Program: "claude"}
+	inst.SetClaudeConversationUUID("conv-relaunch")
+
+	assert.Contains(t, inst.currentLaunchCommand().ShellString(), "--resume 'conv-relaunch'")
 }
 
 type recordingTrustStore struct{ dirs []string }

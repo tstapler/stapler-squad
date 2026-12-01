@@ -77,6 +77,19 @@ func TestClaudeMCPConfigArgs_should_FailClosed_When_ConfigFileCannotBeWritten(t 
 	assert.Contains(t, val, "uuid-fail", "the unauthenticated session UUID header still travels inline")
 }
 
+// The session UUID names the config file, so an unsafe one gets no file at all.
+func TestClaudeMCPConfigArgs_should_WriteNoFile_When_UUIDIsNotAFileName(t *testing.T) {
+	dir := envtest.NewIsolatedStateDir(t)
+	in := Input{SessionUUID: "../escape"}
+
+	_, val := mcpArgs(claudeMCPConfigArgsWithCredentials(in, testMCPURL, dir, mcpCredentials{Token: testToken}))
+
+	assert.NotContains(t, val, testToken)
+	assert.Contains(t, val, testMCPURL, "inline config")
+	assert.NoFileExists(t, filepath.Join(dir, "escape.json"))
+	assert.NoDirExists(t, filepath.Join(dir, MCPConfigDirName))
+}
+
 func TestClaudeMCPConfigArgs_should_OmitProofHeader_When_NoProviderWired(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
 	in := Input{SessionUUID: "uuid-noprov"}

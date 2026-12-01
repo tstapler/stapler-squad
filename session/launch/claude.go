@@ -38,7 +38,7 @@ func (s *State) buildClaudeCommand(in Input, base string) launchcmd.ExecCommand 
 		// until a later relaunch re-resolves a non-empty URL. A nil provider
 		// (not yet wired, e.g. the narrow server-boot window before
 		// WireInstanceCallbacks runs) is not logged: expected, not a failure.
-		log.Error("claude launch: MCP server URL unresolved, session will not be able to call session-scoped MCP tools", "session", in.Title, "program", in.Program)
+		log.Error("claude launch: MCP server URL unresolved, session will not be able to call session-scoped MCP tools", "session", in.Title, "program", in.ConfiguredProgram)
 	}
 	if flag, val, ok := claudeSettingsEnvOverrideArgs(in); ok {
 		cmd = cmd.With(flag, val)
@@ -75,7 +75,7 @@ func appendClaudePermissionFlags(in Input, cmd launchcmd.ExecCommand, base strin
 		// both are set).
 		if flag := programkind.YoloFlagFor(base); flag != "" {
 			cmd = cmd.With(launchcmd.Word(flag))
-			log.ForSession(in.Title).Debug("auto-approve flag injected", "program", in.Program, "flag", flag)
+			log.ForSession(in.Title).Debug("auto-approve flag injected", "program", in.ConfiguredProgram, "flag", flag)
 		}
 	}
 	return cmd

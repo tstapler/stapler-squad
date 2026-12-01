@@ -17,11 +17,9 @@ import (
 type Input struct {
 	// Title names the session in log lines and the pi stderr log file.
 	Title string
-	// Program is the session's program field, as named in log lines.
-	Program string
 	// ConfiguredProgram is the program to launch before custom-program resolution, and
-	// CLIFlags and EnvVars the session's own additions to it. Callers take all three from
-	// one snapshot so a concurrent program switch cannot mix two programs' settings.
+	// CLIFlags and EnvVars the session's own additions to it. Callers fill the session
+	// fields from one snapshot so a concurrent change cannot mix two states.
 	ConfiguredProgram string
 	CLIFlags          string
 	EnvVars           map[string]string
