@@ -92,6 +92,13 @@ func TestEscalateVerdictToOwner_should_KeepFullEvidence_When_LongerThan300Runes(
 	assert.Contains(t, rows[0].QuestionText, evidence, "the page expands long text, so storage must not truncate it")
 }
 
+func TestEscalateVerdictToOwner_should_NotParkTheItem_When_NothingIsFlagged(t *testing.T) {
+	t.Parallel()
+	h := New(Deps{})
+
+	assert.False(t, h.EscalateVerdictToOwner(context.Background(), &backlogdto.BacklogItemData{}, nil))
+}
+
 // The bus is optional: with none installed the request is still raised, without a publish.
 func TestEscalateVerdictToOwner_should_RaiseTheRequest_When_NoEventBusIsInstalled(t *testing.T) {
 	t.Parallel()

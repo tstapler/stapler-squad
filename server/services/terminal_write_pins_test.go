@@ -24,6 +24,7 @@ var pinnedCallers = map[string]callerRow{
 	"server/mcp:terminalHandlers.sendControl.func1":                                 {kind: kindReceiver, reason: "MCP send_control writing goroutine; it captures the lease and releases it"},
 	"server/mcp:terminalHandlers.steerSession":                                      {kind: kindReceiver, reason: "MCP steer_session write under the lease acquireMCPWriteLease took"},
 	"server/mcp:terminalHandlers.writeToSession":                                    {kind: kindReceiver, reason: "MCP write_to_session under the lease acquireMCPWriteLease took"},
+	"server/services/backlogsvc:BacklogService.autoReopenForPRFix":                  {kind: kindChain, reason: "the one caller of the PR-fix steer: AutoReopenForPRFix with an active work session"},
 	"server/services/backlogsvc/steer:DeliveryHandlers.SteerActiveSessionForPRFix":  {kind: kindChain, reason: "PR-fix steer of the item's active work session; refuses a hidden target (Task 5.1d-d, T-RO-39)"},
 	"server/services/backlogsvc/steer:DeliveryHandlers.steerWorkSessionWithVerdict": {kind: kindChain, reason: "verdict steer of the item's live work session; refuses a hidden target (Task 5.1d-d, T-RO-39)"},
 	"server/services:BacklogSteerWriter.Steer":                                      {kind: kindChain, reason: "the O7 typed writer; only obtainable with a BacklogReviewLink"},

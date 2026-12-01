@@ -44,8 +44,11 @@ func FlaggedForOwner(perCriterionJSON string, criteria []domain.AcCriterion) []d
 
 // EscalateVerdictToOwner raises one owner-action request for the first flagged criterion
 // instead of reopening the worker blindly. It returns true when the item should stay in
-// review (a request is pending or was just raised).
+// review (a request is pending or was just raised). With nothing flagged it returns false.
 func (s *DeliveryHandlers) EscalateVerdictToOwner(ctx context.Context, item *backlogdto.BacklogItemData, flagged []domain.CriterionVerdict) bool {
+	if len(flagged) == 0 {
+		return false
+	}
 	v := flagged[0]
 	id, err := uuid.Parse(item.ID)
 	if err != nil {
