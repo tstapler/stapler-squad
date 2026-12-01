@@ -202,5 +202,12 @@ func (h *Handler) persistCreationEpoch(ctx context.Context, inst *instance.Insta
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), staleCreationWriteTimeout)
 	defer cancel()
-	return storage.AdvanceCreationEpoch(writeCtx, inst.GetStableID(), epoch)
+	applied, err := storage.AdvanceCreationEpoch(writeCtx, inst.GetStableID(), epoch)
+	if err != nil {
+		return fmt.Errorf("persist creation epoch: %w", err)
+	}
+	if !applied {
+		return fmt.Errorf("no stored row took creation epoch %d of session %s", epoch, inst.GetStableID())
+	}
+	return nil
 }

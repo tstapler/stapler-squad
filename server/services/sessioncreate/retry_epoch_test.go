@@ -79,6 +79,22 @@ func TestStaleCreationSweeper_should_FlipARetriedSession_When_ReloadedAfterARest
 	assert.Equal(t, domain.Failed, storedStatus(t, f, inst.Title))
 }
 
+func TestRetrySessionCreation_should_NotDispatch_When_NoStoredRowTakesTheEpoch(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.deps.Track = func(func()) { t.Error("no pipeline may be dispatched without a stored fence") }
+	inst := f.storedInstance(t, "retry-rowless")
+	instance.SetStatusForTest(t, inst, domain.Failed, nil)
+	f.deps.FindLive = func(string) *instance.Instance { return inst }
+	require.NoError(t, f.storage.DeleteInstance(inst.Title))
+
+	_, err := f.handler().RetrySessionCreation(context.Background(),
+		connect.NewRequest(&sessionv1.RetrySessionCreationRequest{Id: "retry-rowless"}))
+
+	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+	assert.Equal(t, domain.Failed, domain.Status(inst.GetStatus()))
+}
+
 func TestRetrySessionCreation_should_StayFailed_When_TheEpochCannotBeStored(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

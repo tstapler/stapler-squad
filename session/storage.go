@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -458,10 +459,15 @@ func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 	// Claude's JSONL ProjectPath is derived from the process cwd (the
 	// worktree), so matching against the identity Path orphans every
 	// worktree session's token records.
-	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{LoadTags: true, LoadWorktree: true, LoadClaudeSession: true})
+	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{
+		LoadTags: true, LoadWorktree: true, LoadClaudeSession: true, SkipClaudeMetadata: true,
+	})
 	if err != nil {
 		return nil
 	}
+	// A consumer takes the first record that matches, and sessions can share a
+	// conversation or a path.
+	slices.SortFunc(data, preferredSessionFirst)
 	records := make([]tokens.SessionRecord, 0, len(data))
 	for _, d := range data {
 		sessionID := d.UUID
@@ -477,6 +483,21 @@ func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 		})
 	}
 	return records
+}
+
+// preferredSessionFirst orders unarchived before archived, then newest first,
+// then by title (unique).
+func preferredSessionFirst(a, b domain.InstanceData) int {
+	if aArchived, bArchived := a.ArchivedAt != nil, b.ArchivedAt != nil; aArchived != bArchived {
+		if aArchived {
+			return 1
+		}
+		return -1
+	}
+	if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Title, b.Title)
 }
 
 // DeleteInstance removes an instance from storage.
@@ -818,13 +839,14 @@ func (s *Storage) UpdateInstanceIfEpoch(ctx context.Context, id string, captured
 }
 
 // AdvanceCreationEpoch persists a bumped creation_epoch, the fence
-// UpdateInstanceIfEpoch conditions on. It never lowers the stored value.
-func (s *Storage) AdvanceCreationEpoch(ctx context.Context, id string, epoch uint64) error {
+// UpdateInstanceIfEpoch conditions on. It never lowers the stored value;
+// applied is false when no row matched id with an older epoch.
+func (s *Storage) AdvanceCreationEpoch(ctx context.Context, id string, epoch uint64) (applied bool, err error) {
 	client := s.GetEntClient()
 	if client == nil {
-		return fmt.Errorf("AdvanceCreationEpoch not supported by this backend")
+		return false, fmt.Errorf("AdvanceCreationEpoch not supported by this backend")
 	}
-	_, err := client.Session.Update().
+	n, err := client.Session.Update().
 		Where(
 			entsession.Or(entsession.UUID(id), entsession.Title(id)),
 			entsession.Or(entsession.CreationEpochIsNil(), entsession.CreationEpochLT(epoch)),
@@ -832,9 +854,9 @@ func (s *Storage) AdvanceCreationEpoch(ctx context.Context, id string, epoch uin
 		SetCreationEpoch(epoch).
 		Save(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to advance creation epoch of instance %s: %w", id, err)
+		return false, fmt.Errorf("failed to advance creation epoch of instance %s: %w", id, err)
 	}
-	return nil
+	return n > 0, nil
 }
 
 // GetAllInstanceArtifacts returns a map of title → raw artifacts JSON for all sessions

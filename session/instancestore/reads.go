@@ -72,7 +72,9 @@ func applyLoadOptions(q *ent.SessionQuery, options domain.LoadOptions) *ent.Sess
 	q = q.WithProject()
 	if options.LoadClaudeSession {
 		q = q.WithClaudeSession(func(cq *ent.ClaudeSessionQuery) {
-			cq.WithMetadata()
+			if !options.SkipClaudeMetadata {
+				cq.WithMetadata()
+			}
 		})
 	}
 	return q

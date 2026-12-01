@@ -733,6 +733,62 @@ func TestListSessionRecords_should_CarryTheConversationID_When_TheSessionHasACla
 	assert.Equal(t, "conversation-1", records[0].ConversationID)
 }
 
+// Only the conversation UUID is used, so the metadata edge is not worth a query.
+func TestListSessionRecords_should_NotLoadClaudeMetadata(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "with-metadata", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conversation-m", Metadata: map[string]string{"k": "v"}},
+	}))
+	var queries atomic.Int32
+	storage.GetEntClient().ClaudeMetadata.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			queries.Add(1)
+			return next.Query(ctx, q)
+		})
+	}))
+
+	records := storage.ListSessionRecords()
+
+	require.Len(t, records, 1)
+	assert.Equal(t, "conversation-m", records[0].ConversationID)
+	assert.Zero(t, queries.Load())
+}
+
+// A resumed conversation has one row per session; usage goes to the one in use.
+func TestListSessionRecords_should_PreferTheNewestUnarchivedSession_When_AConversationIsShared(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	archived := base.Add(72 * time.Hour)
+	for _, row := range []struct {
+		title      string
+		created    time.Time
+		archivedAt *time.Time
+	}{
+		{"oldest", base, nil},
+		{"archived-newest", base.Add(48 * time.Hour), &archived},
+		{"newest-in-use", base.Add(24 * time.Hour), nil},
+	} {
+		require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+			Title: row.title, UUID: row.title, Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+			CreatedAt: row.created, UpdatedAt: row.created, ArchivedAt: row.archivedAt,
+			ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "shared"},
+		}))
+	}
+
+	var order []string
+	for _, r := range storage.ListSessionRecords() {
+		order = append(order, r.SessionID)
+	}
+
+	assert.Equal(t, []string{"newest-in-use", "oldest", "archived-newest"}, order)
+}
+
 // TestStorage_ArchiveInstanceDataByID_should_setArchivedAt_When_SessionExistsInStorageOnly
 // is the regression test for the fix in server/services/session_service.go's
 // ArchiveSessionByUUID: a session that is not resident in the live in-memory
@@ -1190,8 +1246,12 @@ func TestAdvanceCreationEpoch_should_NeverLowerTheStoredEpoch(t *testing.T) {
 	require.NoError(t, storage.AddInstance(inst))
 	ctx := context.Background()
 
-	require.NoError(t, storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 3))
-	require.NoError(t, storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 2))
+	applied, err := storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 3)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	applied, err = storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 2)
+	require.NoError(t, err)
+	assert.False(t, applied)
 	require.NoError(t, storage.UpdateInstance(inst))
 
 	data, err := storage.FindInstanceDataByID("epoch-monotonic")
