@@ -819,3 +819,17 @@ test('ocrScript_should_FailWhenOcrProducesNoOutputOrThereIsNothingToRead', () =>
 
   assert.notEqual(runOcrScript({ files: ['shots/a.png'], tesseract: 'exit 1' }).status, 0, 'a tesseract failure fails the scan');
 });
+
+test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
+  const doc = loadDeploy();
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const runs = [
+    runOf(stepNamed(doc.jobs.record, 'OCR the shots and scan for banned terms')),
+    runOf(stepNamed(doc.jobs.build, 'OCR the committed website media')),
+    runOf(stepNamed(ci.jobs.checks, 'Smoke: OCR the committed website media')),
+  ];
+  for (const run of runs) {
+    const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
+    assert.ok(minWords >= 50, `min-words is ${minWords} in: ${run.trim().split('\n').pop()}`);
+  }
+});
