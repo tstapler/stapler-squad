@@ -23,7 +23,7 @@ func TestBrowsePolicy_ShouldRefuseLinkLoops(t *testing.T) {
 	for _, name := range []string{"loop", "self", "ping", "loop/deeper"} {
 		_, err := policy.Resolve(filepath.Join(home, name))
 		assert.Truef(t, errors.Is(err, ErrNotBrowsable), "Resolve(%s) = %v", name, err)
-		_, _, err = policy.Listing(filepath.Join(home, name))
+		_, err = policy.Listing(filepath.Join(home, name))
 		assert.Truef(t, errors.Is(err, ErrNotBrowsable), "Listing(%s) = %v", name, err)
 	}
 }

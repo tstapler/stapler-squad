@@ -73,16 +73,24 @@ func (s *LocalFileService) ListLocalDirectory(w http.ResponseWriter, r *http.Req
 	}
 
 	// The policy sees the path as asked for: it refuses ".." rather than cleaning it away.
-	realDir, show, err := s.policy.Listing(rawPath)
+	listed, err := s.policy.Listing(rawPath)
 	if err != nil {
 		writeBrowseError(w, dir, "directory not found", err)
 		return
 	}
-	dirEntries, err := os.ReadDir(realDir)
+	// The names come from the directory that was decided on, opened and checked as such.
+	dirFile, err := listed.Open()
 	if err != nil {
 		writeBrowseError(w, dir, "directory not found", err)
 		return
 	}
+	dirEntries, err := dirFile.ReadDir(-1)
+	_ = dirFile.Close()
+	if err != nil {
+		writeBrowseError(w, dir, "directory not found", err)
+		return
+	}
+	realDir, show := listed.Dir, listed.Show
 
 	entries := make([]localFileEntry, 0, len(dirEntries))
 	for _, e := range dirEntries {
@@ -166,13 +174,12 @@ func (s *LocalFileService) ServeLocalFile(w http.ResponseWriter, r *http.Request
 		writeBrowseError(w, filePath, "not found", err)
 		return
 	}
-	// Only a regular file is served; it is opened by its resolved name inside its own directory.
-	abs := browsed.Abs()
-	if dirInfo, statErr := os.Stat(abs); statErr == nil && dirInfo.IsDir() {
+	if browsed.IsDir() {
 		http.Error(w, "path is a directory; use /api/local/files/list", http.StatusBadRequest)
 		return
 	}
-	f, info, err := fsops.OpenRegularIn(filepath.Dir(abs), filepath.Base(abs))
+	// Only a regular file is served, and only the one that was decided on.
+	f, info, err := browsed.OpenFile()
 	if err != nil {
 		writeBrowseError(w, filePath, "not found", err)
 		return

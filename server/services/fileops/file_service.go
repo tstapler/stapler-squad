@@ -444,37 +444,42 @@ func searchFilesInWorktree(ctx context.Context, basePath, query string, includeI
 // collectAllGitignorePatterns walks rootPath to collect gitignore patterns from all
 // .gitignore files found in the tree, building them with correct domain prefixes.
 func collectAllGitignorePatterns(rootPath string) []gitignore.Pattern {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
 	var patterns []gitignore.Pattern
 
-	_ = filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		if path != rootPath && fsops.IsHardSkipDir(d.Name()) {
-			return filepath.SkipDir
+		if path != "." && fsops.IsHardSkipDir(d.Name()) {
+			return fs.SkipDir
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
 
-		relDir, relErr := filepath.Rel(rootPath, path)
 		var domain []string
-		if relErr == nil && relDir != "." && relDir != "" {
-			domain = strings.Split(filepath.ToSlash(relDir), "/")
+		if path != "." {
+			domain = strings.Split(path, "/")
 		}
 
-		patterns = append(patterns, readIgnoreFile(path, domain)...)
+		patterns = append(patterns, readIgnoreFile(root, path, domain)...)
 		return nil
 	})
 
 	return patterns
 }
 
-// readIgnoreFile returns the patterns of dir's .gitignore. As git does, it reads
-// only a regular file.
-func readIgnoreFile(dir string, domain []string) []gitignore.Pattern {
-	// Opened without following a link or waiting for a writer, then checked on the open file.
-	f, _, err := fsops.OpenRegularIn(dir, ".gitignore")
+// readIgnoreFile returns the patterns of the .gitignore in dir (a slash path below
+// root). As git does, it reads only a regular file.
+func readIgnoreFile(root *os.Root, dir string, domain []string) []gitignore.Pattern {
+	// Opened without following a link or waiting for a writer, then checked on the open
+	// file; a directory swapped for a link out of root is refused by the root itself.
+	f, err := fsops.OpenRegularIn(root, filepath.Join(filepath.FromSlash(dir), ".gitignore"))
 	if err != nil {
 		return nil
 	}
@@ -502,30 +507,28 @@ func loadGitignorePatterns(rootPath, targetDir string) []gitignore.Pattern {
 	if err != nil {
 		return nil
 	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
 
-	// Build the chain of directories from root to targetDir.
-	var dirChain []string
-	dirChain = append(dirChain, rootPath)
+	// Build the chain of directories from root to targetDir, as slash paths below root.
+	dirChain := []string{"."}
 	if relPath != "." {
 		parts := strings.Split(filepath.ToSlash(relPath), "/")
 		for i := range parts {
-			dirChain = append(dirChain, filepath.Join(rootPath, strings.Join(parts[:i+1], string(filepath.Separator))))
+			dirChain = append(dirChain, strings.Join(parts[:i+1], "/"))
 		}
 	}
 
 	var patterns []gitignore.Pattern
 	for _, dir := range dirChain {
-		rel, relErr := filepath.Rel(rootPath, dir)
-		if relErr != nil {
-			continue
-		}
-
 		var domain []string
-		if rel != "." && rel != "" {
-			domain = strings.Split(filepath.ToSlash(rel), "/")
+		if dir != "." {
+			domain = strings.Split(dir, "/")
 		}
-
-		patterns = append(patterns, readIgnoreFile(dir, domain)...)
+		patterns = append(patterns, readIgnoreFile(root, dir, domain)...)
 	}
 
 	return patterns

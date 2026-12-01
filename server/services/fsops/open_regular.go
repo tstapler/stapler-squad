@@ -2,43 +2,83 @@ package fsops
 
 import (
 	"errors"
+	"fmt"
 	"os"
 )
 
 // ErrNotRegular is returned when the file opened turned out not to be a regular file.
 var ErrNotRegular = errors.New("not a regular file")
 
-// OpenRegularIn opens name, a plain file name inside dir, for reading. The open
-// neither follows a link at name nor waits for a writer, and the file it got is
-// checked to be a regular file before anything is read from it. dir is held as
-// narrowly as possible: an os.Root on that directory alone.
-func OpenRegularIn(dir, name string) (*os.File, os.FileInfo, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = root.Close() }()
+// ErrChanged is returned when what was opened is not what the policy decided on.
+var ErrChanged = fmt.Errorf("%w: it changed while it was opened", ErrNotBrowsable)
+
+// OpenRegularIn opens rel, a path below root, for reading. The final name must not be
+// a link and the open must not wait for a writer; the file that was opened is checked
+// to be the regular file that the name showed. Links in the path are followed only
+// inside root, which refuses any that lead out.
+func OpenRegularIn(root *os.Root, rel string) (*os.File, error) {
 	// os.Root follows links inside the root even with O_NOFOLLOW, so the name is
 	// looked at first, and the open file must be that very file.
-	named, err := root.Lstat(name)
+	named, err := root.Lstat(rel)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !named.Mode().IsRegular() {
-		return nil, nil, ErrNotRegular
+		return nil, ErrNotRegular
 	}
-	f, err := root.OpenFile(name, os.O_RDONLY|openReadFlags, 0)
+	f, err := root.OpenFile(rel, os.O_RDONLY|openReadFlags, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	info, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
-		return nil, nil, err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() || !os.SameFile(named, info) {
 		_ = f.Close()
-		return nil, nil, ErrNotRegular
+		return nil, ErrNotRegular
+	}
+	return f, nil
+}
+
+// OpenFile opens the file the policy decided on. The allowed root is opened first and
+// must still be the directory that was judged; whatever is then opened below it must be
+// the same file that was judged, so a directory swapped for a link after the decision
+// is refused rather than read through.
+func (b BrowsedPath) OpenFile() (*os.File, os.FileInfo, error) {
+	if b.info == nil {
+		return nil, nil, os.ErrNotExist
+	}
+	root, err := b.openRoot()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := OpenRegularIn(root, b.Rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(info, b.info) {
+		_ = f.Close()
+		return nil, nil, ErrChanged
 	}
 	return f, info, nil
+}
+
+// IsDir reports whether the path was a directory when the policy decided on it.
+func (b BrowsedPath) IsDir() bool { return b.info != nil && b.info.IsDir() }
+
+// openRoot opens the allowed root and checks it is the directory that was judged.
+func (b BrowsedPath) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(b.Root)
+	if err != nil {
+		return nil, err
+	}
+	if opened, err := root.Stat("."); err != nil || b.rootInfo == nil || !os.SameFile(opened, b.rootInfo) {
+		_ = root.Close()
+		return nil, ErrChanged
+	}
+	return root, nil
 }

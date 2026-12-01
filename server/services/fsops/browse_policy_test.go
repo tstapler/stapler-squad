@@ -21,7 +21,7 @@ func newBrowseTree(t *testing.T) browseTree {
 	require.NoError(t, err)
 	b := browseTree{base: base, home: filepath.Join(base, "home", "u")}
 	for _, d := range []string{
-		"home/u/code", "home/u/.ssh", "home/u/.claude", "home/u/dotfiles/aws", "home/u/.config/nvim", "home/u/.config/other",
+		"home/u/code", "home/u/.ssh", "home/u/.claude", "home/u/dotfiles/aws/sso/cache", "home/u/.config/nvim", "home/u/.config/other",
 		"home/u/.dotfiles", "home/u/.stapler-squad/attachments", "home/u/Library", "outside/repo", "outside/layout/proj", "state/attach",
 	} {
 		require.NoError(t, os.MkdirAll(b.at(d), 0o750))
@@ -30,7 +30,7 @@ func newBrowseTree(t *testing.T) browseTree {
 		"home/u/.ssh/id_rsa", "home/u/.claude/settings.json", "home/u/.bash_history", "home/u/code/.env",
 		"home/u/code/app.env", "home/u/.config/other/x", "home/u/.dotfiles/rc", "home/u/.config/nvim/init.lua",
 		"home/u/code/ok.txt", "home/u/Library/x", "home/u/.stapler-squad/config.json", "state/config.json",
-		"outside/repo/a.go", "outside/layout/proj/p.go", "outside/secret.txt",
+		"outside/repo/a.go", "outside/layout/proj/p.go", "outside/secret.txt", "home/u/dotfiles/aws/sso/cache/token.json",
 	} {
 		require.NoError(t, os.WriteFile(b.at(f), []byte("x"), 0o600))
 	}
@@ -47,6 +47,7 @@ func newBrowseTree(t *testing.T) browseTree {
 		require.NoError(t, os.Symlink(target, b.at(link)))
 	}
 	require.NoError(t, os.Link(b.at("home/u/.ssh/id_rsa"), b.at("home/u/code/hard-copy")))
+	require.NoError(t, os.Link(b.at("home/u/dotfiles/aws/sso/cache/token.json"), b.at("home/u/code/token-copy")))
 	return b
 }
 
@@ -68,7 +69,7 @@ func TestBrowsePolicyResolve_Allowed(t *testing.T) {
 	b := newBrowseTree(t)
 	for _, rel := range []string{
 		"home/u", "home/u/code", "home/u/code/missing.txt", "home/u/code/ok.txt", "home/u/code/inside", "home/u/.dotfiles/rc",
-		"home/u/.config/nvim/init.lua", "outside/repo/a.go", "state/attach/x.png", "home/u/.stapler-squad/attachments/x.png",
+		"outside/repo/a.go", "state/attach/x.png", "home/u/.stapler-squad/attachments/x.png",
 		"home/u/layout/proj/p.go", "home/u/.config/other/x", // a root of its own, so a session there is browsable
 	} {
 		_, err := b.policy().Resolve(b.at(rel))
@@ -83,7 +84,8 @@ func TestBrowsePolicyResolve_Refused(t *testing.T) {
 		"home", "outside", "outside/secret.txt", "outside/other", "home/u/code/escape/secret.txt", "home/u/code/../../..",
 		"home/u/.ssh/id_rsa", "home/u/.SSH/id_rsa", "home/u/code/keys/id_rsa", "home/u/dotfiles/aws/credentials", "home/u/.aws",
 		"home/u/code/idrsa", "home/u/code/hard-copy", "home/u/code/ghost", "home/u/code/.env", "home/u/code/app.env",
-		"home/u/.claude/settings.json", "home/u/.bash_history", "home/u/.config/x", "home/u/Library/x",
+		"home/u/.claude/settings.json", "home/u/.bash_history", "home/u/.config/x", "home/u/Library/x", "home/u/.config/nvim/init.lua",
+		"home/u/code/token-copy", // a hard link to a file deep in a credential directory
 		"home/u/.stapler-squad/config.json", "state/config.json", "relative/path",
 	} {
 		got, err := b.policy().Resolve(b.at(rel))
@@ -111,40 +113,42 @@ func TestBrowsePolicy_ShouldIgnoreRootsThatAreSystemDirsOrCredentialLocations(t 
 func TestBrowsePolicyListing_ShouldShowOnlyTheWayIn_When_DirectoryIsAboveAllowedAreas(t *testing.T) {
 	t.Parallel()
 	b := newBrowseTree(t)
-	_, show, err := b.policy().Listing(b.base)
+	listed, err := b.policy().Listing(b.base)
 	require.NoError(t, err)
+	show := listed.Show
 	assert.True(t, show("home"))
 	assert.True(t, show("outside"), "outside/repo is a root")
 	assert.True(t, show("state"), "state/attach is a root")
 	assert.False(t, show("missing"))
 
-	_, show, err = b.policy().Listing(b.at("outside"))
+	listed, err = b.policy().Listing(b.at("outside"))
 	require.NoError(t, err)
+	show = listed.Show
 	assert.True(t, show("repo"))
 	assert.True(t, show("layout"), "home/u/layout leads there")
 	assert.False(t, show("secret.txt"))
 
-	_, _, err = b.policy().Listing(b.at("outside/layout") + "/..") // ".." is never accepted
+	_, err = b.policy().Listing(b.at("outside/layout") + "/..") // ".." is never accepted
 	assert.True(t, errors.Is(err, ErrNotBrowsable))
-	_, show, err = b.policy().Listing(b.at("state"))
+	listed, err = b.policy().Listing(b.at("state"))
 	require.NoError(t, err)
-	assert.True(t, show("attach"))
-	assert.False(t, show("config.json"), "private state is not on the way to anything")
+	assert.True(t, listed.Show("attach"))
+	assert.False(t, listed.Show("config.json"), "private state is not on the way to anything")
 }
 
 func TestBrowsePolicyListing_ShouldHideClosedEntriesDirectlyUnderHome(t *testing.T) {
 	t.Parallel()
 	b := newBrowseTree(t)
-	real, show, err := b.policy().Listing(b.home)
+	listed, err := b.policy().Listing(b.home)
 	require.NoError(t, err)
-	assert.Equal(t, b.home, real)
+	assert.Equal(t, b.home, listed.Dir)
 	for name, want := range map[string]bool{
 		"code": true, "dotfiles": true, ".dotfiles": true, ".vim": true, ".config": false, ".ssh": false, ".claude": false,
-		".bash_history": false, "Library": false, ".stapler-squad": false,
+		".bash_history": false, "Library": false, ".stapler-squad": false, "\u200b.ssh": false, ".SSH ": false,
 	} {
-		assert.Equalf(t, want, show(name), "show(%q)", name)
+		assert.Equalf(t, want, listed.Show(name), "show(%q)", name)
 	}
-	_, show, err = b.policy().Listing(b.at("home/u/code"))
+	listed, err = b.policy().Listing(b.at("home/u/code"))
 	require.NoError(t, err)
-	assert.True(t, show(".env"), "only home itself filters")
+	assert.True(t, listed.Show(".env"), "only home itself filters")
 }

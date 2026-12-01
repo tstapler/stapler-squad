@@ -2,4 +2,7 @@
 
 package fsops
 
-const openReadFlags = 0
+const (
+	openReadFlags = 0
+	openDirFlags  = 0
+)

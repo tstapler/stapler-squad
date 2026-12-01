@@ -61,6 +61,52 @@ func NewPathCompletionService() *PathCompletionService {
 	}
 }
 
+// readListedDir reads the directory that was decided on, bounded by pathCompletionTimeout
+// to guard against slow or network file systems.
+func readListedDir(ctx context.Context, listed fsops.ListedDir) ([]os.DirEntry, error) {
+	type dirResult struct {
+		entries []os.DirEntry
+		err     error
+	}
+	resultCh := make(chan dirResult, 1)
+	listCtx, cancel := context.WithTimeout(ctx, pathCompletionTimeout)
+	defer cancel()
+
+	go func() {
+		dirFile, err := listed.Open()
+		if err != nil {
+			resultCh <- dirResult{err: err}
+			return
+		}
+		entries, err := dirFile.ReadDir(-1)
+		_ = dirFile.Close()
+		resultCh <- dirResult{entries: entries, err: err}
+	}()
+
+	select {
+	case result := <-resultCh:
+		return result.entries, result.err
+	case <-listCtx.Done():
+		return nil, listCtx.Err()
+	}
+}
+
+// completionReadFailure maps a failed directory read to the response the client expects.
+func completionReadFailure(err error, baseDir string, pathExists bool) (*connect.Response[sessionv1.ListPathCompletionsResponse], error) {
+	switch {
+	case errors.Is(err, fsops.ErrNotBrowsable):
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{BaseDir: baseDir, BaseDirExists: true, PathExists: pathExists}), nil
+	case os.IsPermission(err):
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	case os.IsNotExist(err):
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{BaseDir: baseDir, BaseDirExists: false, PathExists: pathExists}), nil
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf("directory listing timed out"))
+	default:
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+}
+
 // ListPathCompletions returns filesystem entries matching the given path prefix.
 func (p *PathCompletionService) ListPathCompletions(
 	ctx context.Context,
@@ -108,7 +154,7 @@ func (p *PathCompletionService) ListPathCompletions(
 
 	// Existence flags stay accurate outside the browsable areas, so the omnibar can
 	// still start a session there; only the entries are withheld.
-	realDir, show, err := p.browse.Listing(baseDir)
+	listed, err := p.browse.Listing(baseDir)
 	if err != nil {
 		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
 			BaseDir:       baseDir,
@@ -116,50 +162,20 @@ func (p *PathCompletionService) ListPathCompletions(
 			PathExists:    pathExists,
 		}), nil
 	}
+	realDir, show := listed.Dir, listed.Show
 
 	// Capture directory mtime from the already-computed baseDirInfo for cache keying.
 	dirMtime := baseDirInfo.ModTime()
 
 	// Check the cache before hitting the filesystem.
-	var dirEntries []os.DirEntry
-	if cached, ok := p.cache.Get(realDir); ok {
-		dirEntries = cached
-	} else {
-		// Cache miss: read the directory with a timeout to guard against slow/network filesystems.
-		type dirResult struct {
-			entries []os.DirEntry
-			err     error
+	dirEntries, cached := p.cache.Get(realDir)
+	if !cached {
+		var readErr error
+		dirEntries, readErr = readListedDir(ctx, listed)
+		if readErr != nil {
+			return completionReadFailure(readErr, baseDir, pathExists)
 		}
-		resultCh := make(chan dirResult, 1)
-
-		listCtx, cancel := context.WithTimeout(ctx, pathCompletionTimeout)
-		defer cancel()
-
-		go func() {
-			entries, readErr := os.ReadDir(realDir)
-			resultCh <- dirResult{entries: entries, err: readErr}
-		}()
-
-		select {
-		case result := <-resultCh:
-			if result.err != nil {
-				if os.IsPermission(result.err) {
-					return nil, connect.NewError(connect.CodePermissionDenied, result.err)
-				}
-				if os.IsNotExist(result.err) {
-					return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
-						BaseDir:       baseDir,
-						BaseDirExists: false,
-						PathExists:    pathExists,
-					}), nil
-				}
-				return nil, connect.NewError(connect.CodeInternal, result.err)
-			}
-			dirEntries = result.entries
-			p.cache.Put(realDir, dirEntries, dirMtime)
-		case <-listCtx.Done():
-			return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf("directory listing timed out"))
-		}
+		p.cache.Put(realDir, dirEntries, dirMtime)
 	}
 
 	// Filter entries and build the response.

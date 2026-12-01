@@ -5,7 +5,11 @@ go_library(
     name = "fsops",
     srcs = [
         "browse_links.go",
+        "browse_names.go",
+        "browse_owner_unix.go",
+        "browse_owner_windows.go",
         "browse_policy.go",
+        "browse_static.go",
         "dir_cache.go",
         "dup_fd_unix.go",
         "dup_fd_windows.go",
@@ -61,8 +65,10 @@ alias(
 go_test(
     name = "fsops_test",
     srcs = [
+        "browse_hardening_test.go",
         "browse_links_test.go",
         "browse_loops_test.go",
+        "browse_open_test.go",
         "browse_policy_test.go",
         "dir_cache_test.go",
         "expand_tilde_test.go",
