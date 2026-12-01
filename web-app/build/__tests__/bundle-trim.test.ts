@@ -4,6 +4,15 @@ import os from "node:os";
 import path from "node:path";
 import { chooseGhosttyWasm, externalizeGhosttyWasm, readWasmPin, type WasmPin } from "../plugins/ghostty-wasm";
 import { pruneUnreferencedCss } from "../stages/prune-css";
+import { runInBun } from "./helpers/run-in-bun";
+
+describe("ghosttyWasmPlugin", () => {
+  test("emits the wasm and leaves no checkout path in the source map", () => {
+    const r = runInBun("ghostty-wasm.bun.ts");
+    if (r.status !== 0) throw new Error(`ghostty-wasm.bun.ts failed: ${r.stderr}`);
+    expect(r.json).toEqual({ wasm: 1, imports: ["ssq:ghostty-vt.wasm"] });
+  });
+});
 
 describe("externalizeGhosttyWasm", () => {
   const inlined = 'const B = new URL("data:application/wasm;base64,AGFzbQEAAAA=", self.location);';

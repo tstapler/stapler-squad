@@ -37,7 +37,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 	fixturetest.CheckTmuxAvailable(t)
 
 	title := fmt.Sprintf("test-spike-%d", time.Now().UnixNano())
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          fixturetest.StubClaudeBinary(t),
@@ -55,7 +55,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 
 	// First start with no UUID set: original launch command has no --resume, and
 	// this construction is what registers the TmuxSession object via SetSession().
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "first start should succeed")
 	defer func() {
 		if startCleanup != nil {

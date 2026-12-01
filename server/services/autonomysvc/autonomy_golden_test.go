@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 var updateAutonomyGolden = flag.Bool("update-autonomy-golden", false, "rewrite testdata/autonomy.golden")
@@ -179,7 +180,7 @@ func autonomyNudgeScenarios(op string) []autonomyScenario {
 		{"nil", nil}, {"uncertain", domain.ErrNudgeSubmitUncertain}, {"canceled", context.Canceled},
 		{"deadline", context.DeadlineExceeded}, {"notactive", autonomous.ErrNudgeSessionNotActive},
 		{"claimfailed", autonomous.ErrNudgeClaimFailed}, {"notidle", autonomous.ErrNudgeTargetNotIdle},
-		{"leasebusy", instance.ErrLeaseBusy}, {"slot", autonomous.ErrNudgeSlotUnavailable},
+		{"leasebusy", writelease.ErrLeaseBusy}, {"slot", autonomous.ErrNudgeSlotUnavailable},
 		{"other", errors.New("pane belongs to someone else")},
 	}
 	base := func(name string) autonomyScenario {

@@ -28,9 +28,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sshremote"
-	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/vnc"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // logPTYUnavailableIfUnexpected logs a GetPTY() failure as ERROR unless it's
@@ -631,9 +631,6 @@ type Instance struct {
 	// Use sendSyncErr / send for writes and Snapshot() for reads.
 	// Not reentrant: fn passed to sendSyncErr must not call sendSyncErr or Snapshot.
 	mu sync.RWMutex
-	// startMu prevents concurrent calls to start() from racing during session setup.
-	// Held for the full duration of start(); callers that lose the race return early.
-	startMu deadlock.Mutex
 	// driverRunning tracks whether a SessionDriver goroutine is active for this instance.
 	// Guarded by CompareAndSwap — see StartSessionDriver.
 	driverRunning atomic.Bool
@@ -692,9 +689,9 @@ type Instance struct {
 	// snapshot-tracked field.
 	scrollLease scrollLease
 
-	// writeLease is the per-instance terminal write lease (instance_write_lease.go);
+	// writeLease is the per-instance terminal write lease (session/writelease);
 	// transient orchestration state like scrollLease, so not in InstanceSnapshot.
-	writeLease writeLeaseState
+	writeLease writelease.Slot
 
 	// destroyed is set by Destroy() so a SessionDriver goroutine that outlives
 	// its own teardown (session_driver.go's loop only self-terminates on a
@@ -1291,9 +1288,7 @@ func (i *Instance) SetConversationOwnershipGuard(guard func(candidateUUID, path 
 // Acquires its own, fresh i.mu.Lock() — it must NEVER be called from anywhere that already
 // holds i.mu (that would deadlock), which is exactly why this is a distinct, non-"*Locked"
 // wrapper rather than reusing reclassifyTagsLocked's convention of assuming the lock is
-// already held by the caller. Callers rely on setupFirstTimeWorktree() having already fully
-// released Instance.startMu on the same call stack before this runs — see the call site in
-// Start() for the lock-order invariant this depends on (pre-mortem.md Failure #5, P3).
+// already held by the caller.
 func (i *Instance) ReclassifyTagsAfterCreate() {
 	i.mu.Lock()
 	s := &instanceState{inst: i}
@@ -1304,15 +1299,10 @@ func (i *Instance) ReclassifyTagsAfterCreate() {
 }
 
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
-// now-known Path/Branch, shared by both of Start()'s firstTimeSetup branches (cold-start and
-// hot-restore-into-first-time-setup) so this pairing — and the lock-ordering invariant it
-// depends on — lives in exactly one place.
+// now-known Path/Branch.
 //
-// setupFirstTimeWorktree() runs under Instance.startMu, never i.mu (see its own doc comment /
-// gitwt/manager.go:22-26) — by the time it returns here, startMu is fully released on
-// this call stack, so ReclassifyTagsAfterCreate's own i.mu.Lock() below never nests under
-// startMu. No lock-ordering cycle is possible between the two on this or any other path
-// (pre-mortem.md Failure #5, P3).
+// setupFirstTimeWorktree() takes i.mu only around individual field writes and returns with it
+// released, so ReclassifyTagsAfterCreate's own i.mu.Lock() cannot self-deadlock.
 func (i *Instance) finishFirstTimeSetup() error {
 	if err := i.setupFirstTimeWorktree(); err != nil {
 		return err
@@ -1361,24 +1351,6 @@ func (i *Instance) SetSessionGoalCached(g *SessionGoalData) {
 	i.sessionGoal.Write(func(sg **SessionGoalData) {
 		*sg = g
 	})
-}
-
-// NewInstanceWithCleanup creates a new Instance and returns it along with a cleanup function.
-// Usage: instance, cleanup, err := NewInstanceWithCleanup(opts); if err == nil { defer cleanup() }
-func NewInstanceWithCleanup(opts InstanceOptions) (*Instance, tmux.CleanupFunc, error) {
-	instance, err := NewInstance(opts)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	cleanup := tmux.CleanupFunc(func() error {
-		if instance.started.Load() {
-			return instance.Destroy()
-		}
-		return nil
-	})
-
-	return instance, cleanup, nil
 }
 
 // ==== Lifecycle Methods ====
@@ -1447,8 +1419,7 @@ func (i *Instance) Start(firstTimeSetup bool) error {
 
 // recoverConversationBeforeLaunch tries to recover a persisted conversation UUID
 // from disk BEFORE initTmuxSession() reads it to decide whether to embed --resume.
-// Shared by startLocked() and legacy start() so the two call sites can't drift
-// (pre-mortem failure mode #4). Falls through to TryExtractConversationUUID's
+// Falls through to TryExtractConversationUUID's
 // DetectByPath fallback, guarded by conversationClearedAt.
 //
 // No-op whenever the underlying tmux session is still alive (i.pm().IsAlive()):
@@ -1468,12 +1439,8 @@ func (i *Instance) recoverConversationBeforeLaunch(firstTimeSetup bool) {
 // actor-only ownership visually distinct and prevent future edits from treating
 // nested closures as safe call sites for other Locked twins.
 //
-// Differences from start():
-//   - No startMu.Lock() — the actor goroutine serializes concurrent calls.
-//     startMu and restartMu are retained; Epic 7 makes the final decision.
-//   - No setupCleanup / cleanup params — callers that need cleanup use StartWithCleanup.
-//   - Final Active transition uses transitionToLocked (no stateMutex needed).
-//   - Exit callback uses instanceOnExitCallback (actorState not in closure scope).
+// Concurrent Start calls are serialized only by the actor mailbox (LiveInstance); on a bare
+// *Instance this runs inline with no serialization.
 func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i := actorState.inst
 
@@ -1725,266 +1692,6 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i.startVNCServer(context.Background())
 	i.startCDP(context.Background())
 	log.ForSession(i.Title).Info("session started", "first_time_setup", firstTimeSetup)
-	log.Debug("skipping controller startup, will be started after wiring", "session", i.Title, "firstTimeSetup", firstTimeSetup)
-
-	return nil
-}
-
-// StartWithCleanup starts the instance and returns a cleanup function.
-// Usage: cleanup, err := instance.StartWithCleanup(firstTimeSetup); if err == nil { defer cleanup() }
-func (i *Instance) StartWithCleanup(firstTimeSetup bool) (tmux.CleanupFunc, error) {
-	cleanup := tmux.CleanupFunc(func() error {
-		return i.Destroy()
-	})
-	err := i.start(firstTimeSetup, true, &cleanup)
-	if err != nil {
-		return nil, err
-	}
-	return cleanup, nil
-}
-
-// start is the internal implementation for Start and StartWithCleanup.
-func (i *Instance) start(firstTimeSetup bool, setupCleanup bool, cleanup *tmux.CleanupFunc) error {
-	// Serialize concurrent start() calls for the same instance. A concurrent call
-	// (e.g. from onExit callback triggering a restart while another goroutine is
-	// already in start()) will block here until the first call finishes.
-	i.startMu.Lock()
-	defer i.startMu.Unlock()
-
-	log.Info("starting instance", "session", i.Title, "path", i.Path, "program", i.Program, "first_time_setup", firstTimeSetup)
-
-	if !firstTimeSetup {
-		if err := i.checkRestartStorm(); err != nil {
-			return err
-		}
-		i.trackRestartRate()
-	}
-
-	if i.Title == "" {
-		return fmt.Errorf("instance title cannot be empty")
-	}
-
-	// Captured before recoverConversationBeforeLaunch so the cold-restore decision
-	// below can distinguish "already had a UUID, no recovery needed" (ResumeLive)
-	// from "recovery just found one" (ResumeRecovered) — session-revive-uuid-loss AC3.
-	hadUUIDBeforeRecovery := i.HasClaudeSession()
-	i.recoverConversationBeforeLaunch(firstTimeSetup)
-
-	// Set in every branch below (ColdRestore, HotRestore, firstTimeSetup) so
-	// LastReviveOutcome never goes stale across a later cycle that doesn't
-	// enter the ColdRestore branch — session-revive-uuid-loss AC3. Written
-	// once, under lock, at this function's existing final buildSnapshot call.
-	var reviveOutcome domain.ReviveOutcome
-
-	// Wire the exit callback so control-mode %exit / PTY EOF fires our handler.
-	// ResetExitOnce is called first so repeated start() calls (restarts) allow
-	// the callback to fire again after the sync.Once was exhausted in the prior run.
-	// instanceOnExitCallback routes through the actor when available (Story 4.3c).
-	i.pm().ResetExitOnce()
-	i.pm().SetOnExitCallback(instanceOnExitCallback(i))
-
-	if firstTimeSetup {
-		if err := i.finishFirstTimeSetup(); err != nil {
-			return err
-		}
-	} else {
-		// No unbounded-duration setup (git worktree creation) happens between here
-		// and pm().Start() below for a restart/resume of an already-existing
-		// worktree, so it's safe to build the launch command now. See the
-		// firstTimeSetup branch below, where this call is deliberately deferred
-		// until after setupFirstTimeWorktree()/gitManager.Setup() complete.
-		i.initTmuxSession()
-	}
-
-	// Cleanup on error: kill session and invalidate the caller's cleanup handle.
-	var setupErr error
-	defer func() {
-		if setupErr != nil {
-			if cleanupErr := i.cleanupAfterFailedStart(firstTimeSetup); cleanupErr != nil {
-				setupErr = fmt.Errorf("%v (cleanup error: %v)", setupErr, cleanupErr)
-			}
-			if setupCleanup && cleanup != nil {
-				*cleanup = func() error { return nil }
-			}
-		}
-	}()
-
-	if !firstTimeSetup {
-		if !i.pm().IsAlive() {
-			// tmux session is dead (machine reboot, tmux kill-server, etc.)
-			startPath := i.resolveStartPath(i.GetEffectiveRootDir())
-			hasClaudeSession := i.HasClaudeSession()
-			if hasClaudeSession {
-				// Cold restore: we have a conversation UUID — relaunch with --resume.
-				// initTmuxSession() (called above) already built the program command
-				// with --resume via ClaudeCommandBuilder, so Start() uses it directly.
-				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.claudeSession.ConversationUUID, "path", startPath)
-			} else {
-				// Dead tmux, no UUID — start a fresh session without --resume.
-				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
-			}
-			i.claudeSessionMu.RLock()
-			everHadHistory := i.EverHadConversationHistory
-			i.claudeSessionMu.RUnlock()
-			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, everHadHistory)
-			// Phase 1: Allocate X display before creating the tmux session so DISPLAY
-			// can be injected via ExtraEnv at new-session time.
-			// context.Background() is safe here: the VNC manager creates its own internal
-			// cancellable context; goroutines are stopped via vncManager.Stop() in Destroy().
-			i.startVNCDisplay(context.Background())
-			// Allocate CDP port before creating the tmux session so CDP_PORT and the
-			// updated PATH (wrapper dir) can be injected via ExtraEnv at new-session time.
-			i.allocateCDPPort()
-			i.applyLaunchEnv()
-			if err := i.pm().Start(startPath); err != nil {
-				setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
-				return setupErr
-			}
-			// Attach PTY — same pattern as firstTimeSetup path (lines 867-870).
-			_ = i.pm().RestoreWithWorkDir(startPath)
-			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
-				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
-			}
-			// Clear the stored session ID so HistoryLinker re-detects the actual
-			// UUID from the running process's open files. The --resume flag was
-			// already embedded in the program command by initTmuxSession() above;
-			// Claude may resume the same session or create a new one if the old
-			// UUID is no longer valid. Either way, proc inspection is the source
-			// of truth.
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
-			// Re-detect immediately (see the identical comment in startLocked's cold
-			// restore path) instead of leaving these blank until some unrelated lazy
-			// caller triggers detection — otherwise a second crash before that happens
-			// loses conversation resumability entirely, even though the resumed
-			// process/jsonl file is right there to detect from right now.
-			i.TryExtractConversationUUID()
-		} else {
-			// Hot restore: tmux session is alive — attach to it. Never died, so
-			// nothing was ever at risk of loss.
-			reviveOutcome = domain.ReviveOutcomeResumeLive
-			// Phase 1 (display) runs here too so VNC is available for the browser tab.
-			// DISPLAY injection via ExtraEnv is not possible for an already-running
-			// session, but x11vnc still needs to start so the browser passthrough works.
-			// context.Background() is safe: VNC goroutines are cancelled via vncManager.Stop().
-			i.startVNCDisplay(context.Background())
-			// Allocate CDP port for hot-restore too. ExtraEnv injection is not possible
-			// for an already-running session, but we still allocate so the screencast
-			// goroutine can connect to Chrome if it is already running.
-			i.allocateCDPPort()
-			workDir := i.GetPath()
-			if i.gitManager.HasWorktree() {
-				workDir = i.gitManager.GetWorktreePath()
-			}
-			log.Info("restoring existing tmux session", "session", i.Title, "path", workDir)
-			if err := i.pm().RestoreWithWorkDir(workDir); err != nil {
-				setupErr = fmt.Errorf("failed to restore existing session: %w", err)
-				return setupErr
-			}
-			log.Info("successfully restored tmux session", "session", i.Title)
-		}
-	} else {
-		// firstTimeSetup: a brand new instance can never have prior history to lose.
-		reviveOutcome = domain.ReviveOutcomeFreshExpected
-		// KNOWN GAP: this legacy path skips the worktree-resolution, collision, and
-		// spawn-reservation guards startLocked's firstTimeSetup branch runs. Currently
-		// inert in production — every StartWithCleanup caller is in a _test.go file
-		// (repo-wide grep) — but a future production caller would bypass isolation
-		// safety entirely. Track consolidation under Epic 7.
-		basePath := i.GetPath()
-		if i.gitManager.HasWorktree() {
-			// ExistingWorktree sessions have a pre-created worktree; Setup() would tear it down.
-			if i.SessionType != domain.SessionTypeExistingWorktree {
-				log.Info("setting up git worktree", "session", i.Title)
-				if err := i.gitManager.Setup(); err != nil {
-					log.ForSession(i.Title).Error("failed to setup git worktree", "err", err)
-					setupErr = fmt.Errorf("failed to setup git worktree: %w", err)
-					return setupErr
-				}
-			}
-			basePath = i.gitManager.GetWorktreePath()
-		}
-		// Build the launch command (and, for large prompts, write the temp file
-		// promptArg() arms a cleanup timer on) only now that worktree setup — an
-		// unbounded-duration git operation — has completed. Building it earlier,
-		// before setupFirstTimeWorktree()/gitManager.Setup(), let the timer expire
-		// and delete the prompt file before pm().Start() below ever spawned the
-		// shell that reads it back via `$(cat ...)`.
-		i.initTmuxSession()
-		startPath := i.resolveStartPath(basePath)
-		// Phase 1: Allocate X display before creating the tmux session so DISPLAY
-		// can be injected via ExtraEnv at new-session time. This ensures the agent
-		// process inherits the correct DISPLAY from the start rather than relying on
-		// a post-hoc `tmux setenv` call that would miss the already-running process.
-		// context.Background() is safe: VNC goroutines are cancelled via vncManager.Stop().
-		i.startVNCDisplay(context.Background())
-		// Allocate CDP port before creating the tmux session so CDP_PORT and the
-		// updated PATH (wrapper dir) can be injected via ExtraEnv at new-session time.
-		i.allocateCDPPort()
-		i.applyLaunchEnv()
-		if err := i.pm().Start(startPath); err != nil {
-			if i.gitManager.HasWorktree() {
-				if cleanupErr := i.gitManager.Cleanup(); cleanupErr != nil {
-					err = fmt.Errorf("%v (cleanup error: %v)", err, cleanupErr)
-				}
-			}
-			setupErr = fmt.Errorf("failed to start new session: %w", err)
-			return setupErr
-		}
-		// Establish PTY connection after creating the tmux session.
-		// processManager.Start() creates the detached session but does not attach a PTY.
-		// RestoreWithWorkDir finds the existing session and attaches via attach-session,
-		// setting t.ptmx so StartController() can call GetPTYReader() successfully.
-		// Note: RestoreWithWorkDir always returns nil even on PTY failure; check GetPTY() to confirm.
-		_ = i.pm().RestoreWithWorkDir(startPath)
-		if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
-			logPTYUnavailableIfUnexpected("new session: pty attach failed after retries, controller and sendkeys unavailable", i.Title, ptyErr)
-		}
-	}
-
-	// claudeSessionMu nests outside i.mu around the LastReviveOutcome write too,
-	// matching SetHistoryInfo/ClearConversationState/TryExtractConversationUUID's
-	// lock order.
-	i.claudeSessionMu.Lock()
-	i.mu.Lock()
-	// Only transition if not already Active (e.g., recovery/restart after KillSession
-	// preserves the Active status).
-	if i.Status != domain.Active {
-		if err := i.transitionTo(context.Background(), domain.Active); err != nil {
-			i.mu.Unlock()
-			i.claudeSessionMu.Unlock()
-			setupErr = fmt.Errorf("failed to transition to Active: %w", err)
-			return setupErr
-		}
-	}
-	// started must be set while still holding mu so readers via Snapshot() observe
-	// a consistent Started+Status pair. started itself is atomic.Bool (BUG-025
-	// follow-up) so Started() stays race-free even for callers that don't go
-	// through Snapshot().
-	i.started.Store(true)
-	i.LastReviveOutcome = reviveOutcome
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
-	i.claudeSessionMu.Unlock()
-	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
-
-	// Phase 2: Start x11vnc and window tracker now that the tmux session is live.
-	// Run unconditionally (not gated on firstTimeSetup) so hot-restores also get VNC.
-	// context.Background() is safe: VNC goroutines are cancelled via vncManager.Stop().
-	i.startVNCServer(context.Background())
-	// Phase 2b: Start CDP screencast goroutine now that the tmux session is live.
-	// context.Background() is safe: CDP goroutines are cancelled via cdpManager.Stop().
-	i.startCDP(context.Background())
-	log.ForSession(i.Title).Info("session started", "first_time_setup", firstTimeSetup)
-
-	// Controller startup is always deferred to the caller after wiring (SetStatusManager).
-	// For new sessions (firstTimeSetup=true), the caller (session_service.go async goroutine)
-	// calls SetStatusManager + StartController after Start() returns.
-	// For loaded sessions (firstTimeSetup=false), loadInstancesWithWiring does the same.
-	// Starting the controller inside Start() causes immediate PTY EIO because tmux
-	// attach-session hasn't fully initialized by the time the response stream reads.
 	log.Debug("skipping controller startup, will be started after wiring", "session", i.Title, "firstTimeSetup", firstTimeSetup)
 
 	return nil

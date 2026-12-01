@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/qareply"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSession(t *testing.T) {
@@ -49,10 +50,10 @@ func TestConfigSurfaceProof_TerminalWriteLease_ChangesLeaseExclusivity(t *testin
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		require.NoError(t, flagUpdateCtx(t.Context(), svc.featureFlagSvc, featureflags.TerminalWriteLeaseFlagName, setting.(bool)))
-		first, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		first, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		require.True(t, ok)
 		defer first.Release()
-		second, secondOK := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		second, secondOK := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		second.Release()
 		return secondOK
 	}, true, false)

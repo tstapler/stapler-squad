@@ -55,6 +55,9 @@ session/hostclaim !server
 session/dialogpresence !server
 session/summaries !server
 session/panereply !server
+session/writelease !server
+session/writelease !github
+session/writelease !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server
@@ -167,3 +170,5 @@ server/services/sessionports !server/web
 server/actuator !server/web
 server/prwatchhost !server/web
 server/tlscert !server/web
+server/auth !server/services
+server/middleware !server/auth

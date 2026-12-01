@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9451 imports=50
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=89 loc=24186 imports=42
+session/instance files=84 loc=22466 imports=42
 session/sshtransport files=3 loc=1153 imports=1
 session/tmux files=32 loc=9053 imports=8
 session/procbackend files=9 loc=2214 imports=10
@@ -26,6 +26,7 @@ session/backlogstore files=33 loc=6358 imports=21
 session/claudectl files=3 loc=1400 imports=9
 session/claudectl/claudectltest files=1 loc=45 imports=3
 session/panereply files=6 loc=1310 imports=7
+session/writelease files=4 loc=860 imports=4
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10
 session/dialogpresence files=1 loc=149 imports=0
@@ -51,7 +52,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2080 imports=8
-server/services files=35 loc=8803 imports=98
+server/services files=35 loc=8806 imports=99
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -73,16 +74,16 @@ server/services/secretscan files=3 loc=134 imports=0
 server/services/credkit files=2 loc=589 imports=3
 server/services/anthropicwire files=6 loc=824 imports=7
 server/services/approvalkit files=1 loc=468 imports=2
-session/driver files=5 loc=1628 imports=9
+session/driver files=5 loc=1629 imports=10
 session/external files=3 loc=1227 imports=8
 session/sweeper files=3 loc=892 imports=7
-session/autonomous files=9 loc=2101 imports=11
+session/autonomous files=9 loc=2101 imports=12
 session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=415 imports=5
 session/paneactivity files=1 loc=222 imports=3
 session/registry files=1 loc=344 imports=3
 session/pipelinemode files=3 loc=768 imports=4
-session/claudehistory files=2 loc=500 imports=1
+session/claudehistory files=2 loc=533 imports=1
 session/steertext files=1 loc=146 imports=0
 session/conflictretry files=1 loc=171 imports=0
 session/nudgeoutcomes files=1 loc=224 imports=3
@@ -125,15 +126,15 @@ server/services/guidance files=6 loc=1269 imports=10
 server/services/notify files=13 loc=2529 imports=20
 server/services/approvals files=11 loc=3489 imports=26
 server/services/notifyactions files=7 loc=1259 imports=17
-server/services/qareply files=8 loc=1597 imports=15
+server/services/qareply files=8 loc=1599 imports=16
 server/services/rules files=6 loc=3264 imports=10
 server/services/prs files=9 loc=894 imports=14
 server/services/contentsearch files=5 loc=1329 imports=3
-server/services/autonomysvc files=5 loc=1970 imports=16
+server/services/autonomysvc files=5 loc=1984 imports=17
 server/services/sessiondefaults files=2 loc=946 imports=5
 server/services/claudeconfig files=1 loc=123 imports=2
 server/services/workspacedb files=1 loc=391 imports=6
-server/services/capacity files=1 loc=861 imports=9
+server/services/capacity files=1 loc=862 imports=10
 server/services/julesrpc files=3 loc=881 imports=9
 server/services/updatecheck files=1 loc=157 imports=5
 server/services/fileops files=14 loc=2808 imports=8
@@ -162,7 +163,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=89 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=115 imports=3
-server files=54 loc=8941 imports=142
+server files=55 loc=8980 imports=144
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=15
 server/tlscert files=1 loc=378 imports=2

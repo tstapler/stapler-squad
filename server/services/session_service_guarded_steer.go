@@ -8,6 +8,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/githubrpc"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 var _ githubrpc.PRNudger = (*SessionService)(nil)
@@ -119,7 +120,7 @@ func (s *SessionService) SteerInstanceGuarded(ctx context.Context, inst *instanc
 		write = s.steerInternal
 	}
 	if err := write(ctx, inst, msg); err != nil {
-		if errors.Is(err, instance.ErrLeaseBusy) {
+		if errors.Is(err, writelease.ErrLeaseBusy) {
 			// Another writer holds the pane: nothing reached it, so no failure
 			// cooldown (same as the not-ready paths above).
 			s.guardedSteer.guard.Abandon(id)

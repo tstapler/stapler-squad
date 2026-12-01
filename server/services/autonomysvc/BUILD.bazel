@@ -29,6 +29,7 @@ go_library(
         "//session/headless",
         "//session/instance",
         "//session/nudgeoutcomes",
+        "//session/writelease",
     ],
 )
 
@@ -53,6 +54,7 @@ go_test(
         "autonomy_golden_test.go",
         "can_restart_test.go",
         "helpers_test.go",
+        "lease_wedge_filter_test.go",
         "lease_wedge_test.go",
         "nudge_outcomes_stall_test.go",
         "testmain_test.go",
@@ -61,6 +63,7 @@ go_test(
     embed = [":autonomysvc"],
     deps = [
         "//config",
+        "//pkg/events",
         "//server/deliverygate",
         "//server/events",
         "//server/notifications",
@@ -72,6 +75,7 @@ go_test(
         "//session/headless",
         "//session/instance",
         "//session/nudgeoutcomes",
+        "//session/writelease",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],
