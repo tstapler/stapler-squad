@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"golang.org/x/crypto/ssh"
-	"golang.org/x/sync/singleflight"
 )
 
 // SSHTarget identifies a single named SSH remote: a stable name to key the
@@ -34,6 +33,11 @@ type SSHTarget struct {
 type pooledSSHClient struct {
 	client   *ssh.Client
 	refCount int
+	// addr and user record what the connection was authenticated against, so a
+	// remote whose address or user was edited does not reuse the old session
+	// (and skip the host-key check the new address would require).
+	addr string
+	user string
 }
 
 // SSHClientPool is a reference-counted registry of one shared *ssh.Client
@@ -47,7 +51,7 @@ type pooledSSHClient struct {
 // actually shared under a throttled listener.
 //
 // Concurrent GetOrDial calls for the same not-yet-dialed target.Name
-// coalesce onto a single in-flight dial via singleflight rather than racing
+// queue on a per-name dial slot and re-check the pool, rather than racing
 // independent dials. A pooled client is torn down only in two cases: an
 // explicit Remove (the "remote-config removal" trigger) or a detected dead
 // connection (Client.Wait() returning, spawned as a background watcher at
@@ -57,7 +61,7 @@ type pooledSSHClient struct {
 type SSHClientPool struct {
 	mu          sync.Mutex
 	entries     map[string]*pooledSSHClient
-	group       singleflight.Group
+	dialSlots   map[string]chan struct{}      // +checklocks:mu
 	subscribers map[string][]chan *ssh.Client // +checklocks:mu
 }
 
@@ -145,7 +149,7 @@ func (p *SSHClientPool) notifySubscribers(name string, client *ssh.Client) {
 // Peek returns the currently pooled client for name without dialing,
 // reporting false if no live entry exists. Callers that already hold a
 // reference (via a prior GetOrDial) can use this as a cheap hot-path check
-// that does not touch the singleflight machinery or count as a dial
+// that does not touch the dial slot or count as a dial
 // attempt for backoff/circuit-breaker purposes.
 func (p *SSHClientPool) Peek(name string) (*ssh.Client, bool) {
 	p.mu.Lock()
@@ -163,42 +167,59 @@ func (p *SSHClientPool) Peek(name string) (*ssh.Client, bool) {
 // target.Name's reference count by one; callers should pair this with a
 // Release once they're done with the client for now.
 func (p *SSHClientPool) GetOrDial(ctx context.Context, target SSHTarget, config *ssh.ClientConfig) (*ssh.Client, error) {
-	if c, ok := p.Peek(target.Name); ok {
+	if c, ok := p.peekMatching(target, config); ok {
 		p.acquire(target.Name)
 		return c, nil
 	}
 
-	v, err, _ := p.group.Do(target.Name, func() (interface{}, error) {
-		// Re-check: another goroutine may have finished dialing and
-		// registered the entry between our Peek above and entering Do.
-		if c, ok := p.Peek(target.Name); ok {
-			return c, nil
-		}
-		client, dialErr := dialSSHContext(ctx, target.Addr, config)
-		if dialErr != nil {
-			return nil, dialErr
-		}
-		p.register(target.Name, client)
-		return client, nil
-	})
+	// Dials for one name are serialized on a per-name slot, and each caller
+	// dials with its own ctx and config: a cancelled first caller cannot fail
+	// the others, and no caller dials with another caller's settings.
+	slot := p.dialSlot(target.Name)
+	select {
+	case slot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, fmt.Errorf("ssh: dial %s: %w", target.Addr, ctx.Err())
+	}
+	defer func() { <-slot }()
+
+	// Re-check: the previous slot holder may have just dialed this target.
+	if c, ok := p.peekMatching(target, config); ok {
+		p.acquire(target.Name)
+		return c, nil
+	}
+	client, err := dialSSHContext(ctx, target.Addr, config)
 	if err != nil {
 		return nil, err
 	}
-	client, ok := v.(*ssh.Client)
-	if !ok {
-		return nil, fmt.Errorf("ssh pool: unexpected singleflight result type %T for %s", v, target.Name)
-	}
+	p.register(target, config.User, client)
 	p.acquire(target.Name)
 	return client, nil
+}
+
+// dialSlot returns the one-token semaphore serializing dials for name.
+func (p *SSHClientPool) dialSlot(name string) chan struct{} {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.dialSlots == nil {
+		p.dialSlots = make(map[string]chan struct{})
+	}
+	ch, ok := p.dialSlots[name]
+	if !ok {
+		ch = make(chan struct{}, 1)
+		p.dialSlots[name] = ch
+	}
+	return ch
 }
 
 // register stores a newly-dialed client for name and starts a background
 // watcher that evicts the entry once the connection dies, so the next
 // GetOrDial call redials rather than reusing (or hanging on) a dead client
 // indefinitely.
-func (p *SSHClientPool) register(name string, client *ssh.Client) {
+func (p *SSHClientPool) register(target SSHTarget, user string, client *ssh.Client) {
+	name := target.Name
 	p.mu.Lock()
-	p.entries[name] = &pooledSSHClient{client: client}
+	p.entries[name] = &pooledSSHClient{client: client, addr: target.Addr, user: user}
 	p.mu.Unlock()
 
 	p.notifySubscribers(name, client)
@@ -211,6 +232,26 @@ func (p *SSHClientPool) register(name string, client *ssh.Client) {
 		_ = client.Wait()
 		p.evictIfCurrent(name, client)
 	}()
+}
+
+// peekMatching returns the pooled client for target.Name only if it was dialed
+// for the same address and user; a stale entry for an edited remote is evicted.
+func (p *SSHClientPool) peekMatching(target SSHTarget, config *ssh.ClientConfig) (*ssh.Client, bool) {
+	p.mu.Lock()
+	e, ok := p.entries[target.Name]
+	if !ok {
+		p.mu.Unlock()
+		return nil, false
+	}
+	if e.addr == target.Addr && e.user == config.User {
+		c := e.client
+		p.mu.Unlock()
+		return c, true
+	}
+	delete(p.entries, target.Name)
+	p.mu.Unlock()
+	_ = e.client.Close()
+	return nil, false
 }
 
 func (p *SSHClientPool) acquire(name string) {

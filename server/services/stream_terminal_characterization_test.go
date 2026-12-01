@@ -463,10 +463,8 @@ func TestStreamTerminalChar_ShouldIgnoreCurrentPaneAndErrorFrames_When_Received(
 	assert.Empty(t, p.pm.resizes())
 }
 
-// A pane EOF does not end the stream. A client half-close does, and today as
-// CodeInternal: connect reports it as "unknown: EOF", which the handler's
-// EOF strings do not match.
-func TestStreamTerminalChar_ShouldOutlivePaneEOFAndEndInternal_When_ClientHalfCloses(t *testing.T) {
+// A pane EOF ends the stream cleanly, and so does a client half-close; neither is CodeInternal.
+func TestStreamTerminalChar_ShouldEndCleanly_When_PaneEOFs(t *testing.T) {
 	t.Parallel()
 	e := newCharEnv(t, true)
 	p := newCharPane(t)
@@ -477,19 +475,22 @@ func TestStreamTerminalChar_ShouldOutlivePaneEOFAndEndInternal_When_ClientHalfCl
 	p.emit(t, "bye")
 	assert.Equal(t, "bye", s.nextOutput(id, 3))
 	require.NoError(t, p.out.Close())
-	s.send(inputFrame(id, "still-writable"))
-	require.Eventually(t, func() bool { return len(p.pm.writes()) == 1 }, charWait, 10*time.Millisecond)
-	select {
-	case err := <-e.exit.ch:
-		t.Fatalf("handler returned on pane EOF: %v", err)
-	case <-time.After(750 * time.Millisecond):
-	}
-	assert.True(t, p.inst.HasTerminalViewers())
+	require.NoError(t, e.exit.wait(t), "a pane EOF must end the stream")
+	assert.False(t, p.inst.HasTerminalViewers())
+}
 
+func TestStreamTerminalChar_ShouldEndCleanly_When_ClientHalfCloses(t *testing.T) {
+	t.Parallel()
+	e := newCharEnv(t, true)
+	p := newCharPane(t)
+	e.poller.AddInstance(p.inst)
+
+	id := p.inst.Title
+	s := e.open(t, id)
+	p.emit(t, "hi")
+	assert.Equal(t, "hi", s.nextOutput(id, 2))
 	require.NoError(t, s.stream.CloseRequest())
-	err := e.exit.wait(t)
-	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
-	assert.ErrorContains(t, err, "stream receive error: unknown: EOF")
+	require.NoError(t, e.exit.wait(t), "a client half-close is not an internal error")
 	assert.False(t, p.inst.HasTerminalViewers())
 }
 
@@ -566,8 +567,8 @@ func TestStreamTerminalChar_ShouldRejectTheFirstMessage_When_ItNamesNoSession(t 
 	require.NoError(t, empty.Send(nil))
 	require.NoError(t, empty.CloseRequest())
 	err = e.exit.wait(t)
-	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
-	assert.ErrorContains(t, err, "failed to receive initial message")
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	assert.ErrorContains(t, err, "closed before the initial message")
 }
 
 func TestStreamTerminalChar_ShouldWaitForStart_When_ActiveButNotStarted(t *testing.T) {

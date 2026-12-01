@@ -2,11 +2,13 @@ package sessionstream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -80,7 +82,7 @@ func (h *Handler) StreamTerminal(
 	// Get the first message to determine which session to attach to
 	initialMsg, err := stream.Receive()
 	if err != nil {
-		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to receive initial message: %w", err))
+		return initialReceiveError(err)
 	}
 
 	if initialMsg == nil {
@@ -220,19 +222,33 @@ func (h *Handler) StreamTerminal(
 	// synchronous, best-effort calls with no ordering requirements beyond
 	// mutual exclusion.
 	var sendMu sync.Mutex
+	sendClosed := false
 	sendLocked := func(msg *sessionv1.TerminalData) error {
 		sendMu.Lock()
 		defer sendMu.Unlock()
+		if sendClosed {
+			return context.Canceled
+		}
 		return stream.Send(msg)
 	}
+	// closeSends makes every later send a no-op, so an output goroutine still
+	// blocked in a PTY read can be left behind without racing Connect's teardown.
+	closeSends := func() {
+		sendMu.Lock()
+		sendClosed = true
+		sendMu.Unlock()
+	}
+	outputDone := make(chan struct{})
+	var paneEOF atomic.Bool // the pane closed on its own (not a client or write failure)
 
 	// Flow control state for backpressure management
 	// Reference: https://xtermjs.org/docs/guides/flowcontrol/
 	pauseCh := make(chan bool, 1) // Buffered channel for pause/resume signals
 	var ptyPaused bool            // Current PTY pause state
 
-	// Goroutine 1: Read from PTY and send deltas to client (terminal output)
-	wg.Add(1)
+	// Goroutine 1: Read from PTY and send deltas to client (terminal output).
+	// Not in wg: it can sit in a PTY read until the next output, so shutdown waits
+	// for it only briefly (outputDone) and closes sends instead.
 	if instance.IsRemote() {
 		// Remote variant (Task 4.4.1d): reads from remotePTY (tmux.PtySession,
 		// an SSH channel) instead of a dup'd local fd. ssh.Session's stdout has
@@ -244,7 +260,8 @@ func (h *Handler) StreamTerminal(
 		// Close tears down the whole channel" mechanism sshPtySession.Close()
 		// documents) -- the SSH-idiomatic analog of the local deadline.
 		go func() {
-			defer wg.Done()
+			defer close(outputDone)
+			defer cancel() // pane EOF or error ends the whole stream
 			defer remotePTY.Close()
 			defer func() {
 				if r := recover(); r != nil {
@@ -317,6 +334,8 @@ func (h *Handler) StreamTerminal(
 					}
 					if readErr.Error() != "EOF" {
 						errCh <- fmt.Errorf("remote PTY read error: %w", readErr)
+					} else {
+						paneEOF.Store(true)
 					}
 					return
 				}
@@ -324,7 +343,8 @@ func (h *Handler) StreamTerminal(
 		}()
 	} else {
 		go func() {
-			defer wg.Done()
+			defer close(outputDone)
+			defer cancel()         // pane EOF or error ends the whole stream
 			defer readFile.Close() // our own dup'd fd; does not affect ptyFile or its other readers
 			defer func() {
 				if r := recover(); r != nil {
@@ -403,6 +423,8 @@ func (h *Handler) StreamTerminal(
 							!strings.Contains(errMsg, "bad file descriptor") &&
 							!strings.Contains(errMsg, "input/output error") {
 							errCh <- fmt.Errorf("PTY read error: %w", readErr)
+						} else {
+							paneEOF.Store(true)
 						}
 						return
 					}
@@ -436,13 +458,16 @@ func (h *Handler) StreamTerminal(
 					// Check if this is a normal EOF (client closed connection)
 					// ConnectRPC returns io.EOF or various "stream ended" errors
 					errStr := receiveErr.Error()
-					if receiveErr == context.Canceled ||
+					// connect reports a client half-close as "unknown: EOF" wrapping io.EOF.
+					if errors.Is(receiveErr, io.EOF) ||
+						receiveErr == context.Canceled ||
 						receiveErr == context.DeadlineExceeded ||
 						errStr == "EOF" ||
 						errStr == "stream ended" ||
 						strings.Contains(errStr, "stream closed") ||
 						strings.Contains(errStr, "connection closed") {
-						// Client closed gracefully, exit without error
+						// Client closed gracefully: end the stream cleanly.
+						cancel()
 						return
 					}
 					// Other errors should be reported
@@ -452,6 +477,7 @@ func (h *Handler) StreamTerminal(
 
 				if msg == nil {
 					// Stream ended cleanly
+					cancel()
 					return
 				}
 
@@ -601,16 +627,56 @@ func (h *Handler) StreamTerminal(
 	// that never disconnects is still visible in logs rather than silently
 	// leaking the goroutine.
 	const shutdownWarnAfter = 2 * time.Second
+	const outputShutdownGrace = 500 * time.Millisecond
+	finish := func(reason string) {
+		cancel()
+		if paneEOF.Load() {
+			// The input goroutine is parked in stream.Receive, which cannot be
+			// interrupted while the client stays connected. Sends are closed below,
+			// so leaving it to fail on its own once the stream ends is race-free.
+			log.Info("StreamTerminal: pane closed; ending stream", "session", initialMsg.SessionId)
+		} else {
+			logSlowShutdown(&wg, shutdownWarnAfter, initialMsg.SessionId, reason)
+		}
+		select {
+		case <-outputDone:
+		case <-time.After(outputShutdownGrace):
+			log.Warn("StreamTerminal: output reader still blocked in a PTY read; leaving it to exit on next output", "session", initialMsg.SessionId)
+		}
+		closeSends()
+	}
 	select {
 	case <-streamCtx.Done():
+		// An output-side error is sent before cancel(); prefer it over a clean exit.
+		select {
+		case err := <-errCh:
+			log.Error("StreamTerminal error", "session", initialMsg.SessionId, "err", err)
+			finish("error")
+			return connect.NewError(connect.CodeInternal, err)
+		default:
+		}
 		log.Info("StreamTerminal: context done", "session", initialMsg.SessionId)
-		logSlowShutdown(&wg, shutdownWarnAfter, initialMsg.SessionId, "context done")
+		finish("context done")
 		return nil // Clean shutdown
 	case err := <-errCh:
 		log.Error("StreamTerminal error", "session", initialMsg.SessionId, "err", err)
-		cancel() // streamCtx.Done() wasn't otherwise closed on this path; signal both goroutines to stop.
-		logSlowShutdown(&wg, shutdownWarnAfter, initialMsg.SessionId, "error")
+		finish("error")
 		return connect.NewError(connect.CodeInternal, err)
+	}
+}
+
+// initialReceiveError maps a failed first Receive to a status: a client that
+// half-closes or cancels before sending anything is not a server fault.
+func initialReceiveError(err error) error {
+	switch {
+	case errors.Is(err, io.EOF):
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("stream closed before the initial message"))
+	case errors.Is(err, context.Canceled):
+		return connect.NewError(connect.CodeCanceled, err)
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.NewError(connect.CodeDeadlineExceeded, err)
+	default:
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to receive initial message: %w", err))
 	}
 }
 

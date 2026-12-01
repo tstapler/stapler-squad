@@ -15,7 +15,6 @@ go_library(
         "@com_github_creack_pty//:pty",
         "@org_golang_x_crypto//ssh",
         "@org_golang_x_crypto//ssh/knownhosts",
-        "@org_golang_x_sync//singleflight",
     ],
 )
 

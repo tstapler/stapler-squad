@@ -8,6 +8,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//config",
+        "//log",
         "//proto/session/v1:sessionv1_go",
         "//proto/session/v1:sessionv1connect_go",
         "//session/sshremote",

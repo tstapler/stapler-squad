@@ -372,7 +372,7 @@ func (r *SSHRunner) Run(ctx context.Context, dir, name string, args ...string) (
 		return res.out, res.err
 	case <-ctx.Done():
 		_ = session.Close() // force-close to unblock the goroutine and abort the remote command
-		return nil, fmt.Errorf("ssh: run %q on %s: %w", cmd, r.target.Name, ctx.Err())
+		return nil, fmt.Errorf("ssh: run on %s: %w", r.target.Name, ctx.Err())
 	}
 }
 
@@ -444,7 +444,7 @@ func (r *SSHRunner) Start(ctx context.Context, dir, name string, args ...string)
 	case <-ctx.Done():
 		release()
 		_ = session.Close()
-		return nil, nil, nil, fmt.Errorf("ssh: start %q on %s: %w", cmd, r.target.Name, ctx.Err())
+		return nil, nil, nil, fmt.Errorf("ssh: start on %s: %w", r.target.Name, ctx.Err())
 	}
 
 	var releaseOnce sync.Once
@@ -553,12 +553,12 @@ func (f *SSHPtyFactory) StartPty(ctx context.Context, ws *pty.Winsize, dir, name
 		if startErr != nil {
 			release()
 			_ = sshSession.Close()
-			return nil, fmt.Errorf("ssh: start pty %q on %s: %w", cmd, f.runner.target.Name, startErr)
+			return nil, fmt.Errorf("ssh: start pty on %s: %w", f.runner.target.Name, startErr)
 		}
 	case <-ctx.Done():
 		release()
 		_ = sshSession.Close()
-		return nil, fmt.Errorf("ssh: start pty %q on %s: %w", cmd, f.runner.target.Name, ctx.Err())
+		return nil, fmt.Errorf("ssh: start pty on %s: %w", f.runner.target.Name, ctx.Err())
 	}
 
 	var releaseOnce sync.Once

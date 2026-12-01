@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
@@ -50,14 +51,19 @@ type RemoteService struct {
 	knownHosts *sshremote.KnownHostsStore
 	keyStore   *sshremote.KeyStore
 	loadConfig func() *config.Config
+	// pool is the shared SSH pool; a deleted remote's pooled connection is
+	// closed so a later remote of the same name must re-verify its host key.
+	pool connectionEvictor
 }
+
+type connectionEvictor interface{ Remove(name string) error }
 
 // NewRemoteService constructs a RemoteService. loadConfig is called fresh on
 // every RPC (mirroring the BacklogService feature-flag interceptor's
 // re-read-every-request pattern in server/server.go) so a remote added or
 // edited in Settings is visible immediately, without restarting the server.
 func NewRemoteService(knownHosts *sshremote.KnownHostsStore, keyStore *sshremote.KeyStore, loadConfig func() *config.Config) *RemoteService {
-	return &RemoteService{knownHosts: knownHosts, keyStore: keyStore, loadConfig: loadConfig}
+	return &RemoteService{knownHosts: knownHosts, keyStore: keyStore, loadConfig: loadConfig, pool: sshtransport.DefaultSSHClientPool()}
 }
 
 // +api: remote:test-connection
@@ -377,6 +383,9 @@ func (s *RemoteService) DeleteRemote(
 		}
 	}
 
+	if err := s.pool.Remove(name); err != nil {
+		log.Warn("close pooled ssh connection for deleted remote", "remote", name, "err", err)
+	}
 	return connect.NewResponse(&sessionv1.DeleteRemoteResponse{}), nil
 }
 

@@ -653,6 +653,19 @@ func EffectiveAutonomousStallNudgeEnabled(cfg *Config) bool {
 	return cfg.GetFeatureFlagWithDefault(AutonomousStallNudgeFeatureFlag, AutonomousStallNudgeDefault)
 }
 
+// AutonomousDriverReadoptionFeatureFlag keeps autonomous mode on a session whose
+// driver stopped only because the server shut down, so it can be re-adopted.
+const AutonomousDriverReadoptionFeatureFlag = "autonomous_driver_readoption"
+
+// autonomousDriverReadoptionDefault is the shipped default: off (owner decision,
+// project_plans/autonomous-stall-diagnosis ADR-001).
+const autonomousDriverReadoptionDefault = false
+
+// EffectiveAutonomousDriverReadoption reports the flag; read it at the decision instant.
+func EffectiveAutonomousDriverReadoption(cfg *Config) bool {
+	return cfg.GetFeatureFlagWithDefault(AutonomousDriverReadoptionFeatureFlag, autonomousDriverReadoptionDefault)
+}
+
 // WorkflowEngineShadowFeatureFlag and the per-class enforce flags select the
 // backlog workflow engine mode (session.ModeFromFlags): shadow compares the
 // configured engine against today's answer without changing anything; an
@@ -1787,11 +1800,29 @@ func saveConfigLocked(config *Config, configPath string) (saveErr error) {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to write temp config: %w", closeErr)
 	}
+	backupUnparsableConfig(configPath)
 	if err := os.Rename(tmpPath, configPath); err != nil {
 		_ = os.Remove(tmpPath) // best-effort cleanup
 		return fmt.Errorf("failed to rename config: %w", err)
 	}
 	return nil
+}
+
+// backupUnparsableConfig copies an existing config.json that is not valid JSON to a
+// timestamped sibling before it is replaced, so a save can never silently destroy
+// the only copy of a hand-edited file that failed to parse.
+func backupUnparsableConfig(configPath string) {
+	// #nosec G304 -- configPath is built from GetConfigDir() and ConfigFileName.
+	data, err := os.ReadFile(configPath)
+	if err != nil || len(data) == 0 || json.Valid(data) {
+		return
+	}
+	backup := fmt.Sprintf("%s.unparsable-%d", configPath, time.Now().UnixNano())
+	if err := os.WriteFile(backup, data, 0o600); err != nil {
+		log.Warn("failed to back up unparsable config", "path", configPath, "err", err)
+		return
+	}
+	log.Warn("config.json did not parse; saved a backup before overwriting", "backup", backup)
 }
 
 // SaveConfig exports the saveConfig function for use by other packages.
@@ -1809,30 +1840,67 @@ var updateConfigMu sync.Map //nolint:gochecknoglobals // per-configPath *sync.Mu
 // each other's change. Callers that still do an unlocked LoadConfig+SaveConfig can
 // race with it; migrate them here. fn may call setters that save on their own.
 func UpdateConfig(fn func(*Config) error) error {
+	txn, cfg, err := BeginUpdate()
+	if err != nil {
+		return err
+	}
+	defer txn.Close()
+	if err := fn(cfg); err != nil {
+		return err
+	}
+	return txn.Commit()
+}
+
+// ConfigUpdate is a held read-modify-write of config.json; see BeginUpdate.
+type ConfigUpdate struct {
+	mu         *sync.Mutex
+	configPath string
+	cfg        *Config
+	done       bool
+}
+
+// BeginUpdate loads config.json under the per-path update lock and returns it with a
+// transaction that holds the lock until Commit or Close. Only a missing file starts
+// from defaults; an unreadable or half-written one is refused, so a save after a parse
+// error can never replace the file with defaults. Close is safe to defer after Commit.
+func BeginUpdate() (*ConfigUpdate, *Config, error) {
 	configDir, err := GetConfigDir()
 	if err != nil {
-		return fmt.Errorf("failed to get config directory: %w", err)
+		return nil, nil, fmt.Errorf("failed to get config directory: %w", err)
 	}
 	configPath := filepath.Join(configDir, ConfigFileName)
 
 	lock, _ := updateConfigMu.LoadOrStore(configPath, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
-	defer mu.Unlock()
 
-	// Only a missing file starts from defaults; an unreadable or half-written one
-	// must not be overwritten with defaults plus this one change.
 	cfg, err := LoadConfigFromPath(configPath)
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return fmt.Errorf("refusing to update unreadable config %s: %w", configPath, err)
+			mu.Unlock()
+			return nil, nil, fmt.Errorf("refusing to update unreadable config %s: %w", configPath, err)
 		}
 		cfg = DefaultConfig()
 	}
-	if err := fn(cfg); err != nil {
-		return err
+	return &ConfigUpdate{mu: mu, configPath: configPath, cfg: cfg}, cfg, nil
+}
+
+// Commit saves the config this update returned and releases the lock.
+func (u *ConfigUpdate) Commit() error {
+	if u.done {
+		return fmt.Errorf("config update already finished")
 	}
-	return saveConfig(cfg, configPath)
+	defer u.Close()
+	return saveConfig(u.cfg, u.configPath)
+}
+
+// Close releases the lock without saving; a no-op after Commit.
+func (u *ConfigUpdate) Close() {
+	if u.done {
+		return
+	}
+	u.done = true
+	u.mu.Unlock()
 }
 
 // QuotaIsConfigured reports whether the operator has set quota values: the page
