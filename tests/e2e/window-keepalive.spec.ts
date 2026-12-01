@@ -82,7 +82,8 @@ test.describe('window keep-alive: hidden windows stay mounted but inert', () => 
     const activeBefore = await leavesIn(active).count();
     const hiddenBefore = await hidden.evaluate((el) => el.querySelectorAll('[data-testid^="pane-leaf-"]').length);
 
-    await leavesIn(active).first().click();
+    // Click the header: the pane body is the session list, whose own keyboard context ignores pane shortcuts.
+    await leavesIn(active).first().locator('[data-testid^="pane-header-"]').click();
     await page.keyboard.press('Control+\\'); // split pane vertically: one registration, one handler
     await expect(leavesIn(active)).toHaveCount(activeBefore + 1);
     expect(await hidden.evaluate((el) => el.querySelectorAll('[data-testid^="pane-leaf-"]').length)).toBe(hiddenBefore);
