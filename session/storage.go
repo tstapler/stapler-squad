@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -977,7 +978,7 @@ func (s *Storage) CreateBacklogItem(ctx context.Context, data backlogdto.Backlog
 	// absolute" validation instead of letting it reject the input as
 	// intended (see TestTriggerTriage_should_RejectRelativeRepoPath_Before_CreatingAnyItemSession).
 	if data.RepoPath != "" && filepath.IsAbs(data.RepoPath) {
-		if resolved, err := instance.ResolveMainRepoRoot(data.RepoPath); err == nil {
+		if resolved, err := repopath.ResolveMainRepoRoot(data.RepoPath); err == nil {
 			data.RepoPath = resolved
 		}
 	}
@@ -1762,7 +1763,7 @@ func (s *Storage) ResolveLatestWorkCommit(ctx context.Context, sessionUUID, repo
 	if wt.BranchName == "" {
 		return ""
 	}
-	sha, revErr := instance.ResolveBranchTip(ctx, repoPath, wt.BranchName)
+	sha, revErr := repopath.ResolveBranchTip(ctx, repoPath, wt.BranchName)
 	if revErr != nil {
 		log.Warn("[Storage] ResolveLatestWorkCommit: rev-parse failed", "branch", wt.BranchName, "repo_path", repoPath, "error", revErr)
 		return ""

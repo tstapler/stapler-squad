@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,8 +22,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/vnc"
@@ -138,7 +138,7 @@ type Instance struct {
 	// AutoApprove is true if the launch command should get a per-agent CLI flag
 	// that skips permission/approval prompts entirely (e.g.
 	// --dangerously-skip-permissions for Claude). Independent of AutoYes (see
-	// its doc comment above) -- resolved via yoloFlagFor in instance_tmux.go.
+	// its doc comment above) -- resolved via programkind.YoloFlagFor.
 	AutoApprove bool
 	// Prompt is passed as a CLI argument to the program at process-spawn time (buildClaudeCommand),
 	// so it only takes effect on a truly fresh spawn (claudeSessionID == "", no --resume) or OneShot.
@@ -233,7 +233,7 @@ type Instance struct {
 	GitHubRepo string `json:"github_repo,omitempty"`
 	// GitHubHost is the GitHub Enterprise host that owns GitHubOwner/GitHubRepo,
 	// or "" for github.com. Needed to poll/link the right PR for GHE sessions —
-	// see session/repo_path.go's parseGitHubRemoteURL and github.RepoRef.Host().
+	// see session/repopath's ParseGitHubRemoteURL and github.RepoRef.Host().
 	GitHubHost string `json:"github_host,omitempty"`
 	// GitHubSourceRef is the original URL or reference used to create this session
 	GitHubSourceRef string `json:"github_source_ref,omitempty"`
@@ -607,7 +607,7 @@ type Instance struct {
 	// collabMu guards the registration-time collaborators below; nil means no-op.
 	collabMu      sync.RWMutex
 	turnEndSink   TurnEndSink
-	eventRecorder SessionEventRecorder
+	eventRecorder sessionevents.SessionEventRecorder
 
 	// liveInstance is the actor handle for this instance; set by NewLiveInstance.
 	// Accessed atomically so actor helpers (sendSyncErr/send/sendCtx) can route
@@ -1023,42 +1023,13 @@ type InstanceOptions struct {
 	GitBackend backend.Backend
 }
 
-// ResolveSessionPath expands a leading "~" to the current user's home directory
-// and converts the result to an absolute path — the same resolution NewInstance
-// applies to InstanceOptions.Path. Callers that need to act on a session's
-// worktree path *before* calling NewInstance (e.g. writing files into it ahead of
-// spawn) must resolve through this function first, or they risk operating on a
-// different path than the one the spawned Instance actually uses.
-func ResolveSessionPath(path string) (string, error) {
-	expandedPath := path
-	if strings.HasPrefix(expandedPath, "~/") {
-		usr, err := user.Current()
-		if err != nil {
-			return "", fmt.Errorf("failed to expand home directory in path '%s': %w", path, err)
-		}
-		expandedPath = filepath.Join(usr.HomeDir, expandedPath[2:])
-	} else if expandedPath == "~" {
-		usr, err := user.Current()
-		if err != nil {
-			return "", fmt.Errorf("failed to expand home directory in path '%s': %w", path, err)
-		}
-		expandedPath = usr.HomeDir
-	}
-
-	absPath, err := filepath.Abs(expandedPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to get absolute path for '%s': %w", expandedPath, err)
-	}
-	return absPath, nil
-}
-
 func NewInstance(opts InstanceOptions) (*Instance, error) {
 	t := time.Now()
 
 	// DEFENSIVE: Expand tilde (~) in path before converting to absolute
 	// This prevents bugs where unexpanded tildes get concatenated with current directory
 	// Example: ~/foo becomes /current/dir/~/foo instead of /home/user/foo
-	absPath, err := ResolveSessionPath(opts.Path)
+	absPath, err := repopath.ResolveSessionPath(opts.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -1784,7 +1755,7 @@ func (i *Instance) destroy(force bool) error {
 	// the life of the process. Gated on IsPi to avoid a no-op resolver call on
 	// every single non-pi session's destroy; nil-checked since not every
 	// deployment wires SetPiExtensionHealthForgetter (e.g. tests).
-	if IsPi(i.Program) {
+	if programkind.IsPi(i.Program) {
 		if forgetter := getPiExtensionHealthForgetter(); forgetter != nil {
 			forgetter(i.GetStableID())
 		}
@@ -2351,7 +2322,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	// that goroutine alive). The lock makes this safe structurally instead.
 	i.piSessionMu.Lock()
 	restorePiSession := i.piSession
-	if !IsPi(i.Program) || !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) {
+	if !programkind.IsPi(i.Program) || !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) {
 		i.piSession = nil
 	}
 	i.piSessionMu.Unlock()

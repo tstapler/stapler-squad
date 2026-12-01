@@ -35,6 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 )
 
@@ -573,7 +574,7 @@ func (s *BacklogService) TriggerTriage(
 		// triage directly in itemRepoPath, both unchanged from before — a bad
 		// BaseBranch is still caught loudly later, when the real work session is
 		// spawned via CreateBacklogWorktree, which hard-errors instead.
-		triageRepoRoot, mainRepoErr := instance.ResolveMainRepoRoot(itemRepoPath)
+		triageRepoRoot, mainRepoErr := repopath.ResolveMainRepoRoot(itemRepoPath)
 		if mainRepoErr != nil {
 			triageRepoRoot = itemRepoPath
 		}

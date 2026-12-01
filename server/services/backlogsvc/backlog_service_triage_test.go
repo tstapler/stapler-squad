@@ -35,6 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -317,7 +318,7 @@ func TestResolveSessionPath_should_FallBackToDirectory_When_RepoIsNotGitManaged(
 
 	require.NoError(t, err)
 	assert.False(t, useWorktree)
-	resolved, resolveErr := instance.ResolveSessionPath(repoPath)
+	resolved, resolveErr := repopath.ResolveSessionPath(repoPath)
 	require.NoError(t, resolveErr)
 	assert.Equal(t, resolved, path)
 }

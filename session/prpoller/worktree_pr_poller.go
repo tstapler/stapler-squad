@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/internal/qos"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/telemetry"
 )
 
@@ -475,7 +476,7 @@ func (p *WorktreePRPoller) pruneLastPolled(live map[string]struct{}) {
 
 // fetchAndStore fetches PR info for one worktree and stores it in the cache.
 func (p *WorktreePRPoller) fetchAndStore(ctx context.Context, item WorktreeScanItem) error {
-	repoRef, err := github.GetOwnerRepoFromRemote(item.RepoPath, instance.EnterpriseHostsForRemoteParsing())
+	repoRef, err := github.GetOwnerRepoFromRemote(item.RepoPath, repopath.EnterpriseHostsForRemoteParsing())
 	if err != nil {
 		log.Warn("worktree PR poller: could not read remote URL", "path", item.RepoPath, "err", err)
 		return nil // also covers transient git exec/lock errors: they wait a full PollInterval, which paces the warning

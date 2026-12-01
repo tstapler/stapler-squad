@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // ErrJulesDispatchInFlight indicates this item already has an open (or
@@ -459,7 +460,7 @@ func resolveJulesOwnerRepo(repoPath string) (githubpkg.RepoRef, error) {
 	}
 	// A GitHub URL (e.g. the settings panel's test-connection field) has no
 	// local git remote to read; parse it directly.
-	if parsed, perr := instance.ParseGitHubURLWithHosts(repoPath, enterpriseHosts); perr == nil {
+	if parsed, perr := repopath.ParseGitHubURLWithHosts(repoPath, enterpriseHosts); perr == nil {
 		return githubpkg.NewRepoRef(parsed.Owner, parsed.Repo)
 	}
 	ref, err := githubpkg.GetOwnerRepoFromRemote(repoPath, enterpriseHosts)

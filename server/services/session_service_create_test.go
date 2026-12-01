@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -313,8 +314,8 @@ func TestCreateSession_GitHubURLResolution_NotBoundByRequestContext(t *testing.T
 	svc := newCreateTestService(t, storage)
 
 	resolvedPath := t.TempDir()
-	svc.githubResolver = func(_ context.Context, _ string, _ []string) (string, *instance.GitHubRef, error) {
-		return resolvedPath, &instance.GitHubRef{Owner: "octocat", Repo: "Hello-World"}, nil
+	svc.githubResolver = func(_ context.Context, _ string, _ []string) (string, *repopath.GitHubRef, error) {
+		return resolvedPath, &repopath.GitHubRef{Owner: "octocat", Repo: "Hello-World"}, nil
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -348,8 +349,8 @@ func TestCreatePaths_ShouldAttachViaAttachPR_WhenCreateFromURLOrResolutionOrOneS
 	svc.SetReviewQueuePoller(session.NewReviewQueuePoller(queue.NewReviewQueue(), statusMgr, nil))
 	svc.SetStatusManager(statusMgr)
 
-	svc.githubResolver = func(_ context.Context, _ string, _ []string) (string, *instance.GitHubRef, error) {
-		return t.TempDir(), &instance.GitHubRef{Owner: "octocat", Repo: "Hello-World", PRNumber: 12}, nil
+	svc.githubResolver = func(_ context.Context, _ string, _ []string) (string, *repopath.GitHubRef, error) {
+		return t.TempDir(), &repopath.GitHubRef{Owner: "octocat", Repo: "Hello-World", PRNumber: 12}, nil
 	}
 	resp, err := svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
 		Title: "create-from-pr-url",

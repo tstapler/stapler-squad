@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // --- report_pr_created ---
@@ -303,7 +304,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 		// failure below — this is the one check the tool description
 		// promises has no override, so an unparseable stored PrURL must
 		// never silently skip it and let the reassignment through.
-		curRef, curParseErr := instance.ParseGitHubURLWithHosts(item.PrURL, h.enterpriseHosts())
+		curRef, curParseErr := repopath.ParseGitHubURLWithHosts(item.PrURL, h.enterpriseHosts())
 		if curParseErr != nil {
 			return errResult(ErrInternalError, fmt.Sprintf(
 				"could not parse the currently tracked PR URL (%q) to verify it isn't merged before reassigning — retry, or contact an operator if this persists: %v",
@@ -335,7 +336,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 			return errResult(ErrInvalidArgument, "pr_url must be an http(s) GitHub PR URL", ""), nil
 		}
 	}
-	ref, parseErr := instance.ParseGitHubURLWithHosts(prURL, h.enterpriseHosts())
+	ref, parseErr := repopath.ParseGitHubURLWithHosts(prURL, h.enterpriseHosts())
 	if parseErr != nil || ref.Owner == "" || ref.Repo == "" {
 		return errResult(ErrInvalidArgument, fmt.Sprintf("pr_url is not a recognizable GitHub PR URL: %v", parseErr), ""), nil
 	}
@@ -518,7 +519,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 // anchor could be resolved, which callers treat as "not in the item's repo".
 func (h *backlogHandlers) itemAnchorRepo(ctx context.Context, item *backlogdto.BacklogItemData, sessionUUID string) (githubpkg.RepoRef, error) {
 	if item.PrURL != "" {
-		cur, err := instance.ParseGitHubURLWithHosts(normalizeReportedPRURL(item.PrURL), h.enterpriseHosts())
+		cur, err := repopath.ParseGitHubURLWithHosts(normalizeReportedPRURL(item.PrURL), h.enterpriseHosts())
 		if err != nil {
 			return githubpkg.RepoRef{}, fmt.Errorf("tracked PR URL %q is unparseable: %w", item.PrURL, err)
 		}
@@ -535,7 +536,7 @@ func (h *backlogHandlers) sessionRepo(ctx context.Context, sessionUUID string) (
 		return h.resolveSessionRepo(ctx, sessionUUID)
 	}
 	if wt, err := h.storage.GetWorktreeDataBySessionUUID(ctx, sessionUUID); err == nil && wt.RepoPath != "" {
-		if owner, repo, host, ok := instance.OriginGitHubRepo(wt.RepoPath); ok {
+		if owner, repo, host, ok := repopath.OriginGitHubRepo(wt.RepoPath); ok {
 			return githubpkg.NewRepoRefWithHost(owner, repo, host)
 		}
 	}

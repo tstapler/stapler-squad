@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 const (
@@ -152,7 +153,7 @@ func (hl *HistoryLinker) rescanNeeded(filePath string) bool {
 			// isClaude reads config from disk, so only evaluate it for the
 			// few live unlinked sessions. A parked session still counts: the
 			// rescan is its only wake-up besides the poll's backoff expiry.
-			awaitingLink = awaitingLink || (live && instance.IsClaude(snap.Program))
+			awaitingLink = awaitingLink || (live && programkind.IsClaude(snap.Program))
 			continue
 		}
 		if live && inst.GetClaudeConversationUUID() == uuid {

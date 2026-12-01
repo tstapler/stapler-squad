@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	sessionjules "github.com/tstapler/stapler-squad/session/jules"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -24,7 +25,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog/chains"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/cdp"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tcc"
 	"github.com/tstapler/stapler-squad/session/vnc"
 	"github.com/tstapler/stapler-squad/session/wtconsistency"
@@ -49,7 +49,7 @@ func wireTCCEnrichment(cfg *config.Config, sessionService *services.SessionServi
 			return nil
 		})
 	})
-	enricherConfig := instance.WorktreeEnricherConfig{}
+	enricherConfig := repopath.WorktreeEnricherConfig{}
 	// Isolated test/e2e instances never hit real protected roots: gate is not_needed.
 	tccGateEnabled := cfg.TCCEnrichmentConsentEnabled() && !config.IsIsolatedInstance()
 	if cfg.TCCEnrichmentConsentEnabled() && !tccGateEnabled {

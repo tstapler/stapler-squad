@@ -72,6 +72,7 @@ go_library(
         "//session/instance",
         "//session/itemlink",
         "//session/nudgeoutcomes",
+        "//session/repopath",
         "//session/terminalstate",
         "//session/workspacepeers",
         "//session/writelease",

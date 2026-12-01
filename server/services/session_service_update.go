@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // classifyPauseResumeErr maps a Pause()/Resume() error to the appropriate connect
@@ -313,9 +314,9 @@ func (s *SessionService) UpdateSession(
 	// Handle auto-approve toggle. Restart-on-Active-change (serialized against a
 	// concurrent program switch via restartTriggerMu) is handled inside SetAutoApprove.
 	// Same server-side invariant as CreateSession: auto_approve=true is rejected for an
-	// agent yoloFlagFor can't inject a bypass flag for, not just disabled client-side.
+	// agent programkind.YoloFlagFor can't inject a bypass flag for, not just disabled client-side.
 	if req.Msg.AutoApprove != nil && *req.Msg.AutoApprove != instance.AutoApprove {
-		if *req.Msg.AutoApprove && !instancepkg.AutoApproveSupported(instance.Program) {
+		if *req.Msg.AutoApprove && !programkind.AutoApproveSupported(instance.Program) {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("auto_approve is not supported for program %q", instance.Program))
 		}

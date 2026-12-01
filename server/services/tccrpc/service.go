@@ -11,18 +11,19 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
 
 // State is the startup-owned consent gate and enricher. The zero value is disabled.
 type State struct {
 	gate     *tcc.ConsentGate
-	enricher *instance.WorktreeEnricher
+	enricher *repopath.WorktreeEnricher
 	enabled  bool
 }
 
 // NewState wraps the gate and enricher built at startup.
-func NewState(gate *tcc.ConsentGate, enricher *instance.WorktreeEnricher, enabled bool) State {
+func NewState(gate *tcc.ConsentGate, enricher *repopath.WorktreeEnricher, enabled bool) State {
 	return State{gate: gate, enricher: enricher, enabled: enabled}
 }
 
@@ -60,7 +61,7 @@ const tccOutcomeDenied = "denied"
 
 // enrichmentRootOutcome reports the enrichment outcome only; "denied" is the
 // gate's sticky EPERM hint and is applied by the caller.
-func enrichmentRootOutcome(enricher *instance.WorktreeEnricher, paths []string) string {
+func enrichmentRootOutcome(enricher *repopath.WorktreeEnricher, paths []string) string {
 	outcome := "completed"
 	for _, path := range paths {
 		current := enricher.Outcome(path)

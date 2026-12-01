@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlogstore"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 
@@ -301,7 +302,7 @@ type BacklogService struct {
 	// resolveGitHubInput resolves a GitHub URL/shorthand to a local clone path,
 	// cloning it if necessary. Defaults to session.ResolveGitHubInput; overridable
 	// via SetGitHubResolver so tests don't need real network/git access.
-	resolveGitHubInput func(input string) (string, *instance.GitHubRef, error)
+	resolveGitHubInput func(input string) (string, *repopath.GitHubRef, error)
 
 	// tokenStore and pricing power per-session cost estimates surfaced in the UI.
 	tokenStore tokens.TokenStoreReader
@@ -589,7 +590,7 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		shutdownCancel:       cancel,
 		triageSem:            make(chan struct{}, cfg.MaxConcurrentTriageOrDefault()),
 		triageCleanupTimeout: defaultTriageCleanupTimeout,
-		resolveGitHubInput:   instance.ResolveGitHubInput,
+		resolveGitHubInput:   repopath.ResolveGitHubInput,
 		capabilityCheck:      headless.DefaultCapabilitySelfCheck,
 		modelFamilies:        workflows.DefaultModelFamilies(),
 		cleanup:              newCleanupWiring(storage),
@@ -785,7 +786,7 @@ func (s *BacklogService) buildCostLookup() func(tmuxUUID string) float64 {
 // SetGitHubResolver overrides how GitHub URLs are resolved to local clone paths.
 // Used by tests to avoid real network/git access; production wiring uses the
 // session.ResolveGitHubInput default set in NewBacklogService.
-func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *instance.GitHubRef, error)) {
+func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *repopath.GitHubRef, error)) {
 	s.resolveGitHubInput = fn
 }
 
@@ -796,7 +797,7 @@ func (s *BacklogService) resolveRepoPathInput(input string) (string, error) {
 	if input == "" {
 		return input, nil
 	}
-	if !instance.IsGitHubURL(input) {
+	if !repopath.IsGitHubURL(input) {
 		// "scheme://" input no recognizer accepts (e.g. "https://github.com/") is
 		// never a usable filesystem path. Configured GHE URLs still pass through
 		// unchanged, as before.
@@ -816,7 +817,7 @@ func (s *BacklogService) isEnterpriseGitHubURL(input string) bool {
 	if s.cfg == nil {
 		return false
 	}
-	return instance.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
+	return repopath.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
 }
 
 // itemSessionToProto converts an ItemSessionSummary to its proto representation.

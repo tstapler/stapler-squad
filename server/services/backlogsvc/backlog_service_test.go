@@ -29,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -162,12 +163,12 @@ type fakeGitHubResolver struct {
 	err       error
 }
 
-func (f *fakeGitHubResolver) resolve(input string) (string, *instance.GitHubRef, error) {
+func (f *fakeGitHubResolver) resolve(input string) (string, *repopath.GitHubRef, error) {
 	f.calls = append(f.calls, input)
 	if f.err != nil {
 		return "", nil, f.err
 	}
-	return f.localPath, &instance.GitHubRef{}, nil
+	return f.localPath, &repopath.GitHubRef{}, nil
 }
 
 // mockSessionCreator records CreateDirectorySession calls for inspection.
