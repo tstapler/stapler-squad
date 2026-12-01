@@ -220,7 +220,7 @@ var coreFlagSpecTable = []featureflags.Spec{
 	{
 		Name:        config.AutonomousDriverReadoptionFeatureFlag,
 		Default:     false,
-		Description: "Autonomous driver re-adoption: when the server shuts down while an autonomous session's driver is running, keep the session's autonomous mode on instead of ending autonomy, so the stop is recorded as an observation rather than a final stop. Read fresh at each shutdown stop. Default: off — a shutdown ends autonomy as before.",
+		Description: "Autonomous driver re-adoption: when the server shuts down while an autonomous session's driver is running, keep the session's autonomous mode on, and at the next boot start a driver again for each such session that is still live and not archived (deferred while the quota gate pauses work; sessions that can no longer be re-adopted have the mode ended). Read fresh at each shutdown stop and at boot. Default: off — a shutdown ends autonomy as before, and the boot pass only logs what it would do.",
 	},
 	{
 		Name:        config.EscapeEventsDBMigrateFeatureFlag,

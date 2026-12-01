@@ -60,7 +60,17 @@ func (s *SlackConfigService) UpdateSlackConfig(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateSlackConfigRequest],
 ) (*connect.Response[sessionv1.UpdateSlackConfigResponse], error) {
-	cfg := config.LoadConfig()
+	// Create the encryption key before taking the update lock: creating it saves config.json itself.
+	if req.Msg.WebhookUrl != "" || req.Msg.SigningSecret != "" {
+		if _, err := config.LoadConfig().GetOrCreateEncryptionKey(); err != nil {
+			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get encryption key: %w", err))
+		}
+	}
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	switch {
 	case req.Msg.ClearWebhookUrl:
@@ -105,7 +115,7 @@ func (s *SlackConfigService) UpdateSlackConfig(
 	cfg.Slack.ApprovalEnabled = req.Msg.ApprovalEnabled
 	cfg.Slack.DashboardBaseURL = req.Msg.DashboardBaseUrl
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 

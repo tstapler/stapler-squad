@@ -62,6 +62,29 @@ func TestRemoteControlMode_should_ReapProc_When_RemoteSendsExit(t *testing.T) {
 	requireWaitCalledOnce(t, runner)
 }
 
+func TestRemoteControlMode_should_WaitOnce_When_UnilateralExitThenStop(t *testing.T) {
+	sess, runner := newRemoteExitTestSession(t)
+	_, _ = runner.stdoutW.Write([]byte("%exit\n"))
+	_ = runner.stdoutW.Close()
+	requireWaitCalledOnce(t, runner)
+
+	_ = sess.StopControlMode()
+	time.Sleep(150 * time.Millisecond)
+	if got := runner.waits.Load(); got != 1 {
+		t.Fatalf("wait() called %d times after exit then Stop, want exactly 1", got)
+	}
+}
+
+func TestRemoteControlMode_should_WaitOnce_When_StopThenStdoutCloses(t *testing.T) {
+	sess, runner := newRemoteExitTestSession(t)
+	_ = sess.StopControlMode()
+	_ = runner.stdoutW.Close()
+	time.Sleep(150 * time.Millisecond)
+	if got := runner.waits.Load(); got != 1 {
+		t.Fatalf("wait() called %d times after Stop then stdout close, want exactly 1", got)
+	}
+}
+
 func TestRemoteControlMode_should_ReapProc_When_StdoutHitsEOF(t *testing.T) {
 	sess, runner := newRemoteExitTestSession(t)
 	_ = sess

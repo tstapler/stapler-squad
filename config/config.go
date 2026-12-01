@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -730,8 +731,7 @@ func EffectiveTymuxEnabled(cfg *Config) bool {
 // historical record only, not an enforced gate.
 func (c *Config) RecordTymuxRollbackRehearsalCompleted() error {
 	now := time.Now()
-	c.TymuxRollbackRehearsalCompletedAt = &now
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.TymuxRollbackRehearsalCompletedAt = &now })
 }
 
 // EffectiveStreamHubEnabled is the single source of truth for whether the
@@ -750,8 +750,7 @@ func EffectiveStreamHubEnabled(cfg *Config) bool {
 // refusing to enable the global default.
 func (c *Config) RecordRollbackRehearsalCompleted() error {
 	now := time.Now()
-	c.RollbackRehearsalCompletedAt = &now
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.RollbackRehearsalCompletedAt = &now })
 }
 
 // GetStreamHubSessionOverride reports whether sessionName has a per-session
@@ -774,17 +773,16 @@ func (c *Config) GetStreamHubSessionOverride(sessionName string) (forceHub bool,
 // explicitly pins the session to the legacy path regardless of the global
 // default, and a non-nil true forces PathHubOwned.
 func (c *Config) SetStreamHubSessionOverride(sessionName string, forceHub *bool) error {
-	if forceHub == nil {
-		if c.StreamHubSessionOverrides != nil {
-			delete(c.StreamHubSessionOverrides, sessionName)
+	return c.persistChange(func(t *Config) {
+		if forceHub == nil {
+			delete(t.StreamHubSessionOverrides, sessionName)
+			return
 		}
-		return SaveConfig(c)
-	}
-	if c.StreamHubSessionOverrides == nil {
-		c.StreamHubSessionOverrides = make(map[string]bool)
-	}
-	c.StreamHubSessionOverrides[sessionName] = *forceHub
-	return SaveConfig(c)
+		if t.StreamHubSessionOverrides == nil {
+			t.StreamHubSessionOverrides = make(map[string]bool)
+		}
+		t.StreamHubSessionOverrides[sessionName] = *forceHub
+	})
 }
 
 // SetStreamHubGlobalOverride sets or clears the "stream_hub" feature flag
@@ -830,17 +828,16 @@ func (c *Config) GetTymuxSessionOverride(sessionName string) (forceTymux bool, o
 // this accessor is a plain map write with no combinator logic, so it has no
 // directional bias toward either value.
 func (c *Config) SetTymuxSessionOverride(sessionName string, forceTymux *bool) error {
-	if forceTymux == nil {
-		if c.TymuxSessionOverrides != nil {
-			delete(c.TymuxSessionOverrides, sessionName)
+	return c.persistChange(func(t *Config) {
+		if forceTymux == nil {
+			delete(t.TymuxSessionOverrides, sessionName)
+			return
 		}
-		return SaveConfig(c)
-	}
-	if c.TymuxSessionOverrides == nil {
-		c.TymuxSessionOverrides = make(map[string]bool)
-	}
-	c.TymuxSessionOverrides[sessionName] = *forceTymux
-	return SaveConfig(c)
+		if t.TymuxSessionOverrides == nil {
+			t.TymuxSessionOverrides = make(map[string]bool)
+		}
+		t.TymuxSessionOverrides[sessionName] = *forceTymux
+	})
 }
 
 // SetTymuxGlobalOverride sets or clears the "tymux" feature flag and
@@ -1817,12 +1814,28 @@ func backupUnparsableConfig(configPath string) {
 	if err != nil || len(data) == 0 || json.Valid(data) {
 		return
 	}
-	backup := fmt.Sprintf("%s.unparsable-%d", configPath, time.Now().UnixNano())
+	backup := fmt.Sprintf("%s.unparsable-%020d", configPath, time.Now().UnixNano())
 	if err := os.WriteFile(backup, data, 0o600); err != nil {
 		log.Warn("failed to back up unparsable config", "path", configPath, "err", err)
 		return
 	}
 	log.Warn("config.json did not parse; saved a backup before overwriting", "backup", backup)
+	pruneUnparsableBackups(configPath, maxUnparsableBackups)
+}
+
+// maxUnparsableBackups bounds how many config.json.unparsable-* copies are kept.
+const maxUnparsableBackups = 5
+
+// pruneUnparsableBackups deletes all but the newest keep backups (names sort by timestamp).
+func pruneUnparsableBackups(configPath string, keep int) {
+	matches, err := filepath.Glob(configPath + ".unparsable-*")
+	if err != nil || len(matches) <= keep {
+		return
+	}
+	sort.Strings(matches)
+	for _, old := range matches[:len(matches)-keep] {
+		_ = os.Remove(old)
+	}
 }
 
 // SaveConfig exports the saveConfig function for use by other packages.
@@ -1851,6 +1864,17 @@ func UpdateConfig(fn func(*Config) error) error {
 	return txn.Commit()
 }
 
+// persistChange applies one edit to c in memory and to the config.json on disk under
+// UpdateConfig, so it merges with concurrent writers and never replaces an
+// unparsable file. apply must be idempotent and touch only the fields it owns.
+func (c *Config) persistChange(apply func(*Config)) error {
+	apply(c)
+	return UpdateConfig(func(f *Config) error {
+		apply(f)
+		return nil
+	})
+}
+
 // ConfigUpdate is a held read-modify-write of config.json; see BeginUpdate.
 type ConfigUpdate struct {
 	mu         *sync.Mutex
@@ -1868,6 +1892,9 @@ func BeginUpdate() (*ConfigUpdate, *Config, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to get config directory: %w", err)
 	}
+	if err := os.MkdirAll(configDir, 0750); err != nil {
+		return nil, nil, fmt.Errorf("failed to create config directory: %w", err)
+	}
 	configPath := filepath.Join(configDir, ConfigFileName)
 
 	lock, _ := updateConfigMu.LoadOrStore(configPath, &sync.Mutex{})
@@ -1878,7 +1905,7 @@ func BeginUpdate() (*ConfigUpdate, *Config, error) {
 	if err != nil {
 		if !os.IsNotExist(err) {
 			mu.Unlock()
-			return nil, nil, fmt.Errorf("refusing to update unreadable config %s: %w", configPath, err)
+			return nil, nil, fmt.Errorf("refusing to update %s because it cannot be read or parsed (%v); fix the JSON, or move the file aside to start from defaults, then retry", configPath, err)
 		}
 		cfg = DefaultConfig()
 	}
@@ -2128,8 +2155,17 @@ func (c *Config) GetOrCreateEncryptionKey() ([]byte, error) {
 
 	c.MachineEncryptionKey = base64.StdEncoding.EncodeToString(key)
 
-	// Persist to disk; non-fatal if it fails
-	if err := SaveConfig(c); err != nil {
+	// Persist to disk; non-fatal if it fails. A valid key another writer stored
+	// first wins, so data encrypted by either process stays readable.
+	if err := UpdateConfig(func(f *Config) error {
+		if data, derr := base64.StdEncoding.DecodeString(f.MachineEncryptionKey); derr == nil && len(data) == 32 {
+			c.MachineEncryptionKey = f.MachineEncryptionKey
+			key = data
+			return nil
+		}
+		f.MachineEncryptionKey = c.MachineEncryptionKey
+		return nil
+	}); err != nil {
 		log.WarningLog().Printf("[Config] failed to persist encryption key: %v", err)
 	}
 
@@ -2149,8 +2185,15 @@ func (c *Config) GetOrCreateClaimantHostID() (string, error) {
 
 	c.ClaimantHostID = uuid.New().String()
 
-	// Persist to disk; non-fatal if it fails
-	if err := SaveConfig(c); err != nil {
+	// Persist to disk; non-fatal if it fails. An ID another writer stored first wins.
+	if err := UpdateConfig(func(f *Config) error {
+		if f.ClaimantHostID != "" {
+			c.ClaimantHostID = f.ClaimantHostID
+			return nil
+		}
+		f.ClaimantHostID = c.ClaimantHostID
+		return nil
+	}); err != nil {
 		log.WarningLog().Printf("[Config] failed to persist claimant host id: %v", err)
 	}
 
@@ -2242,8 +2285,7 @@ func (c *Config) GetFeatureFlagWithDefault(name string, defaultValue bool) bool 
 
 // SetFeatureFlag sets the named feature flag and persists the config to disk.
 func (c *Config) SetFeatureFlag(name string, value bool) error {
-	c.ApplyFeatureFlag(name, value)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.ApplyFeatureFlag(name, value) })
 }
 
 // ApplyFeatureFlag sets the named flag in memory only. Use it inside
@@ -2259,8 +2301,7 @@ func (c *Config) ApplyFeatureFlag(name string, value bool) {
 // GetFeatureFlagWithDefault falls back to its default again — and persists
 // the config to disk.
 func (c *Config) DeleteFeatureFlag(name string) error {
-	c.RemoveFeatureFlag(name)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.RemoveFeatureFlag(name) })
 }
 
 // RemoveFeatureFlag deletes the named flag in memory only (see ApplyFeatureFlag).
@@ -2314,8 +2355,7 @@ func (c *Config) FeatureFlagScopeOverrides(name string) map[string]bool {
 
 // SetFeatureFlagScope persists an explicit value of name at scope.
 func (c *Config) SetFeatureFlagScope(name, scope string, value bool) error {
-	c.ApplyFeatureFlagScope(name, scope, value)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.ApplyFeatureFlagScope(name, scope, value) })
 }
 
 // ApplyFeatureFlagScope sets name at scope in memory only (see ApplyFeatureFlag).
@@ -2333,8 +2373,7 @@ func (c *Config) ApplyFeatureFlagScope(name, scope string, value bool) {
 // and persists. An emptied flag entry, and then an emptied map, is dropped so
 // the file returns to its previous-version shape.
 func (c *Config) DeleteFeatureFlagScope(name, scope string) error {
-	c.RemoveFeatureFlagScope(name, scope)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.RemoveFeatureFlagScope(name, scope) })
 }
 
 // RemoveFeatureFlagScope deletes name at scope in memory only (see ApplyFeatureFlag).

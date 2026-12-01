@@ -51,10 +51,11 @@ func TestSSHClientPool_GetOrDial_SharesOneClientAcrossCallers(t *testing.T) {
 	}
 }
 
-// TestSSHClientPool_GetOrDial_should_RedialAndCloseOld_When_AddrChanged: a remote
-// edited to a new address must not keep using the connection authenticated for
-// the old one; the pool drops it and dials (and host-key checks) the new address.
-func TestSSHClientPool_GetOrDial_should_RedialAndCloseOld_When_AddrChanged(t *testing.T) {
+// TestSSHClientPool_GetOrDial_should_RedialAndCloseOldOnLastRelease_When_AddrChanged: a
+// remote edited to a new address must not keep using the connection authenticated for
+// the old one. The old connection stays open for holders still using it and is closed
+// when the last one releases it.
+func TestSSHClientPool_GetOrDial_should_RedialAndCloseOldOnLastRelease_When_AddrChanged(t *testing.T) {
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
@@ -67,19 +68,117 @@ func TestSSHClientPool_GetOrDial_should_RedialAndCloseOld_When_AddrChanged(t *te
 		t.Fatalf("GetOrDial() first call error: %v", err)
 	}
 
-	_, err = pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: "127.0.0.1:1"}, &cfg)
-	if err == nil {
+	if _, err = pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: "127.0.0.1:1"}, &cfg); err == nil {
 		t.Fatal("GetOrDial() with a changed addr reused the old pooled client instead of dialing the new address")
 	}
 	if _, ok := pool.Peek(name); ok {
 		t.Error("stale pooled entry survived an address change")
 	}
+
 	done := make(chan struct{})
 	go func() { _ = first.Wait(); close(done) }()
 	select {
 	case <-done:
+		t.Fatal("old client was closed while a holder still used it")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	pool.ReleaseClient(name, first)
+	select {
+	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Error("old client was not closed after the address change")
+		t.Error("old client was not closed after its last release")
+	}
+}
+
+// Release must be identity-keyed: an old holder releasing after the entry was replaced
+// must not decrement the new entry's count.
+func TestSSHClientPool_ReleaseClient_should_NotTouchReplacementEntry(t *testing.T) {
+	srvA, srvB := startTestSSHServer(t), startTestSSHServer(t)
+	cfgA, cfgB := newTestClientConfig(t, srvA.HostKey), newTestClientConfig(t, srvB.HostKey)
+	pool := NewSSHClientPool()
+	name := "swapped"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	oldC, err := pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: srvA.Addr}, &cfgA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newC, err := pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: srvB.Addr}, &cfgB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldC == newC {
+		t.Fatal("changed addr returned the same client")
+	}
+	pool.ReleaseClient(name, oldC)
+	if got := pool.RefCount(name); got != 1 {
+		t.Errorf("RefCount after releasing the OLD holder = %d, want 1 (the new entry's own reference)", got)
+	}
+}
+
+// A changed identity fingerprint (same name, addr and user) re-dials.
+func TestSSHClientPool_GetOrDial_should_Redial_When_FingerprintChanges(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	a, err := pool.GetOrDial(ctx, SSHTarget{Name: "r", Addr: srv.Addr, Fingerprint: "key-1"}, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := pool.GetOrDial(ctx, SSHTarget{Name: "r", Addr: srv.Addr, Fingerprint: "key-2"}, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("a replaced identity reused the old connection")
+	}
+}
+
+// N callers against a black-holed host must each give up at their own deadline, not
+// wait N dial timeouts in a queue.
+func TestSSHClientPool_GetOrDial_should_NotQueueCallersBehindAStalledDial(t *testing.T) {
+	addr, _ := startStallingListener(t)
+	pool := NewSSHClientPool()
+	cfg := ssh.ClientConfig{
+		User: "test",
+		Auth: []ssh.AuthMethod{testClientAuth(t)},
+		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
+			return errors.New("unexpected host key callback")
+		},
+	}
+	const callers = 6
+	start := time.Now()
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+			defer cancel()
+			_, _ = pool.GetOrDial(ctx, SSHTarget{Name: "black-hole", Addr: addr}, &cfg)
+		}()
+	}
+	wg.Wait()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("%d callers took %v against a stalled dial, want about one 400ms budget", callers, elapsed)
+	}
+	pool.mu.Lock()
+	n := len(pool.inflight)
+	pool.mu.Unlock()
+	if n != 0 {
+		// The aborted dial removes itself as soon as the handshake unblocks.
+		time.Sleep(500 * time.Millisecond)
+		pool.mu.Lock()
+		n = len(pool.inflight)
+		pool.mu.Unlock()
+		if n != 0 {
+			t.Errorf("%d in-flight dial entries left behind", n)
+		}
 	}
 }
 

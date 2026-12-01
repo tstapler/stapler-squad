@@ -42,3 +42,32 @@ func TestBeginUpdate_should_RefuseAndReleaseLock_When_ConfigDoesNotParse(t *test
 	require.NoError(t, err, "a refused BeginUpdate must not leave the per-path lock held")
 	txn.Close()
 }
+
+func TestSaveConfig_should_KeepOnlyNewestFiveBackups(t *testing.T) {
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
+	dir, err := GetConfigDir()
+	require.NoError(t, err)
+	path := filepath.Join(dir, ConfigFileName)
+
+	for i := 0; i < 8; i++ {
+		require.NoError(t, os.WriteFile(path, []byte(`{"half": `), 0o644))
+		require.NoError(t, SaveConfig(DefaultConfig()))
+	}
+
+	backups, err := filepath.Glob(path + ".unparsable-*")
+	require.NoError(t, err)
+	assert.Len(t, backups, maxUnparsableBackups)
+}
+
+func TestBeginUpdate_should_NameFileAndRecovery_When_ConfigIsEmpty(t *testing.T) {
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
+	dir, err := GetConfigDir()
+	require.NoError(t, err)
+	path := filepath.Join(dir, ConfigFileName)
+	require.NoError(t, os.WriteFile(path, nil, 0o644))
+
+	_, _, err = BeginUpdate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), path)
+	assert.Contains(t, err.Error(), "move the file aside")
+}

@@ -425,6 +425,18 @@ func (s *SessionService) StartAutonomousDriverForInstance(inst *instance.Instanc
 	s.AutonomousSvc.StartAutonomousDriverForInstance(inst)
 }
 
+// SetReadoptionGate wires the quota admission check for boot re-adoption.
+func (s *SessionService) SetReadoptionGate(fn func() (bool, string)) {
+	s.AutonomousSvc.SetReadoptionGate(fn)
+}
+
+// ReadoptAutonomousDrivers runs the boot re-adoption pass over every poller-tracked
+// instance (see AutonomousOrchestrationService.ReadoptDrivers). Call once after boot wiring.
+func (s *SessionService) ReadoptAutonomousDrivers() {
+	res := s.AutonomousSvc.ReadoptDrivers(s.allInstances())
+	log.Info("[Readoption] boot pass finished", "adopted", res.Adopted, "cleared", res.Cleared, "skipped", res.Skipped)
+}
+
 // StartAutonomousDriverWithTimeout is like StartAutonomousDriverForInstance but
 // uses a configurable startup timeout. Delegates to the autonomous orchestration service.
 func (s *SessionService) StartAutonomousDriverWithTimeout(inst *instance.Instance, startupTimeout time.Duration) {

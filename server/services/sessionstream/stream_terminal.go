@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/tmux"
 
 	"connectrpc.com/connect"
@@ -222,22 +223,20 @@ func (h *Handler) StreamTerminal(
 	// synchronous, best-effort calls with no ordering requirements beyond
 	// mutual exclusion.
 	var sendMu sync.Mutex
-	sendClosed := false
+	var sendClosed atomic.Bool
 	sendLocked := func(msg *sessionv1.TerminalData) error {
 		sendMu.Lock()
 		defer sendMu.Unlock()
-		if sendClosed {
+		if sendClosed.Load() {
 			return context.Canceled
 		}
 		return stream.Send(msg)
 	}
-	// closeSends makes every later send a no-op, so an output goroutine still
-	// blocked in a PTY read can be left behind without racing Connect's teardown.
-	closeSends := func() {
-		sendMu.Lock()
-		sendClosed = true
-		sendMu.Unlock()
-	}
+	// closeSends stops every later send so an output goroutine still blocked in a
+	// PTY read can be left behind. It does not take sendMu (a Send blocked on a slow
+	// client would block it too), so one Send already in flight can still overlap the
+	// return; that Send fails once Connect closes the stream.
+	closeSends := func() { sendClosed.Store(true) }
 	outputDone := make(chan struct{})
 	var paneEOF atomic.Bool // the pane closed on its own (not a client or write failure)
 
@@ -376,14 +375,12 @@ func (h *Handler) StreamTerminal(
 						log.Info("[FlowControl] PTY reading PAUSED", "session", initialMsg.SessionId)
 					}
 				default:
-					// A short deadline on our own dup'd fd (see readFile above)
-					// bounds how long Read can block, so this goroutine notices
-					// streamCtx cancellation promptly instead of potentially
-					// blocking until the next real PTY output — which could
-					// arrive well after the handler has returned and Connect has
-					// closed the stream. Safe to set here because readFile is
-					// exclusively ours; it does not touch ptyFile's poll.FD.
-					_ = readFile.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+					// A read deadline cannot be trusted here: the PTY master is already in
+					// blocking mode (creack/pty calls File.Fd), so Read ignores it. Wait with
+					// poll(2) instead, so the loop re-checks streamCtx/pauseCh at least every 250ms.
+					if ready, waitErr := ptyio.WaitReadable(readFile, 250*time.Millisecond); waitErr == nil && !ready {
+						continue
+					}
 					n, readErr := readFile.Read(buf)
 					if n > 0 {
 						// Update terminal activity timestamps with the output content
@@ -459,14 +456,18 @@ func (h *Handler) StreamTerminal(
 					// ConnectRPC returns io.EOF or various "stream ended" errors
 					errStr := receiveErr.Error()
 					// connect reports a client half-close as "unknown: EOF" wrapping io.EOF.
-					if errors.Is(receiveErr, io.EOF) ||
-						receiveErr == context.Canceled ||
+					if errors.Is(receiveErr, io.EOF) {
+						// Half-close: the client is done sending but is still reading, so
+						// keep streaming until the pane ends or its context does.
+						return
+					}
+					if receiveErr == context.Canceled ||
 						receiveErr == context.DeadlineExceeded ||
 						errStr == "EOF" ||
 						errStr == "stream ended" ||
 						strings.Contains(errStr, "stream closed") ||
 						strings.Contains(errStr, "connection closed") {
-						// Client closed gracefully: end the stream cleanly.
+						// Client went away: end the stream cleanly.
 						cancel()
 						return
 					}
@@ -476,8 +477,7 @@ func (h *Handler) StreamTerminal(
 				}
 
 				if msg == nil {
-					// Stream ended cleanly
-					cancel()
+					// Treated like a half-close: nothing more to read, keep streaming output.
 					return
 				}
 
@@ -631,10 +631,15 @@ func (h *Handler) StreamTerminal(
 	finish := func(reason string) {
 		cancel()
 		if paneEOF.Load() {
-			// The input goroutine is parked in stream.Receive, which cannot be
-			// interrupted while the client stays connected. Sends are closed below,
-			// so leaving it to fail on its own once the stream ends is race-free.
+			// The input goroutine may be parked in stream.Receive, which cannot be
+			// interrupted while the client stays connected. Join it briefly; if the
+			// client is idle and still open, return anyway (Connect then ends the
+			// stream and the pending Receive fails). That last case is a Receive
+			// concurrent with teardown, accepted so a dead pane cannot pin the handler.
 			log.Info("StreamTerminal: pane closed; ending stream", "session", initialMsg.SessionId)
+			if !waitWithTimeout(&wg, shutdownWarnAfter) {
+				log.Warn("StreamTerminal: input reader still waiting on the client after pane close", "session", initialMsg.SessionId)
+			}
 		} else {
 			logSlowShutdown(&wg, shutdownWarnAfter, initialMsg.SessionId, reason)
 		}
@@ -657,6 +662,11 @@ func (h *Handler) StreamTerminal(
 		}
 		log.Info("StreamTerminal: context done", "session", initialMsg.SessionId)
 		finish("context done")
+		// A pane that closed because the session was hibernated or paused must not look
+		// like a transient drop: a client that reconnects would wake it again.
+		if paneEOF.Load() && (instance.IsHibernated() || instance.Paused()) {
+			return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("terminal closed: session is hibernated or paused"))
+		}
 		return nil // Clean shutdown
 	case err := <-errCh:
 		log.Error("StreamTerminal error", "session", initialMsg.SessionId, "err", err)

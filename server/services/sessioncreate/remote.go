@@ -166,7 +166,7 @@ func (h *Handler) setupRemoteSessionTarget(
 			errors.New("remote session support is not configured on this server"))
 	}
 
-	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: remote.RemoteAddr(resolvedRemote.Host)}
+	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: remote.RemoteAddr(resolvedRemote.Host), Fingerprint: remote.ConnectionFingerprint(ctx, keyStore, resolvedRemote.IdentityRef)}
 	clientConfig := ssh.ClientConfig{
 		User:            resolvedRemote.User,
 		Auth:            remote.ResolveIdentityAuthMethods(ctx, keyStore, resolvedRemote.IdentityRef),

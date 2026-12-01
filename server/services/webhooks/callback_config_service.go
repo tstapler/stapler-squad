@@ -69,7 +69,11 @@ func (c *CallbackConfigService) UpdateCallbackConfig(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateCallbackConfigRequest],
 ) (*connect.Response[sessionv1.UpdateCallbackConfigResponse], error) {
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	if req.Msg.OnSessionCompleteUrl != nil {
 		url := req.Msg.GetOnSessionCompleteUrl()
@@ -99,7 +103,7 @@ func (c *CallbackConfigService) UpdateCallbackConfig(
 		cfg.Callbacks.OnQueueItemCreatedURL = url
 	}
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 

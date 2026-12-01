@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -332,7 +334,17 @@ func (s *RemoteService) CreateRemote(
 		IdentityRef: name,
 	}
 	cfg.Remotes = append(cfg.Remotes, remote)
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := config.UpdateConfig(func(disk *config.Config) error {
+		if _, ok := disk.RemoteByName(name); ok {
+			return connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("a remote named %q is already configured", name))
+		}
+		disk.Remotes = append(disk.Remotes, remote)
+		return nil
+	}); err != nil {
+		var ce *connect.Error
+		if errors.As(err, &ce) {
+			return nil, ce
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -378,7 +390,16 @@ func (s *RemoteService) DeleteRemote(
 
 	if removedFromConfig {
 		cfg.Remotes = kept
-		if err := config.SaveConfig(cfg); err != nil {
+		if err := config.UpdateConfig(func(disk *config.Config) error {
+			onDisk := make([]config.RemoteConfig, 0, len(disk.Remotes))
+			for _, r := range disk.Remotes {
+				if r.Name != name {
+					onDisk = append(onDisk, r)
+				}
+			}
+			disk.Remotes = onDisk
+			return nil
+		}); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 		}
 	}
@@ -464,6 +485,25 @@ func ResolveIdentityAuthMethods(ctx context.Context, keyStore *sshremote.KeyStor
 		return nil
 	}
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}
+}
+
+// ConnectionFingerprint digests the stored identity behind identityRef so the SSH
+// pool re-dials when the key under an unchanged remote name is replaced.
+func ConnectionFingerprint(ctx context.Context, keyStore *sshremote.KeyStore, identityRef string) string {
+	if identityRef == "" || keyStore == nil {
+		return identityRef
+	}
+	kind, value, err := keyStore.GetIdentity(ctx, identityRef)
+	if err != nil {
+		return identityRef + "\x00missing"
+	}
+	sum := sha256.New()
+	sum.Write([]byte(identityRef))
+	sum.Write([]byte{0})
+	fmt.Fprint(sum, kind)
+	sum.Write([]byte{0})
+	sum.Write(value)
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // hostKeyAwareErrorMessage renders err for TestRemoteConnectionResponse's
@@ -559,7 +599,7 @@ func BuildRemoteHealthProber(
 	keyStore *sshremote.KeyStore,
 	publisher sshremote.HealthEventPublisher,
 ) (*sshremote.RemoteHealthProber, error) {
-	target := sshtransport.SSHTarget{Name: remote.Name, Addr: RemoteAddr(remote.Host)}
+	target := sshtransport.SSHTarget{Name: remote.Name, Addr: RemoteAddr(remote.Host), Fingerprint: ConnectionFingerprint(ctx, keyStore, remote.IdentityRef)}
 	clientConfig := ssh.ClientConfig{
 		User:            remote.User,
 		Auth:            ResolveIdentityAuthMethods(ctx, keyStore, remote.IdentityRef),

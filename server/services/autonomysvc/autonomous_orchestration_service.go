@@ -73,6 +73,10 @@ type AutonomousOrchestrationService struct {
 	// readoptionEnabled reads the autonomous_driver_readoption flag at the instant
 	// of a shutdown stop. Nil means OFF, the shipped default.
 	readoptionEnabled func() bool
+	// readoptionGate defers boot re-adoption while the account-wide quota gate pauses work.
+	readoptionGate func() (allow bool, reason string)
+	// readoptStart replaces the real driver start in tests of the boot re-adoption pass.
+	readoptStart func(*instance.Instance) bool
 
 	// Stall nudge seams; nil values fall back to the config-backed / real ones.
 	stallNudger          StallNudger

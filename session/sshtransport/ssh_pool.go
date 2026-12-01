@@ -26,18 +26,31 @@ type SSHTarget struct {
 	Name string
 	// Addr is the "host:port" dialed over TCP.
 	Addr string
+	// Fingerprint is an opaque digest of everything else that decides whether an
+	// existing connection may be reused (the identity key and host-key pin). Callers
+	// that can change either for a fixed Name must set it; a change re-dials.
+	Fingerprint string
 }
 
 // pooledSSHClient is one entry in SSHClientPool: a dialed *ssh.Client plus
 // the count of callers currently holding a reference to it.
 type pooledSSHClient struct {
+	name     string
 	client   *ssh.Client
 	refCount int
-	// addr and user record what the connection was authenticated against, so a
-	// remote whose address or user was edited does not reuse the old session
-	// (and skip the host-key check the new address would require).
-	addr string
-	user string
+	// key identifies what the connection was authenticated against (address, user and
+	// SSHTarget.Fingerprint), so an edited remote does not reuse the old session and
+	// skip the host-key check the new address would require.
+	key string
+}
+
+// inflightDial is one dial shared by every caller that asked for the same key.
+type inflightDial struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int // +checklocks:SSHClientPool.mu
+	client  *ssh.Client
+	err     error
 }
 
 // SSHClientPool is a reference-counted registry of one shared *ssh.Client
@@ -50,24 +63,31 @@ type pooledSSHClient struct {
 // ssh_pool_test.go's load test for the empirical proof this pool is
 // actually shared under a throttled listener.
 //
-// Concurrent GetOrDial calls for the same not-yet-dialed target.Name
-// queue on a per-name dial slot and re-check the pool, rather than racing
-// independent dials. A pooled client is torn down only in two cases: an
-// explicit Remove (the "remote-config removal" trigger) or a detected dead
-// connection (Client.Wait() returning, spawned as a background watcher at
-// register time) -- the last Release does NOT tear the client down, since
-// the whole point of pooling is that the connection outlives any single
+// Concurrent GetOrDial calls for the same name, address, user and
+// fingerprint share one in-flight dial, bounded by DialTimeout; each caller
+// waits with its own ctx, and the dial is aborted once every waiter has left.
+// A pooled client is torn down in three cases: an explicit Remove (the
+// "remote-config removal" trigger), a detected dead connection
+// (Client.Wait() returning), or replacement by a dial for a changed key,
+// which closes the old connection once its last holder releases it. The
+// last Release of a current entry does NOT tear the client down, since the
+// whole point of pooling is that the connection outlives any single
 // caller's use of it.
 type SSHClientPool struct {
 	mu          sync.Mutex
-	entries     map[string]*pooledSSHClient
-	dialSlots   map[string]chan struct{}      // +checklocks:mu
-	subscribers map[string][]chan *ssh.Client // +checklocks:mu
+	entries     map[string]*pooledSSHClient      // +checklocks:mu
+	retired     map[*ssh.Client]*pooledSSHClient // +checklocks:mu
+	inflight    map[string]*inflightDial         // +checklocks:mu
+	subscribers map[string][]chan *ssh.Client    // +checklocks:mu
 }
 
 // NewSSHClientPool returns an empty pool.
 func NewSSHClientPool() *SSHClientPool {
-	return &SSHClientPool{entries: make(map[string]*pooledSSHClient)}
+	return &SSHClientPool{
+		entries:  make(map[string]*pooledSSHClient),
+		retired:  make(map[*ssh.Client]*pooledSSHClient),
+		inflight: make(map[string]*inflightDial),
+	}
 }
 
 // Subscribe returns a channel that receives name's pooled *ssh.Client every
@@ -146,80 +166,133 @@ func (p *SSHClientPool) notifySubscribers(name string, client *ssh.Client) {
 	}
 }
 
-// Peek returns the currently pooled client for name without dialing,
-// reporting false if no live entry exists. Callers that already hold a
-// reference (via a prior GetOrDial) can use this as a cheap hot-path check
-// that does not touch the dial slot or count as a dial
-// attempt for backoff/circuit-breaker purposes.
-func (p *SSHClientPool) Peek(name string) (*ssh.Client, bool) {
+// GetOrDial returns the shared *ssh.Client for target, dialing a new one
+// (bounded by DialTimeout, and by ctx for this caller's wait) if none matching
+// is pooled yet. Every successful call increments that client's reference
+// count by one; pair it with ReleaseClient (or Release) once done.
+func (p *SSHClientPool) GetOrDial(ctx context.Context, target SSHTarget, config *ssh.ClientConfig) (*ssh.Client, error) {
+	key := dialKey(target, config)
+	for attempt := 0; attempt < 3; attempt++ {
+		if c, ok := p.acquireMatching(target.Name, key); ok {
+			return c, nil
+		}
+		client, err := p.joinDial(ctx, target, config, key)
+		if err != nil {
+			return nil, err
+		}
+		if p.acquireClient(target.Name, client) {
+			return client, nil
+		}
+		// Replaced or evicted between the dial finishing and this caller acquiring it.
+	}
+	return nil, fmt.Errorf("ssh pool: connection to %s kept changing while acquiring it", target.Name)
+}
+
+func dialKey(target SSHTarget, config *ssh.ClientConfig) string {
+	return target.Addr + "\x00" + config.User + "\x00" + target.Fingerprint
+}
+
+// acquireMatching takes a reference on name's current entry when it was dialed for
+// key; an entry for a different key is retired (closed once its holders release it).
+func (p *SSHClientPool) acquireMatching(name, key string) (*ssh.Client, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	e, ok := p.entries[name]
 	if !ok {
 		return nil, false
 	}
+	if e.key != key {
+		p.retireLocked(e)
+		return nil, false
+	}
+	e.refCount++
 	return e.client, true
 }
 
-// GetOrDial returns the shared *ssh.Client for target, dialing a new one
-// (bounded by ctx) if none is pooled yet. Every call -- whether it triggers
-// the dial or coalesces onto an in-flight/existing one -- increments
-// target.Name's reference count by one; callers should pair this with a
-// Release once they're done with the client for now.
-func (p *SSHClientPool) GetOrDial(ctx context.Context, target SSHTarget, config *ssh.ClientConfig) (*ssh.Client, error) {
-	if c, ok := p.peekMatching(target, config); ok {
-		p.acquire(target.Name)
-		return c, nil
-	}
-
-	// Dials for one name are serialized on a per-name slot, and each caller
-	// dials with its own ctx and config: a cancelled first caller cannot fail
-	// the others, and no caller dials with another caller's settings.
-	slot := p.dialSlot(target.Name)
-	select {
-	case slot <- struct{}{}:
-	case <-ctx.Done():
-		return nil, fmt.Errorf("ssh: dial %s: %w", target.Addr, ctx.Err())
-	}
-	defer func() { <-slot }()
-
-	// Re-check: the previous slot holder may have just dialed this target.
-	if c, ok := p.peekMatching(target, config); ok {
-		p.acquire(target.Name)
-		return c, nil
-	}
-	client, err := dialSSHContext(ctx, target.Addr, config)
-	if err != nil {
-		return nil, err
-	}
-	p.register(target, config.User, client)
-	p.acquire(target.Name)
-	return client, nil
-}
-
-// dialSlot returns the one-token semaphore serializing dials for name.
-func (p *SSHClientPool) dialSlot(name string) chan struct{} {
+// acquireClient takes a reference on client if it is still name's current entry.
+func (p *SSHClientPool) acquireClient(name string, client *ssh.Client) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.dialSlots == nil {
-		p.dialSlots = make(map[string]chan struct{})
+	e, ok := p.entries[name]
+	if !ok || e.client != client {
+		return false
 	}
-	ch, ok := p.dialSlots[name]
-	if !ok {
-		ch = make(chan struct{}, 1)
-		p.dialSlots[name] = ch
-	}
-	return ch
+	e.refCount++
+	return true
 }
 
-// register stores a newly-dialed client for name and starts a background
-// watcher that evicts the entry once the connection dies, so the next
-// GetOrDial call redials rather than reusing (or hanging on) a dead client
-// indefinitely.
-func (p *SSHClientPool) register(target SSHTarget, user string, client *ssh.Client) {
-	name := target.Name
+// retireLocked removes e from the current entries. Its connection stays open for
+// holders that still use it and is closed when the last one releases it.
+func (p *SSHClientPool) retireLocked(e *pooledSSHClient) {
+	if p.entries[e.name] == e {
+		delete(p.entries, e.name)
+	}
+	if e.refCount == 0 {
+		go func(c *ssh.Client) { _ = c.Close() }(e.client)
+		return
+	}
+	p.retired[e.client] = e
+}
+
+// joinDial waits for the shared dial of key, starting it if none is running.
+// The dial is bounded by DialTimeout and aborted when its last waiter gives up.
+func (p *SSHClientPool) joinDial(ctx context.Context, target SSHTarget, config *ssh.ClientConfig, key string) (*ssh.Client, error) {
+	flightKey := target.Name + "\x00" + key
 	p.mu.Lock()
-	p.entries[name] = &pooledSSHClient{client: client, addr: target.Addr, user: user}
+	d, running := p.inflight[flightKey]
+	if !running {
+		dialCtx, cancel := context.WithTimeout(context.Background(), DialTimeout)
+		d = &inflightDial{done: make(chan struct{}), cancel: cancel}
+		p.inflight[flightKey] = d
+		go p.runDial(dialCtx, d, flightKey, target, config, key)
+	}
+	d.waiters++
+	p.mu.Unlock()
+
+	select {
+	case <-d.done:
+		return d.client, d.err
+	case <-ctx.Done():
+		p.mu.Lock()
+		d.waiters--
+		last := d.waiters == 0
+		if last && p.inflight[flightKey] == d {
+			// Abandoned: a caller arriving now starts its own dial instead of joining a cancelled one.
+			delete(p.inflight, flightKey)
+		}
+		p.mu.Unlock()
+		if last {
+			d.cancel()
+		}
+		return nil, fmt.Errorf("ssh: dial %s: %w", target.Addr, ctx.Err())
+	}
+}
+
+func (p *SSHClientPool) runDial(ctx context.Context, d *inflightDial, flightKey string, target SSHTarget, config *ssh.ClientConfig, key string) {
+	defer d.cancel()
+	client, err := dialSSHContext(ctx, target.Addr, config)
+	if err == nil {
+		p.register(target.Name, key, client)
+	}
+	p.mu.Lock()
+	d.client, d.err = client, err
+	if p.inflight[flightKey] == d {
+		delete(p.inflight, flightKey)
+	}
+	p.mu.Unlock()
+	close(d.done)
+}
+
+// register stores a newly-dialed client for name, retiring any entry it replaces,
+// and starts a background watcher that evicts the entry once the connection dies,
+// so the next GetOrDial call redials rather than reusing (or hanging on) a dead
+// client indefinitely.
+func (p *SSHClientPool) register(name, key string, client *ssh.Client) {
+	p.mu.Lock()
+	if old, ok := p.entries[name]; ok {
+		p.retireLocked(old)
+	}
+	p.entries[name] = &pooledSSHClient{name: name, client: client, key: key}
 	p.mu.Unlock()
 
 	p.notifySubscribers(name, client)
@@ -234,44 +307,43 @@ func (p *SSHClientPool) register(target SSHTarget, user string, client *ssh.Clie
 	}()
 }
 
-// peekMatching returns the pooled client for target.Name only if it was dialed
-// for the same address and user; a stale entry for an edited remote is evicted.
-func (p *SSHClientPool) peekMatching(target SSHTarget, config *ssh.ClientConfig) (*ssh.Client, bool) {
-	p.mu.Lock()
-	e, ok := p.entries[target.Name]
-	if !ok {
-		p.mu.Unlock()
-		return nil, false
-	}
-	if e.addr == target.Addr && e.user == config.User {
-		c := e.client
-		p.mu.Unlock()
-		return c, true
-	}
-	delete(p.entries, target.Name)
-	p.mu.Unlock()
-	_ = e.client.Close()
-	return nil, false
-}
-
-func (p *SSHClientPool) acquire(name string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if e, ok := p.entries[name]; ok {
-		e.refCount++
-	}
-}
-
-// Release decrements the reference count for name. It never closes the
-// underlying client itself -- per the Design Decision, the last
-// channel/session closing does not tear down the shared connection; only
-// Remove (explicit remote-config removal) or a detected dead connection
-// does.
+// Release decrements the reference count of name's CURRENT entry. Prefer
+// ReleaseClient, which cannot decrement a newer entry that replaced the one the
+// caller acquired. It never closes the current client itself.
 func (p *SSHClientPool) Release(name string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if e, ok := p.entries[name]; ok && e.refCount > 0 {
 		e.refCount--
+	}
+}
+
+// ReleaseClient drops one reference on the entry that owns client, whether it is
+// still current or was retired. A retired connection is closed with its last holder.
+func (p *SSHClientPool) ReleaseClient(name string, client *ssh.Client) {
+	p.mu.Lock()
+	if e, ok := p.entries[name]; ok && e.client == client {
+		if e.refCount > 0 {
+			e.refCount--
+		}
+		p.mu.Unlock()
+		return
+	}
+	e, ok := p.retired[client]
+	if !ok {
+		p.mu.Unlock()
+		return
+	}
+	if e.refCount > 0 {
+		e.refCount--
+	}
+	closeNow := e.refCount == 0
+	if closeNow {
+		delete(p.retired, client)
+	}
+	p.mu.Unlock()
+	if closeNow {
+		_ = client.Close()
 	}
 }
 
@@ -286,20 +358,30 @@ func (p *SSHClientPool) RefCount(name string) int {
 	return 0
 }
 
-// Remove force-closes and evicts the pooled client for name regardless of
-// reference count -- the explicit-remote-config-removal teardown trigger.
-// A no-op returning nil if name has no pooled entry.
+// Remove force-closes the pooled client for name, and any retired connection of
+// that name, regardless of reference count -- the explicit-remote-config-removal
+// teardown trigger. A no-op returning nil if name has no pooled entry.
 func (p *SSHClientPool) Remove(name string) error {
 	p.mu.Lock()
-	e, ok := p.entries[name]
-	if ok {
+	var toClose []*ssh.Client
+	if e, ok := p.entries[name]; ok {
 		delete(p.entries, name)
+		toClose = append(toClose, e.client)
+	}
+	for c, e := range p.retired {
+		if e.name == name {
+			delete(p.retired, c)
+			toClose = append(toClose, c)
+		}
 	}
 	p.mu.Unlock()
-	if !ok {
-		return nil
+	var firstErr error
+	for _, c := range toClose {
+		if err := c.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 	}
-	return e.client.Close()
+	return firstErr
 }
 
 // Evict removes the pooled entry for name only if its current client is
@@ -314,14 +396,31 @@ func (p *SSHClientPool) Evict(name string, client *ssh.Client) {
 
 func (p *SSHClientPool) evictIfCurrent(name string, client *ssh.Client) {
 	p.mu.Lock()
-	e, ok := p.entries[name]
-	if !ok || e.client != client {
+	if e, ok := p.entries[name]; ok && e.client == client {
+		delete(p.entries, name)
+	} else if _, ok := p.retired[client]; ok {
+		delete(p.retired, client)
+	} else {
 		p.mu.Unlock()
 		return
 	}
-	delete(p.entries, name)
 	p.mu.Unlock()
 	_ = client.Close()
+}
+
+// Peek returns the currently pooled client for name without dialing,
+// reporting false if no live entry exists. Callers that already hold a
+// reference (via a prior GetOrDial) can use this as a cheap hot-path check
+// that does not touch the dial machinery or count as a dial
+// attempt for backoff/circuit-breaker purposes.
+func (p *SSHClientPool) Peek(name string) (*ssh.Client, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	e, ok := p.entries[name]
+	if !ok {
+		return nil, false
+	}
+	return e.client, true
 }
 
 // dialSSHContext dials addr over TCP and performs the SSH handshake against

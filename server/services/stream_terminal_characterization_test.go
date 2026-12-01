@@ -479,7 +479,9 @@ func TestStreamTerminalChar_ShouldEndCleanly_When_PaneEOFs(t *testing.T) {
 	assert.False(t, p.inst.HasTerminalViewers())
 }
 
-func TestStreamTerminalChar_ShouldEndCleanly_When_ClientHalfCloses(t *testing.T) {
+// A pane that closes because its session was hibernated ends with a status a client
+// can tell from a transient drop, so it does not reconnect and wake the session.
+func TestStreamTerminalChar_ShouldEndFailedPrecondition_When_PaneClosesOnHibernatedSession(t *testing.T) {
 	t.Parallel()
 	e := newCharEnv(t, true)
 	p := newCharPane(t)
@@ -487,10 +489,38 @@ func TestStreamTerminalChar_ShouldEndCleanly_When_ClientHalfCloses(t *testing.T)
 
 	id := p.inst.Title
 	s := e.open(t, id)
-	p.emit(t, "hi")
-	assert.Equal(t, "hi", s.nextOutput(id, 2))
+	p.emit(t, "x")
+	assert.Equal(t, "x", s.nextOutput(id, 1))
+	instance.SetStatusForTest(t, p.inst, domain.Hibernated, nil)
+	require.NoError(t, p.out.Close())
+	err := e.exit.wait(t)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+}
+
+// A half-close only ends the client's sends: output produced afterwards (such as the
+// echo of its own input) still arrives, and the stream ends when the pane does.
+func TestStreamTerminalChar_ShouldKeepStreamingOutput_When_ClientHalfCloses(t *testing.T) {
+	t.Parallel()
+	e := newCharEnv(t, true)
+	p := newCharPane(t)
+	e.poller.AddInstance(p.inst)
+
+	id := p.inst.Title
+	s := e.open(t, id)
+	s.send(inputFrame(id, "go"))
+	require.Eventually(t, func() bool { return len(p.pm.writes()) == 1 }, charWait, 10*time.Millisecond)
 	require.NoError(t, s.stream.CloseRequest())
-	require.NoError(t, e.exit.wait(t), "a client half-close is not an internal error")
+
+	select {
+	case err := <-e.exit.ch:
+		t.Fatalf("handler returned on client half-close: %v", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	p.emit(t, "echo")
+	assert.Equal(t, "echo", s.nextOutput(id, 4), "output after the half-close must still arrive")
+
+	require.NoError(t, p.out.Close())
+	require.NoError(t, e.exit.wait(t), "the stream ends cleanly on pane EOF")
 	assert.False(t, p.inst.HasTerminalViewers())
 }
 

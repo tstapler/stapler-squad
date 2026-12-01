@@ -246,7 +246,7 @@ func (r *SSHRunner) Dial(ctx context.Context) error {
 // target (dialing through the pool if not already pooled) and returns it.
 // Every successful call increments the pool's reference count for
 // target.Name by one -- callers own exactly one reference per successful
-// client() call and must pool.Release(r.target.Name) exactly once when done
+// client() call and must pool.ReleaseClient(r.target.Name, client) exactly once when done
 // with it (Run/Start do this around each SSH channel they open), matching
 // the Design Decision's "reference-counted... last channel closing does not
 // tear down the client" framing: one reference per open channel, not one
@@ -347,7 +347,7 @@ func (r *SSHRunner) Run(ctx context.Context, dir, name string, args ...string) (
 	if err != nil {
 		return nil, err
 	}
-	defer r.pool.Release(r.target.Name)
+	defer r.pool.ReleaseClient(r.target.Name, client)
 
 	session, err := r.newSession(ctx, client)
 	if err != nil {
@@ -408,7 +408,7 @@ func (r *SSHRunner) Start(ctx context.Context, dir, name string, args ...string)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	release := func() { r.pool.Release(r.target.Name) }
+	release := func() { r.pool.ReleaseClient(r.target.Name, client) }
 
 	session, err := r.newSession(ctx, client)
 	if err != nil {
@@ -508,7 +508,7 @@ func (f *SSHPtyFactory) StartPty(ctx context.Context, ws *pty.Winsize, dir, name
 	if err != nil {
 		return nil, err
 	}
-	release := func() { f.runner.pool.Release(f.runner.target.Name) }
+	release := func() { f.runner.pool.ReleaseClient(f.runner.target.Name, client) }
 
 	sshSession, err := f.runner.newSession(ctx, client)
 	if err != nil {

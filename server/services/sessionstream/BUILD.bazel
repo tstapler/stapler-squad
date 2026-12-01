@@ -33,6 +33,7 @@ go_library(
         "//session/git",
         "//session/instance",
         "//session/markerstore",
+        "//session/ptyio",
         "//session/sshremote",
         "//session/statusmgr",
         "//session/tmux",

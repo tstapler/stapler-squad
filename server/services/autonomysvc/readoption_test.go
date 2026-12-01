@@ -1,0 +1,97 @@
+package autonomysvc
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/autonomous"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+)
+
+type readoptEnv struct {
+	f       *charFixture
+	started []string
+}
+
+func newReadoptEnv(t *testing.T, title string, flagOn bool) *readoptEnv {
+	t.Helper()
+	f := newUnlinkedCharFixtureWithStatus(t, title, domain.Active)
+	f.svc.SetReadoptionEnabled(func() bool { return flagOn })
+	f.inst.SetStartedForTest(true)
+	instance.SetStatusForTest(t, f.inst, domain.Active, nil)
+	env := &readoptEnv{f: f}
+	f.svc.readoptStart = func(i *instance.Instance) bool {
+		env.started = append(env.started, i.Snapshot().Title)
+		return true
+	}
+	return env
+}
+
+func (e *readoptEnv) run() ReadoptionResult {
+	return e.f.svc.ReadoptDrivers([]*instance.Instance{e.f.inst})
+}
+
+func TestReadoptDrivers_should_OnlyLog_When_FlagOff(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-off", false)
+	res := e.run()
+	assert.Empty(t, e.started)
+	assert.Zero(t, res.Adopted)
+	assert.Zero(t, res.Cleared)
+	assert.True(t, e.f.inst.Snapshot().Autonomous.AutonomousMode, "a dry run must leave the mode alone")
+}
+
+func TestReadoptDrivers_should_EndModeAndNotStart_When_SessionIsArchived(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-archived", true)
+	now := time.Now()
+	instance.SetStatusForTest(t, e.f.inst, domain.Active, &now)
+
+	res := e.run()
+	assert.Empty(t, e.started, "an archived session must never be revived")
+	assert.Equal(t, 1, res.Cleared)
+	assert.False(t, e.f.inst.Snapshot().Autonomous.AutonomousMode)
+}
+
+func TestReadoptDrivers_should_EndMode_When_SessionIsNotLive(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-paused", true)
+	instance.SetStatusForTest(t, e.f.inst, domain.Paused, nil)
+
+	res := e.run()
+	assert.Empty(t, e.started)
+	assert.Equal(t, 1, res.Cleared)
+	assert.False(t, e.f.inst.Snapshot().Autonomous.AutonomousMode)
+}
+
+func TestReadoptDrivers_should_DeferAndKeepMode_When_GateDenies(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-gate", true)
+	e.f.svc.SetReadoptionGate(func() (bool, string) { return false, "quota_paused" })
+
+	res := e.run()
+	assert.Empty(t, e.started)
+	assert.Equal(t, 1, res.Skipped["gate_quota_paused"])
+	assert.True(t, e.f.inst.Snapshot().Autonomous.AutonomousMode)
+}
+
+func TestReadoptDrivers_should_StartOnce_When_RunTwice(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-adopt", true)
+	e.f.svc.readoptStart = func(i *instance.Instance) bool {
+		e.started = append(e.started, i.Snapshot().Title)
+		e.f.svc.RegisterDriver(i.Snapshot().Title, autonomous.NewAutonomousDriver(i, nil, "", 1))
+		return true
+	}
+
+	first := e.run()
+	second := e.run()
+	require.Equal(t, 1, first.Adopted)
+	assert.Equal(t, []string{"ro-adopt"}, e.started, "the second pass must not start another driver")
+	assert.Zero(t, second.Adopted)
+	assert.Equal(t, 1, second.Skipped["already_running"])
+}
