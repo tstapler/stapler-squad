@@ -141,7 +141,9 @@ func stampedEntry(ts time.Time) string {
 
 func TestTryExtract_WorktreeSessionTakesNewestOfSeveral(t *testing.T) {
 	t.Parallel()
-	worktree := t.TempDir()
+	// GetEffectiveRootDir resolves symlinks (macOS /var -> /private/var); key the fixture the same way.
+	worktree, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	f := newClaimFixture(t, worktree)
 	f.write(t, claimOther, "{}", 2*time.Second)
 	f.write(t, claimSibling, "{}", time.Second)
