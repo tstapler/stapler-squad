@@ -57,8 +57,8 @@ func readWhenWritten(t *testing.T, path string) string {
 	return string(data)
 }
 
+// Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.
 func TestStart_should_RunProgramInPathResumingTheSession_When_SessionIDKnown(t *testing.T) {
-	t.Parallel()
 	program, record := argsRecorder(t)
 	workDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -82,8 +82,8 @@ func TestStart_should_RunProgramInPathResumingTheSession_When_SessionIDKnown(t *
 	assert.False(t, registered)
 }
 
+// Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.
 func TestStart_should_CaptureTheSessionID_When_SubprocessSendsItsHeader(t *testing.T) {
-	t.Parallel()
 	program := filepath.Join(t.TempDir(), "pi")
 	script := "#!/bin/sh\necho '{\"type\":\"session\",\"id\":\"from-header\"}'\nexec sleep 100\n"
 	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
