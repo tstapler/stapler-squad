@@ -14,13 +14,18 @@ import (
 // FocusWindow
 // ---------------------------------------------------------------------------
 
+// newLocalService returns a service whose callers arrive from loopback.
+func newLocalService() *Service {
+	svc := NewService()
+	svc.PeerAddr = func(connect.AnyRequest) string { return "127.0.0.1:4000" }
+	return svc
+}
+
 // TestFocusWindow_EmptyID verifies that FocusWindow returns CodeInvalidArgument
 // when neither bundle_id nor app_name is provided.
-// The localhost origin check passes because no X-Real-IP / X-Forwarded-For
-// header is set (direct connect path → allowed).
 func TestFocusWindow_EmptyID(t *testing.T) {
 	t.Parallel()
-	svc := NewService()
+	svc := newLocalService()
 
 	_, err := svc.FocusWindow(context.Background(), connect.NewRequest(&sessionv1.FocusWindowRequest{
 		// Both BundleId and AppName intentionally left nil.
@@ -38,7 +43,7 @@ func TestFocusWindow_EmptyID(t *testing.T) {
 // "not supported" message instead.
 func TestFocusWindow_NonDarwinPlatform(t *testing.T) {
 	t.Parallel()
-	svc := NewService()
+	svc := newLocalService()
 
 	appName := "SomeApp"
 	resp, err := svc.FocusWindow(context.Background(), connect.NewRequest(&sessionv1.FocusWindowRequest{

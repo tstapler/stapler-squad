@@ -1,12 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useRef } from "react";
-import { createClient } from "@connectrpc/connect";
-import { NotificationEvent } from "@/gen/session/v1/events_pb";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import type { NotificationEvent } from "@/gen/session/v1/events_pb";
 import { NotificationType } from "@/gen/session/v1/types_pb";
 import { SessionService } from "@/gen/session/v1/session_pb";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
-import { NotificationData } from "@/lib/types/notification";
+import type { NotificationData } from "@/lib/types/notification";
 import { mapNotificationType, mapPriority } from "@/lib/utils/notificationMapping";
 import { TOAST_DEDUP_WINDOW_MS, nativeAutoCloseMs, NATIVE_ACTIONABLE_TTL_MS } from "@/lib/notification-policy";
 import { getConnectTransport } from "@/lib/api/transport";
@@ -42,10 +42,14 @@ async function resolveApproval(approvalId: string, decision: "allow" | "deny"): 
   }
 }
 
+const FOCUS_REMOTE_MESSAGE = "Focus Window works only in a browser on the computer running Stapler Squad.";
+const FOCUS_FAILED_MESSAGE = "Could not focus the window.";
+
 /**
- * Calls the FocusWindow API to bring an application window to front
+ * Calls the FocusWindow API to bring an application window to front.
+ * Resolves to a message for the user when it could not, else undefined.
  */
-async function focusWindow(bundleId?: string, appName?: string): Promise<void> {
+async function focusWindow(bundleId?: string, appName?: string): Promise<string | undefined> {
   if (!bundleId && !appName) return;
 
   try {
@@ -58,12 +62,13 @@ async function focusWindow(bundleId?: string, appName?: string): Promise<void> {
       appName: appName,
     });
 
-    // Check if the server reported a permissions issue
-    if (!response.success && response.message) {
+    if (!response.success) {
       console.warn("Focus window failed:", response.message);
+      return response.message || FOCUS_FAILED_MESSAGE;
     }
   } catch (error) {
     console.warn("Failed to focus window:", error);
+    return ConnectError.from(error).code === Code.PermissionDenied ? FOCUS_REMOTE_MESSAGE : FOCUS_FAILED_MESSAGE;
   }
 }
 
@@ -185,7 +190,12 @@ export function useSessionNotifications(options: UseSessionNotificationsOptions 
         : undefined,
       // Add focus window handler if we have source app info
       onFocusWindow: (sourceApp || sourceBundleId)
-        ? () => focusWindow(sourceBundleId, sourceApp)
+        ? async () => {
+            const problem = await focusWindow(sourceBundleId, sourceApp);
+            if (problem) {
+              addNotification({ sessionId: "", sessionName: "", title: "Focus Window", message: problem, notificationType: "warning" });
+            }
+          }
         : undefined,
       // Attach approve/deny callbacks for tool-use approval requests
       onApprove: approvalId ? () => resolveApproval(approvalId, "allow") : undefined,
