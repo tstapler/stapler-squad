@@ -12,8 +12,10 @@ describe("targetKeyOf", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it("separates later states of a record that names no target", () => {
-    expect(targetKeyOf({ id: "n0", timestamp: 1 })).not.toBe(targetKeyOf({ id: "n0", timestamp: 2 }));
+  it("ignores the timestamp, which a held row keeps while the live record moves on", () => {
+    const held = { id: "n0", timestamp: 1 };
+    const live = { id: "n0", timestamp: 2 };
+    expect(targetKeyOf(held)).toBe(targetKeyOf(live));
   });
 
   it("is stable for the same target", () => {
