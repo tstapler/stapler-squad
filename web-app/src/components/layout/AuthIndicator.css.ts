@@ -7,6 +7,19 @@ import { vars, zIndex } from "@/styles/theme.css";
 const focusRing = { outline: `2px solid ${vars.color.primary}`, outlineOffset: "2px" };
 const HIDE_BELOW = "(max-width: 768px)";
 
+/** Live-shell mount point: a dark surface (the chip uses header tokens) pinned top-right, hidden at 768px and below. */
+export const shellSlot = style({
+  position: "fixed",
+  top: "0.5rem",
+  right: "0.75rem",
+  zIndex: zIndex.dropdown,
+  padding: "0.25rem",
+  background: "rgba(20, 20, 20, 0.98)",
+  borderRadius: "1.25rem",
+  selectors: { "&:empty": { display: "none" } },
+  "@media": { [HIDE_BELOW]: { display: "none" } },
+});
+
 export const wrapper = style({
   position: "relative",
   display: "flex",
