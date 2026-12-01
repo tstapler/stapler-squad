@@ -14,7 +14,8 @@ const loadDialog = (): Promise<DialogModule> => import("./SessionExpiredDialog")
 // Plain React.lazy, not lazyComponent: its stale-chunk recovery would reload the page or hang, dropping drafts.
 // A failed chunk hands the page back and resolves to the fallback bar instead of throwing into the app-wide boundary.
 const SessionExpiredDialog = lazy(() =>
-  loadDialog().catch(() => {
+  loadDialog().catch((err: unknown) => {
+    console.error("session dialog chunk failed", err);
     unlockPage();
     return { default: SessionEndedFallback };
   }),
@@ -26,13 +27,14 @@ const SessionExpiredDialog = lazy(() =>
  * so there is no interactive gap while the dialog chunk loads.
  */
 export function SessionExpiredOverlay() {
-  const { authenticated, expiresInSeconds } = useAuth();
+  const { authEnabled, expiresInSeconds } = useAuth();
   const [openedFrom, setOpenedFrom] = useState<{ element: HTMLElement | null } | null>(null);
   const expires = expiresInSeconds !== undefined;
 
   useEffect(
     () =>
       onSessionExpired(() => {
+        // Relies on the dialog's later handler registration replacing this one ("last registration wins").
         lockPage();
         setOpenedFrom((prev) => prev ?? { element: document.activeElement instanceof HTMLElement ? document.activeElement : null });
       }),
@@ -41,10 +43,10 @@ export function SessionExpiredOverlay() {
 
   // Fetch the dialog ahead of an expiry: at once when the session is known to end, else shortly after sign-in settles.
   useEffect(() => {
-    if (!authenticated) return undefined;
+    if (!authEnabled) return undefined;
     const timer = setTimeout(() => void loadDialog().catch(() => undefined), expires ? 0 : 2000);
     return () => clearTimeout(timer);
-  }, [authenticated, expires]);
+  }, [authEnabled, expires]);
 
   if (!openedFrom) return null;
   return (

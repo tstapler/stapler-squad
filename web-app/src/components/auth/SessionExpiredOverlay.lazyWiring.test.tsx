@@ -61,5 +61,9 @@ describe("SessionExpiredOverlay with the real lazy wiring", () => {
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login?reason=expired&next=%2Fsessions%2Fabc");
     expect(screen.getByLabelText("Omnibar")).toHaveValue("fix login bug");
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    // A live alert, and focus moves to the link because the page behind it is inert.
+    expect(bar).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveFocus();
+    expect(consoleError).toHaveBeenCalledWith(expect.stringContaining("dialog chunk failed"), expect.any(Error));
   });
 });
