@@ -3,6 +3,7 @@ package uploads
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,6 +77,11 @@ func (h *FileUploadHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 
 	var req fileUploadRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "file exceeds 20 MB limit", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}

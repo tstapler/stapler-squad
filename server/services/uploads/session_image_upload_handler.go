@@ -1,9 +1,12 @@
 package uploads
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -89,6 +92,27 @@ func truncateUTF8(s string, n int) string {
 	return s[:n]
 }
 
+// createUpload makes a new file "uploads/<millis>-<random>-name" under root.
+func createUpload(root *os.Root, name string) (*os.File, string, error) {
+	var lastErr error
+	for range 100 {
+		n, err := rand.Int(rand.Reader, big.NewInt(1<<32))
+		if err != nil {
+			return nil, "", err
+		}
+		rel := filepath.Join("uploads", fmt.Sprintf("%d-%s-%s", time.Now().UnixMilli(), n, name))
+		f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, sessionUploadFileMode)
+		if err == nil {
+			return f, rel, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+		lastErr = err
+	}
+	return nil, "", lastErr
+}
+
 // +http: POST /api/v1/upload-image upload:file
 // HandleUpload processes a multipart/form-data POST with fields "session_id" and "file",
 // saves the file to <session_path>/uploads/ and returns the absolute path as JSON.
@@ -122,6 +146,11 @@ func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.
 		return
 	}
 	defer file.Close()
+	// MaxBytesReader leaves room for multipart framing, so the file is checked on its own.
+	if header.Size > sessionUploadMaxBytes {
+		http.Error(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge)
+		return
+	}
 
 	// Read first 512 bytes to detect empty uploads, then seek back so the full
 	// file (including the first 512 bytes) is written to disk.
@@ -179,30 +208,34 @@ func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// The os.Root keeps the write inside the session even if uploads/ is a link.
+	root, err := os.OpenRoot(inst.Path)
+	if err != nil {
+		log.Error("[SessionImageUpload] OpenRoot failed", "dir", inst.Path, "err", err)
+		http.Error(w, "session working directory is not accessible", http.StatusUnprocessableEntity)
+		return
+	}
+	defer func() { _ = root.Close() }()
 	uploadsDir := filepath.Join(inst.Path, "uploads")
-	if err := os.MkdirAll(uploadsDir, sessionUploadDirMode); err != nil {
+	if err := root.MkdirAll("uploads", sessionUploadDirMode); err != nil {
 		log.Error("[SessionImageUpload] MkdirAll failed", "dir", uploadsDir, "err", err)
 		http.Error(w, "failed to create uploads directory", http.StatusInternalServerError)
 		return
 	}
 
-	safeName := sanitizeFilename(header.Filename)
-	ts := time.Now().UnixMilli()
-	pattern := fmt.Sprintf("%d-*-%s", ts, safeName)
-
-	f, err := os.CreateTemp(uploadsDir, pattern)
+	f, relPath, err := createUpload(root, sanitizeFilename(header.Filename))
 	if err != nil {
-		log.Error("[SessionImageUpload] CreateTemp failed", "dir", uploadsDir, "err", err)
+		log.Error("[SessionImageUpload] create failed", "dir", uploadsDir, "err", err)
 		http.Error(w, "failed to save file", http.StatusInternalServerError)
 		return
 	}
-	savedPath := f.Name()
+	savedPath := filepath.Join(inst.Path, relPath)
 
 	// Deferred cleanup on write error — avoids partial files on disk.
 	var writeErr error
 	defer func() {
 		if writeErr != nil {
-			_ = os.Remove(savedPath)
+			_ = root.Remove(relPath)
 		}
 	}()
 
@@ -213,10 +246,6 @@ func (h *SessionImageUploadHandler) HandleUpload(w http.ResponseWriter, r *http.
 		return
 	}
 	_ = f.Close()
-
-	if err := os.Chmod(savedPath, sessionUploadFileMode); err != nil {
-		log.Error("[SessionImageUpload] chmod failed (non-fatal)", "err", err)
-	}
 
 	log.Info("[SessionImageUpload] saved file", "session", sessionID, "path", savedPath)
 

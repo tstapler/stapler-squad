@@ -149,6 +149,7 @@ func (ds *DatabaseService) SwitchDatabase(
 	baseDir := filepath.Join(homeDir, ".stapler-squad")
 
 	// Security: target must be under baseDir
+	targetDir = filepath.Clean(targetDir)
 	if targetDir != baseDir && !strings.HasPrefix(targetDir, baseDir+string(filepath.Separator)) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be under %s", baseDir))
 	}
@@ -193,6 +194,7 @@ func (ds *DatabaseService) MergeDatabase(
 	baseDir := filepath.Join(homeDir, ".stapler-squad")
 
 	// Security: source must be under baseDir
+	sourceDir = filepath.Clean(sourceDir)
 	if sourceDir != baseDir && !strings.HasPrefix(sourceDir, baseDir+string(filepath.Separator)) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source config_dir must be under %s", baseDir))
 	}

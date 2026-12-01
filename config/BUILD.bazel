@@ -51,6 +51,7 @@ go_test(
     name = "config_test",
     srcs = [
         "background_models_test.go",
+        "claude_editable_test.go",
         "claude_test.go",
         "config_alias_test.go",
         "config_categories_test.go",

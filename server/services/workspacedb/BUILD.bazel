@@ -28,6 +28,7 @@ alias(
 go_test(
     name = "workspacedb_test",
     srcs = [
+        "database_paths_test.go",
         "database_service_merge_backlog_test.go",
         "database_service_test.go",
         "testmain_test.go",

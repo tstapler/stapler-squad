@@ -54,8 +54,31 @@ type ConfigFile struct {
 type ClaudeConfigManager struct {
 	// claudeDir is the path to the ~/.claude directory
 	claudeDir string
-	// mu provides thread-safe access to config operations
-	mu sync.RWMutex
+}
+
+// claudeConfigMu is package-wide because a manager is built per request.
+var claudeConfigMu sync.RWMutex //nolint:gochecknoglobals
+
+func (m *ClaudeConfigManager) lock() *sync.RWMutex { return &claudeConfigMu }
+
+// editablePath resolves filename to one of the files ListConfigs offers: a non-hidden
+// regular file directly in claudeDir. A link may be followed (dotfile managers), but
+// not to a hidden file such as .credentials.json.
+func editablePath(claudeDir, filename string) (string, error) {
+	if filename != filepath.Base(filename) || strings.HasPrefix(filename, ".") {
+		return "", fmt.Errorf("%w: %q is not an editable config file", ErrInvalidConfig, filename)
+	}
+	path, err := resolveConfigPath(claudeDir, filename)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
+	}
+	if target, err := filepath.EvalSymlinks(path); err == nil && strings.HasPrefix(filepath.Base(target), ".") {
+		return "", fmt.Errorf("%w: %q links to a hidden file", ErrInvalidConfig, filename)
+	}
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: %q is not a regular file", ErrInvalidConfig, filename)
+	}
+	return path, nil
 }
 
 // NewClaudeConfigManager creates a new ClaudeConfigManager instance
@@ -141,10 +164,10 @@ func resolveConfigPath(claudeDir, filename string) (string, error) {
 // GetConfig reads a specific Claude configuration file by name
 // Common file names include "CLAUDE.md", "settings.json", "agents.md"
 func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+	m.lock().RLock()
+	defer m.lock().RUnlock()
 
-	filePath, err := resolveConfigPath(m.claudeDir, filename)
+	filePath, err := editablePath(m.claudeDir, filename)
 	if err != nil {
 		return nil, err
 	}
@@ -159,8 +182,7 @@ func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
 	}
 
 	// Read file contents
-	// #nosec G304 -- filePath was already validated above via resolveConfigPath,
-	// which rejects any result escaping m.claudeDir.
+	// #nosec G304 -- filePath was already validated above via editablePath.
 	content, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
@@ -176,8 +198,8 @@ func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
 
 // ListConfigs returns all configuration files in the ~/.claude directory
 func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
+	m.lock().RLock()
+	defer m.lock().RUnlock()
 
 	// Check if directory exists
 	if _, err := os.Stat(m.claudeDir); err != nil {
@@ -196,8 +218,12 @@ func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
 
 	configs := make([]ConfigFile, 0, len(entries))
 	for _, entry := range entries {
-		// Skip directories and hidden files
-		if entry.IsDir() || entry.Name()[0] == '.' {
+		// Skip directories and whatever GetConfig would refuse
+		if entry.IsDir() {
+			continue
+		}
+		filePath, err := editablePath(m.claudeDir, entry.Name())
+		if err != nil {
 			continue
 		}
 
@@ -206,9 +232,8 @@ func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
 			continue // Skip files we can't stat
 		}
 
-		filePath := filepath.Join(m.claudeDir, entry.Name())
-		// #nosec G304 -- filePath is built from entry.Name(), enumerated by os.ReadDir
-		// over m.claudeDir itself, not from caller-supplied input.
+		// #nosec G304 -- filePath passed editablePath, and its name was enumerated
+		// from m.claudeDir itself, not caller-supplied input.
 		content, err := os.ReadFile(filePath)
 		if err != nil {
 			continue // Skip files we can't read
@@ -229,8 +254,8 @@ func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
 // It creates a .bak file before writing, and uses a temporary file for atomicity.
 // JSON files are validated before writing to prevent corrupt settings files.
 func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.lock().Lock()
+	defer m.lock().Unlock()
 
 	// Validate JSON content before writing to prevent corrupt settings files.
 	if strings.HasSuffix(filename, ".json") {
@@ -240,7 +265,7 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		}
 	}
 
-	filePath, err := resolveConfigPath(m.claudeDir, filename)
+	filePath, err := editablePath(m.claudeDir, filename)
 	if err != nil {
 		return err
 	}
@@ -278,7 +303,7 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 // copyFile copies a file from src to dst
 func copyFile(src, dst string) error {
 	// #nosec G304 -- copyFile's only caller (UpdateConfig) passes filePath, which was
-	// already validated by resolveConfigPath to stay within m.claudeDir.
+	// already validated by editablePath.
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return fmt.Errorf("failed to read source file: %w", err)

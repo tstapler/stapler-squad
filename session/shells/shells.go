@@ -101,6 +101,47 @@ func (c Shells) GetShellTmuxSessionName(shellID string) (string, bool) {
 	return shell.TmuxSessionName, true
 }
 
+// workingDirFor picks a new shell's directory (SEC-2): the requested one when it is
+// inside the session workspace, otherwise the workspace itself. A relative path is
+// relative to the workspace. Without a workspace it returns "" (tmux's default).
+func (c Shells) workingDirFor(requested string) string {
+	workspace := c.host.Path()
+	if workspace == "" {
+		return ""
+	}
+	workDir := requested
+	if workDir == "" {
+		workDir = c.host.WorkingDir()
+	}
+	if workDir == "" {
+		return workspace
+	}
+	if !filepath.IsAbs(workDir) {
+		workDir = filepath.Join(workspace, workDir)
+	}
+	workDir = filepath.Clean(workDir)
+	if !insideDir(workspace, workDir) {
+		log.Warn("shell working_dir outside session workspace; using session path",
+			"session", c.host.Title(), "requested", workDir, "workspace", workspace)
+		return workspace
+	}
+	return workDir
+}
+
+// insideDir reports whether path exists and, symlinks resolved, is dir or below it.
+func insideDir(dir, path string) bool {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realDir, realPath)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // SpawnShell creates and starts a new shell as an independent sibling tmux session.
 // It persists the shell to the ent repository, registers it in memory, and launches
 // the watchShellExit goroutine.
@@ -109,27 +150,7 @@ func (c Shells) SpawnShell(ctx context.Context, req SpawnShellRequest) (*Shell, 
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
 
-	// Resolve working directory.
-	workDir := req.WorkingDir
-	if workDir == "" {
-		workDir = c.host.WorkingDir()
-		if workDir == "" {
-			workDir = c.host.Path()
-		}
-	}
-
-	// Validate working dir is within session workspace (SEC-2).
-	if workDir != "" {
-		absWork, err := filepath.Abs(workDir)
-		if err == nil {
-			absPath := c.host.Path()
-			if absPath != "" && !strings.HasPrefix(absWork, absPath) {
-				log.Warn("shell working_dir outside session workspace; using session path",
-					"session", c.host.Title(), "requested", workDir, "workspace", absPath)
-				workDir = absPath
-			}
-		}
-	}
+	workDir := c.workingDirFor(req.WorkingDir)
 
 	// Resolve command.
 	command := req.Command

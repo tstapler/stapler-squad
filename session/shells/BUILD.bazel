@@ -32,6 +32,7 @@ go_test(
     srcs = [
         "main_test.go",
         "shells_test.go",
+        "workdir_test.go",
     ],
     embed = [":shells"],
     deps = [

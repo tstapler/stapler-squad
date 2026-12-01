@@ -3,6 +3,7 @@ package claudeconfig
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,8 +16,8 @@ import (
 
 // ConfigService handles Claude configuration file RPC methods.
 //
-// It is dependency-light: each call creates a fresh ClaudeConfigManager so
-// there is no shared state to synchronise.
+// It is dependency-light: each call creates a fresh ClaudeConfigManager, and the
+// managers share one package lock in config.
 type ConfigService struct{}
 
 // NewConfigService creates a ConfigService.
@@ -36,6 +37,9 @@ func (cs *ConfigService) GetClaudeConfig(
 
 	configFile, err := mgr.GetConfig(req.Msg.Filename)
 	if err != nil {
+		if errors.Is(err, config.ErrInvalidConfig) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
 		if strings.Contains(err.Error(), "not found") {
 			return nil, connect.NewError(connect.CodeNotFound, err)
 		}
@@ -100,7 +104,7 @@ func (cs *ConfigService) UpdateClaudeConfig(
 	}
 
 	if err != nil {
-		if strings.Contains(err.Error(), "validation failed") {
+		if errors.Is(err, config.ErrInvalidConfig) || strings.Contains(err.Error(), "validation failed") {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
