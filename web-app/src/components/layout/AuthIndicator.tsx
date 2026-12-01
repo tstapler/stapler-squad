@@ -148,10 +148,21 @@ export function AuthIndicator({ variant = "header", compact = false }: { variant
     } else if (!e.shiftKey && active === stops[stops.length - 1]) {
       e.preventDefault();
       setOpen(false);
-      const outside = Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => !panelEl.contains(n) && !n.closest("[hidden]"));
-      const next = outside[outside.indexOf(chipRef.current as HTMLElement) + 1];
-      next?.focus();
-      if (!next || document.activeElement !== next) chipRef.current?.focus();
+      const chipEl = chipRef.current;
+      const outside = Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (n) => !panelEl.contains(n) && !n.closest("[hidden], [inert]") && getComputedStyle(n).visibility !== "hidden",
+      );
+      const at = chipEl ? outside.indexOf(chipEl) : -1;
+      // First later stop that accepts focus; none (or the chip not found) leaves focus on the chip.
+      let landed = false;
+      for (const n of at >= 0 ? outside.slice(at + 1) : []) {
+        n.focus();
+        if (document.activeElement === n) {
+          landed = true;
+          break;
+        }
+      }
+      if (!landed) chipEl?.focus();
     }
   };
 

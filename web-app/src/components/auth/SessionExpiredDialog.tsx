@@ -10,6 +10,7 @@ import { clockTime } from "@/lib/auth/sessionDisplay";
 import { navigateToLogin } from "@/lib/config";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { actionButton, quietButton } from "./authSurface.css";
+import { lockPage, unlockPage } from "./pageInert";
 import { SessionExpiredBar } from "./SessionExpiredBar";
 import { SignInCommand } from "./SignInCommandLazy";
 import * as styles from "./SessionExpiredOverlay.css";
@@ -22,15 +23,6 @@ const NOT_YET = "Not signed in yet.";
 const UNREACHABLE = "Can't reach the server";
 const METHOD_PHRASE: Partial<Record<AuthMethod, string>> = { local_code: "a sign-in link", passkey: "a passkey", token: "an API token" };
 const FOCUSABLE = 'input, button, a[href], [tabindex="0"]';
-
-const INERT_TARGETS = "header, main, nav";
-
-/** Marks the page chrome inert while the dialog is open; inert keeps the DOM, so drafts survive. Returns the undo. */
-function makePageInert(): () => void {
-  const marked = Array.from(document.querySelectorAll<HTMLElement>(INERT_TARGETS)).filter((el) => !el.hasAttribute("inert"));
-  marked.forEach((el) => el.setAttribute("inert", ""));
-  return () => marked.forEach((el) => el.removeAttribute("inert"));
-}
 
 /**
  * Modal alertdialog shown in place when the session ends (a 401 or a confirmed expiry). It never
@@ -52,12 +44,6 @@ export function SessionExpiredDialog({ openedFrom }: { openedFrom: HTMLElement |
   const dialogRef = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const reloaded = useRef(false);
-  const releaseInert = useRef<(() => void) | null>(null);
-
-  const unlockPage = useCallback(() => {
-    releaseInert.current?.();
-    releaseInert.current = null;
-  }, []);
 
   useEffect(
     () =>
@@ -73,10 +59,10 @@ export function SessionExpiredDialog({ openedFrom }: { openedFrom: HTMLElement |
 
   useEffect(() => {
     if (phase !== "open") return undefined;
-    releaseInert.current = makePageInert();
+    lockPage();
     headingRef.current?.focus();
     return unlockPage;
-  }, [phase, unlockPage]);
+  }, [phase]);
 
   const check = useCallback(
     async (manual: boolean) => {

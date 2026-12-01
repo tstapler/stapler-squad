@@ -22,6 +22,11 @@ jest.mock("@/lib/auth/passkey", () => ({ loginWithPasskey: jest.fn(), registerPa
 const LIVE = "[aria-live], [role=status], [role=alert], [role=log]";
 const regionIds = () => Array.from(document.querySelectorAll(LIVE)).map((el) => el.getAttribute("data-testid") ?? el.id).sort();
 
+// Warm the lazy chunks so no test depends on a cold import finishing inside a findBy timeout.
+beforeAll(async () => {
+  await Promise.all([import("../SessionExpiredDialog"), import("../SignInCommand")]);
+});
+
 beforeEach(() => {
   markSessionAuthenticated();
   window.localStorage.clear();
@@ -51,7 +56,7 @@ describe("live region inventory (UX-67, Jest half)", () => {
 
       expect(announcements).toEqual(["Session ends in 10 minutes", "Session ends in 2 minutes"]);
       fireEvent.click(screen.getByRole("button", { name: "Show sign-in command" }));
-      await screen.findByTestId("copy-status", {}, { timeout: 5000 });
+      await screen.findByTestId("copy-status");
       expect(regionIds()).toEqual(["copy-status", "expiry-announcer"]);
       expect(screen.getByTestId("copy-status")).toBeEmptyDOMElement();
     } finally {
@@ -70,7 +75,7 @@ describe("live region inventory (UX-67, Jest half)", () => {
     act(() => {
       runSessionExpired("expired", "/x", jest.fn());
     });
-    await screen.findByTestId("overlay-command", {}, { timeout: 5000 });
+    await screen.findByTestId("overlay-command");
     expect(regionIds()).toEqual(["copy-status", "overlay-check-status"]);
   });
 

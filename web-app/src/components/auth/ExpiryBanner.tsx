@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock } from "lucide-react";
 import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
-import { AUTH_CHIP_SELECTOR, clockTime, expiryDate, hasCountdown } from "@/lib/auth/sessionDisplay";
+import { clockTime, expiryDate, focusAuthChipOrMain, hasCountdown } from "@/lib/auth/sessionDisplay";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { visuallyHidden } from "@/styles/a11y.css";
 import { SignInCommand } from "./SignInCommandLazy";
@@ -81,8 +81,8 @@ export function ExpiryBanner({ onAnnounce }: { onAnnounce?: (text: string) => vo
     const hadFocus = document.activeElement === dismissRef.current;
     setDismissed((prev) => new Set(prev).add(threshold));
     if (!hadFocus) return;
-    // The chip is not rendered below 900px; the main region is the next sensible home for focus.
-    (document.querySelector<HTMLElement>(AUTH_CHIP_SELECTOR) ?? document.getElementById("main-content"))?.focus();
+    // The header chip is not rendered below 900px; the main region is the next sensible home for focus.
+    focusAuthChipOrMain();
   }, [threshold]);
 
   return (

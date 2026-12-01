@@ -31,8 +31,8 @@ function expire() {
 /** The dialog and its sign-in command are lazy chunks: wait for them. */
 async function expireAndLoad(command = true) {
   expire();
-  await screen.findByRole("alertdialog", {}, { timeout: 5000 });
-  if (command) await screen.findByTestId("overlay-command", {}, { timeout: 5000 });
+  await screen.findByRole("alertdialog");
+  if (command) await screen.findByTestId("overlay-command");
 }
 
 function advance(seconds: number) {
@@ -110,6 +110,11 @@ const cases: DeadEndCase[] = [
     },
   },
 ];
+
+// Warm the lazy chunks so no test depends on a cold import finishing inside a findBy timeout.
+beforeAll(async () => {
+  await Promise.all([import("../SessionExpiredDialog"), import("../SignInCommand")]);
+});
 
 beforeEach(() => {
   markSessionAuthenticated();

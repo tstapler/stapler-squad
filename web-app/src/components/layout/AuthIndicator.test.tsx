@@ -37,6 +37,11 @@ function Harness() {
 
 const chip = () => screen.getByRole("button", { name: /Open account menu/ });
 
+// Warm the lazy chunks so no test depends on a cold import finishing inside a timeout.
+beforeAll(async () => {
+  await Promise.all([import("@/components/auth/SignInCommand"), import("@/lib/auth/SessionClockDriver")]);
+});
+
 beforeEach(() => {
   mockAuth = signedIn();
   window.localStorage.clear();
@@ -341,6 +346,36 @@ describe("AuthIndicator drawer variant", () => {
     expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
     await user.tab();
     expect(screen.getByRole("button", { name: "elsewhere" })).toHaveFocus();
+    expect(chip()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("AuthIndicator_should_SkipInertAndHiddenStops_When_TabbingOutOfDrawerPanel", async () => {
+    const user = userEvent.setup();
+    mockAuth = signedIn({ expiresInSeconds: 540 });
+    render(
+      <SessionClockProvider expiresInSeconds={mockAuth.expiresInSeconds} anchorKey={1} confirm={async () => true}>
+        <nav>
+          <AuthIndicator variant="drawer" />
+        </nav>
+        <div data-testid="inert-zone">
+          <button type="button">inert stop</button>
+        </div>
+        <button type="button" style={{ visibility: "hidden" }}>
+          invisible stop
+        </button>
+        <button type="button">real stop</button>
+      </SessionClockProvider>,
+    );
+    screen.getByTestId("inert-zone").setAttribute("inert", "");
+    await user.click(chip());
+    act(() => chip().focus());
+
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    await user.tab();
+
+    expect(screen.getByRole("button", { name: "real stop" })).toHaveFocus();
     expect(chip()).toHaveAttribute("aria-expanded", "false");
   });
 
