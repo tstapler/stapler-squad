@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 // GetReviewQueue returns the review queue for this instance.
@@ -118,7 +119,7 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		prevMeaningful := s.inst.LastMeaningfulOutput
 		changed := updateReviewTimestamps(&s.inst.ReviewState, content, filteredContent, shouldUpdateMeaningful, s.inst.Title)
 		if changed && !s.inst.LastMeaningfulOutput.Equal(prevMeaningful) {
-			s.inst.touchLocked(SessionEventOutput, s.inst.LastMeaningfulOutput)
+			s.inst.touchLocked(sessionevents.SessionEventOutput, s.inst.LastMeaningfulOutput)
 		}
 		var snap *domain.InstanceSnapshot
 		if changed {

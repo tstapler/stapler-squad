@@ -1,4 +1,4 @@
-package instance
+package repopath
 
 import (
 	"context"
@@ -521,9 +521,9 @@ type WorktreeInfo struct {
 	GitHubHost string
 }
 
-// isEmptyDetection reports the zero result DetectWorktree returns for a path
+// IsEmptyDetection reports the zero result DetectWorktree returns for a path
 // with no .git (or no readable remote and not a worktree).
-func (w *WorktreeInfo) isEmptyDetection() bool {
+func (w *WorktreeInfo) IsEmptyDetection() bool {
 	return w == nil || (!w.IsWorktree && w.MainRepoRoot == "" && w.RemoteURL == "" && w.GitHubOwner == "")
 }
 
@@ -727,12 +727,6 @@ func ResolveMainRepoRoot(repoPath string) (string, error) {
 		return mainRepo, nil
 	}
 	return resolved, nil
-}
-
-// WorkspaceKey returns this instance's workspace identity. See the package-level
-// WorkspaceKey function for the derivation rules.
-func (i *Instance) WorkspaceKey() string {
-	return domain.WorkspaceKey(i.GitHubOwner, i.GitHubRepo, i.MainRepoPath, i.Path)
 }
 
 // ResolveBranchTip resolves branch to its commit SHA in repoPath. Worktrees share one ref

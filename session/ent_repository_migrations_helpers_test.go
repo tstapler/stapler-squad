@@ -3,8 +3,8 @@ package session
 import (
 	"context"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/migrations"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // The per-migration tests drive the leaf package's exported run functions with
@@ -26,7 +26,7 @@ func runGitHubPRURLBackfill(ctx context.Context, er *EntRepository) error {
 }
 
 func runBacklogItemRepoPathCanonicalizationBackfill(ctx context.Context, er *EntRepository) error {
-	return migrations.BacklogItemRepoPathCanonicalization(ctx, migrationEnv(er), instance.ResolveMainRepoRoot)
+	return migrations.BacklogItemRepoPathCanonicalization(ctx, migrationEnv(er), repopath.ResolveMainRepoRoot)
 }
 
 func runBacklogItemLegacyImportExternalBackfill(ctx context.Context, er *EntRepository) error {

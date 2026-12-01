@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 type lockCheckingFake struct {
@@ -30,7 +31,7 @@ func (f *lockCheckingFake) observe() {
 func (f *lockCheckingFake) PersistTurnEnded(string, domain.TurnEnded) error { f.observe(); return nil }
 
 type fakeRecorder struct {
-	NoopSessionEventRecorder
+	sessionevents.NoopSessionEventRecorder
 	lockCheckingFake
 }
 

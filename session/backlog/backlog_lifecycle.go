@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -1699,7 +1700,7 @@ func (l *BacklogLifecycleListener) resolveLatestWorkCommit(ctx context.Context, 
 // ResolveBranchTip resolves branch to its commit SHA in repoPath. Worktrees share one ref
 // store, so repoPath may be any checkout of the repo. An absent branch is an error.
 func ResolveBranchTip(ctx context.Context, repoPath, branch string) (string, error) {
-	return instance.ResolveBranchTip(ctx, repoPath, branch)
+	return repopath.ResolveBranchTip(ctx, repoPath, branch)
 }
 
 // transitionBouncingItemToDone moves an item reconcileBouncingItems has

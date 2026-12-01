@@ -77,6 +77,7 @@ var allowedImports = map[string]map[string]string{
 		modulePrefix + "session/hostclaim":         "claim verdict values",
 		modulePrefix + "session/instance":          "instance types",
 		modulePrefix + "session/itemlink":          "item-link ownership resolution",
+		modulePrefix + "session/repopath":          "repo path and GitHub ref resolution",
 		modulePrefix + "session/terminalstate":     "terminal-status predicate",
 	},
 	"mcpkit": {

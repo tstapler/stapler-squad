@@ -41,6 +41,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
@@ -1725,7 +1726,7 @@ func resolveSessionPath(repoPath, slug, baseBranch string) (worktreePath string,
 		return wt, true, nil
 	}
 
-	resolvedRepo, pathErr := instance.ResolveSessionPath(repoPath)
+	resolvedRepo, pathErr := repopath.ResolveSessionPath(repoPath)
 	if pathErr != nil {
 		return "", false, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid repo_path: %w", pathErr))
 	}

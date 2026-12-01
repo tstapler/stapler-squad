@@ -2,7 +2,7 @@ package historyadapters
 
 import (
 	"encoding/json"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"testing"
 )
 
@@ -22,12 +22,12 @@ func TestInhibitionEngine(t *testing.T) {
 	t.Run("SanitizeTurn redacts CanonicalBlocks", func(t *testing.T) {
 		rawArgs := json.RawMessage(`{"token": "Bearer secret_token_value", "public": "hello"}`)
 
-		turn := instance.CanonicalTurn{
-			Role: instance.RoleUser,
-			Blocks: []instance.CanonicalBlock{
-				instance.NewTextBlock("Here is password=secretpassword123"),
-				instance.NewToolUseBlock("tool-1", "test_tool", rawArgs),
-				instance.NewToolResultBlock("tool-1", "test_tool", "Result with sk-abcdefghijklmnopqrstuvwxyz", false),
+		turn := canonical.CanonicalTurn{
+			Role: canonical.RoleUser,
+			Blocks: []canonical.CanonicalBlock{
+				canonical.NewTextBlock("Here is password=secretpassword123"),
+				canonical.NewToolUseBlock("tool-1", "test_tool", rawArgs),
+				canonical.NewToolResultBlock("tool-1", "test_tool", "Result with sk-abcdefghijklmnopqrstuvwxyz", false),
 			},
 		}
 
