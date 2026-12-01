@@ -1,0 +1,154 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import * as fs from "fs";
+import * as path from "path";
+import { signInCommand } from "@/lib/auth/signInCommand";
+import type { AuthContextValue } from "@/lib/contexts/AuthContext";
+import { ExpiryBanner } from "./ExpiryBanner";
+import { WithClock, signedInAuth } from "./authTestSupport";
+
+let mockAuth: AuthContextValue;
+
+jest.mock("@/lib/nav", () => jest.requireActual("@/lib/nav/impl.memory"));
+jest.mock("@/lib/contexts/AuthContext", () => ({ useAuth: () => mockAuth }));
+
+function Banner({ anchorKey = 1 }: { anchorKey?: number }) {
+  return (
+    <WithClock auth={mockAuth} anchorKey={anchorKey}>
+      <ExpiryBanner />
+    </WithClock>
+  );
+}
+
+const advance = (seconds: number) =>
+  act(() => {
+    jest.advanceTimersByTime(seconds * 1000);
+  });
+const announcer = () => screen.getByTestId("expiry-announcer");
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  mockAuth = signedInAuth({ expiresInSeconds: 700 });
+  window.localStorage.clear();
+});
+afterEach(() => jest.useRealTimers());
+
+describe("ExpiryBanner", () => {
+  it("ExpiryBanner_should_AppearAtTenMinutesAndUpdateAtTwo_When_FakeTimersAdvance", () => {
+    render(<Banner />);
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+    const before = document.activeElement;
+
+    advance(100);
+
+    expect(screen.getByTestId("expiry-banner")).toHaveTextContent("Session ends in 10 minutes");
+    expect(screen.getByRole("button", { name: "Show sign-in command" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    expect(announcer()).toHaveTextContent("Session ends in 10 minutes");
+    expect(document.activeElement).toBe(before);
+
+    advance(480);
+
+    expect(screen.getByTestId("expiry-banner")).toHaveTextContent("Session ends in 2 minutes");
+    expect(announcer()).toHaveTextContent("Session ends in 2 minutes");
+  });
+
+  it("ux39_should_ChangeAnnouncerTwiceOnly_When_MinutesTick", () => {
+    render(<Banner />);
+    const texts: string[] = [];
+    const observer = new MutationObserver(() => texts.push(announcer().textContent ?? ""));
+    observer.observe(announcer(), { childList: true, characterData: true, subtree: true });
+
+    for (let i = 0; i < 12; i += 1) {
+      advance(60);
+      texts.push(...observer.takeRecords().map(() => announcer().textContent ?? ""));
+    }
+
+    expect(texts).toEqual(["Session ends in 10 minutes", "Session ends in 2 minutes"]);
+  });
+
+  it("ExpiryBanner_should_NeverRender_When_TokenMethodOrOver48h", () => {
+    mockAuth = signedInAuth({ method: "token", expiresInSeconds: undefined });
+    const { rerender } = render(<Banner />);
+    advance(3000);
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+
+    mockAuth = signedInAuth({ expiresInSeconds: 49 * 3600 });
+    rerender(<Banner anchorKey={2} />);
+    advance(3000);
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+    expect(announcer()).toBeEmptyDOMElement();
+  });
+
+  it("ux40_should_ReshowAtTwoMinutes_When_TenMinuteDismissed", () => {
+    render(<Banner />);
+    advance(100);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+    advance(300);
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+    advance(180);
+
+    expect(screen.getByTestId("expiry-banner")).toHaveTextContent("Session ends in 2 minutes");
+  });
+
+  it("ux40_should_MoveFocusToChip_When_DismissHadFocus", () => {
+    render(
+      <>
+        <button type="button" aria-controls="auth-menu">chip</button>
+        <Banner />
+      </>,
+    );
+    advance(100);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+
+    fireEvent.click(dismiss);
+
+    expect(screen.getByRole("button", { name: "chip" })).toHaveFocus();
+  });
+
+  it("ux41_should_ExpandCommandEqualToSignInCommand_When_ShowCommandPressed", () => {
+    render(<Banner />);
+    advance(100);
+    const toggle = screen.getByRole("button", { name: "Show sign-in command" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("expiry-command").textContent).toBe(signInCommand(window.location.origin, undefined, undefined));
+  });
+
+  it("ux42_should_RefetchBeforeDecidingAndAnnounceExtendedOnce_When_VisibilityAfterSuspend", async () => {
+    mockAuth = signedInAuth({ expiresInSeconds: 1000 });
+    let finish: (v: boolean) => void = () => undefined;
+    (mockAuth.refresh as jest.Mock).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const visibility = jest.spyOn(document, "visibilityState", "get");
+    const { rerender } = render(<Banner />);
+
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    advance(400);
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+
+    expect(mockAuth.refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+
+    mockAuth = signedInAuth({ expiresInSeconds: 3600, refresh: mockAuth.refresh });
+    rerender(<Banner anchorKey={2} />);
+    await act(async () => finish(true));
+
+    expect(screen.queryByTestId("expiry-banner")).toBeNull();
+    expect(announcer().textContent).toMatch(/^Session extended until \d/);
+    visibility.mockRestore();
+  });
+
+  it("ux43_should_NotAnimate_When_StyleSourceRead", () => {
+    const source = fs.readFileSync(path.join(__dirname, "ExpiryBanner.css.ts"), "utf8");
+
+    expect(source).not.toMatch(/transition:|animation:|transform:/);
+    expect(source).toContain("&:focus-visible");
+  });
+});

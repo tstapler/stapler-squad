@@ -58,8 +58,8 @@ interface AuthState {
 }
 
 export interface AuthContextValue extends AuthState {
-  /** Re-check auth status (call after login/register). */
-  refresh: () => Promise<void>;
+  /** Re-check auth status (call after login/register). Resolves to the fresh `authenticated`, or undefined when the fetch failed. */
+  refresh: () => Promise<boolean | undefined>;
   /**
    * Close this tab's sockets, revoke the session, then go to the login page. `ok:false` leaves the page
    * as it is, with its streams already closed: the caller must offer a retry (no reload).
@@ -118,9 +118,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refresh = useCallback(async () => {
-    await fetchStatus();
-  }, [fetchStatus]);
+  const refresh = useCallback(() => fetchStatus(), [fetchStatus]);
 
   const refreshIfDue = useCallback(() => {
     const last = lastFetchAt.current;

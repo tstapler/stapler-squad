@@ -36,7 +36,7 @@ export function CheckingStatus() {
 interface ServerErrorPanelProps {
   errorKind?: AuthStatusErrorKind;
   /** Re-fetches status; the panel disappears when that succeeds. */
-  onRetry: () => Promise<void>;
+  onRetry: () => Promise<unknown>;
 }
 
 /** A failed status fetch: never a sign-in view, because the sign-in mode is unknown. */
