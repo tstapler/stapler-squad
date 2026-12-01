@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 )
 
 const triageGateNoteAuthor = "Triage gate"
@@ -74,6 +75,9 @@ func itemTriageInputHash(item *backlogdto.BacklogItemData) string {
 // newItemTriageSkipReason returns why a freshly created item needs no triage call ("" = run):
 // it already carries acceptance criteria or an approved plan.
 func newItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return "" // an epic always runs its planner, whatever criteria it already carries
+	}
 	if criteria, _ := item.AcceptanceCriteria.Parse(); len(criteria) > 0 {
 		return "item already has acceptance criteria"
 	}

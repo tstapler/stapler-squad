@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/ent/backlogitem"
 	"github.com/tstapler/stapler-squad/session/ent/backlogstatusevent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 )
 
 // IntegrationCheckACPrefix marks an epic acceptance criterion whose remainder is the end-to-end check command.
@@ -157,6 +158,8 @@ func (b *Backlog) CreateIntegrationChild(ctx context.Context, epicID string, sib
 		SetSkipPlanning(true).
 		SetAutoSpawnSession(true).
 		SetIsIntegrationChild(true).
+		SetParentID(parsedEpic).
+		SetItemSubtype(epicplan.SubtypeIntegration).
 		SetLabels([]string{"integration-check"}).
 		Save(ctx)
 	if err != nil {

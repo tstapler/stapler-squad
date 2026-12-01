@@ -1080,6 +1080,14 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 	sortBy, _ := args["sort_by"].(string)
 	includeTerminal, _ := args["include_terminal"].(bool)
 	includeArchived, _ := args["include_archived"].(bool)
+	parentID, _ := args["parent_id"].(string)
+	if parentID != "" {
+		if err := validateUUID(parentID); err != nil {
+			return errResult(ErrInvalidArgument, "parent_id: "+err.Error(), ""), nil
+		}
+		// An epic's readback must show finished children too.
+		includeTerminal, includeArchived = true, true
+	}
 
 	limit := 10
 	if lf, ok := args["limit"].(float64); ok && lf > 0 {
@@ -1103,6 +1111,7 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 		SortBy:          sortBy,
 		IncludeTerminal: includeTerminal,
 		IncludeArchived: includeArchived,
+		ParentId:        parentID,
 	}))
 	if err != nil {
 		return errResult(ErrInternalError, fmt.Sprintf("failed to list backlog items: %v", err), ""), nil
@@ -1123,6 +1132,11 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 			Status:    item.Status,
 			Priority:  int(item.Priority),
 			CreatedAt: createdAt,
+
+			ItemType:    item.ItemType,
+			ItemSubtype: item.ItemSubtype,
+			ParentID:    item.ParentId,
+			NeedsSplit:  item.NeedsSplit,
 		}
 	}
 
@@ -2447,7 +2461,7 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 	if bad != nil {
 		return bad, nil
 	}
-	created, err := h.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+	data := backlogdto.BacklogItemData{
 		Title:              title,
 		Description:        description,
 		AcceptanceCriteria: acJSON,
@@ -2457,9 +2471,20 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 		BaseBranch:         baseBranch,
 		Category:           category,
 		Notes:              notes,
-	})
+	}
+	isEpicItem, errRes := h.applyEpicCreateArgs(ctx, args, &data)
+	if errRes != nil {
+		return errRes, nil
+	}
+	created, err := h.storage.CreateBacklogItem(ctx, data)
 	if err != nil {
 		return errResult(ErrInternalError, fmt.Sprintf("create backlog item: %v", err), ""), nil
+	}
+	if isEpicItem && h.backlogSvc != nil {
+		h.backlogSvc.AfterEpicItemCreated(ctx, created)
+	}
+	if created.ParentID != "" {
+		skipTriage = true // an epic child carries its own objective and criteria: the planner already did the thinking
 	}
 
 	log.InfoLog().Printf("[mcp:create_backlog_item] session=%s item=%s title=%q", callerUUID, created.ID, created.Title)
@@ -2492,6 +2517,46 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 	return mcpgo.NewToolResultText(fmt.Sprintf(
 		"Created backlog item %s: %q (status: idea, priority: P%d).%s%s", created.ID, created.Title, created.Priority, depNote, triageNote,
 	)), nil
+}
+
+// applyEpicCreateArgs reads the epic-decomposition arguments of create_backlog_item into data and
+// has the backlog service validate them. isEpicItem reports whether data is an epic or an epic child.
+func (h *backlogHandlers) applyEpicCreateArgs(ctx context.Context, args map[string]any, data *backlogdto.BacklogItemData) (isEpicItem bool, errRes *mcpgo.CallToolResult) {
+	data.ItemType, _ = args["item_type"].(string)
+	data.ParentID, _ = args["parent_id"].(string)
+	data.ItemSubtype, _ = args["item_subtype"].(string)
+	data.DiscoveredFromItemID, _ = args["discovered_from_item_id"].(string)
+	for _, id := range []string{data.ParentID, data.DiscoveredFromItemID} {
+		if id != "" {
+			if err := validateUUID(id); err != nil {
+				return false, errResult(ErrInvalidArgument, err.Error(), "")
+			}
+		}
+	}
+	if raw, ok := args["file_boundaries"].([]any); ok {
+		for _, v := range raw {
+			if s, ok := v.(string); ok {
+				data.FileBoundaries = append(data.FileBoundaries, s)
+			}
+		}
+	}
+	if f, ok := args["epic_concurrency_cap"].(float64); ok {
+		data.EpicConcurrencyCap = int(f)
+	}
+	if f, ok := args["epic_budget_tokens"].(float64); ok {
+		data.EpicBudgetTokens = int64(f)
+	}
+	isEpicItem = data.ItemType != "" || data.ParentID != "" || data.DiscoveredFromItemID != "" || data.ItemSubtype != ""
+	if !isEpicItem {
+		return false, nil
+	}
+	if h.backlogSvc == nil {
+		return false, errResult(ErrInternalError, "backlog service unavailable on this server configuration", "")
+	}
+	if err := h.backlogSvc.NormalizeEpicItem(ctx, data); err != nil {
+		return false, errResult(ErrInvalidArgument, err.Error(), "An epic child needs a valid parent_id (an epic), and item_subtype must be contract, tracer_bullet or slice.")
+	}
+	return true, nil
 }
 
 // importGitHubIssue creates a backlog item pre-populated from a GitHub issue,
@@ -3130,6 +3195,9 @@ func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 			mcpgo.WithBoolean("include_archived",
 				mcpgo.Description("Include 'archived' items in the default (no explicit status filter) result set"),
 			),
+			mcpgo.WithString("parent_id",
+				mcpgo.Description("UUID of an epic: list only that epic's children (done and archived included), with their item_subtype and needs_split"),
+			),
 			mcpgo.WithNumber("limit",
 				mcpgo.Description("Max items per page (default 10, max 50)"),
 				mcpgo.DefaultNumber(10),
@@ -3349,6 +3417,33 @@ func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 			),
 			mcpgo.WithBoolean("skip_triage",
 				mcpgo.Description("Skip auto-triage on creation (default false: an item with a repo_path is triaged automatically, same as the web UI's \"New Idea\" form). Set true to leave the item in idea status untouched, e.g. when filing several related items you intend to triage together later."),
+			),
+			mcpgo.WithString("item_type",
+				mcpgo.Description("Set to \"epic\" to create a parent item that a planner session decomposes into child items (routes through the epic_planner pipeline instead of normal triage). Omit for a plain task."),
+				mcpgo.Enum("epic"),
+			),
+			mcpgo.WithNumber("epic_concurrency_cap",
+				mcpgo.Description("Epic only: max children in progress at once (default 3, max 5)."),
+				mcpgo.Min(1),
+				mcpgo.Max(5),
+			),
+			mcpgo.WithNumber("epic_budget_tokens",
+				mcpgo.Description("Epic only: token budget across all children. Exceeding it pauses dispatch and escalates to the owner. Omit for unlimited."),
+				mcpgo.Min(1),
+			),
+			mcpgo.WithString("parent_id",
+				mcpgo.Description("Epic child only: UUID of the epic this item belongs to. The child is made auto-dispatchable and triage is skipped."),
+			),
+			mcpgo.WithString("item_subtype",
+				mcpgo.Description("Epic child only: contract (shared types/interfaces, runs first), tracer_bullet (thinnest end-to-end path, runs first) or slice (everything else, must depend on every contract child)."),
+				mcpgo.Enum("contract", "tracer_bullet", "slice"),
+			),
+			mcpgo.WithArray("file_boundaries",
+				mcpgo.Description("Epic child only: repo-relative files or directories this child may touch. Children with overlapping boundaries never run at the same time."),
+				mcpgo.Items(map[string]any{"type": "string"}),
+			),
+			mcpgo.WithString("discovered_from_item_id",
+				mcpgo.Description("Set by an epic child's session when it discovers work outside its own scope: the new item joins the same epic and triggers a re-plan."),
 			),
 		),
 		h.createBacklogItem,

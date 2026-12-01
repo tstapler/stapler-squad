@@ -14,6 +14,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -35,6 +36,11 @@ type recordingBacklogRPC struct {
 	transitionResp *sessionv1.TransitionBacklogItemStatusResponse
 	claimURLs      []string
 	claimErr       error
+
+	normalized   []backlogdto.BacklogItemData
+	normalizeErr error
+	afterCreated []string
+	ambiguous    []string
 }
 
 var _ BacklogRPC = (*recordingBacklogRPC)(nil)
@@ -69,6 +75,16 @@ func (f *recordingBacklogRPC) RemoveBacklogItemDependency(_ context.Context, r *
 func (f *recordingBacklogRPC) CreateEpicIntegrationChild(_ context.Context, r *connect.Request[sessionv1.CreateEpicIntegrationChildRequest]) (*connect.Response[sessionv1.CreateEpicIntegrationChildResponse], error) {
 	f.epicChildReqs = append(f.epicChildReqs, r.Msg)
 	return connect.NewResponse(&sessionv1.CreateEpicIntegrationChildResponse{Item: &sessionv1.BacklogItem{Id: "child-1"}}), nil
+}
+func (f *recordingBacklogRPC) NormalizeEpicItem(_ context.Context, d *backlogdto.BacklogItemData) error {
+	f.normalized = append(f.normalized, *d)
+	return f.normalizeErr
+}
+func (f *recordingBacklogRPC) AfterEpicItemCreated(_ context.Context, c *backlogdto.BacklogItemData) {
+	f.afterCreated = append(f.afterCreated, c.ID)
+}
+func (f *recordingBacklogRPC) OnChildCriteriaAmbiguous(_ context.Context, c *backlogdto.BacklogItemData, _ string) {
+	f.ambiguous = append(f.ambiguous, c.ID)
 }
 func (f *recordingBacklogRPC) TriggerTriage(_ context.Context, r *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error) {
 	f.triggerReqs = append(f.triggerReqs, r.Msg)

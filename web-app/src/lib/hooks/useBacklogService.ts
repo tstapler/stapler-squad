@@ -300,6 +300,20 @@ export interface BacklogItem {
   isIntegrationChild?: boolean;
   /** On an epic: ID of its integration child; "" or undefined when none. */
   integrationChildId?: string;
+  /** "epic" for a parent a planner decomposes into children; undefined for a plain task. */
+  itemType?: string;
+  /** On an epic child: contract, tracer_bullet, slice or integration. */
+  itemSubtype?: string;
+  /** On an epic child: the epic's ID. */
+  parentId?: string;
+  /** On an epic: the plan revision, starting at 1. */
+  planVersion?: number;
+  /** On an epic (detail responses only): JSON array of {version, reason, changed_children, timestamp}. */
+  planLog?: string;
+  /** On an epic child: failed review repeatedly and triggered a re-plan. */
+  needsSplit?: boolean;
+  /** On an epic: max children in progress at once; 0/undefined = default (3). */
+  epicConcurrencyCap?: number;
   reworkCapOverride?: number;
   /**
    * Per-item, optional soft-budget-warning threshold in USD. Undefined means
@@ -508,6 +522,8 @@ export interface ListBacklogItemsFilter {
    * in (see the backlog page's "Show Archived" toggle).
    */
   includeArchived?: boolean;
+  /** Restrict to the children of this epic. */
+  parentId?: string;
   search?: string;
 }
 
@@ -782,6 +798,13 @@ export function mapBacklogItem(p: BacklogItemProto): BacklogItem {
     reworkCapOverride: p.reworkCapOverride,
     isIntegrationChild: p.isIntegrationChild,
     integrationChildId: p.integrationChildId || undefined,
+    itemType: p.itemType || undefined,
+    itemSubtype: p.itemSubtype || undefined,
+    parentId: p.parentId || undefined,
+    planVersion: p.planVersion || undefined,
+    planLog: p.planLog || undefined,
+    needsSplit: p.needsSplit || undefined,
+    epicConcurrencyCap: p.epicConcurrencyCap || undefined,
     costBudgetThresholdUsd: p.costBudgetThresholdUsd,
     duplicatePending: p.duplicatePending,
     duplicateRef: p.duplicateRef,
@@ -1018,6 +1041,7 @@ export function useBacklogService(): UseBacklogServiceReturn {
           priority: filter?.priorities ?? [],
           includeTerminal: filter?.includeTerminal ?? false,
           includeArchived: filter?.includeArchived ?? false,
+          parentId: filter?.parentId ?? "",
           sortBy: "",
         });
         const items = (resp.items ?? []).map(mapBacklogItem);

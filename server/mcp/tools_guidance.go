@@ -191,7 +191,21 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		}
 		return errResult(ErrInternalError, fmt.Sprintf("create guidance request: %v", err), ""), nil
 	}
+	h.routeEpicChildQuestion(ctx, data, questionText)
 	return okResult(guidanceRequestToResult(data)), nil
+}
+
+// routeEpicChildQuestion tells the epic about a question an epic child's session asked: the first
+// one re-plans the epic, a repeat from the same child escalates to the owner.
+func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *domain.GuidanceRequestData, questionText string) {
+	if h.backlogSvc == nil || h.storage == nil || data == nil || data.ItemID == nil {
+		return
+	}
+	item, err := h.storage.GetBacklogItem(ctx, data.ItemID.String())
+	if err != nil || item.ParentID == "" {
+		return
+	}
+	h.backlogSvc.OnChildCriteriaAmbiguous(ctx, item, questionText)
 }
 
 // createStructuredGuidanceRequest stores in with its validated payload through

@@ -152,6 +152,28 @@ type BacklogItemData struct {
 	IntegrationChildID string
 	// IntegrationFixCount counts fix children spawned for this epic's integration failures.
 	IntegrationFixCount int
+	// ItemType is "" for a plain task or "epic" (session/epicplan.ItemTypeEpic).
+	ItemType string
+	// ItemSubtype is an epic child's role: contract, tracer_bullet, slice or integration.
+	ItemSubtype string
+	// ParentID is an epic child's epic ("" = none).
+	ParentID string
+	// DiscoveredFromItemID is the child whose session discovered this item's work ("" = none).
+	DiscoveredFromItemID string
+	// FileBoundaries are the repo-relative paths this epic child may touch.
+	FileBoundaries []string
+	// PlanVersion is an epic's plan revision, starting at 1.
+	PlanVersion int
+	// PlanLog is an epic's append-only JSON re-plan log (epicplan.AppendLog).
+	PlanLog string
+	// NeedsSplit marks an epic child that failed review repeatedly and triggered a re-plan.
+	NeedsSplit bool
+	// EpicConcurrencyCap is an epic's in-progress child cap; 0 = default.
+	EpicConcurrencyCap int
+	// EpicBudgetTokens is an epic's token budget; 0 = unlimited.
+	EpicBudgetTokens int64
+	// TokenBudgetUsed is the tokens an epic's children have consumed.
+	TokenBudgetUsed int64
 	// CostBudgetThresholdUsd is a per-item, optional soft-budget-warning
 	// threshold in USD. Nil = no threshold configured, no warning ever fires
 	// for this item. Same single-pointer-presence convention as
@@ -331,6 +353,11 @@ type BacklogItemSummary struct {
 	PlanRejectionReason        string                `json:"plan_rejection_reason"`
 	IsIntegrationChild         bool                  `json:"is_integration_child"`
 	IntegrationChildID         string                `json:"integration_child_id"`
+	ItemType                   string                `json:"item_type"`
+	ItemSubtype                string                `json:"item_subtype"`
+	ParentID                   string                `json:"parent_id"`
+	PlanVersion                int                   `json:"plan_version"`
+	NeedsSplit                 bool                  `json:"needs_split"`
 }
 
 // ItemSessionBacklogEntry is a lightweight join record linking a tmux session UUID
@@ -354,6 +381,8 @@ type ItemSessionBacklogEntry struct {
 
 // BacklogItemFilter controls which items ListBacklogItems returns.
 type BacklogItemFilter struct {
+	// ParentID, when non-empty, restricts results to the children of that epic.
+	ParentID string
 	// Statuses restricts results to these statuses. Empty means no restriction.
 	Statuses []string
 	// Priorities restricts results to these priority values. Empty means no restriction.

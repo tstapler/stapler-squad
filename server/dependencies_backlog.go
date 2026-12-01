@@ -85,6 +85,9 @@ func buildBacklogEngines(storage *session.Storage) backlogEngines {
 		if seedErr := pipelinemode.EnsureDefaultSDDPipelineMode(context.Background(), pipelineModeRepo); seedErr != nil {
 			log.Warn("failed to seed default sdd pipeline mode, continuing without it", "err", seedErr)
 		}
+		if seedErr := pipelinemode.EnsureEpicPlannerPipelineMode(context.Background(), pipelineModeRepo); seedErr != nil {
+			log.Warn("failed to seed epic_planner pipeline mode, continuing without it", "err", seedErr)
+		}
 		if cachingPipelineEngine, err := pipeline.NewPipelineEngine(pipelineModeRepo); err != nil {
 			log.Warn("pipelineEngine construction failed; continuing with the default pipeline for all backlog items", "err", err)
 		} else {

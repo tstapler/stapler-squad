@@ -256,6 +256,12 @@ func (s *BacklogService) CreateBacklogItem(
 		Category:               category,
 		Notes:                  req.Msg.Notes,
 		CostBudgetThresholdUsd: req.Msg.CostBudgetThresholdUsd,
+		ItemType:               req.Msg.ItemType,
+		EpicConcurrencyCap:     int(req.Msg.EpicConcurrencyCap),
+		EpicBudgetTokens:       req.Msg.EpicBudgetTokens,
+	}
+	if err := s.NormalizeEpicItem(ctx, &data); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
 	created, err := s.storage.CreateBacklogItem(ctx, data)
@@ -731,6 +737,7 @@ func (s *BacklogService) AddBacklogItemDependency(
 	}
 	if err := s.storage.AddBacklogItemDependency(ctx, edge); err != nil {
 		if errors.Is(err, backlogdto.ErrDependencyCycle) {
+			s.escalateEpicDependencyCycle(ctx, edge)
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("dependency would create a cycle: %w", err))
 		}
 		if errors.Is(err, domain.ErrNotFound) {

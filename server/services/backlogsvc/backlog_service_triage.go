@@ -37,6 +37,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
@@ -81,9 +82,9 @@ func (s *BacklogService) workspacePeersBlockFor(ctx context.Context, repoPath st
 // (research/architecture.md §3).
 func (s *BacklogService) triagePromptFor(item *backlogdto.BacklogItemData, artifactAbsPath string) string {
 	if s.pipelineEngine == nil {
-		return pipeline.BuildHeadlessTriagePrompt(item, artifactAbsPath)
+		return pipeline.BuildHeadlessTriagePrompt(item, artifactAbsPath) + s.epicPromptSuffix(item)
 	}
-	return s.pipelineEngine.TriagePromptFor(item, artifactAbsPath)
+	return s.pipelineEngine.TriagePromptFor(item, artifactAbsPath) + s.epicPromptSuffix(item)
 }
 
 // reviewPromptFor returns s.pipelineEngine.ReviewPromptFor(...) when pipelineEngine is
@@ -539,6 +540,11 @@ func (s *BacklogService) SpawnSessionFromItem(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
 	}
 
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("item %s is an epic: it is decomposed into children, not worked directly", item.ID))
+	}
+
 	// A manual spawn means the operator is retrying: forget any dequeue spawn backoff.
 	if triggeredBy == instance.TriggeredByUser {
 		s.clearDequeueSpawnFailure(ctx, item.ID)
@@ -843,10 +849,21 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 	}
 
 	spawnBlocked := s.dequeueBlockedSet(ctx)
+	epicCache := epicSweepCache{}
 	spawned := 0
 	for _, item := range candidates {
 		if spawned >= freeSlots {
 			break
+		}
+		// An epic is decomposed by its planner, never dispatched as work itself.
+		if item.ItemType == epicplan.ItemTypeEpic {
+			continue
+		}
+		if item.ParentID != "" && !unresolvedBlockers[item.ID] {
+			if hold := s.epicDispatchHold(ctx, &item, epicCache); hold != nil {
+				s.holdEpicChild(ctx, &item, hold)
+				continue
+			}
 		}
 		if claimDedup && s.skipForForeignClaim(ctx, &item, claims) {
 			continue
@@ -864,6 +881,9 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 			spawned++
 			if claimDedup {
 				s.resolveClaimBlockedLogged(ctx, item.ID)
+			}
+			if item.ParentID != "" {
+				s.clearEpicHolds(ctx, item.ID)
 			}
 		}
 	}
@@ -1927,6 +1947,9 @@ func (s *BacklogService) AutoReopenAfterFailedReview(ctx context.Context, itemID
 	sessions, sessErr := s.storage.ListItemSessions(ctx, item.ID)
 	if sessErr != nil {
 		return fmt.Errorf("list sessions for cap check: %w", sessErr)
+	}
+	if item.ParentID != "" {
+		s.maybeFlagNeedsSplit(ctx, item, reviewRoundsWithVerdict(sessions))
 	}
 
 	// Tombstone any work session confirmed dead before checking liveness,

@@ -7,6 +7,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -43,6 +44,12 @@ type BacklogRPC interface {
 	CreateEpicIntegrationChild(context.Context, *connect.Request[sessionv1.CreateEpicIntegrationChildRequest]) (*connect.Response[sessionv1.CreateEpicIntegrationChildResponse], error)
 	TriggerTriage(context.Context, *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error)
 	TransitionBacklogItemStatus(context.Context, *connect.Request[sessionv1.TransitionBacklogItemStatusRequest]) (*connect.Response[sessionv1.TransitionBacklogItemStatusResponse], error)
+	// Epic decomposition: NormalizeEpicItem validates and completes an epic or epic-child item
+	// before it is stored, AfterEpicItemCreated runs the re-plan hook once it exists, and
+	// OnChildCriteriaAmbiguous routes a child's clarification question to its epic.
+	NormalizeEpicItem(ctx context.Context, data *backlogdto.BacklogItemData) error
+	AfterEpicItemCreated(ctx context.Context, created *backlogdto.BacklogItemData)
+	OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, detail string)
 }
 
 // FlowService is the slice of the flow-observability service the flow tools

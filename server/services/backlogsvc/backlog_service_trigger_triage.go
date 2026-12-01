@@ -31,6 +31,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -904,6 +905,11 @@ func (s *BacklogService) TriggerTriage(
 
 		if len(persistFailures) > 0 {
 			s.notifyTriagePersistFailure(persistCtx, itemID, item.Title, persistFailures, statusAdvanced)
+		}
+
+		// An epic's triage is its planner: validate the decomposition it just created.
+		if item.ItemType == epicplan.ItemTypeEpic {
+			s.afterEpicPlannerRan(persistCtx, itemID)
 		}
 
 		// Opt-in: skip the manual "Spawn Session" click when the item is configured to
