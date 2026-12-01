@@ -521,6 +521,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     clearScrollLoadingState();
     setAppScrollbackState({ active: false, program: "" });
     setAtTopVisible(false);
+    setTooManyViewers(false);
     dismissBlockedToast();
     echoGuard.clear();
   }, [clearScrollLoadingState, dismissBlockedToast, echoGuard, scrollbackPager]);
@@ -617,6 +618,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // Task 1.4.5b — the pill never persists past outcome delivery.
     clearScrollLoadingState();
     scrollbackPager.release();
+    // An app-history answer means the server saw a single viewer again.
+    setTooManyViewers(false);
 
     if (frame.program) {
       lastKnownAppProgramRef.current = frame.program;
@@ -698,7 +701,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // is now allowed to proceed. Initial load calls writeInitialContent(); paged
   // loads (subsequent calls with metadata) call prependScrollbackBatch().
   const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number; tooManyViewers?: boolean }) => {
-    // Inline notice only while the latest response carries the flag; any later response clears it.
+    // Inline notice only while the latest scroll response carries the flag.
     setTooManyViewers(metadata?.tooManyViewers === true);
     // Task 1.4.5b — the pill never persists past outcome delivery, for any
     // outcome including the unchanged tmux-native path.

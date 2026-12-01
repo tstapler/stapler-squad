@@ -881,6 +881,73 @@ describe("TerminalOutput Epic 1.4 — scroll-forward client rendering", () => {
       });
       expect(screen.getByTestId("connection-count-indicator")).not.toHaveAttribute("data-pulse", "true");
     });
+
+    it.each([
+      ["Enter", "{Enter}"],
+      ["Space", " "],
+    ])("announces politely and dismisses from the keyboard with %s", async (_name, key) => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const { callArgs } = await mountAndLoadInitialContent();
+      await act(async () => {
+        callArgs.onAppScrollback("", ScrollForwardOutcome.BLOCKED, "Claude Code", "fwd-1", ScrollBlockedReason.LEASE_CONTENTION);
+      });
+      const toast = screen.getByTestId("scroll-blocked-toast");
+      expect(toast).toHaveAttribute("role", "status");
+      expect(toast).toHaveAttribute("aria-live", "polite");
+      const dismiss = screen.getByRole("button", { name: "Got it" });
+      act(() => dismiss.focus());
+      expect(dismiss).toHaveFocus();
+
+      await user.keyboard(key);
+
+      expect(screen.queryByTestId("scroll-blocked-toast")).not.toBeInTheDocument();
+    });
+  });
+
+  async function receiveHistory(
+    callArgs: Awaited<ReturnType<typeof mountAndLoadInitialContent>>["callArgs"],
+    tooManyViewers: boolean,
+  ) {
+    await act(async () => {
+      await callArgs.onScrollbackReceived("older output", {
+        hasMore: true, oldestSequence: 0, newestSequence: 10, totalLines: 10, tooManyViewers,
+      });
+    });
+  }
+
+  describe("multiple-viewers history notice", () => {
+    it("shows a polite notice, and no toast, when history comes back flagged", async () => {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await receiveHistory(callArgs, true);
+
+      const notice = screen.getByTestId("scroll-too-many-viewers");
+      expect(notice).toHaveTextContent("this session is open in more than one tab");
+      expect(notice).toHaveAttribute("role", "status");
+      expect(notice).toHaveAttribute("aria-live", "polite");
+      expect(screen.queryByTestId("scroll-blocked-toast")).not.toBeInTheDocument();
+    });
+
+    it("clears on the next unflagged history response", async () => {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await receiveHistory(callArgs, true);
+      await receiveHistory(callArgs, false);
+
+      expect(screen.queryByTestId("scroll-too-many-viewers")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["DELIVERED", ScrollForwardOutcome.DELIVERED],
+      ["AT_TOP", ScrollForwardOutcome.AT_TOP],
+    ])("clears when app-history scrolling answers with %s", async (_name, outcome) => {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await receiveHistory(callArgs, true);
+
+      await act(async () => {
+        callArgs.onAppScrollback("1866 1867", outcome, "Claude Code", "fwd-1", ScrollBlockedReason.SCROLL_BLOCKED_REASON_UNSPECIFIED);
+      });
+
+      expect(screen.queryByTestId("scroll-too-many-viewers")).not.toBeInTheDocument();
+    });
   });
 
   // ---- Story 1.4.4 (REQ-12) — AtTop / NoCapability outcome UX ----
