@@ -62,7 +62,8 @@ func TestDeliveryState_CanTransitionTo(t *testing.T) {
 		{DeliveryStateSavedForLater, DeliveryStatePending, true},
 		{DeliveryStateAcknowledged, DeliveryStateSent, false},
 		{DeliveryStateAcknowledged, DeliveryStateStale, false},
-		{DeliveryStateStale, DeliveryStatePending, false},
+		{DeliveryStateStale, DeliveryStatePending, true}, // the claim was released, so the question can be answered again
+		{DeliveryStateStale, DeliveryStateSent, false},
 		{DeliveryStateSent, DeliveryStateSent, false},
 	}
 	for _, tt := range tests {
@@ -75,7 +76,7 @@ func TestDeliveryState_CanTransitionTo(t *testing.T) {
 func TestPredecessorsOf_MatchesTheTable(t *testing.T) {
 	assert.Equal(t, []DeliveryState{DeliveryStatePending}, PredecessorsOf(DeliveryStateSent))
 	assert.Equal(t, []DeliveryState{DeliveryStateSent}, PredecessorsOf(DeliveryStateAcknowledged))
-	assert.Equal(t, []DeliveryState{"", DeliveryStateFailed, DeliveryStateSavedForLater}, PredecessorsOf(DeliveryStatePending))
+	assert.Equal(t, []DeliveryState{"", DeliveryStateFailed, DeliveryStateSavedForLater, DeliveryStateStale}, PredecessorsOf(DeliveryStatePending))
 	for next := range deliveryTransitions {
 		for _, from := range PredecessorsOf(next) {
 			assert.True(t, from.CanTransitionTo(next), "%q -> %q", from, next)
