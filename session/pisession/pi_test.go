@@ -20,10 +20,10 @@ type fakeHost struct {
 	manager       *statusmgr.InstanceStatusManager
 }
 
-func (h fakeHost) Title() string   { return "pi-host" }
-func (h fakeHost) Program() string { return h.program }
-func (h fakeHost) Path() string    { return h.path }
-func (h fakeHost) MayRun() bool    { return true }
+func (h fakeHost) Title() string     { return "pi-host" }
+func (h fakeHost) Program() string   { return h.program }
+func (h fakeHost) Path() string      { return h.path }
+func (h fakeHost) MayRun() bool      { return true }
 func (h fakeHost) SessionIDChanged() {}
 
 func (h fakeHost) StatusRegistrar() Registrar {
