@@ -733,7 +733,7 @@ func currentStateWaitResult(item *backlogdto.BacklogItemData, verdict *backlogdt
 // waitForBacklogEvent, before the current-state precheck read. Production
 // code never uses this — it exists solely so tests can deterministically
 // land a Publish() call inside the subscribe→precheck race window,
-// mirroring backlog_service_events.go's withTestAfterSubscribeHook (same
+// mirroring backlogsvc/reads/events.go's withTestAfterSubscribeHook (same
 // rationale: this race depends on non-deterministic goroutine scheduling
 // without a seam). Scoped via ctx rather than a package-global var so a
 // t.Parallel() sibling test's own waitForBacklogEvent call can never

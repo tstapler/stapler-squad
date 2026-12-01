@@ -246,7 +246,7 @@ func TestTransitionGuard_should_BlockDequeue_When_ItemHasUnresolvedBlockers(t *t
 // is the defense-in-depth half of the fix for backlog item
 // 1cfae441-8953-41e6-803d-959062119d4f: even once TriggerTriage only ever
 // persists a plan_artifacts_path that existed at the time triage completed
-// (the primary fix, in server/services/backlog_service_trigger_triage.go), a
+// (the primary fix, in server/services/backlogsvc/triage/trigger_triage.go), a
 // path that was valid then can still be deleted later — e.g. its triage
 // worktree reaped by CleanupTerminalItem after the item went terminal and was
 // then reopened. This package does no I/O itself (see its doc comment), so

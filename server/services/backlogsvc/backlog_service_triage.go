@@ -2,8 +2,8 @@ package backlogsvc
 
 // backlog_service_triage.go — session spawning and triage/review orchestration handlers
 // for BacklogService. Covers the full lifecycle of headless triage, review, and re-review.
-// TriggerTriage/CancelTriage live in backlog_service_trigger_triage.go (split out
-// 2026-09-12 — see docs/reference/hotspot-ranking.md); TriggerReReview lives in backlog_service_headless_run.go.
+// TriggerTriage/CancelTriage and TriggerReReview live in the triage leaf
+// (triage/trigger_triage.go, triage/headless_run.go).
 
 import (
 	"context"
@@ -29,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/itemsessions"
 	"github.com/tstapler/stapler-squad/server/services/notify"
@@ -75,32 +76,6 @@ func (s *BacklogService) initialPromptFor(ctx context.Context, item *backlogdto.
 // callers can't drift on how the nudge is built.
 func (s *BacklogService) workspacePeersBlockFor(ctx context.Context, repoPath string) string {
 	return flagsvc.WorkspacePeersBlockFor(ctx, s.storage, repoPath)
-}
-
-// triagePromptFor returns s.pipelineEngine.TriagePromptFor(...) when pipelineEngine is
-// wired, or the default session.BuildHeadlessTriagePrompt otherwise — mirrors
-// session.CachingPipelineEngine's own default-mode fallback for the nil-engine case.
-// Used by TriggerTriage's FIRST-triage branch only (Epic 1.5, Story 1.5.3); the
-// retriage branch always calls session.BuildHeadlessRetriagePrompt directly and is
-// NOT routed through PipelineEngine — "refine the existing plan" is mode-independent
-// (research/architecture.md §3).
-func (s *BacklogService) triagePromptFor(item *backlogdto.BacklogItemData, artifactAbsPath string) string {
-	if s.pipelineEngine == nil {
-		return pipeline.BuildHeadlessTriagePrompt(item, artifactAbsPath) + s.epicPromptSuffix(item)
-	}
-	return s.pipelineEngine.TriagePromptFor(item, artifactAbsPath) + s.epicPromptSuffix(item)
-}
-
-// reviewPromptFor returns s.pipelineEngine.ReviewPromptFor(...) when pipelineEngine is
-// wired, or the default session.BuildHeadlessReviewPrompt otherwise — mirrors
-// session.CachingPipelineEngine's own default-mode fallback for the nil-engine case.
-// Used by TriggerReReview (Epic 1.5, Story 1.5.4); the equivalent seam for
-// ReviewGateRunner.Run lives in session/review_gate.go's own reviewPromptFor method.
-func (s *BacklogService) reviewPromptFor(item *backlogdto.BacklogItemData, acSnapshot []domain.AcCriterion, diff string, diffTruncated bool, verificationNotes string, extras pipeline.ReviewContextExtras) string {
-	if s.pipelineEngine == nil {
-		return pipeline.BuildHeadlessReviewPrompt(item, acSnapshot, diff, diffTruncated, verificationNotes, extras)
-	}
-	return s.pipelineEngine.ReviewPromptFor(item, acSnapshot, diff, diffTruncated, verificationNotes, extras)
 }
 
 // effectiveReworkCap returns item's own per-item rework-cap override if set
@@ -433,12 +408,6 @@ func (s *BacklogService) notifyManualOverride(itemID, itemTitle, message string)
 //
 // Added 2026-07-12 after a kernel OOM caused by too many concurrent agent
 // sessions (backlog-spawned and otherwise) exhausting system memory.
-
-// defaultTriageCleanupTimeout bounds the DB writes TriggerTriage's goroutine makes
-// after its headless LLM call returns (persist result, update plan_artifacts_path,
-// transition idea->ready, mark session ended). See BacklogService.triageCleanupTimeout
-// for why this needed to become configurable rather than a global.
-const defaultTriageCleanupTimeout = 10 * time.Second
 
 // triageShortTitle extracts the triage-suggested short title from the most recent
 // completed triage ItemSession, falling back to a truncated slug of itemTitle.
@@ -2594,8 +2563,8 @@ func (s *BacklogService) respawnTriage(ctx context.Context, itemID string, apply
 		}
 		if listErr == nil && (item.Status == string(domain.BacklogStatusIdea) || item.Status == string(domain.BacklogStatusQueued)) {
 			// Checked before the queued->idea reset below so a skipped item is not demoted.
-			if reason := unchangedRetriageSkipReason(item, sessions); reason != "" {
-				s.recordTriageSkip(ctx, itemID, reason+"; human action needed (approve the plan or edit the item)")
+			if reason := triage.UnchangedRetriageSkipReason(item, sessions); reason != "" {
+				s.RecordTriageSkip(ctx, itemID, reason+"; human action needed (approve the plan or edit the item)")
 				return nil
 			}
 		}
@@ -2628,18 +2597,6 @@ func (s *BacklogService) respawnTriage(ctx context.Context, itemID string, apply
 	}
 	log.Info("[AutoRespawnTriage] triage re-triggered", "item", itemID)
 	return nil
-}
-
-// IsTriageLive reports whether this process itself still has a headless triage call
-// genuinely in flight for itemID, per the triageInFlight field's doc comment. This is
-// the single source of truth both tombstoneOrphanTriageSessions (in this file) and
-// session.BacklogLifecycleListener's periodic staleness sweep (reconcileOrphanedTriageItems,
-// via the TriageRespawner interface this method satisfies) consult — see BUG-055: before
-// this method existed, that sweep had its own separate, liveness-blind staleness-only gate
-// that could tombstone a call genuinely still running past maxHeadlessTriageSessionStaleness.
-func (s *BacklogService) IsTriageLive(itemID string) bool {
-	_, live := s.triageInFlight.Load(itemID)
-	return live
 }
 
 // syncPRBranchWithMain merges PrFixMainBranch into the worktree of item's most recent
@@ -2701,11 +2658,11 @@ func (s *BacklogService) skipTriageForNewItem(ctx context.Context, itemID string
 	if getErr != nil {
 		return false
 	}
-	reason := newItemTriageSkipReason(item)
+	reason := triage.NewItemTriageSkipReason(item)
 	if reason == "" {
 		return false
 	}
-	s.recordTriageSkip(ctx, itemID, reason)
+	s.RecordTriageSkip(ctx, itemID, reason)
 	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}
 	if _, transErr := s.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
 		Caller: domain.CallerMaybeTriggerTriage, ItemID: itemID, To: domain.BacklogStatusReady,
@@ -2748,7 +2705,7 @@ func (s *BacklogService) triageHeldByDenial(ctx context.Context, itemID string) 
 // whether triage was actually triggered, for callers that surface it back to
 // the client (e.g. CreateBacklogItemResponse.TriageTriggered).
 func (s *BacklogService) MaybeTriggerTriage(ctx context.Context, itemID string, skipTriage bool, repoPath string) bool {
-	if skipTriage || repoPath == "" || s.headlessPool == nil {
+	if skipTriage || repoPath == "" || !s.HeadlessAvailable() {
 		return false
 	}
 	if s.storage != nil && s.triageHeldByDenial(ctx, itemID) {
@@ -2771,7 +2728,7 @@ func (s *BacklogService) MaybeTriggerTriage(ctx context.Context, itemID string, 
 
 // workSessionRestartGraceWindow bounds how long after this process's boot an
 // apparently-dead work session is left alone rather than tombstoned as a
-// genuine orphan. Mirrors session.restartGraceWindow (session/retry_state.go)
+// genuine orphan. Mirrors retrypolicy's restartGraceWindow (session/retrypolicy/policy.go)
 // — that constant governs whether session-retry-backoff resurrects an
 // Instance in place without consuming a retry attempt; this one gives that
 // resurrection time to happen before the backlog layer's own orphan sweep
@@ -2814,7 +2771,7 @@ func (s *BacklogService) tombstoneOrphanWorkSessions(ctx context.Context, itemID
 		if shouldSkipWorkTombstoneForRestartGrace(is.CreatedAt, services.ServerStartTime, time.Now()) {
 			// BUG-065's work-session counterpart: this session predates our own
 			// boot and still looks dead, but session-retry-backoff's in-place
-			// restart (session/retry_state.go's restartGraceWindow) hasn't had
+			// restart (session/retrypolicy's restartGraceWindow) hasn't had
 			// time to reattach it yet. Tombstoning now would free the item for a
 			// duplicate spawn while the original session is still recovering —
 			// wait out the grace window instead of guessing.

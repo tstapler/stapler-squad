@@ -4,23 +4,25 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // newScrollGateTestInstance builds an *Instance with Program/AltScreenActive
 // set directly and DetectedStatus driven via a PiStatusSource registered on
-// a fresh InstanceStatusManager -- the lightest existing seam for making
+// a fresh statusmgr.InstanceStatusManager -- the lightest existing seam for making
 // Instance.GetDetectedStatus() return an arbitrary status in a unit test
-// (see instance_status_test.go's TestInstanceStatusManager_GetStatus_PiFallback
+// (see session/statusmgr's TestGetStatus_should_ReportThePiSource_When_NoClaudeController
 // for the same pattern). The program value is independent of this mechanism:
 // it only decides what resolveScrollAdapter sees.
 func newScrollGateTestInstance(t *testing.T, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
 	t.Helper()
 	inst := &Instance{Title: t.Name(), Program: program, AltScreenActive: altScreenActive}
 
-	src := NewPiStatusSource(inst.Title, nil)
-	src.status.Store(int32(status))
+	src := pisession.NewPiStatusSource(inst.Title, nil)
+	src.SetStatusForTest(status)
 
-	mgr := NewInstanceStatusManager()
+	mgr := statusmgr.NewInstanceStatusManager()
 	mgr.RegisterPiStatusSource(inst.Title, src)
 	inst.SetStatusManager(mgr)
 
@@ -92,7 +94,7 @@ func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsReady(t *testing.T
 // stay unsafe even though bare StatusUnknown is now allowlisted above.
 func TestAppScrollGate_should_ReturnFalseWithNoActiveControllerReason_When_NoControllerIsRegistered(t *testing.T) {
 	inst := &Instance{Title: t.Name(), Program: "claude", AltScreenActive: true}
-	inst.SetStatusManager(NewInstanceStatusManager())
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	ok, failure, reason := AppScrollGate(inst, 1)
 

@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 func listCheckpointCount(t *testing.T, svc *SessionService, id string) (int, error) {
@@ -49,7 +50,7 @@ func TestSessionService_ForwardsPollerToReviewCheckpointAndWorkflow(t *testing.T
 	inst, _ := makeInstanceWithCheckpoint("polled")
 	inst.WorkflowID = uuid.NewString()
 	inst.Status = domain.Stopped
-	poller := session.NewReviewQueuePoller(sessSvc.GetReviewQueueInstance(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(sessSvc.GetReviewQueueInstance(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{inst})
 	sessSvc.SetReviewQueuePoller(poller)
 	ctx := context.Background()

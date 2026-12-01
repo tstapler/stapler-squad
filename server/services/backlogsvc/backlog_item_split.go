@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -13,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/git"
 )
 
 // splitSiblingLabelPrefix marks a sibling created by splitOversizedItem. Siblings carry
@@ -167,4 +169,31 @@ func (s *BacklogService) notifyOversizedSplit(item *backlogdto.BacklogItemData, 
 			item.Title, est.Lines, est.Files, est.Source, len(siblingIDs), strings.Join(siblingIDs, ", ")),
 		map[string]string{"item_id": item.ID, "scope_source": est.Source},
 	))
+}
+
+// maybeSplitOversized runs the size gate. It reports true when it split the item (the
+// caller must not start a triage session), and returns FailedPrecondition when the
+// item was already split so AutoRespawnTriage and repeat triggers do not loop.
+func (s *BacklogService) maybeSplitOversized(ctx context.Context, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) (bool, error) {
+	if isSplitSibling(item) {
+		return false, nil
+	}
+	already, err := s.alreadySplit(ctx, item.ID)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("check split state: %w", err))
+	}
+	if already {
+		return false, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("item %s was already split into sibling items; triage the siblings instead", item.ID))
+	}
+	maxLines, maxFiles := s.triageSplitBudget()
+	est := estimateItemScope(item, sessions, git.FileStatsBetween)
+	n := siblingCount(est, maxLines, maxFiles)
+	if n < 2 {
+		return false, nil
+	}
+	if _, err := s.splitOversizedItem(ctx, item, est, n); err != nil {
+		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("split oversized item: %w", err))
+	}
+	return true, nil
 }

@@ -10,8 +10,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // TestCreateSession_ThreadsEnvVars_WhenSetInRequest verifies that env_vars in the
@@ -26,7 +26,7 @@ func TestCreateSession_ThreadsEnvVars_WhenSetInRequest(t *testing.T) {
 
 	// Wire poller so FindLiveInstance works immediately after CreateSession.
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 

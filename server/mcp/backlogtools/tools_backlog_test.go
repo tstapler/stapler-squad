@@ -4920,9 +4920,9 @@ func TestReportDuplicate_IgnoresOtherLinksWhoseSessionIsDead(t *testing.T) {
 			_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: otherUUID, SessionRole: role})
 			require.NoError(t, err)
 
-			// Zero-value service: no triage call is in flight for any item. The
-			// in-flight-still-blocks branch is IsTriageLive's own contract, tested in server/services.
-			svc := &backlogsvc.BacklogService{}
+			// A fresh service: no triage call is in flight for any item. The
+			// in-flight-still-blocks branch is IsTriageLive's own contract, tested in backlogsvc.
+			svc := backlogsvc.NewBacklogService(storage, nil, nil, nil, nil, nil)
 			handler := &backlogHandlers{
 				storage:         storage,
 				backlogSvc:      svc,

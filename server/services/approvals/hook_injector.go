@@ -68,7 +68,7 @@ var hookEventName = map[HookName]string{
 // hookBaseURLFnMu guards concurrent read/write of the closure from a test goroutine (setter)
 // and every other parallel test in this package that resolves hook URLs (reader) — required
 // under -race since the t.Parallel() rollout made this package's tests run concurrently.
-// Modeled on backlog_service_triage.go's testTriageCompleteHook.
+// Modeled on backlogsvc/triage's SetTriageCompleteHook.
 var (
 	hookBaseURLFnMu sync.Mutex
 	hookBaseURLFn   = func() string { return "http://localhost:8543" }

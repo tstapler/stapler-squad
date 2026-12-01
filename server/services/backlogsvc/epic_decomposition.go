@@ -415,7 +415,7 @@ func (s *BacklogService) epicLock(epicID string) *sync.Mutex {
 // to idea and refuses while a planner is already running, which is fine: that planner re-reads
 // the epic state on its next call.
 func (s *BacklogService) respawnEpicPlanner(ctx context.Context, epic *backlogdto.BacklogItemData) error {
-	if s.headlessPool == nil {
+	if !s.HeadlessAvailable() {
 		return nil
 	}
 	_, err := s.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: epic.ID}))

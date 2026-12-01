@@ -163,12 +163,25 @@ func TestResolveSettingsPathOrOriginal_NoSymlink_ReturnsUnchanged(t *testing.T) 
 	assert.Equal(t, realResolved, resolved)
 }
 
-func TestResolveSettingsPathOrOriginal_NonexistentPath_FallsBackToOriginal(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "does-not-exist.json")
+func TestResolveSettingsPathOrOriginal_NonexistentPath_KeepsLeafUnderResolvedParent(t *testing.T) {
+	t.Parallel()
+	realDir := t.TempDir()
+	linkDir := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(realDir, linkDir))
+	path := filepath.Join(linkDir, "does-not-exist.json")
 
 	resolved := resolveSettingsPathOrOriginal(path)
 
-	assert.Equal(t, path, resolved)
+	wantDir, err := filepath.EvalSymlinks(realDir)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(wantDir, "does-not-exist.json"), resolved)
+}
+
+func TestResolveSettingsPathOrOriginal_NonexistentParent_FallsBackToOriginal(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "no-dir", "does-not-exist.json")
+
+	assert.Equal(t, path, resolveSettingsPathOrOriginal(path))
 }
 
 // TestLoadClaudeSettingsRulesDetailed_ProjectDirEqualsHomeDir_DedupesToSinglePathEntry

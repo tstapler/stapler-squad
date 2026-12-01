@@ -50,7 +50,7 @@ type launchCommandBuilder interface {
 	Matches(program string) bool
 	// Build returns the full launch command for i. resumeSessionID is
 	// buildLaunchCommand's claudeSessionID parameter passed through — only
-	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piSession instead.
+	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piState instead.
 	Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand
 	// StderrLog returns the file this program's stderr is appended to so it
 	// doesn't reach the visible pane, or "" to leave stderr alone. Must be a
@@ -95,13 +95,7 @@ type piLaunchBuilder struct{}
 func (b *piLaunchBuilder) Matches(program string) bool { return programkind.IsPi(program) }
 
 func (b *piLaunchBuilder) Build(i *Instance, base, _ string) launchcmd.ExecCommand {
-	i.piSessionMu.Lock()
-	var piSessionID string
-	if i.piSession != nil {
-		piSessionID = i.piSession.SessionID
-	}
-	i.piSessionMu.Unlock()
-	return i.buildPiCommand(base, piSessionID)
+	return i.buildPiCommand(base, i.piState.SessionID())
 }
 
 // StderrLog keeps pi's stderr out of the visible pane -- pi writes a
@@ -673,10 +667,10 @@ func (i *Instance) claudeSettingsEnvOverrideArgs() (launchcmd.Flag, launchcmd.Li
 
 // applyLaunchEnv forwards the VNC display and CDP env to the backend before Start.
 func (i *Instance) applyLaunchEnv() {
-	if displayEnv := i.VNCDisplayEnv(); displayEnv != "" {
+	if displayEnv := i.Display().VNCDisplayEnv(); displayEnv != "" {
 		i.pm().AppendLaunchEnv(displayEnv)
 	}
-	if cdpEnvs := i.CDPDisplayEnv(); len(cdpEnvs) > 0 {
+	if cdpEnvs := i.Display().CDPDisplayEnv(); len(cdpEnvs) > 0 {
 		i.pm().AppendLaunchEnv(cdpEnvs...)
 	}
 }
@@ -903,67 +897,6 @@ func (i *Instance) SetPreviewSize(width, height int) error {
 			"is paused")
 	}
 	return i.pm().SetDetachedSize(width, height, i.Title)
-}
-
-// restartStormWindow/restartStormThreshold bound how many restarts are
-// tolerated before checkRestartStorm starts refusing further Start() calls —
-// see its doc comment for why this must actually block, not just log.
-const restartStormWindow = 5 * time.Minute
-const restartStormThreshold = 5
-
-// restartStormCooldown is how long checkRestartStorm blocks Start() once a
-// storm is detected. Deliberately equal to restartStormWindow: by the time
-// the cooldown expires, every timestamp that tripped the breaker has also
-// aged out of recentRestartTimes, so the next Start() call sees a clean
-// slate instead of immediately re-tripping on stale entries.
-const restartStormCooldown = restartStormWindow
-
-// trackRestartRate records a restart timestamp and, when the session has
-// restarted restartStormThreshold+ times within restartStormWindow, arms a
-// cooldown that checkRestartStorm enforces. Previously this only logged a
-// warning ("restart storm detected") with nothing actually stopping the
-// loop -- a session whose Start() keeps failing (e.g. a wedged tmux server)
-// would retry forever, every retry forking real tmux subprocesses and
-// driving the exact fork/exec-under-memory-pressure failures that caused
-// the crash loop in the first place (see docs/bugs or the incident this
-// fixes: titus-soaktest-followup hit 89+ restarts in under 90 minutes).
-func (i *Instance) trackRestartRate() {
-	now := time.Now()
-	i.restartMu.Lock()
-	defer i.restartMu.Unlock()
-
-	i.restartCount++
-
-	// Drop timestamps outside the window.
-	cutoff := now.Add(-restartStormWindow)
-	kept := i.recentRestartTimes[:0]
-	for _, t := range i.recentRestartTimes {
-		if t.After(cutoff) {
-			kept = append(kept, t)
-		}
-	}
-	i.recentRestartTimes = append(kept, now)
-
-	if int64(len(i.recentRestartTimes)) >= restartStormThreshold {
-		i.restartStormUntil = now.Add(restartStormCooldown)
-		log.Warn("restart storm detected, possible crash loop -- blocking further restarts until cooldown expires",
-			"session", i.Title, "count", len(i.recentRestartTimes), "window", restartStormWindow.Seconds(),
-			"total", i.restartCount, "cooldownUntil", i.restartStormUntil)
-	}
-}
-
-// checkRestartStorm reports whether Start() should be refused right now
-// because trackRestartRate armed a cooldown. Must be called before any real
-// work in startLocked --the whole point is to short-circuit before
-// forking tmux subprocesses, not after.
-func (i *Instance) checkRestartStorm() error {
-	i.restartMu.Lock()
-	defer i.restartMu.Unlock()
-	if i.restartStormUntil.IsZero() || time.Now().After(i.restartStormUntil) {
-		return nil
-	}
-	return fmt.Errorf("refusing to start %q: %d+ restarts within %s (crash loop) -- cooldown until %s",
-		i.Title, restartStormThreshold, restartStormWindow, i.restartStormUntil.Format(time.RFC3339))
 }
 
 // TmuxSessionExists reports whether the underlying tmux session is currently alive.

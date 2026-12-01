@@ -50,6 +50,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -78,7 +79,7 @@ type ServerDependencies struct {
 	Storage           *session.Storage
 	Instances         []*instance.Instance
 	EventBus          *events.EventBus
-	StatusManager     *instance.InstanceStatusManager
+	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueue       *queuepkg.ReviewQueue
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller
@@ -540,7 +541,7 @@ func BuildCoreDeps() (*CoreDeps, error) {
 // ServiceDeps holds Phase 2 dependencies: management components that depend on CoreDeps.
 type ServiceDeps struct {
 	*CoreDeps
-	StatusManager     *instance.InstanceStatusManager
+	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller
 	Registry          *registry.Registry
@@ -560,7 +561,7 @@ func BuildServiceDeps(core *CoreDeps) (*ServiceDeps, error) {
 		return nil, fmt.Errorf("BuildServiceDeps: CoreDeps has nil fields")
 	}
 
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(
 		core.ReviewQueue, statusManager, core.Storage,
 	)

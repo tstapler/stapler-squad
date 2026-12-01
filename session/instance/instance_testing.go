@@ -11,8 +11,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // NewStartedInstanceForTest returns an Instance that reports itself started and
@@ -33,9 +35,9 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.Proc
 func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
 	tb.Helper()
 	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
-	src := NewPiStatusSource(inst.Title, nil)
-	src.status.Store(int32(status))
-	mgr := NewInstanceStatusManager()
+	src := pisession.NewPiStatusSource(inst.Title, nil)
+	src.SetStatusForTest(status)
+	mgr := statusmgr.NewInstanceStatusManager()
 	mgr.RegisterPiStatusSource(inst.Title, src)
 	inst.SetStatusManager(mgr)
 	return inst
@@ -46,7 +48,7 @@ func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive
 func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
 	tb.Helper()
 	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
-	inst.SetStatusManager(NewInstanceStatusManager())
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 	return inst
 }
 
@@ -272,15 +274,3 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { r
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.cancel() }
-
-// DriverGoroutinesForTest returns the live driver goroutine count.
-func (i *Instance) DriverGoroutinesForTest() int {
-	i.driverMu.Lock()
-	defer i.driverMu.Unlock()
-	return i.driverGoroutines
-}
-
-// SetStatusForTest sets the inferred status, so a test can drive the status poller without a pi subprocess.
-func (s *PiStatusSource) SetStatusForTest(status detection.DetectedStatus) {
-	s.status.Store(int32(status))
-}

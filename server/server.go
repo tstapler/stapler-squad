@@ -70,6 +70,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/memory"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/prmirror"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/prpoller"
@@ -1148,7 +1149,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// wiring just above: session.Instance.Destroy() calls this closure via
 	// session.SetPiExtensionHealthForgetter, and server.go is the one place
 	// that can wire the two packages together.
-	instance.SetPiExtensionHealthForgetter(func(sessionID string) {
+	pisession.SetPiExtensionHealthForgetter(func(sessionID string) {
 		piHealthTracker.Forget(sessionID)
 	})
 	// Wire the same ApprovalHandler as the PermissionRequestHandler every

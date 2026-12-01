@@ -34,6 +34,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -83,7 +84,7 @@ func newCreateChar(t *testing.T) *createChar {
 	t.Cleanup(func() { c.svc.Shutdown() })
 
 	// Everything below is installed after construction, as server wiring does.
-	c.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	c.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	c.svc.SetReviewQueuePoller(c.poller)
 	c.svc.SetMCPServerURL(func() string { return "http://mcp.test/mcp" })
 	c.tags = tagpoller.NewSessionTagClassificationPollerWithConfig(&fakeSessionTagPoolClient{}, classifier.NewTaggingEngine(),

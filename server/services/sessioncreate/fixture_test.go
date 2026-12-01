@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -78,7 +79,7 @@ func newFixture(t *testing.T) *fixture {
 		Registry:      func() *registry.Registry { return nil },
 		Poller:        func() *session.ReviewQueuePoller { return nil },
 		TagPoller:     func() *tagpoller.SessionTagClassificationPoller { return nil },
-		StatusManager: func() *instance.InstanceStatusManager { return nil },
+		StatusManager: func() *statusmgr.InstanceStatusManager { return nil },
 		UserPRCache:   func() *githubpkg.UserPRCache { return nil },
 		RemoteStores: func() (*sshremote.KeyStore, *sshremote.KnownHostsStore) {
 			return nil, nil
@@ -121,8 +122,8 @@ func (f *fixture) storedInstance(t *testing.T, title string) *instance.Instance 
 	require.NoError(t, err)
 	require.NoError(t, f.storage.AddInstance(inst))
 	t.Cleanup(func() {
-		instance.StopSessionDriver(inst)
-		instance.JoinSessionDriver(inst)
+		inst.Driver().Stop()
+		inst.Driver().Join()
 	})
 	return inst
 }

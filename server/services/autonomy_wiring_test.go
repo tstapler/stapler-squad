@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 type wiringRespawner struct{ called chan string }
@@ -99,7 +100,7 @@ func TestAutonomyWiring_ShouldRecoverAStall_When_PollerAndRespawnerAreWired(t *t
 	svc, storage := newAutonomyWiringService(t)
 	inst := addWiringInstance(t, storage, "wire-stall", domain.Paused)
 	itemID := linkWiringWorkItem(t, storage, inst)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.AddInstance(inst)
 	svc.SetReviewQueuePoller(poller)
 	respawner := wiringRespawner{called: make(chan string, 1)}

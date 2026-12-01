@@ -348,7 +348,7 @@ var conversationScanBufPool = sync.Pool{
 // loop) can abort an in-flight walk instead of blocking until it finishes on
 // its own — under -count=20 stress, concurrent walks over a large
 // ~/.claude/projects/ tree could otherwise hold a driver goroutine past
-// StopSessionDriver's stop signal long enough to blow the test binary's
+// Driver().Stop's stop signal long enough to blow the test binary's
 // global timeout.
 func findConversationFilePath(ctx context.Context, projectsDir, sessionID string) (string, error) {
 	if projectsDir == "" {

@@ -7,6 +7,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -14,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/cdp"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/vnc"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -293,7 +295,7 @@ func applyWorktreeAndDiff(protoSession *sessionv1.Session, inst *instance.Instan
 // applyBrowserStreamStates copies the VNC and CDP browser-streaming state.
 func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// VNC / browser-passthrough state.
-	if vncMgr := inst.VNCManager(); vncMgr != nil {
+	if vncMgr := inst.Display().VNCManager(); vncMgr != nil {
 		vncState := vncMgr.State()
 		protoSession.VncState = &sessionv1.VNCState{
 			Status:                mapVNCStatus(vncState.Status),
@@ -304,7 +306,7 @@ func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.In
 	}
 
 	// CDP / browser-streaming state.
-	if cdpMgr := inst.CDPManager(); cdpMgr != nil {
+	if cdpMgr := inst.Display().CDPManager(); cdpMgr != nil {
 		cdpState := cdpMgr.State()
 		protoSession.CdpState = &sessionv1.CDPState{
 			Status: mapCDPStatus(cdpState.Status),
@@ -315,7 +317,7 @@ func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.In
 // applyStatusDetection copies SubStatus, DetectedStatus/Context, ContextHealth and SubagentCount.
 func applyStatusDetection(protoSession *sessionv1.Session, inst *instance.Instance, snap *domain.InstanceSnapshot) {
 	// Compute status info once for SubStatus + DetectedStatus + DetectedContext.
-	var statusInfo instance.InstanceStatusInfo
+	var statusInfo statusmgr.InstanceStatusInfo
 	if snap.Status == domain.Active {
 		if mgr := inst.GetStatusManager(); mgr != nil {
 			statusInfo = mgr.GetStatus(inst)
@@ -349,8 +351,8 @@ func applyStatusDetection(protoSession *sessionv1.Session, inst *instance.Instan
 // applySessionGoal copies the goal summary set via the set_session_goal MCP tool.
 func applySessionGoal(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// Session goal summary — populated when a goal has been set via set_session_goal MCP tool.
-	if g := inst.GetSessionGoal(); g != nil {
-		tasksJSON, _ := instance.EncodeTasks(g.Tasks) // empty string on error is safe
+	if g := inst.Goal().Get(); g != nil {
+		tasksJSON, _ := sessiongoal.EncodeTasks(g.Tasks) // empty string on error is safe
 		protoSession.Goal = &sessionv1.SessionGoalSummary{
 			GoalText:   g.Goal,
 			Status:     g.Status,
@@ -399,7 +401,7 @@ func mapCDPStatus(status cdp.CDPStatus) sessionv1.CDPStatus {
 // toProtoSubStatusFromInfo derives the SubStatus proto enum from pre-computed status info.
 // Returns SUB_STATUS_UNSPECIFIED for non-Active sessions or when no detection data is available.
 // Rate limit state takes precedence over ClaudeController-detected sub-status.
-func toProtoSubStatusFromInfo(basicStatus domain.Status, rateLimitState int, info instance.InstanceStatusInfo) sessionv1.SubStatus {
+func toProtoSubStatusFromInfo(basicStatus domain.Status, rateLimitState int, info statusmgr.InstanceStatusInfo) sessionv1.SubStatus {
 	if basicStatus != domain.Active {
 		return sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED
 	}
