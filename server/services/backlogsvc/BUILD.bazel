@@ -237,6 +237,7 @@ go_test(
         "//session/queue",
         "//session/repopath",
         "//session/scrollback",
+        "//session/sessiongoal",
         "//session/stagecfg",
         "//session/tmux",
         "//session/workflowengine",

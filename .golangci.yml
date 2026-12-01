@@ -249,6 +249,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent
             - github.com/tstapler/stapler-squad/session/ent/sessiongoal
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/sessiongoal$
             - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/tmux
         # session/unfinished/internal/linediff counts line diffs and memoizes them; it never imports session/unfinished.
@@ -379,6 +380,64 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/tmux$
+        # session/sessiongoal holds a session's goal and task tree and its cached copy; it never imports
+        # session, session/instance or server.
+        isolate_sessiongoal:
+          list-mode: strict
+          files:
+            - "**/session/sessiongoal/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/ptyio$
+        # session/display drives a session's VNC and CDP managers behind its Host port; it never imports
+        # session, session/instance or server.
+        isolate_display:
+          list-mode: strict
+          files:
+            - "**/session/display/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/cdp$
+            - github.com/tstapler/stapler-squad/session/vnc$
+        # session/retrypolicy is the value side of crash/stall retry; it never imports session,
+        # session/instance or server.
+        isolate_retrypolicy:
+          list-mode: strict
+          files:
+            - "**/session/retrypolicy/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/claudeproc$
+            - github.com/tstapler/stapler-squad/session/domain$
+        # session/driverrun owns the session-driver slot behind its Host port; it never imports session,
+        # session/instance or server.
+        isolate_driverrun:
+          list-mode: strict
+          files:
+            - "**/session/driverrun/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/internal/syncutil$
+            - github.com/tstapler/stapler-squad/log$
+        # session/restartguard is the crash-loop breaker; it never imports session, session/instance or
+        # server.
+        isolate_restartguard:
+          list-mode: strict
+          files:
+            - "**/session/restartguard/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/linkdata/deadlock$
+            - github.com/tstapler/stapler-squad/log$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -1634,6 +1693,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git
             - github.com/tstapler/stapler-squad/session/hostclaim
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/sessiongoal$
             - github.com/tstapler/stapler-squad/session/writelease
             - github.com/tstapler/stapler-squad/session/itemlink
             - github.com/tstapler/stapler-squad/session/nudgeoutcomes

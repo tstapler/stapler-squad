@@ -34,9 +34,9 @@ func NewInspectElementHandler(finder InstanceFinder) *InspectElementHandler {
 }
 
 // cdpPortOf returns 0 when the instance has no CDP manager; instances restored
-// from storage never run initCDPManager, so CDPManager() can be nil.
+// from storage never run Display().InitCDP, so CDPManager() can be nil.
 func cdpPortOf(inst *instance.Instance) int {
-	m := inst.CDPManager()
+	m := inst.Display().CDPManager()
 	if m == nil {
 		return 0
 	}

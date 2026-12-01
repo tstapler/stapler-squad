@@ -1,4 +1,4 @@
-package instance
+package sessiongoal
 
 import (
 	"testing"
@@ -148,5 +148,21 @@ func TestSessionGoalData_TasksDone_countsOnlyDone(t *testing.T) {
 	// T1 (done) + T1.1 (done) = 2
 	if done != 2 {
 		t.Errorf("TasksDone() = %d, want 2", done)
+	}
+}
+
+func TestState_should_ReturnCopy_When_GoalCached(t *testing.T) {
+	t.Parallel()
+	var s State
+	if got := s.Get(); got != nil {
+		t.Fatalf("zero State: Get() = %+v, want nil", got)
+	}
+	s.SetCached(&SessionGoalData{Goal: "ship"})
+
+	got := s.Get()
+	got.Goal = "mutated"
+
+	if again := s.Get().Goal; again != "ship" {
+		t.Errorf("cached goal = %q, want %q: Get() must return a copy", again, "ship")
 	}
 }

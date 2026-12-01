@@ -7,6 +7,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -293,7 +294,7 @@ func applyWorktreeAndDiff(protoSession *sessionv1.Session, inst *instance.Instan
 // applyBrowserStreamStates copies the VNC and CDP browser-streaming state.
 func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// VNC / browser-passthrough state.
-	if vncMgr := inst.VNCManager(); vncMgr != nil {
+	if vncMgr := inst.Display().VNCManager(); vncMgr != nil {
 		vncState := vncMgr.State()
 		protoSession.VncState = &sessionv1.VNCState{
 			Status:                mapVNCStatus(vncState.Status),
@@ -304,7 +305,7 @@ func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.In
 	}
 
 	// CDP / browser-streaming state.
-	if cdpMgr := inst.CDPManager(); cdpMgr != nil {
+	if cdpMgr := inst.Display().CDPManager(); cdpMgr != nil {
 		cdpState := cdpMgr.State()
 		protoSession.CdpState = &sessionv1.CDPState{
 			Status: mapCDPStatus(cdpState.Status),
@@ -349,8 +350,8 @@ func applyStatusDetection(protoSession *sessionv1.Session, inst *instance.Instan
 // applySessionGoal copies the goal summary set via the set_session_goal MCP tool.
 func applySessionGoal(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// Session goal summary — populated when a goal has been set via set_session_goal MCP tool.
-	if g := inst.GetSessionGoal(); g != nil {
-		tasksJSON, _ := instance.EncodeTasks(g.Tasks) // empty string on error is safe
+	if g := inst.Goal().Get(); g != nil {
+		tasksJSON, _ := sessiongoal.EncodeTasks(g.Tasks) // empty string on error is safe
 		protoSession.Goal = &sessionv1.SessionGoalSummary{
 			GoalText:   g.Goal,
 			Status:     g.Status,

@@ -164,7 +164,7 @@ func acCriteriaToJSON(protoAC []*sessionv1.AcCriterion) (domain.AcCriteriaJSON, 
 //
 // Reads the flag via a fresh config.LoadConfig() rather than s.cfg, matching
 // every other live feature-flag read in this codebase (server/server.go's
-// interceptor, session/instance_vnc.go, session/instance_cdp.go) — a flag
+// interceptor, session/display/vnc.go, session/display/cdp.go) — a flag
 // toggled via UpdateFeatureFlag persists through its own LoadConfig/SaveConfig
 // round-trip, not through BacklogService's constructor-injected cfg pointer.
 // Only ever runs at item creation, so it can never retroactively change an

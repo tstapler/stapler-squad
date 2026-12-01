@@ -46,7 +46,7 @@ func startLoopDriverWith(t *testing.T, title string, status detection.DetectedSt
 
 func waitDriverExit(t *testing.T, inst *instance.Instance, why string) {
 	t.Helper()
-	wait.RequireEventually(t, func() bool { return !inst.DriverRunning() }, 5*time.Second, 5*time.Millisecond, why)
+	wait.RequireEventually(t, func() bool { return !inst.Driver().Running() }, 5*time.Second, 5*time.Millisecond, why)
 }
 
 // An interactive driver on a live, working pane must outlive the autonomous
@@ -55,7 +55,7 @@ func TestSessionDriverLoop_InteractiveSurvivesPastTotalDeadline(t *testing.T) {
 	inst := startLoopDriver(t, "loop-interactive-survives", detection.StatusExecuting)
 	started := time.Now()
 	wait.RequireEventually(t, func() bool { return time.Since(started) > 4*loopTotalTimeout }, 5*time.Second, 5*time.Millisecond, "clock never advanced")
-	if !inst.DriverRunning() {
+	if !inst.Driver().Running() {
 		t.Fatal("interactive driver ended at the autonomous total deadline")
 	}
 }
@@ -94,7 +94,7 @@ func TestSessionDriverLoop_InteractiveDialogsNotAnsweredAfterWindow(t *testing.T
 	if got := closed.sendKeysCount.Load(); got != 0 {
 		t.Fatalf("interactive dialog answered %d times after the window", got)
 	}
-	if !inst.DriverRunning() {
+	if !inst.Driver().Running() {
 		t.Fatal("interactive driver should keep running after the dialog window")
 	}
 }

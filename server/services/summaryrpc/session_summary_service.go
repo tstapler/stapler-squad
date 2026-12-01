@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -106,7 +107,7 @@ func (s *SessionSummaryService) RegenerateSessionSummary(
 		createdAt    time.Time
 		diffSnapshot summaries.DiffSnapshot
 		diffContent  string
-		sessionGoal  *instance.SessionGoalData
+		sessionGoal  *sessiongoal.SessionGoalData
 	)
 
 	var liveInst *instance.Instance
@@ -125,7 +126,7 @@ func (s *SessionSummaryService) RegenerateSessionSummary(
 		if diffStats != nil {
 			diffContent = diffStats.Content
 		}
-		sessionGoal = liveInst.GetSessionGoal()
+		sessionGoal = liveInst.Goal().Get()
 	case row != nil:
 		// No live instance — fall back to the previously-persisted fields. No live
 		// instance to read the goal from, so it stays nil (the persisted row doesn't

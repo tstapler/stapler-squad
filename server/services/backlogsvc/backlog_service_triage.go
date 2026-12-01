@@ -2748,7 +2748,7 @@ func (s *BacklogService) MaybeTriggerTriage(ctx context.Context, itemID string, 
 
 // workSessionRestartGraceWindow bounds how long after this process's boot an
 // apparently-dead work session is left alone rather than tombstoned as a
-// genuine orphan. Mirrors session.restartGraceWindow (session/retry_state.go)
+// genuine orphan. Mirrors retrypolicy's restartGraceWindow (session/retrypolicy/policy.go)
 // — that constant governs whether session-retry-backoff resurrects an
 // Instance in place without consuming a retry attempt; this one gives that
 // resurrection time to happen before the backlog layer's own orphan sweep
@@ -2791,7 +2791,7 @@ func (s *BacklogService) tombstoneOrphanWorkSessions(ctx context.Context, itemID
 		if shouldSkipWorkTombstoneForRestartGrace(is.CreatedAt, services.ServerStartTime, time.Now()) {
 			// BUG-065's work-session counterpart: this session predates our own
 			// boot and still looks dead, but session-retry-backoff's in-place
-			// restart (session/retry_state.go's restartGraceWindow) hasn't had
+			// restart (session/retrypolicy's restartGraceWindow) hasn't had
 			// time to reattach it yet. Tombstoning now would free the item for a
 			// duplicate spawn while the original session is still recovering —
 			// wait out the grace window instead of guessing.

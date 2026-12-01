@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
 // TestPause_should_skipGitOps_When_IsWorktreeIsFalse verifies that Pause() on a
@@ -217,13 +218,13 @@ func TestInstanceGetSetSessionGoal_threadSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			g := &SessionGoalData{
+			g := &sessiongoal.SessionGoalData{
 				UUID:        "test-uuid",
 				SessionUUID: inst.UUID,
 				Goal:        "concurrent goal",
-				Status:      GoalStatusWorking,
+				Status:      sessiongoal.GoalStatusWorking,
 			}
-			inst.SetSessionGoalCached(g)
+			inst.Goal().SetCached(g)
 		}()
 	}
 
@@ -232,7 +233,7 @@ func TestInstanceGetSetSessionGoal_threadSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = inst.GetSessionGoal()
+			_ = inst.Goal().Get()
 		}()
 	}
 

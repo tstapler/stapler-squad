@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // sessionDriverControl is the production DriverControl. It lives outside
@@ -17,7 +18,7 @@ func (sessionDriverControl) Start(inst *instance.Instance, allowedPath string) {
 	StartSessionDriver(inst, allowedPath)
 }
 
-func (sessionDriverControl) RestartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy instance.RetryPolicy, stop <-chan struct{}) error {
+func (sessionDriverControl) RestartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) error {
 	return restartForRetry(inst, allowedPath, continuationPrompt, policy, stop)
 }
 

@@ -273,13 +273,6 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { r
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.cancel() }
 
-// DriverGoroutinesForTest returns the live driver goroutine count.
-func (i *Instance) DriverGoroutinesForTest() int {
-	i.driverMu.Lock()
-	defer i.driverMu.Unlock()
-	return i.driverGoroutines
-}
-
 // SetStatusForTest sets the inferred status, so a test can drive the status poller without a pi subprocess.
 func (s *PiStatusSource) SetStatusForTest(status detection.DetectedStatus) {
 	s.status.Store(int32(status))

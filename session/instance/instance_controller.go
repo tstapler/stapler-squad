@@ -60,8 +60,8 @@ func (i *Instance) StartController() error {
 	i.mu.Unlock()
 
 	// Bail out if the instance was destroyed before we got here. This closes the
-	// same TOCTOU window driverMu/driverDestroyed closes for StartSessionDriver
-	// (see the doc comment on driverMu in instance.go): CreateSession's async
+	// same TOCTOU window the driver slot's destroyed mark closes for StartSessionDriver
+	// (see the doc comment on mu in driverrun.State): CreateSession's async
 	// init goroutine can call StartController well after the RPC returned, racing
 	// a fast-following DeleteSession's Destroy(). Destroy() sets i.destroyed
 	// before calling StopController, so if it's already set here Destroy() either

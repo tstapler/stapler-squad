@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 
 	"github.com/stretchr/testify/require"
@@ -182,16 +183,16 @@ func TestInstanceToProto_RateLimitState_DefaultNone(t *testing.T) {
 
 func TestInstanceToProto_includesGoalSummaryWhenSet(t *testing.T) {
 	inst := &instance.Instance{}
-	goal := &instance.SessionGoalData{
+	goal := &sessiongoal.SessionGoalData{
 		UUID:        "goal-uuid",
 		SessionUUID: "session-uuid",
 		Goal:        "test goal",
-		Status:      instance.GoalStatusWorking,
-		Tasks: []instance.TaskNode{
-			{ID: "t1", Title: "Task 1", Status: instance.TaskStatusDone},
+		Status:      sessiongoal.GoalStatusWorking,
+		Tasks: []sessiongoal.TaskNode{
+			{ID: "t1", Title: "Task 1", Status: sessiongoal.TaskStatusDone},
 		},
 	}
-	inst.SetSessionGoalCached(goal)
+	inst.Goal().SetCached(goal)
 
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
@@ -203,8 +204,8 @@ func TestInstanceToProto_includesGoalSummaryWhenSet(t *testing.T) {
 	if proto.Goal.GoalText != "test goal" {
 		t.Errorf("GoalText = %q, want %q", proto.Goal.GoalText, "test goal")
 	}
-	if proto.Goal.Status != instance.GoalStatusWorking {
-		t.Errorf("Status = %q, want %q", proto.Goal.Status, instance.GoalStatusWorking)
+	if proto.Goal.Status != sessiongoal.GoalStatusWorking {
+		t.Errorf("Status = %q, want %q", proto.Goal.Status, sessiongoal.GoalStatusWorking)
 	}
 	if proto.Goal.TasksTotal != 1 {
 		t.Errorf("TasksTotal = %d, want 1", proto.Goal.TasksTotal)

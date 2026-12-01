@@ -59,8 +59,8 @@ func newWorktreeGuardHandlers(t *testing.T, occupants ...*instance.Instance) *li
 	// from the process-wide state dir after this test's TempDir is gone.
 	t.Cleanup(func() {
 		for _, inst := range poller.GetInstances() {
-			instance.StopSessionDriver(inst)
-			instance.JoinSessionDriver(inst)
+			inst.Driver().Stop()
+			inst.Driver().Join()
 		}
 	})
 	t.Cleanup(func() { bus.Close() })

@@ -8,6 +8,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // InstallHermeticHooksForTest registers no-op stand-ins for the four ports Instance reaches
@@ -87,6 +88,6 @@ func (noopHistoryAdapter) Export(context.Context, []canonical.CanonicalTurn, *In
 type noopDriverControl struct{}
 
 func (noopDriverControl) Start(*Instance, string) {}
-func (noopDriverControl) RestartForRetry(*Instance, string, string, RetryPolicy, <-chan struct{}) error {
+func (noopDriverControl) RestartForRetry(*Instance, string, string, retrypolicy.RetryPolicy, <-chan struct{}) error {
 	return nil
 }
