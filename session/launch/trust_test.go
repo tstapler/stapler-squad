@@ -1,4 +1,4 @@
-package instance
+package launch
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestFileClaudeTrustStore_CreatesEntryPreservingOtherKeys(t *testing.T) {
+func TestFileTrustStore_CreatesEntryPreservingOtherKeys(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	configPath := filepath.Join(home, ".claude.json")
@@ -30,7 +30,7 @@ func TestFileClaudeTrustStore_CreatesEntryPreservingOtherKeys(t *testing.T) {
 	targetDir := filepath.Join(t.TempDir(), "workdir")
 	require.NoError(t, os.MkdirAll(targetDir, 0o755))
 
-	require.NoError(t, fileClaudeTrustStore{}.MarkTrusted(targetDir))
+	require.NoError(t, fileTrustStore{}.MarkTrusted(targetDir))
 
 	raw, err := os.ReadFile(configPath)
 	require.NoError(t, err)
@@ -52,12 +52,12 @@ func TestFileClaudeTrustStore_CreatesEntryPreservingOtherKeys(t *testing.T) {
 	require.Equal(t, true, entry["hasTrustDialogAccepted"])
 }
 
-func TestFileClaudeTrustStore_NoExistingConfigFile(t *testing.T) {
+func TestFileTrustStore_NoExistingConfigFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
 	targetDir := t.TempDir()
-	require.NoError(t, fileClaudeTrustStore{}.MarkTrusted(targetDir))
+	require.NoError(t, fileTrustStore{}.MarkTrusted(targetDir))
 
 	raw, err := os.ReadFile(filepath.Join(home, ".claude.json"))
 	require.NoError(t, err)
@@ -71,41 +71,38 @@ func TestFileClaudeTrustStore_NoExistingConfigFile(t *testing.T) {
 	require.Equal(t, true, entry["hasTrustDialogAccepted"])
 }
 
-// TestTrustStore_DefaultsToMemoryUnderTestIsolation verifies Instance's lazy
-// trustStore() default: under config.IsIsolatedInstance() (true for every
-// `go test` binary), it must resolve to a *memoryClaudeTrustStore, never
-// fileClaudeTrustStore -- the guarantee that plain tests constructing a real
-// claude-program Instance (bare &Instance{}, no explicit trustStore()
-// wiring) can never write to the developer's real ~/.claude.json.
+// Under config.IsIsolatedInstance() (true for every `go test` binary) the lazy default must
+// be the in-memory store, so a test starting a claude session never writes ~/.claude.json.
 func TestTrustStore_DefaultsToMemoryUnderTestIsolation(t *testing.T) {
-	inst := &Instance{Title: "test-session", Program: "claude"}
-	_, ok := inst.trustStore().(*memoryClaudeTrustStore)
-	require.True(t, ok, "expected trustStore() to default to *memoryClaudeTrustStore under test isolation")
+	t.Parallel()
+	var s State
+	_, ok := s.trustStore().(*memoryTrustStore)
+	require.True(t, ok, "expected trustStore() to default to *memoryTrustStore under test isolation")
 }
 
-// TestMarkWorkingDirTrusted_RecordsIntoInjectedStore exercises
-// markWorkingDirTrusted end-to-end against an explicitly injected
-// *memoryClaudeTrustStore, so the test asserts on the recorded trust
-// decision itself rather than just the absence of a disk write.
 func TestMarkWorkingDirTrusted_RecordsIntoInjectedStore(t *testing.T) {
-	store := newMemoryClaudeTrustStore()
+	t.Parallel()
+	store := newMemoryTrustStore()
 	workDir := t.TempDir()
-	inst := &Instance{Title: "test-session", Program: "claude", Path: workDir, claudeTrustStoreImpl: store}
+	var s State
+	s.SetTrustStore(store)
 
-	inst.markWorkingDirTrusted()
+	s.MarkWorkingDirTrusted("test-session", "claude", func() string { return workDir })
 
 	require.True(t, store.IsTrusted(workDir))
 }
 
-// TestMarkWorkingDirTrusted_NonClaudeAgentIsNoop verifies the agent-type
-// gate: an aider/pi session must never touch the trust store at all (not
-// even the in-memory default), since only claude reads ~/.claude.json.
+// Only claude reads ~/.claude.json: an aider session must not even resolve its directory.
 func TestMarkWorkingDirTrusted_NonClaudeAgentIsNoop(t *testing.T) {
-	store := newMemoryClaudeTrustStore()
-	workDir := t.TempDir()
-	inst := &Instance{Title: "test-session", Program: "aider", Path: workDir, claudeTrustStoreImpl: store}
+	t.Parallel()
+	store := newMemoryTrustStore()
+	var s State
+	s.SetTrustStore(store)
 
-	inst.markWorkingDirTrusted()
+	s.MarkWorkingDirTrusted("test-session", "aider", func() string {
+		t.Fatal("working directory must not be resolved for a non-claude program")
+		return ""
+	})
 
-	require.False(t, store.IsTrusted(workDir))
+	require.Empty(t, store.trusted)
 }

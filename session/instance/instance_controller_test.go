@@ -127,11 +127,11 @@ func TestStopController_StopsLivePiStatusSourceRegardlessOfProgramOrFlag(t *test
 	// Sanity check: pi is unsupported here (Program doesn't
 	// resolve via IsPi), which is exactly the condition that used to make
 	// StopController skip stopping the pi source.
-	require.False(t, inst.Pi().Supported(inst.Program), "test setup: pi must be unsupported to exercise the Bug 2 routing gap")
+	require.False(t, inst.piState.Supported(inst.Program), "test setup: pi must be unsupported to exercise the Bug 2 routing gap")
 
 	inst.StopController()
 
-	assert.False(t, inst.Pi().Running(), "StopController must clear the live PiStatusSource even when pi is unsupported")
+	assert.False(t, inst.piState.Running(), "StopController must clear the live PiStatusSource even when pi is unsupported")
 
 	// src.Stop() is idempotent and blocks on p.wg.Wait(); calling it again
 	// here should return immediately (already stopped) rather than hang,
@@ -199,7 +199,7 @@ func TestStartController_PiStatusSourceNoDoubleStart(t *testing.T) {
 			inst := &Instance{Title: fmt.Sprintf("pi-start-race-%d", iter), Program: fakePi}
 			inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 			inst.started.Store(true)
-			require.True(t, inst.Pi().Supported(inst.Program), "test setup: pi must be supported to exercise the race")
+			require.True(t, inst.piState.Supported(inst.Program), "test setup: pi must be supported to exercise the race")
 
 			var wg sync.WaitGroup
 			wg.Add(2)
@@ -247,7 +247,7 @@ func TestStartController_PiStatusSourceNoDoubleStart(t *testing.T) {
 			}
 
 			assert.Len(t, pidLines, 1, "exactly one real subprocess should have been spawned across both concurrent StartController() calls, got PIDs: %v", pidLines)
-			assert.True(t, inst.Pi().Running(), "a PiStatusSource must be registered after StartController()")
+			assert.True(t, inst.piState.Running(), "a PiStatusSource must be registered after StartController()")
 
 			// Cleanup: stop the registered source, then forcibly kill any PID
 			// this iteration recorded (belt-and-suspenders in case the
