@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -15,10 +15,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
-func newGuidanceCaller(t *testing.T) (*backlogHandlers, *session.Storage, context.Context) {
+func newGuidanceCaller(t *testing.T) (*BacklogHandlers, *session.Storage, context.Context) {
 	t.Helper()
 	storage := mcptest.NewTestBacklogStorage(t)
-	return &backlogHandlers{storage: storage, guidance: storage}, storage, mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
+	return &BacklogHandlers{storage: storage, guidance: storage}, storage, mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 }
 
 func errCode(t *testing.T, m map[string]interface{}) string {

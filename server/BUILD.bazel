@@ -91,6 +91,7 @@ go_library(
         "//server/handlers",
         "//server/interceptors",
         "//server/mcp",
+        "//server/mcp/backlogtools",
         "//server/mcp/mcpkit",
         "//server/middleware",
         "//server/notifications",

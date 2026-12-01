@@ -26,3 +26,13 @@ alias(
     actual = ":mcptest",
     visibility = ["//server/mcp:__subpackages__"],
 )
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/mcp:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
+)

@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -41,7 +41,7 @@ func newReviewItem(t *testing.T, storage *session.Storage) string {
 func TestWaitForBacklogEvent_TimeoutMessage_NoPollingAdvice(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID := newInProgressItem(t, storage)
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 
 	result, err := handler.waitForBacklogEvent(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "timeout_seconds": float64(1)}))
 	require.NoError(t, err)
@@ -59,7 +59,7 @@ func TestWaitForBacklogEvent_ParksSessionAfterRepeatedTimeouts(t *testing.T) {
 	bus := events.NewEventBus(32)
 	notifCh, subID := bus.Subscribe(context.Background())
 	defer bus.Unsubscribe(subID)
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "timeout_seconds": float64(1)})
 
@@ -96,7 +96,7 @@ func TestWaitForBacklogEvent_CappedSession_StillSeesExistingState(t *testing.T) 
 		Status: string(domain.BacklogStatusArchived),
 	})
 	require.NoError(t, err)
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 	handler.waitTimeouts = map[string]int{waitCapKey(ctx, item.ID): maxWaitTimeoutsPerSession}
 
@@ -111,7 +111,7 @@ func TestWaitForBacklogEvent_CappedSession_StillSeesExistingState(t *testing.T) 
 func TestWaitForBacklogEvent_ItemInReview_ImmediateCap(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID := newReviewItem(t, storage)
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 
 	start := time.Now()
 	result, err := handler.waitForBacklogEvent(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "timeout_seconds": float64(1)}))
@@ -130,7 +130,7 @@ func TestWaitForBacklogEvent_ItemInReview_ImmediateCap(t *testing.T) {
 func TestWaitForBacklogEvent_ItemInReview_NonVerdictFilterStillWaits(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID := newReviewItem(t, storage)
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 
 	result, err := handler.waitForBacklogEvent(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "event_type": "item_archived", "timeout_seconds": float64(1)}))
 	require.NoError(t, err)

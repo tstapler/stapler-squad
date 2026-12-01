@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
@@ -93,7 +94,7 @@ func TestNewCore_should_WireNilTolerantAttacher_When_BacklogSvcIsLiteralNil(t *t
 	store := &mcptest.StubStore{}
 	sbMgr := makeScrollbackMgr(t)
 
-	var backlogSvc BacklogRPC // nil interface, as the stdio fallback (mcp_stdio.go) passes
+	var backlogSvc backlogtools.BacklogRPC // nil interface, as the stdio fallback (mcp_stdio.go) passes
 	s := NewCore(store, nil, sbMgr, storage, nil, nil, nil, backlogSvc, nil)
 
 	tool := s.GetTool("link_session_to_item")

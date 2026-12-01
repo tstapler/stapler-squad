@@ -24,7 +24,9 @@ import (
 // runCommand, and steerSession, not in the session package.
 func TestMCPPackage_NoDirectSendKeysPlusEnterConcatenation(t *testing.T) {
 	t.Parallel()
-	sendkeysguard.CheckNoSingleWriteEnterConcatenation(t, ".")
+	for _, dir := range mcpSourceDirs {
+		sendkeysguard.CheckNoSingleWriteEnterConcatenation(t, dir)
+	}
 }
 
 // TestSubmitErrResult_MapsErrSubmitNotConfirmedToDistinctErrorCode is the

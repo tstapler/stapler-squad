@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -39,7 +39,7 @@ type TrackerRefParser interface {
 }
 
 // fetchTrackerIssue resolves pluginID from the injected registry and fetches one issue.
-func (h *backlogHandlers) fetchTrackerIssue(ctx context.Context, pluginID string, cfg session.PluginConfig, id string) (session.ExternalItem, error) {
+func (h *BacklogHandlers) fetchTrackerIssue(ctx context.Context, pluginID string, cfg session.PluginConfig, id string) (session.ExternalItem, error) {
 	if h.plugins == nil {
 		return session.ExternalItem{}, fmt.Errorf("%s plugin registry is not wired", pluginID)
 	}
@@ -57,7 +57,7 @@ func (h *backlogHandlers) fetchTrackerIssue(ctx context.Context, pluginID string
 // importTrackerIssue creates a backlog item from an already-fetched Linear or
 // JIRA issue — the shared tail of import_linear_issue / import_jira_issue,
 // mirroring importGitHubIssue's claim check, create, and auto-triage steps.
-func (h *backlogHandlers) importTrackerIssue(ctx context.Context, toolName, tracker string, args map[string]any, ext session.ExternalItem) *mcpgo.CallToolResult {
+func (h *BacklogHandlers) importTrackerIssue(ctx context.Context, toolName, tracker string, args map[string]any, ext session.ExternalItem) *mcpgo.CallToolResult {
 	repoPath, _ := args["repo_path"].(string)
 	skipTriage, _ := args["skip_triage"].(bool)
 
@@ -101,7 +101,7 @@ func trackerFetchError(tracker string, err error) *mcpgo.CallToolResult {
 
 // importLinearIssue is the one-off Linear import (the sync loop's ItemSource
 // polling is the bulk path). The API key comes from the keychain.
-func (h *backlogHandlers) importLinearIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) importLinearIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -132,7 +132,7 @@ func (h *backlogHandlers) importLinearIssue(ctx context.Context, req mcpgo.CallT
 
 // importJiraIssue is the one-off JIRA Cloud import. Credentials come from the
 // keychain, keyed by the JIRA site's host.
-func (h *backlogHandlers) importJiraIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) importJiraIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -168,7 +168,7 @@ func (h *backlogHandlers) importJiraIssue(ctx context.Context, req mcpgo.CallToo
 	return h.importTrackerIssue(ctx, "import_jira_issue", "JIRA", args, ext), nil
 }
 
-func (h *backlogHandlers) registerTrackerImportTools(s *mcpserver.MCPServer) {
+func (h *BacklogHandlers) registerTrackerImportTools(s *mcpserver.MCPServer) {
 	repoPathDesc := "Absolute local filesystem path this item targets, e.g. /home/user/Programming/my-repo — NOT a bare repo name. Omit for a repo-less item."
 	skipTriageDesc := "Skip auto-triage on creation (default false: an item with a repo_path is triaged automatically). Set true to leave the item in idea status untouched."
 

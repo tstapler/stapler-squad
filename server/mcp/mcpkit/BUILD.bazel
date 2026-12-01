@@ -53,3 +53,15 @@ go_test(
         "@com_github_stretchr_testify//require",
     ],
 )
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/mcp:__pkg__",
+        "//server/services/notify:__pkg__",
+        "//session/markerstore:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
+)

@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 
-	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
@@ -26,5 +25,3 @@ type PeerLister interface {
 }
 
 var _ PeerLister = (*workspacepeers.Lister)(nil)
-
-var _ mcpkit.GuidanceStore = (*session.Storage)(nil)

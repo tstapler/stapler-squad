@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -37,8 +37,8 @@ var reportPRCreatedAllowedSourceStatuses = map[domain.BacklogStatus]bool{
 
 // sessionBranch resolves the branch sessionUUID is working on, via the
 // overridable resolveSessionBranch seam when set, otherwise the real
-// worktree lookup. See backlogHandlers.resolveSessionBranch's doc comment.
-func (h *backlogHandlers) sessionBranch(ctx context.Context, sessionUUID string) (string, error) {
+// worktree lookup. See BacklogHandlers.resolveSessionBranch's doc comment.
+func (h *BacklogHandlers) sessionBranch(ctx context.Context, sessionUUID string) (string, error) {
 	if h.resolveSessionBranch != nil {
 		return h.resolveSessionBranch(ctx, sessionUUID)
 	}
@@ -51,7 +51,7 @@ func (h *backlogHandlers) sessionBranch(ctx context.Context, sessionUUID string)
 
 // verifyPR runs the GitHub cross-check via the overridable verifyPRMatchesBranch
 // seam when set, otherwise the real VerifyPRMatchesBranch (tools_github.go).
-func (h *backlogHandlers) verifyPR(ctx context.Context, ref githubpkg.RepoRef, prNumber int, expectedBranch string) (mcpkit.PRVerification, error) {
+func (h *BacklogHandlers) verifyPR(ctx context.Context, ref githubpkg.RepoRef, prNumber int, expectedBranch string) (mcpkit.PRVerification, error) {
 	if h.verifyPRMatchesBranch != nil {
 		return h.verifyPRMatchesBranch(ctx, ref, prNumber, expectedBranch)
 	}
@@ -62,7 +62,7 @@ func (h *backlogHandlers) verifyPR(ctx context.Context, ref githubpkg.RepoRef, p
 // as on host ("" means github.com), via the overridable resolveCallerGitHubLogin
 // seam when set (host is ignored on that seam — tests only ever exercise
 // github.com), otherwise the injected GitHub port.
-func (h *backlogHandlers) callerGitHubLogin(ctx context.Context, host string) (string, error) {
+func (h *BacklogHandlers) callerGitHubLogin(ctx context.Context, host string) (string, error) {
 	if h.resolveCallerGitHubLogin != nil {
 		return h.resolveCallerGitHubLogin(ctx)
 	}
@@ -130,7 +130,7 @@ const prProvenanceStampTimeout = 10 * time.Second
 // the PR so any host can trace it back (webhook read-back: handlePRFixEvent).
 // Best-effort: the PR/item transition already succeeded, so a failure is logged
 // and never returned.
-func (h *backlogHandlers) stampPRProvenance(ctx context.Context, item *backlogdto.BacklogItemData, ref githubpkg.RepoRef, prNumber int) {
+func (h *BacklogHandlers) stampPRProvenance(ctx context.Context, item *backlogdto.BacklogItemData, ref githubpkg.RepoRef, prNumber int) {
 	body, ok := h.storage.PRProvenanceComment(item)
 	if !ok {
 		return
@@ -152,7 +152,7 @@ func (h *backlogHandlers) stampPRProvenance(ctx context.Context, item *backlogdt
 // once the override path accepted it (the operator authored the PR), so ReconcilePRPending's
 // post-merge ownership check agrees with the attach-time check instead of parking the item as
 // merged_pr_unverified. Best-effort: the PR/item transition already succeeded.
-func (h *backlogHandlers) recordOverrideBranch(ctx context.Context, callerUUID, itemID, headBranch string) {
+func (h *BacklogHandlers) recordOverrideBranch(ctx context.Context, callerUUID, itemID, headBranch string) {
 	is, err := h.storage.GetItemSessionBySessionUUID(ctx, callerUUID)
 	if err != nil || is.BacklogItemID != itemID {
 		log.Warn("report_pr_created.override_branch_skipped", "item", itemID, "session", callerUUID, "err", err)
@@ -166,7 +166,7 @@ func (h *backlogHandlers) recordOverrideBranch(ctx context.Context, callerUUID, 
 // reportPRCreatedTool is the registered report_pr_created handler: reportPRCreated
 // behind the identity gate, so callerUUID is the verified session credential
 // (ADR-007 rule 0), never the spoofable X-Stapler-Session-UUID claim.
-func (h *backlogHandlers) reportPRCreatedTool() mcpserver.ToolHandlerFunc {
+func (h *BacklogHandlers) reportPRCreatedTool() mcpserver.ToolHandlerFunc {
 	gate := h.gate
 	if gate == nil { // only hand-built handlers (tests); NewCore always sets h.gate when storage is present
 		gate = &mcpkit.CallerIdentityGate{RoleOf: mcpkit.RoleLookupFrom(h.storage.GetItemSessionBySessionUUID)}
@@ -187,7 +187,7 @@ func (h *backlogHandlers) reportPRCreatedTool() mcpserver.ToolHandlerFunc {
 // before trusting the self-reported pr_url/pr_number.
 //
 //nolint:gocognit,gocyclo,funlen // pre-existing complexity relocated verbatim by the tools_backlog.go split (sdd:fix-hotspot, 2026-09-12); reducing it is a separate follow-up, not a file move
-func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) reportPRCreated(ctx context.Context, callerUUID string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -517,7 +517,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 // itemAnchorRepo is the repository a reported PR must live in: the repo of the
 // PR the item already tracks, else the session's own repo. An error means no
 // anchor could be resolved, which callers treat as "not in the item's repo".
-func (h *backlogHandlers) itemAnchorRepo(ctx context.Context, item *backlogdto.BacklogItemData, sessionUUID string) (githubpkg.RepoRef, error) {
+func (h *BacklogHandlers) itemAnchorRepo(ctx context.Context, item *backlogdto.BacklogItemData, sessionUUID string) (githubpkg.RepoRef, error) {
 	if item.PrURL != "" {
 		cur, err := instance.ParseGitHubURLWithHosts(normalizeReportedPRURL(item.PrURL), h.enterpriseHosts())
 		if err != nil {
@@ -531,7 +531,7 @@ func (h *backlogHandlers) itemAnchorRepo(ctx context.Context, item *backlogdto.B
 // sessionRepo resolves the GitHub repo the session works in: the worktree's
 // origin remote, else the session's recorded github_owner/github_repo. The
 // resolveSessionRepo seam replaces it in tests.
-func (h *backlogHandlers) sessionRepo(ctx context.Context, sessionUUID string) (githubpkg.RepoRef, error) {
+func (h *BacklogHandlers) sessionRepo(ctx context.Context, sessionUUID string) (githubpkg.RepoRef, error) {
 	if h.resolveSessionRepo != nil {
 		return h.resolveSessionRepo(ctx, sessionUUID)
 	}

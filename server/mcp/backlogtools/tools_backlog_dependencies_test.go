@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -17,11 +17,11 @@ import (
 
 const missingItemUUID = "00000000-0000-0000-0000-000000000000"
 
-func newDepHandlers(t *testing.T) (*backlogHandlers, *session.Storage) {
+func newDepHandlers(t *testing.T) (*BacklogHandlers, *session.Storage) {
 	t.Helper()
 	storage := mcptest.NewTestBacklogStorage(t)
 	svc := backlogsvc.NewBacklogService(storage, nil, nil, nil, nil, nil)
-	return &backlogHandlers{storage: storage, backlogSvc: svc}, storage
+	return &BacklogHandlers{storage: storage, backlogSvc: svc}, storage
 }
 
 func newDepItems(t *testing.T, storage *session.Storage, titles ...string) []backlogdto.BacklogItemData {

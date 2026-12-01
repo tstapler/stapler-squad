@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -28,29 +28,6 @@ func TestUnmetAcCriteriaError_should_TreatWaivedAsSatisfied(t *testing.T) {
 	assert.Error(t, unmetAcCriteriaError(mk(domain.AcStatusWaived, domain.AcStatusPending)))
 }
 
-func TestWaiveAcCriterion_should_RequireReason_AndSurviveAgentProgressUpdates(t *testing.T) {
-	t.Parallel()
-	r := newToolRig(t)
-	ctx := context.Background()
-	raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "mac proof", Status: domain.AcStatusPending}})
-	require.NoError(t, err)
-	item, err := r.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "w", Status: string(domain.BacklogStatusInProgress), AcceptanceCriteria: raw})
-	require.NoError(t, err)
-
-	require.ErrorIs(t, r.storage.WaiveAcCriterion(ctx, item.ID, 0, "  "), backlogdto.ErrWaiverReasonRequired)
-	require.NoError(t, r.storage.WaiveAcCriterion(ctx, item.ID, 0, "no mac hardware"))
-	require.ErrorIs(t, r.storage.UpdateAcCriterionStatus(ctx, item.ID, 0, "done", ""), backlogdto.ErrAcCriterionWaived)
-	require.ErrorIs(t, r.storage.WaiveAcCriterion(ctx, item.ID, 5, "x"), backlogdto.ErrAcCriterionOutOfRange)
-
-	got, err := r.storage.GetBacklogItem(ctx, item.ID)
-	require.NoError(t, err)
-	cs, err := domain.ParseAcCriteria(got.AcceptanceCriteria)
-	require.NoError(t, err)
-	assert.Equal(t, domain.AcStatusWaived, cs[0].Status)
-	assert.Equal(t, "no mac hardware", cs[0].WaiverReason)
-	assert.NoError(t, unmetAcCriteriaError(got))
-}
-
 func triageACReq(itemID string, status string) mcpgo.CallToolRequest {
 	return mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": itemID,
@@ -65,7 +42,7 @@ func TestSubmitTriageResult_should_RejectWaivedStatus_When_AgentSubmitsAC(t *tes
 	t.Parallel()
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := mcptest.SetupTriageSession(t, storage)
-	h := &backlogHandlers{storage: storage}
+	h := &BacklogHandlers{storage: storage}
 
 	res, err := h.submitTriageResult(mcpkit.WithSessionUUID(context.Background(), sessUUID), triageACReq(itemID, "waived"))
 
@@ -83,7 +60,7 @@ func TestSubmitTriageResult_should_KeepOwnerWaiver_When_AgentRewritesWaivedCrite
 	_, err = storage.UpdateBacklogItem(context.Background(), itemID, backlogdto.BacklogItemUpdate{AcceptanceCriteria: &ac}, nil)
 	require.NoError(t, err)
 	require.NoError(t, storage.WaiveAcCriterion(context.Background(), itemID, 0, "owner call"))
-	h := &backlogHandlers{storage: storage}
+	h := &BacklogHandlers{storage: storage}
 
 	_, err = h.submitTriageResult(mcpkit.WithSessionUUID(context.Background(), sessUUID), triageACReq(itemID, "pending"))
 
@@ -95,4 +72,27 @@ func TestSubmitTriageResult_should_KeepOwnerWaiver_When_AgentRewritesWaivedCrite
 	require.Len(t, got, 1)
 	assert.Equal(t, domain.AcStatusWaived, got[0].Status)
 	assert.Equal(t, "owner call", got[0].WaiverReason)
+}
+
+func TestWaiveAcCriterion_should_RequireReason_AndSurviveAgentProgressUpdates(t *testing.T) {
+	t.Parallel()
+	storage := mcptest.NewTestBacklogStorage(t)
+	ctx := context.Background()
+	raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "mac proof", Status: domain.AcStatusPending}})
+	require.NoError(t, err)
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "w", Status: string(domain.BacklogStatusInProgress), AcceptanceCriteria: raw})
+	require.NoError(t, err)
+
+	require.ErrorIs(t, storage.WaiveAcCriterion(ctx, item.ID, 0, "  "), backlogdto.ErrWaiverReasonRequired)
+	require.NoError(t, storage.WaiveAcCriterion(ctx, item.ID, 0, "no mac hardware"))
+	require.ErrorIs(t, storage.UpdateAcCriterionStatus(ctx, item.ID, 0, "done", ""), backlogdto.ErrAcCriterionWaived)
+	require.ErrorIs(t, storage.WaiveAcCriterion(ctx, item.ID, 5, "x"), backlogdto.ErrAcCriterionOutOfRange)
+
+	got, err := storage.GetBacklogItem(ctx, item.ID)
+	require.NoError(t, err)
+	cs, err := domain.ParseAcCriteria(got.AcceptanceCriteria)
+	require.NoError(t, err)
+	assert.Equal(t, domain.AcStatusWaived, cs[0].Status)
+	assert.Equal(t, "no mac hardware", cs[0].WaiverReason)
+	assert.NoError(t, unmetAcCriteriaError(got))
 }

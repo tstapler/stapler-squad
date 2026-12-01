@@ -109,9 +109,9 @@ const (
 	fileAutonomous   = "server/services/autonomysvc/autonomous_orchestration_service.go"
 	fileDebugMutate  = "server/services/backlogmisc/backlog_debug_mutate_handler.go"
 	fileJulesDisp    = "server/services/julesrpc/jules_dispatch_service.go"
-	fileMCPBacklog   = "server/mcp/tools_backlog.go"
-	fileMCPBacklogPR = "server/mcp/tools_backlog_pr.go"
-	fileMCPDelegate  = "server/mcp/tools_backlog_dependencies.go"
+	fileMCPBacklog   = "server/mcp/backlogtools/tools_backlog.go"
+	fileMCPBacklogPR = "server/mcp/backlogtools/tools_backlog_pr.go"
+	fileMCPDelegate  = "server/mcp/backlogtools/tools_backlog_dependencies.go"
 	fileRemediation  = "session/backlog_remediation.go"
 	fileSessLife     = "session/backlog/backlog_lifecycle.go"
 	fileSessLifeArch = "session/backlog/backlog_lifecycle_archive.go"
@@ -251,13 +251,13 @@ var transitionCallers = []TransitionCallerSpec{
 	// in_progress, an edge validTransitions lacks (system-required recovery group).
 	withSurface(specAgent(CallerMCPRequestReview, []SystemEdge{
 		edge(stInProg, stReview), edge(stPrPend, stReview), edge(stInProg, stDone), edge(stPrPend, stDone), edge(stReview, stInProg),
-	}, site(fileMCPBacklog, "backlogHandlers.requestReview", 2)), SurfaceReviewFlow),
-	withSurface(specAgent(CallerMCPReportBlocked, []SystemEdge{edge(stInProg, stReady), edge(stInProg, stReview), edge(stReview, stReady)}, site(fileMCPBacklog, "backlogHandlers.reportBlocked", 1)), SurfaceNotifies),
-	specAgent(CallerMCPResumeWork, []SystemEdge{edge(stReady, stInProg)}, site(fileMCPBacklog, "backlogHandlers.resumeWork", 1)),
-	specAgent(CallerMCPReportDuplicate, archiveFromAny, site(fileMCPBacklog, "backlogHandlers.reportDuplicate", 1)),
-	specAgent(CallerMCPReportPRCreated, []SystemEdge{edge(stReview, stPrPend)}, site(fileMCPBacklogPR, "backlogHandlers.reportPRCreated", 1)),
+	}, site(fileMCPBacklog, "BacklogHandlers.requestReview", 2)), SurfaceReviewFlow),
+	withSurface(specAgent(CallerMCPReportBlocked, []SystemEdge{edge(stInProg, stReady), edge(stInProg, stReview), edge(stReview, stReady)}, site(fileMCPBacklog, "BacklogHandlers.reportBlocked", 1)), SurfaceNotifies),
+	specAgent(CallerMCPResumeWork, []SystemEdge{edge(stReady, stInProg)}, site(fileMCPBacklog, "BacklogHandlers.resumeWork", 1)),
+	specAgent(CallerMCPReportDuplicate, archiveFromAny, site(fileMCPBacklog, "BacklogHandlers.reportDuplicate", 1)),
+	specAgent(CallerMCPReportPRCreated, []SystemEdge{edge(stReview, stPrPend)}, site(fileMCPBacklogPR, "BacklogHandlers.reportPRCreated", 1)),
 	{Name: CallerMCPTransitionDelegate, Class: ClassAgent, Legacy: LegacyEngine, Guards: GuardsBuiltIn, Forwarding: true,
-		Sites: site(fileMCPDelegate, "backlogHandlers.transitionBacklogItemStatus", 1)},
+		Sites: site(fileMCPDelegate, "BacklogHandlers.transitionBacklogItemStatus", 1)},
 
 	// System: engine-checked today.
 	specViaHelper(CallerQueueBacklogItem, []SystemEdge{edge(stReady, stQueued)}, fileTriage, "BacklogService.queueBacklogItem"),

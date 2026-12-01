@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/session"
@@ -80,7 +80,7 @@ type ownershipParityCase struct {
 func assertOwnershipParity(t *testing.T, ctx context.Context, storage *session.Storage, svc *guidance.GuidanceRequestService, tc ownershipParityCase) {
 	t.Helper()
 
-	_, mcpRes := mcp.ResolveItemLinkViaMCPAdapter(ctx, storage, tc.callerUUID, tc.itemID)
+	_, mcpRes := backlogtools.ResolveItemLinkViaMCPAdapter(ctx, storage, tc.callerUUID, tc.itemID)
 	mcpCode, mcpRemediation := mcpErrorCodeAndRemediation(t, mcpRes)
 	assert.Equal(t, tc.wantMCPCode, mcpCode)
 	assert.NotEmpty(t, mcpRemediation)

@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -38,13 +37,8 @@ func TestMCPTools_ShouldNotRouteToPRMutatingRPCs(t *testing.T) {
 	}
 
 	// Handlers are closures, so also forbid naming the RPCs anywhere in the
-	// package's non-test sources (a tool could call the service method directly).
-	files, err := filepath.Glob("*.go")
-	require.NoError(t, err)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	// non-test sources of server/mcp and its subpackages (a tool could call the service method directly).
+	for _, f := range nonTestSources(t) {
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)
 		for rpc := range uiOnlyPRRPCs {

@@ -27,5 +27,8 @@ func TestPackageDirection_should_NotImportServicesOrMCP(t *testing.T) {
 	} {
 		require.NotContains(t, deps, forbidden)
 	}
+	for _, dep := range deps {
+		require.False(t, strings.HasPrefix(dep, "github.com/tstapler/stapler-squad/server/mcp/"), "%s is an MCP subpackage", dep)
+	}
 	require.Contains(t, deps, "github.com/tstapler/stapler-squad/session/domain", "sanity: the list includes real dependencies")
 }

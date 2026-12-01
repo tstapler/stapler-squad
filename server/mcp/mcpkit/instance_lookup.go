@@ -9,7 +9,7 @@ import (
 )
 
 // FindInstanceByIDInStore finds an instance by session title/ID from store.
-// Shared by goalHandlers and backlogHandlers (both carry a
+// Shared by goalHandlers and BacklogHandlers (both carry a
 // session.InstanceStore field) so the lookup body exists exactly once rather
 // than being copy-pasted onto each new handler struct that needs it.
 func FindInstanceByIDInStore(store session.InstanceStore, sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {

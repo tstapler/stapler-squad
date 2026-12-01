@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -37,7 +37,7 @@ import (
 // Used by post_backlog_update to resolve an explicit session_id param.
 // Delegates to findInstanceByIDInStore (tools_goal.go), the body shared with
 // goalHandlers.findInstanceByID rather than duplicated per handler struct.
-func (h *backlogHandlers) findInstanceByID(sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {
+func (h *BacklogHandlers) findInstanceByID(sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {
 	return mcpkit.FindInstanceByIDInStore(h.store, sessionID)
 }
 
@@ -46,7 +46,7 @@ func (h *backlogHandlers) findInstanceByID(sessionID string) (*instance.Instance
 // lookup that must never fail the call. Delegates to
 // findInstanceByUUIDInStore (tools_goal.go), shared with
 // goalHandlers.findInstanceByUUID.
-func (h *backlogHandlers) findInstanceByUUID(uuid string) (*instance.Instance, *mcpgo.CallToolResult) {
+func (h *BacklogHandlers) findInstanceByUUID(uuid string) (*instance.Instance, *mcpgo.CallToolResult) {
 	return mcpkit.FindInstanceByUUIDInStore(h.store, uuid)
 }
 
@@ -58,7 +58,7 @@ func (h *backlogHandlers) findInstanceByUUID(uuid string) (*instance.Instance, *
 // of hardcoding nil, or a configured GHE host (e.g. github.netflix.net)
 // silently fails to parse everywhere in this file even though the server
 // itself has it registered.
-func (h *backlogHandlers) enterpriseHosts() []string {
+func (h *BacklogHandlers) enterpriseHosts() []string {
 	if h.backlogSvc == nil {
 		return nil
 	}
@@ -89,7 +89,7 @@ type stageLister interface {
 
 // validBacklogStatuses is the built-in-only fallback list_backlog_items
 // validates the status filter against when no stageLister is wired (see
-// backlogHandlers.stageEngine and validateBacklogStatus) — matching
+// BacklogHandlers.stageEngine and validateBacklogStatus) — matching
 // session.BacklogStatus's 9 built-in values.
 var validBacklogStatuses = []domain.BacklogStatus{
 	domain.BacklogStatusIdea,
@@ -124,7 +124,7 @@ func validStatusFilterNames(engine stageLister) []string {
 // of its own). Sourced from h.stageEngine's live stage list when wired
 // (Story 2.1.4, Task 2.1.4a), falling back to the fixed built-in 9-entry
 // validBacklogStatuses list when no engine is available.
-func (h *backlogHandlers) validateBacklogStatus(statuses []string) error {
+func (h *BacklogHandlers) validateBacklogStatus(statuses []string) error {
 	names := validStatusFilterNames(h.stageEngine)
 	valid := make(map[string]bool, len(names))
 	for _, s := range names {
@@ -199,7 +199,7 @@ func validateSelfResolveSource(item *backlogdto.BacklogItemData, toolName string
 
 // --- Handler struct ---
 
-type backlogHandlers struct {
+type BacklogHandlers struct {
 	storage       *session.Storage
 	guidance      mcpkit.GuidanceStore // same storage; the guidance tools read only this slice
 	store         session.InstanceStore
@@ -308,7 +308,7 @@ type backlogHandlers struct {
 	// prCheckerFactory backs get_backlog_stuck_report's live CI cross-check.
 	// Built from the injected WorktreeOpener; nil (or a nil result) reports the
 	// cross-check unavailable. Tests set it directly to avoid the real `gh` CLI.
-	prCheckerFactory func(repoPath string) stuckReportPRChecker
+	prCheckerFactory func(repoPath string) StuckReportPRChecker
 }
 
 // --- get_backlog_item ---
@@ -336,7 +336,7 @@ func requireItemIDArg(req mcpgo.CallToolRequest) (itemID string, errRes *mcpgo.C
 	return raw, nil, true
 }
 
-func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -579,7 +579,7 @@ func canRecoverFromReview(item *backlogdto.BacklogItemData, sessions []backlogdt
 // backlog-item ownership check shares this exact logic instead of an
 // independently-maintained copy (durable-guidance-request plan, Task
 // 2.1.2a-pre).
-func (h *backlogHandlers) resolveItemLink(ctx context.Context, callerUUID, itemID string) (backlogdto.ItemSessionSummary, *mcpgo.CallToolResult) {
+func (h *BacklogHandlers) resolveItemLink(ctx context.Context, callerUUID, itemID string) (backlogdto.ItemSessionSummary, *mcpgo.CallToolResult) {
 	itemSession, linkErr := itemlink.ResolveItemLink(ctx, h.storage, callerUUID, itemID)
 	if linkErr == nil {
 		return itemSession, nil
@@ -760,13 +760,13 @@ func waitCapKey(ctx context.Context, itemID string) string {
 	return sessionUUID + "|" + itemID
 }
 
-func (h *backlogHandlers) waitCapReached(ctx context.Context, itemID string) bool {
+func (h *BacklogHandlers) waitCapReached(ctx context.Context, itemID string) bool {
 	h.waitMu.Lock()
 	defer h.waitMu.Unlock()
 	return h.waitTimeouts[waitCapKey(ctx, itemID)] >= maxWaitTimeoutsPerSession
 }
 
-func (h *backlogHandlers) resetWaitTimeouts(ctx context.Context, itemID string) {
+func (h *BacklogHandlers) resetWaitTimeouts(ctx context.Context, itemID string) {
 	h.waitMu.Lock()
 	defer h.waitMu.Unlock()
 	delete(h.waitTimeouts, waitCapKey(ctx, itemID))
@@ -774,7 +774,7 @@ func (h *backlogHandlers) resetWaitTimeouts(ctx context.Context, itemID string) 
 
 // waitTimeoutResult records a timeout and, on the one that reaches the cap,
 // raises an operator notification so the parked session is visible.
-func (h *backlogHandlers) waitTimeoutResult(ctx context.Context, itemID, eventTypeFilter string, timeoutSecs int) WaitForBacklogEventResult {
+func (h *BacklogHandlers) waitTimeoutResult(ctx context.Context, itemID, eventTypeFilter string, timeoutSecs int) WaitForBacklogEventResult {
 	h.waitMu.Lock()
 	if h.waitTimeouts == nil || len(h.waitTimeouts) >= maxWaitCapEntries {
 		h.waitTimeouts = make(map[string]int)
@@ -798,7 +798,7 @@ func (h *backlogHandlers) waitTimeoutResult(ctx context.Context, itemID, eventTy
 }
 
 // reviewWaitRefusedResult reuses WAIT_CAP_REACHED so existing clients already treat it as "stop waiting".
-func (h *backlogHandlers) reviewWaitRefusedResult(itemID string) WaitForBacklogEventResult {
+func (h *BacklogHandlers) reviewWaitRefusedResult(itemID string) WaitForBacklogEventResult {
 	return WaitForBacklogEventResult{
 		MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 			Code:    "WAIT_CAP_REACHED",
@@ -809,7 +809,7 @@ func (h *backlogHandlers) reviewWaitRefusedResult(itemID string) WaitForBacklogE
 	}
 }
 
-func (h *backlogHandlers) waitCapResult(itemID string) WaitForBacklogEventResult {
+func (h *BacklogHandlers) waitCapResult(itemID string) WaitForBacklogEventResult {
 	return WaitForBacklogEventResult{
 		MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 			Code:    "WAIT_CAP_REACHED",
@@ -820,7 +820,7 @@ func (h *backlogHandlers) waitCapResult(itemID string) WaitForBacklogEventResult
 	}
 }
 
-func (h *backlogHandlers) notifyWaitCapReached(ctx context.Context, itemID string) {
+func (h *BacklogHandlers) notifyWaitCapReached(ctx context.Context, itemID string) {
 	if h.eventBus == nil {
 		return
 	}
@@ -839,7 +839,7 @@ func (h *backlogHandlers) notifyWaitCapReached(ctx context.Context, itemID strin
 // the current state already satisfies eventTypeFilter, or timeout_seconds
 // elapses). Short, bounded wait; post-request_review sessions should end their
 // turn and be steered by the app instead (BacklogService.StartVerdictSteering).
-func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -950,7 +950,7 @@ func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.Cal
 // BacklogService.ListBacklogItems RPC (Pattern A — call the in-process RPC
 // handler, don't reimplement its filter logic). The RPC has no server-side
 // pagination, so limit/offset are applied here by slicing the full result.
-func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1048,7 +1048,7 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 // item goes to a human decision instead of looping on a target that was honestly measured and missed.
 const acProgressNotMet = "not_met"
 
-func (h *backlogHandlers) reportProgress(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) reportProgress(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1153,7 +1153,7 @@ func activeWorkSessionOwner(sessions []backlogdto.ItemSessionSummary, callerUUID
 // linkSessionToItem (re)links the calling session to a backlog item, thin-wrapping
 // AttachSessionToItem with an idempotency short-circuit and an exclusivity precheck so
 // two live work sessions can never both hold the same item.
-func (h *backlogHandlers) linkSessionToItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) linkSessionToItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1235,7 +1235,7 @@ func (h *backlogHandlers) linkSessionToItem(ctx context.Context, req mcpgo.CallT
 }
 
 // lookupItemStatus returns itemID's current status, or "" if the lookup fails.
-func (h *backlogHandlers) lookupItemStatus(ctx context.Context, itemID string) string {
+func (h *BacklogHandlers) lookupItemStatus(ctx context.Context, itemID string) string {
 	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
 		return ""
@@ -1265,7 +1265,7 @@ func sessionHasWritableInstance(store session.InstanceStore, sessionUUID string)
 
 // getLinkedItem is a read-only lookup of which backlog item(s) the calling session is
 // linked to, so an agent can discover its own linkage without SQLite access.
-func (h *backlogHandlers) getLinkedItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) getLinkedItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1317,7 +1317,7 @@ func (h *backlogHandlers) getLinkedItem(ctx context.Context, req mcpgo.CallToolR
 
 // --- request_review ---
 
-func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1601,7 +1601,7 @@ func countBlockedCycles(notes string) int {
 // looking for non-converging rework, which is a different failure shape than
 // external blocking. Escalation here is driven purely by
 // blockedNoteMarker-prefixed lines in this item's own Notes.
-func (h *backlogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1713,14 +1713,14 @@ func (h *backlogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolR
 // notifyBlockedEscalation tells the operator a decision is needed: the item
 // was parked in review because it hit blockedCycleThreshold, and nothing else
 // surfaces that. INPUT_REQUIRED/HIGH because a human must pick the way forward.
-func (h *backlogHandlers) notifyBlockedEscalation(sessionUUID string, item *backlogdto.BacklogItemData, rationale string, cycles int) {
+func (h *BacklogHandlers) notifyBlockedEscalation(sessionUUID string, item *backlogdto.BacklogItemData, rationale string, cycles int) {
 	h.publishInputRequired(sessionUUID, "Backlog item needs a decision",
 		fmt.Sprintf("%q was blocked %d times and escalated to review. Latest blocker: %s", item.Title, cycles, rationale),
 		map[string]string{"item_id": item.ID, "reason": "blocked_cycle_escalation"})
 }
 
 // publishInputRequired publishes one INPUT_REQUIRED/HIGH notification: a human must pick the way forward.
-func (h *backlogHandlers) publishInputRequired(sessionUUID, title, body string, meta map[string]string) {
+func (h *BacklogHandlers) publishInputRequired(sessionUUID, title, body string, meta map[string]string) {
 	if h.eventBus == nil {
 		return
 	}
@@ -1748,7 +1748,7 @@ const rejectedNoteMarker = "[request_review:rejected]"
 // persist the audit note must not turn an already-correct rejection into a
 // harder failure for the calling session — it still gets the same error
 // result either way, it just won't be visible in Notes to anyone else.
-func (h *backlogHandlers) recordRejectedRequestReview(ctx context.Context, item *backlogdto.BacklogItemData, rejectErr error) {
+func (h *BacklogHandlers) recordRejectedRequestReview(ctx context.Context, item *backlogdto.BacklogItemData, rejectErr error) {
 	noteLine := fmt.Sprintf("%s %s", rejectedNoteMarker, rejectErr.Error())
 	newNotes := noteLine
 	if item.Notes != "" {
@@ -1813,7 +1813,7 @@ const acNotMetNoteMarker = "[request_review:ac_not_met]"
 
 // recordAcNotMet leaves a visible note and one INPUT_REQUIRED notification: the owner must relax or
 // waive the criterion, or file a follow-up. Best-effort, like the other audit notes.
-func (h *backlogHandlers) recordAcNotMet(ctx context.Context, sessionUUID string, item *backlogdto.BacklogItemData, notMet []string) {
+func (h *BacklogHandlers) recordAcNotMet(ctx context.Context, sessionUUID string, item *backlogdto.BacklogItemData, notMet []string) {
 	detail := strings.Join(notMet, "; ")
 	noteLine := fmt.Sprintf("%s %d criteria attempted, target not met: %s", acNotMetNoteMarker, len(notMet), detail)
 	newNotes := noteLine
@@ -1841,7 +1841,7 @@ const resumeNoteMarker = "[resume_work]"
 // become reachable again. Without this, a session that reported blocked had
 // no way to record finished work — both of those tools reject 'ready' as a
 // source status. See this tool's originating bug report for the repro.
-func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -1939,7 +1939,7 @@ func formatDirtyPathsRejectionMessage(paths []string) string {
 // listItemSessionsFn seam when set, otherwise the real
 // h.storage.ListItemSessions. Used by request_review's FR2 active-reviewer
 // guard.
-func (h *backlogHandlers) itemSessionsFor(ctx context.Context, itemID string) ([]backlogdto.ItemSessionSummary, error) {
+func (h *BacklogHandlers) itemSessionsFor(ctx context.Context, itemID string) ([]backlogdto.ItemSessionSummary, error) {
 	if h.listItemSessionsFn != nil {
 		return h.listItemSessionsFn(ctx, itemID)
 	}
@@ -1951,7 +1951,7 @@ func (h *backlogHandlers) itemSessionsFor(ctx context.Context, itemID string) ([
 // request_review's, report_duplicate's, and report_pr_created's
 // pre-transition reads. Mirrors itemSessionsFor/sessionBranch/verifyRef's
 // existing nil-check-then-fallback shape.
-func (h *backlogHandlers) getBacklogItemFor(ctx context.Context, itemID string) (*backlogdto.BacklogItemData, error) {
+func (h *BacklogHandlers) getBacklogItemFor(ctx context.Context, itemID string) (*backlogdto.BacklogItemData, error) {
 	if h.getBacklogItemFn != nil {
 		return h.getBacklogItemFn(ctx, itemID)
 	}
@@ -2033,7 +2033,7 @@ type verdictInput struct {
 	ProposedWaiver bool   `json:"proposed_waiver"`
 }
 
-func (h *backlogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -2218,7 +2218,7 @@ const maxPostBacklogUpdateMessageLen = 2000
 // linked to this item or not — may call it. This is an informal audit-trail
 // entry, not an official verdict or progress mark; it never changes item
 // status, AC-criterion state, or review verdicts.
-func (h *backlogHandlers) postBacklogUpdate(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) postBacklogUpdate(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -2306,7 +2306,7 @@ func acCriteriaFromStrings(lines []string) (domain.AcCriteriaJSON, error) {
 // filling out the "New Idea" form in the web UI. No item link/role is
 // required — there is no item yet — only a valid caller session, for the
 // audit-trail log line.
-func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -2409,7 +2409,7 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 // are intentionally not supported here (pass a plain github.com URL) — that
 // config lives on BacklogService, which this package-level handler has no
 // access to; use the web UI's importer for a GHES issue.
-func (h *backlogHandlers) importGitHubIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) importGitHubIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -2487,7 +2487,7 @@ func (h *backlogHandlers) importGitHubIssue(ctx context.Context, req mcpgo.CallT
 // verifyRef runs the GitHub existence check via the overridable
 // verifyGitHubRef seam when set, otherwise the real verifyGitHubRefExists.
 // Mirrors verifyPR/sessionBranch's nil-check-then-fallback shape.
-func (h *backlogHandlers) verifyRef(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
+func (h *BacklogHandlers) verifyRef(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 	if h.verifyGitHubRef != nil {
 		return h.verifyGitHubRef(ctx, ref)
 	}
@@ -2500,7 +2500,7 @@ func (h *backlogHandlers) verifyRef(ctx context.Context, ref *githubpkg.ParsedGi
 // or a plain transient error for anything else. This is a single-error-return
 // contract, genuinely different in shape from verifyPR's (bool, error) — see
 // ADR-002.
-func (h *backlogHandlers) verifyGitHubRefExists(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
+func (h *BacklogHandlers) verifyGitHubRefExists(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 	account := githubpkg.AccountRef{Host: ref.Host}
 	repo, err := githubpkg.NewRepoRef(ref.Owner, ref.Repo)
 	if err != nil {
@@ -2561,7 +2561,7 @@ func recordedDuplicateClosure(item *backlogdto.BacklogItemData, duplicateRef str
 // archived out from under it. The caller's own open link(s) are ended.
 // Idempotency is keyed on the archive's status-event note (ADR-004: a
 // differing second ref is rejected, not merged).
-func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -2702,7 +2702,7 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 // so it is checked against the service's in-flight record; headless re-review
 // has no liveness signal; and any other role (e.g. Jules, which runs remotely)
 // is treated as live. With no liveCheck/backlogSvc wired it fails closed.
-func (h *backlogHandlers) linkedSessionLive(itemID string, is backlogdto.ItemSessionSummary) bool {
+func (h *BacklogHandlers) linkedSessionLive(itemID string, is backlogdto.ItemSessionSummary) bool {
 	if role, headless := domain.HeadlessRoleOf(is.SessionUUID); headless {
 		return h.headlessLive(role, itemID)
 	}
@@ -2715,7 +2715,7 @@ func (h *backlogHandlers) linkedSessionLive(itemID string, is backlogdto.ItemSes
 
 // headlessLive is the per-role liveness policy for headless sessions. Roles
 // without an in-flight record (re-review) count as live.
-func (h *backlogHandlers) headlessLive(role domain.HeadlessRole, itemID string) bool {
+func (h *BacklogHandlers) headlessLive(role domain.HeadlessRole, itemID string) bool {
 	if role == domain.HeadlessRoleTriage {
 		return h.backlogSvc == nil || h.backlogSvc.IsTriageLive(itemID)
 	}
@@ -2726,7 +2726,7 @@ func (h *backlogHandlers) headlessLive(role domain.HeadlessRole, itemID string) 
 // different, existing, non-archived item — the evidence bar for a backlog-to-
 // backlog duplicate, in place of GitHub existence. It does not move the
 // duplicate's dependencies, notes, or tags to the survivor.
-func (h *backlogHandlers) verifyBacklogDuplicateTarget(ctx context.Context, item *backlogdto.BacklogItemData, targetID string) *mcpgo.CallToolResult {
+func (h *BacklogHandlers) verifyBacklogDuplicateTarget(ctx context.Context, item *backlogdto.BacklogItemData, targetID string) *mcpgo.CallToolResult {
 	if err := mcpkit.ValidateUUID(targetID); err != nil {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref %q: %v", backlogDuplicateRefPrefix+targetID, err), "")
 	}
@@ -2751,7 +2751,7 @@ func (h *backlogHandlers) verifyBacklogDuplicateTarget(ctx context.Context, item
 // touches the item; backlog: refs are checked by verifyBacklogDuplicateTarget
 // instead. Returns a non-nil *mcpgo.CallToolResult (to return verbatim) on any
 // failure.
-func (h *backlogHandlers) resolveDuplicateRef(ctx context.Context, duplicateRef string) (*githubpkg.ParsedGitHubRef, *mcpgo.CallToolResult) {
+func (h *BacklogHandlers) resolveDuplicateRef(ctx context.Context, duplicateRef string) (*githubpkg.ParsedGitHubRef, *mcpgo.CallToolResult) {
 	ref, parseErr := githubpkg.ParseGitHubRefWithHosts(duplicateRef, h.enterpriseHosts())
 	if parseErr != nil {
 		return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref is not a recognizable GitHub PR/issue/commit URL: %v", parseErr), "")
@@ -2783,7 +2783,7 @@ func (h *backlogHandlers) resolveDuplicateRef(ctx context.Context, duplicateRef 
 
 // --- submit_triage_result ---
 
-func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *BacklogHandlers) submitTriageResult(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -2994,7 +2994,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 // --- Registration ---
 
 // registerBacklogTools registers all backlog-related MCP tools on the server.
-func registerBacklogTools(s *mcpserver.MCPServer, h *backlogHandlers) {
+func RegisterBacklogTools(s *mcpserver.MCPServer, h *BacklogHandlers) {
 	h.registerTrackerImportTools(s)
 
 	registerBacklogDependencyTools(s, h)

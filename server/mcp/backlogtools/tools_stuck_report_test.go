@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -47,7 +47,7 @@ func TestDiffContainsClass(t *testing.T) {
 
 func TestGetBacklogStuckReport_ReturnsNotFoundError(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		// kibitzer:ignore replace-magic-literal -- "item_id" is the MCP tool's real argument name, matching every sibling test's mcptest.MakeToolReq call in this package
@@ -101,7 +101,7 @@ func TestGetBacklogStuckReport_RendersAcceptanceCriteriaTimelineSessionsAndNotes
 
 	require.NoError(t, storage.AppendActivityNote(ctx, item.ID, "", "diagnose", "Diagnostic: not an infra/product defect"))
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID})
 	result, callErr := handler.getBacklogStuckReport(ctx, req)
 	require.NoError(t, callErr)
@@ -165,9 +165,9 @@ func TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsReru
 		},
 	}
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:          storage,
-		prCheckerFactory: func(string) stuckReportPRChecker { return checker },
+		prCheckerFactory: func(string) StuckReportPRChecker { return checker },
 	}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID})
 	result, callErr := handler.getBacklogStuckReport(ctx, req)
@@ -208,7 +208,7 @@ func TestStuckReport_ShouldNameBlockingPRAndBothDetaches_WhenUnknownHoldsItem(t 
 	link(domain.SessionPROwner(sessUUID), 23, domain.PRStateUnknown, old)
 
 	run := func(on bool) string {
-		h := &backlogHandlers{storage: storage, backlogReaderOverride: func() bool { return on }}
+		h := &BacklogHandlers{storage: storage, backlogReaderOverride: func() bool { return on }}
 		res, callErr := h.getBacklogStuckReport(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 		require.NoError(t, callErr)
 		return res.Content[0].(mcpgo.TextContent).Text
@@ -237,7 +237,7 @@ func TestStuckReport_ShouldListBlockedCleanupWithHolder_WhenGateWithholdsWorktre
 	outcome := svc.CleanupTerminalItem(t.Context(), item.ID)
 	require.Equal(t, session.CleanupBlocked, outcome.Status, "pr_number=5 with no link fails closed")
 
-	h := &backlogHandlers{storage: storage, backlogSvc: svc}
+	h := &BacklogHandlers{storage: storage, backlogSvc: svc}
 	res, err := h.getBacklogStuckReport(t.Context(), mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 

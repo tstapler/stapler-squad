@@ -10,6 +10,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
@@ -24,7 +25,7 @@ type coreConfig struct {
 	// peers backs list_workspace_peers; nil makes the tool answer ErrUnavailable.
 	peers     PeerLister
 	plugins   *session.PluginRegistry
-	refParser TrackerRefParser
+	refParser backlogtools.TrackerRefParser
 	// wakeMetrics is the process-wide wake counter mirror; nil drops counts (a nil *wakes.Metrics is a no-op).
 	wakeMetrics *wakes.Metrics
 	// openWorktree builds worktrees for the VCS and stuck-report tools; nil reports them unavailable.
@@ -86,7 +87,7 @@ func WithPluginRegistry(r *session.PluginRegistry) CoreOption {
 
 // WithTrackerRefParser supplies the issue-reference parser behind
 // import_linear_issue / import_jira_issue. Without it those tools return a fetch error.
-func WithTrackerRefParser(p TrackerRefParser) CoreOption {
+func WithTrackerRefParser(p backlogtools.TrackerRefParser) CoreOption {
 	return func(c *coreConfig) { c.refParser = p }
 }
 
@@ -121,7 +122,7 @@ func PluginRegistryFromOptions(opts ...CoreOption) *session.PluginRegistry {
 }
 
 // TrackerRefParserFromOptions returns the tracker ref parser the options carry, or nil.
-func TrackerRefParserFromOptions(opts ...CoreOption) TrackerRefParser {
+func TrackerRefParserFromOptions(opts ...CoreOption) backlogtools.TrackerRefParser {
 	return newCoreConfig(opts).refParser
 }
 
@@ -155,8 +156,8 @@ func NewCore(
 	storage *session.Storage,
 	eventBus *events.EventBus,
 	backlogEnabled func() bool,
-	autoReopener AutoReopener,
-	backlogSvc BacklogRPC,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
 	opts ...CoreOption,
 ) *mcpserver.MCPServer {
@@ -189,8 +190,8 @@ func NewHTTPHandler(
 	storage *session.Storage,
 	eventBus *events.EventBus,
 	backlogEnabled func() bool,
-	autoReopener AutoReopener,
-	backlogSvc BacklogRPC,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
 	opts ...CoreOption,
 ) *mcpserver.StreamableHTTPServer {
@@ -220,8 +221,8 @@ func RunServer(
 	storage *session.Storage,
 	eventBus *events.EventBus,
 	backlogEnabled func() bool,
-	autoReopener AutoReopener,
-	backlogSvc BacklogRPC,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
 	opts ...CoreOption,
 ) error {

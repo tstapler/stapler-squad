@@ -94,5 +94,5 @@ func TestCheckCrossHostClaimTool_should_ReturnUnclaimedResult_When_RegisteredAnd
 func TestNewClaimModule_should_RegisterOnlyWhenBacklogRPCWired(t *testing.T) {
 	t.Parallel()
 	assert.Nil(t, newClaimModule(nil, nil), "a nil interface leaves the claim tool unregistered")
-	assert.NotNil(t, newClaimModule(&recordingBacklogRPC{}, nil))
+	assert.NotNil(t, newClaimModule(&backlogsvc.BacklogService{}, nil))
 }

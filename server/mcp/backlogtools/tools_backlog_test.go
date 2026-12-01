@@ -1,4 +1,4 @@
-package mcp
+package backlogtools
 
 import (
 	"context"
@@ -40,7 +40,7 @@ import (
 // link_session_to_item tests — matching this package's established pattern
 // (see e.g. TestImportGitHubIssue_should_TriggerTriage_When_BacklogSvcWiredAndRepoPathSet)
 // for exercising AttachSessionToItem's actual validation (ITEM_NOT_FOUND,
-// FAILED_PRECONDITION) rather than scripting a fake — backlogHandlers.backlogSvc
+// FAILED_PRECONDITION) rather than scripting a fake — BacklogHandlers.backlogSvc
 // is a concrete *services.BacklogService field, not an interface, so a fake
 // double can no longer be injected there.
 func newTestLinkBacklogSvc(t *testing.T, storage *session.Storage) *backlogsvc.BacklogService {
@@ -68,7 +68,7 @@ func TestLinkSessionToItem_should_CreateItemSession_When_ValidUnlinkedItem(t *te
 	storage := mcptest.NewTestBacklogStorage(t)
 	item := createTestItem(t, storage, string(domain.BacklogStatusInProgress))
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 	callerUUID := uuid.New().String()
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 
@@ -91,7 +91,7 @@ func TestLinkSessionToItem_should_UnblockReportProgress_When_CalledAgainstRealSt
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 	linkResult, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	require.True(t, mcptest.ParseResult(t, linkResult)["success"].(bool))
@@ -119,7 +119,7 @@ func TestLinkSessionToItem_should_ShortCircuitToNoOp_When_AlreadyLinkedToSameIte
 	require.NoError(t, err)
 
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestLinkSessionToItem_should_ReturnConflict_When_ItemClaimedByOtherLiveSess
 	callerUUID := uuid.New().String()
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
@@ -172,7 +172,7 @@ func TestLinkSessionToItem_should_CreateItemSession_When_ConflictingRowOwnerIsLi
 	callerUUID := uuid.New().String()
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage, backlogSvc: backlogSvc,
 		liveCheck: func(sessionUUID string) bool { return sessionUUID != deadUUID },
 	}
@@ -184,7 +184,7 @@ func TestLinkSessionToItem_should_CreateItemSession_When_ConflictingRowOwnerIsLi
 	assert.False(t, m["already_linked"].(bool))
 
 	// Confirm the nil-liveCheck fallback still returns CONFLICT (preserves pre-feature behavior).
-	handlerNoLiveCheck := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handlerNoLiveCheck := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 	ctx2 := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 	result2, err := handlerNoLiveCheck.linkSessionToItem(ctx2, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
@@ -207,7 +207,7 @@ func TestLinkSessionToItem_should_CreateItemSession_When_OtherRoleIsReviewNotWor
 	callerUUID := uuid.New().String()
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
@@ -230,7 +230,7 @@ func TestLinkSessionToItem_should_CreateItemSession_When_OtherRowAlreadyEnded(t 
 	callerUUID := uuid.New().String()
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
@@ -250,7 +250,7 @@ func TestLinkSessionToItem_should_ReportRegeneratedAndStatus_When_CallerIsLiveIn
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
 	store := &mcptest.StubStore{Instances: []*instance.Instance{{UUID: callerUUID, Path: t.TempDir(), Title: "caller-instance"}}}
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc, store: store}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc, store: store}
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
@@ -263,7 +263,7 @@ func TestLinkSessionToItem_should_ReportRegeneratedAndStatus_When_CallerIsLiveIn
 func TestLinkSessionToItem_should_ReturnItemNotFound_When_ItemIdDoesNotExist(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": "00000000-0000-0000-0000-000000000099"}))
@@ -277,7 +277,7 @@ func TestLinkSessionToItem_should_ReturnFailedPrecondition_When_ItemInTerminalSt
 	storage := mcptest.NewTestBacklogStorage(t)
 	item := createTestItem(t, storage, string(domain.BacklogStatusDone))
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -289,7 +289,7 @@ func TestLinkSessionToItem_should_ReturnFailedPrecondition_When_ItemInTerminalSt
 
 func TestLinkSessionToItem_should_ReturnUnavailable_When_AttacherNil(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage, backlogSvc: nil}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: nil}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": uuid.New().String()}))
@@ -316,7 +316,7 @@ func TestGetLinkedItem_should_ReturnMostRecentLink_When_NoItemIdProvided(t *test
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getLinkedItem(ctx, mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
 	m := mcptest.ParseResult(t, result)
@@ -327,7 +327,7 @@ func TestGetLinkedItem_should_ReturnMostRecentLink_When_NoItemIdProvided(t *test
 
 func TestGetLinkedItem_should_ReturnNotLinked_When_SessionHasNoItemSessionRows(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.getLinkedItem(ctx, mcptest.MakeToolReq(nil))
@@ -348,7 +348,7 @@ func TestGetLinkedItem_should_ReturnLinkedFalseForSpecificItem_When_SessionLinke
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getLinkedItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": otherItem.ID}))
 	require.NoError(t, err)
 	m := mcptest.ParseResult(t, result)
@@ -367,7 +367,7 @@ func TestResolveItemLink_should_NameBothItemsAndLinkTool_When_LinkedToDifferentI
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	_, result := handler.resolveItemLink(context.Background(), callerUUID, otherItem.ID)
 	require.NotNil(t, result)
 	m := mcptest.ParseResult(t, result)
@@ -382,7 +382,7 @@ func TestResolveItemLink_should_NameBothItemsAndLinkTool_When_LinkedToDifferentI
 func TestResolveItemLink_should_NameLinkToolWithNoPriorLink_When_SessionHasNoLink(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item := createTestItem(t, storage, string(domain.BacklogStatusInProgress))
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	_, result := handler.resolveItemLink(context.Background(), uuid.New().String(), item.ID)
 	require.NotNil(t, result)
@@ -397,7 +397,7 @@ func TestResolveItemLink_should_NameLinkToolWithNoPriorLink_When_SessionHasNoLin
 func TestReportProgress_should_ReturnActionableHint_When_SessionNotLinked(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item := createTestItem(t, storage, string(domain.BacklogStatusInProgress))
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.reportProgress(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -410,26 +410,11 @@ func TestReportProgress_should_ReturnActionableHint_When_SessionNotLinked(t *tes
 	assert.Contains(t, errObj["remediation"].(string), "link_session_to_item")
 }
 
-func TestRegisterBacklogTools_should_RegisterLinkSessionToItemTool_When_ToolsRegistered(t *testing.T) {
-	storage := mcptest.NewTestBacklogStorage(t)
-	s := NewCore(&mcptest.StubStore{}, nil, nil, storage, nil, nil, nil, nil, nil)
-	tools := s.ListTools()
-	linkTool, hasLink := tools["link_session_to_item"]
-	_, hasGetLinked := tools["get_linked_item"]
-	require.True(t, hasLink, "link_session_to_item must be registered")
-	assert.True(t, hasGetLinked, "get_linked_item must be registered")
-
-	desc := linkTool.Tool.Description
-	assert.Contains(t, desc, "ITEM_NOT_FOUND", "description must document the ITEM_NOT_FOUND constraint")
-	assert.Contains(t, desc, "CONFLICT", "description must document the CONFLICT constraint")
-	assert.Contains(t, desc, "FAILED_PRECONDITION", "description must document the FAILED_PRECONDITION constraint")
-}
-
 // TestReportProgress_RejectsWhenNoSessionUUID verifies that reportProgress
 // returns PERMISSION_DENIED when STAPLER_SESSION_UUID is not in context.
 func TestReportProgress_RejectsWhenNoSessionUUID(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	ctx := context.Background() // No session UUID injected
 
@@ -492,7 +477,7 @@ func TestReportProgress_RejectsWhenSessionNotLinkedToItem(t *testing.T) {
 	require.NoError(t, err)
 
 	// Try to report progress on item2 (not linked to this session)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -543,7 +528,7 @@ func TestReportProgress_SuccessfullyUpdatesAcStatus(t *testing.T) {
 	require.NoError(t, err)
 
 	// Report progress on criterion 0
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -601,7 +586,7 @@ func TestReportProgress_AppendsProgressNoteHistory(t *testing.T) {
 	_, err = storage.CreateItemSession(ctx, isData)
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	// First call: in_progress with a note.
@@ -668,7 +653,7 @@ func TestGetBacklogItem_ReturnsItemWithEnvelope(t *testing.T) {
 	require.NoError(t, err)
 
 	// Call getBacklogItem
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 	})
@@ -725,7 +710,7 @@ func TestGetBacklogItem_WorkRoleGuidance_InstructsShipOnPassAndAfterAttemptCap(t
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
@@ -768,7 +753,7 @@ func TestGetBacklogItem_ReviewRoleGuidance_InstructsEndingSessionAfterVerdict(t 
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
@@ -789,7 +774,7 @@ func TestGetBacklogItem_ReviewRoleGuidance_InstructsEndingSessionAfterVerdict(t 
 // returns an error when item doesn't exist.
 func TestGetBacklogItem_ReturnsNotFoundError(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	nonExistentID := "00000000-0000-0000-0000-000000000999"
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -814,7 +799,7 @@ func TestGetBacklogItem_ReturnsNotFoundError(t *testing.T) {
 // rejects invalid status values.
 func TestReportProgress_ValidatesStatusValues(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	sessionUUID := uuid.New().String()
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
@@ -866,7 +851,7 @@ func TestReportProgress_MapsStatusValues(t *testing.T) {
 	_, err = storage.CreateItemSession(ctx, isData)
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	// Test "pass" → "done" mapping
@@ -905,7 +890,7 @@ func TestSubmitTriageResult_PublishesNotificationOnSuccess(t *testing.T) {
 
 	itemID, sessUUID := mcptest.SetupTriageSession(t, storage)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	// Subscribe before submitting so we capture the event.
@@ -952,7 +937,7 @@ func TestSubmitTriageResult_AppliesPriorityAndItemCategory_When_Provided(t *test
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := mcptest.SetupTriageSession(t, storage) // created with Priority: 2
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -982,7 +967,7 @@ func TestSubmitTriageResult_IgnoresInvalidPriorityAndCategory_When_OutOfRange(t 
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := mcptest.SetupTriageSession(t, storage) // created with Priority: 2
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1022,7 +1007,7 @@ func TestRequestReview_TransitionsItemToReview(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1116,7 +1101,7 @@ func TestRequestReview_SucceedsAgain_AfterAutoReopenFollowingZombieReviewerFailu
 		"AutoReopenAfterFailedReview must transition back to in_progress even when the live work session blocks a respawn — otherwise request_review can never succeed again")
 
 	// The live work session's request_review call must now succeed.
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, workUUID)
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
@@ -1163,7 +1148,7 @@ func TestRequestReview_TransitionsDirectlyToDone_When_SkipReviewGateEnabled(t *t
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1209,7 +1194,7 @@ func TestRequestReview_RejectsWhenCriteriaIncomplete(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1258,7 +1243,7 @@ func TestRequestReview_RejectionPersistsVisibleAuditNote(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	_, err = handler.requestReview(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{
@@ -1300,7 +1285,7 @@ func TestReportBlocked_EscalatesAfterRequestReviewRejectionsPlusOneBlock(t *test
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	for i := 0; i < 2; i++ {
@@ -1347,7 +1332,7 @@ func TestRequestReview_AcceptsWhenAllCriteriaPass(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1393,7 +1378,7 @@ func TestRequestReview_SkipReviewGate_StillRequiresCompleteness(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1442,7 +1427,7 @@ func TestRequestReview_SkipReviewGate_CompleteCriteria_GoesDirectToDone(t *testi
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1485,7 +1470,7 @@ func TestRequestReview_AcceptsWhenNoAcceptanceCriteria(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1527,7 +1512,7 @@ func TestRequestReview_PersistsVerificationNotesOnWorkSession(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	notes := "ran `go test ./session/...` -> ok (41 tests); ran make install-service, confirmed session groups under Category=Backlog"
@@ -1582,7 +1567,7 @@ func TestRequestReview_AppendsToExistingVerificationNotes_RatherThanOverwriting(
 	priorNotes := "duplicate_ref=https://github.com/tstapler/stapler-squad/pull/272 reason=turned out not to be a duplicate after all"
 	require.NoError(t, storage.UpdateItemSessionVerificationNotes(ctx, workIS.ID, priorNotes))
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	newNotes := "ran `go test ./session/...` -> ok (41 tests)"
@@ -1623,7 +1608,7 @@ func TestRequestReview_RejectsVerificationNotesOver4000Chars(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1662,7 +1647,7 @@ func TestRequestReview_RejectsWhenSessionNotLinked(t *testing.T) {
 
 	sessionUUID := uuid.New().String()
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
@@ -1741,7 +1726,7 @@ func TestRequestReview_TransitionsPRPendingItemToReview(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1797,7 +1782,7 @@ func TestRequestReview_RejectsWhenSourceStatusNotAllowed(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			handler := &backlogHandlers{storage: storage}
+			handler := &BacklogHandlers{storage: storage}
 			ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 			req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1852,7 +1837,7 @@ func TestRequestReview_RejectsWhenActiveReviewSessionExists_AndSourceIsPRPending
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, workUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1905,7 +1890,7 @@ func TestRequestReview_AllowsActiveReviewSession_WhenSourceIsInProgress(t *testi
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, workUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -1949,7 +1934,7 @@ func TestRequestReview_FailsClosed_WhenListItemSessionsErrors(t *testing.T) {
 	require.NoError(t, err)
 
 	injectedErr := errors.New("boom: storage unavailable")
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		listItemSessionsFn: func(ctx context.Context, itemID string) ([]backlogdto.ItemSessionSummary, error) {
 			return nil, injectedErr
@@ -2033,7 +2018,7 @@ func TestRequestReview_ReportsDistinctMessage_WhenCASPreconditionFails(t *testin
 		return item, err
 	}
 
-	handler := &backlogHandlers{storage: storage, getBacklogItemFn: getBacklogItemFn}
+	handler := &BacklogHandlers{storage: storage, getBacklogItemFn: getBacklogItemFn}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	var wg sync.WaitGroup
@@ -2103,7 +2088,7 @@ func TestSubmitTriageResult_NoNotificationWhenEventBusNil(t *testing.T) {
 
 	itemID, sessUUID := mcptest.SetupTriageSession(t, storage)
 
-	handler := &backlogHandlers{storage: storage, eventBus: nil}
+	handler := &BacklogHandlers{storage: storage, eventBus: nil}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -2155,7 +2140,7 @@ func TestReportPRCreated_should_TransitionToPRPending_When_ValidPR(t *testing.T)
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -2203,7 +2188,7 @@ func TestReportPRCreated_should_ReturnError_When_PersistFails(t *testing.T) {
 	// PR-field/transition write) will fail.
 	require.NoError(t, repo.Close())
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -2243,7 +2228,7 @@ func TestReportPRCreated_should_RejectCall_When_ItemStatusIneligible(t *testing.
 			item, sessionUUID := setupReportPRCreatedFixture(t, storage, status)
 
 			verifyCalled := false
-			handler := &backlogHandlers{
+			handler := &BacklogHandlers{
 				storage:            storage,
 				resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 				verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -2308,7 +2293,7 @@ func TestReportPRCreated_should_NoOp_When_AlreadyPRPendingSamePR(t *testing.T) {
 	require.NoError(t, err)
 
 	verifyCalled := false
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -2354,7 +2339,7 @@ func TestReportPRCreated_should_RejectCall_When_CallerRoleNotWork(t *testing.T) 
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -2382,7 +2367,7 @@ func TestReportPRCreated_should_RejectCall_When_BranchMismatch(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(_ context.Context, _ githubpkg.RepoRef, _ int, expectedBranch string) (mcpkit.PRVerification, error) {
@@ -2424,7 +2409,7 @@ func TestReportPRCreated_should_ReturnRetryableError_When_GitHubLookupTransientl
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -2515,7 +2500,7 @@ func TestReportPRCreated_LoserPRNeverPersists_WhenCASPreconditionFails(t *testin
 		return it, getErr
 	}
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		getBacklogItemFn:   getBacklogItemFn,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
@@ -2593,7 +2578,7 @@ func TestReportPRCreated_LoserPRNeverPersists_WhenCASPreconditionFails(t *testin
 // default priority, discoverable afterward via GetBacklogItem.
 func TestCreateBacklogItem_should_PersistItem_When_TitleProvided(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -2633,7 +2618,7 @@ func TestCreateBacklogItem_should_PersistItem_When_TitleProvided(t *testing.T) {
 // tool refuses an empty title rather than persisting an untitled item.
 func TestCreateBacklogItem_should_ReturnError_When_TitleMissing(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2650,7 +2635,7 @@ func TestCreateBacklogItem_should_ReturnError_When_TitleMissing(t *testing.T) {
 // is enforced here too, not just at the proto/UI layer.
 func TestCreateBacklogItem_should_ReturnError_When_PriorityOutOfRange(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2672,7 +2657,7 @@ func TestCreateBacklogItem_should_ReturnError_When_PriorityOutOfRange(t *testing
 // log line, so there was no real invariant to protect by rejecting the call.
 func TestCreateBacklogItem_should_Succeed_When_NoSessionUUID(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := context.Background() // No session UUID injected — simulates a manual MCP client.
 
 	result, err := handler.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2704,7 +2689,7 @@ func TestImportGitHubIssue_should_PersistItem_When_IssueFetchSucceeds(t *testing
 	defer restoreGhBaseURL()
 
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage, github: mcptest.HTTPGitHub{}}
+	handler := &BacklogHandlers{storage: storage, github: mcptest.HTTPGitHub{}}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.importGitHubIssue(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2750,7 +2735,7 @@ func TestImportGitHubIssue_should_Succeed_When_NoSessionUUID(t *testing.T) {
 	defer restoreGhBaseURL()
 
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage, github: mcptest.HTTPGitHub{}}
+	handler := &BacklogHandlers{storage: storage, github: mcptest.HTTPGitHub{}}
 	ctx := context.Background() // No session UUID injected — simulates a manual MCP client.
 
 	result, err := handler.importGitHubIssue(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2787,7 +2772,7 @@ func TestImportGitHubIssue_should_TriggerTriage_When_BacklogSvcWiredAndRepoPathS
 	backlogSvc.SetHeadlessPool(&fakeTriageHeadlessPool{})
 	t.Cleanup(backlogSvc.Shutdown)
 
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc, github: mcptest.HTTPGitHub{}}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc, github: mcptest.HTTPGitHub{}}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.importGitHubIssue(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2814,7 +2799,7 @@ func TestImportGitHubIssue_should_TriggerTriage_When_BacklogSvcWiredAndRepoPathS
 // non-issue GitHub URL (e.g. a PR) is rejected before any network call.
 func TestImportGitHubIssue_should_ReturnError_When_URLNotAnIssue(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.importGitHubIssue(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -2986,7 +2971,7 @@ func TestReportPRCreated_should_TransitionToPRPending_When_FallbackBranchWithOve
 	origLogger := ssqlog.SetSlogDefaultForTest(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { ssqlog.SetSlogDefaultForTest(origLogger) })
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) {
 			return "backlog/stapler-squad-ci-status-diff-viewer", nil
@@ -3040,7 +3025,7 @@ func TestReportPRCreated_should_RejectCall_When_FallbackBranchMissingOverrideRea
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
 	loginCalled := false
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) {
 			return "backlog/stapler-squad-ci-status-diff-viewer", nil
@@ -3087,7 +3072,7 @@ func TestReportPRCreated_should_DocumentOverrideWorkaround_When_BranchMismatchRe
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) {
 			return "backlog/stapler-squad-ci-status-diff-viewer", nil
@@ -3127,7 +3112,7 @@ func TestReportPRCreated_should_RejectCall_When_UnrelatedClosedPRWithOverrideRea
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) {
 			return "backlog/stapler-squad-ci-status-diff-viewer", nil
@@ -3172,7 +3157,7 @@ func TestReportPRCreated_should_RejectCall_When_UnrelatedPRAuthorMismatch(t *tes
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) {
 			return "backlog/stapler-squad-ci-status-diff-viewer", nil
@@ -3220,7 +3205,7 @@ func TestReportPRCreated_should_RejectCall_When_PRNumberDoesNotExist(t *testing.
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 
 	loginCalled := false
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) {
 			return "backlog/stapler-squad-ci-status-diff-viewer", nil
@@ -3305,7 +3290,7 @@ func TestReportPRCreated_should_ReassignPR_When_AlreadyPRPendingWithOverrideReas
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedReassignmentFixture(t, storage, 100, false)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(_ context.Context, _ githubpkg.RepoRef, prNumber int, _ string) (mcpkit.PRVerification, error) {
@@ -3350,7 +3335,7 @@ func TestReportPRCreated_should_RejectReassignment_When_AlreadyPRPendingMissingO
 
 	verifyCalled := false
 	loginCalled := false
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -3398,7 +3383,7 @@ func TestReportPRCreated_should_RejectReassignment_When_CurrentPRAlreadyMerged(t
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedReassignmentFixture(t, storage, 100, false)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(_ context.Context, _ githubpkg.RepoRef, prNumber int, _ string) (mcpkit.PRVerification, error) {
@@ -3461,7 +3446,7 @@ func TestReportPRCreated_should_RejectSecondReassignment_When_ConcurrentCASRace(
 		return it, getErr
 	}
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		getBacklogItemFn:   getBacklogItemFn,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
@@ -3544,7 +3529,7 @@ func TestReportPRCreated_should_RecordDistinctAuditNote_When_Reassigned(t *testi
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedReassignmentFixture(t, storage, 100, false)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(_ context.Context, _ githubpkg.RepoRef, prNumber int, _ string) (mcpkit.PRVerification, error) {
@@ -3589,7 +3574,7 @@ func TestReportPRCreated_should_ClearPrFeedbackAddressedAt_When_Reassigned(t *te
 	item, sessionUUID := setupReportPRCreatedReassignmentFixture(t, storage, 100, true)
 	require.NotNil(t, item.PrFeedbackAddressedAt, "fixture must seed pr_feedback_addressed_at")
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(_ context.Context, _ githubpkg.RepoRef, prNumber int, _ string) (mcpkit.PRVerification, error) {
@@ -3640,7 +3625,7 @@ func TestReportPRCreated_should_ReturnFriendlyError_When_CASFailsOutOfBand(t *te
 		return it, nil
 	}
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		getBacklogItemFn:   getBacklogItemFn,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
@@ -3679,7 +3664,7 @@ func TestReportPRCreated_should_RejectReassignment_When_AuthorMismatch(t *testin
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedReassignmentFixture(t, storage, 100, false)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(_ context.Context, _ githubpkg.RepoRef, prNumber int, _ string) (mcpkit.PRVerification, error) {
@@ -3745,7 +3730,7 @@ func TestCreateBacklogItem_should_TriggerTriage_When_BacklogSvcWiredAndRepoPathS
 	backlogSvc.SetHeadlessPool(&fakeTriageHeadlessPool{})
 	t.Cleanup(backlogSvc.Shutdown)
 
-	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc}
+	handler := &BacklogHandlers{storage: storage, backlogSvc: backlogSvc}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -3777,7 +3762,7 @@ func TestCreateBacklogItem_should_TriggerTriage_When_BacklogSvcWiredAndRepoPathS
 // auto-triage, rather than panicking on a nil backlogSvc.
 func TestCreateBacklogItem_should_NotTriggerTriage_When_BacklogSvcNil(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage} // backlogSvc left nil
+	handler := &BacklogHandlers{storage: storage} // backlogSvc left nil
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	result, err := handler.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -3844,7 +3829,7 @@ func (f *fakeReviewTrigger) TriggerReviewForSession(sessionUUID string) {
 
 // TestReportDuplicate_VerifyGitHubRefExists_DispatchesPRTypeToRealGetPR
 // exercises the real verifyGitHubRefExists dispatch switch (tools_backlog.go)
-// end to end. Every other TestReportDuplicate_* test constructs backlogHandlers
+// end to end. Every other TestReportDuplicate_* test constructs BacklogHandlers
 // with a stubbed verifyGitHubRef field, so the real `switch ref.Type { case
 // RefTypePR: ... case RefTypeIssue: ... case RefTypeCommit: ... }` dispatcher
 // is never reached by any other test in this package — this leaves
@@ -3870,7 +3855,7 @@ func TestReportDuplicate_VerifyGitHubRefExists_DispatchesPRTypeToRealGetPR(t *te
 
 	// verifyGitHubRef deliberately left nil — the real verifyRef/
 	// verifyGitHubRefExists dispatch chain must run.
-	handler := &backlogHandlers{storage: storage, github: mcptest.HTTPGitHub{}}
+	handler := &BacklogHandlers{storage: storage, github: mcptest.HTTPGitHub{}}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -3901,7 +3886,7 @@ func TestReportDuplicate_TransitionsInProgressItemToReview_WithVerifiedPR(t *tes
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
 	trigger := &fakeReviewTrigger{}
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:       storage,
 		reviewTrigger: trigger,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
@@ -3944,7 +3929,7 @@ func TestReportDuplicate_TransitionsPRPendingItemToReview_WithVerifiedIssue(t *t
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusPRPending)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			assert.Equal(t, githubpkg.RefTypeIssue, ref.Type)
@@ -3977,7 +3962,7 @@ func TestReportDuplicate_TransitionsInProgressItemToReview_WithVerifiedCommit(t 
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			assert.Equal(t, githubpkg.RefTypeCommit, ref.Type)
@@ -4022,7 +4007,7 @@ func TestReportDuplicate_UnclaimedItem_ArchivesDirectly(t *testing.T) {
 	require.NoError(t, err)
 
 	sessionUUID := uuid.New().String()
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:         storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error { return nil },
 	}
@@ -4075,7 +4060,7 @@ func TestReportDuplicate_BacklogItemRef(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			dup := create(domain.BacklogStatusReady)
-			handler := &backlogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
+			handler := &BacklogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
 			result, err := handler.reportDuplicate(mcpkit.WithSessionUUID(ctx, uuid.New().String()), mcptest.MakeToolReq(map[string]interface{}{
 				"item_id":       dup.ID,
 				"duplicate_ref": tc.ref(dup),
@@ -4106,7 +4091,7 @@ func TestReportDuplicate_BacklogItemRef_IdempotentAndRejectsDifferingRef(t *test
 		return item
 	}
 	dup, survivor, other := create(domain.BacklogStatusReady), create(domain.BacklogStatusDone), create(domain.BacklogStatusReady)
-	handler := &backlogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
+	handler := &BacklogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
 	report := func(ref string) string {
 		result, err := handler.reportDuplicate(mcpkit.WithSessionUUID(ctx, uuid.New().String()), mcptest.MakeToolReq(map[string]interface{}{
 			"item_id": dup.ID, "duplicate_ref": ref, "reason": "already covered",
@@ -4152,7 +4137,7 @@ func TestReportDuplicate_RejectsWhenDuplicateRefOrReasonTooLong(t *testing.T) {
 			storage := mcptest.NewTestBacklogStorage(t)
 			item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-			handler := &backlogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
+			handler := &BacklogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
 			ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 			req := mcptest.MakeToolReq(map[string]interface{}{
@@ -4187,7 +4172,7 @@ func TestReportDuplicate_AllowsCrossRepoDuplicateRef(t *testing.T) {
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
 	verifyCalledWith := (*githubpkg.ParsedGitHubRef)(nil)
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			verifyCalledWith = ref
@@ -4223,7 +4208,7 @@ func TestReportDuplicate_RejectsWhenDuplicateRefNotParseable(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
+	handler := &BacklogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -4249,7 +4234,7 @@ func TestReportDuplicate_RejectsWhenDuplicateRefIsUnsupportedRefType(t *testing.
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
+	handler := &BacklogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
 	ctxWithUUID := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -4278,7 +4263,7 @@ func TestReportDuplicate_RejectsWhenGitHubRefNotFound(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			return fmt.Errorf("%w: PR not found (404)", githubpkg.ErrGitHubRefNotFound)
@@ -4310,7 +4295,7 @@ func TestReportDuplicate_ReturnsRetryableError_WhenGitHubVerificationTimesOut(t 
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			return fmt.Errorf("context deadline exceeded")
@@ -4342,7 +4327,7 @@ func TestReportDuplicate_ReturnsRetryableError_WhenGitHubRateLimited(t *testing.
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			return fmt.Errorf("GitHub API: rate limited (429)")
@@ -4374,7 +4359,7 @@ func TestReportDuplicate_RejectsWhenGitHubAccessDenied(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			return fmt.Errorf("%w: forbidden (403)", githubpkg.ErrGitHubAccessDenied)
@@ -4414,7 +4399,7 @@ func TestReportDuplicate_ReturnsNonRetryableError_WhenNotAuthenticated(t *testin
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			return githubpkg.ErrNotAuthenticated
@@ -4451,7 +4436,7 @@ func TestReportDuplicate_NoOpOnExactRetry(t *testing.T) {
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
 	verifyCallCount := 0
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			verifyCallCount++
@@ -4493,7 +4478,7 @@ func TestReportDuplicate_RejectsDifferentRefAfterAlreadyResolved(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage: storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error {
 			return nil
@@ -4549,7 +4534,7 @@ func TestReportDuplicate_DoesNotTreatPrefixRefAsIdempotentMatch(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:         storage,
 		verifyGitHubRef: func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error { return nil },
 	}
@@ -4646,7 +4631,7 @@ func TestReportDuplicate_ReportsDistinctMessage_WhenCASPreconditionFails(t *test
 		return item, err
 	}
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:          storage,
 		verifyGitHubRef:  func(ctx context.Context, ref *githubpkg.ParsedGitHubRef) error { return nil },
 		getBacklogItemFn: getBacklogItemFn,
@@ -4734,7 +4719,7 @@ func TestReportDuplicate_RejectsThirdCall_AfterSequentialReportPRCreatedThenRepo
 	// setupReportPRCreatedFixture's own convention.
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusReview)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -4842,7 +4827,7 @@ func TestReportDuplicate_StatusRoleOtherSessionsMatrix(t *testing.T) {
 					}
 
 					trigger := &fakeReviewTrigger{}
-					handler := &backlogHandlers{storage: storage, reviewTrigger: trigger, verifyGitHubRef: func(context.Context, *githubpkg.ParsedGitHubRef) error { return nil }}
+					handler := &BacklogHandlers{storage: storage, reviewTrigger: trigger, verifyGitHubRef: func(context.Context, *githubpkg.ParsedGitHubRef) error { return nil }}
 					if otherRole != "none" {
 						handler.verifyGitHubRef = failOnCallVerifyGitHubRef(t)
 					}
@@ -4937,7 +4922,7 @@ func TestReportDuplicate_IgnoresOtherLinksWhoseSessionIsDead(t *testing.T) {
 			// Zero-value service: no triage call is in flight for any item. The
 			// in-flight-still-blocks branch is IsTriageLive's own contract, tested in server/services.
 			svc := &backlogsvc.BacklogService{}
-			handler := &backlogHandlers{
+			handler := &BacklogHandlers{
 				storage:         storage,
 				backlogSvc:      svc,
 				verifyGitHubRef: func(context.Context, *githubpkg.ParsedGitHubRef) error { return nil },
@@ -4970,7 +4955,7 @@ func TestReportDuplicate_RejectsDoneItem(t *testing.T) {
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "done", Status: string(domain.BacklogStatusDone)})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
+	handler := &BacklogHandlers{storage: storage, verifyGitHubRef: failOnCallVerifyGitHubRef(t)}
 	result, err := handler.reportDuplicate(mcpkit.WithSessionUUID(ctx, uuid.New().String()), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID, "duplicate_ref": "https://github.com/tstapler/stapler-squad/pull/272", "reason": "dup",
 	}))
@@ -4998,7 +4983,7 @@ func TestReportDuplicate_UnverifiableRefChangesNothing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			storage := mcptest.NewTestBacklogStorage(t)
 			item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
-			handler := &backlogHandlers{storage: storage, verifyGitHubRef: func(context.Context, *githubpkg.ParsedGitHubRef) error { return verr }}
+			handler := &BacklogHandlers{storage: storage, verifyGitHubRef: func(context.Context, *githubpkg.ParsedGitHubRef) error { return verr }}
 			result, err := handler.reportDuplicate(mcpkit.WithSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(map[string]interface{}{
 				"item_id": item.ID, "duplicate_ref": "https://github.com/tstapler/stapler-squad/pull/272", "reason": "dup",
 			}))
@@ -5106,7 +5091,7 @@ func TestSubmitReviewVerdict_should_persistDiffHash_When_CompletedWorkSessionExi
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID, _ := setupReviewSessionWithCompletedWorkSession(t, storage)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -5134,7 +5119,7 @@ func TestSubmitReviewVerdict_should_InvokeAutoReopener_When_OutcomeIsFail(t *tes
 	itemID, sessUUID := mcptest.SetupReviewSession(t, storage)
 
 	reopener := &mcptest.FakeAutoReopenSpawner{}
-	handler := &backlogHandlers{storage: storage, autoReopener: reopener}
+	handler := &BacklogHandlers{storage: storage, autoReopener: reopener}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -5159,7 +5144,7 @@ func TestSubmitReviewVerdict_should_InvokeAutoReopener_When_OutcomeIsPartialOrUn
 			itemID, sessUUID := mcptest.SetupReviewSession(t, storage)
 
 			reopener := &mcptest.FakeAutoReopenSpawner{}
-			handler := &backlogHandlers{storage: storage, autoReopener: reopener}
+			handler := &BacklogHandlers{storage: storage, autoReopener: reopener}
 			ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 			req := mcptest.MakeToolReq(map[string]interface{}{
@@ -5185,7 +5170,7 @@ func TestSubmitReviewVerdict_should_NotInvokeAutoReopener_When_OutcomeIsPass(t *
 	itemID, sessUUID := mcptest.SetupReviewSession(t, storage)
 
 	reopener := &mcptest.FakeAutoReopenSpawner{}
-	handler := &backlogHandlers{storage: storage, autoReopener: reopener}
+	handler := &BacklogHandlers{storage: storage, autoReopener: reopener}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -5213,7 +5198,7 @@ func TestSubmitReviewVerdict_should_NotError_When_AutoReopenerNil(t *testing.T) 
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := mcptest.SetupReviewSession(t, storage)
 
-	handler := &backlogHandlers{storage: storage} // autoReopener left nil
+	handler := &BacklogHandlers{storage: storage} // autoReopener left nil
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -5243,7 +5228,7 @@ func TestSubmitReviewVerdict_should_NotSurfaceError_When_AutoReopenerFails(t *te
 	itemID, sessUUID := mcptest.SetupReviewSession(t, storage)
 
 	reopener := &mcptest.FakeAutoReopenSpawner{Err: errors.New("concurrent modification detected: expected status review, got in_progress")}
-	handler := &backlogHandlers{storage: storage, autoReopener: reopener}
+	handler := &BacklogHandlers{storage: storage, autoReopener: reopener}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -5350,7 +5335,7 @@ func TestWaitForBacklogEvent_ReturnsErrorWhenEventBusNil(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: nil}
+	handler := &BacklogHandlers{storage: storage, eventBus: nil}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID})
 
 	result, err := handler.waitForBacklogEvent(ctx, req)
@@ -5365,7 +5350,7 @@ func TestWaitForBacklogEvent_ReturnsErrorWhenEventBusNil(t *testing.T) {
 
 func TestWaitForBacklogEvent_ReturnsErrorForInvalidItemID(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": "not-a-uuid"})
 	result, err := handler.waitForBacklogEvent(context.Background(), req)
@@ -5380,7 +5365,7 @@ func TestWaitForBacklogEvent_ReturnsErrorForInvalidItemID(t *testing.T) {
 
 func TestWaitForBacklogEvent_ReturnsItemNotFoundForUnknownItem(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": "00000000-0000-0000-0000-000000000099"})
 	result, err := handler.waitForBacklogEvent(context.Background(), req)
@@ -5413,7 +5398,7 @@ func TestWaitForBacklogEvent_ReturnsImmediatelyWhenVerdictAlreadyRecorded(t *tes
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "event_type": "verdict_recorded", "timeout_seconds": float64(30)})
 
 	start := time.Now()
@@ -5442,7 +5427,7 @@ func TestWaitForBacklogEvent_ReturnsImmediatelyWhenItemAlreadyArchived(t *testin
 	_, err = storage.RawArchiveBacklogItem(ctx, item.ID, nil, instance.TriggeredByUser, "")
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "event_type": "item_archived", "timeout_seconds": float64(30)})
 
 	start := time.Now()
@@ -5478,7 +5463,7 @@ func TestWaitForBacklogEvent_ReturnsMatchedEventOnLiveVerdict(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(5)})
 
 	resultCh := make(chan waitCallOutcome, 1)
@@ -5530,7 +5515,7 @@ func TestWaitForBacklogEvent_FiltersByEventType(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id":         item.ID,
 		"event_type":      "verdict_recorded",
@@ -5598,7 +5583,7 @@ func TestWaitForBacklogEvent_TimesOutWithNoEvent(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
+	handler := &BacklogHandlers{storage: storage, eventBus: events.NewEventBus(32)}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(1)})
 
 	start := time.Now()
@@ -5625,7 +5610,7 @@ func TestWaitForBacklogEvent_ConcurrentWaitersBothReceiveEvent(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(5)})
 
 	results := make(chan waitCallOutcome, 2)
@@ -5672,7 +5657,7 @@ func TestWaitForBacklogEvent_NoGoroutineLeak(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	ctx := context.Background()
 	bus := events.NewEventBus(32)
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 
 	// Baseline is captured after storage setup (not before) — opening the
 	// sqlite-backed Storage starts its own long-lived database/sql connection
@@ -5759,7 +5744,7 @@ func TestWaitForBacklogEvent_SubscribeBeforeReadClosesRace(t *testing.T) {
 		})
 	})
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(2)})
 
 	result, err := handler.waitForBacklogEvent(ctx, req)
@@ -5787,7 +5772,7 @@ func TestWaitForBacklogEvent_ReturnsWhenEventBusClosedWhileWaiting(t *testing.T)
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(5)})
 
 	resultCh := make(chan waitCallOutcome, 1)
@@ -5956,14 +5941,14 @@ func TestCurrentStateWaitResult_should_ReportBuiltInDoneArchivedUnchanged(t *tes
 
 // --- list_backlog_items ---
 
-// newTestListBacklogHandlers wires a *backlogHandlers with a real
+// newTestListBacklogHandlers wires a *BacklogHandlers with a real
 // *services.BacklogService, mirroring newTestWorkflowHandlers' shape for the
 // workflow tools — see server/mcp/tools_workflow_test.go.
-func newTestListBacklogHandlers(t *testing.T) *backlogHandlers {
+func newTestListBacklogHandlers(t *testing.T) *BacklogHandlers {
 	t.Helper()
 	storage := mcptest.NewTestBacklogStorage(t)
 	svc := backlogsvc.NewBacklogService(storage, nil, nil, nil, nil, nil)
-	return &backlogHandlers{storage: storage, backlogSvc: svc}
+	return &BacklogHandlers{storage: storage, backlogSvc: svc}
 }
 
 func createBacklogItemWithStatusAndPriority(t *testing.T, storage *session.Storage, title, status string, priority int) *backlogdto.BacklogItemData {
@@ -6211,7 +6196,7 @@ func TestListBacklogItems_ReturnsDefaultLimitOf10_When_NoLimitArgGiven(t *testin
 
 func TestListBacklogItems_ReturnsUnavailable_When_BacklogSvcNil(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	h := &backlogHandlers{storage: storage} // backlogSvc left nil
+	h := &BacklogHandlers{storage: storage} // backlogSvc left nil
 
 	res, err := h.listBacklogItems(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	require.NoError(t, err)
@@ -6309,7 +6294,7 @@ func TestPostBacklogUpdate_should_Succeed_When_SessionLinkedToItem(t *testing.T)
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, store: &mcptest.StubStore{}}
+	handler := &BacklogHandlers{storage: storage, store: &mcptest.StubStore{}}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": "made progress",
@@ -6346,7 +6331,7 @@ func TestPostBacklogUpdate_should_Succeed_When_SessionNotLinkedToItem(t *testing
 
 	// Deliberately no CreateItemSession call.
 	sessionUUID := uuid.New().String()
-	handler := &backlogHandlers{storage: storage, store: &mcptest.StubStore{}}
+	handler := &BacklogHandlers{storage: storage, store: &mcptest.StubStore{}}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": "an unlinked note",
@@ -6382,7 +6367,7 @@ func TestPostBacklogUpdate_should_Succeed_When_NoSessionUUIDPresent(t *testing.T
 	require.NoError(t, err)
 
 	// No store needed: the manualCallerSentinel path never calls h.store.
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": "a manual note",
@@ -6415,7 +6400,7 @@ func TestPostBacklogUpdate_should_UseSessionIDParamForProvenance_When_Provided(t
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
 		{Title: "named-session", UUID: namedUUID},
 	}}
-	handler := &backlogHandlers{storage: storage, store: store}
+	handler := &BacklogHandlers{storage: storage, store: store}
 
 	callerUUID := uuid.New().String() // different from named-session's UUID
 	req := mcptest.MakeToolReq(map[string]interface{}{
@@ -6459,7 +6444,7 @@ func TestPostBacklogUpdate_should_RejectMessage_When_EmptyOrWhitespaceOnly(t *te
 			item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item"})
 			require.NoError(t, err)
 
-			handler := &backlogHandlers{storage: storage}
+			handler := &BacklogHandlers{storage: storage}
 			args := map[string]interface{}{"item_id": item.ID}
 			if tc.message != nil {
 				args["message"] = tc.message
@@ -6485,7 +6470,7 @@ func TestPostBacklogUpdate_should_RejectMessage_When_OverMaxLength(t *testing.T)
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item"})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": strings.Repeat("a", maxPostBacklogUpdateMessageLen+1),
@@ -6510,7 +6495,7 @@ func TestPostBacklogUpdate_should_RejectMessage_When_OverMaxLength(t *testing.T)
 func TestPostBacklogUpdate_should_ReturnErrItemNotFound_When_ItemIDDoesNotExist(t *testing.T) {
 	t.Parallel()
 	storage := mcptest.NewTestBacklogStorage(t)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": uuid.New().String(),
@@ -6537,7 +6522,7 @@ func TestPostBacklogUpdate_should_StripHTMLTagsBeforePersisting_When_MessageCont
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item"})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": "<script>alert(1)</script>hello",
@@ -6574,7 +6559,7 @@ func TestPostBacklogUpdateFeature_should_NotLoosenGatedToolsPermissions_When_Ses
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	assertPermissionDenied := func(t *testing.T, result *mcpgo.CallToolResult, callErr error) {
 		t.Helper()
@@ -6648,7 +6633,7 @@ func TestWaitForBacklogEvent_should_NotWake_When_ActivityNoteAddedFires(t *testi
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(1)})
 
 	resultCh := make(chan waitCallOutcome, 1)
@@ -6702,7 +6687,7 @@ func TestWaitForBacklogEvent_should_StillWake_When_StatusTransitionFires(t *test
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage, eventBus: bus}
+	handler := &BacklogHandlers{storage: storage, eventBus: bus}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "timeout_seconds": float64(5)})
 
 	resultCh := make(chan waitCallOutcome, 1)
@@ -6765,7 +6750,7 @@ func TestGetBacklogItem_should_RenderActivityLogAfterVerdict_When_BothPresent(t 
 
 	require.NoError(t, storage.AppendActivityNote(ctx, item.ID, "", "worker-1", "a note about progress"))
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	tc, ok := result.Content[0].(mcpgo.TextContent)
@@ -6791,7 +6776,7 @@ func TestGetBacklogItem_should_OmitActivityLogSection_When_NoNotesExist(t *testi
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "item with no notes"})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	text := result.Content[0].(mcpgo.TextContent).Text
@@ -6817,7 +6802,7 @@ func TestGetBacklogItem_should_RenderEachActivityNoteEntry_When_AuthorFallbackVa
 	require.NoError(t, err)
 	require.Len(t, notes, 3)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	text := result.Content[0].(mcpgo.TextContent).Text
@@ -6842,7 +6827,7 @@ func TestGetBacklogItem_should_CapActivityLogAtTwentyEntries_When_MoreThanTwenty
 		require.NoError(t, storage.AppendActivityNote(ctx, item.ID, "", "", fmt.Sprintf("note number %d", i)))
 	}
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	text := result.Content[0].(mcpgo.TextContent).Text
@@ -6873,7 +6858,7 @@ func TestGetBacklogItem_should_SanitizeActivityLogEntry_When_MessageContainsHTML
 
 	require.NoError(t, storage.AppendActivityNote(ctx, item.ID, "", "", "<b>bold</b> note"))
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	text := result.Content[0].(mcpgo.TextContent).Text
@@ -6895,7 +6880,7 @@ func TestGetBacklogItem_should_NotUseVerdictFormatStrings_When_NoVerdictExists(t
 	require.NoError(t, err)
 	require.NoError(t, storage.AppendActivityNote(ctx, item.ID, "", "", "just a note"))
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	text := result.Content[0].(mcpgo.TextContent).Text
@@ -6913,7 +6898,7 @@ func TestGetBacklogItem_should_NotUseVerdictFormatStrings_When_NoVerdictExists(t
 
 type linkConsistencyCase struct {
 	name   string
-	invoke func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error)
+	invoke func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error)
 }
 
 // linkConsistencyMutatingTools covers link-check disambiguation only (item-missing
@@ -6922,30 +6907,30 @@ type linkConsistencyCase struct {
 // all. Role-mismatch coverage lives in the standalone Test*_should_ReturnPermissionDenied_When_CallerRoleNot*
 // tests below, one per handler that actually has a role branch.
 var linkConsistencyMutatingTools = []linkConsistencyCase{
-	{"report_progress", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"report_progress", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.reportProgress(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "criteria_index": float64(0), "status": "pass"}))
 	}},
-	{"request_review", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"request_review", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.requestReview(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "message": "done"}))
 	}},
-	{"submit_review_verdict", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"submit_review_verdict", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.submitReviewVerdict(ctx, mcptest.MakeToolReq(map[string]interface{}{
 			"item_id": itemID, "summary": "s",
 			"verdicts": []interface{}{map[string]interface{}{"criterion_index": float64(0), "outcome": "PASS", "evidence": "e"}},
 		}))
 	}},
-	{"report_pr_created", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"report_pr_created", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.reportPRCreatedTool()(asVerified(ctx), mcptest.MakeToolReq(map[string]interface{}{
 			"item_id": itemID, "pr_url": "https://github.com/tstapler/stapler-squad/pull/1", "pr_number": float64(1), "summary": "s",
 		}))
 	}},
-	{"submit_triage_result", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"submit_triage_result", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.submitTriageResult(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "summary": "s"}))
 	}},
-	{"report_blocked", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"report_blocked", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.reportBlocked(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "rationale": "blocked on external dependency"}))
 	}},
-	{"report_duplicate", func(h *backlogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
+	{"report_duplicate", func(h *BacklogHandlers, ctx context.Context, itemID string) (*mcpgo.CallToolResult, error) {
 		return h.reportDuplicate(ctx, mcptest.MakeToolReq(map[string]interface{}{
 			"item_id": itemID, "duplicate_ref": "https://github.com/tstapler/stapler-squad/pull/1", "reason": "dup",
 		}))
@@ -6981,7 +6966,7 @@ func TestBacklogTools_LinkErrorConsistency_should_ReturnPermissionDenied_When_It
 			require.NoError(t, err)
 
 			sessionUUID := uuid.New().String()
-			handler := &backlogHandlers{storage: storage}
+			handler := &BacklogHandlers{storage: storage}
 			ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 			result, err := tc.invoke(handler, ctx, item.ID)
@@ -7016,7 +7001,7 @@ func TestBacklogTools_LinkErrorConsistency_should_ReturnItemNotFound_When_ItemDo
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID := uuid.New().String() // never created
 	sessionUUID := uuid.New().String()
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	assertItemNotFound := func(t *testing.T, result *mcpgo.CallToolResult, err error) {
@@ -7068,7 +7053,7 @@ func TestSubmitReviewVerdict_should_ReturnPermissionDenied_When_CallerRoleNotRev
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	result, err := handler.submitReviewVerdict(ctx, mcptest.MakeToolReq(map[string]interface{}{
@@ -7105,7 +7090,7 @@ func TestSubmitTriageResult_should_ReturnPermissionDenied_When_CallerRoleNotTria
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	result, err := handler.submitTriageResult(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "summary": "s"}))
@@ -7140,7 +7125,7 @@ func TestReportBlocked_should_ReturnPermissionDenied_When_CallerRoleNotWork(t *t
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	result, err := handler.reportBlocked(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "rationale": "blocked on external dependency"}))
@@ -7178,7 +7163,7 @@ func TestBacklogHandlers_should_HaveNoRemainingRawLinkCheck_When_SourceIsScanned
 	assert.Equal(t, 0, strings.Count(content, staleMessage),
 		"the old undisambiguated PERMISSION_DENIED message must not appear anywhere — every call site must route through resolveItemLink")
 
-	assert.Equal(t, 1, strings.Count(content, "func (h *backlogHandlers) resolveItemLink("),
+	assert.Equal(t, 1, strings.Count(content, "func (h *BacklogHandlers) resolveItemLink("),
 		"resolveItemLink must be defined exactly once")
 
 	callSiteCount := strings.Count(content, "h.resolveItemLink(ctx, callerUUID, itemID)")
@@ -7206,7 +7191,7 @@ func TestResumeWork_TransitionsReadyToInProgress(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	result, err := handler.resumeWork(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -7243,7 +7228,7 @@ func TestResumeWork_RejectsWhenCallerRoleNotWork(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	result, err := handler.resumeWork(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -7269,7 +7254,7 @@ func TestResumeWork_RejectsWhenSessionNotLinked(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, uuid.New().String())
 
 	result, err := handler.resumeWork(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -7312,7 +7297,7 @@ func TestResumeWork_RejectsWhenSourceStatusNotReady(t *testing.T) {
 			})
 			require.NoError(t, err)
 
-			handler := &backlogHandlers{storage: storage}
+			handler := &BacklogHandlers{storage: storage}
 			ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 			result, err := handler.resumeWork(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -7354,7 +7339,7 @@ func TestResumeWork_ThenRequestReview_Succeeds(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	blockedResult, err := handler.reportBlocked(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{
@@ -7397,7 +7382,7 @@ func TestResumeWork_ThenReportPRCreated_Succeeds(t *testing.T) {
 
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReady)
 
-	handler := &backlogHandlers{
+	handler := &BacklogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -7467,7 +7452,7 @@ func TestResumeWork_PreconditionFailedOnConcurrentTransition(t *testing.T) {
 		return item, nil
 	}
 
-	handler := &backlogHandlers{storage: storage, getBacklogItemFn: getBacklogItemFn}
+	handler := &BacklogHandlers{storage: storage, getBacklogItemFn: getBacklogItemFn}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	result, err := handler.resumeWork(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -7502,7 +7487,7 @@ func TestResumeWork_WorksOnReadyItemWithNoPriorBlock(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	result, err := handler.resumeWork(ctxWithUUID, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -7536,7 +7521,7 @@ func TestResumeWork_ResetsBlockedCycleCounter(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	// Two blocked cycles pre-resume (below blockedCycleThreshold of 3, so
@@ -7610,7 +7595,7 @@ func TestRequestReview_RecoversFromStuckReview(t *testing.T) {
 	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.requestReview(mcpkit.WithSessionUUID(ctx, sessionUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": "Re-requesting after a stale verdict.",
@@ -7636,7 +7621,7 @@ func TestRequestReview_RejectsRecoveryWhileReviewerLive(t *testing.T) {
 	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: uuid.New().String(), SessionRole: instance.SessionRoleReview})
 	require.NoError(t, err)
 
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	result, err := handler.requestReview(mcpkit.WithSessionUUID(ctx, workUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID,
 		"message": "Should be refused.",
@@ -7658,7 +7643,7 @@ func TestGetBacklogItem_should_ListDependencies_When_EdgesExist(t *testing.T) {
 	b, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Dependent B"})
 	require.NoError(t, err)
 	require.NoError(t, storage.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: a.ID, BlockedID: b.ID}))
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	textFor := func(id string) string {
 		res, err := handler.getBacklogItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": id}))
@@ -7683,7 +7668,7 @@ func TestGetBacklogItem_should_ListDependencies_When_EdgesExist(t *testing.T) {
 func TestSubmitReviewVerdict_should_PersistFailureClassAndWaiver_And_RejectUnknownClass(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID, _ := setupReviewSessionWithCompletedWorkSession(t, storage)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	bad := mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "summary": "s", "verdicts": []interface{}{
@@ -7721,7 +7706,7 @@ func TestGetLinkedItem_should_ReportHeartbeatAge_When_ProgressRecorded(t *testin
 		ItemID: item.ID, SessionUUID: callerUUID, SessionRole: instance.SessionRoleWork,
 	})
 	require.NoError(t, err)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 
 	result, err := handler.getLinkedItem(ctx, mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
@@ -7766,7 +7751,7 @@ func TestRequestReview_AttemptedNotMetCriterion_GoesToReviewNotRejectedNorDone(t
 			sessionUUID := uuid.New().String()
 			_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
 			require.NoError(t, err)
-			handler := &backlogHandlers{storage: storage}
+			handler := &BacklogHandlers{storage: storage}
 			ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 			status, note := "in_progress", "still working"
@@ -7809,7 +7794,7 @@ func TestReportProgress_NotMet_RequiresANote_AndIsStoredAsFail(t *testing.T) {
 	sessionUUID := uuid.New().String()
 	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
 	require.NoError(t, err)
-	handler := &backlogHandlers{storage: storage}
+	handler := &BacklogHandlers{storage: storage}
 	ctxWithUUID := mcpkit.WithSessionUUID(ctx, sessionUUID)
 
 	args := map[string]interface{}{"item_id": item.ID, "criteria_index": float64(0), "status": "not_met"}

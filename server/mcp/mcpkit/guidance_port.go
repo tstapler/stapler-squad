@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/itemlink"
 )
@@ -19,3 +20,5 @@ type GuidanceStore interface {
 	GetGuidanceRequest(ctx context.Context, id uuid.UUID) (*domain.GuidanceRequestData, error)
 	CancelGuidanceRequest(ctx context.Context, id uuid.UUID, reason string) (bool, error)
 }
+
+var _ GuidanceStore = (*session.Storage)(nil)

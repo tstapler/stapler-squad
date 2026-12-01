@@ -4,6 +4,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 )
@@ -37,8 +38,8 @@ type coreDeps struct {
 	storage        *session.Storage
 	eventBus       *events.EventBus
 	backlogEnabled func() bool
-	autoReopener   AutoReopener
-	backlogSvc     BacklogRPC
+	autoReopener   backlogtools.AutoReopener
+	backlogSvc     backlogtools.BacklogRPC
 	liveCheck      func(sessionUUID string) bool
 	cfg            coreConfig
 	gate           *mcpkit.CallerIdentityGate // built once in defaultToolModules from cfg.wakeMetrics
@@ -149,25 +150,24 @@ func newHistoryModule(svc ClaudeHistoryRPC) ToolModule {
 	return toolModuleFunc(func(s *mcpserver.MCPServer) { registerHistoryTools(s, &historyHandlers{svc: svc}) })
 }
 
-// newBacklogModules builds the backlog-gated families. The one *backlogHandlers
+// newBacklogModules builds the backlog-gated families. The one *backlogtools.BacklogHandlers
 // is shared by the backlog, stuck-report and guidance modules (guidance calls
-// h.resolveItemLink). Gated on storage and the live backlog flag at startup;
+// its item-link check). Gated on storage and the live backlog flag at startup;
 // handlers re-check the flag per call.
 func newBacklogModules(d coreDeps, liveFinder liveInstanceFinder) []ToolModule {
 	if d.storage == nil || (d.backlogEnabled != nil && !d.backlogEnabled()) {
 		return nil
 	}
-	// d.storage is non-nil here (early return above), so guidance is never a boxed nil.
-	h := &backlogHandlers{gate: d.gate, storage: d.storage, guidance: d.storage, store: d.store, eventBus: d.eventBus, reviewStopper: d.svc, reviewTrigger: d.svc, enabledCheck: d.backlogEnabled, autoReopener: d.autoReopener, backlogSvc: d.backlogSvc, liveCheck: d.liveCheck, plugins: d.cfg.plugins, refParser: d.cfg.refParser, prCheckerFactory: stuckReportCheckerFactory(d.cfg.openWorktree), github: d.cfg.github}
+	h := backlogtools.New(backlogDeps(d))
 	return []ToolModule{
-		toolModuleFunc(func(s *mcpserver.MCPServer) { registerBacklogTools(s, h) }),
-		toolModuleFunc(func(s *mcpserver.MCPServer) { registerStuckReportTools(s, h) }),
+		toolModuleFunc(func(s *mcpserver.MCPServer) { backlogtools.RegisterBacklogTools(s, h) }),
+		toolModuleFunc(func(s *mcpserver.MCPServer) { backlogtools.RegisterStuckReportTools(s, h) }),
 		newClaimModule(d.backlogSvc, d.backlogEnabled),
 		toolModuleFunc(func(s *mcpserver.MCPServer) {
 			// d.storage is non-nil here (early return above), so the interface is never a boxed nil.
 			registerGoalTools(s, &goalHandlers{storage: d.storage, peers: d.cfg.peers, store: d.store, eventBus: d.eventBus, enabledCheck: d.backlogEnabled})
 		}),
-		toolModuleFunc(func(s *mcpserver.MCPServer) { registerGuidanceTools(s, h) }),
+		toolModuleFunc(func(s *mcpserver.MCPServer) { backlogtools.RegisterGuidanceTools(s, h) }),
 		newFlowModule(d.cfg.flowSvc, d.backlogEnabled),
 		toolModuleFunc(func(s *mcpserver.MCPServer) {
 			registerDiagnoseTools(s, newDiagnoseHandlers(d, liveFinder))
@@ -175,11 +175,32 @@ func newBacklogModules(d coreDeps, liveFinder liveInstanceFinder) []ToolModule {
 	}
 }
 
+// backlogDeps maps NewCore's arguments onto the backlog tool families. The caller has
+// checked d.storage is non-nil, so the guidance slice is never a boxed nil.
+func backlogDeps(d coreDeps) backlogtools.Deps {
+	return backlogtools.Deps{
+		Gate:             d.gate,
+		Storage:          d.storage,
+		Store:            d.store,
+		EventBus:         d.eventBus,
+		ReviewStopper:    d.svc,
+		ReviewTrigger:    d.svc,
+		EnabledCheck:     d.backlogEnabled,
+		AutoReopener:     d.autoReopener,
+		BacklogSvc:       d.backlogSvc,
+		LiveCheck:        d.liveCheck,
+		Plugins:          d.cfg.plugins,
+		RefParser:        d.cfg.refParser,
+		PRCheckerFactory: stuckReportCheckerFactory(d.cfg.openWorktree),
+		GitHub:           d.cfg.github,
+	}
+}
+
 func newDiagnoseHandlers(d coreDeps, liveFinder liveInstanceFinder) *diagnoseHandlers {
 	return &diagnoseHandlers{storage: d.storage, live: liveFinder, eventBus: d.eventBus, nudgeGate: d.cfg.nudgeGate}
 }
 
-func newClaimModule(backlogSvc BacklogRPC, enabled func() bool) ToolModule {
+func newClaimModule(backlogSvc backlogtools.BacklogRPC, enabled func() bool) ToolModule {
 	if backlogSvc == nil {
 		return nil
 	}
