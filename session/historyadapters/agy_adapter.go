@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/internal/sqlitedsn"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	_ "modernc.org/sqlite" // Pure Go SQLite driver
@@ -50,7 +51,7 @@ type rawAgyStep struct {
 	} `json:"tool_calls,omitempty"`
 }
 
-func (a *AgyAdapter) Import(ctx context.Context, inst *instance.Instance) ([]instance.CanonicalTurn, error) {
+func (a *AgyAdapter) Import(ctx context.Context, inst *instance.Instance) ([]canonical.CanonicalTurn, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -89,7 +90,7 @@ func (a *AgyAdapter) Import(ctx context.Context, inst *instance.Instance) ([]ins
 	}
 	defer file.Close()
 
-	var turns []instance.CanonicalTurn
+	var turns []canonical.CanonicalTurn
 	reader := bufio.NewReader(file)
 	turnIdx := 0
 
@@ -148,7 +149,7 @@ func agyConversationFromHistory(historyPath, workspace string) string {
 
 // agyStepToTurn converts one transcript step to a canonical turn. ok is false
 // for steps that produce no turn (unrecognised types, empty planner responses).
-func agyStepToTurn(raw rawAgyStep, turnIdx int) (turn instance.CanonicalTurn, ok bool, err error) {
+func agyStepToTurn(raw rawAgyStep, turnIdx int) (turn canonical.CanonicalTurn, ok bool, err error) {
 	tTime, parseErr := time.Parse(time.RFC3339, raw.CreatedAt)
 	if parseErr != nil {
 		tTime = time.Now()
@@ -156,38 +157,38 @@ func agyStepToTurn(raw rawAgyStep, turnIdx int) (turn instance.CanonicalTurn, ok
 
 	switch {
 	case raw.Type == "USER_INPUT":
-		turn = instance.CanonicalTurn{
-			Role: instance.RoleUser,
-			Blocks: []instance.CanonicalBlock{
-				instance.NewTextBlock(raw.Content),
+		turn = canonical.CanonicalTurn{
+			Role: canonical.RoleUser,
+			Blocks: []canonical.CanonicalBlock{
+				canonical.NewTextBlock(raw.Content),
 			},
 			Timestamp: tTime,
 			TurnIndex: turnIdx,
 		}
 	case raw.Type == "PLANNER_RESPONSE":
-		var blocks []instance.CanonicalBlock
+		var blocks []canonical.CanonicalBlock
 		if raw.Content != "" {
-			blocks = append(blocks, instance.NewTextBlock(raw.Content))
+			blocks = append(blocks, canonical.NewTextBlock(raw.Content))
 		}
 		for _, tc := range raw.ToolCalls {
-			blocks = append(blocks, instance.NewToolUseBlock(tc.ID, tc.Name, tc.Args))
+			blocks = append(blocks, canonical.NewToolUseBlock(tc.ID, tc.Name, tc.Args))
 		}
 		if len(blocks) == 0 {
 			// Skip empty planner responses that have no text and no tool calls.
 			return turn, false, nil
 		}
-		turn = instance.CanonicalTurn{
-			Role:      instance.RoleAssistant,
+		turn = canonical.CanonicalTurn{
+			Role:      canonical.RoleAssistant,
 			Blocks:    blocks,
 			Timestamp: tTime,
 			TurnIndex: turnIdx,
 		}
 	case raw.Source == "MODEL" && raw.Type != "":
 		// Tool result or other model execution output
-		turn = instance.CanonicalTurn{
-			Role: instance.RoleUser,
-			Blocks: []instance.CanonicalBlock{
-				instance.NewToolResultBlock("", raw.Type, raw.Content, false),
+		turn = canonical.CanonicalTurn{
+			Role: canonical.RoleUser,
+			Blocks: []canonical.CanonicalBlock{
+				canonical.NewToolResultBlock("", raw.Type, raw.Content, false),
 			},
 			Timestamp: tTime,
 			TurnIndex: turnIdx,
@@ -201,7 +202,7 @@ func agyStepToTurn(raw rawAgyStep, turnIdx int) (turn instance.CanonicalTurn, ok
 	return turn, true, nil
 }
 
-func (a *AgyAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, inst *instance.Instance) error {
+func (a *AgyAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *instance.Instance) error {
 	uuidStr := inst.GetClaudeConversationUUID()
 	if uuidStr == "" {
 		return fmt.Errorf("no conversation UUID found")
@@ -235,7 +236,7 @@ func (a *AgyAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn,
 }
 
 // writeAgyTranscript writes turns to p as one JSON step per line.
-func writeAgyTranscript(p string, turns []instance.CanonicalTurn) error {
+func writeAgyTranscript(p string, turns []canonical.CanonicalTurn) error {
 	f, err := os.Create(p) // #nosec G304 -- p is one of two fixed filenames joined onto agyBrainDir (home + constants + internal uuidStr), not externally controlled
 	if err != nil {
 		return err
@@ -265,13 +266,13 @@ func writeAgyTranscript(p string, turns []instance.CanonicalTurn) error {
 }
 
 // agyStepFromTurn converts a canonical turn to a transcript step.
-func agyStepFromTurn(turn instance.CanonicalTurn) rawAgyStep {
+func agyStepFromTurn(turn canonical.CanonicalTurn) rawAgyStep {
 	var step rawAgyStep
 	step.StepIndex = turn.TurnIndex
 	step.CreatedAt = turn.Timestamp.Format(time.RFC3339)
 	step.Status = "DONE"
 
-	if turn.Role == instance.RoleUser {
+	if turn.Role == canonical.RoleUser {
 		fillAgyUserStep(&step, turn)
 		return step
 	}
@@ -280,9 +281,9 @@ func agyStepFromTurn(turn instance.CanonicalTurn) rawAgyStep {
 	var textBlocks []string
 	for _, block := range turn.Blocks {
 		switch block.Kind {
-		case instance.BlockKindText:
+		case canonical.BlockKindText:
 			textBlocks = append(textBlocks, block.Text)
-		case instance.BlockKindToolUse:
+		case canonical.BlockKindToolUse:
 			step.ToolCalls = append(step.ToolCalls, struct {
 				Name string          `json:"name"`
 				Args json.RawMessage `json:"args"`
@@ -300,9 +301,9 @@ func agyStepFromTurn(turn instance.CanonicalTurn) rawAgyStep {
 
 // fillAgyUserStep fills step for a user-role turn: a tool result when one of the
 // blocks is a tool result, otherwise the joined text blocks as user input.
-func fillAgyUserStep(step *rawAgyStep, turn instance.CanonicalTurn) {
+func fillAgyUserStep(step *rawAgyStep, turn canonical.CanonicalTurn) {
 	for _, block := range turn.Blocks {
-		if block.Kind == instance.BlockKindToolResult {
+		if block.Kind == canonical.BlockKindToolResult {
 			step.Source = "MODEL"
 			step.Type = strings.ToUpper(block.ToolName)
 			if step.Type == "" {
@@ -316,7 +317,7 @@ func fillAgyUserStep(step *rawAgyStep, turn instance.CanonicalTurn) {
 	step.Type = "USER_INPUT"
 	var textBlocks []string
 	for _, block := range turn.Blocks {
-		if block.Kind == instance.BlockKindText {
+		if block.Kind == canonical.BlockKindText {
 			textBlocks = append(textBlocks, block.Text)
 		}
 	}
@@ -372,7 +373,7 @@ var agySchemaQueries = []string{
 
 // writeAgyConversationDB creates the conversation SQLite DB at dbPath and
 // inserts one steps/gen_metadata row per turn.
-func writeAgyConversationDB(dbPath, uuidStr string, turns []instance.CanonicalTurn) error {
+func writeAgyConversationDB(dbPath, uuidStr string, turns []canonical.CanonicalTurn) error {
 	db, err := sql.Open("sqlite", sqlitedsn.New(dbPath).Build()) //nolint:norawdb writes to the agy-owned database
 	if err != nil {
 		return err
@@ -413,10 +414,10 @@ func writeAgyConversationDB(dbPath, uuidStr string, turns []instance.CanonicalTu
 
 // agyTurnSize returns the step type (14 user, 15 planner response) and the
 // approximate content length of turn.
-func agyTurnSize(turn instance.CanonicalTurn) (stepType, contentLen int) {
-	if turn.Role == instance.RoleUser {
+func agyTurnSize(turn canonical.CanonicalTurn) (stepType, contentLen int) {
+	if turn.Role == canonical.RoleUser {
 		for _, b := range turn.Blocks {
-			if b.Kind == instance.BlockKindToolResult {
+			if b.Kind == canonical.BlockKindToolResult {
 				contentLen += len(b.ToolResultContent)
 			} else {
 				contentLen += len(b.Text)

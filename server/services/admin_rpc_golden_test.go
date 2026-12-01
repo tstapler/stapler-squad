@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tcc"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -297,7 +298,7 @@ func goldenTCC(t *testing.T, g *adminGolden) {
 	cont("tcc/unset-continue", local, unset, "x")
 
 	gate := tcc.NewConsentGate(func(string) tcc.Result { return tcc.Result{Protected: true, Root: "/protected"} }, nil, nil)
-	enricher := instance.NewWorktreeEnricher(instance.WorktreeEnricherConfig{Ready: gate.Ready, Probe: func(string) (*instance.WorktreeInfo, error) { return &instance.WorktreeInfo{}, nil }})
+	enricher := repopath.NewWorktreeEnricher(repopath.WorktreeEnricherConfig{Ready: gate.Ready, Probe: func(string) (*repopath.WorktreeInfo, error) { return &repopath.WorktreeInfo{}, nil }})
 	t.Cleanup(enricher.Stop)
 	svc := &SessionService{}
 	svc.SetTCCEnrichment(gate, enricher, true)

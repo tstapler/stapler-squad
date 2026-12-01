@@ -11,6 +11,7 @@ go_library(
         "//log",
         "//session/domain",
         "//session/instance",
+        "//session/repopath",
         "//session/tmux",
         "//tools/bzl/ent",
         "//tools/bzl/ent:sessiongoal",

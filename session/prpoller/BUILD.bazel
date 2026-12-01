@@ -21,6 +21,7 @@ go_library(
         "//session",
         "//session/domain",
         "//session/instance",
+        "//session/repopath",
         "//telemetry",
         "@com_github_linkdata_deadlock//:deadlock",
         "@io_opentelemetry_go_otel//attribute",

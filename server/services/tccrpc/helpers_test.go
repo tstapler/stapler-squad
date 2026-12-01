@@ -13,14 +13,14 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/access"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
 
 // testService drives State the way SessionService does, with no live sessions.
 type testService struct{ state State }
 
-func (s *testService) SetTCCEnrichment(gate *tcc.ConsentGate, enricher *instance.WorktreeEnricher, enabled bool) {
+func (s *testService) SetTCCEnrichment(gate *tcc.ConsentGate, enricher *repopath.WorktreeEnricher, enabled bool) {
 	s.state = NewState(gate, enricher, enabled)
 }
 

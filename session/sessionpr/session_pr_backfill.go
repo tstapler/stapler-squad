@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent/itemsession"
 	entsession "github.com/tstapler/stapler-squad/session/ent/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 const (
@@ -79,7 +80,7 @@ func SessionLegacyRef(owner, repo, host, path string, number int) (domain.PRRef,
 	}
 	if host == "" {
 		if repoRef, err := github.NewRepoRef(owner, repo); err == nil {
-			host = instance.HostFromClonedPath(path, repoRef)
+			host = repopath.HostFromClonedPath(path, repoRef)
 		}
 	}
 	return domain.NewPRRef(host, owner, repo, number)

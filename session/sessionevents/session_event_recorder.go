@@ -1,4 +1,5 @@
-package instance
+// Package sessionevents defines the session event kinds and the event-recorder port.
+package sessionevents
 
 import (
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -60,7 +61,7 @@ type SessionEventRecorder interface {
 	RecordApprovalResolved(title string, approved bool)
 }
 
-// noopSessionEventRecorder is the recorder used when session_event_log is off.
+// NoopSessionEventRecorder is the recorder used when session_event_log is off.
 type NoopSessionEventRecorder struct{}
 
 func (NoopSessionEventRecorder) RecordTurnEnded(string, domain.TurnEnded)                 {}
@@ -75,7 +76,7 @@ func (NoopSessionEventRecorder) RecordApprovalResolved(string, bool)            
 // NewNoopSessionEventRecorder returns the recorder that discards every event.
 func NewNoopSessionEventRecorder() SessionEventRecorder { return NoopSessionEventRecorder{} }
 
-// orNoopRecorder maps a nil recorder to the no-op one so callers never nil-check.
+// OrNoopRecorder maps a nil recorder to the no-op one so callers never nil-check.
 func OrNoopRecorder(r SessionEventRecorder) SessionEventRecorder {
 	if r == nil {
 		return NoopSessionEventRecorder{}

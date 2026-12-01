@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // ---- MCPServerURL ----------------------------------------------------------------
@@ -969,7 +970,7 @@ func (i *Instance) SetGitHubResolution(r domain.GitHubResolution) {
 // applyWorktreeDetectionLocked writes DetectAndPopulateWorktreeInfo's
 // detected worktree/GitHub fields under i.mu, mirroring
 // setGitHubResolutionLocked -- closes their write/write race.
-func applyWorktreeDetectionLocked(s *instanceState, info *WorktreeInfo) {
+func applyWorktreeDetectionLocked(s *instanceState, info *repopath.WorktreeInfo) {
 	s.inst.mu.Lock()
 	s.inst.IsWorktree = info.IsWorktree
 	if info.IsWorktree && info.MainRepoRoot != "" {

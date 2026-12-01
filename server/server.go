@@ -71,7 +71,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/memory"
 	"github.com/tstapler/stapler-squad/session/prmirror"
+	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/prpoller"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
@@ -348,7 +350,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		log.Info("SessionHealthChecker started", "interval", sessionHealthCheckInterval)
 	}
 
-	srv.shutdownHooks = append(srv.shutdownHooks, instance.StopWorktreeEnricher)
+	srv.shutdownHooks = append(srv.shutdownHooks, repopath.StopWorktreeEnricher)
 
 	// Start HistoryLinker: detects Claude JSONL files and links conversation
 	// UUIDs to sessions so cold restore can use --resume on restart.
@@ -1128,7 +1130,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// adapters can't import services directly (services already imports
 	// adapters), so server.go is the one place that can wire the two together.
 	adapters.SetPiExtensionHealthResolver(func(sessionID, program string) sessionv1.PiExtensionHealth {
-		if !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) || !instance.IsPi(program) {
+		if !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) || !programkind.IsPi(program) {
 			return sessionv1.PiExtensionHealth_PI_EXTENSION_HEALTH_UNSPECIFIED
 		}
 		switch piHealthTracker.HealthFor(sessionID) {

@@ -11,6 +11,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/historyadapters"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -435,13 +436,13 @@ func correlationResultFromProto(proto *sessionv1.CorrelationResultProto) importe
 // lastMessageExcerpt returns a short preview of the last turn's text, for
 // display in the preview dialog so the user can sanity-check they're
 // importing the right conversation.
-func lastMessageExcerpt(turns []instance.CanonicalTurn) string {
+func lastMessageExcerpt(turns []canonical.CanonicalTurn) string {
 	if len(turns) == 0 {
 		return ""
 	}
 	last := turns[len(turns)-1]
 	for _, block := range last.Blocks {
-		if block.Kind == instance.BlockKindText && block.Text != "" {
+		if block.Kind == canonical.BlockKindText && block.Text != "" {
 			text := strings.TrimSpace(block.Text)
 			const maxExcerptLen = 200
 			if len(text) > maxExcerptLen {

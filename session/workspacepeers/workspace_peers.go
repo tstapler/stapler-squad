@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/ent/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -270,7 +271,7 @@ func (l *Lister) BlockForPath(ctx context.Context, repoPath string) string {
 	if repoPath == "" || l == nil || l.store == nil {
 		return ""
 	}
-	info, err := instance.DetectWorktree(repoPath)
+	info, err := repopath.DetectWorktree(repoPath)
 	if err != nil {
 		log.Warn("BlockForPath: failed to detect worktree info", "repo_path", repoPath, "err", err)
 		return ""
