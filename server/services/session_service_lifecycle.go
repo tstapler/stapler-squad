@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 func (s *SessionService) findLifecycleInstance(instances []*instancepkg.Instance, id string) *instancepkg.Instance {
@@ -574,7 +575,7 @@ func (s *SessionService) RunOneShot(
 	// and the PRStatusPoller can use the direct-number path instead of branch-name discovery.
 	if prURL != "" {
 		prNumber := 0
-		if ref, parseErr := instancepkg.ParseGitHubURL(prURL); parseErr == nil && ref.PRNumber > 0 {
+		if ref, parseErr := repopath.ParseGitHubURL(prURL); parseErr == nil && ref.PRNumber > 0 {
 			prNumber = ref.PRNumber
 		}
 		inst.SetGitHubPR(prURL, prNumber)

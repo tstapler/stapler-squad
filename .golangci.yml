@@ -249,6 +249,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent
             - github.com/tstapler/stapler-squad/session/ent/sessiongoal
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/tmux
         # session/unfinished/internal/linediff counts line diffs and memoizes them; it never imports session/unfinished.
         isolate_linediff:
@@ -302,6 +303,54 @@ linters:
             - github.com/tstapler/stapler-squad/executor/safeexec$
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/telemetry$
+        # session/programkind, canonical and sessionevents are value leaves below session/instance; none
+        # imports session, session/instance or server.
+        isolate_programkind:
+          list-mode: strict
+          files:
+            - "**/session/programkind/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+        isolate_canonical:
+          list-mode: strict
+          files:
+            - "**/session/canonical/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+        isolate_sessionevents:
+          list-mode: strict
+          files:
+            - "**/session/sessionevents/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/queue$
+        # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
+        # worktree enricher); it never imports session, session/instance or server.
+        isolate_repopath:
+          list-mode: strict
+          files:
+            - "**/session/repopath/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/go-git/go-git/v5/plumbing$
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - golang.org/x/sync/singleflight$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/git/backend$
+            - github.com/tstapler/stapler-squad/session/gitprovider$
+            - github.com/tstapler/stapler-squad/session/scanqueue$
             - github.com/tstapler/stapler-squad/telemetry$
         # session/sshtransport is the SSH implementation of session/tmux's CommandRunner and
         # RemotePtyFactory seams: it imports only that package, never session, github or server.
@@ -443,6 +492,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent/sessionpr
             - github.com/tstapler/stapler-squad/session/ent/sessionprtombstone
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/repopath$
         # session/backlogstore persists backlog item sources, sync events and (as E10 proceeds) backlog items; it is
         # embedded by session.EntRepository and never imports session, github or server.
         isolate_backlogstore:
@@ -754,6 +804,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/steertext$
         # server/tlscert issues the local CA and leaf certificates; config and log only.
         isolate_tlscert:
@@ -1135,6 +1186,7 @@ linters:
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/repopath$
         # server/services/githubrpc serves the session PR RPCs, the user PR panel and the Up Next nudge; it never
         # imports the services hub (the hub builds it and implements its PRNudger port).
         isolate_githubrpc:
@@ -1272,6 +1324,7 @@ linters:
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/server/services/access$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/tcc$
         # server/services/sessionstream serves the terminal and event stream RPCs; it never imports the services hub.
         isolate_sessionstream:
@@ -1343,6 +1396,8 @@ linters:
             - github.com/tstapler/stapler-squad/session/headless$
             - github.com/tstapler/stapler-squad/session/importer$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/namegen$
             - github.com/tstapler/stapler-squad/session/prompts$
             - github.com/tstapler/stapler-squad/session/registry$
@@ -1562,6 +1617,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/hostclaim$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/itemlink$
+            - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/terminalstate$
           deny:
             - pkg: github.com/tstapler/stapler-squad/server/services

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // TestModeGitHubResolver wraps session.ResolveGitHubInputCtxWithHosts with a
@@ -37,9 +37,9 @@ import (
 // overrides the floor (0 disables it entirely); unset defaults to 3000ms,
 // comfortably inside every existing e2e timeout that waits on this
 // transition (all >= 10s, most 30s).
-func TestModeGitHubResolver() func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+func TestModeGitHubResolver() func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 	if !config.IsIsolatedInstance() {
-		return instance.ResolveGitHubInputCtxWithHosts
+		return repopath.ResolveGitHubInputCtxWithHosts
 	}
 	minDelay := 3 * time.Second
 	if raw := os.Getenv("STAPLER_SQUAD_TEST_GITHUB_RESOLVE_MIN_MS"); raw != "" {
@@ -48,11 +48,11 @@ func TestModeGitHubResolver() func(ctx context.Context, input string, enterprise
 		}
 	}
 	if minDelay == 0 {
-		return instance.ResolveGitHubInputCtxWithHosts
+		return repopath.ResolveGitHubInputCtxWithHosts
 	}
-	return func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	return func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		start := time.Now()
-		localPath, ref, err := instance.ResolveGitHubInputCtxWithHosts(ctx, input, enterpriseHosts)
+		localPath, ref, err := repopath.ResolveGitHubInputCtxWithHosts(ctx, input, enterpriseHosts)
 		if elapsed := time.Since(start); elapsed < minDelay {
 			select {
 			case <-time.After(minDelay - elapsed):

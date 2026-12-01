@@ -5,19 +5,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 func TestSessionEventKind_Should_NameEveryKindExhaustively_When_Enumerated(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
-	for k := instance.SessionEventKind(0); k < instance.SessionEventKindCount; k++ {
+	for k := sessionevents.SessionEventKind(0); k < sessionevents.SessionEventKindCount; k++ {
 		switch k {
-		case instance.SessionEventStatusChanged, instance.SessionEventTurnEnded, instance.SessionEventAttentionRaised,
-			instance.SessionEventAttentionCleared, instance.SessionEventAcknowledged, instance.SessionEventNotificationSuppressed,
-			instance.SessionEventLifecycleStarted, instance.SessionEventLifecycleExited, instance.SessionEventLifecycleStopped,
-			instance.SessionEventApprovalResolved, instance.SessionEventOutput:
+		case sessionevents.SessionEventStatusChanged, sessionevents.SessionEventTurnEnded, sessionevents.SessionEventAttentionRaised,
+			sessionevents.SessionEventAttentionCleared, sessionevents.SessionEventAcknowledged, sessionevents.SessionEventNotificationSuppressed,
+			sessionevents.SessionEventLifecycleStarted, sessionevents.SessionEventLifecycleExited, sessionevents.SessionEventLifecycleStopped,
+			sessionevents.SessionEventApprovalResolved, sessionevents.SessionEventOutput:
 		default:
 			t.Fatalf("kind %d not handled: extend this switch and the name table", k)
 		}
@@ -27,12 +27,12 @@ func TestSessionEventKind_Should_NameEveryKindExhaustively_When_Enumerated(t *te
 		assert.False(t, seen[name], "duplicate name %q", name)
 		seen[name] = true
 	}
-	assert.Equal(t, "unknown", instance.SessionEventKindCount.String())
+	assert.Equal(t, "unknown", sessionevents.SessionEventKindCount.String())
 }
 
 func TestNoopSessionEventRecorder_Should_NotPanic_When_NilOrNoop(t *testing.T) {
 	t.Parallel()
-	r := instance.OrNoopRecorder(nil)
+	r := sessionevents.OrNoopRecorder(nil)
 	r.RecordTurnEnded("demo", domain.TurnEnded{})
 	r.RecordAttentionRaised("demo", queue.ReasonTaskComplete)
 	r.RecordAttentionCleared("demo", queue.ReasonTaskComplete)

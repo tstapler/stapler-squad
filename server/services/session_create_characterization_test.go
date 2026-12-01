@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -327,7 +328,7 @@ func (c *createChar) success() {
 }
 
 func (c *createChar) resolutionFailure() {
-	c.svc.githubResolver = func(context.Context, string, []string) (string, *instance.GitHubRef, error) {
+	c.svc.githubResolver = func(context.Context, string, []string) (string, *repopath.GitHubRef, error) {
 		return "", nil, errors.New("clone refused")
 	}
 	resp, err := c.create(&sessionv1.CreateSessionRequest{Title: "ghfail", Path: "https://github.com/acme/widgets", Program: c.agent})
@@ -360,7 +361,7 @@ func (c *createChar) cancel() {
 	started, returned, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	// Registered after Shutdown's cleanup, so it opens the gate first if the cancel never arrives.
 	c.t.Cleanup(func() { close(release) })
-	c.svc.githubResolver = func(ctx context.Context, _ string, _ []string) (string, *instance.GitHubRef, error) {
+	c.svc.githubResolver = func(ctx context.Context, _ string, _ []string) (string, *repopath.GitHubRef, error) {
 		close(started)
 		defer close(returned)
 		select {
