@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
@@ -36,11 +38,34 @@ func restartPiInstance(t *testing.T, piSupport bool) *Instance {
 	f := newDisplayFixture(t)
 	f.inst.Program = "pi"
 	require.NoError(t, f.inst.Start(false))
-	f.inst.Pi().SetSessionID("abc123")
+	f.inst.piState.SetSessionID("abc123")
 
 	require.NoError(t, f.inst.Restart(false, ""))
 
 	return f.inst
+}
+
+// Other packages get SessionID and WithSession only, and cannot assert their way back to the
+// component that starts, stops or suppresses the session.
+func TestPi_should_ExposeOnlyTheConversation_When_CalledFromOutside(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{}
+	view := inst.Pi()
+
+	assert.Empty(t, view.SessionID(), "zero value has no session")
+	view.WithSession(func(d *domain.PiSessionData) { d.SessionID = "from-view" })
+	assert.Equal(t, "from-view", inst.piState.SessionID(), "the view must write this instance's state")
+	inst.piState.SetSessionID("from-state")
+	assert.Equal(t, "from-state", view.SessionID())
+
+	_, isState := view.(*pisession.State)
+	assert.False(t, isState)
+	_, widened := view.(interface{ SetSessionID(string) })
+	assert.False(t, widened)
+	_, widened = view.(interface{ Stop(pisession.Host) })
+	assert.False(t, widened)
+	_, widened = view.(interface{ Suppress(bool) func() })
+	assert.False(t, widened)
 }
 
 // Not parallel: both tests write the process-global pi-support feature flag.

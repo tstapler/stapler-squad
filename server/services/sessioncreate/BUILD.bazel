@@ -49,6 +49,7 @@ go_library(
         "//session/headless",
         "//session/importer",
         "//session/instance",
+        "//session/launch",
         "//session/namegen",
         "//session/proccontract",
         "//session/programkind",

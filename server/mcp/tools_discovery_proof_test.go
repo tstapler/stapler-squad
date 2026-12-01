@@ -12,14 +12,15 @@ import (
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 const testProofSentinel = "ssqmcp1.sentinel-not-a-real-proof"
 
 func TestGetSession_should_ReportProofPresentWithoutValue(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(dir, instance.MCPProofsDirName), 0o700))
-	require.NoError(t, os.WriteFile(instance.MCPProofFilePath(dir, "with-proof"), []byte(testProofSentinel), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, launch.MCPProofsDirName), 0o700))
+	require.NoError(t, os.WriteFile(launch.MCPProofFilePath(dir, "with-proof"), []byte(testProofSentinel), 0o600))
 	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: []*instance.Instance{
 		{Title: "with", UUID: "with-proof"}, {Title: "without", UUID: "no-proof"},
 	}}}

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 // IdentityUnverifiedMessage is the error copy for a caller without a verified
@@ -47,7 +47,7 @@ func NewIdentityMiddleware(next http.Handler, verify ProofVerifier, sessionExist
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if id := r.Header.Get(sessionUUIDHeader); id != "" {
 			ctx := WithSessionUUID(r.Context(), id)
-			if proof := r.Header.Get(instance.MCPProofHeader); proof != "" && verify != nil && verify(id, proof) &&
+			if proof := r.Header.Get(launch.MCPProofHeader); proof != "" && verify != nil && verify(id, proof) &&
 				sessionExists != nil && sessionExists(id) {
 				ctx = WithVerifiedSessionUUID(ctx, id)
 			}
@@ -61,7 +61,7 @@ func NewIdentityMiddleware(next http.Handler, verify ProofVerifier, sessionExist
 // is never read or returned.
 func SessionHasMCPProof(sessionUUID string) bool {
 	dir, err := config.GetConfigDir()
-	return err == nil && instance.MCPProofFilePresent(dir, sessionUUID)
+	return err == nil && launch.MCPProofFilePresent(dir, sessionUUID)
 }
 
 type sessionUUIDKey struct{}

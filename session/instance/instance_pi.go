@@ -1,11 +1,27 @@
 package instance
 
-import "github.com/tstapler/stapler-squad/session/pisession"
+import (
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/pisession"
+)
 
-// Pi returns the pi session data and status source of this instance.
-func (i *Instance) Pi() *pisession.State {
-	return &i.piState
+// PiConversation is what other packages may do with a session's pi data. The status
+// subprocess and restart suppression stay with the instance.
+type PiConversation interface {
+	SessionID() string
+	WithSession(fn func(*domain.PiSessionData))
 }
+
+// Pi returns the pi conversation data of this instance.
+func (i *Instance) Pi() PiConversation {
+	return piView{&i.piState}
+}
+
+// piView hides the rest of pisession.State, so a type assertion cannot recover it.
+type piView struct{ state *pisession.State }
+
+func (v piView) SessionID() string                          { return v.state.SessionID() }
+func (v piView) WithSession(fn func(*domain.PiSessionData)) { v.state.WithSession(fn) }
 
 // piController adapts the pi component to programExtension, so StartController and
 // StopController dispatch to it instead of growing an if-branch. pi has no PTY output
