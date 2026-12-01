@@ -33,7 +33,7 @@ func (ss *SearchService) SyncNow(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	hist, err := claudehistory.NewClaudeSessionHistoryFromClaudeDir()
+	hist, err := claudehistory.NewClaudeSessionHistoryFromClaudeDirContext(ctx)
 	if err != nil {
 		return fmt.Errorf("load history: %w", err)
 	}

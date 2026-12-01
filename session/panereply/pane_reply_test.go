@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // The fixtures under testdata/reply_dialogs are verbatim `tmux capture-pane -p`
@@ -193,10 +194,10 @@ func (f *fakeReplyPane) writtenBytes() []string {
 
 const replyOwner = "reply-pane-owner"
 
-func replyInstanceAndLease(t *testing.T) (*instance.Instance, *instance.HeldLease) {
+func replyInstanceAndLease(t *testing.T) (*instance.Instance, *writelease.HeldLease) {
 	t.Helper()
 	inst := &instance.Instance{UUID: replyOwner}
-	l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 	return inst, l
 }
@@ -221,7 +222,7 @@ func TestSubmitReplyOnce_ShouldWriteExactlyOneDigitAndNoEnterAndReportClosed_Whe
 		require.NoError(t, err)
 		assert.Equal(t, StageDialogClosed, stage)
 		assert.Equal(t, []string{string([]byte{digit})}, pane.writtenBytes(), "one digit, no \\r, no \\n, no second byte")
-		instance.AssertLeaseFree(t, inst)
+		writelease.AssertLeaseFree(t, inst)
 	}
 }
 
@@ -240,7 +241,7 @@ func TestSubmitReplyOnce_ShouldReportDialogStillOpenWithNoSecondByte_WhenPaneNev
 	assert.Equal(t, StageDialogStillOpen, stage)
 	assert.Equal(t, []string{"2"}, pane.writtenBytes())
 	assert.Equal(t, int(ReplyClosedWindow/ReplyClosedPollEvery), polls, "2s window at 100ms polls, driven by the injected timer")
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 func TestSubmitReplyOnce_ShouldClassifyByteCountOfAFailedWrite(t *testing.T) {
@@ -259,7 +260,7 @@ func TestSubmitReplyOnce_ShouldClassifyByteCountOfAFailedWrite(t *testing.T) {
 			stage, err := SubmitReplyOnce(context.Background(), pane, lease, '1', ReplyOptions{Dialog: colorQuestion, After: readyAfter})
 			require.Error(t, err)
 			assert.Equal(t, tc.wantStage, stage)
-			instance.AssertLeaseFree(t, inst)
+			writelease.AssertLeaseFree(t, inst)
 		})
 	}
 }
@@ -274,7 +275,7 @@ func TestSubmitReplyOnce_ShouldWriteNothingAndReleaseTheLease_WhenARefusalHappen
 		require.Error(t, err)
 		assert.Equal(t, StageNotStarted, stage)
 		assert.Empty(t, pane.writtenBytes())
-		instance.AssertLeaseFree(t, inst)
+		writelease.AssertLeaseFree(t, inst)
 	})
 	t.Run("bad digit", func(t *testing.T) {
 		for _, d := range []byte{'0', 'a', '\r', '\n', 0x1b} {
@@ -284,20 +285,20 @@ func TestSubmitReplyOnce_ShouldWriteNothingAndReleaseTheLease_WhenARefusalHappen
 			assert.ErrorIs(t, err, ErrReplyDigit)
 			assert.Equal(t, StageNotStarted, stage)
 			assert.Empty(t, pane.writtenBytes())
-			instance.AssertLeaseFree(t, inst)
+			writelease.AssertLeaseFree(t, inst)
 		}
 	})
 	t.Run("nil and foreign lease", func(t *testing.T) {
 		pane := &fakeReplyPane{owner: replyOwner, captures: []string{"x"}}
 		_, err := SubmitReplyOnce(context.Background(), pane, nil, '1', ReplyOptions{})
-		assert.ErrorIs(t, err, instance.ErrNoLease)
+		assert.ErrorIs(t, err, writelease.ErrNoLease)
 		other := &instance.Instance{UUID: "someone-else"}
-		l, ok := other.TryTerminalWriteLease(instance.LeaseWriterReply)
+		l, ok := other.TryTerminalWriteLease(writelease.LeaseWriterReply)
 		require.True(t, ok)
 		_, err = SubmitReplyOnce(context.Background(), pane, l, '1', ReplyOptions{})
-		assert.ErrorIs(t, err, instance.ErrLeaseMismatch)
+		assert.ErrorIs(t, err, writelease.ErrLeaseMismatch)
 		assert.Empty(t, pane.writtenBytes())
-		instance.AssertLeaseFree(t, other)
+		writelease.AssertLeaseFree(t, other)
 	})
 	t.Run("context already done", func(t *testing.T) {
 		inst, lease := replyInstanceAndLease(t)
@@ -308,7 +309,7 @@ func TestSubmitReplyOnce_ShouldWriteNothingAndReleaseTheLease_WhenARefusalHappen
 		require.Error(t, err)
 		assert.Equal(t, StageNotStarted, stage)
 		assert.Empty(t, pane.writtenBytes())
-		instance.AssertLeaseFree(t, inst)
+		writelease.AssertLeaseFree(t, inst)
 	})
 }
 
@@ -345,12 +346,12 @@ func TestSubmitReplyOnce_ShouldIssueZeroFurtherWritesAndHoldTheLease_WhenFirstWr
 	require.ErrorIs(t, r.err, ErrReplyTimeout)
 
 	// The caller returned; the abandoned goroutine still holds the lease.
-	_, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	_, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	assert.False(t, ok, "lease must be held until the abandoned writer exits")
 
 	close(pane.block)
 	require.Eventually(t, func() bool {
-		l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		if ok {
 			l.Release()
 		}
@@ -391,7 +392,7 @@ func TestSubmitReplyOnce_ShouldNeverWrite_WhenCallerTimesOutBeforeTheWriteStarts
 	require.ErrorIs(t, outErr, ErrReplyTimeout)
 	close(gate) // the goroutine now finds the state aborted
 	require.Eventually(t, func() bool {
-		l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		if ok {
 			l.Release()
 		}

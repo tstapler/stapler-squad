@@ -31,6 +31,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/vnc"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // logPTYUnavailableIfUnexpected logs a GetPTY() failure as ERROR unless it's
@@ -692,9 +693,9 @@ type Instance struct {
 	// snapshot-tracked field.
 	scrollLease scrollLease
 
-	// writeLease is the per-instance terminal write lease (instance_write_lease.go);
+	// writeLease is the per-instance terminal write lease (session/writelease);
 	// transient orchestration state like scrollLease, so not in InstanceSnapshot.
-	writeLease writeLeaseState
+	writeLease writelease.Slot
 
 	// destroyed is set by Destroy() so a SessionDriver goroutine that outlives
 	// its own teardown (session_driver.go's loop only self-terminates on a

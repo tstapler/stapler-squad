@@ -55,6 +55,9 @@ session/hostclaim !server
 session/dialogpresence !server
 session/summaries !server
 session/panereply !server
+session/writelease !server
+session/writelease !github
+session/writelease !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

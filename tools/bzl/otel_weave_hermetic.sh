@@ -74,7 +74,8 @@ if [ "$mode" = otelc ]; then
   apply_overlay "$work/mod"
   tar -xf "$modcache" -C "$work/mc"
   cd "$work/mod"
-  GOMODCACHE=$work/mc "$go_bin" build -mod=readonly -o "$out" go.opentelemetry.io/otelc/tool/cmd/otelc
+  # -trimpath: $work is under the exec root when /tmp is shared, and would otherwise be recorded in the binary.
+  GOMODCACHE=$work/mc "$go_bin" build -mod=readonly -trimpath -o "$out" go.opentelemetry.io/otelc/tool/cmd/otelc
   exit 0
 fi
 
