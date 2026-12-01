@@ -22,6 +22,9 @@ func isCommandTool(name string) bool {
 // Allow entries approve nothing of their own. A deny in a form not understood here asks.
 func inputRule(base classifier.Rule, tool, spec string) classifier.Rule {
 	base.ToolName = tool
+	if strings.EqualFold(tool, "Agent") || strings.EqualFold(tool, "Task") {
+		base.ToolName, base.ToolPattern = "", toolsPattern([]string{"Agent", "Task"}) // one tool, renamed over time
+	}
 	match := func(classifier.PathTarget) bool { return false }
 	if base.Decision == classifier.AutoDeny {
 		var known bool
@@ -35,8 +38,11 @@ func inputRule(base classifier.Rule, tool, spec string) classifier.Rule {
 }
 
 func inputMatcher(tool, spec string) (func(classifier.PathTarget) bool, bool) {
-	if strings.HasPrefix(tool, "mcp__") {
+	if strings.HasPrefix(tool, "mcp__") && spec != "*" {
 		return nil, false // Claude Code skips MCP rules with parentheses
+	}
+	if spec != "" && strings.Trim(spec, "*") == "" {
+		return func(classifier.PathTarget) bool { return true }, true // the whole tool, as with Bash(*)
 	}
 	name, value, isParam := strings.Cut(spec, ":")
 	name, value = strings.TrimSpace(name), strings.TrimSpace(value)
@@ -57,7 +63,8 @@ func inputMatcher(tool, spec string) (func(classifier.PathTarget) bool, bool) {
 
 // paramMatcher compares one scalar input parameter; "*" matches any run of characters.
 func paramMatcher(name, value string) func(classifier.PathTarget) bool {
-	re := regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(value), `\*`, ".*") + "$")
+	// (?s) lets "*" span newlines; \z ends the value exactly, where "$" would not.
+	re := regexp.MustCompile(`(?s)\A` + strings.ReplaceAll(regexp.QuoteMeta(value), `\*`, ".*") + `\z`)
 	return func(t classifier.PathTarget) bool {
 		switch v := t.ToolInput[name].(type) {
 		case string, bool, float64:

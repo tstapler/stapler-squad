@@ -115,7 +115,7 @@ session/prmirror files=2 loc=148 imports=4
 session/terminalstate files=4 loc=115 imports=2
 session/jsonmigrate files=1 loc=272 imports=2
 session/workspacepeers files=1 loc=316 imports=8
-session/backlogaux files=7 loc=323 imports=4
+session/backlogaux files=7 loc=342 imports=4
 server/services/fsops files=17 loc=1904 imports=6
 server/services/fsops/fsopstest files=1 loc=90 imports=1
 server/services/access files=10 loc=1281 imports=8
@@ -142,7 +142,7 @@ server/services/quota files=3 loc=811 imports=9
 server/services/taggingrules files=3 loc=746 imports=8
 server/services/healthnotify files=2 loc=382 imports=7
 server/services/streamhubrollout files=1 loc=170 imports=4
-server/services/domainage files=3 loc=501 imports=2
+server/services/domainage files=3 loc=603 imports=2
 server/services/guidance files=6 loc=1269 imports=10
 server/services/notify files=13 loc=2529 imports=20
 server/services/approvals files=13 loc=3687 imports=28

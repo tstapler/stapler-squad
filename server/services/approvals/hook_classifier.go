@@ -39,14 +39,15 @@ func (h *HookClassifier) HasDomainChecker() bool { return h.domains != nil && h.
 
 // askForDomain replaces any non-deny result when the domain check objects. The
 // "ask" raises a permission prompt, where the PermissionRequest handler repeats the
-// check with time to wait for the lookup.
-func (h *HookClassifier) askForDomain(request hookipc.ClassificationEnvelope, env map[string]string, result classifier.ClassificationResult) (classifier.ClassificationResult, bool) {
+// check with time to wait for the lookup. Variables in a host are not expanded: a
+// command can set the variable it reads, so such a host is unverified.
+func (h *HookClassifier) askForDomain(request hookipc.ClassificationEnvelope, result classifier.ClassificationResult) (classifier.ClassificationResult, bool) {
 	command, _ := request.Payload.ToolInput["command"].(string)
 	if h.domains == nil || command == "" || result.Decision == classifier.AutoDeny ||
 		!interactiveSession(h.sessions, request.Context.Env[SessionUUIDEnv]) {
 		return result, false
 	}
-	if escalation, ask := cachedDomainEscalation(h.domains, classifier.ExpandEnvVars(command, env)); ask {
+	if escalation, ask := cachedDomainEscalation(h.domains, command); ask {
 		return escalation, true
 	}
 	return result, false
@@ -102,7 +103,7 @@ func (h *HookClassifier) classify(request hookipc.ClassificationEnvelope) (hooki
 	classificationContext.Env = commandEnvironment(request)
 	result := h.policy.Classify(request.Payload, classificationContext)
 	reply.Output = preToolUseOutput(result)
-	if escalation, ask := h.askForDomain(request, classificationContext.Env, result); ask {
+	if escalation, ask := h.askForDomain(request, result); ask {
 		result = escalation
 		reply.Output = &hookipc.HookOutput{HookSpecificOutput: hookipc.HookSpecificOutput{
 			HookEventName:            "PreToolUse",

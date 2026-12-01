@@ -2,7 +2,6 @@ package domainage
 
 import (
 	"net"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -39,9 +38,9 @@ func (s *hostSet) add(host string) {
 }
 
 // rawURL finds URLs anywhere in a command, including heredocs and unparsable text.
-var rawURL = regexp.MustCompile("(?i)https?://[^\\s'\"`<>]+")
+var rawURL = regexp.MustCompile("(?i)(?:https?|ssh|git|ftps?|sftp|rsync)://[^\\s'\"`<>]+")
 
-var wordURL = regexp.MustCompile(`(?i)https?://`)
+var wordURL = regexp.MustCompile(`(?i)(?:https?|ssh|git|ftps?|sftp|rsync)://`)
 
 // ExtractDomainsFromCommand returns the registered domain of every host a command
 // names: URLs anywhere in it, and the host arguments of HTTP clients. It reads the
@@ -77,10 +76,7 @@ func addURLHosts(hosts *hostSet, rest string) {
 				host = host[:end]
 			}
 		}
-		if decoded, err := url.PathUnescape(host); err == nil {
-			host = decoded
-		}
-		hosts.add(host)
+		hosts.add(host) // never percent-decoded: "%2f" stays in the name and is reported
 	}
 }
 
@@ -90,16 +86,34 @@ func isHostRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune(".-_:$%*{}", r)
 }
 
-// httpClients take hosts as arguments, with or without a scheme. The value is the
-// set of short and long options whose next argument is not a host.
-var httpClients = map[string][]string{
-	"curl": {"-o", "-d", "-H", "-F", "-T", "-u", "-A", "-e", "-b", "-c", "-K", "-X", "-w", "-m", "-D", "-E", "-r", "-C", "-y", "-Y", "-z",
+// Which positional arguments of a client name a host.
+const (
+	allPositional   = iota // every one: HTTP clients
+	firstPositional        // the first: ssh, nc
+	remoteSpecs            // those written host:path or user@host: scp, rsync, git
+)
+
+type clientSpec struct {
+	hostArgs int
+	// options are the short and long options whose next argument is not a host.
+	options []string
+}
+
+var clients = map[string]clientSpec{
+	"curl": {allPositional, []string{"-o", "-d", "-H", "-F", "-T", "-u", "-A", "-e", "-b", "-c", "-K", "-X", "-w", "-m", "-D", "-E", "-r", "-C", "-y", "-Y", "-z",
 		"--output", "--output-dir", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--json", "--header", "--form", "--upload-file",
 		"--user", "--user-agent", "--referer", "--cookie", "--cookie-jar", "--config", "--request", "--write-out", "--max-time",
-		"--dump-header", "--cert", "--key", "--cacert", "--connect-timeout", "--retry", "--range", "--resolve"},
-	"wget": {"-O", "-o", "-P", "-a", "-U", "-e", "-t", "-T", "--output-document", "--output-file", "--directory-prefix", "--header",
-		"--user-agent", "--post-data", "--post-file", "--user", "--password", "--tries", "--timeout"},
-	"http": nil, "https": nil, "xh": nil,
+		"--dump-header", "--cert", "--key", "--cacert", "--connect-timeout", "--retry", "--range", "--resolve"}},
+	"wget": {allPositional, []string{"-O", "-o", "-P", "-a", "-U", "-e", "-t", "-T", "--output-document", "--output-file", "--directory-prefix", "--header",
+		"--user-agent", "--post-data", "--post-file", "--user", "--password", "--tries", "--timeout"}},
+	"http": {allPositional, nil}, "https": {allPositional, nil}, "xh": {allPositional, nil},
+	"ssh": {firstPositional, []string{"-i", "-p", "-o", "-l", "-J", "-F", "-L", "-R", "-D", "-b", "-c", "-E", "-e", "-S", "-W", "-w", "-I", "-m", "-O", "-Q"}},
+	"nc":  {firstPositional, []string{"-p", "-s", "-w", "-i", "-I", "-O", "-T", "-X", "-x"}}, "ncat": {firstPositional, []string{"-p", "-s", "-w", "-i"}},
+	"telnet": {firstPositional, nil},
+	"scp":    {remoteSpecs, []string{"-i", "-P", "-o", "-F", "-J", "-l", "-S", "-c"}},
+	"rsync":  {remoteSpecs, []string{"-e", "--rsh", "--port", "--exclude", "--include", "--filter", "--log-file"}},
+	"sftp":   {remoteSpecs, []string{"-i", "-P", "-o", "-F", "-J", "-l", "-S", "-b", "-c"}},
+	"git":    {remoteSpecs, []string{"-c", "-C", "--branch", "-b", "--depth", "--origin", "-o", "--template", "--config"}},
 }
 
 const maxNestedShell = 3
@@ -122,7 +136,9 @@ func addCallHosts(hosts *hostSet, call *syntax.CallExpr, depth int) {
 	for i, w := range call.Args {
 		words[i] = wordText(w)
 	}
-	client, skipNext := "", false
+	var client clientSpec
+	var named, skipNext bool
+	positional := 0
 	for _, word := range words {
 		if loc := wordURL.FindStringIndex(word); loc != nil {
 			addURLHosts(hosts, word[loc[1]:])
@@ -130,10 +146,8 @@ func addCallHosts(hosts *hostSet, call *syntax.CallExpr, depth int) {
 		if depth < maxNestedShell && strings.ContainsAny(word, " \n") {
 			addShellHosts(hosts, word, depth+1) // e.g. bash -c "curl host"
 		}
-		if client == "" {
-			if _, ok := httpClients[filepath.Base(word)]; ok {
-				client = filepath.Base(word)
-			}
+		if !named {
+			client, named = clients[filepath.Base(word)]
 			continue
 		}
 		switch {
@@ -141,12 +155,15 @@ func addCallHosts(hosts *hostSet, call *syntax.CallExpr, depth int) {
 			skipNext = false
 		case strings.HasPrefix(word, "-"):
 			if name, value, joined := strings.Cut(word, "="); joined && (name == "--url" || name == "--proxy") {
-				addBareHost(hosts, value)
+				addBareHost(hosts, value, allPositional)
 			} else if !joined {
-				skipNext = takesValue(httpClients[client], word)
+				skipNext = takesValue(client.options, word)
 			}
 		default:
-			addBareHost(hosts, word)
+			positional++
+			if client.hostArgs != firstPositional || positional == 1 {
+				addBareHost(hosts, word, client.hostArgs)
+			}
 		}
 	}
 }
@@ -159,14 +176,22 @@ func takesValue(options []string, flag string) bool {
 	return slices.Contains(options, flag)
 }
 
-// addBareHost accepts a scheme-less argument only when it ends in a public suffix.
-func addBareHost(hosts *hostSet, word string) {
+// addBareHost accepts a scheme-less argument only when it ends in a public suffix. A
+// word that is just a shell expansion is added as is, so it is reported as unverified.
+func addBareHost(hosts *hostSet, word string, mode int) {
 	if strings.Contains(word, "://") || strings.ContainsAny(word, " =") {
 		return
+	}
+	if mode == remoteSpecs && !strings.ContainsAny(word, ":@") {
+		return // a local path
 	}
 	authority, _, _ := strings.Cut(word, "/")
 	host := authority[strings.LastIndex(authority, "@")+1:]
 	host, _, _ = strings.Cut(host, ":")
+	if strings.ContainsAny(host, "$`{") && mode != remoteSpecs {
+		hosts.add(host)
+		return
+	}
 	if !strings.Contains(host, ".") || strings.IndexFunc(host, func(r rune) bool { return !isHostRune(r) }) >= 0 {
 		return
 	}

@@ -3,6 +3,7 @@ package backlogaux
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -16,11 +17,15 @@ import (
 // no verdict, and a cleaned-up worktree is why the diff summary uses persisted commit fields
 // instead of a live diff.
 // redact is applied to every free-text field before it is truncated, so a cut cannot
-// leave part of a secret that no longer matches.
+// leave part of a secret that no longer matches. Each field is cut to
+// MaxRedactInputBytes first, so redaction never scans an unbounded body; every field is
+// shortened far below that afterwards.
 func BuildCompletionReviewContext(item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary, redact func(string) string) string {
 	if item == nil {
 		return ""
 	}
+	redactCapped := redact
+	redact = func(s string) string { return redactCapped(capBytes(s, MaxRedactInputBytes)) }
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "## Completed Item\nTitle: %s\n", domain.TruncateField(redact(item.Title), 300))
 	if d := strings.TrimSpace(domain.SanitizeField(redact(item.Description), 2000)); d != "" {
@@ -38,6 +43,20 @@ func BuildCompletionReviewContext(item *backlogdto.BacklogItemData, sessions []b
 	writeCompletionDiffSection(&sb, sessions, redact)
 	// Item text is untrusted: neutralize the prompt envelope's closing tag everywhere.
 	return strings.ReplaceAll(sb.String(), "</completed_item>", "[/completed_item]")
+}
+
+// MaxRedactInputBytes is the most text of one field that is handed to the redactor.
+const MaxRedactInputBytes = 64 << 10
+
+// capBytes cuts s to at most n bytes, on a character boundary.
+func capBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func writeCompletionVerdictSection(sb *strings.Builder, sessions []backlogdto.ItemSessionSummary, redact func(string) string) {

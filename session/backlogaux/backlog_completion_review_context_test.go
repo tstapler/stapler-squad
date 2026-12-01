@@ -1,6 +1,7 @@
 package backlogaux
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,4 +54,18 @@ func TestBuildCompletionReviewContext_should_DegradeGracefully_When_DiffDataAndS
 	assert.NotContains(t, out, "Work Summary")
 	assert.NotContains(t, out, "Triage Notes")
 	assert.Empty(t, BuildCompletionReviewContext(nil, nil, keepText))
+}
+
+func TestBuildCompletionReviewContext_should_CapTextBeforeRedacting_When_FieldIsHuge(t *testing.T) {
+	item := completionTestItem(t)
+	item.Description = strings.Repeat("word ", 400_000)
+	longest := 0
+	redact := func(s string) string {
+		longest = max(longest, len(s))
+		return s
+	}
+
+	BuildCompletionReviewContext(item, nil, redact)
+
+	assert.LessOrEqual(t, longest, MaxRedactInputBytes)
 }

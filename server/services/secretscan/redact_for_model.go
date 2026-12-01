@@ -17,7 +17,7 @@ var modelRedactions = []struct {
 	{regexp.MustCompile(`(?:glpat-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{30,}|ASIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})`), redactedPlaceholder},
 	{regexp.MustCompile(`(?i)((?:set-)?cookie["']?[ \t]*:[ \t]*)[^\r\n"']+`), "${1}" + redactedPlaceholder},
 	// A name containing a secret word anywhere, with its value on this line or the next.
-	{regexp.MustCompile(`(?i)(\b[\w.-]*(?:secret|token|passw(?:or)?d|api[_-]?key|private[_-]?key|credential)[\w.-]*["']?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'&]+)`), "${1}" + redactedPlaceholder},
+	{regexp.MustCompile(`(?i)(\b[\w.-]*(?:secret|token|passw(?:or)?d|pwd|api[_-]?key|private[_-]?key|credential)[\w.-]*["']?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'&]+)`), "${1}" + redactedPlaceholder},
 }
 
 // RedactForModel removes secrets from text that is about to be sent to a model.

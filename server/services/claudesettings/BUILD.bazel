@@ -34,6 +34,7 @@ go_test(
         "claude_settings_parser_test.go",
         "claude_settings_path_rules_test.go",
         "claude_settings_pending_test.go",
+        "claude_settings_round2_test.go",
         "claude_settings_watcher_test.go",
     ],
     data = glob(["testdata/**"]),

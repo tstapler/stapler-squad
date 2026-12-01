@@ -3,6 +3,8 @@ package approvals
 import (
 	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
@@ -48,29 +50,66 @@ func interactiveSession(finder liveSessionFinder, id string) bool {
 	return inst != nil && !instance.IsOneShot(inst) && !inst.Snapshot().OneShot
 }
 
-// checkDomains looks every domain up, waiting for RDAP; it stops at the first new
-// one. When not interactive it extracts as before and ignores failed lookups.
+const (
+	// maxCheckedDomains bounds the lookups one command can start; the rest are unverified.
+	maxCheckedDomains = 8
+)
+
+// domainBudget bounds the whole domain phase of one request, well under the hook timeout.
+var domainBudget = 10 * time.Second
+
+// checkDomains looks the command's domains up, waiting for RDAP. Interactive sessions
+// look them up together within domainBudget and treat failures as unverified; others
+// extract as before, one at a time, and ignore failed lookups.
 func checkDomains(ctx context.Context, checker *domainage.DomainAgeChecker, command string, interactive bool) domainFindings {
-	var found domainFindings
 	if checker == nil || command == "" {
-		return found
+		return domainFindings{}
 	}
-	extract := domainage.ExtractDomainsLegacy
 	if interactive {
-		extract = domainage.ExtractDomainsFromCommand
+		return checkDomainsTogether(ctx, checker, domainage.ExtractDomainsFromCommand(command))
 	}
-	for _, domain := range extract(command) {
+	var found domainFindings
+	for _, domain := range domainage.ExtractDomainsLegacy(command) {
 		isNew, err := checker.IsNewlyRegistered(ctx, domain)
 		if err != nil {
 			log.Warn("[ApprovalHandler] domain age check error", "domain", domain, "err", err)
-			if interactive {
-				found.unverified = domain
-			}
 			continue
 		}
 		if isNew {
 			found.newDomain = domain
 			break
+		}
+	}
+	return found
+}
+
+func checkDomainsTogether(ctx context.Context, checker *domainage.DomainAgeChecker, domains []string) domainFindings {
+	var found domainFindings
+	if len(domains) > maxCheckedDomains {
+		found.unverified = domains[maxCheckedDomains]
+		domains = domains[:maxCheckedDomains]
+	}
+	ctx, cancel := context.WithTimeout(ctx, domainBudget)
+	defer cancel()
+	type outcome struct {
+		isNew bool
+		err   error
+	}
+	outcomes := make([]outcome, len(domains))
+	var wg sync.WaitGroup
+	for i, domain := range domains {
+		wg.Go(func() {
+			outcomes[i].isNew, outcomes[i].err = checker.IsNewlyRegistered(ctx, domain)
+		})
+	}
+	wg.Wait()
+	for i, o := range outcomes {
+		switch {
+		case o.err != nil:
+			log.Warn("[ApprovalHandler] domain age check error", "domain", domains[i], "err", o.err)
+			found.unverified = domains[i]
+		case o.isNew && found.newDomain == "":
+			found.newDomain = domains[i]
 		}
 	}
 	return found

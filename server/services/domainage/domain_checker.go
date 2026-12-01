@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/tstapler/stapler-squad/log"
 )
@@ -33,10 +35,26 @@ var knownSafeHosts = map[string]bool{
 	"example.com": true, "localhost": true, "127.0.0.1": true,
 }
 
+const (
+	// notFoundTTL keeps an answerless lookup (404, or no registration event) briefly.
+	// rdap.org serves only some TLDs, so "no answer" is treated as not new but is never
+	// remembered like an established domain: it is asked again after a short window.
+	notFoundTTL = 10 * time.Minute
+	// failureTTL keeps a failed lookup so a burst of calls does not repeat it.
+	failureTTL = time.Minute
+
+	defaultMaxEntries = 4096
+	defaultMaxPending = 16
+
+	// expansionChars mark a host that is not known until a shell expands it.
+	expansionChars = "$`{}*%"
+)
+
 // domainCacheEntry is an in-memory cache entry for a domain registration date.
 type domainCacheEntry struct {
 	registrationDate time.Time
-	notFound         bool // RDAP returned 404 / no data
+	notFound         bool  // RDAP returned 404 / no registration event
+	failure          error // the lookup failed; registrationDate is meaningless
 	cachedAt         time.Time
 }
 
@@ -53,6 +71,9 @@ type DomainAgeChecker struct {
 	newThresh  time.Duration // how old counts as "new"
 	enabled    bool
 	pending    map[string]bool // domains with a Prefetch in flight
+	maxEntries int
+	maxPending int
+	now        func() time.Time
 }
 
 // NewDomainAgeChecker creates a DomainAgeChecker with sensible defaults.
@@ -63,9 +84,12 @@ func NewDomainAgeChecker(enabled bool) *DomainAgeChecker {
 		httpClient: &http.Client{
 			Timeout: 3 * time.Second,
 		},
-		cacheTTL:  24 * time.Hour,
-		newThresh: 30 * 24 * time.Hour, // 30 days
-		enabled:   enabled,
+		cacheTTL:   24 * time.Hour,
+		newThresh:  30 * 24 * time.Hour, // 30 days
+		enabled:    enabled,
+		maxEntries: defaultMaxEntries,
+		maxPending: defaultMaxPending,
+		now:        time.Now,
 	}
 }
 
@@ -76,15 +100,15 @@ func (d *DomainAgeChecker) SetTransport(rt http.RoundTripper) {
 
 // IsNewlyRegistered returns true if the domain was registered within the threshold
 // and the check is enabled. An error means the age could not be determined; callers
-// must not read it as "established". A domain with no RDAP record is not an error.
+// must not read it as "established". A domain RDAP has no record of is not an error:
+// it is reported as not new (see notFoundTTL).
 func (d *DomainAgeChecker) IsNewlyRegistered(ctx context.Context, domain string) (bool, error) {
 	if d.exempt(domain) {
 		return false, nil
 	}
-	if strings.ContainsAny(domain, "$`{}*") {
-		return false, fmt.Errorf("domain %q depends on shell expansion", domain)
+	if !validHostname(domain) {
+		return false, fmt.Errorf("%q is not a hostname that can be looked up", domain)
 	}
-
 	regDate, err := d.lookupRegistrationDate(ctx, domain)
 	if err != nil {
 		return false, fmt.Errorf("look up registration date of %q: %w", domain, err)
@@ -100,18 +124,25 @@ func (d *DomainAgeChecker) Cached(domain string) (isNew, known bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	entry, ok := d.cache[domain]
-	if !ok || time.Since(entry.cachedAt) >= d.cacheTTL {
+	if !ok || d.expired(entry) || entry.failure != nil {
 		return false, false
 	}
 	return !entry.notFound && d.isRecent(entry.registrationDate), true
 }
 
 // Prefetch looks domain up in the background so a later Cached call can answer. At
-// most one lookup per domain runs at a time, bounded by the HTTP client's timeout.
+// most one lookup per domain, and at most maxPending lookups overall, run at a time,
+// each bounded by the HTTP client's timeout.
 func (d *DomainAgeChecker) Prefetch(domain string) {
+	if d.exempt(domain) || !validHostname(domain) {
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.pending[domain] {
+	if entry, ok := d.cache[domain]; ok && !d.expired(entry) {
+		return
+	}
+	if d.pending[domain] || len(d.pending) >= d.maxPending {
 		return
 	}
 	if d.pending == nil {
@@ -130,19 +161,41 @@ func (d *DomainAgeChecker) Prefetch(domain string) {
 	}()
 }
 
-// exempt reports whether domain needs no age check at all.
+// exempt reports whether domain needs no age check at all. A host that depends on
+// shell expansion is never exempt, whatever suffix it appears to end in.
 func (d *DomainAgeChecker) exempt(domain string) bool {
-	if !d.enabled || knownSafeHosts[domain] {
+	if !d.enabled {
 		return true
 	}
-	if !strings.ContainsAny(domain, ".$`{}*") {
+	if strings.ContainsAny(domain, expansionChars) {
+		return false
+	}
+	if knownSafeHosts[domain] || !strings.Contains(domain, ".") {
 		return true // single-label names are local
 	}
 	return slices.ContainsFunc(privateSuffixes, func(s string) bool { return strings.HasSuffix(domain, s) })
 }
 
+// validHostname accepts letters (including IDN), digits, "-", "_" and ".".
+func validHostname(domain string) bool {
+	return domain != "" && !strings.ContainsFunc(domain, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r)
+	})
+}
+
 func (d *DomainAgeChecker) isRecent(registered time.Time) bool {
-	return !registered.IsZero() && time.Since(registered) < d.newThresh
+	return !registered.IsZero() && d.now().Sub(registered) < d.newThresh
+}
+
+func (d *DomainAgeChecker) expired(entry domainCacheEntry) bool {
+	ttl := d.cacheTTL
+	switch {
+	case entry.failure != nil:
+		ttl = failureTTL
+	case entry.notFound:
+		ttl = notFoundTTL
+	}
+	return d.now().Sub(entry.cachedAt) >= ttl
 }
 
 // NewDomainThreshold returns how old a domain must be to be considered "established".
@@ -152,35 +205,57 @@ func (d *DomainAgeChecker) NewDomainThreshold() time.Duration {
 
 // lookupRegistrationDate returns the registration date for a domain, using the cache.
 func (d *DomainAgeChecker) lookupRegistrationDate(ctx context.Context, domain string) (time.Time, error) {
-	// Check cache first.
 	d.mu.RLock()
 	entry, ok := d.cache[domain]
 	d.mu.RUnlock()
-
-	if ok && time.Since(entry.cachedAt) < d.cacheTTL {
-		if entry.notFound {
-			return time.Time{}, nil
-		}
-		return entry.registrationDate, nil
+	if ok && !d.expired(entry) {
+		return entry.registrationDate, entry.failure
 	}
 
-	// Perform RDAP lookup.
 	regDate, notFound, err := fetchRDAPRegistrationDate(ctx, d.httpClient, domain)
 	if err != nil {
 		log.Warn("[DomainAgeChecker] RDAP lookup failed", "domain", domain, "err", err)
+		d.store(domain, domainCacheEntry{failure: err})
 		return time.Time{}, err
 	}
-
-	// Cache the result.
-	d.mu.Lock()
-	d.cache[domain] = domainCacheEntry{
-		registrationDate: regDate,
-		notFound:         notFound,
-		cachedAt:         time.Now(),
-	}
-	d.mu.Unlock()
-
+	d.store(domain, domainCacheEntry{registrationDate: regDate, notFound: notFound})
 	return regDate, nil
+}
+
+// store records entry, evicting expired and then the oldest entries past maxEntries.
+func (d *DomainAgeChecker) store(domain string, entry domainCacheEntry) {
+	entry.cachedAt = d.now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, replacing := d.cache[domain]; !replacing {
+		d.makeRoomLocked()
+	}
+	d.cache[domain] = entry
+}
+
+func (d *DomainAgeChecker) makeRoomLocked() {
+	for key, old := range d.cache {
+		if len(d.cache) < d.maxEntries {
+			return
+		}
+		if d.expired(old) {
+			delete(d.cache, key)
+		}
+	}
+	for len(d.cache) > 0 && len(d.cache) >= d.maxEntries {
+		delete(d.cache, d.oldestLocked())
+	}
+}
+
+func (d *DomainAgeChecker) oldestLocked() string {
+	oldest, first := "", true
+	var oldestAt time.Time
+	for key, entry := range d.cache {
+		if first || entry.cachedAt.Before(oldestAt) {
+			oldest, oldestAt, first = key, entry.cachedAt, false
+		}
+	}
+	return oldest
 }
 
 // rdapResponse is the minimal structure we need from an RDAP domain response.
@@ -197,8 +272,8 @@ type rdapResponse struct {
 // Returns (zeroTime, true, nil) if the domain has no RDAP record.
 // Returns (zeroTime, false, err) on network or parse errors.
 func fetchRDAPRegistrationDate(ctx context.Context, client *http.Client, domain string) (time.Time, bool, error) {
-	url := fmt.Sprintf("https://rdap.org/domain/%s", domain)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint := "https://rdap.org/domain/" + url.PathEscape(domain)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return time.Time{}, false, err
 	}

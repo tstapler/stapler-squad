@@ -27,6 +27,7 @@ go_test(
     srcs = [
         "domainage_golden_test.go",
         "extract_test.go",
+        "hardening_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":domainage"],

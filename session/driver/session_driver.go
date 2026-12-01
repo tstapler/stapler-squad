@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1153,11 +1154,20 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 	return state.status
 }
 
-// isStartupDialog returns true when output contains a Claude Code startup
-// interactive prompt that requires a numbered-menu response (e.g. the
-// "Do you trust this folder?" safety check shown on first launch in a new
-// working directory). A tool permission prompt is never one, even if the text
-// it asks about contains these phrases.
+var (
+	trustOptionLine = regexp.MustCompile(`^\s*(?:❯\s*)?1\.\s+Yes, I trust this folder\s*$`)
+	trustFooterLine = regexp.MustCompile(`(?i)^\s*(?:(?:❯\s*)?2\.\s+No, exit|Enter to confirm\b.*)\s*$`)
+)
+
+// trustDialogTailLines is how much of the screen's bottom the dialog must fit in.
+const trustDialogTailLines = 14
+
+// isStartupDialog reports whether the screen shows Claude Code's numbered startup
+// trust dialog: its header, its "1. Yes, I trust this folder" option, and its own
+// last line at the bottom of the screen. Text anywhere else on screen, a tool
+// permission prompt, or a dialog without option numbers is not matched. (Claude Code
+// 2.1.333 draws no numbers and selects "No, exit" first, so answering "1" there would
+// decline; the launch path pre-trusts the folder instead, see session/launch/trust.go.)
 func isStartupDialog(output string) bool {
 	lower := strings.ToLower(output)
 	for _, marker := range []string{"do you want to ", "don't ask again", "allow reading", "allow writing", "allow executing"} {
@@ -1165,12 +1175,19 @@ func isStartupDialog(output string) bool {
 			return false
 		}
 	}
-	return (strings.Contains(lower, "trust this folder") ||
-		strings.Contains(lower, "is this a project you created") ||
-		strings.Contains(lower, "quick safety check")) &&
-		// Must have a numbered option to select — avoids false positives on
-		// non-interactive output that merely mentions trust.
-		(strings.Contains(output, "1.") || strings.Contains(output, "❯ 1"))
+	var lines []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.TrimSpace(line) != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 || !trustFooterLine.MatchString(lines[len(lines)-1]) {
+		return false
+	}
+	lines = lines[max(0, len(lines)-trustDialogTailLines):]
+	option := slices.ContainsFunc(lines, trustOptionLine.MatchString)
+	tail := strings.ToLower(strings.Join(lines, " "))
+	return option && (strings.Contains(tail, "quick safety check") || strings.Contains(tail, "is this a project you created"))
 }
 
 // outputShowsConversationStarted returns true when live terminal content

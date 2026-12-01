@@ -27,6 +27,12 @@ var denyCoverage = map[string][]string{
 	"edit": {"Edit", "Write", "MultiEdit", "NotebookEdit", "Update"},
 }
 
+// accessKind maps the other file tools to the kind of access they perform.
+var accessKind = map[string]string{
+	"write": "edit", "multiedit": "edit", "notebookedit": "edit", "update": "edit",
+	"grep": "read", "glob": "read", "ls": "read", "notebookread": "read",
+}
+
 // askPriority ranks "ask" rules derived from deny entries above every allow and below
 // every deny from a settings file, so an ask never takes the place of a deny.
 const askPriority = 899
@@ -48,7 +54,7 @@ func fileRules(base classifier.Rule, tool, spec, label string) []classifier.Rule
 	allStars := spec != "" && strings.Trim(spec, "*") == ""
 	switch {
 	case deny && (allStars || spec == ""):
-		coverTools(&base, tool)
+		coverTools(&base, tool, true)
 		base.Path = &classifier.PathRule{Spec: spec, Match: func(classifier.PathTarget) bool { return true }}
 	case allStars:
 		base.Path = &classifier.PathRule{Spec: spec, Match: insideWorkingDirectory}
@@ -63,9 +69,16 @@ func fileRules(base classifier.Rule, tool, spec, label string) []classifier.Rule
 	return []classifier.Rule{base}
 }
 
-// coverTools widens a Read or Edit deny to every tool it applies to.
-func coverTools(rule *classifier.Rule, tool string) bool {
-	covered, ok := denyCoverage[strings.ToLower(tool)]
+// coverTools widens a Read or Edit deny to every tool it applies to. A deny of every
+// path (all stars) on any other file tool is read as the same ban on its kind of access.
+func coverTools(rule *classifier.Rule, tool string, everyPath bool) bool {
+	kind := strings.ToLower(tool)
+	if everyPath {
+		if as, ok := accessKind[kind]; ok {
+			kind = as
+		}
+	}
+	covered, ok := denyCoverage[kind]
 	if ok {
 		rule.ToolName = ""
 		rule.ToolPattern = toolsPattern(covered)
@@ -80,7 +93,7 @@ func asAsk(rule *classifier.Rule, why string) {
 }
 
 func pathDenyRules(rule classifier.Rule, tool, spec, label string) []classifier.Rule {
-	if !coverTools(&rule, tool) {
+	if !coverTools(&rule, tool, false) {
 		asAsk(&rule, "Claude Code does not match this path rule, so confirm the call")
 	}
 	p := newPathPattern(spec, label)

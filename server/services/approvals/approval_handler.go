@@ -855,16 +855,22 @@ func (h *ApprovalHandler) resolveSessionID(headerVal, cwd string) string {
 	bestID := ""
 	bestLen := 0
 	for _, d := range instances {
-		if p := d.Path; p != "" && strings.HasPrefix(cwd, p) && len(p) > bestLen {
+		if p := d.Path; p != "" && withinDir(cwd, p) && len(p) > bestLen {
 			bestID = notify.StableIDForData(d)
 			bestLen = len(p)
 		}
-		if wd := d.WorkingDir; wd != "" && strings.HasPrefix(cwd, wd) && len(wd) > bestLen {
+		if wd := d.WorkingDir; wd != "" && withinDir(cwd, wd) && len(wd) > bestLen {
 			bestID = notify.StableIDForData(d)
 			bestLen = len(wd)
 		}
 	}
 	return bestID
+}
+
+// withinDir reports whether path is dir or below it, on a path-segment boundary.
+func withinDir(path, dir string) bool {
+	dir = strings.TrimRight(dir, "/")
+	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 
 // writeDeferDecision returns an empty HTTP 200 with no body.
