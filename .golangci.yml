@@ -934,6 +934,24 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent$
             - github.com/tstapler/stapler-squad/session/stagecfg$
             - github.com/tstapler/stapler-squad/session/workflowengine$
+        # backlogsvc/backlogkernel holds what BacklogService and its handler leaves share; it never imports backlogsvc.
+        isolate_backlogkernel:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/backlogkernel/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlogaux$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/stagecfg$
         # sessionports holds the session-control ports; it never imports the services hub.
         isolate_sessionports:
           list-mode: strict

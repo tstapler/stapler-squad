@@ -26,6 +26,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -72,14 +73,14 @@ func (s *BacklogService) notifyTriagePersistFailure(ctx context.Context, itemID,
 // PlanArtifactsPath, which readPlanFile (session/backlog_review.go) later
 // opens: an arbitrary-file-read primitive if a backlog item's content can
 // steer the triage LLM's output (this repo already treats triage-time prompt
-// injection as a realistic threat, not hypothetical). slugify already strips
+// injection as a realistic threat, not hypothetical). Slugify already strips
 // everything but lowercase alnum/hyphen, which rules out ".." and any path
 // separator, so it doubles as the sanitizer here; callers must use this
 // return value (not result.Title) everywhere the title reaches a path,
 // commit message, or branch name. Falls back to a short itemID-derived slug
 // when the title sanitizes away to nothing (empty, or all punctuation/symbols).
 func sanitizeTriageTitle(title, itemID string) string {
-	if s := slugify(title); s != "" {
+	if s := backlogkernel.Slugify(title); s != "" {
 		return s
 	}
 	return "item-" + itemID[:min(len(itemID), 8)]
@@ -201,7 +202,7 @@ func copyRegularFiles(src, dst string) error {
 // retitleTriageWorktreeToFinalBranch moves wt's branch from its provisional
 // "triage-<item-id>" name onto the exact "backlog/<repo>-<title>" branch
 // spawnSessionAfterGates will independently compute and look for once this item
-// reaches a real work session (via backlogWorkBranchSlug — see its doc comment
+// reaches a real work session (via BacklogWorkBranchSlug — see its doc comment
 // for why both sides must share that one function); title comes from
 // triageShortTitle, which picks up this exact title from the triage result
 // this goroutine is about to persist. So the eventual work session reuses this
@@ -218,7 +219,7 @@ func retitleTriageWorktreeToFinalBranch(itemID, repoPath, title string, wt *git.
 	if title == "" {
 		return
 	}
-	finalBranch := instance.BacklogWorkBranchName(backlogWorkBranchSlug(repoPath, title))
+	finalBranch := instance.BacklogWorkBranchName(backlogkernel.BacklogWorkBranchSlug(repoPath, title))
 
 	if renameErr := wt.RenameBranch(finalBranch); renameErr != nil {
 		log.Warn("[TriggerTriage] failed to rename triage worktree branch", "item", itemID, "branch", finalBranch, "error", renameErr)
@@ -532,9 +533,9 @@ func (s *BacklogService) TriggerTriage(
 		// value ("ready") in this closure's captured struct even though the item's real status
 		// is idea for the duration of this call — an unresolved "ready" key would fall through
 		// to NoTimeoutLiveness (0 ExpectedDuration), an immediate-timeout regression. Nil-guarded:
-		// an unwired/unresolvable engine falls back to the literal triageCallBudget constant,
+		// an unwired/unresolvable engine falls back to the literal TriageCallBudget constant,
 		// byte-for-byte unchanged from before.
-		callBudget := triageCallBudget
+		callBudget := backlogkernel.TriageCallBudget
 		if s.livenessEngine != nil {
 			if def, defErr := s.livenessEngine.LivenessFor(domain.BacklogStatusIdea, backlogdto.PipelineMode(item.PipelineMode)); defErr == nil && !def.IsNoTimeout() {
 				callBudget = def.ExpectedDuration
@@ -631,7 +632,7 @@ func (s *BacklogService) TriggerTriage(
 			func(usd float64, priced bool) {
 				triageCostUSD = usd
 				triageCostPriced = priced
-				logBudgetWarningIfCrossed(itemID, "triage", item.CostBudgetThresholdUsd, existingSessions, usd)
+				backlogkernel.LogBudgetWarningIfCrossed(itemID, "triage", item.CostBudgetThresholdUsd, existingSessions, usd)
 			},
 		)
 
@@ -673,7 +674,7 @@ func (s *BacklogService) TriggerTriage(
 			// the 2026-07-24 stuck-triage incident. errType classifies the error
 			// into a few high-signal buckets so a grep over historical logs can
 			// answer "how often do we hit each failure mode" without parsing %v text.
-			errType := classifyHeadlessCallError(callErr, callElapsed, triageCallBudget)
+			errType := classifyHeadlessCallError(callErr, callElapsed, backlogkernel.TriageCallBudget)
 			capturePath := s.captureHeadlessFailure(triageSessionUUID, raw)
 			var fanoutErr *headless.FanoutCeilingError
 			if errors.As(callErr, &fanoutErr) {
@@ -724,12 +725,12 @@ func (s *BacklogService) TriggerTriage(
 		//
 		// result.Title itself is overwritten with sanitizedTitle below, not just
 		// read from it: result is JSON-marshaled and persisted as the item's
-		// TriageResult a few lines down, and triageShortTitle/backlogWorkBranchSlug
+		// TriageResult a few lines down, and triageShortTitle/BacklogWorkBranchSlug
 		// later read Title back out of that persisted JSON to recompute the
 		// work-session branch name. If the persisted Title stayed raw, that
 		// spawn-time branch computation would diverge from the sanitizedTitle
 		// already used above to create the worktree/branch here — reintroducing
-		// the worktree/branch drift regression backlogWorkBranchSlug's doc
+		// the worktree/branch drift regression BacklogWorkBranchSlug's doc
 		// comment says was already fixed once.
 		sanitizedTitle := sanitizeTriageTitle(result.Title, itemID)
 		result.Title = sanitizedTitle

@@ -15,6 +15,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	gh "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -52,16 +53,16 @@ func (s *BacklogService) GetBacklogItem(
 		log.ErrorLog().Printf("[GetBacklogItem] failed to load item sessions for %s: %v", req.Msg.ItemId, isErr)
 		// Non-fatal: return item without sessions.
 	} else {
-		// Tombstone stale headless-triage sessions (no endedAt, older than maxTriageSessionAge)
+		// Tombstone stale headless-triage sessions (no endedAt, older than MaxTriageSessionAge)
 		// so they don't appear as "running" indefinitely after the triage process has exited.
-		// Sessions younger than maxTriageSessionAge are still running their goroutine — leave them alone.
+		// Sessions younger than MaxTriageSessionAge are still running their goroutine — leave them alone.
 		now := time.Now()
 		for i := range isSessions {
 			is := &isSessions[i]
 			if is.Role == string(instance.SessionRoleTriage) &&
 				is.EndedAt == nil &&
 				domain.IsHeadlessRole(is.SessionUUID, domain.HeadlessRoleTriage) &&
-				time.Since(is.CreatedAt) > maxTriageSessionAge {
+				time.Since(is.CreatedAt) > backlogkernel.MaxTriageSessionAge {
 				_ = s.storage.UpdateItemSessionEnded(ctx, is.ID, now) //nolint:silenttransition ended-at bookkeeping on a read-side stale-triage sweep; the next sweep retries
 				is.EndedAt = &now
 			}

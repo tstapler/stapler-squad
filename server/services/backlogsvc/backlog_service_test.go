@@ -21,6 +21,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
@@ -3684,7 +3685,7 @@ func TestTriggerReReview_CapabilitySelfCheckFails_RecordsUnverifiableWithoutAtte
 // TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot verifies that
 // a Note written via report_progress onto the live item's AcceptanceCriteria after
 // the work session's AcSnapshot was captured at spawn time is merged into the
-// snapshot returned by resolveACSnapshot, so TriggerReReview doesn't hand the
+// snapshot returned by ResolveACSnapshot, so TriggerReReview doesn't hand the
 // reviewer a stale, note-less AC list.
 func TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot(t *testing.T) {
 	t.Parallel()
@@ -3693,7 +3694,7 @@ func TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot(t *testing
 
 	workSession := &backlogdto.ItemSessionSummary{AcSnapshot: staleSnapshot}
 
-	result := resolveACSnapshot(workSession, liveAC)
+	result := backlogkernel.ResolveACSnapshot(workSession, liveAC)
 
 	require.Len(t, result, 1)
 	assert.Equal(t, "finished via report_progress", result[0].Note)
@@ -3706,7 +3707,7 @@ func TestResolveACSnapshot_NoWorkSession_ReturnsLiveAC(t *testing.T) {
 	t.Parallel()
 	liveAC := domain.AcCriteriaJSON(`[{"index":0,"text":"Do the thing","status":"done","note":"live note"}]`)
 
-	result := resolveACSnapshot(nil, liveAC)
+	result := backlogkernel.ResolveACSnapshot(nil, liveAC)
 
 	require.Len(t, result, 1)
 	assert.Equal(t, "live note", result[0].Note)

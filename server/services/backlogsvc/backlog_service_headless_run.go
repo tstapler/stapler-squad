@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/secretscan"
 
@@ -84,7 +85,7 @@ import (
 //     ever worth doing, do it as its own change rather than reintroducing unused
 //     sentinels.)
 //
-// budget is the caller's own call timeout (e.g. triageCallBudget for TriggerTriage,
+// budget is the caller's own call timeout (e.g. TriageCallBudget for TriggerTriage,
 // callTimeout for TriggerReReview) — the same classifier is shared across both headless
 // call sites, so it takes budget as a parameter rather than hardcoding one.
 //
@@ -210,7 +211,7 @@ func (s *BacklogService) TriggerReReview(
 		release, ok := s.reviewGuard.TryReserve(item.ID, nil)
 		if !ok {
 			log.Info("[TriggerReReview] skipping: review already in flight", "item", item.ID)
-			return nil, connect.NewError(connect.CodeAlreadyExists, errReviewInFlight)
+			return nil, connect.NewError(connect.CodeAlreadyExists, backlogkernel.ErrReviewInFlight)
 		}
 		defer release()
 	}
@@ -229,7 +230,7 @@ func (s *BacklogService) TriggerReReview(
 	// 5b. Deserialize AC snapshot (from most recent work session or item AC) — needed
 	// ahead of step 6 so the branch-drift precondition below (5c) can record a blocked
 	// verdict against it without a second lookup.
-	acSnapshot := resolveACSnapshot(mostRecentWorkSession, item.AcceptanceCriteria)
+	acSnapshot := backlogkernel.ResolveACSnapshot(mostRecentWorkSession, item.AcceptanceCriteria)
 	acSnapshotJSON, _ := json.Marshal(acSnapshot)
 
 	// 5c. Precondition of review, not a best-effort side effect of the reactive PR-fix
@@ -241,7 +242,7 @@ func (s *BacklogService) TriggerReReview(
 	// an explicit, actionable reason instead of a misleading "no related work" verdict.
 	if mostRecentWorkSession != nil {
 		if wt, wtErr := s.storage.GetWorktreeDataBySessionUUID(ctx, mostRecentWorkSession.SessionUUID); wtErr == nil && wt.WorktreePath != "" && wt.BranchName != "" {
-			if ok, blockedSummary := git.EnsureBranchSyncedWithMain(wt.WorktreePath, wt.BranchName, prFixMainBranch, git.DefaultBranchDriftThreshold); !ok {
+			if ok, blockedSummary := git.EnsureBranchSyncedWithMain(wt.WorktreePath, wt.BranchName, backlogkernel.PrFixMainBranch, git.DefaultBranchDriftThreshold); !ok {
 				log.Warn("[TriggerReReview] branch drift blocked review", "item", item.ID, "branch", wt.BranchName, "summary", blockedSummary)
 				is, createErr := pipeline.RecordDegradedReviewVerdict(s.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, blockedSummary)
 				if createErr != nil {
@@ -416,7 +417,7 @@ Do not modify the code. Only write the review verdict.
 			reviewExecProgram, reviewExecModel = s.pipelineEngine.ExecutorFor(item, stagecfg.StageRoleReview)
 		}
 		reviewExecutorHash := pipeline.ComputeExecutorHash(reviewExecProgram, reviewExecModel)
-		reviewExecModel = pinnedStageModel(stagecfg.StageRoleReview, reviewExecProgram, reviewExecModel)
+		reviewExecModel = backlogkernel.PinnedStageModel(stagecfg.StageRoleReview, reviewExecProgram, reviewExecModel)
 		reviewCaller, reviewConfiguredProgram, reviewFallbackReason := s.resolveHeadlessCaller(reviewExecProgram, item.ID, "review")
 		reviewResolvedModel, reviewModelErr := session.ResolveModel(s.modelFamilies, reviewExecModel)
 		if reviewModelErr != nil {
@@ -467,7 +468,7 @@ Do not modify the code. Only write the review verdict.
 			func(usd float64, priced bool) {
 				callCostUSD = usd
 				callCostPriced = priced
-				logBudgetWarningIfCrossed(item.ID, "review", item.CostBudgetThresholdUsd, sessions, usd)
+				backlogkernel.LogBudgetWarningIfCrossed(item.ID, "review", item.CostBudgetThresholdUsd, sessions, usd)
 			},
 		)
 
@@ -625,7 +626,7 @@ Do not modify the code. Only write the review verdict.
 		}), nil
 	}
 
-	slug := slugify(item.Title)
+	slug := backlogkernel.Slugify(item.Title)
 	title := "re-review:" + slug
 	useAutonomous := s.autonomousStarter != nil
 
@@ -679,7 +680,7 @@ Do not modify the code. Only write the review verdict.
 	}
 
 	// Capture the pre-review HEAD SHA so diffs against base..HEAD work correctly.
-	s.stampBaseCommit(ctx, baseCommitStamp{Caller: "TriggerReReview", Item: item, Session: is, Dir: item.RepoPath})
+	s.stampBaseCommit(ctx, backlogkernel.BaseCommitStamp{Caller: "TriggerReReview", Item: item, Session: is, Dir: item.RepoPath})
 
 	log.Info("[TriggerReReview] spawned re-review session", "session", inst.UUID, "item", item.ID)
 

@@ -15,6 +15,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	gh "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -143,7 +144,7 @@ func (s *BacklogService) AttachSessionToItem(
 				// Capture pre-work HEAD SHA so the review gate can diff base..HEAD
 				// across all commits the agent makes (same as SpawnSessionFromItem step 12b) —
 				// into BaseCommitSha, never LastCommitSha (see SetItemSessionBaseCommit).
-				if baseSHA := s.stampBaseCommit(ctx, baseCommitStamp{
+				if baseSHA := s.stampBaseCommit(ctx, backlogkernel.BaseCommitStamp{
 					Caller: "AttachSessionToItem", Item: item, Session: is, Dir: worktreePath, RaisesNotification: true,
 				}); baseSHA != "" {
 					inst.SetDirBaseSHA(baseSHA)

@@ -20,6 +20,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -159,6 +160,6 @@ func (s *BacklogService) buildGuardInput(
 	guardInput.OverallOutcome = overallOutcome
 	guardInput.HasUnshippedCode = hasUnshippedCode
 	guardInput.HasUnresolvedBlockers = hasUnresolvedBlockers && blockersErr == nil
-	guardInput.PlanArtifactsPathMissing = planArtifactsPathMissing(item, to)
+	guardInput.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, to)
 	return guardInput, blockersErr
 }

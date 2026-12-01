@@ -24,6 +24,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
 
@@ -255,7 +256,7 @@ func snapshotEventsForItems(ctx context.Context, storage *session.Storage, engin
 		protoItems[i] = backlogproto.BacklogItemToProto(item, engine, costFor)
 	}
 	enrichItemsSessionsWorktreeData(ctx, storage, protoItems)
-	attachUnresolvedBlockersTo(ctx, storage, protoItems)
+	backlogkernel.AttachUnresolvedBlockersTo(ctx, storage, protoItems)
 	out := make([]*sessionv1.BacklogItemEvent, len(items))
 	for i, item := range items {
 		protoItem := protoItems[i]
@@ -312,7 +313,7 @@ func convertEventToBacklogItemEvent(ctx context.Context, storage *session.Storag
 	protoItem := backlogproto.BacklogItemToProtoOrNil(payload.Item, engine, costFor)
 	enrichItemSessionsWorktreeData(ctx, storage, protoItem)
 	if protoItem != nil {
-		attachUnresolvedBlockersTo(ctx, storage, []*sessionv1.BacklogItem{protoItem})
+		backlogkernel.AttachUnresolvedBlockersTo(ctx, storage, []*sessionv1.BacklogItem{protoItem})
 	}
 	if checkBudget != nil && payload.Item != nil {
 		checkBudget(itemID, payload.Item.CostBudgetThresholdUsd, protoItem.TotalEstimatedCostUsd)

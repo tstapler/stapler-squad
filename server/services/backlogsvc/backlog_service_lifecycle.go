@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/session"
@@ -824,28 +825,7 @@ func (s *BacklogService) attachDependencies(ctx context.Context, pb *sessionv1.B
 // still-unresolved blockers via one batched query. Best-effort like
 // attachDependencies.
 func (s *BacklogService) attachUnresolvedBlockers(ctx context.Context, items []*sessionv1.BacklogItem) {
-	attachUnresolvedBlockersTo(ctx, s.storage, items)
-}
-
-// attachUnresolvedBlockersTo is the storage-parameterised form shared with the
-// Watch stream, whose snapshot/event payloads would otherwise carry an empty
-// BlockedBy and make the UI drop its "blocked by" label on every live update.
-func attachUnresolvedBlockersTo(ctx context.Context, storage *session.Storage, items []*sessionv1.BacklogItem) {
-	if storage == nil || len(items) == 0 {
-		return
-	}
-	ids := make([]string, len(items))
-	for i, it := range items {
-		ids[i] = it.Id
-	}
-	blockers, err := storage.UnresolvedBlockersForItems(ctx, ids)
-	if err != nil {
-		log.ErrorLog().Printf("[attachUnresolvedBlockers] batched blocker lookup failed: %v", err)
-		return
-	}
-	for _, it := range items {
-		it.BlockedBy = backlogproto.DependencyRefsToProto(blockers[it.Id])
-	}
+	backlogkernel.AttachUnresolvedBlockersTo(ctx, s.storage, items)
 }
 
 // --- TransitionBacklogItemStatus ---
@@ -929,7 +909,7 @@ func (s *BacklogService) isCodeShippedToMain(ctx context.Context, itemID, repoPa
 	if lastCommitSha == "" {
 		return true // nothing resolvable — nothing to verify
 	}
-	onMain, mainErr := git.IsCommitOnMain(repoPath, prFixMainBranch, lastCommitSha)
+	onMain, mainErr := git.IsCommitOnMain(repoPath, backlogkernel.PrFixMainBranch, lastCommitSha)
 	if mainErr != nil {
 		log.WarningLog().Printf("[%s] isCodeShippedToMain: failed to verify commit %s on main for item %s: %v", logPrefix, lastCommitSha, itemID, mainErr)
 		return false
