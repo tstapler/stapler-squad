@@ -16,6 +16,7 @@ server/services/backlogsvc/backlogkernel !server/web
 server/services/backlogsvc/backlogproto !server/web
 server/services/backlogsvc/reads !server/web
 server/services/backlogsvc/steer !server/web
+server/services/backlogsvc/triage !server/web
 server/services/backlogsvc/workflowcfg !server/web
 session/importer !server
 session/procbackend !server

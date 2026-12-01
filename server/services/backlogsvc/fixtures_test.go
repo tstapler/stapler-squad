@@ -24,6 +24,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
+// Values the triage leaf writes that tests here observe on disk or in the log.
+const (
+	sddPlanSnapshotDirName     = "sdd-plan"
+	reasonNoAcceptanceCriteria = "no_acceptance_criteria"
+)
+
 // The fixtures below are the backlogsvc copies of server/services' in-package test helpers of the same names: those
 // reach unexported fields of the core types, so they cannot be imported, and these rebuild them from exported API.
 

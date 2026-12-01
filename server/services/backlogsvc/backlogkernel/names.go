@@ -47,3 +47,25 @@ func BacklogWorkBranchSlug(repoPath, title string) string {
 	repoName := Slugify(filepath.Base(repoPath))
 	return Slugify(repoName + "-" + title)
 }
+
+// SanitizeTriageTitle turns an LLM-supplied HeadlessTriageResult.Title into a
+// value safe to use as a filepath.Join path segment, a commit message
+// fragment, and branch-name input. ParseHeadlessTriageResult
+// (session/backlog_triage.go) unmarshals Title straight from the triage LLM's
+// JSON output and never sanitizes it — used raw, a crafted title such as
+// "../../../etc/passwd" resolves outside triageWorkDir when joined into
+// PlanArtifactsPath, which readPlanFile (session/backlog_review.go) later
+// opens: an arbitrary-file-read primitive if a backlog item's content can
+// steer the triage LLM's output (this repo already treats triage-time prompt
+// injection as a realistic threat, not hypothetical). Slugify already strips
+// everything but lowercase alnum/hyphen, which rules out ".." and any path
+// separator, so it doubles as the sanitizer here; callers must use this
+// return value (not result.Title) everywhere the title reaches a path,
+// commit message, or branch name. Falls back to a short itemID-derived slug
+// when the title sanitizes away to nothing (empty, or all punctuation/symbols).
+func SanitizeTriageTitle(title, itemID string) string {
+	if s := Slugify(title); s != "" {
+		return s
+	}
+	return "item-" + itemID[:min(len(itemID), 8)]
+}

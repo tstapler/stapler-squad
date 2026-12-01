@@ -1,6 +1,6 @@
-package backlogsvc
+package triage
 
-// backlog_service_headless_run.go — the headless re-review run (TriggerReReview) and the
+// headless_run.go — the headless re-review run (TriggerReReview) and the
 // call-error helpers shared by the headless triage and re-review call sites. Moved out of
 // backlog_service_triage.go unchanged.
 
@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/secretscan"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -23,7 +24,6 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/itemsessions"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
@@ -133,12 +133,12 @@ func truncateErrorDetail(err error, maxRunes int) string {
 
 // endItemSessionForCallError closes an ItemSession after a failed headless call,
 // recording error_detail only for the unclassified "other" bucket. Best-effort.
-func (s *BacklogService) endItemSessionForCallError(ctx context.Context, itemSessionID, errType string, callErr error) {
+func (h *TriageHandlers) endItemSessionForCallError(ctx context.Context, itemSessionID, errType string, callErr error) {
 	var err error
 	if errType == backlog.TriageEndReasonOther {
-		err = s.storage.UpdateItemSessionEndedWithDetail(ctx, itemSessionID, time.Now(), errType, truncateErrorDetail(callErr, maxErrorDetailRunes))
+		err = h.storage.UpdateItemSessionEndedWithDetail(ctx, itemSessionID, time.Now(), errType, truncateErrorDetail(callErr, maxErrorDetailRunes))
 	} else {
-		err = s.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), errType)
+		err = h.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), errType)
 	}
 	if err != nil {
 		log.Warn("failed to record headless call failure on item session", "itemSession", itemSessionID, "errType", errType, "error", err)
@@ -147,7 +147,7 @@ func (s *BacklogService) endItemSessionForCallError(ctx context.Context, itemSes
 
 // captureHeadlessFailure best-effort writes raw (the accumulated stdout of a
 // headless triage/review call that errored or failed to parse) to a durable
-// file under s.cfg.HeadlessFailureCaptureDirOrDefault() and returns its
+// file under h.cfg.HeadlessFailureCaptureDirOrDefault() and returns its
 // absolute path, or "" if there was nothing to capture or the write failed.
 // Deliberately swallow-and-log rather than propagate: a failure to persist
 // diagnostic data about a failure must never mask or block handling of the
@@ -155,11 +155,11 @@ func (s *BacklogService) endItemSessionForCallError(ctx context.Context, itemSes
 // comment for why this exists (log rotation + the ~200-byte preview
 // previously logged on parse failure are not enough to diagnose a failed
 // call after the fact).
-func (s *BacklogService) captureHeadlessFailure(sessionUUID, raw string) string {
+func (h *TriageHandlers) captureHeadlessFailure(sessionUUID, raw string) string {
 	if raw == "" {
 		return ""
 	}
-	dir, dirErr := s.cfg.HeadlessFailureCaptureDirOrDefault()
+	dir, dirErr := h.cfg.HeadlessFailureCaptureDirOrDefault()
 	if dirErr != nil {
 		log.Warn("[captureHeadlessFailure] resolve capture dir failed", "error", dirErr)
 		return ""
@@ -176,16 +176,16 @@ func (s *BacklogService) captureHeadlessFailure(sessionUUID, raw string) string 
 // +api: backlog:trigger-re-review
 //
 //nolint:gocognit,gocyclo,funlen // pre-existing complexity relocated verbatim from backlog_service_triage.go; reducing it is a separate follow-up, not a file move
-func (s *BacklogService) TriggerReReview(
+func (h *TriageHandlers) TriggerReReview(
 	ctx context.Context,
 	req *connect.Request[sessionv1.TriggerReReviewRequest],
 ) (*connect.Response[sessionv1.TriggerReReviewResponse], error) {
-	if s.storage == nil {
+	if h.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
 
 	// 1. Load item.
-	item, err := s.storage.GetBacklogItem(ctx, req.Msg.ItemId)
+	item, err := h.storage.GetBacklogItem(ctx, req.Msg.ItemId)
 	if err != nil {
 		if ent.IsNotFound(err) || errors.Is(err, domain.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
@@ -207,8 +207,8 @@ func (s *BacklogService) TriggerReReview(
 
 	// 3b. One in-flight review per item, shared with the lifecycle listener's
 	// spawn paths. Held for the whole (synchronous) re-review.
-	if s.reviewGuard != nil {
-		release, ok := s.reviewGuard.TryReserve(item.ID, nil)
+	if h.reviewGuard != nil {
+		release, ok := h.reviewGuard.TryReserve(item.ID, nil)
 		if !ok {
 			log.Info("[TriggerReReview] skipping: review already in flight", "item", item.ID)
 			return nil, connect.NewError(connect.CodeAlreadyExists, backlogkernel.ErrReviewInFlight)
@@ -217,7 +217,7 @@ func (s *BacklogService) TriggerReReview(
 	}
 
 	// 4. Find the most recent review and work ItemSessions for this item.
-	sessions, err := s.storage.ListItemSessions(ctx, item.ID)
+	sessions, err := h.storage.ListItemSessions(ctx, item.ID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list item sessions: %w", err))
 	}
@@ -241,17 +241,17 @@ func (s *BacklogService) TriggerReReview(
 	// clean auto-sync never even reaches the reviewer, and a real conflict blocks with
 	// an explicit, actionable reason instead of a misleading "no related work" verdict.
 	if mostRecentWorkSession != nil {
-		if wt, wtErr := s.storage.GetWorktreeDataBySessionUUID(ctx, mostRecentWorkSession.SessionUUID); wtErr == nil && wt.WorktreePath != "" && wt.BranchName != "" {
+		if wt, wtErr := h.storage.GetWorktreeDataBySessionUUID(ctx, mostRecentWorkSession.SessionUUID); wtErr == nil && wt.WorktreePath != "" && wt.BranchName != "" {
 			if ok, blockedSummary := git.EnsureBranchSyncedWithMain(wt.WorktreePath, wt.BranchName, backlogkernel.PrFixMainBranch, git.DefaultBranchDriftThreshold); !ok {
 				log.Warn("[TriggerReReview] branch drift blocked review", "item", item.ID, "branch", wt.BranchName, "summary", blockedSummary)
-				is, createErr := pipeline.RecordDegradedReviewVerdict(s.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, blockedSummary)
+				is, createErr := pipeline.RecordDegradedReviewVerdict(h.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, blockedSummary)
 				if createErr != nil {
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review branch-drift-blocked verdict: %w", createErr))
 				}
 				log.Info("[TriggerReReview] branch drift blocked — verdict recorded", "item", item.ID, "session", is.ID)
-				if s.eventBus != nil {
+				if bus := h.eventBus(); bus != nil {
 					// itemID as sessionID — see comment in notifyReworkCapHit above.
-					s.eventBus.Publish(events.NewNotificationEvent(
+					bus.Publish(events.NewNotificationEvent(
 						item.ID, "", uuid.New().String(),
 						int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
 						notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
@@ -261,7 +261,7 @@ func (s *BacklogService) TriggerReReview(
 					))
 				}
 				return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-					ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+					ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 				}), nil
 			}
 		}
@@ -271,7 +271,7 @@ func (s *BacklogService) TriggerReReview(
 	// Fall back to item.RepoPath / HEAD~1 only for directory-mode sessions. Read AFTER
 	// the drift precondition above (5c) so a just-synced branch's diff reflects the
 	// merge rather than the stale pre-sync state.
-	workSessionDiff, diffTruncated := s.getWorkSessionDiffTruncated(ctx, item.RepoPath, mostRecentWorkSession)
+	workSessionDiff, diffTruncated := h.getWorkSessionDiffTruncated(ctx, item.RepoPath, mostRecentWorkSession)
 
 	verificationNotes := ""
 	if mostRecentWorkSession != nil {
@@ -325,8 +325,8 @@ Do not modify the code. Only write the review verdict.
 
 	// 9. Headless path — preferred when a headless pool is configured.
 	// This avoids needing tmux and runs the review inline via LLM call.
-	if s.headlessPool != nil {
-		codebaseWorkDir, codebaseWorkDirExists := s.resolveCodebaseWorkDir(ctx, item.RepoPath, mostRecentWorkSession)
+	if h.headlessPool != nil {
+		codebaseWorkDir, codebaseWorkDirExists := h.resolveCodebaseWorkDir(ctx, item.RepoPath, mostRecentWorkSession)
 
 		// codebaseWorkDir only matters on the empty-diff path — BuildReviewCallOptions
 		// never grants directory access when a real diff exists. Block here, before ever
@@ -339,14 +339,14 @@ Do not modify the code. Only write the review verdict.
 		// ReviewGateRunner.Run (session/review_gate.go) blocks on an unrecoverable diff.
 		if workSessionDiff == "" && !codebaseWorkDirExists {
 			blockedSummary := fmt.Sprintf("Review blocked: no diff could be computed and the codebase-read fallback directory (%s) does not exist on disk. The recorded worktree may have been cleaned up without its DB row being updated — this needs investigation, not rework.", codebaseWorkDir)
-			is, createErr := pipeline.RecordDegradedReviewVerdict(s.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, blockedSummary)
+			is, createErr := pipeline.RecordDegradedReviewVerdict(h.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, blockedSummary)
 			if createErr != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review blocked verdict: %w", createErr))
 			}
 			log.Error("[TriggerReReview] codebase-read work dir does not exist — review blocked, UNVERIFIABLE verdict recorded", "dir", codebaseWorkDir, "item", item.ID, "session", is.ID)
-			if s.eventBus != nil {
+			if bus := h.eventBus(); bus != nil {
 				// itemID as sessionID — see comment in notifyReworkCapHit above.
-				s.eventBus.Publish(events.NewNotificationEvent(
+				bus.Publish(events.NewNotificationEvent(
 					item.ID, "", uuid.New().String(),
 					int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
 					notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
@@ -356,7 +356,7 @@ Do not modify the code. Only write the review verdict.
 				))
 			}
 			return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-				ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+				ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 			}), nil
 		}
 
@@ -384,7 +384,7 @@ Do not modify the code. Only write the review verdict.
 			// sessions was already loaded above (step 4) — reuse it rather than a second
 			// ListItemSessions round trip.
 			extras.PriorSessions = sessions
-			if notes, notesErr := s.storage.ListProgressNotesForItem(ctx, item.ID); notesErr != nil {
+			if notes, notesErr := h.storage.ListProgressNotesForItem(ctx, item.ID); notesErr != nil {
 				log.Warn("[TriggerReReview] ListProgressNotesForItem (context extras) failed", "item", item.ID, "error", notesErr)
 			} else {
 				extras.ProgressNotes = notes
@@ -393,7 +393,7 @@ Do not modify the code. Only write the review verdict.
 			// loads StatusEvents — no extra fetch needed here.
 			extras.ItemDescription = item.Description
 			extras.StatusEvents = item.StatusEvents
-			if sm := s.getScrollbackManager(); sm != nil && mostRecentWorkSession != nil {
+			if sm := h.getScrollbackManager(); sm != nil && mostRecentWorkSession != nil {
 				relPath, cleanup, transcriptErr := autonomous.WriteReviewTranscriptFile(sm, mostRecentWorkSession.SessionUUID, codebaseWorkDir, autonomous.DefaultReviewTranscriptMaxBytes)
 				transcriptCleanup = cleanup
 				if transcriptErr != nil {
@@ -404,7 +404,7 @@ Do not modify the code. Only write the review verdict.
 			}
 		}
 
-		headlessPrompt := s.reviewPromptFor(item, acSnapshot, workSessionDiff, false, verificationNotes, extras)
+		headlessPrompt := h.reviewPromptFor(item, acSnapshot, workSessionDiff, false, verificationNotes, extras)
 		systemPrompt, callOpts, callTimeout, reviewPath := pipeline.BuildReviewCallOptions(workSessionDiff, codebaseWorkDir)
 
 		// Resolve this stage's configured (program, model) executor (Epic 2.3,
@@ -413,13 +413,13 @@ Do not modify the code. Only write the review verdict.
 		// "family:opus"), never the ResolveModel-resolved concrete ID that goes
 		// into callOpts.Model below — see ComputeExecutorHash's doc comment.
 		var reviewExecProgram, reviewExecModel string
-		if s.pipelineEngine != nil {
-			reviewExecProgram, reviewExecModel = s.pipelineEngine.ExecutorFor(item, stagecfg.StageRoleReview)
+		if pipelineEngine := h.pipelineEngine(); pipelineEngine != nil {
+			reviewExecProgram, reviewExecModel = pipelineEngine.ExecutorFor(item, stagecfg.StageRoleReview)
 		}
 		reviewExecutorHash := pipeline.ComputeExecutorHash(reviewExecProgram, reviewExecModel)
 		reviewExecModel = backlogkernel.PinnedStageModel(stagecfg.StageRoleReview, reviewExecProgram, reviewExecModel)
-		reviewCaller, reviewConfiguredProgram, reviewFallbackReason := s.resolveHeadlessCaller(reviewExecProgram, item.ID, "review")
-		reviewResolvedModel, reviewModelErr := session.ResolveModel(s.modelFamilies, reviewExecModel)
+		reviewCaller, reviewConfiguredProgram, reviewFallbackReason := h.resolveHeadlessCaller(reviewExecProgram, item.ID, "review")
+		reviewResolvedModel, reviewModelErr := session.ResolveModel(h.modelFamilies(), reviewExecModel)
 		if reviewModelErr != nil {
 			log.Warn("[PipelineEngine] failed to resolve review model family alias, using empty model", "item", item.ID, "model", reviewExecModel, "err", reviewModelErr)
 			reviewResolvedModel = ""
@@ -434,21 +434,21 @@ Do not modify the code. Only write the review verdict.
 		// Story 2.2.6c: before the FIRST real codebase-read call in this process's
 		// lifetime, verify the claude CLI/config actually grants WorkDir+AllowedTools+
 		// PermissionMode read access — shares headless.DefaultCapabilitySelfCheck (via
-		// s.capabilityCheck) with ReviewGateRunner so a failure discovered via either
+		// h.capabilityCheck) with ReviewGateRunner so a failure discovered via either
 		// call site short-circuits the other. A failure here means every
 		// AllowedTools/PermissionMode-bearing call would silently produce zero real
 		// evidence, so skip the real call entirely and record UNVERIFIABLE directly —
 		// mirrors the codebase-read-timeout branch's shape below.
-		if reviewPath == "codebase-read" && !s.capabilityCheck.Ensure(ctx, s.headlessPool) {
+		if reviewPath == "codebase-read" && !h.capabilityCheck.Ensure(ctx, h.headlessPool) {
 			reviewPath = "codebase-read-degraded"
 			capSummary := "Review UNVERIFIABLE: codebase-read capability self-check failed — this process's claude CLI/config does not appear to grant WorkDir+AllowedTools+PermissionMode read access, so no real codebase-read call was attempted."
-			is, createErr := pipeline.RecordDegradedReviewVerdict(s.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, capSummary)
+			is, createErr := pipeline.RecordDegradedReviewVerdict(h.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, capSummary)
 			if createErr != nil {
 				return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review capability-self-check verdict: %w", createErr))
 			}
 			log.Warn("[TriggerReReview] headless re-review complete", "item", item.ID, "outcome", domain.ReviewVerdictUnverifiable, "path", reviewPath, "duration_ms", time.Since(callStart).Milliseconds())
 			return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-				ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+				ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 			}), nil
 		}
 
@@ -488,13 +488,13 @@ Do not modify the code. Only write the review verdict.
 			if reviewPath == "codebase-read" && (errors.Is(reviewCtx.Err(), context.DeadlineExceeded) || errors.Is(reviewCtx.Err(), context.Canceled)) {
 				reviewPath = "codebase-read-degraded"
 				timeoutSummary := fmt.Sprintf("Review UNVERIFIABLE: codebase-read call timed out or was cancelled after %s (%v) — could not independently verify criteria against the codebase.", callTimeout, reviewCtx.Err())
-				is, createErr := pipeline.RecordDegradedReviewVerdict(s.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, timeoutSummary)
+				is, createErr := pipeline.RecordDegradedReviewVerdict(h.storage, item.ID, domain.AcCriteriaJSON(acSnapshotJSON), domain.HeadlessReReviewUUIDPrefix, timeoutSummary)
 				if createErr != nil {
 					return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review timeout verdict: %w", createErr))
 				}
 				log.Warn("[TriggerReReview] headless re-review complete", "item", item.ID, "outcome", domain.ReviewVerdictUnverifiable, "path", reviewPath, "duration_ms", time.Since(callStart).Milliseconds())
 				return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-					ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+					ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 				}), nil
 			}
 			// Persist a best-effort audit record of the failed call before returning the
@@ -504,10 +504,10 @@ Do not modify the code. Only write the review verdict.
 			// exactly the gap captureHeadlessFailure exists to close. Never blocks or
 			// changes the returned error: every step here is best-effort/log-and-continue.
 			errType := classifyHeadlessCallError(callErr, time.Since(callStart), callTimeout)
-			capturePath := s.captureHeadlessFailure(domain.HeadlessReReviewUUIDPrefix+uuid.New().String(), reviewResult)
+			capturePath := h.captureHeadlessFailure(domain.HeadlessReReviewUUIDPrefix+uuid.New().String(), reviewResult)
 			log.Error("[TriggerReReview] headless re-review call failed", "item", item.ID, "errType", errType, "capture", capturePath, "error", callErr)
 			failCleanupCtx, failCleanupCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			if failIS, failCreateErr := s.storage.CreateItemSession(failCleanupCtx, backlogdto.ItemSessionData{
+			if failIS, failCreateErr := h.storage.CreateItemSession(failCleanupCtx, backlogdto.ItemSessionData{
 				ItemID:      item.ID,
 				SessionUUID: domain.HeadlessReReviewUUIDPrefix + uuid.New().String(),
 				SessionRole: instance.SessionRoleReview,
@@ -515,9 +515,9 @@ Do not modify the code. Only write the review verdict.
 			}); failCreateErr != nil {
 				log.Warn("[TriggerReReview] failed to record audit ItemSession for failed call", "item", item.ID, "error", failCreateErr)
 			} else {
-				s.endItemSessionForCallError(failCleanupCtx, failIS.ID, errType, callErr)
+				h.endItemSessionForCallError(failCleanupCtx, failIS.ID, errType, callErr)
 				if capturePath != "" {
-					_ = s.storage.UpdateItemSessionFailureCapture(failCleanupCtx, failIS.ID, capturePath)
+					_ = h.storage.UpdateItemSessionFailureCapture(failCleanupCtx, failIS.ID, capturePath)
 				}
 			}
 			failCleanupCancel()
@@ -543,7 +543,7 @@ Do not modify the code. Only write the review verdict.
 		defer cleanupCancel()
 
 		reviewSessionUUID := domain.HeadlessReReviewUUIDPrefix + uuid.New().String()
-		is, createErr := s.storage.CreateItemSessionWithVerdict(cleanupCtx, backlogdto.ItemSessionData{
+		is, createErr := h.storage.CreateItemSessionWithVerdict(cleanupCtx, backlogdto.ItemSessionData{
 			ItemID:                 item.ID,
 			SessionUUID:            reviewSessionUUID,
 			ConversationUUID:       reviewConversationID,
@@ -560,14 +560,14 @@ Do not modify the code. Only write the review verdict.
 			OverallOutcome:    overall,
 			PerCriterion:      string(perCriterionJSON),
 			Summary:           reviewSummary,
-			DiffHash:          s.storage.ComputeCurrentDiffHash(cleanupCtx, item.ID),
-			ReviewedCommitSha: s.storage.ComputeReviewedCommitSha(cleanupCtx, item.ID),
+			DiffHash:          h.storage.ComputeCurrentDiffHash(cleanupCtx, item.ID),
+			ReviewedCommitSha: h.storage.ComputeReviewedCommitSha(cleanupCtx, item.ID),
 			DiffTruncated:     diffTruncated,
 		})
 		if createErr != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save headless re-review verdict: %w", createErr))
 		}
-		if endErr := s.storage.UpdateItemSessionEnded(cleanupCtx, is.ID, time.Now()); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition a few lines below (which does notify on failure) is what actually gates forward progress here
+		if endErr := h.storage.UpdateItemSessionEnded(cleanupCtx, is.ID, time.Now()); endErr != nil { //nolint:silenttransition bookkeeping timestamp only; the PASS/done transition a few lines below (which does notify on failure) is what actually gates forward progress here
 			log.Warn("[TriggerReReview] UpdateItemSessionEnded failed", "error", endErr)
 		}
 
@@ -576,7 +576,7 @@ Do not modify the code. Only write the review verdict.
 		// A fresh review verdict now exists — resolve any open abandoned_review
 		// row immediately (Task 2.1.5b) rather than waiting for the self-heal
 		// sweep's next tick.
-		if _, resolveErr := s.storage.ResolveStuck(ctx, item.ID, domain.StuckReasonAbandonedReview); resolveErr != nil {
+		if _, resolveErr := h.storage.ResolveStuck(ctx, item.ID, domain.StuckReasonAbandonedReview); resolveErr != nil {
 			log.Warn("[TriggerReReview] ResolveStuck(abandoned_review) failed", "item", item.ID, "error", resolveErr)
 		}
 
@@ -594,29 +594,29 @@ Do not modify the code. Only write the review verdict.
 		// recovery path once left here (docs/tasks/backlog-feature-improvement.md,
 		// 2026-07-18 update).
 		if overall == domain.ReviewVerdictPass {
-			if !s.isCodeShippedToMain(ctx, item.ID, item.RepoPath, "TriggerReReview") {
+			if !h.isCodeShippedToMain(ctx, item.ID, item.RepoPath, "TriggerReReview") {
 				log.Info("[TriggerReReview] PASS verdict but code not verified on main — leaving in review for manual transition/override", "item", item.ID)
 			} else {
 				precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReview)}
-				if _, transErr := s.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
+				if _, transErr := h.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
 					Caller: domain.CallerTriggerReReview, ItemID: item.ID, To: domain.BacklogStatusDone,
 					Precondition: precondition, TriggeredBy: instance.TriggeredBySystem,
 				}); transErr != nil {
 					log.Warn("[TriggerReReview] PASS but transition to done failed", "error", transErr)
 					// Code is confirmed shipped to main — the item is left stuck in
 					// review with nothing further to trigger a retry.
-					s.notifyTransitionFailed(item.ID, item.Title, "code was confirmed shipped to main but the item's transition to done failed", transErr)
+					h.notifyTransitionFailed(item.ID, item.Title, "code was confirmed shipped to main but the item's transition to done failed", transErr)
 				}
 			}
 		}
 
 		return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-			ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+			ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 		}), nil
 	}
 
 	// 10. Spawn re-review session — AutonomousDriver mode if available, oneShot fallback.
-	if s.sessionCreator == nil {
+	if h.sessionCreator == nil {
 		log.Info("[TriggerReReview] triggered but no SessionCreator available", "item", item.ID)
 		return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
 			ItemSession: &sessionv1.ItemSession{
@@ -628,7 +628,8 @@ Do not modify the code. Only write the review verdict.
 
 	slug := backlogkernel.Slugify(item.Title)
 	title := "re-review:" + slug
-	useAutonomous := s.autonomousStarter != nil
+	autonomousStarter := h.autonomousStarter()
+	useAutonomous := autonomousStarter != nil
 
 	// Kill any stale tmux session with this title so the new session gets a fresh
 	// pane and the autonomous driver can deliver its prompt without attaching to an
@@ -636,8 +637,8 @@ Do not modify the code. Only write the review verdict.
 	// Only allowed to kill a pane owned by one of this item's own prior sessions
 	// (ce71ad1a) -- a stale pane under this exact title belonging to an unrelated
 	// item is refused, not silently killed.
-	if s.sessionStopper != nil {
-		if err := s.sessionStopper.KillTmuxSessionByTitle(ctx, title, itemsessions.NonEmptySessionUUIDs(sessions)...); errors.Is(err, services.ErrTmuxKillRefused) {
+	if stopper := h.sessionStopper(); stopper != nil {
+		if err := stopper.KillTmuxSessionByTitle(ctx, title, itemsessions.NonEmptySessionUUIDs(sessions)...); errors.Is(err, sessionports.ErrTmuxKillRefused) {
 			log.Warn("re-review: stale tmux session not owned by this item, leaving it", "title", title, "err", err)
 		}
 	}
@@ -648,10 +649,10 @@ Do not modify the code. Only write the review verdict.
 	// (AutoRespawnReview's repeated TriggerReReview calls) as a live Active row that
 	// LoadInstances cold-restores on every future restart.
 	if mostRecentReviewSession != nil {
-		s.archiveItemWorkSessions(ctx, []backlogdto.ItemSessionSummary{*mostRecentReviewSession})
+		h.archiveItemWorkSessions(ctx, []backlogdto.ItemSessionSummary{*mostRecentReviewSession})
 	}
 
-	inst, spawnErr := s.sessionCreator.CreateDirectorySession(ctx, item.RepoPath, domain.SessionSpawnOptions{
+	inst, spawnErr := h.sessionCreator.CreateDirectorySession(ctx, item.RepoPath, domain.SessionSpawnOptions{
 		Title:  title,
 		Prompt: reReviewPrompt,
 		Tags:   []string{"backlog:review"},
@@ -664,11 +665,11 @@ Do not modify the code. Only write the review verdict.
 	}
 	inst.SetCategory(instance.CategoryBacklog)
 	if useAutonomous {
-		s.autonomousStarter.StartAutonomousDriverWithTimeout(inst, 5*time.Minute)
+		autonomousStarter.StartAutonomousDriverWithTimeout(inst, 5*time.Minute)
 	}
 
 	// 11. Create ItemSession with role=review.
-	is, err := s.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+	is, err := h.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
 		ItemID:        item.ID,
 		SessionUUID:   inst.UUID,
 		SessionRole:   instance.SessionRoleReview,
@@ -680,18 +681,18 @@ Do not modify the code. Only write the review verdict.
 	}
 
 	// Capture the pre-review HEAD SHA so diffs against base..HEAD work correctly.
-	s.stampBaseCommit(ctx, backlogkernel.BaseCommitStamp{Caller: "TriggerReReview", Item: item, Session: is, Dir: item.RepoPath})
+	h.stampBaseCommit(ctx, backlogkernel.BaseCommitStamp{Caller: "TriggerReReview", Item: item, Session: is, Dir: item.RepoPath})
 
 	log.Info("[TriggerReReview] spawned re-review session", "session", inst.UUID, "item", item.ID)
 
 	// A review session is active again — resolve any open abandoned_review row
 	// immediately (Task 2.1.5b) rather than waiting for the self-heal sweep's
 	// next tick.
-	if _, resolveErr := s.storage.ResolveStuck(ctx, item.ID, domain.StuckReasonAbandonedReview); resolveErr != nil {
+	if _, resolveErr := h.storage.ResolveStuck(ctx, item.ID, domain.StuckReasonAbandonedReview); resolveErr != nil {
 		log.Warn("[TriggerReReview] ResolveStuck(abandoned_review) failed", "item", item.ID, "error", resolveErr)
 	}
 
 	return connect.NewResponse(&sessionv1.TriggerReReviewResponse{
-		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+		ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 	}), nil
 }
