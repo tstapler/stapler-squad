@@ -9,6 +9,8 @@ name: Deploy Website
 # Pipeline (ADR-003, plan Epic 2.4):
 #   decide -> binary -> record (shard matrix) -> build -> mediafresh + termcheck-dist -> deploy -> publish-lkg
 #   notify reports every failure source.
+# Publication runs only after scans succeed: a shard uploads media only after both of its
+# scans, the built site is scanned before it is uploaded, and deploy checks every result.
 # decide chooses `record` or `reuse`: a push whose changes since the last-known-good
 # (LKG) media touch no recording-input path (tools/promo/budgets.json recordInputPaths)
 # skips recording and ships the LKG artifact. schedule and workflow_dispatch always record.
@@ -182,7 +184,8 @@ jobs:
   # Records the demo clips and shots against the current app; nothing is committed,
   # they ship inside the Pages artifact. No `lfs: true` here: LFS would mask the
   # mediaguard. The build job tolerates a failed shard while freshness is
-  # report-only (and fails once freshnessEnforce is true); notify reports it.
+  # report-only (and fails once freshnessEnforce is true), but deploy requires every
+  # shard to succeed; notify reports it.
   record:
     name: record (shard ${{ matrix.shard }}/${{ matrix.total }})
     needs: [decide, binary]
@@ -247,21 +250,36 @@ jobs:
         run: scripts/record-website-demos.sh --out "$RUNNER_TEMP/media-out" --only "$ONLY" --scenario all
 
       # Blocking, independent of freshnessEnforce: banned terms in the DOM text of what was recorded.
+      # A clip without its DOM text cannot be scanned, so it fails too. Clip transcripts are uploaded
+      # with the clips, so they are scanned here as well.
       - name: Scan DOM text for banned terms
+        id: dom_scan
         if: ${{ !cancelled() }}
         run: |
+          shopt -s nullglob
+          for clip in "$RUNNER_TEMP/media-out"/clips/*.webm "$RUNNER_TEMP/media-out"/clips/*.mp4; do
+            name=$(basename "$clip"); name=${name%.*}
+            if [ ! -f "$RUNNER_TEMP/media-out/dom-text/$name.txt" ]; then
+              echo "::error::clip $name has no DOM text to scan"; exit 1
+            fi
+          done
+          for transcript in "$RUNNER_TEMP/media-out"/clips/*.transcript.json; do
+            mkdir -p "$RUNNER_TEMP/media-out/dom-text"
+            cp "$transcript" "$RUNNER_TEMP/media-out/dom-text/"
+          done
           if [ -d "$RUNNER_TEMP/media-out/dom-text" ]; then
-            "$RUNNER_TEMP/promo-plan/termcheck" -mode=media-text -dir "$RUNNER_TEMP/media-out/dom-text"
+            "$RUNNER_TEMP/promo-plan/termcheck" -redact -mode=media-text -dir "$RUNNER_TEMP/media-out/dom-text"
           else
             echo "::warning::no dom-text/ output in this shard"
           fi
 
       # Blocking, independent of freshnessEnforce (Task 2.4.1h): the known-text fixture
       # (termscan TestOCRRecoversKnownText) guards OCR quality in PR CI. Hits at or above
-      # ocrMinConfidence in tools/promo/budgets.json fail the job before the upload; lower
+      # ocrMinConfidence in tools/promo/budgets.json fail the job and skip the upload; lower
       # confidence hits are warnings in the job summary. Confirmed false positives go in
       # tools/promo/ocr-allowlist.txt.
       - name: OCR the shots and scan for banned terms
+        id: ocr_scan
         if: ${{ !cancelled() }}
         run: |
           mkdir -p "$RUNNER_TEMP/media-out/ocr-text"
@@ -277,7 +295,7 @@ jobs:
           if [ "${#shots[@]}" -gt 0 ] && ! compgen -G "$RUNNER_TEMP/media-out/ocr-text/*.tsv" >/dev/null; then
             echo "::error::OCR produced no output for ${#shots[@]} shots"; exit 1
           fi
-          "$RUNNER_TEMP/promo-plan/termcheck" -mode=media-text -dir "$RUNNER_TEMP/media-out/ocr-text"
+          "$RUNNER_TEMP/promo-plan/termcheck" -redact -mode=media-text -dir "$RUNNER_TEMP/media-out/ocr-text"
 
       - name: Name the shard manifest
         if: ${{ !cancelled() }}
@@ -289,9 +307,10 @@ jobs:
             echo "::warning::shard ${{ matrix.shard }} wrote no media-manifest.json"
           fi
 
-      # Even after a partial failure: ship what was recorded. dom-text/ and ocr-text/ stay out.
+      # Even after a partial recording failure, keep what was recorded, but only once both scans
+      # succeeded. dom-text/ and ocr-text/ stay out.
       - name: Upload shard media
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dom_scan.outcome == 'success' && steps.ocr_scan.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # ratchet:actions/upload-artifact@v7
         with:
           name: media-shard-${{ matrix.shard }}
@@ -499,6 +518,10 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # ratchet:actions/configure-pages@v6
 
+      # Before either upload below: both carry the built site, media included.
+      - name: Scan the built site before it is uploaded
+        run: '"$RUNNER_TEMP/promo-plan/termcheck" -redact -mode=dist -dir website/dist'
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # ratchet:actions/upload-pages-artifact@v5
         with:
@@ -598,10 +621,20 @@ jobs:
       - name: Scan the built site for banned terms
         run: |
           chmod +x "$RUNNER_TEMP/promo-plan/termcheck"
-          "$RUNNER_TEMP/promo-plan/termcheck" -mode=dist -dir website/dist
+          "$RUNNER_TEMP/promo-plan/termcheck" -redact -mode=dist -dir website/dist
 
+  # Every result is named: the implicit success() would also count the jobs reuse mode skips,
+  # and any status function in `if` replaces it, so nothing here may be left to the default.
   deploy:
-    needs: [build, mediafresh, termcheck-dist]
+    needs: [decide, record, build, mediafresh, termcheck-dist]
+    if: >-
+      ${{ !cancelled()
+      && needs.decide.result == 'success'
+      && ((needs.decide.outputs.mode == 'record' && needs.record.result == 'success')
+      || (needs.decide.outputs.mode == 'reuse' && needs.record.result == 'skipped'))
+      && needs.build.result == 'success'
+      && needs.mediafresh.result == 'success'
+      && needs.termcheck-dist.result == 'success' }}
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -615,12 +648,13 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # ratchet:actions/deploy-pages@v5
 
   # Last-known-good: only a full run on main that passed `mediatool fresh` cleanly
-  # (not report-only), was not itself an LKG/reuse deploy, and deployed. A named
+  # (not report-only), was not itself an LKG/reuse deploy, and deployed. Its record job
+  # succeeded, so reuse and fallback only ever serve scanned media. A named
   # artifact, not actions/cache: cache entries evict after 7 days idle, the weekly
   # cron's exact period. 35-day retention keeps the 28-day age bound satisfiable.
   publish-lkg:
-    needs: [decide, build, mediafresh, termcheck-dist, deploy]
-    if: ${{ needs.decide.outputs.mode == 'record' && needs.build.outputs.lkg_used != 'true' && needs.mediafresh.outputs.clean == 'true' && github.ref == 'refs/heads/main' }}
+    needs: [decide, record, build, mediafresh, termcheck-dist, deploy]
+    if: ${{ needs.decide.outputs.mode == 'record' && needs.record.result == 'success' && needs.build.outputs.lkg_used != 'true' && needs.mediafresh.outputs.clean == 'true' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -697,7 +731,7 @@ jobs:
           # Each call is independent: one gh failure must not skip the other issue.
           failures=0
           track "Website deploy is failing" "$deploy_state" "Deploy Website failed (build or deploy job): $RUN_URL" || failures=$((failures + 1))
-          track "Website demo clips failed to record" "$RECORDED" "The record job did not succeed for every shard, so the site shipped without (some) demo media: $RUN_URL" || failures=$((failures + 1))
+          track "Website demo clips failed to record" "$RECORDED" "The record job did not succeed for every shard, so nothing was deployed: $RUN_URL" || failures=$((failures + 1))
           track "Website media failed the freshness check" "$fresh_state" "mediatool fresh failed (missing, stale or over-budget media): $RUN_URL" || failures=$((failures + 1))
           track "Website dist failed the terminology check" "$DISTCHECK" "termcheck -mode=dist found banned terms in the built site: $RUN_URL" || failures=$((failures + 1))
           track "Website deployed last-known-good media" "$lkg_state" "This week's recording failed freshness, so the previous known-good media was deployed: $RUN_URL" || failures=$((failures + 1))
