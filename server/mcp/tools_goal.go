@@ -374,39 +374,6 @@ func (h *goalHandlers) listWorkspacePeers(ctx context.Context, _ mcpgo.CallToolR
 
 // --- helpers ---
 
-// findInstanceByIDInStore finds an instance by session title/ID from store.
-// Shared by goalHandlers and backlogHandlers (both carry a
-// session.InstanceStore field) so the lookup body exists exactly once rather
-// than being copy-pasted onto each new handler struct that needs it.
-func findInstanceByIDInStore(store session.InstanceStore, sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {
-	instances, err := store.LoadInstances()
-	if err != nil {
-		return nil, errResult(ErrInternalError, "failed to load sessions", "")
-	}
-	for _, inst := range instances {
-		if inst.MatchesID(sessionID) {
-			return inst, nil
-		}
-	}
-	return nil, errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions.")
-}
-
-// findInstanceByUUIDInStore finds an instance by its UUID. Returns nil, nil
-// if not found (non-fatal) — see findInstanceByIDInStore's doc comment for
-// why this is a shared free function rather than a per-handler method body.
-func findInstanceByUUIDInStore(store session.InstanceStore, uuid string) (*instance.Instance, *mcpgo.CallToolResult) {
-	instances, err := store.LoadInstances()
-	if err != nil {
-		return nil, nil
-	}
-	for _, inst := range instances {
-		if inst.UUID == uuid {
-			return inst, nil
-		}
-	}
-	return nil, nil
-}
-
 // findInstanceByID finds an instance by session title/ID from the store.
 func (h *goalHandlers) findInstanceByID(sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {
 	return findInstanceByIDInStore(h.store, sessionID)

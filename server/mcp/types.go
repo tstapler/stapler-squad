@@ -1,6 +1,8 @@
 package mcp
 
-import "time"
+import (
+	"time"
+)
 
 // MCPError is the structured error returned in every tool result on failure.
 type MCPError struct {
@@ -159,6 +161,19 @@ const (
 	// == 0). Never returned once the session has emitted anything at all,
 	// even if a later command is itself silent.
 	ErrSessionNotReady = "SESSION_NOT_READY"
+
+	ErrPermissionDenied       = "PERMISSION_DENIED"
+	ErrItemNotFound           = "ITEM_NOT_FOUND"
+	ErrFeatureDisabled        = "FEATURE_DISABLED"
+	ErrEventStreamUnavailable = "EVENT_STREAM_UNAVAILABLE"
+	ErrConflict               = "CONFLICT"
+	ErrUnavailable            = "UNAVAILABLE"
+	ErrFailedPrecondition     = "FAILED_PRECONDITION"
+
+	// ErrPendingCapExceeded is create_guidance_request's error code for a
+	// scope already at its per-(scope, scope_key) pending-request cap — visible
+	// and agent-readable per AC7, not silently swallowed.
+	ErrPendingCapExceeded = "PENDING_CAP_EXCEEDED"
 )
 
 // BacklogItemSummaryResult is a trimmed backlog item shown in list_backlog_items results.

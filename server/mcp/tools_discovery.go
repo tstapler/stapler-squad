@@ -77,20 +77,6 @@ func instanceToDetail(inst *instance.Instance) SessionDetail {
 	}
 }
 
-func errResult(code, message, remediation string) *mcpgo.CallToolResult {
-	result := MCPResult{Success: false, Error: &MCPError{Code: code, Message: message, Remediation: remediation}}
-	b, _ := json.Marshal(result)
-	return mcpgo.NewToolResultText(string(b))
-}
-
-func okResult(v any) *mcpgo.CallToolResult {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("marshal response: %v", err), "")
-	}
-	return mcpgo.NewToolResultText(string(b))
-}
-
 func (d *discoveryHandlers) listSessions(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	args := req.GetArguments()
 	statusFilter, _ := args["status_filter"].(string)

@@ -18,8 +18,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/itemlink"
 )
 
-const toolRequestOwnerAction = "request_owner_action"
-
 const (
 	maxOwnerActionResponses = 8
 	maxOwnerActionQuestion  = 500

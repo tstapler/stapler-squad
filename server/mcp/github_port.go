@@ -23,20 +23,6 @@ type GitHub interface {
 	GetCurrentUserLogin(ctx context.Context, host string) (string, error)
 }
 
-// WithGitHub supplies the GitHub client behind import_github_issue,
-// report_duplicate, report_pr_created and its PR cross-check. Without it those
-// calls fail with ErrGitHubUnavailable. Pass an untyped nil or a non-nil value:
-// a typed-nil pointer defeats the absent-port guard.
-func WithGitHub(g GitHub) CoreOption {
-	return func(c *coreConfig) { c.github = g }
-}
-
-// GitHubFromOptions returns the GitHub port the options carry, or nil.
-// It lets wiring tests prove each transport injects one.
-func GitHubFromOptions(opts ...CoreOption) GitHub {
-	return newCoreConfig(opts).github
-}
-
 // githubOrUnavailable maps an absent port to one that fails every call.
 func githubOrUnavailable(g GitHub) GitHub {
 	if g == nil {

@@ -14,11 +14,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
-// ErrPendingCapExceeded is create_guidance_request's error code for a
-// scope already at its per-(scope, scope_key) pending-request cap — visible
-// and agent-readable per AC7, not silently swallowed.
-const ErrPendingCapExceeded = "PENDING_CAP_EXCEEDED"
-
 // GuidanceRequestResult is the JSON shape returned by
 // create_guidance_request/get_guidance_request.
 type GuidanceRequestResult struct {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,52 +31,6 @@ import (
 )
 
 // --- Session UUID context injection ---
-
-type sessionUUIDKey struct{}
-
-// WithSessionUUID injects a session UUID into the context.
-func WithSessionUUID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, sessionUUIDKey{}, id)
-}
-
-// sessionUUIDFromContext extracts the session UUID from the context.
-func sessionUUIDFromContext(ctx context.Context) (string, bool) {
-	v, ok := ctx.Value(sessionUUIDKey{}).(string)
-	return v, ok && v != ""
-}
-
-// callerSessionUUID returns the session UUID from context, or an MCP error if
-// absent. Use this for tools whose write actually depends on the caller's
-// session identity — e.g. verifying the calling session is linked to a
-// backlog item with a specific role (report_duplicate, request_review,
-// submit_review_verdict, report_progress, report_pr_created,
-// submit_triage_result). Hard-failing here is correct: those tools have no
-// meaningful behavior without a real session to check against.
-func callerSessionUUID(ctx context.Context) (string, error) {
-	uuid, ok := sessionUUIDFromContext(ctx)
-	if !ok {
-		return "", fmt.Errorf("STAPLER_SESSION_UUID not set — this tool must be called from a session spawned by Stapler Squad")
-	}
-	return uuid, nil
-}
-
-// callerSessionUUIDForAudit returns the session UUID from context, or the
-// sentinel "manual" if absent — never an error. Use this for tools that only
-// reference the caller's session for an audit-trail log line and have no
-// session-scoped invariant to enforce (create_backlog_item,
-// import_github_issue: CreateBacklogItem takes no session parameter and
-// creates no session/item link). Unlike callerSessionUUID, a manual/external
-// MCP client (e.g. `claude mcp add` from a plain terminal, with no
-// STAPLER_SESSION_UUID set) is a legitimate caller for these tools and must
-// not be rejected just because there's no session identity to log.
-const manualCallerSentinel = "manual"
-
-func callerSessionUUIDForAudit(ctx context.Context) string {
-	if uuid, ok := sessionUUIDFromContext(ctx); ok {
-		return uuid
-	}
-	return manualCallerSentinel
-}
 
 // findInstanceByID finds an instance by session title/ID from the store.
 // Used by post_backlog_update to resolve an explicit session_id param.
@@ -111,27 +64,7 @@ func (h *backlogHandlers) enterpriseHosts() []string {
 	return h.backlogSvc.EnterpriseHosts()
 }
 
-// uuidRe validates UUID format (8-4-4-4-12 hex with dashes).
-var uuidRe = regexp.MustCompile(`^[0-9a-f-]{36}$`)
-
-func validateUUID(id string) error {
-	if !uuidRe.MatchString(strings.ToLower(id)) {
-		return fmt.Errorf("invalid UUID format: %q", id)
-	}
-	return nil
-}
-
 // --- Error codes ---
-
-const (
-	ErrPermissionDenied       = "PERMISSION_DENIED"
-	ErrItemNotFound           = "ITEM_NOT_FOUND"
-	ErrFeatureDisabled        = "FEATURE_DISABLED"
-	ErrEventStreamUnavailable = "EVENT_STREAM_UNAVAILABLE"
-	ErrConflict               = "CONFLICT"
-	ErrUnavailable            = "UNAVAILABLE"
-	ErrFailedPrecondition     = "FAILED_PRECONDITION"
-)
 
 // itemNotFoundRemediation is the shared ITEM_NOT_FOUND remediation text for
 // getBacklogItem's own existence check and resolveItemLink's fallback
@@ -139,16 +72,6 @@ const (
 const itemNotFoundRemediation = "This item id does not exist — do not retry any backlog MCP tool call against it. " +
 	"If you were given this item id at session start, report it in your final summary; it may have been " +
 	"deleted or archived out from under this session."
-
-// featureDisabledResult returns a FEATURE_DISABLED error result if enabledCheck
-// is set and currently reports false. A nil enabledCheck means always-enabled
-// (used by tests that construct handlers directly without wiring the flag).
-func featureDisabledResult(enabledCheck func() bool) *mcpgo.CallToolResult {
-	if enabledCheck != nil && !enabledCheck() {
-		return errResult(ErrFeatureDisabled, "the backlog feature is disabled", "Enable it via Settings → Features.")
-	}
-	return nil
-}
 
 // --- list_backlog_items validation ---
 
@@ -271,23 +194,6 @@ func validateSelfResolveSource(item *backlogdto.BacklogItemData, toolName string
 		return "", fmt.Errorf("item is at status %q — %s only allowed from in_progress or pr_pending", item.Status, toolName)
 	}
 	return s, nil
-}
-
-// ReviewCompletionSignaler allows the MCP handler to stop an AutonomousDriver
-// after submit_review_verdict completes. The stop call is belt-and-suspenders;
-// the LLM orchestrator will also detect completion from the terminal tail.
-// Note: Stop() fires fireCompletion(Stuck=true), but the role-aware callback
-// skips all status transitions for SessionRoleReview, so this is safe.
-type ReviewCompletionSignaler interface {
-	StopDriverForSession(sessionTitle string)
-}
-
-// ReviewTrigger allows the MCP handler to spawn a review gate immediately when
-// request_review is called, instead of waiting for the next ReconcileStuck tick
-// (up to 60s later). Implemented by SessionService, which delegates to the
-// BacklogLifecycleListener wired via SetReviewGateTrigger.
-type ReviewTrigger interface {
-	TriggerReviewForSession(sessionUUID string)
 }
 
 // --- Handler struct ---

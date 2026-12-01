@@ -169,3 +169,5 @@ func roleLookupFrom(get func(ctx context.Context, sessionUUID string) (backlogdt
 		return roleOfItemSession(link.Role)
 	}
 }
+
+const toolRequestOwnerAction = "request_owner_action"
