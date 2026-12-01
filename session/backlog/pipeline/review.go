@@ -857,7 +857,7 @@ func isPathUnderAnyRoot(cleanPath string, roots []string) bool {
 
 // readPlanFile reads plan.md from the given artifacts directory.
 // artifactsDir originates from backlogdto.BacklogItemData.PlanArtifactsPath, which can be
-// set directly from untrusted MCP tool input (server/mcp/tools_backlog.go's
+// set directly from untrusted MCP tool input (server/mcp/backlogtools/tools_backlog.go's
 // submit_triage_result "plan_artifact_path" argument) — so this enforces
 // containment under one of planArtifactsAllowedRoots(repoPath) before ever
 // touching disk, the same baseDir-prefix pattern used in

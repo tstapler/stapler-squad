@@ -500,7 +500,7 @@ func (s *BacklogService) ConfigMu() *sync.RWMutex {
 
 // EnterpriseHosts returns the statically-configured GitHub Enterprise
 // hostnames (normalized, github.com excluded), for callers that need to
-// recognize GHE PR/issue URLs — e.g. server/mcp/tools_backlog.go's
+// recognize GHE PR/issue URLs — e.g. server/mcp/backlogtools/tools_backlog.go's
 // reportPRCreated and importGitHubIssue, which otherwise fall back to
 // session.ParseGitHubURL's github.com-only matching and silently fail to
 // recognize any GHE host. Mirrors SessionService.enterpriseHosts, minus that
@@ -541,6 +541,15 @@ func (s *BacklogService) maxAutoReworkIterations() int {
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
 	return s.cfg.MaxAutoReworkIterationsOrDefault()
+}
+
+// triageSplitBudget reads the diff-budget thresholds under cfgMu's read lock, so an
+// in-place update of the shared *config.Config applies to the next TriggerTriage.
+// No Settings UI writes these keys yet; they are config.json-only.
+func (s *BacklogService) triageSplitBudget() (maxLines, maxFiles int) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.TriageSplitMaxLinesOrDefault(), s.cfg.TriageSplitMaxFilesOrDefault()
 }
 
 // autoSpawnReadyItemsEnabled reads cfg.AutoSpawnReadyItemsOrDefault() under

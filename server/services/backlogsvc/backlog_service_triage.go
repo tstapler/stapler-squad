@@ -1894,7 +1894,7 @@ func (s *BacklogService) AutoReopenAfterFailedReview(ctx context.Context, itemID
 	// would throw away its conversation (and prompt cache), so spawning is still
 	// skipped below when this is true — but the transition to in_progress must
 	// NOT be skipped: request_review's own precondition hardcodes
-	// ExpectedStatus: in_progress (server/mcp/tools_backlog.go), so without this
+	// ExpectedStatus: in_progress (server/mcp/backlogtools/tools_backlog.go), so without this
 	// transition the live work session can never call request_review again no
 	// matter how many times it fixes the noted gaps — it fails identically
 	// forever with "concurrent modification detected: expected status
@@ -2744,7 +2744,7 @@ func (s *BacklogService) triageHeldByDenial(ctx context.Context, itemID string) 
 // auto-triaged" decision, shared by every backlog-item creation entry point:
 // RPC CreateBacklogItem and ImportGitHubIssue (backlog_service_lifecycle.go,
 // backlog_service_sync.go), and the create_backlog_item/import_github_issue
-// MCP tools (server/mcp/tools_backlog.go). Before this helper existed, the
+// MCP tools (server/mcp/backlogtools/tools_backlog.go). Before this helper existed, the
 // MCP tools called storage.CreateBacklogItem directly and skipped this gate
 // entirely — every backlog item self-filed by an agent session via those
 // tools sat in "idea" with zero triage attempts until (at best) a human

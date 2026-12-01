@@ -39,6 +39,7 @@ export const STUCK_REASON_LABELS: Record<StuckReason, string> = {
   [StuckReason.MERGED_PR_UNVERIFIED]: "Merged PR not tied to item",
   [StuckReason.VERDICT_UNDELIVERED]: "Review verdict not delivered to session",
   [StuckReason.TRANSITION_DENIED]: "Automatic transition denied",
+  [StuckReason.OVERSIZED_SCOPE]: "Split into smaller items",
   [StuckReason.BLOCKED_BY_EPIC_CAP]: "Waiting on epic concurrency cap",
   [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "Waiting on a sibling touching the same files",
   [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "Epic paused for an owner decision",
@@ -72,6 +73,7 @@ export const STUCK_REASON_ICONS: Record<StuckReason, string> = {
   [StuckReason.MERGED_PR_UNVERIFIED]: "⛔",
   [StuckReason.VERDICT_UNDELIVERED]: "🟡",
   [StuckReason.TRANSITION_DENIED]: "⛔",
+  [StuckReason.OVERSIZED_SCOPE]: "✂️",
   [StuckReason.BLOCKED_BY_EPIC_CAP]: "🟠",
   [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "🟠",
   [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "🟠",
@@ -105,6 +107,7 @@ export const STUCK_REASON_CLASS: Record<StuckReason, string> = {
   [StuckReason.MERGED_PR_UNVERIFIED]: styles.chipPrPendingNoPR,
   [StuckReason.VERDICT_UNDELIVERED]: styles.chipAbandonedReview,
   [StuckReason.TRANSITION_DENIED]: styles.chipPrPendingNoPR,
+  [StuckReason.OVERSIZED_SCOPE]: styles.chipPrPendingNoPR,
   [StuckReason.BLOCKED_BY_EPIC_CAP]: styles.chipBlockedByDependency,
   [StuckReason.BLOCKED_BY_FILE_OVERLAP]: styles.chipBlockedByDependency,
   [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: styles.chipBlockedByDependency,
@@ -155,6 +158,8 @@ export const STUCK_REASON_PRIORITY: Record<StuckReason, number> = {
   [StuckReason.VERDICT_UNDELIVERED]: 8.5,
   // A gate or graph denied an automatic claim; the dequeue sweep retries, but an operator must open the gate or edge.
   [StuckReason.TRANSITION_DENIED]: 8.7,
+  // Parked on purpose; the siblings carry the work, so this is informational.
+  [StuckReason.OVERSIZED_SCOPE]: 8.8,
   [StuckReason.ABANDONED_REVIEW]: 9,
   [StuckReason.REWORK_CAP]: 10,
   [StuckReason.RESPAWN_BLOCKED_ACTIVE]: 11,

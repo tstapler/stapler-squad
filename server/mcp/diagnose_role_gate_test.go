@@ -8,6 +8,8 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // alwaysDiagnose/neverDiagnose are diagnoseCallerCheck stubs for the tests
@@ -39,15 +41,15 @@ func TestDenyIfDiagnoseCaller_TableDriven(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := context.Background()
 			if tt.withUUID {
-				ctx = WithSessionUUID(ctx, "caller-uuid")
+				ctx = mcpkit.WithSessionUUID(ctx, "caller-uuid")
 			}
 			res := denyIfDiagnoseCaller(ctx, tt.check, "write_to_session")
 			if tt.wantDenom {
 				require.NotNil(t, res)
-				m := parseResult(t, res)
+				m := mcptest.ParseResult(t, res)
 				assert.False(t, m["success"].(bool))
 				errObj := m["error"].(map[string]interface{})
-				assert.Equal(t, ErrPermissionDenied, errObj["code"])
+				assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 				assert.Contains(t, errObj["message"], "write_to_session")
 			} else {
 				assert.Nil(t, res, "must allow through — this caller was not positively identified as a diagnose session")
@@ -67,21 +69,21 @@ func TestWithDiagnoseGate_SkipsHandler_When_CallerIsDiagnoseSession(t *testing.T
 	handlerCalled := false
 	stubHandler := func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 		handlerCalled = true
-		return okResult(map[string]string{"ok": "yes"}), nil
+		return mcpkit.OkResult(map[string]string{"ok": "yes"}), nil
 	}
 
 	gated := withDiagnoseGate(alwaysDiagnose, "run_command", stubHandler)
-	ctx := WithSessionUUID(context.Background(), "caller-uuid")
-	res, err := gated(ctx, makeToolReq(nil))
+	ctx := mcpkit.WithSessionUUID(context.Background(), "caller-uuid")
+	res, err := gated(ctx, mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
 	assert.False(t, handlerCalled, "the wrapped handler must never run for a positively-identified diagnose caller")
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.False(t, m["success"].(bool))
 
 	// Sanity: the same wrapper lets a non-diagnose caller straight through.
 	handlerCalled = false
 	gated2 := withDiagnoseGate(neverDiagnose, "run_command", stubHandler)
-	_, err = gated2(ctx, makeToolReq(nil))
+	_, err = gated2(ctx, mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
 	assert.True(t, handlerCalled, "a caller not identified as diagnose must reach the wrapped handler")
 }
@@ -99,7 +101,7 @@ func TestWithDiagnoseGate_SkipsHandler_When_CallerIsDiagnoseSession(t *testing.T
 func TestRegisterTerminalTools_GatesRestrictedToolsBehindDiagnoseCheck(t *testing.T) {
 	t.Parallel()
 	th := &terminalHandlers{
-		store:         &stubStore{},
+		store:         &mcptest.StubStore{},
 		scrollback:    makeScrollbackMgr(t),
 		writeLim:      newTokenBucket(10, 10),
 		diagnoseCheck: alwaysDiagnose,
@@ -107,13 +109,13 @@ func TestRegisterTerminalTools_GatesRestrictedToolsBehindDiagnoseCheck(t *testin
 	s := mcpserver.NewMCPServer("test", "0.0.0")
 	registerTerminalTools(s, th)
 
-	ctx := WithSessionUUID(context.Background(), "diagnose-caller-uuid")
+	ctx := mcpkit.WithSessionUUID(context.Background(), "diagnose-caller-uuid")
 	restricted := []string{"write_to_session", "send_control", "run_command", "steer_session"}
 	for _, name := range restricted {
 		t.Run(name, func(t *testing.T) {
 			tool := s.GetTool(name)
 			require.NotNil(t, tool, "tool %q must be registered", name)
-			res, err := tool.Handler(ctx, makeToolReq(map[string]interface{}{
+			res, err := tool.Handler(ctx, mcptest.MakeToolReq(map[string]interface{}{
 				"session_id": "some-session",
 				"input":      "x",
 				"command":    "x",
@@ -121,10 +123,10 @@ func TestRegisterTerminalTools_GatesRestrictedToolsBehindDiagnoseCheck(t *testin
 				"key":        "C",
 			}))
 			require.NoError(t, err)
-			m := parseResult(t, res)
+			m := mcptest.ParseResult(t, res)
 			assert.False(t, m["success"].(bool), "%s must refuse a caller identified as a Diagnose & Nudge session", name)
 			errObj := m["error"].(map[string]interface{})
-			assert.Equal(t, ErrPermissionDenied, errObj["code"], "%s", name)
+			assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"], "%s", name)
 		})
 	}
 }
@@ -134,17 +136,17 @@ func TestRegisterTerminalTools_GatesRestrictedToolsBehindDiagnoseCheck(t *testin
 // resume_session, which lives in the separate lifecycleHandlers struct.
 func TestRegisterLifecycleTools_GatesResumeSessionBehindDiagnoseCheck(t *testing.T) {
 	t.Parallel()
-	lh := &lifecycleHandlers{store: &stubStore{}, diagnoseCheck: alwaysDiagnose}
+	lh := &lifecycleHandlers{store: &mcptest.StubStore{}, diagnoseCheck: alwaysDiagnose}
 	s := mcpserver.NewMCPServer("test", "0.0.0")
 	registerLifecycleTools(s, lh)
 
 	tool := s.GetTool("resume_session")
 	require.NotNil(t, tool)
-	ctx := WithSessionUUID(context.Background(), "diagnose-caller-uuid")
-	res, err := tool.Handler(ctx, makeToolReq(map[string]interface{}{"session_id": "some-session"}))
+	ctx := mcpkit.WithSessionUUID(context.Background(), "diagnose-caller-uuid")
+	res, err := tool.Handler(ctx, mcptest.MakeToolReq(map[string]interface{}{"session_id": "some-session"}))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.False(t, m["success"].(bool), "resume_session must refuse a caller identified as a Diagnose & Nudge session")
 	errObj := m["error"].(map[string]interface{})
-	assert.Equal(t, ErrPermissionDenied, errObj["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 }

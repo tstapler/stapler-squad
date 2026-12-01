@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/nudgeoutcomes"
@@ -28,7 +30,7 @@ func nudgeGateFixture(t *testing.T, gate NudgeGate) (*diagnoseHandlers, *instanc
 	t.Helper()
 	target := instance.NewStartedInstanceForTest(t, "nudge-gate-target", &recordingPM{})
 	live := &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{"target-1": target}}
-	return &diagnoseHandlers{storage: newTestBacklogStorage(t), live: live, nudgeGate: gate}, target
+	return &diagnoseHandlers{storage: mcptest.NewTestBacklogStorage(t), live: live, nudgeGate: gate}, target
 }
 
 func TestResolveNudgeTarget_should_PassTheLiveTargetToTheGateAndReturnIt_When_TheGateAllows(t *testing.T) {
@@ -53,8 +55,8 @@ func TestResolveNudgeTarget_should_RefuseWithPermissionDenied_When_TheGateRefuse
 
 	require.NotNil(t, res)
 	assert.Nil(t, got)
-	errObj := parseResult(t, res)["error"].(map[string]interface{})
-	assert.Equal(t, ErrPermissionDenied, errObj["code"])
+	errObj := mcptest.ParseResult(t, res)["error"].(map[string]interface{})
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 	assert.Contains(t, errObj["message"], "pane is not idle")
 }
 
@@ -69,8 +71,8 @@ func TestResolveNudgeTarget_should_ReportInternalError_When_TheGateErrorsBecause
 
 	require.NotNil(t, res)
 	assert.Nil(t, got)
-	errObj := parseResult(t, res)["error"].(map[string]interface{})
-	assert.Equal(t, ErrInternalError, errObj["code"])
+	errObj := mcptest.ParseResult(t, res)["error"].(map[string]interface{})
+	assert.Equal(t, mcpkit.ErrInternalError, errObj["code"])
 	assert.Contains(t, errObj["message"], "context canceled")
 }
 
@@ -82,8 +84,8 @@ func TestResolveNudgeTarget_should_FailClosed_When_NoGateIsWired(t *testing.T) {
 
 	require.NotNil(t, res)
 	assert.Nil(t, got)
-	errObj := parseResult(t, res)["error"].(map[string]interface{})
-	assert.Equal(t, ErrInternalError, errObj["code"])
+	errObj := mcptest.ParseResult(t, res)["error"].(map[string]interface{})
+	assert.Equal(t, mcpkit.ErrInternalError, errObj["code"])
 }
 
 func TestNewDiagnoseHandlers_should_CarryTheConfiguredNudgeGate(t *testing.T) {

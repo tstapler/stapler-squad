@@ -1466,6 +1466,8 @@ linters:
             - github.com/tstapler/stapler-squad/log
             - github.com/tstapler/stapler-squad/pkg/events
             - github.com/tstapler/stapler-squad/pkg/localtoken
+            - github.com/tstapler/stapler-squad/server/mcp/backlogtools$
+            - github.com/tstapler/stapler-squad/server/mcp/mcpkit$
             - github.com/tstapler/stapler-squad/server/wakes
             - github.com/tstapler/stapler-squad/session
             - github.com/tstapler/stapler-squad/session/backlog/pipeline
@@ -1478,10 +1480,9 @@ linters:
             - github.com/tstapler/stapler-squad/session/writelease
             - github.com/tstapler/stapler-squad/session/itemlink
             - github.com/tstapler/stapler-squad/session/nudgeoutcomes
-            - github.com/tstapler/stapler-squad/session/terminalstate
             - github.com/tstapler/stapler-squad/session/workspacepeers
           # Belt and braces: this row's allow matching is order-dependent (verified, mechanism not read),
-          # so the exact import set in server/mcp/import_set_guard_test.go is the dependable control.
+          # so the exact import sets in server/mcp/import_set_guard_test.go is the dependable control.
           deny:
             - pkg: github.com/tstapler/stapler-squad/server/services
               desc: "M4b-5: the session tools take the SessionRPC ports; the composition root supplies the service (covers backlogflow and backlogsvc too)"
@@ -1489,6 +1490,59 @@ linters:
               desc: "M4b-1: the flow tools take the FlowService port; the composition root supplies the service"
             - pkg: github.com/tstapler/stapler-squad/server/services/backlogsvc
               desc: "M4b-3: the backlog tools take the BacklogRPC port; the composition root supplies the service"
+        # server/mcp/mcpkit: result types, caller identity and the ports the tool families share.
+        isolate_server_mcp_mcpkit:
+          list-mode: strict
+          files:
+            - "**/server/mcp/mcpkit/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/mark3labs/mcp-go/mcp
+            - github.com/mark3labs/mcp-go/server
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/wakes$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/itemlink$
+          deny:
+            - pkg: github.com/tstapler/stapler-squad/server/services
+              desc: "the composition root supplies services through ports"
+        # server/mcp/backlogtools: the backlog, stuck-report and guidance tools.
+        isolate_server_mcp_backlogtools:
+          list-mode: strict
+          files:
+            - "**/server/mcp/backlogtools/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - github.com/mark3labs/mcp-go/mcp
+            - github.com/mark3labs/mcp-go/server
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/events$
+            - github.com/tstapler/stapler-squad/server/mcp/mcpkit$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/hostclaim$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/itemlink$
+            - github.com/tstapler/stapler-squad/session/terminalstate$
+          deny:
+            - pkg: github.com/tstapler/stapler-squad/server/services
+              desc: "the composition root supplies services through ports"
         no_ioutil:
           files:
             - "$all"
