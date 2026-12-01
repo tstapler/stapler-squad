@@ -1,6 +1,7 @@
-package backlogsvc
+package triage
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,7 +13,7 @@ import (
 
 // Characterisation of the headless-caller wiring (SetHeadlessPool,
 // SetBackendSelector, SetGeminiCaller) and the resolveHeadlessCaller branches
-// not covered by the Story 2.3.1 tests in backlog_service_test.go.
+// not covered by the Story 2.3.1 tests below.
 
 // fakeSelectorBackend is a registrable headless.Backend for Selector tests.
 type fakeSelectorBackend struct {
@@ -23,9 +24,9 @@ type fakeSelectorBackend struct {
 func (f *fakeSelectorBackend) Name() string                { return f.name }
 func (f *fakeSelectorBackend) Capabilities() headless.Caps { return headless.Caps{} }
 
-func newHeadlessCallersSvc(t *testing.T) (*BacklogService, *fakeHeadlessPool) {
+func newHeadlessCallersSvc(t *testing.T) (*TriageHandlers, *fakeHeadlessPool) {
 	t.Helper()
-	svc := NewBacklogService(svctest.CreateTestStorage(t), nil, nil, nil, nil, nil)
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
 	pool := &fakeHeadlessPool{}
 	svc.SetHeadlessPool(pool)
 	return svc, pool
@@ -53,7 +54,7 @@ func TestSetGeminiCaller_should_IgnoreNilAndRegisterNonNil(t *testing.T) {
 
 func TestSetGeminiCaller_should_CreateMapWhenPoolNeverSet(t *testing.T) {
 	t.Parallel()
-	svc := NewBacklogService(svctest.CreateTestStorage(t), nil, nil, nil, nil, nil)
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
 	g := &headless.GeminiCaller{}
 	svc.SetGeminiCaller(g)
 	assert.Same(t, headless.PoolClient(g), svc.headlessCallers["gemini"])
@@ -145,7 +146,7 @@ func TestResolveHeadlessCaller_should_SkipSelector_When_ProgramIsNotKnownBackend
 
 func TestResolveHeadlessCaller_should_ReturnDefaultCallerWithoutFallback_When_PoolNeverSetAndProgramIsClaude(t *testing.T) {
 	t.Parallel()
-	svc := NewBacklogService(svctest.CreateTestStorage(t), nil, nil, nil, nil, nil)
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
 
 	caller, configured, reason := svc.resolveHeadlessCaller("claude", "item-1", "triage")
 	assert.Nil(t, caller, "no pool wired: the default claude caller is the (nil) headlessPool")
@@ -166,4 +167,87 @@ func TestResolveHeadlessCaller_should_PassPerStageFeatureKeyToSelector(t *testin
 		require.Equal(t, "unsupported_program", reason)
 	}
 	assert.Equal(t, []string{"triage", "review"}, seen, "selector must see each stage as its feature key")
+}
+
+// fakeAvailabilityCaller is a headless.PoolClient stub that also implements
+// availabilityChecker, for exercising resolveHeadlessCaller's call-time
+// re-probe branch independently of the real GeminiCaller.
+type fakeAvailabilityCaller struct {
+	available bool
+}
+
+func TestResolveHeadlessCaller_should_ReturnClaudePool_When_ProgramIsEmptyOrClaude(t *testing.T) {
+	t.Parallel()
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
+	claudePool := &fakeHeadlessPool{}
+	svc.SetHeadlessPool(claudePool)
+
+	for _, program := range []string{"", "claude"} {
+		caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller(program, "item-1", "triage")
+		assert.Same(t, headless.PoolClient(claudePool), caller, "program %q must resolve to the claude pool directly, no map lookup", program)
+		assert.Empty(t, configuredProgram)
+		assert.Empty(t, fallbackReason)
+	}
+}
+
+func TestResolveHeadlessCaller_should_ReturnRegisteredCaller_When_ProgramIsKnownAndAvailable(t *testing.T) {
+	t.Parallel()
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
+	claudePool := &fakeHeadlessPool{}
+	svc.SetHeadlessPool(claudePool)
+	gemini := &fakeAvailabilityCaller{available: true}
+	svc.headlessCallers["gemini"] = gemini
+
+	caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller("gemini", "item-1", "triage")
+	assert.Same(t, headless.PoolClient(gemini), caller)
+	assert.Empty(t, configuredProgram, "no fallback occurred, so configuredProgram must be empty")
+	assert.Empty(t, fallbackReason)
+}
+
+func TestResolveHeadlessCaller_should_FallBackToClaudeWithUnsupportedReason_When_ProgramIsUnknown(t *testing.T) {
+	// Deliberately not t.Parallel() — see captureLogs' doc comment: a parallel
+	// sibling logging during this window would write into this test's buffer.
+	buf := svctest.CaptureLogs(t)
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
+	claudePool := &fakeHeadlessPool{}
+	svc.SetHeadlessPool(claudePool)
+	// Gemini deliberately not wired — models the pre-Epic-3.1 state, or any
+	// other program name that was never registered.
+
+	caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller("gemini", "item-1", "triage")
+	assert.Same(t, headless.PoolClient(claudePool), caller)
+	assert.Equal(t, "gemini", configuredProgram)
+	assert.Equal(t, "unsupported_program", fallbackReason)
+	assert.Contains(t, buf.String(), "unsupported headless program")
+	assert.Contains(t, buf.String(), "program=gemini")
+}
+
+// TestResolveHeadlessCaller_should_FallBackToClaudeWithFallbackReason_When_ProgramAvailableAtWireTimeButGoneAtCallTime
+// models Story 2.3.1's Blocker-#3 fix: a program registered at server-startup
+// wiring time can still be gone (uninstalled) by the time a later call
+// actually resolves it, so availability must be re-checked at call time, not
+// only trusted from the map lookup succeeding.
+func TestResolveHeadlessCaller_should_FallBackToClaudeWithFallbackReason_When_ProgramAvailableAtWireTimeButGoneAtCallTime(t *testing.T) {
+	// Deliberately not t.Parallel() — see captureLogs' doc comment: a parallel
+	// sibling logging during this window would write into this test's buffer.
+	buf := svctest.CaptureLogs(t)
+	svc := newTestHandlers(t, svctest.CreateTestStorage(t))
+	claudePool := &fakeHeadlessPool{}
+	svc.SetHeadlessPool(claudePool)
+	gemini := &fakeAvailabilityCaller{available: false}
+	svc.headlessCallers["gemini"] = gemini
+
+	caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller("gemini", "item-1", "triage")
+	assert.Same(t, headless.PoolClient(claudePool), caller)
+	assert.Equal(t, "gemini", configuredProgram)
+	assert.Equal(t, "gemini_unavailable", fallbackReason, "distinct from the unknown-program case's unsupported_program reason")
+	assert.Contains(t, buf.String(), "headless program unavailable")
+}
+
+func (f *fakeAvailabilityCaller) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, _ headless.CallOptions, _ headless.CostSink) (string, error) {
+	return "", nil
+}
+
+func (f *fakeAvailabilityCaller) Available() bool {
+	return f.available
 }

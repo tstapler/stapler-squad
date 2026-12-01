@@ -1,4 +1,4 @@
-package backlogsvc
+package triage
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func cleanKnownRepoPaths(in []string) []string {
 // Connect error — the response's error field signals a fallback to
 // CreateBacklogItemFromChat.
 // +api: backlog:parse-item-intent
-func (s *BacklogService) ParseBacklogItemIntent(
+func (h *TriageHandlers) ParseBacklogItemIntent(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ParseBacklogItemIntentRequest],
 ) (*connect.Response[sessionv1.ParseBacklogItemIntentResponse], error) {
@@ -65,7 +65,7 @@ func (s *BacklogService) ParseBacklogItemIntent(
 	if message == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("message is required"))
 	}
-	if s.headlessPool == nil {
+	if h.headlessPool == nil {
 		return parseIntentFailure("LLM parsing is unavailable in this deployment"), nil
 	}
 
@@ -74,7 +74,7 @@ func (s *BacklogService) ParseBacklogItemIntent(
 	callCtx, cancel := context.WithTimeout(ctx, backlogIntentCallBudget)
 	defer cancel()
 
-	raw, callErr := s.headlessPool.CallBlocking(callCtx,
+	raw, callErr := h.headlessPool.CallBlocking(callCtx,
 		headless.FeatureKeyBacklogIntentParse,
 		backlogaux.BuildBacklogIntentSystemPrompt(),
 		backlogaux.BuildBacklogIntentUserPrompt(message, strings.TrimSpace(req.Msg.RepoPath), knownRepoPaths),

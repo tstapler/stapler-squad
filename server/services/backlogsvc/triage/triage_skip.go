@@ -1,6 +1,6 @@
-package backlogsvc
+package triage
 
-// backlog_service_triage_skip.go — cost-reduction policy for automatic triage: which model a
+// triage_skip.go — cost-reduction policy for automatic triage: which model a
 // triage call runs on, and when an automatic trigger is skipped instead of spending an
 // agentic call. Manual TriggerTriage (incl. feedback refine) never consults the skip rules.
 
@@ -71,9 +71,9 @@ func itemTriageInputHash(item *backlogdto.BacklogItemData) string {
 	return triageInputHash(item.Title, item.Description, criteria)
 }
 
-// newItemTriageSkipReason returns why a freshly created item needs no triage call ("" = run):
+// NewItemTriageSkipReason returns why a freshly created item needs no triage call ("" = run):
 // it already carries acceptance criteria or an approved plan.
-func newItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
+func NewItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
 	if criteria, _ := item.AcceptanceCriteria.Parse(); len(criteria) > 0 {
 		return "item already has acceptance criteria"
 	}
@@ -83,9 +83,9 @@ func newItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
 	return ""
 }
 
-// unchangedRetriageSkipReason returns why re-triaging is pointless ("" = run): the last
+// UnchangedRetriageSkipReason returns why re-triaging is pointless ("" = run): the last
 // completed triage result was produced from input identical to the item's current content.
-func unchangedRetriageSkipReason(item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) string {
+func UnchangedRetriageSkipReason(item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) string {
 	prior, ok := findPriorTriageResult(sessions)
 	if !ok || prior.InputHash == "" || prior.InputHash != itemTriageInputHash(item) {
 		return ""
@@ -95,33 +95,33 @@ func unchangedRetriageSkipReason(item *backlogdto.BacklogItemData, sessions []ba
 
 // IsRetriagePointless implements session.TriageRespawner (crossing the
 // session/server-services package boundary the same way IsTriageLive does):
-// it reports whether itemID would hit unchangedRetriageSkipReason right now,
+// it reports whether itemID would hit UnchangedRetriageSkipReason right now,
 // so session.BacklogLifecycleListener's orphaned-triage reconciler can treat it
 // as a deterministic dead end — see TriageRespawner's doc comment for why that
 // matters. Best-effort: a lookup failure returns false (not pointless) rather
 // than block the retry, matching this file's other skip checks' fail-open style.
-func (s *BacklogService) IsRetriagePointless(ctx context.Context, itemID string) bool {
-	if s.storage == nil {
+func (h *TriageHandlers) IsRetriagePointless(ctx context.Context, itemID string) bool {
+	if h.storage == nil {
 		return false
 	}
-	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
 		return false
 	}
-	sessions, err := s.storage.ListItemSessions(ctx, itemID)
+	sessions, err := h.storage.ListItemSessions(ctx, itemID)
 	if err != nil {
 		return false
 	}
-	return unchangedRetriageSkipReason(item, sessions) != ""
+	return UnchangedRetriageSkipReason(item, sessions) != ""
 }
 
-// recordTriageSkip makes a skip visible on the item (activity note) and in the log.
+// RecordTriageSkip makes a skip visible on the item (activity note) and in the log.
 // Idempotent: the orphan sweeper can re-reach the same skip every tick, so an identical
 // latest gate note is not repeated.
-func (s *BacklogService) recordTriageSkip(ctx context.Context, itemID, reason string) {
+func (h *TriageHandlers) RecordTriageSkip(ctx context.Context, itemID, reason string) {
 	log.Info("[TriageGate] triage skipped", "item", itemID, "reason", reason)
 	msg := "Triage skipped: " + reason + ". Trigger triage manually to override."
-	if notes, err := s.storage.ListActivityNotesForItem(ctx, itemID); err == nil {
+	if notes, err := h.storage.ListActivityNotesForItem(ctx, itemID); err == nil {
 		for i := len(notes) - 1; i >= 0; i-- {
 			if notes[i].AuthorSessionTitle == triageGateNoteAuthor {
 				if notes[i].Message == msg {
@@ -131,7 +131,7 @@ func (s *BacklogService) recordTriageSkip(ctx context.Context, itemID, reason st
 			}
 		}
 	}
-	if err := s.storage.AppendActivityNote(ctx, itemID, "", triageGateNoteAuthor, msg); err != nil {
+	if err := h.storage.AppendActivityNote(ctx, itemID, "", triageGateNoteAuthor, msg); err != nil {
 		log.Warn("[TriageGate] failed to record skip note", "item", itemID, "error", err)
 	}
 }

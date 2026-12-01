@@ -1240,6 +1240,42 @@ linters:
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/markerstore$
+        # backlogsvc/triage holds the headless triage, re-review, chat and intent handlers BacklogService embeds; it never imports backlogsvc or the services hub.
+        isolate_triage:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/triage/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/events$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/server/services/itemsessions$
+            - github.com/tstapler/stapler-squad/server/services/notify$
+            - github.com/tstapler/stapler-squad/server/services/secretscan$
+            - github.com/tstapler/stapler-squad/server/services/sessionports$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/autonomous$
+            - github.com/tstapler/stapler-squad/session/backlog$
+            - github.com/tstapler/stapler-squad/session/backlog/liveness$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/backlogaux$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/headless$
+            - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/pipelinemode$
+            - github.com/tstapler/stapler-squad/session/repopath$
+            - github.com/tstapler/stapler-squad/session/scrollback$
+            - github.com/tstapler/stapler-squad/session/stagecfg$
         # sessionports holds the session-control ports; it never imports the services hub.
         isolate_sessionports:
           list-mode: strict
@@ -1978,11 +2014,10 @@ linters:
             - "!**/server/services/backlogsvc/reads/query.go"
             - "!**/server/services/backlogsvc/backlog_service_lifecycle.go"
             - "!**/server/services/backlogsvc/backlog_service_triage.go"
-            - "!**/server/services/backlogsvc/backlog_service_headless_run.go"
-            # TriggerTriage's ent.IsNotFound check moved here from
-            # backlog_service_triage.go above (2026-09-12 hotspot split) — same
-            # pre-existing usage, not newly introduced.
-            - "!**/server/services/backlogsvc/backlog_service_trigger_triage.go"
+            # TriggerReReview's and TriggerTriage's ent.IsNotFound checks moved to
+            # the triage leaf — same pre-existing usage, not newly introduced.
+            - "!**/server/services/backlogsvc/triage/headless_run.go"
+            - "!**/server/services/backlogsvc/triage/trigger_triage.go"
             - "!**/server/services/session_service.go"
             # Newly surfaced (2026-08-23) by fixing the files: glob bug above — this rule was
             # silently matching 0 files in server/services/ before the fix, so these pre-existing
@@ -2250,6 +2285,10 @@ linters:
         text: "ent\\.IsNotFound"
       # The query RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.
       - path: "server/services/backlogsvc/reads/query\\.go"
+        linters: [forbidigo]
+        text: "ent\\.IsNotFound"
+      # TriggerTriage and TriggerReReview moved out of backlog_service_*.go with the same ent.IsNotFound checks.
+      - path: "server/services/backlogsvc/triage/(headless_run|trigger_triage)\\.go"
         linters: [forbidigo]
         text: "ent\\.IsNotFound"
       # The ship RPCs moved out of backlog_service_*.go with the same ent.IsNotFound checks.

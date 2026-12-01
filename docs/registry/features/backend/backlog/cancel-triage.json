@@ -5,11 +5,11 @@
   "method": "CancelTriage",
   "protoFile": "proto/session/v1/backlog.proto",
   "markerFound": true,
-  "handlerFile": "server/services/backlogsvc/backlog_service_trigger_triage.go",
+  "handlerFile": "server/services/backlogsvc/triage/trigger_triage.go",
   "tested": true,
   "testIds": [
     "TestCancelTriage_should_EndRunningSessionAndReportCancelled_When_TriageIsActive",
     "TestCancelTriage_should_ReportNotCancelled_When_NoTriageSessionRunning"
   ],
-  "lastModified": "2026-11-04T19:49:24.282436485-08:00"
+  "lastModified": "2026-12-01T04:45:08.628772427-08:00"
 }

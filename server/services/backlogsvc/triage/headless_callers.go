@@ -1,4 +1,4 @@
-package backlogsvc
+package triage
 
 import (
 	"slices"
@@ -10,22 +10,22 @@ import (
 // SetHeadlessPool wires the headless pool for autonomous triage calls and
 // registers it in headlessCallers under "claude" — the fallback target every
 // resolveHeadlessCaller branch degrades to.
-func (s *BacklogService) SetHeadlessPool(pool headless.PoolClient) {
-	s.headlessPool = pool
-	if s.headlessCallers == nil {
-		s.headlessCallers = make(map[string]headless.PoolClient)
+func (h *TriageHandlers) SetHeadlessPool(pool headless.PoolClient) {
+	h.headlessPool = pool
+	if h.headlessCallers == nil {
+		h.headlessCallers = make(map[string]headless.PoolClient)
 	}
-	s.headlessCallers["claude"] = pool
+	h.headlessCallers["claude"] = pool
 }
 
 // SetBackendSelector routes the default headless client (empty stage program)
 // and every known backend name through sel, so per-feature settings and
 // capability/availability fallback apply. headlessCallers["claude"] keeps the
 // raw pool so a stage explicitly configured "claude" is never re-routed.
-func (s *BacklogService) SetBackendSelector(sel *headless.Selector) {
-	s.backendSelector = sel
+func (h *TriageHandlers) SetBackendSelector(sel *headless.Selector) {
+	h.backendSelector = sel
 	if sel != nil {
-		s.headlessPool = &headless.SelectingClient{Selector: sel}
+		h.headlessPool = &headless.SelectingClient{Selector: sel}
 	}
 }
 
@@ -36,14 +36,14 @@ func (s *BacklogService) SetBackendSelector(sel *headless.Selector) {
 // at startup — see server/dependencies.go) is caught by this ordinary nil
 // check: wrapping a typed nil pointer in an interface first would make an
 // interface-level `== nil` check pass a non-nil caller through by mistake.
-func (s *BacklogService) SetGeminiCaller(caller *headless.GeminiCaller) {
+func (h *TriageHandlers) SetGeminiCaller(caller *headless.GeminiCaller) {
 	if caller == nil {
 		return
 	}
-	if s.headlessCallers == nil {
-		s.headlessCallers = make(map[string]headless.PoolClient)
+	if h.headlessCallers == nil {
+		h.headlessCallers = make(map[string]headless.PoolClient)
 	}
-	s.headlessCallers["gemini"] = caller
+	h.headlessCallers["gemini"] = caller
 }
 
 // availabilityChecker is satisfied by a headless.PoolClient that can re-probe
@@ -65,32 +65,32 @@ type availabilityChecker interface {
 // overwhelmingly common case and skips the map lookup and availability probe
 // entirely). itemID/stage are for the log line and are not otherwise
 // interpreted.
-func (s *BacklogService) resolveHeadlessCaller(program, itemID, stage string) (caller headless.PoolClient, configuredProgram, fallbackReason string) {
+func (h *TriageHandlers) resolveHeadlessCaller(program, itemID, stage string) (caller headless.PoolClient, configuredProgram, fallbackReason string) {
 	if program == "claude" {
-		if raw, ok := s.headlessCallers["claude"]; ok {
+		if raw, ok := h.headlessCallers["claude"]; ok {
 			return raw, "", ""
 		}
 	}
 	if program == "" || program == "claude" {
-		return s.headlessPool, "", ""
+		return h.headlessPool, "", ""
 	}
-	if s.backendSelector != nil && slices.Contains(headless.KnownBackendNames(), program) {
-		_, res := s.backendSelector.Resolve(headless.FeatureKey(stage), program, headless.Caps{})
+	if h.backendSelector != nil && slices.Contains(headless.KnownBackendNames(), program) {
+		_, res := h.backendSelector.Resolve(headless.FeatureKey(stage), program, headless.Caps{})
 		reason := res.FallbackReason
 		if reason != "" {
 			log.Warn("[PipelineEngine] headless program fell back", "program", program, "item", itemID, "stage", stage, "reason", reason)
-			return &headless.SelectingClient{Selector: s.backendSelector}, program, reason
+			return &headless.SelectingClient{Selector: h.backendSelector}, program, reason
 		}
-		return &headless.SelectingClient{Selector: s.backendSelector, StageProgram: program}, "", ""
+		return &headless.SelectingClient{Selector: h.backendSelector, StageProgram: program}, "", ""
 	}
-	found, ok := s.headlessCallers[program]
+	found, ok := h.headlessCallers[program]
 	if !ok {
 		log.Warn("[PipelineEngine] unsupported headless program", "program", program, "item", itemID, "stage", stage, "fallback", "claude")
-		return s.headlessPool, program, "unsupported_program"
+		return h.headlessPool, program, "unsupported_program"
 	}
 	if ac, ok := found.(availabilityChecker); ok && !ac.Available() {
 		log.Warn("[PipelineEngine] headless program unavailable", "program", program, "item", itemID, "stage", stage, "fallback", "claude")
-		return s.headlessPool, program, program + "_unavailable"
+		return h.headlessPool, program, program + "_unavailable"
 	}
 	return found, "", ""
 }
