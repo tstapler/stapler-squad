@@ -5,7 +5,7 @@ import { useState } from "react";
 import { parseSignInLink } from "@/lib/auth/signInCommand";
 import { assignLocation } from "@/lib/nav";
 import { SignInCommand } from "@/components/auth/SignInCommand";
-import { actionButton, hintText, nameInput, nameLabel, nameRow, quietButton, statusText } from "@/components/auth/authSurface.css";
+import { actionButton, hintText, nameLabel, nameRow, quietButton, statusText } from "@/components/auth/authSurface.css";
 import * as styles from "./login.css";
 
 const BAD_LINK_HINT = "That doesn't look like a sign-in link from this page. Copy the whole link the command printed.";
@@ -36,7 +36,7 @@ export function SignInSteps({ onCheck, checking, checkMessage }: SignInStepsProp
   return (
     <ol className={styles.steps}>
       <li className={styles.step}>
-        Run this in a terminal on the workspace
+        Run this in a terminal on your computer
         <div className={styles.stepBody}>
           <SignInCommand testId="signin-command" />
         </div>
@@ -50,8 +50,7 @@ export function SignInSteps({ onCheck, checking, checkMessage }: SignInStepsProp
             <div className={styles.pasteRow}>
               <input
                 id="paste-sign-in-link"
-                className={nameInput}
-                style={{ flex: "1 1 12rem", width: "auto" }}
+                className={styles.pasteInput}
                 value={pasted}
                 autoComplete="off"
                 spellCheck={false}
@@ -95,7 +94,7 @@ export function SignInSteps({ onCheck, checking, checkMessage }: SignInStepsProp
 export function PhoneHint() {
   return (
     <p className={hintText} data-testid="phone-hint">
-      On a phone? You can&apos;t run step 1 here. Run step 1 on a computer, then paste the link here.
+      On a phone? Use a computer for step 1, then paste the link here. If you have no other device you cannot sign in on this phone yet.
     </p>
   );
 }

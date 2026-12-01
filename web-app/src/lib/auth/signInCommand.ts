@@ -5,12 +5,12 @@ export const WORKSPACE_PLACEHOLDER = "WORKSPACE_NAME";
 export const DEFAULT_HEADER_PATH = ".stapler-squad/auth/local-api-token.header";
 export const WORKSPACE_LABEL_KEY = "stapler-squad.workspace-label";
 
-/** The loopback address the mint runs against on the workspace. */
+/** Loopback mint address on the workspace. Assumes the default port: the server cannot tell the page its port today. */
 const LOCAL_MINT_URL = "http://localhost:8543/auth/local-login/code";
 
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]{1,5})?$/;
-const HEADER_HINT_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,200}$/;
+const HEADER_HINT_PATTERN = /^[A-Za-z0-9._][A-Za-z0-9._/-]{0,200}\.header$/;
 const CODE_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 const UNSAFE_LINK_CHARS = /[\u0000- \u007f]/;
 const LOGIN_PATH = "/auth/local-login";
@@ -49,8 +49,12 @@ export function signInCommand(origin: string, workspaceLabel?: string, headerHin
   const label = workspaceLabel !== undefined && isValidWorkspaceLabel(workspaceLabel) ? workspaceLabel : WORKSPACE_PLACEHOLDER;
   const headerPath = safeHeaderHint(headerHint) ?? DEFAULT_HEADER_PATH;
   const mint = `curl -fsS -X POST -H @"$HOME/${headerPath}" ${LOCAL_MINT_URL}`;
-  const extractCode = String.raw`sed "s/.*\"code\":\"//;s/\".*//"`;
-  const remote = `echo "${origin}${LOGIN_PATH}?code=$(${mint} | ${extractCode})"`;
+  // sed prints only a well-formed code and tr strips anything else, so an error body never becomes a link.
+  const extractCode = String.raw`sed -n "s/.*\"code\":\"\([A-Za-z0-9_-]*\)\".*/\1/p" | tr -cd "A-Za-z0-9_-"`;
+  const link = `${origin}${LOGIN_PATH}?code=$code`;
+  const remote =
+    `code=$(${mint} | ${extractCode}); ` +
+    `[ -n "$code" ] && echo "${link}" || { echo "Could not mint a sign-in link" >&2; exit 1; }`;
   return `work ssh ${label} -- ${shQuote(remote)}`;
 }
 

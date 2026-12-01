@@ -4,8 +4,9 @@ import type { AuthMethod } from "./passkey";
 const HOUR = 3600;
 /** Above this, the countdown is noise: show plain "Signed in". */
 export const COUNTDOWN_MAX_SECONDS = 48 * HOUR;
-/** At or below this the session is "ending soon" (the banner's first threshold). */
-export const SOON_SECONDS = 600;
+export { SOON_SECONDS } from "./expiryWarning";
+
+export const AUTH_MENU_ID = "auth-menu";
 
 export function methodLabel(method: AuthMethod | undefined): { long: string; short: string | null } {
   switch (method) {

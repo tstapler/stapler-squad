@@ -87,3 +87,21 @@ describe("auth surface token contrast", () => {
     expect(borderOnCard).toBeGreaterThanOrEqual(NON_TEXT);
   });
 });
+
+describe("focus rings on warning surfaces", () => {
+  const COMPONENTS = path.resolve(STYLES, "../components/auth");
+
+  it.each(THEME_NAMES)("ux65_should_KeepRingAtLeast3to1OnWarningBg_When_%sTokensComposited", (theme) => {
+    const block = themeBlock(theme);
+    const surface = over(tokenValue(block, "warningBg"), tokenValue(block, "cardBackground"));
+
+    expect(contrast(tokenValue(block, "warningText"), surface)).toBeGreaterThanOrEqual(NON_TEXT);
+    // primary on warningBg is 2.98:1 in the dark theme, which is why the ring does not use it.
+  });
+
+  it.each(["ExpiryBanner.css.ts", "SessionExpiredOverlay.css.ts"])("ux65_should_DrawTheRingWithWarningText_When_%sRead", (file) => {
+    const source = fs.readFileSync(path.join(COMPONENTS, file), "utf-8");
+
+    expect(source).toMatch(/const focusRing = \{ outline: `2px solid \$\{vars\.color\.warningText\}`/);
+  });
+});

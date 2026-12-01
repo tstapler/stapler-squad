@@ -19,7 +19,9 @@ let reload: jest.SpyInstance;
 function Page() {
   return (
     <>
-      <input aria-label="Omnibar" defaultValue="fix login bug" />
+      <main data-testid="page">
+        <input aria-label="Omnibar" defaultValue="fix login bug" />
+      </main>
       <SessionExpiredOverlay />
     </>
   );
@@ -47,8 +49,9 @@ afterEach(() => reload.mockRestore());
 
 describe("SessionExpiredOverlay", () => {
   it("SessionExpiredOverlay_should_OpenAndKeepDraft_When_401OnInteractivePage", () => {
-    const { container } = render(<Page />);
+    render(<Page />);
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByTestId("page")).not.toHaveAttribute("inert");
 
     expire();
 
@@ -61,7 +64,7 @@ describe("SessionExpiredOverlay", () => {
     expect(fallback).not.toHaveBeenCalled();
     expect(assignedLocations).toEqual([]);
     expect(window.location.pathname).toBe("/sessions/abc");
-    expect(container.querySelector("[inert]")).toBeNull();
+    expect(screen.getByTestId("page")).toHaveAttribute("inert");
   });
 
   it("SessionExpiredOverlay_should_OpenOnce_When_ConfirmedClockExpiryOnWsOnlyPage", () => {
@@ -135,6 +138,7 @@ describe("SessionExpiredOverlay", () => {
     await userEvent.click(screen.getByRole("button", { name: "Keep looking at the page" }));
 
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(screen.getByTestId("page")).not.toHaveAttribute("inert");
     expect(screen.getByTestId("session-expired-bar")).toHaveTextContent("Session ended.");
     expect(screen.getByLabelText("Omnibar")).toHaveValue("fix login bug");
     expect(omnibar).toHaveFocus();
@@ -142,6 +146,7 @@ describe("SessionExpiredOverlay", () => {
     await userEvent.click(screen.getByRole("button", { name: "Sign in again" }));
 
     expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
+    expect(screen.getByTestId("page")).toHaveAttribute("inert");
     fireEvent.keyDown(dialog(), { key: "Escape" });
     expect(screen.getByTestId("session-expired-bar")).toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).toBeNull();

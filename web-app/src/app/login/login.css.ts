@@ -1,5 +1,6 @@
 import { style } from "@vanilla-extract/css";
 import { vars } from "@/styles/theme.css";
+import { nameInput } from "@/components/auth/authSurface.css";
 
 const focusRing = { outline: `2px solid ${vars.color.primary}`, outlineOffset: "2px" };
 
@@ -162,6 +163,8 @@ export const pasteRow = style({
   gap: "0.5rem",
   alignItems: "stretch",
 });
+
+export const pasteInput = style([nameInput, { flex: "1 1 12rem", width: "auto" }]);
 
 export const noticeInfo = style({
   display: "flex",

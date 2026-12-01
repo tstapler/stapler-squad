@@ -57,6 +57,51 @@ describe("signInCommand under a real shell", () => {
     }
   });
 
+  it.each([
+    ["an error body", '{"error":"nope"}'],
+    ["an empty body", ""],
+    ["a code with unsafe characters", '{"code":"a;b"}'],
+  ])("signInCommand_should_FailWithoutALink_When_MintReturns %s", (_name, body) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signin-bad-mint-"));
+    try {
+      fs.writeFileSync(path.join(dir, "curl"), `#!/bin/sh\nprintf '%s' '${body}'\n`, { mode: 0o755 });
+      const cmd = signInCommand(ORIGIN, "ws1") as string;
+      const remote = cmd.slice("work ssh ws1 -- ".length);
+
+      const result = spawnSync("sh", ["-c", `eval ${remote}`], { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe("");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("signInCommand_should_PassExactlyFourArgsAndRunNothingElse_When_LabelHintOrOriginIsHostile", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "signin-fake-work-"));
+    const marker = path.join(dir, "PWNED");
+    try {
+      fs.writeFileSync(path.join(dir, "work"), '#!/bin/sh\nprintf "%s\\n" "$#" "$1" "$2" "$3" > "$FAKE_WORK_OUT"\n', { mode: 0o755 });
+      const labels = ["a'b", "$(touch PWNED)", "`touch PWNED`", "a;touch PWNED", "a b", "-N", "--", "ws\u2019x"];
+      const hints = ["a'b.header", "$(touch PWNED).header", "../x.header", "/etc/x.header", "a b.header", "x"];
+      const cases: Array<[string, string]> = [
+        ...labels.map((l): [string, string] => [l, ".stapler-squad/auth/local-api-token.header"]),
+        ...hints.map((h): [string, string] => ["ws1", h]),
+      ];
+      for (const [label, hint] of cases) {
+        const out = path.join(dir, "out.txt");
+        const cmd = signInCommand(ORIGIN, label, hint) as string;
+        execFileSync("sh", ["-c", cmd], { cwd: dir, env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_WORK_OUT: out } });
+        const [argc, first, , third] = fs.readFileSync(out, "utf8").split("\n");
+        expect([argc, first, third]).toEqual(["4", "ssh", "--"]);
+        expect(fs.existsSync(marker)).toBe(false);
+      }
+      expect(signInCommand("https://a;b.example.test", "ws1")).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   const shells = ["sh", "bash", "zsh"];
   it.each(shells)("signInCommand_should_FailSafelyWithNoSideEffects_When_PlaceholderUnreplacedIn %s", (shell) => {
     if (!hasShell(shell)) {

@@ -3,7 +3,8 @@ import { vars, zIndex } from "@/styles/theme.css";
 
 // Nothing here animates, so prefers-reduced-motion needs no special case.
 
-const focusRing = { outline: `2px solid ${vars.color.primary}`, outlineOffset: "2px" };
+// warningText, not primary: primary on warningBg is 2.98:1 in the dark theme (< 3:1).
+const focusRing = { outline: `2px solid ${vars.color.warningText}`, outlineOffset: "2px" };
 
 export const backdrop = style({
   position: "fixed",

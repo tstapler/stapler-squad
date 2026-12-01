@@ -125,6 +125,9 @@ export function SignInCommand({ testId, nameInput = "always" }: SignInCommandPro
           Using the default location. If the command fails, your config directory may differ.
         </p>
       )}
+      <p className={styles.hintText} data-testid="port-note">
+        The command assumes Stapler Squad listens on localhost:8543 on the workspace.
+      </p>
       <button type="button" className={styles.actionButton} onClick={() => void copy()}>{/* analytics-exempt */}
         {copyState === "copied" ? "Copied" : "Copy command"}
       </button>

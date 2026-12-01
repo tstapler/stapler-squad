@@ -1,6 +1,7 @@
 export type ExpiryWarning = "none" | "soon" | "imminent" | "expired";
 
-const SOON_SECONDS = 600;
+/** At or below this the session is "ending soon" (the banner's first threshold). */
+export const SOON_SECONDS = 600;
 const IMMINENT_SECONDS = 120;
 
 /**

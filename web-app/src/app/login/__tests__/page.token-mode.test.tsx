@@ -222,7 +222,7 @@ describe("token-mode login page", () => {
     render(<LoginPage />);
 
     expect(screen.getByText(/paste it into the field "Paste the sign-in link"/)).toBeInTheDocument();
-    expect(screen.getByTestId("phone-hint")).toHaveTextContent("On a phone? You can't run step 1 here. Run step 1 on a computer, then paste the link here.");
+    expect(screen.getByTestId("phone-hint")).toHaveTextContent("On a phone? Use a computer for step 1, then paste the link here. If you have no other device you cannot sign in on this phone yet.");
   });
 
   it("LoginPage_should_AssignLocationOnceAndNeverStorePastedText_When_OpenLinkPressed", async () => {

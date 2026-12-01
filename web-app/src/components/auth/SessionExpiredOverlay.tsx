@@ -3,8 +3,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { onSessionExpired, reloadAfterReauth } from "@/lib/auth/authEvents";
-import { clockTime, methodLabel } from "@/lib/auth/sessionDisplay";
+import type { AuthMethod } from "@/lib/auth/passkey";
+import { clockTime } from "@/lib/auth/sessionDisplay";
 import { navigateToLogin } from "@/lib/config";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { actionButton, quietButton } from "./authSurface.css";
@@ -18,11 +20,21 @@ const TITLE_ID = "session-expired-title";
 const DESC_ID = "session-expired-desc";
 const NOT_YET = "Not signed in yet.";
 const UNREACHABLE = "Can't reach the server";
+const METHOD_PHRASE: Partial<Record<AuthMethod, string>> = { local_code: "a sign-in link", passkey: "a passkey", token: "an API token" };
 const FOCUSABLE = 'input, button, a[href], [tabindex="0"]';
+
+const INERT_TARGETS = "header, main, nav";
+
+/** Marks the page chrome inert while the dialog is open; inert keeps the DOM, so drafts survive. Returns the undo. */
+function makePageInert(): () => void {
+  const marked = Array.from(document.querySelectorAll<HTMLElement>(INERT_TARGETS)).filter((el) => !el.hasAttribute("inert"));
+  marked.forEach((el) => el.setAttribute("inert", ""));
+  return () => marked.forEach((el) => el.removeAttribute("inert"));
+}
 
 /**
  * Modal alertdialog shown in place when the session ends (a 401 or a confirmed expiry). It never
- * unmounts or inerts the page, so drafts survive; "Keep looking" collapses it to a bar.
+ * unmounts the page (it only makes it inert while open), so drafts survive; "Keep looking" collapses it to a bar.
  */
 export function SessionExpiredOverlay() {
   const { authenticated, method, loadState, errorKind, refresh } = useAuth();
@@ -39,6 +51,12 @@ export function SessionExpiredOverlay() {
   const dialogRef = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const reloaded = useRef(false);
+  const releaseInert = useRef<(() => void) | null>(null);
+
+  const unlockPage = useCallback(() => {
+    releaseInert.current?.();
+    releaseInert.current = null;
+  }, []);
 
   useEffect(
     () =>
@@ -53,8 +71,11 @@ export function SessionExpiredOverlay() {
   );
 
   useEffect(() => {
-    if (phase === "open") headingRef.current?.focus();
-  }, [phase]);
+    if (phase !== "open") return undefined;
+    releaseInert.current = makePageInert();
+    headingRef.current?.focus();
+    return unlockPage;
+  }, [phase, unlockPage]);
 
   const check = useCallback(
     async (manual: boolean) => {
@@ -93,6 +114,8 @@ export function SessionExpiredOverlay() {
   }, [phase]);
 
   const collapse = () => {
+    // Un-inert first: an inert element cannot take focus.
+    unlockPage();
     const previous = previousFocus.current;
     if (previous?.isConnected) previous.focus();
     setPhase("collapsed");
@@ -120,12 +143,12 @@ export function SessionExpiredOverlay() {
   };
 
   if (phase === "closed") return null;
-  if (phase === "collapsed") return <SessionExpiredBar onReopen={() => setPhase("open")} />;
+  if (phase === "collapsed") return createPortal(<SessionExpiredBar onReopen={() => setPhase("open")} />, document.body);
 
   const proxy = loadState === "error" && errorKind === "html";
-  const label = lastMethod.current ? methodLabel(lastMethod.current) : null;
+  const phrase = lastMethod.current ? METHOD_PHRASE[lastMethod.current] : undefined;
 
-  return (
+  return createPortal(
     <div className={styles.backdrop}>
       <div
         ref={dialogRef}
@@ -142,7 +165,7 @@ export function SessionExpiredOverlay() {
         <p id={DESC_ID} className={styles.body}>
           {proxy
             ? "The proxy in front of Stapler Squad needs you to sign in again. Reloading discards anything you have not sent. Copy it first, then reload."
-            : `Your work on this page is still here. Sign in again and the page will reload.${label && label.short ? ` You were signed in with a ${label.long.toLowerCase()}.` : ""}`}
+            : `Your work on this page is still here. Sign in again and the page will reload.${phrase ? ` You were signed in with ${phrase}.` : ""}`}
         </p>
         {proxy ? (
           <div className={styles.buttonRow}>
@@ -157,7 +180,7 @@ export function SessionExpiredOverlay() {
           <>
             <ol className={styles.steps}>
               <li>
-                Run this on the workspace
+                Run this in a terminal on your computer
                 <div className={styles.stepBody}>
                   <SignInCommand testId="overlay-command" nameInput="when-unset" />
                 </div>
@@ -189,6 +212,7 @@ export function SessionExpiredOverlay() {
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
