@@ -726,11 +726,19 @@ const maxEnvSocketLen = 64
 
 var envSocketPattern = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`)
 
-// ValidateEnvSocket reports whether name is usable as a tmux -L socket name:
+// ValidateSocketName reports whether name is usable as a tmux -L socket name:
 // 1-64 chars of [A-Za-z0-9._-], not starting with "-", and not "." or ".." (never a path or a flag).
-func ValidateEnvSocket(name string) error {
+func ValidateSocketName(name string) error {
 	if len(name) == 0 || len(name) > maxEnvSocketLen || !envSocketPattern.MatchString(name) || name == "." || name == ".." {
-		return fmt.Errorf("invalid %s %q: want 1-%d chars of [A-Za-z0-9._-]", EnvSocketVar, name, maxEnvSocketLen)
+		return fmt.Errorf("invalid tmux socket name %q: want 1-%d chars of [A-Za-z0-9._-]", name, maxEnvSocketLen)
+	}
+	return nil
+}
+
+// ValidateEnvSocket is ValidateSocketName for the value of EnvSocketVar.
+func ValidateEnvSocket(name string) error {
+	if err := ValidateSocketName(name); err != nil {
+		return fmt.Errorf("%s: %w", EnvSocketVar, err)
 	}
 	return nil
 }
