@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // Test doubles and fixtures the driver tests share. They are copies of the unexported helpers
@@ -325,10 +326,10 @@ func (m *mockTmuxManager) PaneExitStatus() (code int, signal string, dead bool) 
 
 // newFakeLease returns a held lease bound to fixturetest.FakeLeaseOwner, taken from a
 // throwaway instance so each call owns an independent lease.
-func newFakeLease(t *testing.T) *instance.HeldLease {
+func newFakeLease(t *testing.T) *writelease.HeldLease {
 	t.Helper()
 	inst := &instance.Instance{UUID: fixturetest.FakeLeaseOwner}
-	l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+	l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 	require.True(t, ok)
 	return l
 }

@@ -8,18 +8,20 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/workflowrpc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tokens"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // wireAutoArchiveCallback registers a lifecycle listener that auto-archives a
@@ -402,7 +404,7 @@ func (s *SessionService) UpdateFeatureFlag(
 
 // SetWorkflowService injects the workflow sub-service using deferred setter injection.
 // Must be called after both SessionService and WorkflowService are constructed.
-func (s *SessionService) SetWorkflowService(svc *WorkflowService) {
+func (s *SessionService) SetWorkflowService(svc *workflowrpc.WorkflowService) {
 	s.workflowSvc = svc
 }
 
@@ -516,45 +518,6 @@ func (s *SessionService) ListTriggerFireEvents(ctx context.Context, req *connect
 	return s.workflowSvc.ListTriggerFireEvents(ctx, req)
 }
 
-// GetDetectionEvents returns recent status-detection events for a session's Claude controller.
-// Used by the debug panel (FR-8) — returns an empty list when the session has no active controller.
-func (s *SessionService) GetDetectionEvents(ctx context.Context, req *connect.Request[sessionv1.GetDetectionEventsRequest]) (*connect.Response[sessionv1.GetDetectionEventsResponse], error) {
-	inst := s.findInstance(req.Msg.SessionId)
-	if inst == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session %q not found", req.Msg.SessionId))
-	}
-
-	limit := int(req.Msg.Limit)
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	if s.statusManager == nil {
-		return connect.NewResponse(&sessionv1.GetDetectionEventsResponse{}), nil
-	}
-
-	controller, ok := s.statusManager.GetController(inst.Title)
-	if !ok || controller == nil {
-		return connect.NewResponse(&sessionv1.GetDetectionEventsResponse{}), nil
-	}
-
-	events := controller.GetStatusDetector().RecentEvents(limit)
-	protoEvents := make([]*sessionv1.DetectionEventProto, 0, len(events))
-	for _, e := range events {
-		protoEvents = append(protoEvents, &sessionv1.DetectionEventProto{
-			SessionId:       e.SessionID,
-			Timestamp:       timestamppb.New(e.Timestamp),
-			MatchedPattern:  e.MatchedPattern,
-			MatchedCategory: e.MatchedCategory,
-			ResultStatus:    int32(e.ResultStatus), //#nosec G115 -- small enum value (DetectedStatus)
-		})
-	}
-	return connect.NewResponse(&sessionv1.GetDetectionEventsResponse{Events: protoEvents}), nil
-}
-
 // +api: session:archive
 // ArchiveSession soft-archives a session by setting archived_at.
 // Archived sessions are excluded from the default ListSessions response.
@@ -612,10 +575,7 @@ func (s *SessionService) GetProviderLimits(
 	if s.capacityMonitor != nil {
 		limits, found = s.capacityMonitor.GetSessionLimits(inst.Title)
 		if !found {
-			s.capacityMonitor.mu.RLock()
-			globalLimits := s.capacityMonitor.current[provider]
-			client, ok := s.capacityMonitor.clients[provider]
-			s.capacityMonitor.mu.RUnlock()
+			globalLimits, client, ok := s.capacityMonitor.ProviderLimits(provider)
 
 			limits = globalLimits
 			limits.Provider = provider
@@ -717,7 +677,7 @@ func (s *SessionService) SetResolveConversationUUID(fn func(ctx context.Context,
 // SetTokenStoreReader wires the global parsed token store into the capacity monitor.
 func (s *SessionService) SetTokenStoreReader(store tokens.TokenStoreReader) {
 	if s.capacityMonitor != nil {
-		s.capacityMonitor.tokenStore = store
+		s.capacityMonitor.SetTokenStoreReader(store)
 	}
 }
 
@@ -730,7 +690,7 @@ func (s *SessionService) SetQuotaGate(g *quota.QuotaGate) {
 // QuotaGateForTest lets package server check the composition root called SetQuotaGate.
 func (s *SessionService) QuotaGateForTest() *quota.QuotaGate { return s.quotaGate }
 
-// GetInstances returns all managed (poller-tracked) live instances, satisfying InstancePoller.
+// GetInstances returns all managed (poller-tracked) live instances, satisfying capacity.InstancePoller.
 func (s *SessionService) GetInstances() []*instance.Instance {
 	return s.allInstances()
 }

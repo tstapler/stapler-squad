@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // fakeStallNudger runs the real claim (so the slot cap and cooldown are exercised) and
@@ -245,7 +246,7 @@ func TestStallRecovery_NudgeFailureFallsBackOrLeavesPane(t *testing.T) {
 		wantAction  string
 	}{
 		{"not idle", autonomous.ErrNudgeTargetNotIdle, true, "nudge_outcome=not_idle", "action=respawned"},
-		{"lease busy", instance.ErrLeaseBusy, true, "nudge_outcome=lease_busy", "action=respawned"},
+		{"lease busy", writelease.ErrLeaseBusy, true, "nudge_outcome=lease_busy", "action=respawned"},
 		{"slot unavailable", autonomous.ErrNudgeSlotUnavailable, true, "nudge_outcome=slot_unavailable", "action=respawned"},
 		{"ownership", errors.New("pane owned by another session"), true, "nudge_outcome=ownership", "action=respawned"},
 		{"uncertain delivery", fmt.Errorf("%w: boom", domain.ErrNudgeSubmitUncertain), false, "nudge_outcome=uncertain", "action=none"},
@@ -349,7 +350,7 @@ func TestClassifyNudgeError(t *testing.T) {
 	}{
 		{"nil", nil, nudgeOutcomeSuccess, false},
 		{"not idle", fmt.Errorf("x: %w", autonomous.ErrNudgeTargetNotIdle), nudgeOutcomeNotIdle, false},
-		{"lease busy", instance.ErrLeaseBusy, nudgeOutcomeLeaseBusy, false},
+		{"lease busy", writelease.ErrLeaseBusy, nudgeOutcomeLeaseBusy, false},
 		{"slot unavailable", autonomous.ErrNudgeSlotUnavailable, nudgeOutcomeSlotUnavailable, false},
 		{"claim failed", fmt.Errorf("%w: db down", autonomous.ErrNudgeClaimFailed), nudgeOutcomeSlotUnavailable, false},
 		{"uncertain", fmt.Errorf("%w: %w", domain.ErrNudgeSubmitUncertain, errors.New("io")), nudgeOutcomeUncertain, true},

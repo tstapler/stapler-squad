@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // This file is the second UI exception to "no UI path writes to a hidden
@@ -226,10 +227,10 @@ func (s *SessionService) steerHiddenReviewViaBacklogLink(ctx context.Context, li
 	if err := s.appendSteerRequest(ctx, line); err != nil {
 		return err
 	}
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterSteer)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
 		s.appendSteerResult(line, steerOutcomeAborted)
-		return fmt.Errorf("steer session %q: %w", inst.Snapshot().Title, instance.ErrLeaseBusy)
+		return fmt.Errorf("steer session %q: %w", inst.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
 	if _, stillLinked, err := s.backlogLinks.ResolveLiveReviewLink(ctx, inst); err != nil || !stillLinked {
 		lease.Release()

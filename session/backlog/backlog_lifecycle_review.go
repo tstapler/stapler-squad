@@ -37,7 +37,7 @@ const maxConcurrentReviewGates = 8
 // hidden session.Instance (see ReviewGateRunner.Run / SpawnReviewSession)
 // instead of a synchronous in-process headless LLM call, so the verdict — if
 // any — was submitted via the submit_review_verdict MCP tool while the review
-// session was running (see server/mcp/tools_backlog.go) and is read back here
+// session was running (see server/mcp/backlogtools/tools_backlog.go) and is read back here
 // from storage rather than computed inline.
 //
 // forcePush controls the PASS branch's behavior when the work session that
@@ -526,7 +526,7 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 			// A reviewer that submitted a verdict and then simply never exited
 			// (process alive, no further output) reads as alive forever per the
 			// checks above — submitReviewVerdict's eager review->in_progress
-			// transition (server/mcp/tools_backlog.go) is the primary fix for
+			// transition (server/mcp/backlogtools/tools_backlog.go) is the primary fix for
 			// this shape on FAIL/PARTIAL/UNVERIFIABLE, but this sweep is what
 			// still needs to catch PASS verdicts (deferred to session-exit by
 			// design) and any case the eager path didn't reach (e.g. no

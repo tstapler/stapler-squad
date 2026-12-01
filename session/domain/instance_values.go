@@ -9,7 +9,7 @@ import (
 type LifecycleEvent int
 
 const (
-	// EventStarted fires at the end of start() when the instance has successfully
+	// EventStarted fires at the end of Start() when the instance has successfully
 	// transitioned to Running and the controller is up.
 	EventStarted LifecycleEvent = iota
 	// EventExited fires when the underlying program exits unexpectedly (not via an

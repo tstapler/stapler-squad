@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/panereply"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // pane_reply_sequence.go is the multi-key sibling of PaneReplyCore.Run for the
@@ -98,7 +99,7 @@ func (c *PaneReplyCore) writeSequenceUnderLease(ctx context.Context, target Answ
 	notSent := func(o sessionv1.ReplyOutcome, stage string) (sequenceOutcome, string, bool) {
 		return sequenceOutcome{ReplyOutcomeResult: questionkit.ReplyOutcomeResult{Outcome: o}}, stage, false
 	}
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	if !ok {
 		return notSent(sessionv1.ReplyOutcome_REPLY_OUTCOME_NOT_SENT, replyStageLeaseBusy)
 	}

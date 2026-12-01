@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/claudectl/claudectltest"
@@ -236,7 +237,7 @@ func TestExtractPRURL_NoURL(t *testing.T) {
 // fakePauseResumeProcessManager's precedent, so any unexpected method call
 // panics loudly. HasSession/IsAlive report the pane as live and HasUpdated
 // simulates a real pane changing once in response to each SendKeys call, so
-// SubmitDriverContent's pane-changed confirmation check (session/pane_submit.go)
+// SubmitDriverContent's pane-changed confirmation check (session/writelease/pane_submit.go)
 // sees the same "content changed after I typed" signal a real tmux pane would
 // give it — without this, Instance.HasUpdated() always reported false and
 // every submit looked swallowed, driving the AutonomousDriver loop to "max
@@ -280,7 +281,7 @@ func (f *fakeSendKeysProcessManager) SendKeys(keys string) (int, error) {
 // HasUpdated reports a single pane change immediately after each SendKeys
 // call, then reports no further change until the next SendKeys — mirroring a
 // real pane's render-then-settle behavior closely enough for
-// waitForPaneSettle/waitForPaneUpdate (session/pane_submit.go) to behave as
+// waitForPaneSettle/waitForPaneUpdate (session/writelease/pane_submit.go) to behave as
 // they would against a real tmux pane.
 func (f *fakeSendKeysProcessManager) HasUpdated() (updated bool, hasPrompt bool, content string) {
 	f.mu.Lock()
@@ -1368,7 +1369,7 @@ func TestWaitForIdle_should_notReachSettleWindow_When_BatchedToolCallSummaryDisp
 // no re-fire" behavior — see the doc comment on TestWaitForIdle_should_notReachSettleWindow_When_BatchedToolCallSummaryDisplayed
 // above for why that matters). It asserts RegisterTurnCallback's callback (what
 // AutonomousOrchestrationService.buildTurnCallback publishes the low-priority Alerts notification
-// from, per its doc comment in server/services/autonomous_orchestration_service.go) is never
+// from, per its doc comment in server/services/autonomysvc/autonomous_orchestration_service.go) is never
 // invoked, and that the run() loop instead exits via the startup-wait timing out.
 //
 // This discriminates pre/post fix via the completion Reason, not just turn absence: pre-fix,
@@ -1498,7 +1499,7 @@ func TestWaitForPaneSettle_should_returnBeforeDeadline_When_PaneStopsChangingEar
 	checker := &fixturetest.FakePaneSettleChecker{Updates: []bool{true, true, false, false, false}}
 
 	start := time.Now()
-	instance.WaitForPaneSettle(context.Background(), checker, testPaneSettlePollInterval, testPaneSettleMaxWait)
+	writelease.WaitForPaneSettle(context.Background(), checker, testPaneSettlePollInterval, testPaneSettleMaxWait)
 	elapsed := time.Since(start)
 
 	// A relative margin (half the deadline) rather than a thin absolute one:
@@ -1522,7 +1523,7 @@ func TestWaitForPaneSettle_should_returnAtDeadline_When_PaneNeverSettles(t *test
 	checker := &fixturetest.FakePaneSettleChecker{Updates: []bool{true}} // always "still changing"
 
 	start := time.Now()
-	instance.WaitForPaneSettle(context.Background(), checker, testPaneSettlePollInterval, testPaneSettleMaxWait)
+	writelease.WaitForPaneSettle(context.Background(), checker, testPaneSettlePollInterval, testPaneSettleMaxWait)
 	elapsed := time.Since(start)
 
 	if elapsed < testPaneSettleMaxWait {
@@ -1539,7 +1540,7 @@ func TestWaitForPaneSettle_should_returnImmediately_When_ContextCancelled(t *tes
 	cancel()
 
 	start := time.Now()
-	instance.WaitForPaneSettle(ctx, checker, testPaneSettlePollInterval, testPaneSettleMaxWait)
+	writelease.WaitForPaneSettle(ctx, checker, testPaneSettlePollInterval, testPaneSettleMaxWait)
 	elapsed := time.Since(start)
 
 	if elapsed >= testPaneSettlePollInterval {

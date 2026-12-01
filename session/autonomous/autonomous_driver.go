@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // HeadlessPoolClient is the narrow interface AutonomousDriver needs from the headless pool.
@@ -508,26 +509,26 @@ func (d *AutonomousDriver) run(ctx context.Context) {
 		//
 		// SubmitDriverContent sends content and the submit keystroke as two SEPARATE
 		// writes, not concatenated into one (BUG-031): see its doc comment
-		// (pane_submit.go) for why a single write is unsafe for long content.
+		// (writelease/pane_submit.go) for why a single write is unsafe for long content.
 		//
 		// The turn is this chain's acquirer (Story 5.0): a bounded blocking
 		// acquire, because a Reply or a steer holds the lease for a short time
 		// only, and a timeout takes the existing submit-error path.
 		leaseWait := d.turnLeaseWait
 		if leaseWait <= 0 {
-			leaseWait = instance.AutonomousTurnLeaseWait
+			leaseWait = writelease.AutonomousTurnLeaseWait
 		}
-		lease, leaseErr := d.inst.AcquireTerminalWriteLease(ctx, instance.LeaseWriterAutonomous, leaseWait)
+		lease, leaseErr := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, leaseWait)
 		if leaseErr != nil {
 			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", leaseErr)
 			siteReason := domain.StopReasonSubmitFailed
-			if errors.Is(leaseErr, instance.ErrLeaseBusy) {
+			if errors.Is(leaseErr, writelease.ErrLeaseBusy) {
 				siteReason = domain.StopReasonLeaseTimeout
 			}
 			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, siteReason), Reason: leaseErr.Error(), Turns: turnCount + 1}
 			break
 		}
-		if sendErr := instance.SubmitDriverContent(ctx, d.inst, lease, nextMsg, d.paneSettlePollInterval, d.paneSettleMaxWait); sendErr != nil {
+		if sendErr := writelease.SubmitDriverContent(ctx, d.inst, lease, nextMsg, d.paneSettlePollInterval, d.paneSettleMaxWait); sendErr != nil {
 			log.Warn("AutonomousDriver: failed to submit turn", "session", sessionName, "turn", turnCount+1, "err", sendErr)
 			exit = AutonomousDriverOutcome{StopReason: d.stopReasonFor(ctx, domain.StopReasonSubmitFailed), Reason: sendErr.Error(), Turns: turnCount + 1}
 			break
@@ -632,7 +633,7 @@ func (d *AutonomousDriver) fireCompletion(sessionName string, outcome Autonomous
 // finishes printing a short reply while a background subagent/fork it just
 // launched is still running — was enough to fire a new orchestrator turn
 // immediately, injecting a nudge (and a paired notification, see
-// buildTurnCallback in server/services/autonomous_orchestration_service.go)
+// buildTurnCallback in server/services/autonomysvc/autonomous_orchestration_service.go)
 // every few seconds instead of only when the session genuinely needed
 // redirection (confirmed live 2026-08-02 on stapler-squad-backlog-self-resolve).
 //

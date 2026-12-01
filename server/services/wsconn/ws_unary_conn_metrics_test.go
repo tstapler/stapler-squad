@@ -28,6 +28,25 @@ func histogramCount(t *testing.T, name string) uint64 {
 	return n
 }
 
+// pingRTTCount counts the RTT samples of one listener: RecordPingRTT's server keeps pinging until its hijacked socket
+// closes, which can be after the next test took its baseline.
+func pingRTTCount(t *testing.T, listener string) uint64 {
+	t.Helper()
+	m := collectMetric(t, "ws_unary_ping_rtt")
+	if m == nil {
+		return 0
+	}
+	hist, ok := m.Data.(metricdata.Histogram[float64])
+	require.True(t, ok, "unexpected data type %T for ws_unary_ping_rtt", m.Data)
+	var n uint64
+	for _, dp := range hist.DataPoints {
+		if v, ok := dp.Attributes.Value("listener"); ok && v.AsString() == listener {
+			n += dp.Count
+		}
+	}
+	return n
+}
+
 func sumWithReason(t *testing.T, name, reason string) int64 {
 	t.Helper()
 	m := collectMetric(t, name)
@@ -108,15 +127,16 @@ func TestUnaryWsBridge_should_RecordPingRTT(t *testing.T) {
 }
 
 func TestUnaryWsBridge_should_IgnoreForgedPongPayload(t *testing.T) {
-	before := histogramCount(t, "ws_unary_ping_rtt")
-	h := newBridgeHarness(t, access.ListenerLocal, WithUnaryKeepalive(time.Hour, time.Hour)) // the server never pings
+	const listener = "pong-forged-isolated"
+	before := pingRTTCount(t, listener)
+	h := newBridgeHarness(t, listener, WithUnaryKeepalive(time.Hour, time.Hour), WithUnaryOriginPolicy(listener, func(*http.Request) bool { return true })) // the server never pings
 	c := h.connect(nil)
 	for _, payload := range []string{"1", "-5", "99999999999999999999", "not-a-number"} {
 		require.NoError(t, c.WriteControl(websocket.PongMessage, []byte(payload), time.Now().Add(time.Second)))
 	}
 	sendListFiles(t, c, 1, "after-forgery") // a round trip proves the forged pongs were already processed
 	require.Equal(t, "ok:after-forgery", decodeListFiles(t, readFrame(t, c)).BasePath)
-	assert.Equal(t, before, histogramCount(t, "ws_unary_ping_rtt"), "a pong that matches no outstanding ping records nothing")
+	assert.Equal(t, before, pingRTTCount(t, listener), "a pong that matches no outstanding ping records nothing")
 }
 
 func TestUnaryWsBridge_should_LabelProtocolClose(t *testing.T) {
@@ -170,8 +190,9 @@ func TestUnaryWsBridge_should_LabelServerContextEndAsShutdown(t *testing.T) {
 }
 
 func TestUnaryWsBridge_should_RecordEachPingOnlyOnce_When_PongIsReplayed(t *testing.T) {
-	before := histogramCount(t, "ws_unary_ping_rtt")
-	h := newBridgeHarness(t, access.ListenerLocal, WithUnaryKeepalive(100*time.Millisecond, time.Hour))
+	const listener = "pong-replay-isolated"
+	before := pingRTTCount(t, listener)
+	h := newBridgeHarness(t, listener, WithUnaryKeepalive(100*time.Millisecond, time.Hour), WithUnaryOriginPolicy(listener, func(*http.Request) bool { return true }))
 	c := h.connect(nil)
 	var answered atomic.Bool
 	c.SetPingHandler(func(payload string) error {
@@ -191,7 +212,7 @@ func TestUnaryWsBridge_should_RecordEachPingOnlyOnce_When_PongIsReplayed(t *test
 			}
 		}
 	}()
-	require.Eventually(t, func() bool { return histogramCount(t, "ws_unary_ping_rtt") > before }, readWait, 5*time.Millisecond)
-	assert.Never(t, func() bool { return histogramCount(t, "ws_unary_ping_rtt") > before+1 }, 300*time.Millisecond, 20*time.Millisecond,
+	require.Eventually(t, func() bool { return pingRTTCount(t, listener) > before }, readWait, 5*time.Millisecond)
+	assert.Never(t, func() bool { return pingRTTCount(t, listener) > before+1 }, 300*time.Millisecond, 20*time.Millisecond,
 		"the replayed pong must not record a second sample")
 }

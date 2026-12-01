@@ -62,7 +62,7 @@ func TestSessionStartInWorktreeWithMCP(t *testing.T) {
 		}
 	})
 
-	cleanup, err := inst.StartWithCleanup(true)
+	cleanup, err := startWithCleanup(inst, true)
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestRestartFromPausedUsesWorktreeDir(t *testing.T) {
 	t.Cleanup(func() { _ = inst.Destroy() })
 
 	// Start it first time.
-	if _, err := inst.StartWithCleanup(true); err != nil {
+	if _, err := startWithCleanup(inst, true); err != nil {
 		t.Fatalf("initial Start: %v", err)
 	}
 	worktreePath := inst.GetEffectiveRootDir()

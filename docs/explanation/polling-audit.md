@@ -114,7 +114,7 @@ code; items marked (name) were classified from the file name and constant only.
 | `server/services/guidance/guidance_ack_detector.go:157` | 3 s | per-row sample (name) | same | Pure-event |
 | `server/services/rules/config_file_rules_reload.go:76` | 3 s | stat `shared_rules.yaml` | FSEvents or a parent-directory watch, not per-file kqueue (editors replace the file by rename) | Pure-event, trivial |
 | `server/services/connectrpc_websocket.go:2015` | 1 s per terminal stream | `hub.SubscriberCount()` (O(1)) | Subscriber join/leave callback | Cheap-enough |
-| `server/services/healthnotify/stale_session_notifier.go:98`, `healthnotify/memory_pressure_notifier.go:81`, `server/services/capacity_monitor.go:147`, `stale_creation_sweeper.go:63`, `superseded_session_sweeper.go:69` | 60 s each | Scan sessions or backlog items; `SupersededSessionSweeper` reads `ListBacklogItems` (6 queries, 2.5 s total in 7 min) | Backlog/session transitions | Pure-event for the sweepers, cheap for the rest |
+| `server/services/healthnotify/stale_session_notifier.go:98`, `healthnotify/memory_pressure_notifier.go:81`, `server/services/capacity/capacity_monitor.go:147`, `stale_creation_sweeper.go:63`, `superseded_session_sweeper.go:69` | 60 s each | Scan sessions or backlog items; `SupersededSessionSweeper` reads `ListBacklogItems` (6 queries, 2.5 s total in 7 min) | Backlog/session transitions | Pure-event for the sweepers, cheap for the rest |
 | `server/server_leasewedge.go:13` | 10 s | Lease scan (name) | Lease events | Cheap-enough |
 | `server/services/approvals/approval_handler.go:986` | 30 s | `CleanupExpired` in memory | Per-approval timer | Cheap-enough |
 | `session/sweeper/orphan_tmux_sweeper.go:75`, `tmux/leaked_control_mode_sweeper.go:33` | 5 m | Subprocess scans | none useful | Cheap-enough |
@@ -128,7 +128,7 @@ code; items marked (name) were classified from the file name and constant only.
 | Telemetry: `server/analytics/escape_event_batch_writer.go:47` (500 ms), `profiling/profiling.go:201`, `log/service_log_rotation.go:34`, `server/auth/session.go:233`, `scrollback/manager.go:53`, `workflow_engine_shadow.go:622`, `gitwiring/soak.go:83`, `tmux/fork_metrics.go:197`, `server/server_gatestats.go:22` | 500 ms to 10 m | Flush and metrics | n/a | Cheap-enough |
 
 Not ticker-based but polling by sleep or timer: `session/instance_scroll_forward.go:238`,
-`session/pane_submit.go:248`, `session/procbackend/tmux_process_manager.go:561`, `session/tmux/server_registry.go:633`,
+`session/writelease/pane_submit.go:294`, `session/procbackend/tmux_process_manager.go:561`, `session/tmux/server_registry.go:633`,
 `session/cdp/manager.go:476` (all bounded waits).
 
 ## Caveats

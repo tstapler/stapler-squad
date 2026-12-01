@@ -11,21 +11,10 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
-	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
-
-// baseCommitStamp describes one ItemSession whose pre-work base commit is being recorded.
-type baseCommitStamp struct {
-	Caller  string // log prefix, e.g. "SpawnSessionFromItem"
-	Item    *backlogdto.BacklogItemData
-	Session backlogdto.ItemSessionSummary
-	Dir     string // directory whose HEAD is the base
-	// RaisesNotification is set for work sessions, whose base feeds the PR-ownership
-	// guard; a failure there is escalated to the operator, not only logged.
-	RaisesNotification bool
-}
 
 // stampBaseCommit records Dir's HEAD as the session's pre-work base commit and returns
 // it, or "" when it could not be captured. Every ItemSession-creating spawn path stamps
@@ -33,7 +22,7 @@ type baseCommitStamp struct {
 // (verifyPRBelongsToItem) and the review gate's base..HEAD diff both fail closed
 // without a base. A failure is logged with item/session context and, for work
 // sessions, raised as an operator notification (the existing surface for spawn defects).
-func (s *BacklogService) stampBaseCommit(ctx context.Context, st baseCommitStamp) string {
+func (s *BacklogService) stampBaseCommit(ctx context.Context, st backlogkernel.BaseCommitStamp) string {
 	baseSHA, err := pipeline.GetGitHeadSHA(st.Dir)
 	if err == nil && baseSHA == "" {
 		err = errors.New("HEAD resolved to an empty SHA")
@@ -55,7 +44,7 @@ func hasDotGit(dir string) bool {
 	return err == nil
 }
 
-func (s *BacklogService) reportBaseCommitUnstamped(st baseCommitStamp, step string, err error) {
+func (s *BacklogService) reportBaseCommitUnstamped(st backlogkernel.BaseCommitStamp, step string, err error) {
 	log.Warn("["+st.Caller+"] base commit not recorded on item session",
 		"item", st.Item.ID, "session", st.Session.SessionUUID, "dir", st.Dir, "step", step,
 		"work_session", st.RaisesNotification, "error", err)

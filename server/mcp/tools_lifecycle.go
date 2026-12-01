@@ -14,6 +14,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -25,7 +26,7 @@ import (
 // this change (inst.Start(true) ran with no context deadline threaded into
 // its GitHub/worktree/tmux calls at all) -- 150s is therefore a new,
 // deliberately chosen cap, picked to align with the frontend's own SLO
-// expectation for CreateSession (createSessionTimeout in
+// expectation for CreateSession (CreateSessionTimeout in
 // server/services/session_service.go), not a preservation of a prior bound.
 // Intentionally shorter than the pipeline's own maxCreationResolutionTimeout
 // (10 min) so a genuinely slow pipeline degrades to the "still creating"
@@ -49,8 +50,8 @@ type lifecycleHandlers struct {
 
 // CreateSessionResult is returned by create_session.
 type CreateSessionResult struct {
-	MCPResult
-	Session *SessionDetail `json:"session,omitempty"`
+	mcpkit.MCPResult
+	Session *mcpkit.SessionDetail `json:"session,omitempty"`
 	// StillCreating is true when mcpAwaitTerminalTimeout elapsed before the
 	// Background Resolution Pipeline reached a terminal status. Session is
 	// still returned (Creating status, ID valid) — the session was
@@ -119,8 +120,8 @@ func registerLifecycleTools(s *mcpserver.MCPServer, lh *lifecycleHandlers) {
 
 // lifecycleResult wraps a session state change response.
 type lifecycleResult struct {
-	MCPResult
-	Session *SessionDetail `json:"session,omitempty"`
+	mcpkit.MCPResult
+	Session *mcpkit.SessionDetail `json:"session,omitempty"`
 	// Warnings are non-blocking notices, e.g. an intentionally ungated pause or stop
 	// removing a worktree whose PR is still open or unknown.
 	Warnings []string `json:"warnings,omitempty"`
@@ -153,10 +154,10 @@ func (lh *lifecycleHandlers) createSession(ctx context.Context, req mcpgo.CallTo
 // call this directly with a much shorter timeout to exercise the
 // still_creating outcome (Story 2.3.4) without waiting out the real 150s
 // bound — the same interval-parameterized-implementation seam
-// AwaitCreationTerminal itself uses (server/services/session_creation_await.go).
+// AwaitCreationTerminal itself uses (server/services/sessioncreate/await.go).
 func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, req mcpgo.CallToolRequest, awaitTimeout time.Duration) (*mcpgo.CallToolResult, error) {
 	if !lh.createLimiter.allow("global") {
-		return errResult(ErrRateLimitExceeded, "create_session rate limit exceeded (max 3 per minute)",
+		return mcpkit.ErrResult(mcpkit.ErrRateLimitExceeded, "create_session rate limit exceeded (max 3 per minute)",
 			"Wait before creating another session."), nil
 	}
 
@@ -168,18 +169,18 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 	sessionTypeStr, _ := args["session_type"].(string)
 
 	if title == "" {
-		return errResult(ErrInvalidArgument, "title is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "title is required", ""), nil
 	}
 	if path == "" {
-		return errResult(ErrInvalidArgument, "path is required", "Provide the absolute path to the repository root."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "path is required", "Provide the absolute path to the repository root."), nil
 	}
 
 	// Path traversal defense.
 	if !filepath.IsAbs(path) || strings.Contains(path, "..") {
-		return errResult(ErrInvalidPath, "path must be absolute and must not contain '..' components", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidPath, "path must be absolute and must not contain '..' components", ""), nil
 	}
 	if _, err := os.Stat(path); err != nil {
-		return errResult(ErrInvalidPath, fmt.Sprintf("path does not exist: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidPath, fmt.Sprintf("path does not exist: %v", err), ""), nil
 	}
 
 	if program == "" {
@@ -193,7 +194,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 
 	protoSessionType, typeErr := mcpSessionTypeToProto(sessionTypeStr)
 	if typeErr != nil {
-		return errResult(ErrInvalidArgument, typeErr.Error(),
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, typeErr.Error(),
 			"Valid values: directory, new_worktree, existing_worktree"), nil
 	}
 
@@ -233,9 +234,9 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 
 	outcome, awaitErr := lh.svc.AwaitCreationTerminal(ctx, sessionID, awaitTimeout)
 	if errors.Is(awaitErr, domain.ErrCreationAwaitTimeout) {
-		return okResult(CreateSessionResult{
-			MCPResult: MCPResult{Success: true},
-			Session: &SessionDetail{SessionSummary: SessionSummary{
+		return mcpkit.OkResult(CreateSessionResult{
+			MCPResult: mcpkit.MCPResult{Success: true},
+			Session: &mcpkit.SessionDetail{SessionSummary: mcpkit.SessionSummary{
 				ID:     sessionID,
 				Title:  title,
 				Status: domain.Creating.String(),
@@ -255,7 +256,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 	// an *Instance itself anymore (Epic 2.1/2.2's CreateSession does).
 	inst := lh.svc.FindLiveInstance(sessionID)
 	if inst == nil {
-		return errResult(ErrInternalError,
+		return mcpkit.ErrResult(mcpkit.ErrInternalError,
 			fmt.Sprintf("session %q reached Active but is no longer findable", sessionID), ""), nil
 	}
 
@@ -279,12 +280,12 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 	// silently no-op this write.
 	if err := lh.store.SaveInstances([]*instance.Instance{inst}); err != nil {
 		log.Error("mcp save instance failed after session creation", "title", title, "err", err)
-		return errResult(ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
 	}
 
 	detail := instanceToDetail(inst)
-	return okResult(CreateSessionResult{
-		MCPResult:      MCPResult{Success: true},
+	return mcpkit.OkResult(CreateSessionResult{
+		MCPResult:      mcpkit.MCPResult{Success: true},
 		Session:        &detail,
 		ProgramWarning: programWarning,
 		UIURL:          uiURL,
@@ -341,11 +342,11 @@ func renameStoredSession(store session.InstanceStore, inst *instance.Instance, t
 func titleCollisionResult(store session.InstanceStore, title string) *mcpgo.CallToolResult {
 	existing, err := store.ListInstanceData()
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), "")
 	}
 	for _, data := range existing {
 		if data.ClaimsTitle(title) {
-			return errResult(ErrInvalidArgument, fmt.Sprintf("session with title %q already exists", title),
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("session with title %q already exists", title),
 				"Choose a different title.")
 		}
 	}
@@ -361,18 +362,18 @@ func titleCollisionResult(store session.InstanceStore, title string) *mcpgo.Call
 func mapCreateSessionRPCError(err error, title string) *mcpgo.CallToolResult {
 	var connectErr *connect.Error
 	if !errors.As(err, &connectErr) {
-		return errResult(ErrInternalError, fmt.Sprintf("create session: %v", err), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create session: %v", err), "")
 	}
 	switch connectErr.Code() {
 	case connect.CodeAlreadyExists:
-		return errResult(ErrInvalidArgument, fmt.Sprintf("session with title %q already exists", title),
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("session with title %q already exists", title),
 			"Choose a different title.")
 	case connect.CodeNotFound:
-		return errResult(ErrInvalidArgument, connectErr.Message(), "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, connectErr.Message(), "")
 	case connect.CodeInvalidArgument:
-		return errResult(ErrInvalidArgument, connectErr.Message(), "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, connectErr.Message(), "")
 	default:
-		return errResult(ErrInternalError, fmt.Sprintf("create session: %v", connectErr.Message()), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create session: %v", connectErr.Message()), "")
 	}
 }
 
@@ -396,17 +397,17 @@ func mapCreationOutcome(outcome domain.CreationOutcome, err error) *mcpgo.CallTo
 	switch {
 	case err == nil:
 		if outcome.Status == domain.Failed {
-			return errResult(ErrSessionCreationFailed,
+			return mcpkit.ErrResult(mcpkit.ErrSessionCreationFailed,
 				fmt.Sprintf("session creation failed: %s", outcome.FailureReason),
 				"Use get_session to inspect the session, or call create_session again to retry.")
 		}
 		return nil // Active/Running: proceed with post-creation steps.
 	case errors.Is(err, domain.ErrCreationVanished):
-		return errResult(ErrSessionCreationCancelled,
+		return mcpkit.ErrResult(mcpkit.ErrSessionCreationCancelled,
 			"session creation was cancelled while waiting for it to complete",
 			"The session no longer exists; call create_session again if you still need it.")
 	default:
-		return errResult(ErrSessionCreationAwaitCanceled,
+		return mcpkit.ErrResult(mcpkit.ErrSessionCreationAwaitCanceled,
 			"the wait for session creation was ended by the caller's own request context (not a pipeline timeout or failure); the session may still be resolving",
 			"Use get_session to check on its status.")
 	}
@@ -430,7 +431,7 @@ func (lh *lifecycleHandlers) refuseIfWorktreeSharedWithOtherLiveSession(inst *in
 	if errors.As(err, &connErr) {
 		msg = connErr.Message()
 	}
-	return errResult(ErrConflict, msg,
+	return mcpkit.ErrResult(mcpkit.ErrConflict, msg,
 		"Stop or pause that session first, or wait for it to finish, before removing this worktree.")
 }
 
@@ -438,7 +439,7 @@ func (lh *lifecycleHandlers) pauseSession(ctx context.Context, req mcpgo.CallToo
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	inst, findErr := lh.findAndHydrate(sessionID)
@@ -447,7 +448,7 @@ func (lh *lifecycleHandlers) pauseSession(ctx context.Context, req mcpgo.CallToo
 	}
 
 	if inst.Status == domain.Paused {
-		return errResult("SESSION_ALREADY_PAUSED", fmt.Sprintf("session %q is already paused", sessionID), ""), nil
+		return mcpkit.ErrResult("SESSION_ALREADY_PAUSED", fmt.Sprintf("session %q is already paused", sessionID), ""), nil
 	}
 
 	if blockErr := lh.refuseIfWorktreeSharedWithOtherLiveSession(inst); blockErr != nil {
@@ -459,22 +460,22 @@ func (lh *lifecycleHandlers) pauseSession(ctx context.Context, req mcpgo.CallToo
 	// MCP tool pause is always user-initiated — record as manual.
 	inst.PauseReason = instance.PauseReasonManual
 	if err := inst.Pause(); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("pause session: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("pause session: %v", err), ""), nil
 	}
 
 	if err := lh.store.SaveInstances([]*instance.Instance{inst}); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
 	detail := instanceToDetail(inst)
-	return okResult(lifecycleResult{MCPResult: MCPResult{Success: true}, Session: &detail, Warnings: warnings}), nil
+	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail, Warnings: warnings}), nil
 }
 
 func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	inst, findErr := lh.findAndHydrate(sessionID)
@@ -483,35 +484,35 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 	}
 
 	if inst.Status != domain.Paused {
-		return errResult(ErrInvalidStatusTrans,
+		return mcpkit.ErrResult(mcpkit.ErrInvalidStatusTrans,
 			fmt.Sprintf("session %q is not paused (current status: %s)", sessionID, inst.Status),
 			"Only paused sessions can be resumed."), nil
 	}
 
 	inst.PauseReason = ""
 	if err := inst.Resume(); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("resume session: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("resume session: %v", err), ""), nil
 	}
 	lh.svc.RefreshInstanceHookProof(inst)
 
 	if err := lh.store.SaveInstances([]*instance.Instance{inst}); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
 	detail := instanceToDetail(inst)
-	return okResult(lifecycleResult{MCPResult: MCPResult{Success: true}, Session: &detail}), nil
+	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail}), nil
 }
 
 func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	confirm, _ := args["confirm"].(bool)
 	if !confirm {
-		return errResult(ErrConfirmationRequired,
+		return mcpkit.ErrResult(mcpkit.ErrConfirmationRequired,
 			"Stopping a session removes its tmux process and git worktree. Pass confirm=true to proceed.",
 			"Call stop_session again with confirm=true to confirm."), nil
 	}
@@ -522,7 +523,7 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 		// Not in poller — verify it exists in storage before attempting destroy.
 		existing, err := lh.store.ListInstanceData()
 		if err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
 		}
 		var found bool
 		for _, data := range existing {
@@ -532,13 +533,13 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 			}
 		}
 		if !found {
-			return errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
+			return mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
 				"Use list_sessions or search_sessions to find valid session IDs."), nil
 		}
 		// Load just this one session so we can call Destroy() for tmux cleanup.
 		instances, err := lh.store.LoadInstances()
 		if err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
 		}
 		for _, candidate := range instances {
 			if candidate.MatchesID(sessionID) {
@@ -577,17 +578,17 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 	lh.svc.RemoveFromAllPollers(sessionTitle)
 
 	if err := lh.store.DeleteInstance(sessionTitle); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("delete from storage: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("delete from storage: %v", err), ""), nil
 	}
 
-	return okResult(lifecycleResult{MCPResult: MCPResult{Success: true}, Warnings: warnings}), nil
+	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Warnings: warnings}), nil
 }
 
 func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	// Prefer the live in-memory instance so we don't spawn a new PTY as a side effect
@@ -596,7 +597,7 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 	if inst == nil {
 		instances, err := lh.store.LoadInstances()
 		if err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
 		}
 		for _, candidate := range instances {
 			if candidate.MatchesID(sessionID) {
@@ -606,7 +607,7 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 		}
 	}
 	if inst == nil {
-		return errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
+		return mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
 			"Use list_sessions or search_sessions to find valid session IDs."), nil
 	}
 
@@ -617,7 +618,7 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 		// Rename the row under its old title first: SaveInstances below looks rows up by
 		// title and would otherwise create a second row, orphaning the original.
 		if err := renameStoredSession(lh.store, inst, title); err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("rename: %v", err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("rename: %v", err), ""), nil
 		}
 	}
 	if rawTags, ok := args["tags"]; ok {
@@ -630,7 +631,7 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 			}
 		}
 		if err := inst.SetTags(tags); err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("set tags: %v", err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("set tags: %v", err), ""), nil
 		}
 	}
 	if cat, ok := args["category"].(string); ok {
@@ -638,11 +639,11 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 	}
 
 	if err := lh.store.SaveInstances([]*instance.Instance{inst}); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
 	}
 
 	detail := instanceToDetail(inst)
-	return okResult(lifecycleResult{MCPResult: MCPResult{Success: true}, Session: &detail}), nil
+	return mcpkit.OkResult(lifecycleResult{MCPResult: mcpkit.MCPResult{Success: true}, Session: &detail}), nil
 }
 
 // findAndHydrate returns the live in-memory instance for sessionID, ensuring it is
@@ -655,7 +656,7 @@ func (lh *lifecycleHandlers) findAndHydrate(sessionID string) (*instance.Instanc
 	if inst := lh.svc.FindLiveInstance(sessionID); inst != nil {
 		if !inst.Started() && inst.Status != domain.Paused {
 			if startErr := inst.Start(false); startErr != nil {
-				return nil, errResult(ErrInternalError,
+				return nil, mcpkit.ErrResult(mcpkit.ErrInternalError,
 					fmt.Sprintf("hydrate session %q: %v", sessionID, startErr), "")
 			}
 		}
@@ -665,13 +666,13 @@ func (lh *lifecycleHandlers) findAndHydrate(sessionID string) (*instance.Instanc
 	// Poller doesn't have the session (poller not wired, or external/untracked session).
 	instances, err := lh.store.LoadInstances()
 	if err != nil {
-		return nil, errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), "")
 	}
 	for _, inst := range instances {
 		if inst.MatchesID(sessionID) {
 			if !inst.Started() && inst.Status != domain.Paused {
 				if startErr := inst.Start(false); startErr != nil {
-					return nil, errResult(ErrInternalError,
+					return nil, mcpkit.ErrResult(mcpkit.ErrInternalError,
 						fmt.Sprintf("hydrate session %q: %v", sessionID, startErr), "")
 				}
 			}
@@ -679,6 +680,6 @@ func (lh *lifecycleHandlers) findAndHydrate(sessionID string) (*instance.Instanc
 		}
 	}
 
-	return nil, errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
+	return nil, mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
 		"Use list_sessions or search_sessions to find valid session IDs.")
 }

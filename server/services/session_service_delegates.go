@@ -8,15 +8,19 @@ import (
 	"sync"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/artifactrpc"
+	"github.com/tstapler/stapler-squad/server/services/checkpointrpc"
+	"github.com/tstapler/stapler-squad/server/services/fileops"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/search"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // LogUserInteraction logs a user interaction event for audit trail and analytics.
@@ -176,7 +180,7 @@ func (s *SessionService) FocusWindow(
 	ctx context.Context,
 	req *connect.Request[sessionv1.FocusWindowRequest],
 ) (*connect.Response[sessionv1.FocusWindowResponse], error) {
-	return s.utilitySvc.FocusWindow(ctx, req)
+	return s.windowFocus.FocusWindow(ctx, req)
 }
 
 // RenameSession changes the title of an existing session.
@@ -291,7 +295,7 @@ func (s *SessionService) CreateDebugSnapshot(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateDebugSnapshotRequest],
 ) (*connect.Response[sessionv1.CreateDebugSnapshotResponse], error) {
-	return s.utilitySvc.CreateDebugSnapshot(ctx, req)
+	return s.debugLogs.CreateDebugSnapshot(ctx, req)
 }
 
 // GetNotificationHistory returns persisted notification history with optional filtering.
@@ -499,7 +503,7 @@ func (s *SessionService) MergeDatabase(
 }
 
 // SetScrollbackManager wires a scrollback sequence provider for checkpoint creation.
-func (s *SessionService) SetScrollbackManager(mgr ScrollbackSequencer) {
+func (s *SessionService) SetScrollbackManager(mgr checkpointrpc.ScrollbackSequencer) {
 	s.scrollbackMgr = mgr
 	s.checkpointSvc.SetScrollbackMgr(mgr)
 }
@@ -582,7 +586,7 @@ func (s *SessionService) ForkSession(
 	go func() {
 		if startErr := newInst.Start(true); startErr != nil {
 			log.Warn("ForkSession: failed to start forked session", "session", newInst.Title, "err", startErr)
-			newInst.Status = domain.Stopped
+			newInst.ForceStatus(domain.Stopped)
 			if saveErr := s.storage.SaveInstances(s.allInstances()); saveErr != nil {
 				log.Warn("ForkSession: failed to persist Stopped status", "session", newInst.Title, "err", saveErr)
 			}
@@ -648,7 +652,7 @@ func (s *SessionService) SetArtifactIndex(x *search.ArtifactIndex) {
 }
 
 // SetArtifactRescanner wires the artifact extractor behind RescanSessionArtifacts.
-func (s *SessionService) SetArtifactRescanner(r ArtifactRescanner) {
+func (s *SessionService) SetArtifactRescanner(r artifactrpc.ArtifactRescanner) {
 	s.artifactSvc.SetRescanner(r)
 }
 
@@ -924,7 +928,7 @@ func (s *SessionService) SearchFiles(
 
 // GetFileService returns the underlying FileService so callers can register
 // additional HTTP handlers (e.g. the raw file download endpoint).
-func (s *SessionService) GetFileService() *FileService {
+func (s *SessionService) GetFileService() *fileops.FileService {
 	return s.fileSvc
 }
 

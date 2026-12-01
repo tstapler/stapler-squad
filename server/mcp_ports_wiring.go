@@ -5,6 +5,7 @@ import (
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	servermcp "github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
@@ -17,9 +18,9 @@ import (
 // satisfying the consumer-side ports server/mcp defines for them.
 var (
 	_ servermcp.TerminalScrollback = (*scrollback.ScrollbackManager)(nil)
-	_ servermcp.AutoReopener       = (*backlogsvc.BacklogService)(nil)
+	_ backlogtools.AutoReopener    = (*backlogsvc.BacklogService)(nil)
 	_ servermcp.UserPRSource       = (*githubpkg.UserPRCache)(nil)
-	_ servermcp.BacklogRPC         = (*backlogsvc.BacklogService)(nil)
+	_ backlogtools.BacklogRPC      = (*backlogsvc.BacklogService)(nil)
 	_ servermcp.SessionRPC         = mcpSessionAdapter{}
 	_ servermcp.HelpAnswerer       = (*guidance.GuidanceRequestService)(nil)
 	_ servermcp.NudgeGate          = nudgeGateFunc(nil)
@@ -27,7 +28,7 @@ var (
 
 // mcpAutoReopener returns a nil interface for a nil service: boxing the nil
 // pointer would make the handler's `autoReopener != nil` guard true and panic.
-func mcpAutoReopener(svc *backlogsvc.BacklogService) servermcp.AutoReopener {
+func mcpAutoReopener(svc *backlogsvc.BacklogService) backlogtools.AutoReopener {
 	if svc == nil {
 		return nil
 	}
@@ -45,7 +46,7 @@ func mcpUserPRSource(cache *githubpkg.UserPRCache) servermcp.UserPRSource {
 
 // mcpBacklogRPC returns a nil interface for a nil service: boxing the nil
 // pointer would defeat the handlers' `backlogSvc == nil` guards and panic.
-func mcpBacklogRPC(svc *backlogsvc.BacklogService) servermcp.BacklogRPC {
+func mcpBacklogRPC(svc *backlogsvc.BacklogService) backlogtools.BacklogRPC {
 	if svc == nil {
 		return nil
 	}

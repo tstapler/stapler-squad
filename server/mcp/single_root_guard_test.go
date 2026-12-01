@@ -4,7 +4,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,7 +16,7 @@ import (
 // Single-root guard (owner decision Q5, project_plans/package-split-ocp/mcp-single-root-plan.md):
 // server/mcp is not a composition root; server/dependencies.go (and server.RunStdioMCP for stdio)
 // builds every concrete service, store and client and passes it in. depguard is import-level only
-// and cannot say "no New* call", so this test walks the non-test source of this package.
+// and cannot say "no New* call", so this test walks the non-test source of server/mcp and its subpackages.
 //
 // Flagged, per non-test file, in every closure and nested expression:
 //   - any selector pkg.New* where pkg is an in-module import (called or taken as a value), unless
@@ -29,7 +28,8 @@ import (
 //     and results are not flagged: M4b's signatures legitimately name concrete types);
 //   - a dot import of an in-module package (it would hide all of the above).
 //
-// A subdirectory holding non-test .go files fails a separate test (the scan is not recursive).
+// Each mcpSourceDirs entry is scanned; source_dirs_test.go fails on a directory missing from it.
+// internal/mcptest is exempt: it builds fixtures, and the import set keeps production code off it.
 //
 // Import aliases are resolved from each file's import specs, so `gh "…/github"` is seen. Shadowing
 // is detected through ast.Ident.Obj, which parser.ParseFile fills by default (deprecated API); if
@@ -54,8 +54,8 @@ import (
 //   - GOOS-specific files: depguard on linux does not see imports in other GOOS files, though
 //     this scan parses every non-test file in the directory regardless of build tags.
 //
-// The import side of the rule is the exact set in import_set_guard_test.go (two-sided, so unused
-// rows fail too). The `isolate_server_mcp` depguard row is belt and braces: its matching is
+// The import side of the rule is the exact sets in import_set_guard_test.go (two-sided, so unused
+// rows fail too). The `isolate_server_mcp*` depguard rows is belt and braces: its matching is
 // order-dependent and not a reliable control.
 
 const modulePrefix = "github.com/tstapler/stapler-squad/"
@@ -71,6 +71,7 @@ var allowedConstructors = map[string]string{
 	modulePrefix + "session/domain.NewWakeAction":      "domain value constructor",
 	modulePrefix + "pkg/events.NewNotificationEvent":   "event value constructor",
 	modulePrefix + "pkg/events.NewSessionUpdatedEvent": "event value constructor",
+	modulePrefix + "server/mcp/backlogtools.New":       "assembles handlers over injected deps",
 }
 
 // valueOnlyPackages hold only data types, so a literal of any of their types cannot smuggle in a
@@ -84,14 +85,33 @@ var valueOnlyPackages = map[string]bool{
 // allowedTypes lists the literals and zero-value declarations of types from other in-module
 // packages that are plain value or request structs.
 var allowedTypes = map[string]string{
-	modulePrefix + "session.ExternalItem":                      "value: tracker item",
-	modulePrefix + "session.PluginConfig":                      "value: plugin config",
-	modulePrefix + "github.RepoRef":                            "value",
-	modulePrefix + "github.AccountRef":                         "value",
-	modulePrefix + "session/backlog/pipeline.TriageSuggestion": "value: JSON decode target",
-	modulePrefix + "session/backlog/pipeline.TriageTask":       "value: JSON decode target",
-	modulePrefix + "session/git.CheckRunRef":                   "value",
-	modulePrefix + "server/wakes.ScheduleRequest":              "request value",
+	modulePrefix + "session.ExternalItem":                           "value: tracker item",
+	modulePrefix + "session.PluginConfig":                           "value: plugin config",
+	modulePrefix + "github.RepoRef":                                 "value",
+	modulePrefix + "github.AccountRef":                              "value",
+	modulePrefix + "session/backlog/pipeline.TriageSuggestion":      "value: JSON decode target",
+	modulePrefix + "session/backlog/pipeline.TriageTask":            "value: JSON decode target",
+	modulePrefix + "session/git.CheckRunRef":                        "value",
+	modulePrefix + "server/wakes.ScheduleRequest":                   "request value",
+	modulePrefix + "server/mcp/mcpkit.MCPResult":                    "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.MCPError":                     "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.TypedError":                   "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.SessionSummary":               "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.SessionDetail":                "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.ListSessionsResult":           "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.GetSessionResult":             "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.SearchSessionsResult":         "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.SnippetResult":                "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.SearchResultSummary":          "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.SearchClaudeHistoryResult":    "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.NotificationRecordResult":     "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.GetNotificationHistoryResult": "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.BacklogItemSummaryResult":     "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.ListBacklogItemsResult":       "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.LinkSessionToItemResult":      "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.GetLinkedItemResult":          "value: tool result",
+	modulePrefix + "server/mcp/mcpkit.CallerIdentityGate":           "pairs an injected role lookup and metrics mirror",
+	modulePrefix + "server/mcp/backlogtools.Deps":                   "request value: injected deps only",
 }
 
 type guardFinding struct {
@@ -269,9 +289,22 @@ func scanFile(fset *token.FileSet, f *ast.File, name string, ctors, types map[st
 	return s.out
 }
 
+// scanSingleRootTree runs scanSingleRoot over every source directory.
+func scanSingleRootTree(t *testing.T, ctors, types map[string]string) []guardFinding {
+	t.Helper()
+	var out []guardFinding
+	for _, dir := range mcpSourceDirs {
+		for _, f := range scanSingleRoot(t, dir, ctors, types) {
+			f.file = filepath.ToSlash(filepath.Join(dir, f.file))
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func TestServerMCP_should_NotConstructConcreteDependencies_When_NonTestSourceScanned(t *testing.T) {
 	t.Parallel()
-	got := scanSingleRoot(t, ".", allowedConstructors, allowedTypes)
+	got := scanSingleRootTree(t, allowedConstructors, allowedTypes)
 	require.Empty(t, got, "server/mcp is not a composition root (Q5): build the dependency in "+
 		"server/dependencies.go and inject it through a CoreOption or NewCore parameter")
 }
@@ -280,7 +313,7 @@ func TestServerMCP_should_KeepAllowListsExact_When_SourceScanned(t *testing.T) {
 	t.Parallel()
 	// With empty allow-lists every use is a finding, so each allow-list row must appear in one.
 	seen := map[string]bool{}
-	for _, fnd := range scanSingleRoot(t, ".", nil, nil) {
+	for _, fnd := range scanSingleRootTree(t, nil, nil) {
 		seen[fnd.key] = true
 	}
 	for k := range allowedConstructors {
@@ -289,28 +322,6 @@ func TestServerMCP_should_KeepAllowListsExact_When_SourceScanned(t *testing.T) {
 	for k := range allowedTypes {
 		require.True(t, seen[k], "allowedTypes entry %s is unused: delete it", k)
 	}
-}
-
-func TestServerMCP_should_HaveNoNonTestSourceInSubdirectories_When_Scanned(t *testing.T) {
-	t.Parallel()
-	var nested []string
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && path != "." {
-			// The scan and the depguard row are flat; a subpackage needs both extended first.
-			ents, _ := filepath.Glob(filepath.Join(path, "*.go"))
-			for _, e := range ents {
-				if !strings.HasSuffix(e, "_test.go") {
-					nested = append(nested, e)
-				}
-			}
-		}
-		return nil
-	})
-	require.NoError(t, err)
-	require.Empty(t, nested, "single-root guard and isolate_server_mcp only cover server/mcp/*.go")
 }
 
 // TestSingleRootScanner_should_FlagEachConstructionShape_When_GivenMutants proves the scanner, not

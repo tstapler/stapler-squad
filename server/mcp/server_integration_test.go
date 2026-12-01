@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
 
@@ -25,9 +26,9 @@ import (
 // with nothing to update by hand.
 func expectedToolCount(t *testing.T) int {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, nil)
-	s := NewCore(&stubStore{}, realSession{svc}, nil, storage, nil, nil, nil, nil, nil)
+	s := NewCore(&mcptest.StubStore{}, realSession{svc}, nil, storage, nil, nil, nil, nil, nil)
 	return len(s.ListTools())
 }
 

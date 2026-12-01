@@ -6,10 +6,11 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -35,7 +36,7 @@ func TestRequestOwnerAction_should_CreateOptionedItemRequest_And_ArmAnswerWake(t
 	sid := uuid.New().String()
 	itemID := r.linkedItem(sid)
 
-	m := r.call(as(sid), toolRequestOwnerAction, ownerActionArgs(itemID))
+	m := r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))
 
 	require.True(t, m["success"].(bool), "%v", m)
 	id, err := uuid.Parse(m["request_id"].(string))
@@ -59,15 +60,15 @@ func TestRequestOwnerAction_should_Reject_When_NotLinkedArchivedOrBadArgs(t *tes
 	other, err := r.storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "other", Status: string(domain.BacklogStatusReady)})
 	require.NoError(t, err)
 
-	assert.Equal(t, ErrPermissionDenied, resultCode(r.call(as(sid), toolRequestOwnerAction, ownerActionArgs(other.ID))), "not linked")
+	assert.Equal(t, mcpkit.ErrPermissionDenied, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(other.ID))), "not linked")
 
 	empty := ownerActionArgs(itemID)
 	empty["allowed_responses"] = []any{}
-	assert.Equal(t, ErrInvalidArgument, resultCode(r.call(as(sid), toolRequestOwnerAction, empty)), "no responses")
+	assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, empty)), "no responses")
 
 	_, archErr := r.storage.RawArchiveBacklogItem(context.Background(), itemID, nil, "test", "")
 	require.NoError(t, archErr)
-	assert.Equal(t, ErrPermissionDenied, resultCode(r.call(as(sid), toolRequestOwnerAction, ownerActionArgs(itemID))), "archived")
+	assert.Equal(t, mcpkit.ErrPermissionDenied, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, ownerActionArgs(itemID))), "archived")
 	assert.Empty(t, r.backend.scheduleCalls(), "no wake on a rejected call")
 }
 
@@ -79,104 +80,20 @@ func TestRequestOwnerAction_should_ReturnCapExceeded_AtFivthPendingRequest(t *te
 	for i := 0; i < domain.DefaultGuidanceRequestPendingCap; i++ {
 		args := ownerActionArgs(itemID)
 		args["question"] = "q" + string(rune('a'+i))
-		require.True(t, r.call(as(sid), toolRequestOwnerAction, args)["success"].(bool))
+		require.True(t, r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)["success"].(bool))
 	}
 	args := ownerActionArgs(itemID)
 	args["question"] = "one too many"
-	assert.Equal(t, ErrPendingCapExceeded, resultCode(r.call(as(sid), toolRequestOwnerAction, args)))
-}
-
-func TestUnmetAcCriteriaError_should_TreatWaivedAsSatisfied(t *testing.T) {
-	t.Parallel()
-	mk := func(statuses ...domain.AcStatus) *backlogdto.BacklogItemData {
-		cs := make([]domain.AcCriterion, len(statuses))
-		for i, s := range statuses {
-			cs[i] = domain.AcCriterion{Index: i, Text: "c", Status: s}
-		}
-		raw, err := domain.SerializeAcCriteria(cs)
-		require.NoError(t, err)
-		return &backlogdto.BacklogItemData{AcceptanceCriteria: raw}
-	}
-	assert.NoError(t, unmetAcCriteriaError(mk(domain.AcStatusDone, domain.AcStatusWaived)))
-	assert.Error(t, unmetAcCriteriaError(mk(domain.AcStatusWaived, domain.AcStatusPending)))
-}
-
-func TestWaiveAcCriterion_should_RequireReason_AndSurviveAgentProgressUpdates(t *testing.T) {
-	t.Parallel()
-	r := newToolRig(t)
-	ctx := context.Background()
-	raw, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "mac proof", Status: domain.AcStatusPending}})
-	require.NoError(t, err)
-	item, err := r.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "w", Status: string(domain.BacklogStatusInProgress), AcceptanceCriteria: raw})
-	require.NoError(t, err)
-
-	require.ErrorIs(t, r.storage.WaiveAcCriterion(ctx, item.ID, 0, "  "), backlogdto.ErrWaiverReasonRequired)
-	require.NoError(t, r.storage.WaiveAcCriterion(ctx, item.ID, 0, "no mac hardware"))
-	require.ErrorIs(t, r.storage.UpdateAcCriterionStatus(ctx, item.ID, 0, "done", ""), backlogdto.ErrAcCriterionWaived)
-	require.ErrorIs(t, r.storage.WaiveAcCriterion(ctx, item.ID, 5, "x"), backlogdto.ErrAcCriterionOutOfRange)
-
-	got, err := r.storage.GetBacklogItem(ctx, item.ID)
-	require.NoError(t, err)
-	cs, err := domain.ParseAcCriteria(got.AcceptanceCriteria)
-	require.NoError(t, err)
-	assert.Equal(t, domain.AcStatusWaived, cs[0].Status)
-	assert.Equal(t, "no mac hardware", cs[0].WaiverReason)
-	assert.NoError(t, unmetAcCriteriaError(got))
+	assert.Equal(t, mcpkit.ErrPendingCapExceeded, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)))
 }
 
 func TestRequestOwnerAction_ToolDescription_should_DistinguishItFromTheNeighbouringTools(t *testing.T) {
 	t.Parallel()
 	r := newToolRig(t)
-	desc := r.server.GetTool(toolRequestOwnerAction).Tool.Description
+	desc := r.server.GetTool(mcpkit.ToolRequestOwnerAction).Tool.Description
 	for _, other := range []string{"create_guidance_request", "request_help", "report_blocked"} {
 		assert.Contains(t, desc, other, "the description must say when to use %s instead", other)
 	}
-}
-
-func triageACReq(itemID string, status string) mcpgo.CallToolRequest {
-	return makeToolReq(map[string]interface{}{
-		"item_id": itemID,
-		"summary": "s",
-		"acceptance_criteria": []interface{}{
-			map[string]interface{}{"index": float64(0), "text": "rewritten", "status": status},
-		},
-	})
-}
-
-func TestSubmitTriageResult_should_RejectWaivedStatus_When_AgentSubmitsAC(t *testing.T) {
-	t.Parallel()
-	storage := newTestBacklogStorage(t)
-	itemID, sessUUID := setupTriageSession(t, storage)
-	h := &backlogHandlers{storage: storage}
-
-	res, err := h.submitTriageResult(WithSessionUUID(context.Background(), sessUUID), triageACReq(itemID, "waived"))
-
-	require.NoError(t, err)
-	require.Len(t, res.Content, 1)
-	assert.Contains(t, res.Content[0].(mcpgo.TextContent).Text, "INVALID_ARGUMENT")
-}
-
-func TestSubmitTriageResult_should_KeepOwnerWaiver_When_AgentRewritesWaivedCriterion(t *testing.T) {
-	t.Parallel()
-	storage := newTestBacklogStorage(t)
-	itemID, sessUUID := setupTriageSession(t, storage)
-	ac, err := domain.SerializeAcCriteria([]domain.AcCriterion{{Index: 0, Text: "orig", Status: domain.AcStatusPending}})
-	require.NoError(t, err)
-	_, err = storage.UpdateBacklogItem(context.Background(), itemID, backlogdto.BacklogItemUpdate{AcceptanceCriteria: &ac}, nil)
-	require.NoError(t, err)
-	require.NoError(t, storage.WaiveAcCriterion(context.Background(), itemID, 0, "owner call"))
-	h := &backlogHandlers{storage: storage}
-
-	_, err = h.submitTriageResult(WithSessionUUID(context.Background(), sessUUID), triageACReq(itemID, "pending"))
-
-	require.NoError(t, err)
-	item, err := storage.GetBacklogItem(context.Background(), itemID)
-	require.NoError(t, err)
-	got, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, domain.AcStatusWaived, got[0].Status)
-	assert.Equal(t, "owner call", got[0].WaiverReason)
 }
 
 func itemWithCriteria(t *testing.T, r *toolRig, sid string, statuses ...domain.AcStatus) string {
@@ -203,7 +120,7 @@ func TestRequestOwnerAction_should_MarkWaiverTarget_And_AddWaiveResponse(t *test
 
 	args := ownerActionArgs(itemID)
 	args["waive_criterion_index"] = float64(1)
-	m := r.call(as(sid), toolRequestOwnerAction, args)
+	m := r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)
 
 	require.True(t, m["success"].(bool), "%v", m)
 	row, err := r.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(m["request_id"].(string)))
@@ -223,7 +140,7 @@ func TestRequestOwnerAction_should_Reject_When_WaiverTargetIsInvalid(t *testing.
 	for name, idx := range map[string]float64{"already done": 0, "out of range": 7, "negative": -1} {
 		args := ownerActionArgs(itemID)
 		args["waive_criterion_index"] = idx
-		assert.Equal(t, ErrInvalidArgument, resultCode(r.call(as(sid), toolRequestOwnerAction, args)), name)
+		assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(r.call(as(sid), mcpkit.ToolRequestOwnerAction, args)), name)
 	}
 	assert.Empty(t, r.backend.scheduleCalls(), "no wake on a rejected call")
 }

@@ -18,9 +18,13 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/claudeconfig"
 	"github.com/tstapler/stapler-squad/server/services/claudesettings"
 	"github.com/tstapler/stapler-squad/server/services/credkit"
+	"github.com/tstapler/stapler-squad/server/services/errorregistry"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
 	"github.com/tstapler/stapler-squad/server/services/rules"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -142,7 +146,7 @@ func (s *SessionService) waitForPendingCleanup() {
 
 // SetErrorRegistry wires the ErrorRegistry so the service can expose ListErrors and
 // AcknowledgeError RPCs.  Must be called before the first RPC request.
-func (s *SessionService) SetErrorRegistry(r *ErrorRegistry) {
+func (s *SessionService) SetErrorRegistry(r *errorregistry.ErrorRegistry) {
 	s.errorRegistry = r
 }
 
@@ -170,7 +174,7 @@ func (s *SessionService) GetReviewQueueInstance() *queue.ReviewQueue {
 
 // SetReactiveQueueManager sets the ReactiveQueueManager (dependency injection).
 // This must be called before WatchReviewQueue is used.
-func (s *SessionService) SetReactiveQueueManager(mgr ReactiveQueueManager) {
+func (s *SessionService) SetReactiveQueueManager(mgr reviewqueuerpc.ReactiveQueueManager) {
 	s.reviewQueueSvc.SetReactiveQueueManager(mgr)
 }
 
@@ -427,7 +431,7 @@ func (s *SessionService) StartAutonomousDriverWithTimeout(inst *instance.Instanc
 }
 
 // Compile-time assertion: SessionService must implement AutonomousDriverStarter.
-var _ AutonomousDriverStarter = (*SessionService)(nil)
+var _ sessionports.AutonomousDriverStarter = (*SessionService)(nil)
 
 // SetReviewQueuePoller wires the ReviewQueuePoller so new/deleted sessions are
 // added/removed from the poller and AcknowledgeSession updates poller references.
@@ -438,7 +442,7 @@ func (s *SessionService) SetReviewQueuePoller(poller *session.ReviewQueuePoller)
 	s.reviewQueueSvc.SetReviewQueuePoller(poller)
 	s.notificationSvc.SetReviewQueuePoller(poller)
 	s.notificationSvc.SetStorage(s.storage)
-	s.utilitySvc.SetReviewQueuePoller(poller)
+	s.debugLogs.SetReviewQueuePoller(poller)
 	s.checkpointSvc.SetPoller(poller)
 	s.terminalSvc.SetPoller(poller)
 	if s.workflowSvc != nil {
@@ -544,14 +548,12 @@ func (s *SessionService) SlackNotifierForTest() *notify.SlackNotifier {
 }
 
 // SetJulesConfigDependencies rewires julesConfigSvc onto the real Jules
-// keychain/source-registry/poller dependencies once server/dependencies.go
-// has constructed them (Task 2.4.4a). keys and sources are nil when Jules
-// is disabled or its key is unresolvable at startup — julesConfigSvc stays
-// nil-safe for both (UpdateJulesConfig's api_key path and TestJulesConnection
-// then return CodeUnavailable rather than panicking). poller is nil unless
-// the poller was actually started.
-func (s *SessionService) SetJulesConfigDependencies(keys julesKeyManager, sources julesSourceResolver, poller julesAuthReconnectReporter) {
-	s.julesConfigSvc = NewJulesConfigService(keys, sources, poller)
+// dependencies (Task 2.4.4a). keys and sources are nil when Jules is disabled or
+// its key is unresolvable, and poller is nil unless started; UpdateJulesConfig's
+// api_key path and TestJulesConnection then return CodeUnavailable.
+func (s *SessionService) SetJulesConfigDependencies(keys julesrpc.JulesKeyManager, sources julesrpc.JulesSourceResolver, poller julesrpc.JulesAuthReconnectReporter) {
+	s.julesConfigSvc = julesrpc.NewJulesConfigService(keys, sources, poller)
+	s.julesConfigSvc.SetUsageCounter(s.julesUsage)
 }
 
 // SetJulesKeyringTokenSource rewires credChain's JulesCredentialSource onto
@@ -567,12 +569,10 @@ func (s *SessionService) SetJulesKeyringTokenSource(tokens credkit.JulesKeyringT
 	}
 }
 
-// SetJulesUsageCounter wires the process-wide *JulesUsageCounter (Task
-// 4.1.1a) onto julesConfigSvc so GetJulesConfig's response carries a live
-// usage snapshot. Constructed unconditionally in server/dependencies.go
-// (cheap, no I/O) regardless of whether Jules itself is enabled, so this
-// should be called once at startup alongside SetJulesConfigDependencies.
-func (s *SessionService) SetJulesUsageCounter(usage julesUsageSnapshotter) {
+// SetJulesUsageCounter wires the process-wide usage counter (Task 4.1.1a) that
+// GetJulesConfig reports; order against SetJulesConfigDependencies is free.
+func (s *SessionService) SetJulesUsageCounter(usage julesrpc.JulesUsageSnapshotter) {
+	s.julesUsage = usage
 	s.julesConfigSvc.SetUsageCounter(usage)
 }
 

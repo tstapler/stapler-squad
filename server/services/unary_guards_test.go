@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // Story 5.2 unary guards: a hidden (background) session is read-only for the UI
@@ -31,18 +32,17 @@ func TestWriteToSession_ShouldReturnFailedPreconditionWhenHiddenAndSucceedWhenVi
 	e := newSteerEnv(t)
 	hidden := e.addSession("wts-hidden", true, "")
 	visible := e.addSession("wts-visible", false, "")
-	ts := newLeaseTerminalService(t, hidden.inst)
-	ts.poller.SetInstances([]*instance.Instance{hidden.inst, visible.inst})
+	ts := newLeaseTerminalService(t, hidden.inst, visible.inst)
 	ts.SetGuardsFlag(e.fix.svc.guards)
 
 	_, err := ts.WriteToSession(context.Background(), writeToSessionReq("wts-hidden"))
 	requireReadOnlyRefusal(t, err, "hidden")
 	assert.Empty(t, hidden.pm.writes())
-	instance.AssertLeaseFree(t, hidden.inst)
+	writelease.AssertLeaseFree(t, hidden.inst)
 
 	_, err = ts.WriteToSession(context.Background(), writeToSessionReq("wts-visible"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ls", instance.EnterKeySequence}, visible.pm.writes())
+	assert.Equal(t, []string{"ls", writelease.EnterKeySequence}, visible.pm.writes())
 }
 
 // T-RO-13
@@ -87,14 +87,14 @@ func TestSwitchWorkspace_ShouldReturnFailedPreconditionWithZeroWritesZeroCheckpo
 	for name, st := range types {
 		// A pre-existing in-flight entry would answer Unavailable if the guard ran
 		// after the in-flight store; the guard must come first.
-		e.fix.svc.workspaceSvc.inFlightSwitches.Store("switch-hidden", true)
+		e.fix.svc.workspaceSvc.InFlightSwitchesForTest().Store("switch-hidden", true)
 		_, err := e.fix.svc.SwitchWorkspace(context.Background(), connect.NewRequest(&sessionv1.SwitchWorkspaceRequest{
 			Id: "switch-hidden", Target: "/elsewhere", SwitchType: st,
 		}))
 		requireReadOnlyRefusal(t, err, name)
-		_, stillThere := e.fix.svc.workspaceSvc.inFlightSwitches.Load("switch-hidden")
+		_, stillThere := e.fix.svc.workspaceSvc.InFlightSwitchesForTest().Load("switch-hidden")
 		assert.True(t, stillThere, "%s: the guard must not touch the in-flight map", name)
-		e.fix.svc.workspaceSvc.inFlightSwitches.Delete("switch-hidden")
+		e.fix.svc.workspaceSvc.InFlightSwitchesForTest().Delete("switch-hidden")
 	}
 	assert.Empty(t, hidden.pm.writes(), "no cd marker typed into the pane")
 	assert.Empty(t, hidden.inst.Checkpoints, "no pre-switch checkpoint")

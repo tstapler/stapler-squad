@@ -98,7 +98,7 @@ Notes:
 | `wake_duplicate_delivery_total` | counter | none | same |
 | `wake_reconcile_digest_total` | counter | none | same |
 | `peer_help_total` | counter | `state`: `waiting`, `answered`, `rejected`, `not_sent`, `escalated`. | `server/wakes/metrics.go`; incremented in `server/mcp/tools_peer_help.go` and `server/wakes/escalator.go` |
-| `mcp_caller_gate_denied_total` | counter | `tool`, `role` (`work`, `triage`, `review`, `diagnose`) | `server/wakes/metrics.go`; incremented in `server/mcp/caller_identity_gate.go` |
+| `mcp_caller_gate_denied_total` | counter | `tool`, `role` (`work`, `triage`, `review`, `diagnose`) | `server/wakes/metrics.go`; incremented in `server/mcp/mcpkit/caller_identity_gate.go` |
 | `mcp_identity_unverified_total` | counter | `tool` | same |
 | `wake_fires_per_session` | histogram; buckets 0, 1, 2, 3, 5, 8, 13, 21, 34, 55 | none. One sample per session, taken when the session is deleted or archived. | `server/wakes/metrics_session.go` |
 | `agent_schedule_wakeup_calls_total` | counter | `role`: `work`, `triage`, `review`, `diagnose`, `jules_work`, `external`, `unlinked`, `unknown`. | `server/services/questionkit/notification_quality_metrics.go` |
@@ -112,7 +112,7 @@ Notes:
 - `wake_trigger_total` has no `scheduled` or `pending` state. The plan lists
   `scheduled`; the code does not emit it.
 - `peer_help_total` has no `cancelled` series. `cancelled` appears only as the derived
-  state `ListPeerHelpRequests` returns (`server/services/wake_trigger_peer_help.go:20`).
+  state `ListPeerHelpRequests` returns (`server/services/wakerpc/wake_trigger_peer_help.go:25`).
 - `wake_fires_per_session` is an in-process tally. A restart or a dispatcher stop and
   start drops the counts of sessions that are still live, and a session that was
   never tallied records a sample of 0 (`SessionEnded`).

@@ -3,7 +3,9 @@
 // deploy must record clips without committing anything. Parsed with js-yaml.
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import yaml from 'js-yaml';
@@ -106,27 +108,35 @@ test('deployWorkflow_should_RunFreshnessBesideLegacyFallback_When_YamlParsed', (
 
   assert.ok(doc.jobs.mediafresh.steps.some((step) => step.run?.includes('mediatool" fresh')), 'mediafresh job holds the dist-level check');
   assert.ok(doc.jobs['termcheck-dist'].steps.some((step) => step.run?.includes('-mode=dist')));
-  assert.ok(doc.jobs.record.steps.some((step) => step.run?.includes('-mode=media-text')), 'media-text blocks before upload');
+  assert.ok(doc.jobs.record.steps.some((step) => step.run?.includes('-mode=media-text')), 'record scans its media text');
   const upload = doc.jobs.record.steps.findIndex((step) => step.name === 'Upload shard media');
   const domScan = doc.jobs.record.steps.findIndex((step) => step.name === 'Scan DOM text for banned terms');
   assert.ok(domScan !== -1 && domScan < upload, 'DOM-text scan runs before the shard upload');
   assert.equal(doc.jobs.record.steps[domScan]['continue-on-error'], undefined, 'DOM-text hits block');
 
   // Deploy waits for both post-build gates; flag-driven enforcement makes them fail the job.
-  assert.deepEqual(needsOf(doc.jobs.deploy).sort(), ['build', 'mediafresh', 'termcheck-dist']);
+  assert.deepEqual(needsOf(doc.jobs.deploy).sort(), ['build', 'decide', 'mediafresh', 'record', 'termcheck-dist']);
   assert.ok(!/PROMO_FRESHNESS_ENFORCE/.test(text), 'flags live in git, not repo variables');
 });
 
+// The record job generates no ent or proto code, so `go run ./tests/demo/seed` cannot compile there.
+test('deployWorkflow_should_HandRecordShardsABuiltSeeder_When_YamlParsed', () => {
+  const doc = loadDeploy();
+  assert.ok(doc.jobs.binary.steps.some((step) => step.run?.includes('go build -o seed-demo ./tests/demo/seed')), 'binary job builds the seeder');
+  const record = doc.jobs.record.steps.find((step) => step.run?.includes('scripts/record-website-demos.sh'));
+  assert.match(String(record?.env?.SSQ_SEED_BIN), /seed-demo$/, 'record uses the built seeder');
+});
+
 // Task 2.4.1h: the OCR step is blocking (no continue-on-error), emits Tesseract TSV for the
-// confidence rule, and runs before the shard upload.
-test('OCR step blocks the upload and feeds the confidence rule', () => {
+// confidence rule, and runs before the shard upload (the upload's condition is tested below).
+test('OCR step runs before the upload and feeds the confidence rule', () => {
   const steps = loadDeploy().jobs.record.steps;
   const ocr = steps.findIndex((step) => step.name === 'OCR the shots and scan for banned terms');
   const upload = steps.findIndex((step) => step.name === 'Upload shard media');
   assert.ok(ocr !== -1 && ocr < upload, 'OCR scan runs before the shard upload');
   assert.equal(steps[ocr]['continue-on-error'], undefined, 'OCR hits block, independent of freshnessEnforce');
   assert.match(steps[ocr].run ?? '', /tesseract .* tsv/, 'TSV output carries word confidence');
-  assert.match(steps[ocr].run ?? '', /-mode=media-text -dir "\$RUNNER_TEMP\/media-out\/ocr-text"/);
+  assert.match(steps[ocr].run ?? '', /-redact -mode=media-text -dir "\$RUNNER_TEMP\/media-out\/ocr-text"/);
 });
 
 // Validation R16: notify covers every failure source and the flag-age reminder.
@@ -345,6 +355,7 @@ test('websiteCiWorkflow_should_SmokeRecordOneClipAgainstItsOwnBinary_When_YamlPa
   const record = ci.jobs.checks.steps.find((step) => step.name === 'Smoke: record the dashboard-lifecycle clip');
   assert.ok(record, 'smoke record step exists');
   assert.match(record.run ?? '', /--only dashboard-lifecycle --smoke/);
+  assert.match(record.run ?? '', /--scenario all/, 'smoke runs the same seeder scenarios as deploy');
   assert.ok(ci.jobs.checks.steps.some((step) => step.run?.includes('go build -o stapler-squad')), 'binary is built from the PR');
   assert.ok(!ci.jobs.checks.steps.some((step) => step.uses?.includes('download-artifact')), 'no 1-day-retention binary download');
 
@@ -485,4 +496,164 @@ test('guardWorkflow_should_ReadEveryGateInputFromTheBaseBlob_When_PromoGuardsPar
   for (const step of job.steps) {
     assert.ok(!/promo-flags\.json|CODEOWNERS|allowlist\.txt/.test(runOf(step)), 'no step reads a gate input from the PR tree');
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Publication runs only after scans succeed.
+
+/**
+ * Evaluates a `${{ }}` job or step condition built from !, &&, ||, ==, !=, parentheses, string
+ * literals, cancelled() and `needs.*` / `steps.*` references; anything else throws. A condition with no
+ * status function gets GitHub's implicit success(), taken here as "no listed result failed or was skipped".
+ */
+function evaluateCondition(condition: string, context: { needs?: object; steps?: object; cancelled?: boolean }): boolean {
+  const body = condition.trim().replace(/^\$\{\{/, '').replace(/\}\}$/, '');
+  const js = body
+    .replace(/\b(needs|steps)\.([\w-]+)((?:\.[\w-]+)+)/g, (_m, root: string, id: string, rest: string) =>
+      `${root}?.['${id}']${rest.split('.').slice(1).map((key) => `?.['${key}']`).join('')}`,
+    );
+  assert.ok(/\b(cancelled|always|success|failure)\(\)/.test(js), `condition has no status function: ${condition}`);
+  const run = new Function('needs', 'steps', 'cancelled', `"use strict"; return Boolean(${js});`) as (
+    needs: object, steps: object, cancelled: () => boolean,
+  ) => boolean;
+  return run(context.needs ?? {}, context.steps ?? {}, () => context.cancelled ?? false);
+}
+
+type Results = { mode: string; decide: string; record: string; build: string; mediafresh: string; distcheck: string };
+const needsFor = (r: Results) => ({
+  decide: { result: r.decide, outputs: { mode: r.mode } },
+  record: { result: r.record },
+  build: { result: r.build },
+  mediafresh: { result: r.mediafresh },
+  'termcheck-dist': { result: r.distcheck },
+});
+const green = { decide: 'success', build: 'success', mediafresh: 'success', distcheck: 'success' };
+const fullRun: Results = { ...green, mode: 'record', record: 'success' };
+const reuseRun: Results = { ...green, mode: 'reuse', record: 'skipped' };
+
+test('deployCondition_should_AllowOnlyRunsWhereEveryApplicableScanSucceeded', () => {
+  const condition = String(loadDeploy().jobs.deploy.if);
+  const deploys = (r: Results, cancelled = false) => evaluateCondition(condition, { needs: needsFor(r), cancelled });
+
+  // A scheduled last-known-good fallback is a record run with the same results as a full one.
+  assert.equal(deploys(fullRun), true, 'full run');
+  assert.equal(deploys(reuseRun), true, 'reuse run: record is skipped by design');
+  assert.equal(deploys(fullRun, true), false, 'cancelled run');
+  for (const record of ['failure', 'cancelled', 'skipped']) {
+    assert.equal(deploys({ ...fullRun, record }), false, `record mode with record ${record}`);
+  }
+  assert.equal(deploys({ ...reuseRun, record: 'failure' }), false);
+  assert.equal(deploys({ ...fullRun, mode: '' }), false, 'unknown mode');
+  for (const base of [fullRun, reuseRun]) {
+    for (const key of ['decide', 'build', 'mediafresh', 'distcheck'] as const) {
+      for (const result of ['failure', 'cancelled', 'skipped']) {
+        assert.equal(deploys({ ...base, [key]: result }), false, `${base.mode}: ${key} ${result}`);
+      }
+    }
+  }
+  for (const job of ['decide', 'record', 'build', 'mediafresh', 'termcheck-dist']) {
+    assert.ok(needsOf(loadDeploy().jobs.deploy).includes(job), `deploy needs ${job} to read its result`);
+  }
+});
+
+test('shardUpload_should_RunOnlyWhenBothScansSucceeded', () => {
+  const record = loadDeploy().jobs.record;
+  const condition = String(stepNamed(record, 'Upload shard media').if);
+  const uploads = (dom: string, ocr: string) =>
+    evaluateCondition(condition, { steps: { dom_scan: { outcome: dom }, ocr_scan: { outcome: ocr } } });
+
+  assert.equal(uploads('success', 'success'), true, 'kept even when recording failed partway');
+  for (const outcome of ['failure', 'cancelled', 'skipped', '']) {
+    assert.equal(uploads(outcome, 'success'), false, `DOM-text scan ${outcome || 'not run'}`);
+    assert.equal(uploads('success', outcome), false, `OCR scan ${outcome || 'not run'}`);
+  }
+  for (const [name, id] of [['Scan DOM text for banned terms', 'dom_scan'], ['OCR the shots and scan for banned terms', 'ocr_scan']]) {
+    const scan = stepNamed(record, name);
+    assert.equal(scan.id, id);
+    assert.equal(scan['continue-on-error'], undefined, `${name} must fail the job`);
+  }
+  assert.equal(record['continue-on-error' as keyof Job], undefined);
+});
+
+test('buildJob_should_ScanTheSiteBeforeEitherUpload', () => {
+  const steps = loadDeploy().jobs.build.steps;
+  const scan = steps.findIndex((step) => step.name === 'Scan the built site before it is uploaded');
+  assert.notEqual(scan, -1, 'build scans the site');
+  assert.match(runOf(steps[scan]), /termcheck" -redact -mode=dist -dir website\/dist$/);
+  assert.equal(steps[scan]['continue-on-error'], undefined);
+  assert.equal(steps[scan].if, undefined);
+  assert.ok(steps.findIndex((step) => step.name === 'Build site') < scan);
+  const uploads = steps.filter((step) => /upload-(pages-)?artifact@/.test(step.uses ?? ''));
+  assert.equal(uploads.length, 2);
+  for (const upload of uploads) {
+    assert.ok(steps.indexOf(upload) > scan, `${upload.name} runs after the scan`);
+    assert.equal(upload.if, undefined, `${upload.name} keeps the default success() condition`);
+  }
+});
+
+test('deployWorkflow_should_HaveNoUnreviewedUploadSteps', () => {
+  const uploads = Object.entries(loadDeploy().jobs).flatMap(([job, { steps }]) =>
+    (steps ?? []).filter((step) => /upload|actions\/cache|release/.test(step.uses ?? '')).map((step) => `${job}: ${step.name}`),
+  );
+  // A new entry that can carry media needs the same gating as the ones here.
+  assert.deepEqual(uploads.sort(), [
+    'binary: Upload binary',
+    'build: Upload Pages artifact',
+    'build: Upload site dist for the post-build gates',
+    'decide: Upload promo plan',
+    'publish-lkg: Upload last-known-good media',
+    'record: Upload shard media',
+    'record: Cache Playwright browsers',
+  ].sort());
+});
+
+test('publishLkg_should_RequireASuccessfulRecordJob', () => {
+  const job = loadDeploy().jobs['publish-lkg'];
+  assert.ok(needsOf(job).includes('record'));
+  assert.match(job.if ?? '', /needs\.record\.result == 'success'/);
+  assert.ok(!/always\(\)|cancelled\(\)|failure\(\)/.test(job.if ?? ''), 'keeps the implicit success()');
+});
+
+/**
+ * Runs a record-job scan step the way the runner does (`bash -e`) against stub tools. `termcheck` is the
+ * stub's shell body ($4 is the scanned directory); ffmpeg and tesseract only create the expected files.
+ * Each file's content is its own path.
+ */
+function runScanStep(name: string, files: string[], termcheck: string): number | null {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'scan-step-'));
+  try {
+    const stub = (file: string, body: string) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    };
+    stub(path.join(root, 'promo-plan/termcheck'), termcheck);
+    stub(path.join(root, 'bin/ffmpeg'), 'for a; do out=$a; done; : > "$out"');
+    stub(path.join(root, 'bin/tesseract'), ': > "$2.tsv"');
+    for (const file of files) {
+      mkdirSync(path.dirname(path.join(root, 'media-out', file)), { recursive: true });
+      writeFileSync(path.join(root, 'media-out', file), file);
+    }
+    const script = runOf(stepNamed(loadDeploy().jobs.record, name));
+    return spawnSync('bash', ['-e', '-c', script], {
+      env: { ...process.env, RUNNER_TEMP: root, PATH: `${path.join(root, 'bin')}:${process.env.PATH}` },
+    }).status;
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('scanSteps_should_FailWhenTheScanFailsOrCannotRun', () => {
+  const dom = 'Scan DOM text for banned terms';
+  const ocr = 'OCR the shots and scan for banned terms';
+  const media = ['clips/a.webm', 'clips/a.mp4', 'dom-text/a.txt', 'shots/a-poster.webp'];
+
+  const [pass, finding] = ['exit 0', 'exit 1'];
+  assert.equal(runScanStep(dom, media, pass), 0);
+  assert.equal(runScanStep(ocr, media, pass), 0);
+  assert.notEqual(runScanStep(dom, media, finding), 0, 'DOM-text finding');
+  assert.notEqual(runScanStep(ocr, media, finding), 0, 'OCR finding');
+  assert.notEqual(runScanStep(dom, ['clips/a.webm'], pass), 0, 'clip with no DOM text at all');
+  assert.notEqual(runScanStep(dom, [...media, 'clips/b.mp4'], pass), 0, 'one clip without its DOM text');
+  const transcript = [...media, 'clips/a.transcript.json'];
+  assert.notEqual(runScanStep(dom, transcript, '! grep -rq transcript.json "$4"'), 0, 'the transcript is among the scanned files');
 });

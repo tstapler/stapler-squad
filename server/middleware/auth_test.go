@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -158,4 +159,93 @@ func TestAuth_should_Return401WithoutCookieOrBearer_When_NudgeProcedurePathAndVa
 	assert.False(t, reached, "handler must not run without a valid session")
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.JSONEq(t, `{"error":"unauthorized"}`, w.Body.String())
+}
+
+// Mirrors the vector table in server/auth/safenext_test.go.
+func TestMiddlewareSafeNextPath_ShouldReturnRoot_When_VectorIsLoopInjectionOrOverlong(t *testing.T) {
+	t.Parallel()
+	vectors := []string{
+		"", "evil", "/auth/local-login?code=c9", "/login", "/login/x", "/login?x=1", "%2Flogin",
+		"/auth/status", "/auth", "//evil.example.test", `/\evil.example.test`, `/a\b`, "/a%5Cb",
+		"/%2f%2fevil.example.test", "/a\r\nSet-Cookie: x=1", "/a\tb", "/a\x00b",
+		"/" + strings.Repeat("a", 3000), "https://evil.example.test", "javascript:alert(1)",
+		"/%252fLogin", "/%2561uth/status", "/x/../login", "/./login", "/%2e/login", "/x/%2e%2e/login",
+		"/login#frag", "/auth#frag", "/login%23x", "/a/../auth/status", "/%6cogin?%", "/%6cogin?q=%zz",
+		"/%2fauth?%2", "/%zz",
+	}
+	for _, v := range vectors {
+		assert.Equal(t, "/", safeNextPath(v), "vector %q", v)
+	}
+	for _, ok := range []string{"/sessions/abc?tab=diff", "/backlog?item=1", "/", "/Login", "/authx", "/search?q=100%"} {
+		assert.Equal(t, ok, safeNextPath(ok), ok)
+	}
+}
+
+func TestAuthMiddleware_ShouldRedirectWithEncodedNext_When_NavigationHasNoCookie(t *testing.T) {
+	t.Parallel()
+	out := runAuth(t, liveValidator{}, httptest.NewRequest(http.MethodGet, "/sessions/abc?tab=diff&x=1", nil))
+	assert.Equal(t, http.StatusFound, out.code)
+	assert.Equal(t, "/login?next=%2Fsessions%2Fabc%3Ftab%3Ddiff%26x%3D1", out.loc)
+}
+
+func TestAuthMiddleware_ShouldRedirectToPlainLogin_When_NextIsRootOrUnsafe(t *testing.T) {
+	t.Parallel()
+	for _, target := range []string{"/", "/x/../login", "/a%5Cb"} {
+		out := runAuth(t, liveValidator{}, httptest.NewRequest(http.MethodGet, target, nil))
+		assert.Equal(t, http.StatusFound, out.code, target)
+		assert.Equal(t, "/login", out.loc, target)
+	}
+}
+
+func TestAuthMiddleware_ShouldAcceptRequest_When_SecondCsAuthCookieIsLive(t *testing.T) {
+	t.Parallel()
+	v := liveValidator{"t1": true}
+	for name, values := range map[string][]string{
+		"stale then live": {"stale", "t1"},
+		"live then stale": {"t1", "stale"},
+		"empty then live": {"", "t1"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+		for _, val := range values {
+			req.AddCookie(&http.Cookie{Name: "cs_auth", Value: val})
+		}
+		out := runAuth(t, v, req)
+		assert.True(t, out.reached, name)
+		assert.Equal(t, CredentialCookie, out.kind, name)
+	}
+}
+
+func TestAuthMiddleware_ShouldRedirectOnce_When_TwoUnknownCookies(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequest(http.MethodGet, "/sessions/abc", nil)
+	req.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale1"})
+	req.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale2"})
+	out := runAuth(t, liveValidator{"t1": true}, req)
+	assert.False(t, out.reached)
+	assert.Equal(t, http.StatusFound, out.code)
+	assert.Equal(t, "/login?next=%2Fsessions%2Fabc", out.loc)
+
+	// The login page is exempt, so following the redirect never bounces again.
+	login := httptest.NewRequest(http.MethodGet, out.loc, nil)
+	login.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale1"})
+	login.AddCookie(&http.Cookie{Name: "cs_auth", Value: "stale2"})
+	assert.True(t, runAuth(t, liveValidator{"t1": true}, login).reached)
+}
+
+func TestAuthMiddleware_ShouldTryOnlyFirst32DistinctCookies_When_ManySent(t *testing.T) {
+	t.Parallel()
+	v := liveValidator{"live": true}
+	build := func(liveAt int) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/api/ping", nil)
+		for i := 0; i < 100; i++ {
+			val := fmt.Sprintf("stale%d", i)
+			if i == liveAt {
+				val = "live"
+			}
+			req.AddCookie(&http.Cookie{Name: "cs_auth", Value: val})
+		}
+		return req
+	}
+	assert.True(t, runAuth(t, v, build(31)).reached, "32nd distinct value is tried")
+	assert.False(t, runAuth(t, v, build(32)).reached, "values past the cap are ignored")
 }

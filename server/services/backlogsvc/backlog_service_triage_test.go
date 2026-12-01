@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -55,14 +56,14 @@ func TestClassifyHeadlessCallError_should_BucketErrorsForLogGrepping(t *testing.
 	}{
 		{"pool saturated (queue-wait cap, not the caller's own budget)", headless.ErrPoolSaturated, 5 * time.Minute, "pool_saturated"},
 		{"wrapped pool saturated", fmt.Errorf("headless pool: %w", headless.ErrPoolSaturated), 5 * time.Minute, "pool_saturated"},
-		{"pool saturated even with elapsed near budget must not fall into the timeout heuristic", headless.ErrPoolSaturated, triageCallBudget - time.Second, "pool_saturated"},
+		{"pool saturated even with elapsed near budget must not fall into the timeout heuristic", headless.ErrPoolSaturated, backlogkernel.TriageCallBudget - time.Second, "pool_saturated"},
 		{"idle timeout (stream stalled)", headless.ErrIdleTimeout, 5 * time.Minute, "idle"},
 		{"wrapped idle timeout", fmt.Errorf("headless call ended: %w", headless.ErrIdleTimeout), 5 * time.Minute, "idle"},
-		{"idle timeout even with elapsed near budget must not fall into the timeout heuristic", headless.ErrIdleTimeout, triageCallBudget - time.Second, "idle"},
+		{"idle timeout even with elapsed near budget must not fall into the timeout heuristic", headless.ErrIdleTimeout, backlogkernel.TriageCallBudget - time.Second, "idle"},
 		{"fan-out ceiling", &headless.FanoutCeilingError{Turns: 700, Subagents: 121, MaxTurns: 600, MaxSubagents: 120}, 40 * time.Minute, "fanout_ceiling"},
-		{"wrapped fan-out ceiling near budget must not fall into the timeout heuristic", fmt.Errorf("headless call ended: %w", &headless.FanoutCeilingError{}), triageCallBudget - time.Second, "fanout_ceiling"},
+		{"wrapped fan-out ceiling near budget must not fall into the timeout heuristic", fmt.Errorf("headless call ended: %w", &headless.FanoutCeilingError{}), backlogkernel.TriageCallBudget - time.Second, "fanout_ceiling"},
 		{"cost ceiling exceeded", fmt.Errorf("headless call ended: %w", &headless.CostCeilingError{SpendUSD: 30}), 5 * time.Minute, "cost_ceiling"},
-		{"cost ceiling even with elapsed near budget must not fall into the timeout heuristic", headless.ErrCostCeilingExceeded, triageCallBudget - time.Second, "cost_ceiling"},
+		{"cost ceiling even with elapsed near budget must not fall into the timeout heuristic", headless.ErrCostCeilingExceeded, backlogkernel.TriageCallBudget - time.Second, "cost_ceiling"},
 		{"ctx deadline exceeded", context.DeadlineExceeded, 5 * time.Minute, "timeout"},
 		{"wrapped ctx deadline exceeded", fmt.Errorf("headless call ended: %w", context.DeadlineExceeded), 5 * time.Minute, "timeout"},
 		{"elapsed within budget tail even without deadline error", errors.New("some other error"), 3*time.Hour - 4*time.Second, "timeout"},
@@ -75,7 +76,7 @@ func TestClassifyHeadlessCallError_should_BucketErrorsForLogGrepping(t *testing.
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, classifyHeadlessCallError(tc.err, tc.elapsed, triageCallBudget))
+			assert.Equal(t, tc.want, classifyHeadlessCallError(tc.err, tc.elapsed, backlogkernel.TriageCallBudget))
 		})
 	}
 }
@@ -182,7 +183,7 @@ func TestSanitizeTriageTitle_should_NeverProducePathEscapingValue_When_TitleCont
 }
 
 // TestSanitizeTriageTitle_should_FallBackToItemIDSlug_When_TitleSanitizesToEmpty
-// covers the fallback branch directly: slugify strips every rune outside
+// covers the fallback branch directly: Slugify strips every rune outside
 // [a-z0-9], so a title made entirely of separators/punctuation (or an empty
 // string) collapses to "" — sanitizeTriageTitle must substitute a safe,
 // non-empty value derived from itemID rather than passing an empty path
@@ -210,7 +211,7 @@ func TestSanitizeTriageTitle_should_FallBackToItemIDSlug_When_TitleSanitizesToEm
 // TestSanitizeTriageTitle_should_PreserveReadableSlug_When_TitleIsBenign is the
 // happy-path complement to the traversal/fallback tests above: a normal
 // triage-suggested title must still produce a stable, readable slug (this is
-// also what feeds the commit message and, via backlogWorkBranchSlug, the
+// also what feeds the commit message and, via BacklogWorkBranchSlug, the
 // final branch name — see retitleTriageWorktreeToFinalBranch), not just an
 // opaque itemID fallback.
 func TestSanitizeTriageTitle_should_PreserveReadableSlug_When_TitleIsBenign(t *testing.T) {
@@ -226,9 +227,9 @@ func TestSanitizeTriageTitle_should_PreserveReadableSlug_When_TitleIsBenign(t *t
 // TriggerTriage isn't enough, because the *raw* result.Title also used to reach
 // json.Marshal(result) and get persisted as the item's TriageResult JSON. A later
 // work-session spawn reads that persisted JSON back via triageShortTitle and feeds
-// the raw title into backlogWorkBranchSlug, while retitleTriageWorktreeToFinalBranch
+// the raw title into BacklogWorkBranchSlug, while retitleTriageWorktreeToFinalBranch
 // (this file, ~line 2789) already renamed the triage worktree's branch using the
-// *sanitized* title — the same slugify()-hyphen-trimming asymmetry the traversal
+// *sanitized* title — the same Slugify()-hyphen-trimming asymmetry the traversal
 // tests above exercise means those two computations diverge for an adversarial
 // title, e.g. "../../../etc/passwd" retitles to "myrepo-etc-passwd" but re-derives
 // as "myrepo----------etc-passwd" from the unsanitized persisted JSON. The fix sets
@@ -272,8 +273,8 @@ func TestTriageResultTitle_should_MatchSanitizedTitle_When_PersistedAndReReadFor
 			// Retitle-time and spawn-time branch slugs must agree, or the spawned
 			// work session won't reuse the worktree retitleTriageWorktreeToFinalBranch
 			// already renamed.
-			retitleTimeBranch := backlogWorkBranchSlug(repoPath, sanitizedTitle)
-			spawnTimeBranch := backlogWorkBranchSlug(repoPath, spawnTimeTitle)
+			retitleTimeBranch := backlogkernel.BacklogWorkBranchSlug(repoPath, sanitizedTitle)
+			spawnTimeBranch := backlogkernel.BacklogWorkBranchSlug(repoPath, spawnTimeTitle)
 			assert.Equal(t, retitleTimeBranch, spawnTimeBranch,
 				"retitle-time branch %q must match spawn-time branch %q for adversarial title %q", retitleTimeBranch, spawnTimeBranch, rawTitle)
 		})
@@ -1504,7 +1505,7 @@ func TestAutoReopenAfterFailedReview_RepeatedFailureThreeTimes_ParksAfterEscalat
 // session would "discover the verdict on its own next poll." That theory had
 // no implementation behind it: request_review is the only tool available to
 // a work session, and its own precondition hardcodes ExpectedStatus:
-// in_progress (server/mcp/tools_backlog.go) — so the live work session could
+// in_progress (server/mcp/backlogtools/tools_backlog.go) — so the live work session could
 // never make forward progress, no matter how many times it fixed the noted
 // gaps and called request_review again. It failed identically forever with
 // "concurrent modification detected: expected status \"in_progress\", got
@@ -1635,7 +1636,7 @@ func TestAutoReopenAfterFailedReview_MapMissButTmuxAlive_ReusesInsteadOfRespawni
 
 // TestAutoReopenAfterFailedReview_CalledTwiceForSameItem_SecondCallFailsHarmlessly
 // is the regression guard for BUG-047 acceptance criterion 1: submit_review_verdict's
-// eager review->in_progress transition (server/mcp/tools_backlog.go) and
+// eager review->in_progress transition (server/mcp/backlogtools/tools_backlog.go) and
 // BacklogLifecycleListener.handleReviewSessionExited both call into
 // AutoReopenAfterFailedReview for the same item — the eager path fires first, at
 // verdict-submission time, and if the review session goes on to exit normally
@@ -1774,7 +1775,7 @@ func TestNotifyLikelyFlaky_should_notMarkStuck_When_NeitherPredicateFires(t *tes
 
 // TestAutoReopenAfterFailedReview_NoActiveWorkSession_SpawnsNewOne is
 // acceptance criterion 2's core regression guard: when submit_review_verdict's
-// eager transition (server/mcp/tools_backlog.go) fires for a FAIL/PARTIAL/
+// eager transition (server/mcp/backlogtools/tools_backlog.go) fires for a FAIL/PARTIAL/
 // UNVERIFIABLE verdict and no work session is currently active for the item —
 // e.g. the original work session already exited after calling request_review —
 // AutoReopenAfterFailedReview must both transition the item back to
@@ -2684,7 +2685,7 @@ func chmodRecursive(t *testing.T, root string, mode os.FileMode) {
 // "origin" remote already configured — mirroring production, where item.RepoPath is a
 // checkout whose worktrees (git worktree add) share the same .git and inherit that
 // remote. It returns the origin dir and the clone (repoPath), both with a branch
-// explicitly named "main" (prFixMainBranch's target).
+// explicitly named "main" (PrFixMainBranch's target).
 func setupPRFixSyncRepo(t *testing.T) (originDir, repoPath string) {
 	t.Helper()
 	originDir = t.TempDir()
@@ -4273,8 +4274,8 @@ func (f *fakeTriageLivenessEngine) LivenessFor(_ domain.BacklogStatus, _ backlog
 // TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngineIsNil
 // is Story 1.4.2's fallback path: with no LivenessEngine wired (the zero value of
 // BacklogService.livenessEngine, matching every pre-Epic-1.4 construction), the
-// headless call's context.WithTimeout must use the flat triageCallBudget constant,
-// byte-for-byte unchanged from before. Asserted against the triageCallBudget
+// headless call's context.WithTimeout must use the flat TriageCallBudget constant,
+// byte-for-byte unchanged from before. Asserted against the TriageCallBudget
 // constant itself (not a hardcoded literal) so this can't drift out of sync the
 // way it did across the 2026-09-08 30m->3h raise (BUG-055).
 func TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngineIsNil(t *testing.T) {
@@ -4305,14 +4306,14 @@ func TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngin
 	call := pool.firstCall()
 	require.True(t, call.hasDeadline, "the headless call's context must carry a deadline")
 	remaining := time.Until(call.ctxDeadline)
-	assert.Greater(t, remaining, triageCallBudget-5*time.Minute, "remaining budget must be close to the flat triageCallBudget constant, not a shorter resolved value")
-	assert.LessOrEqual(t, remaining, triageCallBudget, "remaining budget must not exceed the flat triageCallBudget constant")
+	assert.Greater(t, remaining, backlogkernel.TriageCallBudget-5*time.Minute, "remaining budget must be close to the flat triageCallBudget constant, not a shorter resolved value")
+	assert.LessOrEqual(t, remaining, backlogkernel.TriageCallBudget, "remaining budget must not exceed the flat triageCallBudget constant")
 }
 
 // TestTriggerTriage_should_UseResolvedFortyFiveMinuteTimeout_When_SddModeOverrideConfigured
 // is Story 1.4.2's concrete fix: with a LivenessEngine resolving
 // ("idea","sdd") to ExpectedDuration=45m, an sdd-mode item's headless triage call gets a
-// 45m context timeout, not the flat 30m triageCallBudget constant.
+// 45m context timeout, not the flat 30m TriageCallBudget constant.
 func TestTriggerTriage_should_UseResolvedFortyFiveMinuteTimeout_When_SddModeOverrideConfigured(t *testing.T) {
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
@@ -6059,7 +6060,7 @@ func TestTriggerTriage_should_EndWithShutdownReason_When_StillQueuedForSemaphore
 // used to close a stale-looking open triage session via the plain
 // UpdateItemSessionEnded regardless of why it looked dead. When a headless
 // session predates this process's own start time and isn't old enough to be
-// independently flagged via maxTriageSessionAge, the only possible
+// independently flagged via MaxTriageSessionAge, the only possible
 // explanation is that a prior process instance died mid-triage (this
 // process's triageInFlight is always empty for a session it never started) —
 // that's the same self-inflicted, zero-evidence shape the "shutdown" carve-out
@@ -6136,8 +6137,8 @@ func TestShouldSkipWorkTombstoneForRestartGrace_should_OnlySkipPreBootSessionsWi
 // TestBacklogWorkBranchSlug_TwoItemsWithCollidingTitles_ShareOneWorktree is a
 // regression/documentation test for backlog item e7664cbf's worktree-identity root
 // cause: worktree identity is resolved by title-derived branch name
-// (backlogWorkBranchSlug + session.CreateBacklogWorktree), not by item/session UUID.
-// Two items whose titles differ only in characters slugify() strips (punctuation)
+// (BacklogWorkBranchSlug + session.CreateBacklogWorktree), not by item/session UUID.
+// Two items whose titles differ only in characters Slugify() strips (punctuation)
 // collide on the exact same branch name, and — confirmed here — CreateBacklogWorktree
 // then hands the second item the exact same worktree directory as the first, via
 // nativeFindExistingWorktreeForBranch's (session/git/worktree.go) "branch already checked
@@ -6163,8 +6164,8 @@ func TestBacklogWorkBranchSlug_TwoItemsWithCollidingTitles_ShareOneWorktree(t *t
 
 	titleA := "Fix the login bug!"
 	titleB := "Fix the login bug?"
-	slugA := backlogWorkBranchSlug(repoDir, titleA)
-	slugB := backlogWorkBranchSlug(repoDir, titleB)
+	slugA := backlogkernel.BacklogWorkBranchSlug(repoDir, titleA)
+	slugB := backlogkernel.BacklogWorkBranchSlug(repoDir, titleB)
 	require.Equal(t, slugA, slugB, "fixture requires titleA/titleB to collide on the same slug")
 
 	pathA, err := instance.CreateBacklogWorktree(repoDir, slugA, "")
@@ -6386,83 +6387,6 @@ func TestCancelTriage_should_ReportNotCancelled_When_NoTriageSessionRunning(t *t
 	assert.False(t, resp.Msg.Cancelled)
 }
 
-// TestFindSupersededSessions_should_KeepOnlyLatestPerRole_When_MultipleRoundsExist
-// is the table test for AC2/AC1's shared decision function: it must agree with
-// findMostRecentSessions' exact tie-break (latest CreatedAt wins per role) since
-// SupersededSessionSweeper and the archive-on-supersede spawn paths both rely on
-// this single source of truth for "which round is current" — see pitfalls.md #3.
-func TestFindSupersededSessions_should_KeepOnlyLatestPerRole_When_MultipleRoundsExist(t *testing.T) {
-	t.Parallel()
-
-	t0 := time.Now().Add(-3 * time.Hour)
-	t1 := t0.Add(time.Hour)
-	t2 := t1.Add(time.Hour)
-
-	work1 := backlogdto.ItemSessionSummary{SessionUUID: "work-r1", Role: instance.SessionRoleWork, CreatedAt: t0}
-	work2 := backlogdto.ItemSessionSummary{SessionUUID: "work-r2", Role: instance.SessionRoleWork, CreatedAt: t1}
-	work3 := backlogdto.ItemSessionSummary{SessionUUID: "work-r3", Role: instance.SessionRoleWork, CreatedAt: t2}
-	review1 := backlogdto.ItemSessionSummary{SessionUUID: "review-r1", Role: instance.SessionRoleReview, CreatedAt: t0}
-	review2 := backlogdto.ItemSessionSummary{SessionUUID: "review-r2", Role: instance.SessionRoleReview, CreatedAt: t2}
-	nonTmux := backlogdto.ItemSessionSummary{SessionUUID: "jules-1", Role: instance.SessionRoleJulesWork, CreatedAt: t0}
-
-	cases := []struct {
-		name           string
-		sessions       []backlogdto.ItemSessionSummary
-		wantSuperseded []string
-	}{
-		{
-			name:           "single round is never superseded",
-			sessions:       []backlogdto.ItemSessionSummary{work1},
-			wantSuperseded: nil,
-		},
-		{
-			name:           "three work rounds — only the latest survives",
-			sessions:       []backlogdto.ItemSessionSummary{work1, work2, work3},
-			wantSuperseded: []string{"work-r1", "work-r2"},
-		},
-		{
-			name:           "work and review rounds are judged independently",
-			sessions:       []backlogdto.ItemSessionSummary{work1, work2, review1, review2},
-			wantSuperseded: []string{"work-r1", "review-r1"},
-		},
-		{
-			name:           "non-tmux-backed role is never flagged",
-			sessions:       []backlogdto.ItemSessionSummary{work1, nonTmux},
-			wantSuperseded: nil,
-		},
-		{
-			name:           "near-simultaneous rounds tie-break identically to findMostRecentSessions",
-			sessions:       []backlogdto.ItemSessionSummary{{SessionUUID: "a", Role: instance.SessionRoleWork, CreatedAt: t0}, {SessionUUID: "b", Role: instance.SessionRoleWork, CreatedAt: t0}},
-			wantSuperseded: []string{"b"}, // findMostRecentSessions only replaces on strict After, so the first-seen wins ties
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := services.FindSupersededSessions(tc.sessions)
-			gotUUIDs := make([]string, len(got))
-			for i, is := range got {
-				gotUUIDs[i] = is.SessionUUID
-			}
-			assert.ElementsMatch(t, tc.wantSuperseded, gotUUIDs)
-
-			// Cross-check against the existing tie-break truth source directly.
-			currentReview, currentWork := services.FindMostRecentSessions(tc.sessions)
-			for _, is := range got {
-				if is.Role == instance.SessionRoleWork {
-					require.NotNil(t, currentWork)
-					assert.NotEqual(t, currentWork.SessionUUID, is.SessionUUID)
-				}
-				if is.Role == instance.SessionRoleReview {
-					require.NotNil(t, currentReview)
-					assert.NotEqual(t, currentReview.SessionUUID, is.SessionUUID)
-				}
-			}
-		})
-	}
-}
-
 // TestTriggerReReview_should_ArchivePriorReviewSession_When_SpawningTmuxBacked
 // is AC1's regression test: the tmux-backed re-review spawn path (no
 // headlessPool wired) previously never archived the prior review round's
@@ -6653,6 +6577,7 @@ func TestReReview_BlockedByInFlightListenerReservation(t *testing.T) {
 	_, reviewErr := svc.TriggerReReview(context.Background(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: item.ID}))
 	require.Error(t, reviewErr)
 	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(reviewErr))
+	assert.ErrorIs(t, reviewErr, backlogkernel.ErrReviewInFlight)
 
 	require.NoError(t, svc.AutoRespawnReview(context.Background(), item.ID), "auto respawn skips quietly")
 	sessions, err := storage.ListItemSessions(context.Background(), item.ID)
@@ -6766,7 +6691,7 @@ func TestEndItemSessionForCallError_should_RecordDetailOnlyForOtherBucket(t *tes
 			})
 			require.NoError(t, err)
 
-			errType := classifyHeadlessCallError(tt.callErr, time.Minute, triageCallBudget)
+			errType := classifyHeadlessCallError(tt.callErr, time.Minute, backlogkernel.TriageCallBudget)
 			svc.endItemSessionForCallError(t.Context(), is.ID, errType, tt.callErr)
 
 			sessions, err := storage.ListItemSessions(t.Context(), item.ID)

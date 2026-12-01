@@ -82,7 +82,7 @@ func TestStartLocked_should_RecordInvariantMetricAndWarn_When_NewWorktreeRequest
 	repoDir := t.TempDir()
 	now := time.Now().UnixNano()
 	title := fmt.Sprintf("worktree-type-mismatch-%d", now)
-	inst, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(InstanceOptions{
 		Title:                title,
 		Path:                 repoDir,
 		Program:              "sh",

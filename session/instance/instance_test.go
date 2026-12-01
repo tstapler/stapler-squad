@@ -25,6 +25,20 @@ import (
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
+// newInstanceWithCleanup returns a new instance and a func that destroys it if it was started.
+func newInstanceWithCleanup(opts InstanceOptions) (*Instance, tmux.CleanupFunc, error) {
+	inst, err := NewInstance(opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	return inst, func() error {
+		if !inst.Started() {
+			return nil
+		}
+		return inst.Destroy()
+	}, nil
+}
+
 func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 	t.Parallel()
 	// Create a temporary directory to simulate a worktree path

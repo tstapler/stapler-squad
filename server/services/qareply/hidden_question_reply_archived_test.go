@@ -10,6 +10,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func (e *replyEnv) assertRefusedAsArchived(resp *sessionv1.ReplyToPendingQuestionResponse) {
@@ -18,7 +19,7 @@ func (e *replyEnv) assertRefusedAsArchived(resp *sessionv1.ReplyToPendingQuestio
 	assert.Empty(e.t, e.pm.writes(), "no keystroke is written to an archived session")
 	_, ok := e.svc.PendingQuestions().Peek(questionkit.QuestionKey{SessionUUID: e.inst.UUID, QuestionID: e.qid})
 	assert.True(e.t, ok, "the question is not consumed")
-	instance.AssertLeaseFree(e.t, e.inst)
+	writelease.AssertLeaseFree(e.t, e.inst)
 }
 
 func TestReply_ShouldRefuseWithZeroWrites_WhenSessionIsArchived(t *testing.T) {

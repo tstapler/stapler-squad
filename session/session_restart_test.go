@@ -64,7 +64,7 @@ func testRestartWithValidClaudeSession(t *testing.T) {
 	})
 
 	// Start the session (first time)
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Session should start successfully")
 	defer func() {
 		if startCleanup != nil {
@@ -116,7 +116,7 @@ func testRestartWithoutClaudeSession(t *testing.T) {
 	// No Claude session data set (instance.claudeSession == nil)
 
 	// Start the session
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Session should start without session data")
 	defer func() {
 		if startCleanup != nil {
@@ -159,7 +159,7 @@ func testRestartWithInvalidUUID(t *testing.T) {
 	})
 
 	// Start the session - should succeed but skip --resume
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Session should start even with invalid UUID")
 	defer func() {
 		if startCleanup != nil {
@@ -201,7 +201,7 @@ func testRestartNonClaudeProgram(t *testing.T) {
 	})
 
 	// Start the session
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Non-Claude session should start successfully")
 	defer func() {
 		if startCleanup != nil {
@@ -243,7 +243,7 @@ func testHealthCheckerAutoRestart(t *testing.T) {
 	})
 
 	// Start the session (first time)
-	startCleanup1, err := inst.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Session should start successfully")
 	defer func() {
 		if startCleanup1 != nil {
@@ -302,7 +302,7 @@ func testLazyRecoveryRestart(t *testing.T) {
 	})
 
 	// Start the session (first time)
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Session should start successfully")
 	defer func() {
 		if startCleanup != nil {
@@ -422,7 +422,7 @@ func testCommandEnrichmentFlow(t *testing.T) {
 			}
 
 			// Start the session
-			startCleanup, err := inst.StartWithCleanup(true)
+			startCleanup, err := startWithCleanup(inst, true)
 			require.NoError(t, err, "Session should start")
 			defer func() {
 				if startCleanup != nil {
@@ -477,7 +477,7 @@ func testMultipleRestartCycles(t *testing.T) {
 		var startErr error
 		if cycle == 1 {
 			// First start
-			_, startErr = inst.StartWithCleanup(true)
+			_, startErr = startWithCleanup(inst, true)
 		} else {
 			// Restart
 			startErr = inst.Start(false)
@@ -541,7 +541,7 @@ func testSessionDataPersistence(t *testing.T) {
 	inst.SetClaudeSession(originalSession)
 
 	// Start the session
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err)
 	defer func() {
 		if startCleanup != nil {
@@ -619,7 +619,7 @@ func TestInstanceWithWorktreeAndClaudeSession(t *testing.T) {
 	})
 
 	// Start the session (creates worktree)
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Worktree session with Claude should start")
 	defer func() {
 		if startCleanup != nil {
@@ -685,7 +685,7 @@ func TestFromInstanceData_ActiveSession_DetectsAlreadyRunningTmux(t *testing.T) 
 		t.Skip("skipping integration test that starts real tmux sessions")
 	}
 
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title: "active-restore-test",
 		Path:  t.TempDir(),
 		// Whitespace-split, no shell quoting (see buildBaseLaunchCommand): a quoted
@@ -705,7 +705,7 @@ func TestFromInstanceData_ActiveSession_DetectsAlreadyRunningTmux(t *testing.T) 
 		}
 	}()
 
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "Session should start successfully")
 	defer func() {
 		if startCleanup != nil {
@@ -782,7 +782,7 @@ func TestLoadInstances_DoesNotBlockOnStartingActiveSessions(t *testing.T) {
 	// Started()" gate, then persist it and kill the underlying tmux session to
 	// simulate a session whose process died (the exact scenario that used to
 	// make LoadInstances cold-restore synchronously, one session at a time).
-	inst, instCleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, instCleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "load-instances-defer-start-test",
 		Path:             t.TempDir(),
 		Program:          "bash -c 'echo hi; exec bash'",
@@ -796,7 +796,7 @@ func TestLoadInstances_DoesNotBlockOnStartingActiveSessions(t *testing.T) {
 			_ = instCleanup()
 		}
 	}()
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err)
 	if startCleanup != nil {
 		defer func() { _ = startCleanup() }()
