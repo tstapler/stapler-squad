@@ -75,6 +75,11 @@ func (r *AnswerRouter) liveSequence(ctx context.Context, s routedSession, in not
 	if err != nil {
 		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, err.Error()), nil
 	}
+	done, ok := r.startTyping(in.QuestionID)
+	if !ok {
+		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailAnswerInFlight), nil
+	}
+	defer done()
 	track := questionkit.BeginDelivery(ctx, r.rows, r.acks, in.QuestionID)
 	track.Pending(ctx)
 	out := r.visible().RunSequence(ctx, AnswerTargetVisible, sequenceInput{

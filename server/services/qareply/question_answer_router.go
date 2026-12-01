@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 
@@ -31,6 +32,10 @@ import (
 
 // detailHumanActive is the NOT_SENT detail when a person is typing in the pane.
 const detailHumanActive = "human_active"
+
+// detailAnswerInFlight is the NOT_SENT detail while another answer to the same
+// question is being typed.
+const detailAnswerInFlight = "answer_in_flight"
 
 // answerPhase is how alive the session of a question is.
 type answerPhase uint8
@@ -76,6 +81,8 @@ type AnswerRouter struct {
 	flags     AnswerFlags
 	rows      questionkit.AnswerRows
 	acks      questionkit.DeliverySink
+	// typing holds the question IDs with a keystroke attempt in progress.
+	typing sync.Map
 }
 
 // classify reads how alive a session is from the live poller.
@@ -209,6 +216,17 @@ func (r *AnswerRouter) ReplyToQuestion(ctx context.Context, in notifyactions.Que
 	return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, "this question cannot be answered here"), nil
 }
 
+// startTyping admits one delivery-tracked attempt per question: the delivery
+// state belongs to the row, so an overlapping attempt that writes nothing would
+// overwrite what the writing one records. A repeated reply_id never gets here
+// twice (the dispatcher makes it wait for the first). done is nil when ok is false.
+func (r *AnswerRouter) startTyping(questionID string) (done func(), ok bool) {
+	if _, busy := r.typing.LoadOrStore(questionID, struct{}{}); busy {
+		return nil, false
+	}
+	return func() { r.typing.Delete(questionID) }, true
+}
+
 // liveKeystroke writes one digit into the on-screen dialog.
 func (r *AnswerRouter) liveKeystroke(ctx context.Context, s routedSession, in notifyactions.QuestionAnswer) (questionkit.ActionResult, error) {
 	if qs, ok := r.sequenceQuestions(ctx, in.QuestionID); ok {
@@ -235,6 +253,11 @@ func (r *AnswerRouter) liveKeystroke(ctx context.Context, s routedSession, in no
 	if visible && r.guard != nil && r.guard.Active(ctx, s.inst) {
 		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailHumanActive), nil
 	}
+	done, ok := r.startTyping(in.QuestionID)
+	if !ok {
+		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailAnswerInFlight), nil
+	}
+	defer done()
 	track := questionkit.BeginDelivery(ctx, r.rows, r.acks, in.QuestionID)
 	track.Pending(ctx)
 	var res questionkit.ActionResult
