@@ -9,9 +9,8 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 )
 
-// maxPackageLevelBodyBytes bounds the request body for the per-package
-// log-level endpoints — the payload is a single {"package":..,"level":..}
-// object, so 4KB is generous.
+// maxPackageLevelBodyBytes bounds the request body for the log-level
+// endpoints — the payload is a single small object, so 4KB is generous.
 const maxPackageLevelBodyBytes = 4 << 10
 
 // auditSensitivePackages lists packages whose Info/Warn output forms a
@@ -20,9 +19,12 @@ const maxPackageLevelBodyBytes = 4 << 10
 // only via the pre-existing, less-surgical global level toggle.
 var auditSensitivePackages = []string{"server/auth"} //nolint:gochecknoglobals
 
+// isAuditSensitive reports whether an override on pkg would apply to an audit
+// package: overrides are inherited by subpackages, so ancestors count too.
 func isAuditSensitive(pkg string) bool {
+	pkg = log.NormalizePackagePath(pkg)
 	for _, p := range auditSensitivePackages {
-		if pkg == p || strings.HasPrefix(pkg, p+"/") {
+		if pkg == p || strings.HasPrefix(pkg, p+"/") || strings.HasPrefix(p, pkg+"/") {
 			return true
 		}
 	}
@@ -63,6 +65,7 @@ func (h *LogLevelHandler) HandleGet(w http.ResponseWriter, _ *http.Request) {
 
 // HandleSet sets the global runtime log level. Body: {"level":"DEBUG"|"INFO"|"WARNING"|"ERROR"}
 func (h *LogLevelHandler) HandleSet(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes)
 	var req logLevelResponse
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)

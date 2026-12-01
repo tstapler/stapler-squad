@@ -2,6 +2,7 @@ package adminmisc
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,7 +16,8 @@ const (
 	maxClientLogBodyBytes   = 256 << 10
 	maxClientLogBatch       = 100
 	maxClientLogFieldLen    = 4 << 10
-	clientLogBudgetPerMin   = 600
+	clientLogBudgetPerMin   = 600  // per peer IP
+	clientLogTotalPerMin    = 3000 // all peers together
 	clientLogBudgetInterval = time.Minute
 )
 
@@ -41,7 +43,8 @@ type clientLogRequest struct {
 type ClientLogHandler struct {
 	mu          sync.Mutex
 	windowStart time.Time
-	count       int
+	total       int
+	perPeer     map[string]int // reset each window; holds at most clientLogTotalPerMin keys
 	now         func() time.Time
 }
 
@@ -51,18 +54,32 @@ func (h *ClientLogHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/client-logs", h.HandlePost)
 }
 
-// allow enforces one global per-minute budget so a runaway console loop cannot flood the log.
-func (h *ClientLogHandler) allow(n int) bool {
+// allow enforces a per-minute budget per peer, under a total that keeps a runaway
+// console loop from flooding the log.
+func (h *ClientLogHandler) allow(peer string, n int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if now := h.now(); now.Sub(h.windowStart) >= clientLogBudgetInterval {
-		h.windowStart, h.count = now, 0
+		h.windowStart, h.total, h.perPeer = now, 0, map[string]int{}
 	}
-	if h.count+n > clientLogBudgetPerMin {
+	if n == 0 {
+		return true
+	}
+	if h.perPeer[peer]+n > clientLogBudgetPerMin || h.total+n > clientLogTotalPerMin {
 		return false
 	}
-	h.count += n
+	h.perPeer[peer] += n
+	h.total += n
 	return true
+}
+
+// peerHost is the socket peer without its port. Forwarding headers are client-supplied,
+// so callers behind one proxy share a budget.
+func peerHost(remoteAddr string) string {
+	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
+		return host
+	}
+	return remoteAddr
 }
 
 // stripQuery drops the query string and fragment, which can carry tokens or ids.
@@ -93,7 +110,7 @@ func (h *ClientLogHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 	if len(req.Entries) > maxClientLogBatch {
 		req.Entries = req.Entries[:maxClientLogBatch]
 	}
-	// Only warn/error are logged, so only they may spend the shared budget.
+	// Only warn/error are logged, so only they may spend the budget.
 	accepted := req.Entries[:0]
 	for _, e := range req.Entries {
 		if e.Level == "warn" || e.Level == "error" {
@@ -101,7 +118,7 @@ func (h *ClientLogHandler) HandlePost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	req.Entries = accepted
-	if !h.allow(len(req.Entries)) {
+	if !h.allow(peerHost(r.RemoteAddr), len(req.Entries)) {
 		http.Error(w, "client log budget exceeded", http.StatusTooManyRequests)
 		return
 	}

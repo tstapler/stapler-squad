@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -279,6 +280,19 @@ func isProxyHeader(name string) bool {
 		}
 	}
 	return false
+}
+
+// IPIsThisHost reports whether address is a loopback IP or one of this machine's
+// interface addresses.
+func IPIsThisHost(address string) bool {
+	ip := net.ParseIP(address)
+	return ip != nil && (ip.IsLoopback() || slices.ContainsFunc(cachedInterfaceIPs(), ip.Equal))
+}
+
+// PeerIsThisHost is IPIsThisHost for a "host:port" socket peer address.
+func PeerIsThisHost(peerAddr string) bool {
+	host, _, err := net.SplitHostPort(peerAddr)
+	return err == nil && IPIsThisHost(host)
 }
 
 // PeerIsLoopback reports whether a "host:port" socket peer address is loopback.
