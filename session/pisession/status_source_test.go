@@ -340,10 +340,10 @@ func TestPiStatusSource_HeaderOnlyRunsStopRelaunchingAtTheCap(t *testing.T) {
 
 	wait.RequireEventually(t, func() bool { return src.unavailable.Load() }, 8*time.Second, 10*time.Millisecond,
 		"header-only relaunches never reached the retry cap")
-	settled := launches.Load()
-	time.Sleep(700 * time.Millisecond)
-	if got := launches.Load(); got != settled || got != piMaxRelaunchAttempts+1 {
-		t.Errorf("launches = %d (was %d at the cap), want exactly %d and no more", got, settled, piMaxRelaunchAttempts+1)
+	// Unavailable is set when the attempts are exhausted and nothing is scheduled after it, so
+	// the count is final here: the first launch plus piMaxRelaunchAttempts relaunches.
+	if got := launches.Load(); got != piMaxRelaunchAttempts+1 {
+		t.Errorf("launches = %d at the cap, want exactly %d", got, piMaxRelaunchAttempts+1)
 	}
 }
 

@@ -64,6 +64,12 @@ func argAfter(args []string, flag string) string {
 	return ""
 }
 
+func (f *fakeTmux) commandCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.commands)
+}
+
 func (f *fakeTmux) ran(substr string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -120,8 +126,12 @@ type statusRepo struct {
 	rows     []domain.ShellData
 	rowsUUID string
 
-	mu       sync.Mutex
-	statuses map[string]string
+	fake *fakeTmux // when set, ListShellsForSession records its command count
+
+	mu             sync.Mutex
+	statuses       map[string]string
+	listCalls      int
+	commandsAtList int
 }
 
 func (r *statusRepo) CreateShell(context.Context, string, domain.ShellData) error { return nil }
@@ -130,8 +140,15 @@ func (r *statusRepo) ListShells(context.Context, string) ([]domain.ShellData, er
 	return r.rows, nil
 }
 
-// ListShellsForSession serves rows only to the session with the repo's own UUID.
+// ListShellsForSession serves rows only to the session with the repo's own UUID, and records how
+// many tmux commands had run when it was asked.
 func (r *statusRepo) ListShellsForSession(_ context.Context, _, sessionUUID string) ([]domain.ShellData, error) {
+	r.mu.Lock()
+	r.listCalls++
+	if r.fake != nil {
+		r.commandsAtList = r.fake.commandCount()
+	}
+	r.mu.Unlock()
 	if sessionUUID != r.rowsUUID {
 		return nil, nil
 	}
@@ -228,6 +245,50 @@ func TestStopAll_should_KillEveryShellAndRefuseNewOnes_When_SessionDestroyed(t *
 	_, err = view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
 	assert.ErrorIs(t, err, errSessionDestroyed)
 	assert.ErrorIs(t, view.RestartShell(context.Background(), sh.ID), errSessionDestroyed)
+}
+
+// A second call, concurrent or later, has nothing left to do: it must not stop shells again or
+// list the persisted rows again.
+func TestStopAll_should_BeIdempotent(t *testing.T) {
+	t.Parallel()
+	state, fake := newFakeTmux(t)
+	repo := &statusRepo{fake: fake}
+	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view.SetShellRepository(repo)
+	_, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			view.StopAll(context.Background())
+		}()
+	}
+	wg.Wait()
+	after := fake.commandCount()
+	view.StopAll(context.Background())
+
+	assert.Equal(t, after, fake.commandCount(), "a later call ran tmux commands")
+	assert.Equal(t, 1, repo.listCalls, "the persisted rows were listed once")
+}
+
+// The persisted rows are read before anything is stopped, so a caller that deletes the session's
+// row right after starting the stop (with a short wait) still has them found.
+func TestStopAll_should_ListPersistedShellsBeforeStoppingAny(t *testing.T) {
+	t.Parallel()
+	state, fake := newFakeTmux(t)
+	repo := &statusRepo{fake: fake}
+	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view.SetShellRepository(repo)
+	_, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
+	require.NoError(t, err)
+	before := fake.commandCount()
+
+	view.StopAll(context.Background())
+
+	assert.Equal(t, before, repo.commandsAtList, "the listing came after tmux commands that stop shells")
 }
 
 // A session re-created under the same title has its own shells; destroying the old one must not touch them.

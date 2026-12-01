@@ -42,12 +42,10 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]cano
 		return nil, fmt.Errorf("no pi session ID found")
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
+	piSessionPath, found := pisession.FindSessionFile(sessionID)
+	if !found {
+		return nil, fmt.Errorf("pi has no session file for session %s", sessionID)
 	}
-
-	piSessionPath := filepath.Join(home, ".pi", "sessions", sessionID+".jsonl")
 	file, err := os.Open(piSessionPath)
 	if err != nil {
 		return nil, fmt.Errorf("pi session file not found at %s: %w", piSessionPath, err)

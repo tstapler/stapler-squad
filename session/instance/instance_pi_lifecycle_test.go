@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session/claudectl"
+	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -93,7 +94,6 @@ func TestPiSessionID_should_SurviveSerialization_When_ReloadedAfterRestart(t *te
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	inst := &Instance{Title: "pi-roundtrip", Program: "pi", Path: dir}
-	inst.piState.SetSessionExistsForTest(func(string) bool { return true })
 	inst.piState.SetSessionID("pi-abc123")
 
 	restored, err := FromInstanceDataDeferred(inst.ToInstanceData())
@@ -102,53 +102,66 @@ func TestPiSessionID_should_SurviveSerialization_When_ReloadedAfterRestart(t *te
 	assert.Equal(t, "pi-abc123", restored.Pi().SessionID())
 }
 
-// startPiReportingHeader starts a pi that prints a session header, with the session file check
-// answered by fileExists, and returns what the saved callback receives.
-func startPiReportingHeader(t *testing.T, title string, fileExists bool) (*Instance, chan domain.PiSessionData) {
-	t.Helper()
-	inst, _ := startablePiInstance(t, title)
-	require.NoError(t, os.WriteFile(inst.Program, []byte("#!/bin/sh\necho '{\"type\":\"session\",\"id\":\"from-header\"}'\nexec sleep 100\n"), 0o755))
-	inst.piState.SetSessionExistsForTest(func(string) bool { return fileExists })
+// The ID is chosen at the first pi launch and saved at once, so a restart before the next full
+// save still finds it; later launches reuse it and save nothing.
+func TestLaunch_should_SaveTheChosenPiSessionID_Once(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "pi-first-launch", Program: "pi"}
+	inst.piState.SetSupportedForTest(true)
 	saved := make(chan domain.PiSessionData, 4)
 	inst.SetPiSessionSavedCallback(func(d domain.PiSessionData) { saved <- d })
+
+	_ = inst.launchCommand("")
+	_ = inst.launchCommand("")
+	inst.piSaves.closeAndWait(5 * time.Second)
+
+	require.Len(t, saved, 1)
+	got := <-saved
+	assert.Equal(t, inst.Pi().SessionID(), got.SessionID)
+	assert.NotEmpty(t, got.SessionID)
+}
+
+// The status-only run reports an ID of its own throwaway session; it must not be recorded or saved.
+func TestPiStatusRun_should_NotRecordOrSaveItsHeaderID(t *testing.T) {
+	inst, manager := startablePiInstance(t, "pi-header-ignored")
+	require.NoError(t, os.WriteFile(inst.Program, []byte("#!/bin/sh\necho '{\"type\":\"session\",\"id\":\"from-header\"}'\necho '{\"type\":\"agent_start\"}'\nexec sleep 100\n"), 0o755))
+	saved := make(chan domain.PiSessionData, 4)
+	inst.SetPiSessionSavedCallback(func(d domain.PiSessionData) { saved <- d })
+
 	require.NoError(t, inst.StartController())
-	return inst, saved
-}
+	require.Eventually(t, func() bool {
+		return manager.GetStatus(inst).ClaudeStatus == detection.StatusProcessing
+	}, 15*time.Second, 10*time.Millisecond)
 
-func TestPiSessionID_should_FireTheSavedCallback_When_ThePiSessionFileExists(t *testing.T) {
-	_, saved := startPiReportingHeader(t, "pi-saved-callback", true)
-
-	select {
-	case got := <-saved:
-		assert.Equal(t, "from-header", got.SessionID)
-	case <-time.After(15 * time.Second):
-		t.Fatal("a resumable pi session id never asked to be persisted")
-	}
-}
-
-// The status-only run reports an ID without writing a file; persisting it is the BLOCKER.
-func TestPiSessionID_should_NotBePersisted_When_NoPiSessionFileExists(t *testing.T) {
-	inst, saved := startPiReportingHeader(t, "pi-saved-no-file", false)
-	require.Eventually(t, func() bool { return inst.piState.SessionID() == "from-header" }, 15*time.Second, 10*time.Millisecond)
-
-	select {
-	case got := <-saved:
-		t.Fatalf("persisted a pi session with no file: %+v", got)
-	case <-time.After(300 * time.Millisecond):
-	}
+	assert.Empty(t, inst.Pi().SessionID())
+	assert.Empty(t, saved)
 }
 
 func TestSessionIDChanged_should_SkipTheSave_When_InstanceIsDestroyed(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Title: "pi-save-destroyed"}
-	inst.piState.SetSessionExistsForTest(func(string) bool { return true })
 	inst.piState.SetSessionID("abc123")
 	saved := make(chan struct{}, 1)
 	inst.SetPiSessionSavedCallback(func(domain.PiSessionData) { saved <- struct{}{} })
 	inst.destroyed.Store(true)
 
 	piHost{inst}.SessionIDChanged()
-	inst.piSaves.Wait()
+	inst.piSaves.closeAndWait(5 * time.Second)
+
+	assert.Empty(t, saved)
+}
+
+// Add must not race Wait: once Destroy has begun to join the saves, a late one is refused.
+func TestSessionIDChanged_should_StartNoSave_When_DestroyHasJoined(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "pi-save-late"}
+	inst.piState.SetSessionID("abc123")
+	saved := make(chan struct{}, 1)
+	inst.SetPiSessionSavedCallback(func(domain.PiSessionData) { saved <- struct{}{} })
+	inst.piSaves.closeAndWait(time.Second)
+
+	piHost{inst}.SessionIDChanged()
+	inst.piSaves.closeAndWait(time.Second)
 
 	assert.Empty(t, saved)
 }
@@ -156,7 +169,6 @@ func TestSessionIDChanged_should_SkipTheSave_When_InstanceIsDestroyed(t *testing
 func TestDestroy_should_WaitForAnInFlightPiSave(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Title: "pi-save-join"}
-	inst.piState.SetSessionExistsForTest(func(string) bool { return true })
 	inst.piState.SetSessionID("abc123")
 	release, entered := make(chan struct{}), make(chan struct{})
 	inst.SetPiSessionSavedCallback(func(domain.PiSessionData) {

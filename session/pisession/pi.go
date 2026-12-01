@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
@@ -33,8 +35,7 @@ type Host interface {
 	StatusRegistrar() Registrar
 	// MayRun is false for a session that is destroyed, archived or not started.
 	MayRun() bool
-	// SessionIDChanged asks for the new pi session ID to be persisted. It is called from the
-	// subprocess reader, which Stop joins, so it must not block.
+	// SessionIDChanged asks for a newly chosen pi session ID to be persisted. It must not block.
 	SessionIDChanged()
 }
 
@@ -48,15 +49,11 @@ type Registrar interface {
 // State is one session's pi state, held by value on the session. The zero value has no pi
 // session data and no running status source.
 type State struct {
-	// session holds pi-coding-agent session information for resume-on-restart.
-	// Guarded by sessionMu, not the session's lock.
+	// session holds the pi session ID the interactive pi is launched with (--session-id), for
+	// resume-on-restart. Guarded by sessionMu, not the session's lock.
 	session *domain.PiSessionData
-	// sessionMu protects session. SetSessionID is called from PiStatusSource's
-	// reader goroutine (via the onSessionID callback) while saves and restarts
-	// read it.
+	// sessionMu protects session: launches choose the ID while saves and restarts read it.
 	sessionMu sync.Mutex
-	// sessionExists reports whether pi has a session file for an ID; nil means the real check.
-	sessionExists func(id string) bool
 	// supportedOverride replaces the pi-support feature flag in tests, which must not write the
 	// process-global flag.
 	supportedOverride *bool
@@ -123,14 +120,6 @@ func (s *State) Start(host Host) error {
 	}
 
 	src := NewPiStatusSource(host.Title(), s.commandFactory(host.Program(), host.Path()))
-	// Wire the "session" header event's ID back to this State so a later
-	// restart can inject --session <id> and actually resume. Must be set before
-	// Start() -- see SetOnSessionIDCallback's doc comment.
-	src.SetOnSessionIDCallback(func(id string) {
-		if s.SetSessionID(id) && s.resumable(id) {
-			host.SessionIDChanged()
-		}
-	})
 	if err := src.Start(); err != nil {
 		return err
 	}
@@ -202,15 +191,10 @@ func (s *State) detach(host Host) *PiStatusSource {
 // to attach to an existing session's event stream, this factory is the place to
 // switch to it.
 func (s *State) commandFactory(program, path string) piCommandFactory {
-	// Only an ID pi can resume: the status-only run reports an ID but writes no session file,
-	// and `pi --session <id>` exits 1 for an ID without one.
-	sessionID := s.ResumableSessionID()
-
 	return func() *exec.Cmd {
+		// No session flag: this run is not the interactive session, and `pi --session <id>`
+		// exits 1 for an ID with no file, which would leave the source relaunching to StatusError.
 		args := []string{"--mode", "json"}
-		if sessionID != "" {
-			args = append(args, "--session", sessionID)
-		}
 		// context.Background(): this subprocess outlives any single request
 		// and is torn down by PiStatusSource.Stop() calling cmd.Process.Kill()
 		// directly (not via context cancellation) -- same convention as
@@ -233,49 +217,104 @@ func (s *State) SessionID() string {
 	return s.session.SessionID
 }
 
-// SessionFilePath is where pi keeps the session with this ID.
-func SessionFilePath(id string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+// EnsureSessionID returns the session's pi session ID, choosing a new one when there is none.
+// created reports that it chose one, which the caller should persist.
+//
+// stapler-squad owns this ID and passes it to the interactive pi as --session-id (see
+// launch.buildPiCommand), so it never has to be discovered from a running pi. The status-only
+// `pi --mode json` run is a different pi process with its own throwaway session, so its header
+// ID is deliberately not recorded.
+func (s *State) EnsureSessionID() (id string, created bool) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	if s.session != nil && s.session.SessionID != "" {
+		return s.session.SessionID, false
 	}
-	return filepath.Join(home, ".pi", "sessions", id+".jsonl"), nil
+	if s.session == nil {
+		s.session = &domain.PiSessionData{}
+	}
+	s.session.SessionID = uuid.NewString()
+	s.session.LastAttached = time.Now()
+	return s.session.SessionID, true
 }
 
-func (s *State) resumable(id string) bool {
-	if id == "" {
+// piSessionDirs lists where pi keeps session files. pi (config.js, session-manager.js,
+// main.js) stores them as <sessionDir>/<timestamp>_<id>.jsonl, where sessionDir is, in order:
+// $PI_CODING_AGENT_SESSION_DIR when set, else a per-project directory
+// <agentDir>/sessions/--<cwd with separators replaced by "-">--, with agentDir =
+// $PI_CODING_AGENT_DIR or ~/.pi/agent. A project directory is not derivable from an ID, so
+// every one under <agentDir>/sessions is searched. A sessionDir configured in pi's
+// settings.json or passed as --session-dir is not known here.
+func piSessionDirs() []string {
+	if dir := os.Getenv("PI_CODING_AGENT_SESSION_DIR"); dir != "" {
+		return []string{expandHome(dir)}
+	}
+	agentDir := os.Getenv("PI_CODING_AGENT_DIR")
+	if agentDir != "" {
+		agentDir = expandHome(agentDir)
+	} else if home, err := os.UserHomeDir(); err == nil {
+		agentDir = filepath.Join(home, ".pi", "agent")
+	} else {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(agentDir, "sessions"))
+	if err != nil {
+		return nil
+	}
+	dirs := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, filepath.Join(agentDir, "sessions", entry.Name()))
+		}
+	}
+	return dirs
+}
+
+func expandHome(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
+	}
+	return path
+}
+
+// validSessionID is pi's own rule for an ID (session-manager.js assertValidSessionId): letters,
+// digits, '.', '-' and '_', starting and ending with a letter or digit. It also keeps path
+// separators and glob characters out of the file lookup.
+func validSessionID(id string) bool {
+	alnum := func(r byte) bool {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+	}
+	if id == "" || !alnum(id[0]) || !alnum(id[len(id)-1]) {
 		return false
 	}
-	if s.sessionExists != nil {
-		return s.sessionExists(id)
+	for i := 0; i < len(id); i++ {
+		if !alnum(id[i]) && !strings.ContainsRune("._-", rune(id[i])) {
+			return false
+		}
 	}
-	path, err := SessionFilePath(id)
-	if err != nil {
-		return false
-	}
-	_, statErr := os.Stat(path)
-	return statErr == nil
+	return true
 }
 
-// ResumableSessionID is the session ID when pi has a session file for it, "" otherwise. Only
-// such an ID may be passed to `pi --session` or persisted.
-func (s *State) ResumableSessionID() string {
-	if id := s.SessionID(); s.resumable(id) {
-		return id
+// FindSessionFile returns the path of pi's session file for id, or false when pi has none (pi
+// writes the file only once the session has an assistant message). The ID is the one in the
+// file's header, which pi also puts after the "_" in the file name.
+func FindSessionFile(id string) (string, bool) {
+	if !validSessionID(id) {
+		return "", false
 	}
-	return ""
+	for _, dir := range piSessionDirs() {
+		matches, err := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
+		if err == nil && len(matches) > 0 {
+			return matches[0], true
+		}
+	}
+	return "", false
 }
 
-// PersistableData is the pi session data when its ID is resumable, empty otherwise.
-func (s *State) PersistableData() domain.PiSessionData {
-	data := s.Data()
-	if !s.resumable(data.SessionID) {
-		return domain.PiSessionData{}
-	}
-	return data
-}
-
-// Forget drops the pi session, for a restart that cannot resume it.
+// Forget drops the pi session, for a restart that cannot reuse it (its project directory
+// changed); the next launch chooses a new ID.
 func (s *State) Forget() {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
@@ -293,9 +332,7 @@ func (s *State) WithSession(fn func(*domain.PiSessionData)) {
 	fn(s.session)
 }
 
-// SetSessionID records the real pi session UUID observed from the status
-// subprocess's "session" header event, so a later restart can resume the
-// conversation, and reports whether it changed. An empty id is ignored.
+// SetSessionID records a pi session ID and reports whether it changed. An empty id is ignored.
 func (s *State) SetSessionID(id string) bool {
 	if id == "" {
 		return false

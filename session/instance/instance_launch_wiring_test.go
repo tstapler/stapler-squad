@@ -30,7 +30,6 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 	inst.PermissionMode, inst.AppendSystemPrompt, inst.AllowedTools = "raw-mode", "raw-system", "raw-tools"
 	inst.AutoYes, inst.AutoApprove, inst.OneShot = false, false, false
 	inst.piState.SetSupportedForTest(true)
-	inst.piState.SetSessionExistsForTest(func(string) bool { return true })
 	inst.piState.SetSessionID("in-pi")
 	inst.SetMCPServerURLProvider(func() string { return "http://provider/mcp" })
 

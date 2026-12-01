@@ -24,6 +24,12 @@ func (i *Instance) StopShells() {
 	if timeout <= 0 {
 		timeout = defaultShellStopTimeout
 	}
+	i.StopShellsWithin(timeout)
+}
+
+// StopShellsWithin is StopShells with the caller's own bound, for a request that must not wait on
+// a slow shell: the stop keeps going in the background, and the persisted shells are read first.
+func (i *Instance) StopShellsWithin(timeout time.Duration) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

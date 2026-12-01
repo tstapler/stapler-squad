@@ -19,9 +19,37 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
+
+// deleteShellStopBudget is how long DeleteSession waits for a session's shells to stop. The stop
+// goes on in the background past it.
+const deleteShellStopBudget = 300 * time.Millisecond
+
+// stopShellsBeforeDelete stops the shells of the session being deleted before its row goes. A
+// live session stops its own; one the poller no longer holds (for example after a restart) is
+// rebuilt from its stored record so that its persisted shells are found and closed too. The
+// session's own tmux kill (killTmuxSessionByTitle) does not reach its sibling shell sessions.
+func (s *SessionService) stopShellsBeforeDelete(liveInst *instance.Instance, stored domain.InstanceData) {
+	if liveInst != nil {
+		liveInst.StopShellsWithin(deleteShellStopBudget)
+		return
+	}
+	if s.concStorage == nil || stored.Title == "" {
+		return
+	}
+	shadow, err := instance.FromInstanceDataDeferred(stored)
+	if err != nil {
+		log.Warn("could not rebuild session to stop its shells", "session", stored.Title, "err", err)
+		return
+	}
+	shadow.Shells().SetShellRepository(s.concStorage.ShellRepository())
+	shadow.StopShellsWithin(deleteShellStopBudget)
+}
 
 // goShellStatusToProto maps the Go-side ShellStatus string constant to the proto enum.
 func goShellStatusToProto(s shells.ShellStatus) sessionv1.ShellStatus {

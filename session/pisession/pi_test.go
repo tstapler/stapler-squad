@@ -3,7 +3,6 @@ package pisession
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -61,19 +60,20 @@ func readWhenWritten(t *testing.T, path string) string {
 }
 
 // Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.
-func TestStart_should_RunProgramInPathResumingTheSession_When_SessionIDKnown(t *testing.T) {
+// The status-only run is not the interactive session, so it is never given the session's ID:
+// `pi --session <id>` exits 1 for an ID with no file, which would leave it relaunching to StatusError.
+func TestStart_should_RunProgramInPathWithoutASessionFlag_When_SessionIDKnown(t *testing.T) {
 	program, record := argsRecorder(t)
 	workDir, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	host := fakeHost{program: program, path: workDir, manager: statusmgr.NewInstanceStatusManager()}
 	var state State
-	state.SetSessionExistsForTest(func(id string) bool { return id == "abc123" })
 	state.SetSessionID("abc123")
 
 	require.NoError(t, state.Start(host))
 	t.Cleanup(func() { state.Stop(host) })
 
-	assert.Equal(t, "--mode json --session abc123\n"+workDir+"\n", readWhenWritten(t, record))
+	assert.Equal(t, "--mode json\n"+workDir+"\n", readWhenWritten(t, record))
 	assert.True(t, state.Running())
 	info := host.manager.GetStatus(host)
 	assert.True(t, info.IsControllerActive, "the source must be registered under the host title")
@@ -86,25 +86,12 @@ func TestStart_should_RunProgramInPathResumingTheSession_When_SessionIDKnown(t *
 	assert.False(t, registered)
 }
 
-// `pi --session <id>` exits 1 when pi has no file for the ID, which the header-only run never writes.
-// Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.
-func TestStart_should_NotResumeTheSession_When_PiHasNoFileForIt(t *testing.T) {
-	program, record := argsRecorder(t)
-	host := fakeHost{program: program, path: t.TempDir(), manager: statusmgr.NewInstanceStatusManager()}
-	var state State
-	state.SetSessionExistsForTest(func(string) bool { return false })
-	state.SetSessionID("abc123")
-
-	require.NoError(t, state.Start(host))
-	t.Cleanup(func() { state.Stop(host) })
-
-	assert.True(t, strings.HasPrefix(readWhenWritten(t, record), "--mode json\n"), "no --session without a file")
-}
-
-// Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.
-func TestStart_should_CaptureTheSessionID_When_SubprocessSendsItsHeader(t *testing.T) {
+// The header names the status run's own throwaway session, not the interactive one, so it is
+// not recorded. Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere
+// can make that ETXTBSY.
+func TestStart_should_NotRecordTheSessionID_When_SubprocessSendsItsHeader(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "pi")
-	script := "#!/bin/sh\necho '{\"type\":\"session\",\"id\":\"from-header\"}'\nexec sleep 100\n"
+	script := "#!/bin/sh\necho '{\"type\":\"session\",\"id\":\"from-header\"}'\necho '{\"type\":\"agent_start\"}'\nexec sleep 100\n"
 	require.NoError(t, os.WriteFile(program, []byte(script), 0o755))
 	host := fakeHost{program: program, manager: statusmgr.NewInstanceStatusManager()}
 	var state State
@@ -112,8 +99,111 @@ func TestStart_should_CaptureTheSessionID_When_SubprocessSendsItsHeader(t *testi
 	require.NoError(t, state.Start(host))
 	t.Cleanup(func() { state.Stop(host) })
 
-	wait.RequireEventually(t, func() bool { return state.SessionID() == "from-header" },
-		15*time.Second, 10*time.Millisecond, "session header never reached the state")
+	// The event after the header has been handled, so the header has been too.
+	wait.RequireEventually(t, func() bool {
+		return host.manager.GetStatus(host).ClaudeStatus == detection.StatusProcessing
+	}, 15*time.Second, 10*time.Millisecond, "the status run never reported an event")
+	assert.Empty(t, state.SessionID())
+}
+
+func TestEnsureSessionID_should_ChooseOnceAndKeepIt(t *testing.T) {
+	t.Parallel()
+	var state State
+
+	first, created := state.EnsureSessionID()
+	second, createdAgain := state.EnsureSessionID()
+
+	assert.True(t, created)
+	assert.NotEmpty(t, first)
+	assert.False(t, createdAgain)
+	assert.Equal(t, first, second)
+	assert.Equal(t, first, state.Data().SessionID)
+}
+
+func TestEnsureSessionID_should_KeepARestoredID(t *testing.T) {
+	t.Parallel()
+	var state State
+	state.Restore(domain.PiSessionData{SessionID: "restored-1"})
+
+	id, created := state.EnsureSessionID()
+
+	assert.Equal(t, "restored-1", id)
+	assert.False(t, created)
+}
+
+func TestEnsureSessionID_should_ChooseANewID_When_TheSessionWasForgotten(t *testing.T) {
+	t.Parallel()
+	var state State
+	old, _ := state.EnsureSessionID()
+
+	state.Forget()
+	fresh, created := state.EnsureSessionID()
+
+	assert.True(t, created)
+	assert.NotEqual(t, old, fresh)
+}
+
+// writePiSession lays a session file out as pi does: <sessionsDir>/<project dir>/<timestamp>_<id>.jsonl,
+// with the ID in the file's first-line header.
+func writePiSession(t *testing.T, sessionsDir, project, id string) string {
+	t.Helper()
+	dir := filepath.Join(sessionsDir, project)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, "2026-09-21T16-50-19-420Z_"+id+".jsonl")
+	header := `{"type":"session","version":3,"id":"` + id + `","timestamp":"2026-09-21T16:50:19.420Z","cwd":"/home/u/proj"}` + "\n"
+	require.NoError(t, os.WriteFile(path, []byte(header), 0o644))
+	return path
+}
+
+// These use the real lookup against a directory laid out like pi's. Not parallel: they set env vars.
+func TestFindSessionFile_should_FindTheFileInTheDefaultAgentDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	want := writePiSession(t, filepath.Join(home, ".pi", "agent", "sessions"), "--home-u-proj--", "01a0c4e0-269c-77d6-98a4-1a3aa24ac7aa")
+	writePiSession(t, filepath.Join(home, ".pi", "agent", "sessions"), "--home-u-other--", "other-id")
+
+	got, found := FindSessionFile("01a0c4e0-269c-77d6-98a4-1a3aa24ac7aa")
+
+	assert.True(t, found)
+	assert.Equal(t, want, got)
+}
+
+func TestFindSessionFile_should_HonourTheAgentDirEnv(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	want := writePiSession(t, filepath.Join(agent, "sessions"), "--srv-app--", "sess-1")
+
+	got, found := FindSessionFile("sess-1")
+
+	assert.True(t, found)
+	assert.Equal(t, want, got)
+}
+
+func TestFindSessionFile_should_HonourTheSessionDirEnv(t *testing.T) {
+	flat := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", flat)
+	path := filepath.Join(flat, "2026-09-21T16-50-19-420Z_flat-1.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
+
+	got, found := FindSessionFile("flat-1")
+
+	assert.True(t, found)
+	assert.Equal(t, path, got)
+}
+
+func TestFindSessionFile_should_FindNothing_When_PiHasNoFileForTheID(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	writePiSession(t, filepath.Join(agent, "sessions"), "--srv-app--", "sess-1")
+
+	for _, id := range []string{"", "sess-2", "sess-", "../sess-1", "*"} {
+		_, found := FindSessionFile(id)
+		assert.False(t, found, "id %q", id)
+	}
 }
 
 func TestStart_should_DoNothing_When_NoStatusRegistrar(t *testing.T) {

@@ -38,15 +38,15 @@ func (i *Instance) launchCommand(claudeSessionID string) launchcmd.ExecCommand {
 }
 
 // launchInput copies what the launch command is built from. Every launch (first, cold restore,
-// resume, restart) passes through it, so pi's --session is gated here: only with pi support on
-// and only for an ID pi has a session file for. The stored ID is never hidden or rewritten.
+// resume, restart) passes through it, so pi's --session-id is gated here on pi support being on.
+// The stored ID is never hidden or rewritten; with support off none is chosen.
 func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 	// Session fields come from one Snapshot(): setters write them concurrently
 	// (.claude/rules/instance-lock-free-reads.md).
 	snap := i.Snapshot()
 	piSessionID := ""
 	if i.piState.Supported(snap.Program) {
-		piSessionID = i.piState.ResumableSessionID()
+		piSessionID = i.ensurePiSessionID()
 	}
 	promptKey := snap.UUID
 	if promptKey == "" {

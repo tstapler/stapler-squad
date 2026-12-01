@@ -229,7 +229,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	// Always wire the squad session ID from Instance.UUID so the API response
 	// always carries both identifiers in the ClaudeSession sub-object.
 	data.ClaudeSession.SquadSessionID = snap.UUID
-	data.PiSession = i.piState.PersistableData()
+	data.PiSession = i.piState.Data()
 
 	return data
 }

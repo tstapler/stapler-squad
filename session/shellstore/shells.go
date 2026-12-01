@@ -59,9 +59,18 @@ func (s *Shells) ListShells(ctx context.Context, sessionTitle string) ([]domain.
 	return s.listShells(ctx, sessionTitle, session.Title(sessionTitle))
 }
 
-// ListShellsForSession is ListShells for the session holding both this title and this UUID.
+// ListShellsForSession is ListShells for the session holding both this title and this UUID. A
+// title now held by another session, or no session at all, has none of this session's shells:
+// that is an empty list, not an error.
 func (s *Shells) ListShellsForSession(ctx context.Context, sessionTitle, sessionUUID string) ([]domain.ShellData, error) {
-	return s.listShells(ctx, sessionTitle, session.Title(sessionTitle), session.UUID(sessionUUID))
+	sess, err := s.client.Session.Query().Where(session.Title(sessionTitle), session.UUID(sessionUUID)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ListShellsForSession: %w", err)
+	}
+	return s.shellsOf(ctx, sess.ID)
 }
 
 func (s *Shells) listShells(ctx context.Context, label string, match ...predicate.Session) ([]domain.ShellData, error) {
@@ -69,8 +78,12 @@ func (s *Shells) listShells(ctx context.Context, label string, match ...predicat
 	if err != nil {
 		return nil, fmt.Errorf("ListShells: session '%s' not found: %w", label, err)
 	}
+	return s.shellsOf(ctx, sess.ID)
+}
+
+func (s *Shells) shellsOf(ctx context.Context, sessionID int) ([]domain.ShellData, error) {
 	shells, err := s.client.Shell.Query().
-		Where(entshell.HasSessionWith(session.ID(sess.ID))).
+		Where(entshell.HasSessionWith(session.ID(sessionID))).
 		Order(ent.Asc(entshell.FieldOrderIndex)).
 		All(ctx)
 	if err != nil {

@@ -50,6 +50,8 @@ type State struct {
 	repo ShellRepository
 	// closed is set by StopAll so no shell starts for a destroyed session; guarded by spawnMu.
 	closed bool
+	// allStopped is set once StopAll has finished, so a repeat call returns at once; guarded by spawnMu.
+	allStopped bool
 	// ptyFactory and cmdExec run tmux; nil means the real ones (tests substitute them).
 	ptyFactory tmux.PtyFactory
 	cmdExec    executor.Executor
@@ -384,11 +386,18 @@ func waitForWatcher(shellID string, done <-chan struct{}) {
 }
 
 // StopAll stops every shell of the session and refuses later spawns. It is for destroying the
-// session; it also closes persisted running shells that were never reconciled into memory.
+// session; it also closes persisted running shells that were never reconciled into memory. It is
+// single-flight and idempotent: concurrent calls queue on spawnMu, and once one has finished
+// the rest return at once, until Reopen. The persisted rows are read before anything is
+// stopped, so a caller that deletes the session's row soon after still finds them.
 func (c Shells) StopAll(ctx context.Context) {
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
+	if c.state.allStopped {
+		return
+	}
 	c.state.closed = true
+	persisted := c.runningPersisted(ctx)
 
 	inMemory := map[string]bool{}
 	for _, sh := range c.state.registry.List() {
@@ -404,7 +413,16 @@ func (c Shells) StopAll(ctx context.Context) {
 			}
 		}
 	}
-	c.stopPersisted(ctx, inMemory)
+	c.closePersisted(ctx, persisted, inMemory)
+	c.state.allStopped = true
+}
+
+// Close refuses new shells without stopping the running ones, undoing a Reopen whose restart
+// failed.
+func (c Shells) Close() {
+	c.state.spawnMu.Lock()
+	defer c.state.spawnMu.Unlock()
+	c.state.closed = true
 }
 
 // Reopen lets a session that StopAll closed run shells again, for a record that was killed
@@ -413,21 +431,33 @@ func (c Shells) Reopen() {
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
 	c.state.closed = false
+	c.state.allStopped = false
 }
 
-// stopPersisted closes the repository's running shells that are not in skip. Rows are matched
-// on the session's UUID as well as its title, so a same-title session created later keeps its own.
-func (c Shells) stopPersisted(ctx context.Context, skip map[string]bool) {
+// runningPersisted lists the repository's running shells of this session. Rows are matched on
+// the session's UUID as well as its title, so a same-title session created later keeps its own.
+func (c Shells) runningPersisted(ctx context.Context) []domain.ShellData {
 	if c.state.repo == nil {
-		return
+		return nil
 	}
 	rows, err := c.state.repo.ListShellsForSession(ctx, c.host.Title(), c.host.SessionUUID())
 	if err != nil {
 		log.Warn("StopAll: failed to list shells", "session", c.host.Title(), "err", err)
-		return
+		return nil
 	}
+	running := rows[:0:0]
 	for _, row := range rows {
-		if skip[row.ID] || row.Status != string(ShellStatusRunning) {
+		if row.Status == string(ShellStatusRunning) {
+			running = append(running, row)
+		}
+	}
+	return running
+}
+
+// closePersisted closes the persisted running shells that are not already in memory.
+func (c Shells) closePersisted(ctx context.Context, rows []domain.ShellData, skip map[string]bool) {
+	for _, row := range rows {
+		if skip[row.ID] {
 			continue
 		}
 		if err := c.newHandle(row.TmuxSessionName).Close(); err != nil {

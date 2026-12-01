@@ -110,3 +110,52 @@ func TestReopenAfterKill_should_UndoDestroysRefusals(t *testing.T) {
 
 	assert.True(t, piHost{inst}.MayRun())
 }
+
+// The refusals come back when the restart or resume that reopened them fails.
+func TestReopenAfterKill_should_PutTheRefusalsBack_When_TheRestartFails(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "reopen-undo"}
+	inst.started.Store(true)
+	require.NoError(t, inst.Destroy())
+
+	undo := inst.ReopenAfterKill()
+	require.True(t, piHost{inst}.MayRun())
+	undo()
+
+	assert.False(t, piHost{inst}.MayRun())
+	assert.False(t, inst.piSaves.begin(), "no pi save may start for a destroyed session")
+}
+
+// An archived session is deliberately retired; reopening is for a record that was only killed.
+func TestReopenAfterKill_should_RefuseAnArchivedSession(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "reopen-archived"}
+	inst.started.Store(true)
+	require.NoError(t, inst.Destroy())
+	inst.SetArchivedAt(ptrTime(time.Now()))
+
+	undo := inst.ReopenAfterKill()
+	undo()
+
+	assert.False(t, piHost{inst}.MayRun())
+	assert.True(t, inst.IsDestroyed())
+}
+
+// A Destroy that is still running must not be undone by a concurrent reopen.
+func TestReopenAfterKill_should_RefuseWhileADestroyIsRunning(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	inst := &Instance{Title: "reopen-racing", shellStopTimeout: 5 * time.Second}
+	inst.Shells().SetShellRepository(recordingShellRepo{log: &callLog{}, hold: hold})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = inst.Destroy()
+	}()
+	require.Eventually(t, inst.IsDestroyed, 5*time.Second, time.Millisecond)
+
+	inst.ReopenAfterKill()
+
+	assert.True(t, inst.IsDestroyed(), "the destroy is still in flight")
+}

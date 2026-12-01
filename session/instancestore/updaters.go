@@ -9,21 +9,20 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent/session"
 )
 
-// UpdatePiSession sets only the pi session columns of the session with this UUID. It is keyed by
+// UpdatePiSession sets the pi session columns of the session with this UUID. It is keyed by
 // UUID and updates an existing row only: a save that races a rename (the row's title is still
 // the old one) or a delete finds nothing to change, instead of creating a duplicate or
-// resurrecting the row, as the full save's create fallback would.
+// resurrecting the row, as the full save's create fallback would. Like the full save it never
+// clears: data without an ID is ignored.
 func (i *Instances) UpdatePiSession(ctx context.Context, sessionUUID string, data domain.PiSessionData) error {
-	if sessionUUID == "" {
+	if sessionUUID == "" || data.SessionID == "" {
 		return nil
 	}
 	update := i.client.Session.Update().
 		Where(session.UUID(sessionUUID)).
 		SetPiSessionID(data.SessionID).
 		SetUpdatedAt(time.Now())
-	if data.LastAttached.IsZero() {
-		update.ClearPiLastAttached()
-	} else {
+	if !data.LastAttached.IsZero() {
 		update.SetPiLastAttached(data.LastAttached)
 	}
 	if _, err := update.Save(ctx); err != nil {
