@@ -32,6 +32,8 @@ import (
 // use, so a rename or workspace change is seen by later calls.
 type Host interface {
 	Title() string
+	// SessionUUID identifies the session across a rename or a same-title re-creation.
+	SessionUUID() string
 	Path() string
 	WorkingDir() string
 	TmuxServerSocket() string
@@ -405,12 +407,21 @@ func (c Shells) StopAll(ctx context.Context) {
 	c.stopPersisted(ctx, inMemory)
 }
 
-// stopPersisted closes the repository's running shells that are not in skip.
+// Reopen lets a session that StopAll closed run shells again, for a record that was killed
+// but kept and is now restarted on purpose.
+func (c Shells) Reopen() {
+	c.state.spawnMu.Lock()
+	defer c.state.spawnMu.Unlock()
+	c.state.closed = false
+}
+
+// stopPersisted closes the repository's running shells that are not in skip. Rows are matched
+// on the session's UUID as well as its title, so a same-title session created later keeps its own.
 func (c Shells) stopPersisted(ctx context.Context, skip map[string]bool) {
 	if c.state.repo == nil {
 		return
 	}
-	rows, err := c.state.repo.ListShells(ctx, c.host.Title())
+	rows, err := c.state.repo.ListShellsForSession(ctx, c.host.Title(), c.host.SessionUUID())
 	if err != nil {
 		log.Warn("StopAll: failed to list shells", "session", c.host.Title(), "err", err)
 		return

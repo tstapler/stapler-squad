@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/ent/predicate"
 	"github.com/tstapler/stapler-squad/session/ent/session"
 	entshell "github.com/tstapler/stapler-squad/session/ent/shell"
 )
@@ -55,9 +56,18 @@ func (s *Shells) CreateShell(ctx context.Context, sessionTitle string, data doma
 
 // ListShells returns all shells for the given session title, ordered by order_index.
 func (s *Shells) ListShells(ctx context.Context, sessionTitle string) ([]domain.ShellData, error) {
-	sess, err := s.client.Session.Query().Where(session.Title(sessionTitle)).Only(ctx)
+	return s.listShells(ctx, sessionTitle, session.Title(sessionTitle))
+}
+
+// ListShellsForSession is ListShells for the session holding both this title and this UUID.
+func (s *Shells) ListShellsForSession(ctx context.Context, sessionTitle, sessionUUID string) ([]domain.ShellData, error) {
+	return s.listShells(ctx, sessionTitle, session.Title(sessionTitle), session.UUID(sessionUUID))
+}
+
+func (s *Shells) listShells(ctx context.Context, label string, match ...predicate.Session) ([]domain.ShellData, error) {
+	sess, err := s.client.Session.Query().Where(match...).Only(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("ListShells: session '%s' not found: %w", sessionTitle, err)
+		return nil, fmt.Errorf("ListShells: session '%s' not found: %w", label, err)
 	}
 	shells, err := s.client.Shell.Query().
 		Where(entshell.HasSessionWith(session.ID(sess.ID))).

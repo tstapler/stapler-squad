@@ -194,10 +194,12 @@ func setSessionTimeFields(sessionUpdate *ent.SessionUpdateOne, data domain.Insta
 	if data.LastPromptSignature != "" {
 		sessionUpdate.SetLastPromptSignature(data.LastPromptSignature)
 	}
-	if data.PiSession.SessionID != "" {
-		sessionUpdate.SetPiSessionID(data.PiSession.SessionID)
-	}
-	if !data.PiSession.LastAttached.IsZero() {
+	// Written unconditionally, unlike its neighbours: an empty value is how a session that can no
+	// longer resume (its pi history gone, a paused restart) clears the stored ID.
+	sessionUpdate.SetPiSessionID(data.PiSession.SessionID)
+	if data.PiSession.LastAttached.IsZero() {
+		sessionUpdate.ClearPiLastAttached()
+	} else {
 		sessionUpdate.SetPiLastAttached(data.PiSession.LastAttached)
 	}
 	if data.MCPServerURL != "" {

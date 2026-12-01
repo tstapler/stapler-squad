@@ -10,9 +10,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
-type fakeHost struct{ title, tmuxName string }
+type fakeHost struct{ title, tmuxName, uuid string }
 
 func (h fakeHost) Title() string            { return h.title }
+func (h fakeHost) SessionUUID() string      { return h.uuid }
 func (h fakeHost) Path() string             { return "" }
 func (h fakeHost) WorkingDir() string       { return "" }
 func (h fakeHost) TmuxServerSocket() string { return "" }

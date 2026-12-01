@@ -5,7 +5,9 @@ package pisession
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -53,6 +55,11 @@ type State struct {
 	// reader goroutine (via the onSessionID callback) while saves and restarts
 	// read it.
 	sessionMu sync.Mutex
+	// sessionExists reports whether pi has a session file for an ID; nil means the real check.
+	sessionExists func(id string) bool
+	// supportedOverride replaces the pi-support feature flag in tests, which must not write the
+	// process-global flag.
+	supportedOverride *bool
 
 	// statusSrc holds the status-only subprocess. Set by Start, cleared by Stop.
 	// atomic.Pointer since Start/Stop can race concurrent Running reads.
@@ -75,6 +82,9 @@ type State struct {
 // the bug: disabling pi-support while a pi session's PiStatusSource was still
 // running left it un-Stop()-ed, leaking its subprocess and goroutines.
 func (s *State) Supported(program string) bool {
+	if s.supportedOverride != nil {
+		return programkind.IsPi(program) && *s.supportedOverride
+	}
 	return programkind.IsPi(program) && config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
 }
 
@@ -117,7 +127,7 @@ func (s *State) Start(host Host) error {
 	// restart can inject --session <id> and actually resume. Must be set before
 	// Start() -- see SetOnSessionIDCallback's doc comment.
 	src.SetOnSessionIDCallback(func(id string) {
-		if s.SetSessionID(id) {
+		if s.SetSessionID(id) && s.resumable(id) {
 			host.SessionIDChanged()
 		}
 	})
@@ -192,7 +202,9 @@ func (s *State) detach(host Host) *PiStatusSource {
 // to attach to an existing session's event stream, this factory is the place to
 // switch to it.
 func (s *State) commandFactory(program, path string) piCommandFactory {
-	sessionID := s.SessionID()
+	// Only an ID pi can resume: the status-only run reports an ID but writes no session file,
+	// and `pi --session <id>` exits 1 for an ID without one.
+	sessionID := s.ResumableSessionID()
 
 	return func() *exec.Cmd {
 		args := []string{"--mode", "json"}
@@ -219,6 +231,55 @@ func (s *State) SessionID() string {
 		return ""
 	}
 	return s.session.SessionID
+}
+
+// SessionFilePath is where pi keeps the session with this ID.
+func SessionFilePath(id string) (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".pi", "sessions", id+".jsonl"), nil
+}
+
+func (s *State) resumable(id string) bool {
+	if id == "" {
+		return false
+	}
+	if s.sessionExists != nil {
+		return s.sessionExists(id)
+	}
+	path, err := SessionFilePath(id)
+	if err != nil {
+		return false
+	}
+	_, statErr := os.Stat(path)
+	return statErr == nil
+}
+
+// ResumableSessionID is the session ID when pi has a session file for it, "" otherwise. Only
+// such an ID may be passed to `pi --session` or persisted.
+func (s *State) ResumableSessionID() string {
+	if id := s.SessionID(); s.resumable(id) {
+		return id
+	}
+	return ""
+}
+
+// PersistableData is the pi session data when its ID is resumable, empty otherwise.
+func (s *State) PersistableData() domain.PiSessionData {
+	data := s.Data()
+	if !s.resumable(data.SessionID) {
+		return domain.PiSessionData{}
+	}
+	return data
+}
+
+// Forget drops the pi session, for a restart that cannot resume it.
+func (s *State) Forget() {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.session = nil
 }
 
 // WithSession runs fn on the pi session data under its lock, allocating it first

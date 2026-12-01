@@ -126,6 +126,7 @@ func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionReque
 		return true, nil
 	case targetStatus != domain.Paused && instance.Status == domain.Paused:
 		// Resume from paused state
+		instance.ReopenAfterKill()
 		if err := instance.Resume(); err != nil {
 			return false, classifyPauseResumeErr(err, "resume")
 		}

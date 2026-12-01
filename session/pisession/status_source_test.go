@@ -323,6 +323,30 @@ func TestPiStatusSource_ExhaustedRetriesReportUnavailable(t *testing.T) {
 	}
 }
 
+// A subprocess that prints its session header and exits on every launch must hit the retry cap:
+// the header is printed before anything runs, so it does not prove the run is healthy.
+func TestPiStatusSource_HeaderOnlyRunsStopRelaunchingAtTheCap(t *testing.T) {
+	// Serial: asserts real-time relaunch backoff.
+	var launches atomic.Int32
+	factory := func() *exec.Cmd {
+		launches.Add(1)
+		return safeexec.CommandContext(context.Background(), "/bin/sh", "-c", `echo '{"type":"session","id":"throwaway"}'`)
+	}
+	src := NewPiStatusSource("test-session", factory)
+	if err := src.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	defer src.Stop()
+
+	wait.RequireEventually(t, func() bool { return src.unavailable.Load() }, 8*time.Second, 10*time.Millisecond,
+		"header-only relaunches never reached the retry cap")
+	settled := launches.Load()
+	time.Sleep(700 * time.Millisecond)
+	if got := launches.Load(); got != settled || got != piMaxRelaunchAttempts+1 {
+		t.Errorf("launches = %d (was %d at the cap), want exactly %d and no more", got, settled, piMaxRelaunchAttempts+1)
+	}
+}
+
 // TestPiStatusSource_StopConcurrentWithRelaunchStress is a stress/fuzz-style
 // substitute for a fully deterministic reproduction of Blocker 1's narrow
 // race (independent review pass on PR #685): the relaunch timer callback's

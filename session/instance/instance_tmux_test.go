@@ -87,6 +87,8 @@ func wantPiStderrRedirect(t *testing.T, inst *Instance) string {
 func TestBuildLaunchCommand_PiSessionResume(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Program: "pi"}
+	inst.piState.SetSupportedForTest(true)
+	inst.piState.SetSessionExistsForTest(func(string) bool { return true })
 	inst.piState.SetSessionID("abc123")
 	got := inst.buildLaunchCommand("")
 	want := "pi --session 'abc123'" + wantPiStderrRedirect(t, inst)

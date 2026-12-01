@@ -501,8 +501,8 @@ func (i *Instance) RecordPortedClaudeSession(uuidStr, workspace string) {
 }
 
 // SetClaudeSessionIDSavedCallback registers a callback that fires when a
-// claude conversation UUID or pi session ID is discovered. Used by the service
-// layer to trigger a storage save.
+// claude conversation UUID is discovered. Used by the service layer to trigger
+// a storage save.
 func (i *Instance) SetClaudeSessionIDSavedCallback(fn func()) {
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()

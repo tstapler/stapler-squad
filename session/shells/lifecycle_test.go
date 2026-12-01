@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ type fakeTmux struct {
 	mu       sync.Mutex
 	commands []string
 	writers  []*os.File
+	killed   map[string]bool
 	attached chan struct{}
 }
 
@@ -43,6 +45,23 @@ func (f *fakeTmux) record(cmd *exec.Cmd) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.commands = append(f.commands, strings.Join(cmd.Args[1:], " "))
+	if f.killed == nil {
+		f.killed = map[string]bool{}
+	}
+	switch {
+	case slices.Contains(cmd.Args, "kill-session"):
+		f.killed[argAfter(cmd.Args, "-t")] = true
+	case slices.Contains(cmd.Args, "new-session"):
+		delete(f.killed, argAfter(cmd.Args, "-s"))
+	}
+}
+
+// argAfter is the argument following flag, "" when absent.
+func argAfter(args []string, flag string) string {
+	if at := slices.Index(args, flag); at >= 0 && at+1 < len(args) {
+		return args[at+1]
+	}
+	return ""
 }
 
 func (f *fakeTmux) ran(substr string) bool {
@@ -61,13 +80,17 @@ func (f *fakeTmux) Output(cmd *exec.Cmd) ([]byte, error)         { f.record(cmd)
 func (f *fakeTmux) CombinedOutput(cmd *exec.Cmd) ([]byte, error) { f.record(cmd); return nil, nil }
 func (f *fakeTmux) Close()                                       {}
 
-func (f *fakeTmux) Start(*exec.Cmd) (*os.File, *exec.Cmd, error) {
+// Start attaches to a session; attaching to a killed one ends at once, as tmux does.
+func (f *fakeTmux) Start(cmd *exec.Cmd) (*os.File, *exec.Cmd, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, nil, err
 	}
 	f.mu.Lock()
 	f.writers = append(f.writers, w)
+	if f.killed[argAfter(cmd.Args, "-t")] {
+		_ = w.Close()
+	}
 	f.mu.Unlock()
 	f.attached <- struct{}{}
 	return r, nil, nil
@@ -94,7 +117,8 @@ func (f *fakeTmux) exit(t *testing.T, n int) {
 
 type statusRepo struct {
 	ShellRepository
-	rows []domain.ShellData
+	rows     []domain.ShellData
+	rowsUUID string
 
 	mu       sync.Mutex
 	statuses map[string]string
@@ -103,6 +127,14 @@ type statusRepo struct {
 func (r *statusRepo) CreateShell(context.Context, string, domain.ShellData) error { return nil }
 
 func (r *statusRepo) ListShells(context.Context, string) ([]domain.ShellData, error) {
+	return r.rows, nil
+}
+
+// ListShellsForSession serves rows only to the session with the repo's own UUID.
+func (r *statusRepo) ListShellsForSession(_ context.Context, _, sessionUUID string) ([]domain.ShellData, error) {
+	if sessionUUID != r.rowsUUID {
+		return nil, nil
+	}
 	return r.rows, nil
 }
 
@@ -179,10 +211,10 @@ func TestRestartShell_should_RecordALaterExit_When_TheRequestContextIsAlreadyCan
 func TestStopAll_should_KillEveryShellAndRefuseNewOnes_When_SessionDestroyed(t *testing.T) {
 	t.Parallel()
 	state, fake := newFakeTmux(t)
-	repo := &statusRepo{rows: []domain.ShellData{
+	repo := &statusRepo{rowsUUID: "uuid-1", rows: []domain.ShellData{
 		{ID: "unreconciled", TmuxSessionName: "s_shell_unreconciled", Status: string(ShellStatusRunning)},
 	}}
-	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view := state.View(fakeHost{title: "s", tmuxName: "s", uuid: "uuid-1"})
 	view.SetShellRepository(repo)
 	sh, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
 	require.NoError(t, err)
@@ -196,4 +228,75 @@ func TestStopAll_should_KillEveryShellAndRefuseNewOnes_When_SessionDestroyed(t *
 	_, err = view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
 	assert.ErrorIs(t, err, errSessionDestroyed)
 	assert.ErrorIs(t, view.RestartShell(context.Background(), sh.ID), errSessionDestroyed)
+}
+
+// A session re-created under the same title has its own shells; destroying the old one must not touch them.
+func TestStopAll_should_LeaveAnotherSessionsShells_When_TheTitleIsReused(t *testing.T) {
+	t.Parallel()
+	state, fake := newFakeTmux(t)
+	repo := &statusRepo{rowsUUID: "recreated", rows: []domain.ShellData{
+		{ID: "theirs", TmuxSessionName: "s_shell_theirs", Status: string(ShellStatusRunning)},
+	}}
+	view := state.View(fakeHost{title: "s", tmuxName: "s", uuid: "destroyed"})
+	view.SetShellRepository(repo)
+
+	view.StopAll(context.Background())
+
+	assert.False(t, fake.ran("kill-session -t s_shell_theirs"))
+	assert.Empty(t, repo.status("theirs"))
+}
+
+func TestReopen_should_AllowShellsAgain_When_ARetainedRecordIsRestarted(t *testing.T) {
+	t.Parallel()
+	state, _ := newFakeTmux(t)
+	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view.StopAll(context.Background())
+	_, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
+	require.ErrorIs(t, err, errSessionDestroyed)
+
+	view.Reopen()
+
+	_, err = view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
+	assert.NoError(t, err)
+}
+
+// The old watcher reports its EOF against whatever shell entry exists then; the restart must have
+// waited for it, or it would mark the new shell stopped.
+func TestRestartShell_should_FinishTheOldWatcher_Before_ReturningTheNewShell(t *testing.T) {
+	t.Parallel()
+	for range 50 {
+		state, _ := newFakeTmux(t)
+		view := state.View(fakeHost{title: "s", tmuxName: "s"})
+		sh, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
+		require.NoError(t, err)
+		oldWatcher := sh.watcherDone
+
+		require.NoError(t, view.RestartShell(context.Background(), sh.ID))
+
+		select {
+		case <-oldWatcher:
+		default:
+			t.Fatal("RestartShell returned while the old watcher was still running")
+		}
+	}
+}
+
+// Startup reconcile is called with a context that is cancelled right after; the watchers it
+// starts must keep running.
+func TestReconcileShells_should_KeepWatching_When_ItsContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	state, fake := newFakeTmux(t)
+	repo := &statusRepo{rowsUUID: "u", rows: []domain.ShellData{
+		{ID: "alive", TmuxSessionName: "s_shell_alive", Status: string(ShellStatusRunning)},
+	}}
+	view := state.View(fakeHost{title: "s", tmuxName: "s", uuid: "u"})
+	view.SetShellRepository(repo)
+	ctx, cancel := context.WithCancel(context.Background())
+	view.ReconcileShells(ctx)
+	cancel()
+
+	fake.exit(t, 0)
+	awaitExit(t, view, "alive")
+
+	assert.Equal(t, string(ShellStatusStopped), repo.status("alive"))
 }

@@ -490,6 +490,7 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 	}
 
 	inst.PauseReason = ""
+	inst.ReopenAfterKill()
 	if err := inst.Resume(); err != nil {
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("resume session: %v", err), ""), nil
 	}

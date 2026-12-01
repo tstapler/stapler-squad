@@ -37,21 +37,17 @@ func (i *Instance) launchCommand(claudeSessionID string) launchcmd.ExecCommand {
 	return i.launchState.Command(i.launchInput(claudeSessionID))
 }
 
-// restartLaunchCommand omits pi's --session resume unless pi is supported, as an input
-// override: the stored session ID is never hidden or rewritten.
-func (i *Instance) restartLaunchCommand(claudeSessionID string) launchcmd.ExecCommand {
-	in := i.launchInput(claudeSessionID)
-	if !i.piState.Supported(in.ConfiguredProgram) {
-		in.PiSessionID = ""
-	}
-	return i.launchState.Command(in)
-}
-
-// launchInput copies what the launch command is built from.
+// launchInput copies what the launch command is built from. Every launch (first, cold restore,
+// resume, restart) passes through it, so pi's --session is gated here: only with pi support on
+// and only for an ID pi has a session file for. The stored ID is never hidden or rewritten.
 func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 	// Session fields come from one Snapshot(): setters write them concurrently
 	// (.claude/rules/instance-lock-free-reads.md).
 	snap := i.Snapshot()
+	piSessionID := ""
+	if i.piState.Supported(snap.Program) {
+		piSessionID = i.piState.ResumableSessionID()
+	}
 	promptKey := snap.UUID
 	if promptKey == "" {
 		promptKey = snap.Title // as GetStableID does
@@ -66,7 +62,7 @@ func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 		PromptKey:          promptKey,
 		Prompt:             snap.Prompt,
 		ResumeSessionID:    claudeSessionID,
-		PiSessionID:        i.piState.SessionID(),
+		PiSessionID:        piSessionID,
 		PermissionMode:     snap.PermissionMode,
 		AppendSystemPrompt: snap.AppendSystemPrompt,
 		AllowedTools:       snap.AllowedTools,

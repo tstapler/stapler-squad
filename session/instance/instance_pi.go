@@ -1,6 +1,8 @@
 package instance
 
 import (
+	"time"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/pisession"
 )
@@ -49,22 +51,65 @@ func (h piHost) MayRun() bool {
 	return !h.i.destroyed.Load() && h.i.started.Load() && !h.i.IsArchived()
 }
 
-// SessionIDChanged saves on its own goroutine: the caller is the reader that Stop joins, and
-// the save goes through the actor, which may be the one calling Stop.
+// SessionIDChanged persists the resumable pi session on its own goroutine: the caller is the
+// reader that Stop joins, and Stop may be called from the actor. The goroutine is tracked, and
+// Destroy joins it (joinPiSaves).
 func (h piHost) SessionIDChanged() {
-	h.i.claudeSessionMu.RLock()
-	save := h.i.claudeSessionIDSavedCallback
-	h.i.claudeSessionMu.RUnlock()
+	save := h.i.piSaved.Load()
 	if save == nil {
 		return
 	}
+	h.i.piSaves.Add(1)
 	go func() {
-		// Saving a destroyed session could re-create its deleted row.
+		defer h.i.piSaves.Done()
+		// The callback only updates an existing row, so a save racing a delete or a rename
+		// cannot re-create or duplicate the session; skipping a destroyed one saves the work.
 		if !h.i.destroyed.Load() {
-			save()
+			(*save)(h.i.piState.PersistableData())
 		}
 	}()
 }
+
+// stopPiOnArchive stops a running pi status source: an archived session is retired, and
+// closing its pane does not go through StopController.
+func stopPiOnArchive(s *instanceState) {
+	s.inst.piState.Stop(piHost{s.inst})
+}
+
+// archiveIfNilStoppingPi is archiveAtIfNilLocked that also stops pi when it archived.
+func archiveIfNilStoppingPi(s *instanceState, t time.Time) bool {
+	if !archiveAtIfNilLocked(s, t) {
+		return false
+	}
+	stopPiOnArchive(s)
+	return true
+}
+
+// SetPiSessionSavedCallback registers the writer for a pi session that pi can resume. It must
+// update the session's existing row (keyed by UUID) and never create one.
+func (i *Instance) SetPiSessionSavedCallback(save func(domain.PiSessionData)) {
+	if save == nil {
+		i.piSaved.Store(nil)
+		return
+	}
+	i.piSaved.Store(&save)
+}
+
+// joinPiSaves waits, with a bound, for in-flight pi session saves, so Destroy returns after
+// them and a delete that follows cannot be overtaken by one.
+func (i *Instance) joinPiSaves() {
+	done := make(chan struct{})
+	go func() {
+		i.piSaves.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(piSaveJoinTimeout):
+	}
+}
+
+const piSaveJoinTimeout = 5 * time.Second
 
 func (h piHost) StatusRegistrar() pisession.Registrar {
 	if manager := h.i.controllerManager.GetStatusManager(); manager != nil {

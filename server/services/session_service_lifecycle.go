@@ -320,6 +320,12 @@ func (s *SessionService) DeleteSession(
 		log.Warn("cancelled pending approvals for deleted session", "session", req.Msg.Id, "count", len(cancelled))
 	}
 
+	// Stop the shells while the session's row still exists: persisted shells are found through
+	// it, and a session re-created under this title afterwards must not lose its own.
+	if liveInst != nil {
+		liveInst.StopShells()
+	}
+
 	// Delete from storage using Title (the storage key), not the client-supplied ID which may be a UUID.
 	if err := s.storage.DeleteInstance(sessionTitle); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
@@ -400,6 +406,7 @@ func (s *SessionService) RestartSession(
 	// Restart the instance, migrating backends first if BackendOverride names
 	// a different one — see RestartSessionRequest.backend_override's doc
 	// comment and session.Instance.Restart's migrating branch.
+	instance.ReopenAfterKill() // an explicit restart of a record an earlier Kill kept
 	if err := instance.Restart(req.Msg.PreserveOutput, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())); err != nil {
 		log.Error("[RestartSession] failed to restart session", "session", instance.Title, "err", err)
 		if errors.Is(err, proccontract.ErrUnrecognizedBackend) {

@@ -124,6 +124,7 @@ func (i *Instance) Rename(newTitle string) error {
 	// pmMu, so calling it with i.mu held would be an ABBA deadlock.
 	i.syncProcessLabel(newTitle)
 	i.piState.Rekey(piHost{i})
+	i.controllerManager.Retitle(oldTitle, newTitle)
 	log.Info("renamed session", "from", oldTitle, "to", newTitle)
 	return nil
 }
@@ -184,8 +185,8 @@ func (i *Instance) Preview() (string, error) {
 	// approximation reconstructed from a raw byte stream. CapturePaneContent has
 	// a 1s TTL cache (see TmuxProcessManager), so preferring it here does not add
 	// a subprocess spawn on every poll tick.
-	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](i.processManager); ok {
-		if content, err := i.processManager.CapturePaneContent(); err == nil {
+	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](i.currentPM()); ok {
+		if content, err := i.currentPM().CapturePaneContent(); err == nil {
 			return content, nil
 		}
 	}
@@ -237,7 +238,7 @@ func (i *Instance) PreviewContext(ctx context.Context) (string, error) {
 		return "", nil
 	}
 
-	if c, ok := proccontract.CapabilityOf[proccontract.ContextCapturer](i.processManager); ok {
+	if c, ok := proccontract.CapabilityOf[proccontract.ContextCapturer](i.currentPM()); ok {
 		content, err := c.CapturePaneContentContext(ctx)
 		if err == nil {
 			return content, nil
@@ -299,7 +300,7 @@ func (i *Instance) CaptureCurrentState() error {
 		return nil
 	}
 	path, err := func() (string, error) {
-		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.processManager)
+		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.currentPM())
 		if !ok {
 			return "", nil
 		}

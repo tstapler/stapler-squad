@@ -645,6 +645,13 @@ type Instance struct {
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
 
+	// shellStopTimeout bounds how long destroying waits for shells; zero means the default.
+	shellStopTimeout time.Duration
+	// piSaved persists a resumable pi session; piSaves tracks its in-flight calls so Destroy
+	// can join them.
+	piSaved atomic.Pointer[func(domain.PiSessionData)]
+	piSaves sync.WaitGroup
+
 	// goalState is the cached goal; use Goal().
 	goalState sessiongoal.State
 
@@ -1509,7 +1516,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.processManager)
+			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.currentPM())
 			if !ok {
 				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
 				return setupErr
@@ -1638,6 +1645,14 @@ func (i *Instance) Destroy() error {
 	return i.destroy(false)
 }
 
+// ReopenAfterKill undoes Destroy's refusals (controller, pi status source, new shells) for a
+// record that was killed but kept, when the user restarts or resumes it on purpose. A session
+// removed for good is never reopened: nothing calls this for it.
+func (i *Instance) ReopenAfterKill() {
+	i.destroyed.Store(false)
+	i.Shells().Reopen()
+}
+
 // ForceDestroy is Destroy that removes the worktree even if it holds uncommitted changes.
 // Only an explicit user request to discard the session's work should reach it.
 func (i *Instance) ForceDestroy() error {
@@ -1680,10 +1695,11 @@ func (i *Instance) destroy(force bool) error {
 
 	// Stop the controller first, started or not: a status source can outlive a start.
 	i.StopController()
+	i.joinPiSaves()
 
 	if !i.started.Load() {
 		// If instance was never started, only shells can be left to stop
-		i.stopShells()
+		i.StopShells()
 		return nil
 	}
 
@@ -1713,9 +1729,6 @@ func (i *Instance) destroyChain(force bool) error {
 
 	var errs []error
 
-	// Shells run in sibling tmux sessions that may sit in the worktree removed below.
-	i.stopShells()
-
 	// Always try to cleanup both resources, even if one fails
 	// Clean up tmux session first since it's using the git worktree
 	if err := i.KillSession(); err != nil {
@@ -1741,6 +1754,9 @@ func (i *Instance) destroyChain(force bool) error {
 			return errors.Join(i.combineErrors(errs), err)
 		}
 	}
+	// Shells run in sibling tmux sessions that may sit in the worktree removed here. They stop
+	// after the agent's kill and the dirty check, so a kept record keeps its shells.
+	i.StopShells()
 	if err := i.CleanupWorktree(); err != nil {
 		errs = append(errs, err)
 	}
@@ -2116,6 +2132,7 @@ func (i *Instance) resolveRestartWorktreePath(waspaused bool, claudeSessionID *s
 				return "", fmt.Errorf("failed to recreate worktree for paused session: %w", err)
 			}
 			*claudeSessionID = ""
+			i.piState.Forget() // pi's history is keyed to the old worktree too
 			if i.claudeSession != nil {
 				i.claudeSession.ConversationUUID = ""
 				i.HistoryFilePath = ""
@@ -2211,7 +2228,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	command := i.restartLaunchCommand(claudeSessionID)
+	command := i.launchCommand(claudeSessionID)
 
 	i.LaunchCommand = command.ShellString()
 

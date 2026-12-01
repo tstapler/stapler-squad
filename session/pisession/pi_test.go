@@ -3,6 +3,7 @@ package pisession
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,6 +67,7 @@ func TestStart_should_RunProgramInPathResumingTheSession_When_SessionIDKnown(t *
 	require.NoError(t, err)
 	host := fakeHost{program: program, path: workDir, manager: statusmgr.NewInstanceStatusManager()}
 	var state State
+	state.SetSessionExistsForTest(func(id string) bool { return id == "abc123" })
 	state.SetSessionID("abc123")
 
 	require.NoError(t, state.Start(host))
@@ -82,6 +84,21 @@ func TestStart_should_RunProgramInPathResumingTheSession_When_SessionIDKnown(t *
 	assert.False(t, state.Running())
 	_, registered := host.manager.GetPiStatusSource(host.Title())
 	assert.False(t, registered)
+}
+
+// `pi --session <id>` exits 1 when pi has no file for the ID, which the header-only run never writes.
+// Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.
+func TestStart_should_NotResumeTheSession_When_PiHasNoFileForIt(t *testing.T) {
+	program, record := argsRecorder(t)
+	host := fakeHost{program: program, path: t.TempDir(), manager: statusmgr.NewInstanceStatusManager()}
+	var state State
+	state.SetSessionExistsForTest(func(string) bool { return false })
+	state.SetSessionID("abc123")
+
+	require.NoError(t, state.Start(host))
+	t.Cleanup(func() { state.Stop(host) })
+
+	assert.True(t, strings.HasPrefix(readWhenWritten(t, record), "--mode json\n"), "no --session without a file")
 }
 
 // Not parallel: it execs a script it just wrote, and a concurrent fork elsewhere can make that ETXTBSY.

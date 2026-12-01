@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"strings"
 	"sync"
 	"testing"
 
@@ -31,13 +32,14 @@ func TestPiHost_should_ReadThisInstance_When_Asked(t *testing.T) {
 }
 
 // restartPiInstance restarts a started pi instance that has a recorded session ID.
-func restartPiInstance(t *testing.T, piSupport bool) *Instance {
+func restartPiInstance(t *testing.T, piSupport, sessionFileExists bool) *Instance {
 	t.Helper()
 	original := config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
 	require.NoError(t, config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, piSupport))
 	t.Cleanup(func() { _ = config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, original) })
 	f := newDisplayFixture(t)
 	f.inst.Program = "pi"
+	f.inst.piState.SetSessionExistsForTest(func(string) bool { return sessionFileExists })
 	require.NoError(t, f.inst.Start(false))
 	f.inst.piState.SetSessionID("abc123")
 
@@ -68,11 +70,12 @@ func TestPi_should_ExposeOnlyTheConversation_When_CalledFromOutside(t *testing.T
 }
 
 // Not parallel: it writes the process-global pi-support feature flag.
-func TestRestartLaunchCommand_should_NeverHideThePiSession_When_BuiltConcurrently(t *testing.T) {
+func TestLaunchCommand_should_NeverHideThePiSession_When_BuiltConcurrently(t *testing.T) {
 	original := config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
 	require.NoError(t, config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, false))
 	t.Cleanup(func() { _ = config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, original) })
 	inst := &Instance{Title: "pi-concurrent-restart", Program: "pi"}
+	inst.piState.SetSessionExistsForTest(func(string) bool { return true })
 	inst.piState.SetSessionID("abc123")
 
 	var wg sync.WaitGroup
@@ -81,7 +84,7 @@ func TestRestartLaunchCommand_should_NeverHideThePiSession_When_BuiltConcurrentl
 		go func() {
 			defer wg.Done()
 			for range 20 {
-				cmd := inst.restartLaunchCommand("")
+				cmd := inst.launchCommand("")
 				assert.NotContains(t, cmd.ShellString(), "--session")
 				assert.Equal(t, "abc123", inst.piState.SessionID())
 			}
@@ -92,15 +95,61 @@ func TestRestartLaunchCommand_should_NeverHideThePiSession_When_BuiltConcurrentl
 
 // Not parallel: both tests write the process-global pi-support feature flag.
 func TestRestart_should_OmitThePiSessionButKeepIt_When_PiSupportOff(t *testing.T) {
-	inst := restartPiInstance(t, false)
+	inst := restartPiInstance(t, false, true)
 
 	assert.NotContains(t, inst.LaunchCommand, "--session")
 	assert.Equal(t, "abc123", inst.Pi().SessionID())
 }
 
-func TestRestart_should_ResumeThePiSession_When_PiSupportOn(t *testing.T) {
-	inst := restartPiInstance(t, true)
+func TestRestart_should_ResumeThePiSession_When_PiSupportOnAndItsFileExists(t *testing.T) {
+	inst := restartPiInstance(t, true, true)
 
 	assert.Contains(t, inst.LaunchCommand, "--session 'abc123'")
 	assert.Equal(t, "abc123", inst.Pi().SessionID())
+}
+
+// `pi --session <id>` exits 1 for an ID without a session file, which the status-only run never writes.
+func TestRestart_should_NotResumeThePiSession_When_ItsFileIsMissing(t *testing.T) {
+	inst := restartPiInstance(t, true, false)
+
+	assert.NotContains(t, inst.LaunchCommand, "--session")
+}
+
+// Every launch path goes through launchInput, not just Restart.
+func TestLaunchCommand_should_GatePiResumeOnFlagAndFile_When_ColdStarting(t *testing.T) {
+	original := config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
+	t.Cleanup(func() { _ = config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, original) })
+	for name, tc := range map[string]struct {
+		flag, file, wantResume bool
+	}{
+		"flag on, file present":  {true, true, true},
+		"flag on, file missing":  {true, false, false},
+		"flag off, file present": {false, true, false},
+	} {
+		require.NoError(t, config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, tc.flag))
+		inst := &Instance{Title: "pi-cold-" + name, Program: "pi"}
+		inst.piState.SetSessionExistsForTest(func(string) bool { return tc.file })
+		inst.piState.SetSessionID("abc123")
+
+		got := inst.launchCommand("").ShellString()
+
+		assert.Equal(t, tc.wantResume, strings.Contains(got, "--session 'abc123'"), name)
+	}
+}
+
+func TestToInstanceData_should_PersistOnlyAResumablePiSession(t *testing.T) {
+	t.Parallel()
+	for name, fileExists := range map[string]bool{"file present": true, "file missing": false} {
+		inst := &Instance{Title: "pi-persist-" + name, Program: "pi"}
+		inst.piState.SetSessionExistsForTest(func(string) bool { return fileExists })
+		inst.piState.SetSessionID("abc123")
+
+		got := inst.ToInstanceData().PiSession.SessionID
+
+		if fileExists {
+			assert.Equal(t, "abc123", got, name)
+		} else {
+			assert.Empty(t, got, name)
+		}
+	}
 }

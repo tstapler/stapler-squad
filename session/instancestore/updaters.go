@@ -5,8 +5,32 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent/session"
 )
+
+// UpdatePiSession sets only the pi session columns of the session with this UUID. It is keyed by
+// UUID and updates an existing row only: a save that races a rename (the row's title is still
+// the old one) or a delete finds nothing to change, instead of creating a duplicate or
+// resurrecting the row, as the full save's create fallback would.
+func (i *Instances) UpdatePiSession(ctx context.Context, sessionUUID string, data domain.PiSessionData) error {
+	if sessionUUID == "" {
+		return nil
+	}
+	update := i.client.Session.Update().
+		Where(session.UUID(sessionUUID)).
+		SetPiSessionID(data.SessionID).
+		SetUpdatedAt(time.Now())
+	if data.LastAttached.IsZero() {
+		update.ClearPiLastAttached()
+	} else {
+		update.SetPiLastAttached(data.LastAttached)
+	}
+	if _, err := update.Save(ctx); err != nil {
+		return fmt.Errorf("failed to update pi session: %w", err)
+	}
+	return nil
+}
 
 // UpdateGitHubPRNumber persists a discovered PR number for a session.
 // Called by PRStatusPoller when it auto-discovers a PR for a branch-based session.
