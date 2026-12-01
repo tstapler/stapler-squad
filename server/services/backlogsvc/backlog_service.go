@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlogaux"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 
@@ -298,7 +299,7 @@ type BacklogService struct {
 	// resolveGitHubInput resolves a GitHub URL/shorthand to a local clone path,
 	// cloning it if necessary. Defaults to session.ResolveGitHubInput; overridable
 	// via SetGitHubResolver so tests don't need real network/git access.
-	resolveGitHubInput func(input string) (string, *instance.GitHubRef, error)
+	resolveGitHubInput func(input string) (string, *repopath.GitHubRef, error)
 
 	// tokenStore and pricing power per-session cost estimates surfaced in the UI.
 	tokenStore tokens.TokenStoreReader
@@ -491,7 +492,7 @@ func (s *BacklogService) ConfigMu() *sync.RWMutex {
 
 // EnterpriseHosts returns the statically-configured GitHub Enterprise
 // hostnames (normalized, github.com excluded), for callers that need to
-// recognize GHE PR/issue URLs — e.g. server/mcp/tools_backlog.go's
+// recognize GHE PR/issue URLs — e.g. server/mcp/backlogtools/tools_backlog.go's
 // reportPRCreated and importGitHubIssue, which otherwise fall back to
 // session.ParseGitHubURL's github.com-only matching and silently fail to
 // recognize any GHE host. Mirrors SessionService.enterpriseHosts, minus that
@@ -532,6 +533,15 @@ func (s *BacklogService) maxAutoReworkIterations() int {
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()
 	return s.cfg.MaxAutoReworkIterationsOrDefault()
+}
+
+// triageSplitBudget reads the diff-budget thresholds under cfgMu's read lock, so an
+// in-place update of the shared *config.Config applies to the next TriggerTriage.
+// No Settings UI writes these keys yet; they are config.json-only.
+func (s *BacklogService) triageSplitBudget() (maxLines, maxFiles int) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.TriageSplitMaxLinesOrDefault(), s.cfg.TriageSplitMaxFilesOrDefault()
 }
 
 // autoSpawnReadyItemsEnabled reads cfg.AutoSpawnReadyItemsOrDefault() under
@@ -586,7 +596,7 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		shutdownCancel:       cancel,
 		triageSem:            make(chan struct{}, cfg.MaxConcurrentTriageOrDefault()),
 		triageCleanupTimeout: defaultTriageCleanupTimeout,
-		resolveGitHubInput:   instance.ResolveGitHubInput,
+		resolveGitHubInput:   repopath.ResolveGitHubInput,
 		capabilityCheck:      headless.DefaultCapabilitySelfCheck,
 		modelFamilies:        workflows.DefaultModelFamilies(),
 		cleanup:              newCleanupWiring(storage),
@@ -782,7 +792,7 @@ func (s *BacklogService) buildCostLookup() func(tmuxUUID string) float64 {
 // SetGitHubResolver overrides how GitHub URLs are resolved to local clone paths.
 // Used by tests to avoid real network/git access; production wiring uses the
 // session.ResolveGitHubInput default set in NewBacklogService.
-func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *instance.GitHubRef, error)) {
+func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *repopath.GitHubRef, error)) {
 	s.resolveGitHubInput = fn
 }
 
@@ -793,7 +803,7 @@ func (s *BacklogService) resolveRepoPathInput(input string) (string, error) {
 	if input == "" {
 		return input, nil
 	}
-	if !instance.IsGitHubURL(input) {
+	if !repopath.IsGitHubURL(input) {
 		// "scheme://" input no recognizer accepts (e.g. "https://github.com/") is
 		// never a usable filesystem path. Configured GHE URLs still pass through
 		// unchanged, as before.
@@ -813,7 +823,7 @@ func (s *BacklogService) isEnterpriseGitHubURL(input string) bool {
 	if s.cfg == nil {
 		return false
 	}
-	return instance.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
+	return repopath.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
 }
 
 // commitAndPushItemWorktrees commits any dirty work and pushes branches to the remote

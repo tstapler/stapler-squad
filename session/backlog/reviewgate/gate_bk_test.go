@@ -722,7 +722,7 @@ func newEmptyDiffFixture(t *testing.T, ctx context.Context, storage *session.Sto
 // TestReviewGateRunner_EmptyCommittedDiff_DuplicateClaimSpawnsRealReview covers
 // backlog item e2373931 AC0-AC2: a report_duplicate claim has, by design, nothing
 // committed — the same empty-diff shape the guard above blocks — but its
-// VerificationNotes carry a duplicate_ref= marker (server/mcp/tools_backlog.go).
+// VerificationNotes carry a duplicate_ref= marker (server/mcp/backlogtools/tools_backlog.go).
 // Unlike a genuinely abandoned session, this must fall through to a real reviewer
 // instead of the hardcoded FAIL, so a human/reviewer can actually confirm the claim.
 func TestReviewGateRunner_EmptyCommittedDiff_DuplicateClaimSpawnsRealReview(t *testing.T) {

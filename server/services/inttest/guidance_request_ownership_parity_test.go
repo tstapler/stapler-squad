@@ -18,7 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -79,7 +80,7 @@ type ownershipParityCase struct {
 func assertOwnershipParity(t *testing.T, ctx context.Context, storage *session.Storage, svc *guidance.GuidanceRequestService, tc ownershipParityCase) {
 	t.Helper()
 
-	_, mcpRes := mcp.ResolveItemLinkViaMCPAdapter(ctx, storage, tc.callerUUID, tc.itemID)
+	_, mcpRes := backlogtools.ResolveItemLinkViaMCPAdapter(ctx, storage, tc.callerUUID, tc.itemID)
 	mcpCode, mcpRemediation := mcpErrorCodeAndRemediation(t, mcpRes)
 	assert.Equal(t, tc.wantMCPCode, mcpCode)
 	assert.NotEmpty(t, mcpRemediation)
@@ -122,14 +123,14 @@ func TestGuidanceRequestOwnershipParity_should_ProduceMatchingCodeAndRemediation
 			name:        "caller not linked to an existing item",
 			callerUUID:  uuid.New().String(),
 			itemID:      linkedItem.ID,
-			wantMCPCode: mcp.ErrPermissionDenied,
+			wantMCPCode: mcpkit.ErrPermissionDenied,
 			wantRPCCode: connect.CodePermissionDenied,
 		},
 		{
 			name:        "item does not exist",
 			callerUUID:  uuid.New().String(),
 			itemID:      uuid.New().String(),
-			wantMCPCode: mcp.ErrItemNotFound,
+			wantMCPCode: mcpkit.ErrItemNotFound,
 			wantRPCCode: connect.CodeNotFound,
 		},
 	}

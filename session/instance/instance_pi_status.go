@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // piExtension holds pi-coding-agent controller and session state, and
@@ -73,7 +74,7 @@ var _ programExtension = (*piExtension)(nil)
 // subprocess/goroutines and racing Restart's unsynchronized piSession
 // access (see SetPiSessionID's doc comment).
 func (e *piExtension) Supported(i *Instance) bool {
-	return IsPi(i.Program) && config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
+	return programkind.IsPi(i.Program) && config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
 }
 
 // Running reports whether a PiStatusSource is currently registered.

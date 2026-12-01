@@ -1,5 +1,6 @@
 
-import { planLeafMove } from "../paneUtils";
+import { createLeaf, getMountedLeaves, planLeafMove } from "../paneUtils";
+import type { PaneNode, SplitPane } from "../paneTypes";
 
 describe("planLeafMove", () => {
   const ids = ["a", "b", "c", "d"];
@@ -41,5 +42,26 @@ describe("titleFirstLine", () => {
   });
   it("falls back to the original when every line is blank", () => {
     expect(titleFirstLine("  \n ")).toBe("  \n ");
+  });
+});
+
+describe("getMountedLeaves", () => {
+  const leaf = (id: string) => createLeaf(id);
+  const split = (id: string, first: PaneNode, second: PaneNode): SplitPane => ({
+    type: "split", id, direction: "vertical", ratio: 0.5, first, second,
+  });
+  const root = split("s1", split("s2", leaf("a"), leaf("b")), split("s3", leaf("c"), leaf("d")));
+  const ids = (focused: string, narrow: boolean) => getMountedLeaves(root, focused, narrow).map((l) => l.id);
+
+  it("returns every leaf on a wide viewport", () => {
+    expect(ids("b", false)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("returns only the focused leaf on a narrow viewport", () => {
+    for (const id of ["a", "b", "c", "d"]) expect(ids(id, true)).toEqual([id]);
+  });
+
+  it("follows the renderer to the last leaf when the focused id is not in the tree", () => {
+    expect(ids("gone", true)).toEqual(["d"]);
   });
 });

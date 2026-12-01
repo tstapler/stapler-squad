@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 
 	"connectrpc.com/connect"
@@ -341,14 +341,14 @@ func deriveWorkflowSessionTitle(wf *ent.Workflow, arg string) string {
 	if trimmed == "" {
 		return defaultWorkflowSessionTitle(wf)
 	}
-	ref, err := instance.ParseGitHubURLWithHosts(trimmed, enterpriseHostnames(config.LoadConfig().GetGitHubEnterpriseHosts()))
+	ref, err := repopath.ParseGitHubURLWithHosts(trimmed, enterpriseHostnames(config.LoadConfig().GetGitHubEnterpriseHosts()))
 	if err != nil {
 		return defaultWorkflowSessionTitle(wf)
 	}
 	switch ref.Type {
-	case instance.GitHubRefTypePR:
+	case repopath.GitHubRefTypePR:
 		return fmt.Sprintf("%s/%s#%d", ref.Owner, ref.Repo, ref.PRNumber)
-	case instance.GitHubRefTypeBranch:
+	case repopath.GitHubRefTypeBranch:
 		return fmt.Sprintf("%s/%s:%s", ref.Owner, ref.Repo, ref.Branch)
 	default:
 		return fmt.Sprintf("%s/%s", ref.Owner, ref.Repo)

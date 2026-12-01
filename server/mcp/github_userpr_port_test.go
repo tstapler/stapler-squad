@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -47,15 +48,15 @@ func toolNamesOf(s *mcpserver.MCPServer) map[string]bool {
 
 func TestWithUserPRCache_should_RegisterGitHubTools_When_SourcePresent(t *testing.T) {
 	t.Parallel()
-	with := toolNamesOf(NewCore(&stubStore{}, nil, nil, nil, nil, nil, nil, nil, nil, WithUserPRCache(&fakeUserPRSource{})))
-	without := toolNamesOf(NewCore(&stubStore{}, nil, nil, nil, nil, nil, nil, nil, nil))
+	with := toolNamesOf(NewCore(&mcptest.StubStore{}, nil, nil, nil, nil, nil, nil, nil, nil, WithUserPRCache(&fakeUserPRSource{})))
+	without := toolNamesOf(NewCore(&mcptest.StubStore{}, nil, nil, nil, nil, nil, nil, nil, nil))
 	assert.True(t, with["list_github_prs"])
 	assert.False(t, without["list_github_prs"], "no source must leave the GitHub PR tools unregistered")
 }
 
 func TestWithUserPRCache_should_NotRegisterGitHubTools_When_UntypedNil(t *testing.T) {
 	t.Parallel()
-	names := toolNamesOf(NewCore(&stubStore{}, nil, nil, nil, nil, nil, nil, nil, nil, WithUserPRCache(nil)))
+	names := toolNamesOf(NewCore(&mcptest.StubStore{}, nil, nil, nil, nil, nil, nil, nil, nil, WithUserPRCache(nil)))
 	assert.False(t, names["list_github_prs"])
 }
 
@@ -68,11 +69,11 @@ func TestListGitHubPRs_should_ReturnPRsAndLoginsFromThePort(t *testing.T) {
 		},
 		logins: []string{"alice", "bob"},
 	}
-	h := &githubHandlers{cache: fake, store: &stubStore{}}
+	h := &githubHandlers{cache: fake, store: &mcptest.StubStore{}}
 
-	res, err := h.listGitHubPRs(context.Background(), makeToolReq(nil))
+	res, err := h.listGitHubPRs(context.Background(), mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 
 	assert.EqualValues(t, 2, m["total_count"])
 	assert.Equal(t, []interface{}{"alice", "bob"}, m["accounts"])
@@ -91,16 +92,16 @@ func TestCreateSessionForPR_should_ShortCircuitOnPortSnapshot(t *testing.T) {
 	fake := &fakeUserPRSource{prs: []githubpkg.UserPR{
 		{Owner: "o", Repo: "r", Number: 42, SessionIDs: []string{"existing"}},
 	}}
-	store := &stubStore{instances: []*instance.Instance{
+	store := &mcptest.StubStore{Instances: []*instance.Instance{
 		{Title: "existing", Path: t.TempDir(), Status: domain.Active, Program: "claude"},
 	}}
 	h := &githubHandlers{cache: fake, store: store}
 
-	res, err := h.createSessionForPR(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.createSessionForPR(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"owner": "o", "repo": "r", "branch": "b", "pr_number": float64(42),
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected the short-circuit result, got: %+v", m)
 	assert.Equal(t, "existing", m["session"].(map[string]interface{})["id"])
 	assert.Equal(t, 1, fake.getAlls, "the existing-session check must read the port")

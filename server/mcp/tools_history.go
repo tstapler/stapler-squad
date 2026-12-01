@@ -10,6 +10,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 )
 
@@ -28,13 +29,13 @@ const (
 
 // truncateSearchSnippets caps a result's snippets to maxCount and truncates
 // each snippet's text via backlog.SanitizeForAgentContext.
-func truncateSearchSnippets(snippets []*sessionv1.SearchSnippet, maxCount, maxLen int) []SnippetResult {
+func truncateSearchSnippets(snippets []*sessionv1.SearchSnippet, maxCount, maxLen int) []mcpkit.SnippetResult {
 	if len(snippets) > maxCount {
 		snippets = snippets[:maxCount]
 	}
-	out := make([]SnippetResult, len(snippets))
+	out := make([]mcpkit.SnippetResult, len(snippets))
 	for i, sn := range snippets {
-		out[i] = SnippetResult{
+		out[i] = mcpkit.SnippetResult{
 			Text:        pipeline.SanitizeForAgentContext(sn.Text, maxLen),
 			MessageRole: sn.MessageRole,
 		}
@@ -49,7 +50,7 @@ func (h *historyHandlers) searchClaudeHistory(ctx context.Context, req mcpgo.Cal
 
 	query, ok := args["query"].(string)
 	if !ok || query == "" {
-		return errResult(ErrInvalidArgument, "query is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "query is required", ""), nil
 	}
 
 	limit := 10
@@ -66,7 +67,7 @@ func (h *historyHandlers) searchClaudeHistory(ctx context.Context, req mcpgo.Cal
 	}
 
 	if h.svc == nil {
-		return errResult(ErrInternalError, "session service unavailable on this server configuration", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "session service unavailable on this server configuration", ""), nil
 	}
 
 	// The search index is synced by a background loop, not per call; log the
@@ -79,12 +80,12 @@ func (h *historyHandlers) searchClaudeHistory(ctx context.Context, req mcpgo.Cal
 	}))
 	log.DebugLog().Printf("[mcp:search_claude_history] query=%q duration=%s", query, time.Since(start))
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("failed to search claude history: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to search claude history: %v", err), ""), nil
 	}
 
-	results := make([]SearchResultSummary, len(resp.Msg.Results))
+	results := make([]mcpkit.SearchResultSummary, len(resp.Msg.Results))
 	for i, r := range resp.Msg.Results {
-		results[i] = SearchResultSummary{
+		results[i] = mcpkit.SearchResultSummary{
 			SessionID:   r.SessionId,
 			SessionName: r.SessionName,
 			Project:     r.Project,
@@ -93,8 +94,8 @@ func (h *historyHandlers) searchClaudeHistory(ctx context.Context, req mcpgo.Cal
 		}
 	}
 
-	return okResult(SearchClaudeHistoryResult{
-		MCPResult:   MCPResult{Success: true},
+	return mcpkit.OkResult(mcpkit.SearchClaudeHistoryResult{
+		MCPResult:   mcpkit.MCPResult{Success: true},
 		Results:     results,
 		TotalCount:  int(resp.Msg.TotalMatches),
 		HasMore:     resp.Msg.HasMore,

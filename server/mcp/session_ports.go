@@ -7,6 +7,7 @@ import (
 	"connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -85,6 +86,6 @@ type SessionRPC interface {
 	TaggingRulesRPC
 	NotificationHistoryRPC
 	ClaudeHistoryRPC
-	ReviewCompletionSignaler
-	ReviewTrigger
+	backlogtools.ReviewCompletionSignaler
+	backlogtools.ReviewTrigger
 }

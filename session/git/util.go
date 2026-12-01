@@ -22,7 +22,7 @@ import (
 )
 
 // isTraversalPathSegment reports whether s is "." or ".." — mirrors
-// session.isTraversalSegment (session/repo_path.go), which can't be imported
+// repopath.isTraversalSegment (session/repopath/repo_path.go), which can't be imported
 // here without a package cycle (session imports git).
 func isTraversalPathSegment(s string) bool {
 	return s == "." || s == ".."

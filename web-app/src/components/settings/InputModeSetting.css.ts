@@ -65,3 +65,19 @@ export const optionDescription = style({
   fontSize: vars.fontSize.xs,
   color: vars.color.textMuted,
 });
+
+export const errorText = style({
+  margin: 0,
+  color: vars.color.error,
+});
+
+export const visuallyHidden = style({
+  position: "absolute",
+  width: 1,
+  height: 1,
+  overflow: "hidden",
+});
+
+export const optionDescriptionBlock = style({
+  display: "block",
+});

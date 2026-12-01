@@ -3608,7 +3608,7 @@ func assertScrollbackRequestRoutesTo(t *testing.T, onScrollbackRequest func(star
 // false.
 func TestScrollbackResultForRequest_should_SkipAppScrollGate_When_FlagIsOff(t *testing.T) {
 	svctest.WithIsolatedStateDir(t)
-	// Flag intentionally left unset (defaults false).
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(featureflags.TerminalAppScrollForwardingClaudeFlagName, false))
 
 	fallbackCalled := false
 	result, err := scrollbackResultForRequest(scrollbackRequestParams{

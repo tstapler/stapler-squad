@@ -31,7 +31,7 @@ const (
 // ItemLinkError is the result of a failed ResolveItemLink call. Message
 // describes what went wrong; Remediation is caller-facing guidance text,
 // carried over verbatim from the resolveItemLink implementation this type
-// was extracted from (server/mcp/tools_backlog.go) so both the MCP and RPC
+// was extracted from (server/mcp/backlogtools/tools_backlog.go) so both the MCP and RPC
 // adapters surface identical copy — see session/item_link_test.go and
 // server/services/guidance_request_ownership_parity_test.go.
 type ItemLinkError struct {
@@ -71,7 +71,7 @@ type ItemLinkStore interface {
 // apart on its own, so a second GetBacklogItem lookup is needed to decide
 // which.
 //
-// Extracted from server/mcp/tools_backlog.go's resolveItemLink (which is now
+// Extracted from server/mcp/backlogtools/tools_backlog.go's resolveItemLink (which is now
 // a thin adapter over this function) so the MCP tool and the
 // GuidanceRequestService RPC handler share one implementation instead of
 // maintaining two copies that could drift — see

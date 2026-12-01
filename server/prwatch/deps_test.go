@@ -41,6 +41,9 @@ func TestPackageDirection_should_NotImportServicesOrMCP(t *testing.T) {
 	} {
 		require.NotContains(t, direct, forbidden)
 	}
+	for _, dep := range direct {
+		require.False(t, strings.HasPrefix(dep, modulePath+"/server/mcp/"), "%s is an MCP subpackage", dep)
+	}
 	require.Contains(t, direct, modulePath+"/server/prwatch/inbox", "sanity: the listing includes real direct imports")
 }
 
