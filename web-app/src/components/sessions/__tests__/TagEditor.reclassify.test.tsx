@@ -16,6 +16,9 @@ jest.mock("@/lib/config", () => ({ getApiBaseUrl: () => "http://localhost" }));
 
 const mockReclassify = jest.fn();
 
+// The 1s default expired on a loaded Bazel runner before the mocked call settled.
+const SETTLE = { timeout: 5000 };
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockReclassify.mockResolvedValue({ tags: ["Feature"] });
@@ -65,7 +68,7 @@ describe("TagEditor — manual re-classification", () => {
     await waitFor(() =>
       expect(mockReclassify).toHaveBeenCalledWith({ sessionId: "sess-1" }),
     );
-    expect(await screen.findByText("AI classification applied: Feature")).not.toBeNull();
+    expect(await screen.findByText("AI classification applied: Feature", {}, SETTLE)).not.toBeNull();
     expect(onReclassified).toHaveBeenCalledWith(["Feature"]);
     expect(screen.getByText("Feature")).not.toBeNull();
   });
@@ -76,7 +79,7 @@ describe("TagEditor — manual re-classification", () => {
 
     fireEvent.click(screen.getByTestId("tag-reclassify-button"));
     expect(
-      await screen.findByText("Re-classification failed: pool down"),
+      await screen.findByText("Re-classification failed: pool down", {}, SETTLE),
     ).not.toBeNull();
     // Dialog stays open with the original tags intact.
     expect(screen.getByText("Unclassified")).not.toBeNull();
