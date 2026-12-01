@@ -1,6 +1,6 @@
-package backlogsvc
+package steer
 
-// backlog_service_ship_status.go — GetBacklogItemShipStatus, a read-only RPC
+// ship_status.go — GetBacklogItemShipStatus, a read-only RPC
 // answering "did this item's code actually ship" from durable evidence
 // (repo_path + the most recent work session's commit) rather than a live
 // per-session worktree. The existing GetVCSStatus RPC requires a live
@@ -30,7 +30,7 @@ import (
 // main, plus the branch's position relative to main when the branch still
 // exists.
 // +api: backlog:get-item-ship-status
-func (s *BacklogService) GetBacklogItemShipStatus(
+func (s *DeliveryHandlers) GetBacklogItemShipStatus(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetBacklogItemShipStatusRequest],
 ) (*connect.Response[sessionv1.GetBacklogItemShipStatusResponse], error) {
@@ -132,56 +132,65 @@ func (s *BacklogService) GetBacklogItemShipStatus(
 	}
 
 	if wtErr == nil && wt.BaseCommitSHA != "" {
-		shipped, _, commitsErr := git.ListShippedCommits(ctx, item.RepoPath, wt.BaseCommitSHA, lastCommitSha)
-		if commitsErr != nil {
-			// Non-fatal: the badge/branch info above is still valid even if the
-			// commit list itself can't be resolved (e.g. the base SHA has since
-			// been pruned) — don't let this clobber status.Error's more useful
-			// message from the branch-status check above.
-			if status.Error == "" {
-				status.Error = fmt.Sprintf("failed to list shipped commits: %v", commitsErr)
-			}
-		} else {
-			for _, c := range shipped {
-				commit := &sessionv1.ShippedCommit{
-					Sha:        c.SHA,
-					Summary:    c.Summary,
-					AuthorName: c.AuthorName,
-				}
-				if !c.AuthorAt.IsZero() {
-					commit.AuthoredAt = timestamppb.New(c.AuthorAt)
-				}
-				status.Commits = append(status.Commits, commit)
-			}
-		}
+		addShippedCommits(ctx, status, item.RepoPath, wt.BaseCommitSHA, lastCommitSha)
 	}
-
-	if item.ShippedSnapshotAt != nil {
-		status.ShippedCheckConclusion = item.ShippedCheckConclusion
-		status.ShippedApprovedCount = int32(item.ShippedApprovedCount)     //#nosec G115 -- bounded by GitHub review count, always small
-		status.ShippedChangesReqCount = int32(item.ShippedChangesReqCount) //#nosec G115 -- bounded by GitHub review count, always small
-		status.SnapshotAt = timestamppb.New(*item.ShippedSnapshotAt)
-		status.SnapshotCaptureFailed = item.ShippedSnapshotCaptureFailed
-
-		if item.ShippedFileStats != "" {
-			var decoded []git.FileStat
-			if unmarshalErr := json.Unmarshal([]byte(item.ShippedFileStats), &decoded); unmarshalErr != nil {
-				// Degrade gracefully: a corrupt/truncated snapshot blob must not
-				// fail the whole RPC — every other populated field above is still
-				// valid and useful on its own.
-				log.WarningLog().Printf("[BacklogService] GetBacklogItemShipStatus item=%s: failed to decode ShippedFileStats: %v", item.ID, unmarshalErr)
-			} else {
-				for _, fs := range decoded {
-					status.FileStats = append(status.FileStats, &sessionv1.ShippedFileStat{
-						Path:      fs.Path,
-						Status:    backlogproto.FileStatStatusToProto(fs.Status),
-						Additions: int32(fs.Additions), //#nosec G115 -- bounded diff-stat count
-						Deletions: int32(fs.Deletions), //#nosec G115 -- bounded diff-stat count
-					})
-				}
-			}
-		}
-	}
+	addShippedSnapshot(status, item)
 
 	return connect.NewResponse(&sessionv1.GetBacklogItemShipStatusResponse{Status: status}), nil
+}
+
+// addShippedCommits lists the commits between baseSHA and tipSHA onto status.
+func addShippedCommits(ctx context.Context, status *sessionv1.BacklogItemShipStatus, repoPath, baseSHA, tipSHA string) {
+	shipped, _, commitsErr := git.ListShippedCommits(ctx, repoPath, baseSHA, tipSHA)
+	if commitsErr != nil {
+		// Non-fatal: the badge/branch info is still valid even if the commit list
+		// itself can't be resolved (e.g. the base SHA has since been pruned), so
+		// don't clobber status.Error's more useful branch-status message.
+		if status.Error == "" {
+			status.Error = fmt.Sprintf("failed to list shipped commits: %v", commitsErr)
+		}
+		return
+	}
+	for _, c := range shipped {
+		commit := &sessionv1.ShippedCommit{
+			Sha:        c.SHA,
+			Summary:    c.Summary,
+			AuthorName: c.AuthorName,
+		}
+		if !c.AuthorAt.IsZero() {
+			commit.AuthoredAt = timestamppb.New(c.AuthorAt)
+		}
+		status.Commits = append(status.Commits, commit)
+	}
+}
+
+// addShippedSnapshot copies the item's durable ship-time snapshot, if any, onto status.
+func addShippedSnapshot(status *sessionv1.BacklogItemShipStatus, item *backlogdto.BacklogItemData) {
+	if item.ShippedSnapshotAt == nil {
+		return
+	}
+	status.ShippedCheckConclusion = item.ShippedCheckConclusion
+	status.ShippedApprovedCount = int32(item.ShippedApprovedCount)     //#nosec G115 -- bounded by GitHub review count, always small
+	status.ShippedChangesReqCount = int32(item.ShippedChangesReqCount) //#nosec G115 -- bounded by GitHub review count, always small
+	status.SnapshotAt = timestamppb.New(*item.ShippedSnapshotAt)
+	status.SnapshotCaptureFailed = item.ShippedSnapshotCaptureFailed
+
+	if item.ShippedFileStats == "" {
+		return
+	}
+	var decoded []git.FileStat
+	if unmarshalErr := json.Unmarshal([]byte(item.ShippedFileStats), &decoded); unmarshalErr != nil {
+		// Degrade gracefully: a corrupt/truncated snapshot blob must not fail the
+		// whole RPC; every other populated field is still valid on its own.
+		log.WarningLog().Printf("[BacklogService] GetBacklogItemShipStatus item=%s: failed to decode ShippedFileStats: %v", item.ID, unmarshalErr)
+		return
+	}
+	for _, fs := range decoded {
+		status.FileStats = append(status.FileStats, &sessionv1.ShippedFileStat{
+			Path:      fs.Path,
+			Status:    backlogproto.FileStatStatusToProto(fs.Status),
+			Additions: int32(fs.Additions), //#nosec G115 -- bounded diff-stat count
+			Deletions: int32(fs.Deletions), //#nosec G115 -- bounded diff-stat count
+		})
+	}
 }

@@ -1,4 +1,4 @@
-package backlogsvc
+package steer
 
 import (
 	"context"
@@ -17,12 +17,11 @@ import (
 
 const verdictSteerSessionUUID = "verdict-steer-work-uuid"
 
-func newVerdictSteerFixture(t *testing.T, withWorkSession bool) (*BacklogService, *mockSessionSteerer, *events.EventBus, *backlogdto.BacklogItemData) {
+func newVerdictSteerFixture(t *testing.T, withWorkSession bool) (*DeliveryHandlers, *fakeSteerer, *events.EventBus, *backlogdto.BacklogItemData) {
 	t.Helper()
-	svc, steerer, bus := newTestBacklogServiceForSteerIntegration(t, verdictSteerSessionUUID, "claude")
+	svc, steerer, bus := newTestHandlers(t, verdictSteerSessionUUID, "claude")
 	svc.verdictSteerPollInterval = 5 * time.Millisecond
 	svc.verdictSteerReadyTimeout = 2 * time.Second
-	t.Cleanup(svc.Shutdown)
 
 	item, err := svc.storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{
 		Title:  "Awaiting review",

@@ -1,6 +1,6 @@
-package backlogsvc
+package steer
 
-// backlog_service_ship.go — the "Ship PR" self-service action.
+// ship.go — the "Ship PR" self-service action.
 //
 // Root-cause context (docs/tasks/backlog-feature-improvement.md, 2026-07-18
 // update): PR creation only ever happened via (a) the automated
@@ -49,9 +49,9 @@ type PRRunner interface {
 // SetOneShotRunner wires the one-shot PR-creation runner used by TriggerShipPR.
 // Called post-construction from server/dependencies.go once SessionService is
 // available — mirrors SetSessionStopper/SetAutonomousDriverStarter's
-// setter-injection pattern used elsewhere in this file's wiring. nil (the
+// setter-injection pattern used elsewhere in BacklogService's wiring. nil (the
 // default) makes TriggerShipPR return CodeUnimplemented.
-func (s *BacklogService) SetOneShotRunner(r PRRunner) {
+func (s *DeliveryHandlers) SetOneShotRunner(r PRRunner) {
 	s.oneShotRunner = r
 }
 
@@ -62,7 +62,7 @@ func (s *BacklogService) SetOneShotRunner(r PRRunner) {
 // unrelated Review Queue page, or waiting on AutoCreatePR (opt-in, default
 // off) to fire on its own.
 // +api: backlog:trigger-ship-pr
-func (s *BacklogService) TriggerShipPR(
+func (s *DeliveryHandlers) TriggerShipPR(
 	ctx context.Context,
 	req *connect.Request[sessionv1.TriggerShipPRRequest],
 ) (*connect.Response[sessionv1.TriggerShipPRResponse], error) {
