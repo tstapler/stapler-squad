@@ -59,7 +59,7 @@ server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9772 imports=31
 server/services/backlogsvc files=38 loc=14861 imports=51
 server/services/backlogsvc/backlogkernel files=7 loc=253 imports=11
-server/services/backlogsvc/backlogproto files=5 loc=1010 imports=12
+server/services/backlogsvc/backlogproto files=5 loc=1012 imports=12
 server/services/internal/svctest files=37 loc=1784 imports=26
 server/services/sessionbundle files=4 loc=862 imports=9
 server/services/devtools files=4 loc=501 imports=4
