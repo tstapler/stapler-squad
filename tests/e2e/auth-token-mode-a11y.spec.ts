@@ -21,12 +21,17 @@ const MAX_CLS = 0.01;
 /** The global reduced-motion reset clamps durations to 0.00001s rather than 0. */
 const MOTION_EPSILON_S = 0.001;
 
-/** Effective foreground (`color` or `outlineColor`) over background contrast of the first element matching `selector`, compositing translucent backgrounds. */
-async function textContrast(page: Page, selector: string, colorProp: 'color' | 'outlineColor' = 'color'): Promise<{ ratio: number; opacity: number }> {
-  return page.locator(selector).first().evaluate((el, prop) => {
+/** Effective foreground (`color` or `outlineColor`) over background contrast of the first element matching `selector` (background taken from the element or its parent), compositing translucent backgrounds. */
+async function textContrast(
+  page: Page,
+  selector: string,
+  colorProp: 'color' | 'outlineColor' = 'color',
+  against: 'self' | 'parent' = 'self',
+): Promise<{ ratio: number; opacity: number }> {
+  return page.locator(selector).first().evaluate((el, [prop, from]) => {
     const parse = (c: string): [number, number, number, number] => {
       const m = c.match(/rgba?\(([^)]+)\)/);
-      if (!m) return [0, 0, 0, 1];
+      if (!m) throw new Error(`unparseable color "${c}" (expected rgb()/rgba())`);
       const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
       return [p[0], p[1], p[2], p[3] ?? 1];
     };
@@ -36,7 +41,7 @@ async function textContrast(page: Page, selector: string, colorProp: 'color' | '
     };
     let bg: number[] = [255, 255, 255];
     const stack: [number, number, number, number][] = [];
-    for (let n: Element | null = el; n; n = n.parentElement) {
+    for (let n: Element | null = from === 'parent' ? el.parentElement : el; n; n = n.parentElement) {
       const c = parse(getComputedStyle(n).backgroundColor);
       if (c[3] > 0) stack.push(c);
       if (c[3] >= 1) break;
@@ -46,7 +51,7 @@ async function textContrast(page: Page, selector: string, colorProp: 'color' | '
     const fgOver = [fg[0] * fg[3] + bg[0] * (1 - fg[3]), fg[1] * fg[3] + bg[1] * (1 - fg[3]), fg[2] * fg[3] + bg[2] * (1 - fg[3])];
     const [hi, lo] = [lum(fgOver), lum(bg)].sort((a, b) => b - a);
     return { ratio: (hi + 0.05) / (lo + 0.05), opacity: Number(getComputedStyle(el).opacity) };
-  }, colorProp);
+  }, [colorProp, against] as const);
 }
 
 async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
@@ -126,9 +131,11 @@ test.describe('token mode a11y and layout', () => {
         await chip.click();
       } else {
         await expect(chip, `chip at ${width}`).toBeHidden();
-        await page.getByRole('button', { name: 'More navigation options' }).click();
+        const more = page.getByRole('button', { name: 'More navigation options' });
+        await more.click();
         await expect(page.getByRole('link', { name: 'Account' }), `Account at ${width}`).toBeVisible();
         await page.keyboard.press('Escape');
+        await expect(more, `More sheet closed at ${width}`).toHaveAttribute('aria-expanded', 'false');
       }
     }
   });
@@ -152,7 +159,7 @@ test.describe('token mode a11y and layout', () => {
   });
 
   for (const theme of ['light', 'dark'] as const) {
-    test(`ux33_should_HaveFocusRingContrast3to1AgainstChipBackground_When_TabbedOntoChipIn_${theme}`, async ({ page }) => {
+    test(`ux33_should_HaveFocusRingContrast3to1AgainstSurroundingSurface_When_TabbedOntoChipIn_${theme}`, async ({ page }) => {
       await setTheme(page, theme);
       await page.setViewportSize({ width: 1280, height: 800 });
       await signInThroughLink(page, server);
@@ -162,7 +169,8 @@ test.describe('token mode a11y and layout', () => {
       await page.keyboard.press('Shift+Tab');
       await page.keyboard.press('Tab');
       await expect(chip).toBeFocused();
-      const ring = await textContrast(page, '[data-testid="auth-chip-slot"] button[aria-controls="auth-menu"]', 'outlineColor');
+      // The outline paints outside the chip, so measure it against the surface around the chip (the drawer footer).
+      const ring = await textContrast(page, '[data-testid="auth-chip-slot"] button', 'outlineColor', 'parent');
       expect(ring.ratio, `${theme} focus ring contrast`).toBeGreaterThanOrEqual(MIN_NON_TEXT_CONTRAST);
     });
 
@@ -185,18 +193,81 @@ test.describe('token mode a11y and layout', () => {
     await expect(page.getByRole('button', { name: /^Signed in with sign-in link/ })).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     const header = page.locator('[data-testid^="pane-header-"]').first();
     await expect(header).toBeVisible();
-    const covered = await header.evaluate((root) => {
+    const { checked, covered } = await header.evaluate((root) => {
       const hits: string[] = [];
+      let checked = 0;
       for (const button of root.querySelectorAll<HTMLElement>('button')) {
         const r = button.getBoundingClientRect();
         if (r.width === 0 || r.height === 0) continue;
-        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        if (!top || !button.contains(top)) hits.push(`${button.getAttribute('aria-label') ?? button.textContent}: covered by ${top?.tagName}`);
+        checked += 1;
+        const inset = 2;
+        const points: [number, number][] = [
+          [r.left + r.width / 2, r.top + r.height / 2],
+          [r.left + inset, r.top + inset],
+          [r.right - inset, r.top + inset],
+          [r.left + inset, r.bottom - inset],
+          [r.right - inset, r.bottom - inset],
+        ];
+        for (const [x, y] of points) {
+          const top = document.elementFromPoint(x, y);
+          if (!top || !button.contains(top)) hits.push(`${button.getAttribute('aria-label') ?? button.textContent} at (${Math.round(x)},${Math.round(y)}): covered by ${top?.tagName}`);
+        }
       }
-      return hits;
+      return { checked, covered: hits };
     });
+    expect(checked, 'pane header buttons checked').toBeGreaterThan(0);
     expect(covered).toEqual([]);
   });
+
+  for (const [label, width, height] of [['1280x800', 1280, 800], ['1024x400', 1024, 400]] as const) {
+    for (const drawer of ['expanded', 'collapsed'] as const) {
+      test(`ux33_should_KeepAccountMenuInsideViewportAndUncovered_When_Drawer${drawer}At${label}`, async ({ page }) => {
+        await page.setViewportSize({ width, height });
+        await signInThroughLink(page, server);
+        const toggle = page.getByRole('button', { name: 'Toggle navigation' });
+        await expect(toggle).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+        if ((await toggle.getAttribute('aria-expanded')) !== String(drawer === 'expanded')) await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-expanded', String(drawer === 'expanded'));
+        const chip = page.getByTestId('auth-chip-slot').getByRole('button', { name: /^Signed in with sign-in link/ });
+        await expect(chip).toBeVisible();
+        await chip.click();
+        const menu = page.getByRole('group', { name: 'Session', exact: true });
+        const signOut = menu.getByRole('button', { name: 'Sign out' });
+        await expect(signOut).toBeVisible();
+
+        const inViewportAndUncovered = async (when: string) => {
+          // Let the drawer width transition and any repositioning settle.
+          await page.evaluate(() =>
+            Promise.all(
+              document
+                .getAnimations()
+                .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+                .map((a) => a.finished.catch(() => undefined)),
+            ),
+          );
+          const box = await menu.boundingBox();
+          const vp = page.viewportSize()!;
+          expect(box, `${when} menu box`).not.toBeNull();
+          expect(box!.x, `${when} left`).toBeGreaterThanOrEqual(0);
+          expect(box!.y, `${when} top`).toBeGreaterThanOrEqual(0);
+          expect(box!.x + box!.width, `${when} right`).toBeLessThanOrEqual(vp.width);
+          expect(box!.y + box!.height, `${when} bottom`).toBeLessThanOrEqual(vp.height);
+          await signOut.scrollIntoViewIfNeeded();
+          const hit = await signOut.evaluate((el) => {
+            const r = el.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return !!top && el.contains(top);
+          });
+          expect(hit, `${when} Sign out reachable (not covered)`).toBe(true);
+        };
+
+        await inViewportAndUncovered('open');
+        await page.setViewportSize({ width: width - 120, height: Math.max(height - 60, 360) });
+        await inViewportAndUncovered('after resize');
+        await expect(menu).toBeVisible();
+      });
+    }
+  }
 
   test('ux33_should_PlaceChipAfterDrawerLinksAndBeforeMainContent_When_TabbingAt1280', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });

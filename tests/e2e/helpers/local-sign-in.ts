@@ -1,8 +1,12 @@
 import * as fs from 'fs';
 import type { BrowserContext, Page } from '@playwright/test';
 import { TestServer } from './test-server';
-import { ONBOARDED_KEY } from '../../../web-app/src/components/onboarding/useOnboarding';
-import { BACKLOG_ONBOARDED_KEY } from '../../../web-app/src/components/backlog/useBacklogTour';
+
+// Copied from web-app/src/components/onboarding/useOnboarding.ts (ONBOARDED_KEY) and
+// web-app/src/components/backlog/useBacklogTour.ts (BACKLOG_ONBOARDED_KEY); a jest drift guard in
+// web-app/src/components/onboarding/__tests__/e2eTourKeys.test.ts fails if they diverge.
+const ONBOARDED_KEY = 'stapler-squad:onboarded';
+const BACKLOG_ONBOARDED_KEY = 'stapler-squad:backlog-onboarded';
 
 /**
  * Sign-in for a token-mode (`requireLocalAuth`) e2e server, the same way a person does it: the local
