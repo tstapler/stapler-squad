@@ -15,8 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -60,7 +60,7 @@ func TestNativeProcessManager_Close_should_TerminateWholeProcessGroup(t *testing
 	dir := t.TempDir()
 	pidFile := filepath.Join(dir, "grandchild.pid")
 
-	mgr := NewNativeProcessManager(instance.ProcessManagerOptions{
+	mgr := NewNativeProcessManager(proccontract.ProcessManagerOptions{
 		SessionName: "test-pgroup",
 		Program:     "sh",
 		Args:        []string{"-c", "sleep 300 & echo $! > " + pidFile + ".tmp && mv " + pidFile + ".tmp " + pidFile + "; wait"},

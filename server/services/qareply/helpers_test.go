@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // TestMain gives this binary the hermetic setup server/services' own tests run under.
@@ -140,7 +141,7 @@ func newBareEnv(t *testing.T) *replyEnv {
 	sink := auditkit.NewAuditSink(func() (string, error) { return "/cfg", nil }, auditkit.WithAuditFS(mfs),
 		auditkit.WithAuditLogger(slog.New(slog.DiscardHandler)))
 	t.Cleanup(sink.Close)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	t.Cleanup(func() { svctest.StopPollerSessionDrivers(poller) })
 	return &replyEnv{
 		t: t, storage: svctest.CreateTestStorage(t), poller: poller, mfs: mfs, sink: sink,

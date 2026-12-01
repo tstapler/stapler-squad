@@ -1,7 +1,7 @@
 package instance
 
 // instance_state.go contains Instance status/state machine methods.
-// Note: InstanceStatusManager and InstanceStatusInfo are in instance_status.go.
+// Note: InstanceStatusManager and InstanceStatusInfo are in session/statusmgr.
 // This file contains the instance-level status transitions and related methods.
 
 import (

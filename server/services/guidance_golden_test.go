@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // guidance_golden_test.go is a black-box transcript of the guidance RPCs, answer
@@ -608,7 +609,7 @@ func (g *guidanceTranscript) ackDetector() {
 func (g *guidanceTranscript) seedRoute() {
 	t := g.t
 	storage := svctest.CreateTestStorage(t)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{{UUID: goldenAsker, Title: "seed-me", Path: t.TempDir(), Status: domain.Active, Program: "claude"}})
 	svc := &SessionService{ReviewQueuePoller: poller}
 	mux := http.NewServeMux()

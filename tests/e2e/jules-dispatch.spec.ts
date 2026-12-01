@@ -47,7 +47,7 @@
  *
  * SECOND PRE-EXISTING BUG found while adding §7.2/§7.9/§7.13/§7.15 below
  * (2026-09-01), unrelated to Jules: GetBacklogItem's handler
- * (backlog_service_query.go) enriches each returned ItemSession with
+ * (backlogsvc/reads/query.go) enriches each returned ItemSession with
  * worktree_branch/worktree_path via a per-session GetWorktreeDataBySessionUUID
  * lookup AFTER the shared backlogItemToProto conversion — a step ListBacklogItems
  * (and the WatchBacklogItems push it shares backlogItemToProto with) does not
@@ -63,7 +63,7 @@
  * its attempts. Independently verified correct via direct GetBacklogItem/
  * ListBacklogItems calls against the same server (a client-side merge bug,
  * not a data bug). Not fixed here (out of this file's scope, and a shared
- * useWatchBacklogItems.ts/backlog_service_query.go fix risks colliding with
+ * useWatchBacklogItems.ts/backlogsvc/reads/query.go fix risks colliding with
  * concurrent work on those files) — openItemAvoidingWatchListRace below
  * neuters just the one competing ListBacklogItems call, scoped to a single
  * open, rather than trying to outrun it.

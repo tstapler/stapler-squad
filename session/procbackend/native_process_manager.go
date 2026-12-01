@@ -14,7 +14,7 @@ import (
 	"github.com/creack/pty"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -29,7 +29,7 @@ import (
 // Content capture (CapturePaneContent variants) and precise CWD via lsof/proc
 // are deferred to Phase 3.
 type NativeProcessManager struct {
-	opts instance.ProcessManagerOptions
+	opts proccontract.ProcessManagerOptions
 
 	mu       sync.Mutex
 	ptm      *os.File      // PTY master fd; nil when not started
@@ -48,7 +48,7 @@ type NativeProcessManager struct {
 
 // NewNativeProcessManager creates a NativeProcessManager with the given options.
 // Call Start() to launch the process.
-func NewNativeProcessManager(opts instance.ProcessManagerOptions) *NativeProcessManager {
+func NewNativeProcessManager(opts proccontract.ProcessManagerOptions) *NativeProcessManager {
 	return &NativeProcessManager{
 		opts:   opts,
 		stopCh: make(chan struct{}),
@@ -57,10 +57,10 @@ func NewNativeProcessManager(opts instance.ProcessManagerOptions) *NativeProcess
 }
 
 // compile-time check that *NativeProcessManager satisfies ProcessManager.
-var _ instance.ProcessManager = (*NativeProcessManager)(nil)
+var _ proccontract.ProcessManager = (*NativeProcessManager)(nil)
 
 // WireLaunch sets the program Start launches.
-func (n *NativeProcessManager) WireLaunch(spec instance.LaunchSpec) {
+func (n *NativeProcessManager) WireLaunch(spec proccontract.LaunchSpec) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.opts.Program = spec.Program

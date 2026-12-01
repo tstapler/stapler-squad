@@ -5,8 +5,8 @@
   "method": "TriggerReReview",
   "protoFile": "proto/session/v1/backlog.proto",
   "markerFound": true,
-  "handlerFile": "server/services/backlogsvc/backlog_service_headless_run.go",
+  "handlerFile": "server/services/backlogsvc/triage/headless_run.go",
   "tested": false,
   "testIds": [],
-  "lastModified": "2026-11-04T19:49:24.282436485-08:00"
+  "lastModified": "2026-12-01T04:45:08.628772427-08:00"
 }

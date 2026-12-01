@@ -94,7 +94,7 @@ restarting the whole process or the rehearsal gate:
 cfg.SetTymuxSessionOverride(sessionName, &forceTymux) // *bool: nil clears, true forces tymux, false forces tmux
 ```
 
-`session.ResolveSessionBackend` consults this in precedence order: an
+`proccontract.ResolveSessionBackend` consults this in precedence order: an
 explicit per-request override (`CreateSession`'s `BackendOverride` field)
 first, then this persisted per-session override (in either direction — it
 deliberately does not repeat the streamhub `resolveLocked` bug where a
@@ -324,7 +324,7 @@ an unverified peer.
 |---|---|
 | Fetch/embed the binary | `scripts/fetch-tymuxd.sh`, `Makefile` (`fetch-tymuxd`, `build-tymuxd-embed`, `build-embedded-tymux`), `session/tymux/binary_embedded.go` |
 | Global rollout gate | `config.ResolveGlobalTymuxDefault`, `config.RecordTymuxRollbackRehearsalCompleted`, `STAPLER_SQUAD_USE_TYMUX`, `main.go`'s `resolveStartupBackend` |
-| Per-session override | `config.SetTymuxSessionOverride`/`GetTymuxSessionOverride`, `config.TymuxSessionOverrides`, `session.ResolveSessionBackend` |
+| Per-session override | `config.SetTymuxSessionOverride`/`GetTymuxSessionOverride`, `config.TymuxSessionOverrides`, `proccontract.ResolveSessionBackend` |
 | Operator RPC surface | `server/services/adminmisc/tymux_rollout_service.go` (`TymuxRolloutService`) |
 | Supervision | `session/tymux/supervise.go` (`EnsureDaemonRunning`, `checkDaemonHealthy`, `StopTymuxd`), `session/procbackend/backend_tymux.go` |
 | Keep-alive across restarts | `--tymuxd-keep-server` (`main.go`) |

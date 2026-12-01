@@ -14,9 +14,9 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
-	"github.com/tstapler/stapler-squad/session/ent/sessiongoal"
-	"github.com/tstapler/stapler-squad/session/instance"
+	entsessiongoal "github.com/tstapler/stapler-squad/session/ent/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -51,7 +51,7 @@ type WorkspacePeer struct {
 	Branch      string
 	Path        string
 	Status      domain.Status
-	Goal        *instance.SessionGoalData // nil when the peer has never set a goal
+	Goal        *sessiongoal.SessionGoalData // nil when the peer has never set a goal
 
 	// InstanceLive is a best-effort liveness signal: false when the session's Status is
 	// Stopped. Callers wanting an authoritative "process confirmed dead" signal should
@@ -131,22 +131,22 @@ func (l *Lister) ListWorkspacePeers(ctx context.Context, workspaceKey string, ex
 
 // sessionGoalsByUUIDs bulk-loads SessionGoal rows for the given session UUIDs, keyed by
 // session UUID. Missing rows (no goal set) are simply absent from the map.
-func (l *Lister) sessionGoalsByUUIDs(ctx context.Context, uuids []string) (map[string]*instance.SessionGoalData, error) {
+func (l *Lister) sessionGoalsByUUIDs(ctx context.Context, uuids []string) (map[string]*sessiongoal.SessionGoalData, error) {
 	client := l.store.GetEntClient()
 	if client == nil {
-		return map[string]*instance.SessionGoalData{}, nil
+		return map[string]*sessiongoal.SessionGoalData{}, nil
 	}
-	rows, err := client.SessionGoal.Query().Where(sessiongoal.SessionUUIDIn(uuids...)).All(ctx)
+	rows, err := client.SessionGoal.Query().Where(entsessiongoal.SessionUUIDIn(uuids...)).All(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load session goals: %w", err)
 	}
-	out := make(map[string]*instance.SessionGoalData, len(rows))
+	out := make(map[string]*sessiongoal.SessionGoalData, len(rows))
 	for _, g := range rows {
-		tasks, decodeErr := instance.DecodeTasks(g.Tasks)
+		tasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 		if decodeErr != nil {
-			tasks = []instance.TaskNode{}
+			tasks = []sessiongoal.TaskNode{}
 		}
-		out[g.SessionUUID] = &instance.SessionGoalData{
+		out[g.SessionUUID] = &sessiongoal.SessionGoalData{
 			UUID:        g.ID.String(),
 			SessionUUID: g.SessionUUID,
 			Goal:        g.Goal,
@@ -168,7 +168,7 @@ func (l *Lister) SetSessionGoalWorkspaceKey(ctx context.Context, sessionUUID, wo
 		return fmt.Errorf("goal storage not supported by this backend")
 	}
 	_, err := client.SessionGoal.Update().
-		Where(sessiongoal.SessionUUID(sessionUUID)).
+		Where(entsessiongoal.SessionUUID(sessionUUID)).
 		SetWorkspaceKey(workspaceKey).
 		Save(ctx)
 	if err != nil {

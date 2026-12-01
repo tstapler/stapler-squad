@@ -164,7 +164,7 @@ func acCriteriaToJSON(protoAC []*sessionv1.AcCriterion) (domain.AcCriteriaJSON, 
 //
 // Reads the flag via a fresh config.LoadConfig() rather than s.cfg, matching
 // every other live feature-flag read in this codebase (server/server.go's
-// interceptor, session/instance_vnc.go, session/instance_cdp.go) — a flag
+// interceptor, session/display/vnc.go, session/display/cdp.go) — a flag
 // toggled via UpdateFeatureFlag persists through its own LoadConfig/SaveConfig
 // round-trip, not through BacklogService's constructor-injected cfg pointer.
 // Only ever runs at item creation, so it can never retroactively change an
@@ -820,13 +820,6 @@ func (s *BacklogService) attachDependencies(ctx context.Context, pb *sessionv1.B
 	}
 	pb.BlockedBy = backlogproto.DependencyRefsToProto(blockedBy)
 	pb.Blocking = backlogproto.DependencyRefsToProto(blocking)
-}
-
-// attachUnresolvedBlockers fills BlockedBy on list results with each item's
-// still-unresolved blockers via one batched query. Best-effort like
-// attachDependencies.
-func (s *BacklogService) attachUnresolvedBlockers(ctx context.Context, items []*sessionv1.BacklogItem) {
-	backlogkernel.AttachUnresolvedBlockersTo(ctx, s.storage, items)
 }
 
 // --- TransitionBacklogItemStatus ---
@@ -1533,7 +1526,7 @@ func (s *BacklogService) SubmitManualReview(
 	// the most recent work commit is verified on main. A PASS verdict says the
 	// code is good, not that it has shipped; a manual review here must not
 	// silently mark an item done for code that's still sitting in an open PR.
-	// The item's "Ship PR" action (backlog_service_ship.go) is the intended
+	// The item's "Ship PR" action (steer/ship.go) is the intended
 	// recovery path once left here (docs/tasks/backlog-feature-improvement.md,
 	// 2026-07-18 update).
 	if overall == domain.ReviewVerdictPass {

@@ -12,6 +12,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -53,7 +54,7 @@ func TestKillTmuxSessionByTitle_RefusedReturnsSentinel(t *testing.T) {
 	readSessionOwnerUUID = func(context.Context, tmux.Socket, string) (string, error) { return "uuid-other", nil }
 
 	err := (&SessionService{}).KillTmuxSessionByTitle(t.Context(), "some title", "uuid-a")
-	require.ErrorIs(t, err, ErrTmuxKillRefused)
+	require.ErrorIs(t, err, sessionports.ErrTmuxKillRefused)
 }
 
 func TestIsTmuxSessionAbsentText(t *testing.T) {

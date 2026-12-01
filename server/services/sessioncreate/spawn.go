@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/driver"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
@@ -188,7 +189,7 @@ func (h *Handler) CreateDirectorySession(ctx context.Context, path string, opts 
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.2) so a canary override applies through this entry point too;
 		// there's no per-request override concept for this internal creator.
-		Backend: instance.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
 	}
 	instance, err := instance.NewInstance(instOpts)
 	if err != nil {
@@ -259,7 +260,7 @@ func (h *Handler) CreateWorktreeSession(ctx context.Context, repoPath, worktreeP
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.2) so a canary override applies through this entry point too;
 		// there's no per-request override concept for this internal creator.
-		Backend: instance.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
 	}
 	instance, err := instance.NewInstance(instOpts)
 	if err != nil {

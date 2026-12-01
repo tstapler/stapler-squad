@@ -13,9 +13,9 @@ import "sync"
 // instance_tmux.go's programKind sum type). The method set is exported even
 // though the interface itself is not, since Go's structural typing means a
 // registered extension never needs to name programExtension directly.
-// Implementations must be pointer types: UnregisterProgramExtension compares
-// values with ==, which panics for a non-pointer type containing a slice,
-// map, or func field.
+// Registered implementations must be comparable (normally pointer types):
+// UnregisterProgramExtension compares values with ==, which panics for a type
+// containing a slice, map, or func field.
 type programExtension interface {
 	// Supported reports whether i's current Program/config should route
 	// through this extension for a NEW StartController call.
@@ -34,7 +34,7 @@ type programExtension interface {
 
 // programExtensions holds custom program extensions registered at runtime
 // via RegisterProgramExtension, checked in addition to the built-in
-// piExtension every Instance already carries (see controllerExtensions).
+// pi controller every Instance already carries (see controllerExtensions).
 // This lets callers (API/UI/MCP) add support for new coding-agent programs
 // without modifying this package.
 //
@@ -69,7 +69,7 @@ func UnregisterProgramExtension(ext programExtension) {
 }
 
 // controllerExtensions returns every registered extension plus the built-in
-// &i.piExtension, most-recently-registered first with piExtension always
+// pi controller, most-recently-registered first with the pi controller always
 // last as the fallback (pinned by
 // TestControllerExtensions_MostRecentlyRegisteredWins). Supported()/Running()
 // are deliberately not evaluated here -- StartController and StopController
@@ -84,5 +84,5 @@ func (i *Instance) controllerExtensions() []programExtension {
 	for j := len(programExtensions) - 1; j >= 0; j-- {
 		extensions = append(extensions, programExtensions[j])
 	}
-	return append(extensions, &i.piExtension)
+	return append(extensions, piController{&i.piState})
 }

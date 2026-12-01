@@ -118,7 +118,7 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		// shells that were running when the server last shut down. Must run after
 		// Step 6/6b so tmux sessions are attached before shell liveness probes fire.
 		for _, inst := range instances {
-			inst.ReconcileShells(context.Background())
+			inst.Shells().ReconcileShells(context.Background())
 		}
 
 		// Step 6d: Kill orphaned tmux sessions — staplersquad_ sessions with no

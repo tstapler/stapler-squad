@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // addHibernatedThenForceActive persists inst with Status=Hibernated (whose reload path
@@ -345,7 +346,7 @@ func TestUpdateSessionProgram_PublishesPlainEvent_WhenControllerNotRegistered(t 
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	fix.svc.SetStatusManager(instance.NewInstanceStatusManager())
+	fix.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	addPausedSession(t, fix, "no-controller-session")
 

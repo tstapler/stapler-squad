@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // NativeProcessManager is not supported on Windows.
@@ -15,22 +15,22 @@ import (
 type NativeProcessManager struct{}
 
 // NewNativeProcessManager returns an unsupported-platform NativeProcessManager on Windows.
-func NewNativeProcessManager(_ instance.ProcessManagerOptions) *NativeProcessManager {
+func NewNativeProcessManager(_ proccontract.ProcessManagerOptions) *NativeProcessManager {
 	return &NativeProcessManager{}
 }
 
-var _ instance.ProcessManager = (*NativeProcessManager)(nil)
+var _ proccontract.ProcessManager = (*NativeProcessManager)(nil)
 
 func (n *NativeProcessManager) Start(_ string) error {
 	return fmt.Errorf("NativeProcessManager: not supported on Windows")
 }
-func (n *NativeProcessManager) AppendLaunchEnv(...string)         {}
-func (n *NativeProcessManager) WireLaunch(_ instance.LaunchSpec)  {}
-func (n *NativeProcessManager) RestoreWithWorkDir(_ string) error { return nil }
-func (n *NativeProcessManager) Close() error                      { return nil }
-func (n *NativeProcessManager) IsAlive() bool                     { return false }
-func (n *NativeProcessManager) HasLiveSessionNoCache() bool       { return false }
-func (n *NativeProcessManager) HasSession() bool                  { return false }
+func (n *NativeProcessManager) AppendLaunchEnv(...string)            {}
+func (n *NativeProcessManager) WireLaunch(_ proccontract.LaunchSpec) {}
+func (n *NativeProcessManager) RestoreWithWorkDir(_ string) error    { return nil }
+func (n *NativeProcessManager) Close() error                         { return nil }
+func (n *NativeProcessManager) IsAlive() bool                        { return false }
+func (n *NativeProcessManager) HasLiveSessionNoCache() bool          { return false }
+func (n *NativeProcessManager) HasSession() bool                     { return false }
 func (n *NativeProcessManager) GetCurrentWorkingDirectory() (string, error) {
 	return "", nil
 }

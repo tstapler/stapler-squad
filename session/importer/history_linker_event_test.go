@@ -10,12 +10,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // panePIDCountingPM counts GetPanePID calls; the embedded nil ProcessManager
 // is never touched because correlateSession only reaches GetPanePID here.
 type panePIDCountingPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	calls *atomic.Int64
 }
 

@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
@@ -401,7 +402,7 @@ func (s *SessionService) RestartSession(
 	// comment and session.Instance.Restart's migrating branch.
 	if err := instance.Restart(req.Msg.PreserveOutput, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())); err != nil {
 		log.Error("[RestartSession] failed to restart session", "session", instance.Title, "err", err)
-		if errors.Is(err, instancepkg.ErrUnrecognizedBackend) {
+		if errors.Is(err, proccontract.ErrUnrecognizedBackend) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart session: %w", err))

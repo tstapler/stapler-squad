@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // GetReviewQueue returns the review queue for this instance.
@@ -59,12 +60,12 @@ func (i *Instance) GetReviewItem() (*queue.ReviewItem, bool) {
 }
 
 // SetStatusManager sets the status manager for idle detection.
-func (i *Instance) SetStatusManager(manager *InstanceStatusManager) {
+func (i *Instance) SetStatusManager(manager *statusmgr.InstanceStatusManager) {
 	i.controllerManager.SetStatusManager(manager)
 }
 
 // GetStatusManager returns the status manager.
-func (i *Instance) GetStatusManager() *InstanceStatusManager {
+func (i *Instance) GetStatusManager() *statusmgr.InstanceStatusManager {
 	return i.controllerManager.GetStatusManager()
 }
 

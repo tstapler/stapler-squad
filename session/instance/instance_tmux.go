@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
@@ -49,7 +50,7 @@ type launchCommandBuilder interface {
 	Matches(program string) bool
 	// Build returns the full launch command for i. resumeSessionID is
 	// buildLaunchCommand's claudeSessionID parameter passed through — only
-	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piSession instead.
+	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piState instead.
 	Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand
 	// StderrLog returns the file this program's stderr is appended to so it
 	// doesn't reach the visible pane, or "" to leave stderr alone. Must be a
@@ -94,13 +95,7 @@ type piLaunchBuilder struct{}
 func (b *piLaunchBuilder) Matches(program string) bool { return programkind.IsPi(program) }
 
 func (b *piLaunchBuilder) Build(i *Instance, base, _ string) launchcmd.ExecCommand {
-	i.piSessionMu.Lock()
-	var piSessionID string
-	if i.piSession != nil {
-		piSessionID = i.piSession.SessionID
-	}
-	i.piSessionMu.Unlock()
-	return i.buildPiCommand(base, piSessionID)
+	return i.buildPiCommand(base, i.piState.SessionID())
 }
 
 // StderrLog keeps pi's stderr out of the visible pane -- pi writes a
@@ -218,7 +213,7 @@ func (b *geminiLaunchBuilder) PromptChannel() promptChannel { return promptChann
 // DO have an error return (NewInstance, instanceFromData) propagate
 // NewProcessManager's error directly instead of going through this
 // fallback — see backend_factory.go's ErrUnrecognizedBackend.
-func (i *Instance) pm() ProcessManager {
+func (i *Instance) pm() proccontract.ProcessManager {
 	if !i.pmMu.TryLock() {
 		waitStart := time.Now()
 		i.pmMu.Lock()
@@ -226,10 +221,10 @@ func (i *Instance) pm() ProcessManager {
 	}
 	defer i.pmMu.Unlock()
 	if i.processManager == nil {
-		mgr, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{Backend: i.Backend, SessionName: i.Title})
+		mgr, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: i.Backend, SessionName: i.Title})
 		if err != nil {
 			log.Error("unrecognized process manager backend; falling back to BackendTmux", "session", i.Title, "backend", i.Backend, "err", err)
-			mgr, _ = newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{})
+			mgr, _ = proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{})
 		}
 		i.processManager = mgr
 	}
@@ -672,35 +667,18 @@ func (i *Instance) claudeSettingsEnvOverrideArgs() (launchcmd.Flag, launchcmd.Li
 
 // applyLaunchEnv forwards the VNC display and CDP env to the backend before Start.
 func (i *Instance) applyLaunchEnv() {
-	if displayEnv := i.VNCDisplayEnv(); displayEnv != "" {
+	if displayEnv := i.Display().VNCDisplayEnv(); displayEnv != "" {
 		i.pm().AppendLaunchEnv(displayEnv)
 	}
-	if cdpEnvs := i.CDPDisplayEnv(); len(cdpEnvs) > 0 {
+	if cdpEnvs := i.Display().CDPDisplayEnv(); len(cdpEnvs) > 0 {
 		i.pm().AppendLaunchEnv(cdpEnvs...)
 	}
-}
-
-// shellLaunch turns configured program text into a LaunchCommand; nil when the text is empty.
-func ShellLaunch(text string) launchcmd.LaunchCommand {
-	cmd, err := launchcmd.FromShell(text)
-	if err != nil {
-		return nil
-	}
-	return cmd
-}
-
-// shellString renders command for backends that run shell text; "" for nil.
-func ShellString(command launchcmd.LaunchCommand) string {
-	if command == nil {
-		return ""
-	}
-	return command.ShellString()
 }
 
 // wireTmuxSession constructs the tmux.TmuxSession object with full environment configuration
 // and sets it on the instance's process manager.
 func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
-	program := ShellString(command)
+	program := proccontract.ShellString(command)
 	snap := i.Snapshot()
 	tmuxPrefix := snap.TmuxPrefix
 	if tmuxPrefix == "" {
@@ -723,7 +701,7 @@ func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
 		}
 		return session
 	}
-	i.processManager.WireLaunch(LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession})
+	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession})
 }
 
 // updateProcessManagerForRestart swaps i.processManager and persists
@@ -752,10 +730,10 @@ func (i *Instance) updateProcessManagerForRestart(migrating bool, backendOverrid
 	// A different backend means a different daemon entirely (tmux vs.
 	// tymuxd) -- no live hand-off is possible, so build a brand-new
 	// ProcessManager via the same factory CreateSession uses.
-	newPM, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{
+	newPM, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{
 		Backend:      backendOverride,
 		SessionName:  i.Snapshot().TmuxNameTitle(),
-		Program:      ShellString(command),
+		Program:      proccontract.ShellString(command),
 		Command:      command,
 		Prefix:       tmuxPrefix,
 		ServerSocket: i.TmuxServerSocket,
@@ -787,7 +765,7 @@ func validateBackendOverride(backendOverride domain.ProcessManagerBackend) error
 		return nil
 	}
 	if !domain.KnownBackend(backendOverride) {
-		return fmt.Errorf("%w: %q", ErrUnrecognizedBackend, backendOverride)
+		return fmt.Errorf("%w: %q", proccontract.ErrUnrecognizedBackend, backendOverride)
 	}
 	return nil
 }
@@ -807,7 +785,7 @@ func (i *Instance) initTmuxSession() {
 	command := i.launchCommand(claudeSessionID)
 	enrichedProgram := command.ShellString()
 	i.LaunchCommand = enrichedProgram
-	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(ProcessManagerBackendKey(i.processManager)))
+	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.processManager)))
 
 	// Single choke point: every Start path funnels through here.
 	i.markWorkingDirTrusted()
@@ -921,67 +899,6 @@ func (i *Instance) SetPreviewSize(width, height int) error {
 	return i.pm().SetDetachedSize(width, height, i.Title)
 }
 
-// restartStormWindow/restartStormThreshold bound how many restarts are
-// tolerated before checkRestartStorm starts refusing further Start() calls —
-// see its doc comment for why this must actually block, not just log.
-const restartStormWindow = 5 * time.Minute
-const restartStormThreshold = 5
-
-// restartStormCooldown is how long checkRestartStorm blocks Start() once a
-// storm is detected. Deliberately equal to restartStormWindow: by the time
-// the cooldown expires, every timestamp that tripped the breaker has also
-// aged out of recentRestartTimes, so the next Start() call sees a clean
-// slate instead of immediately re-tripping on stale entries.
-const restartStormCooldown = restartStormWindow
-
-// trackRestartRate records a restart timestamp and, when the session has
-// restarted restartStormThreshold+ times within restartStormWindow, arms a
-// cooldown that checkRestartStorm enforces. Previously this only logged a
-// warning ("restart storm detected") with nothing actually stopping the
-// loop -- a session whose Start() keeps failing (e.g. a wedged tmux server)
-// would retry forever, every retry forking real tmux subprocesses and
-// driving the exact fork/exec-under-memory-pressure failures that caused
-// the crash loop in the first place (see docs/bugs or the incident this
-// fixes: titus-soaktest-followup hit 89+ restarts in under 90 minutes).
-func (i *Instance) trackRestartRate() {
-	now := time.Now()
-	i.restartMu.Lock()
-	defer i.restartMu.Unlock()
-
-	i.restartCount++
-
-	// Drop timestamps outside the window.
-	cutoff := now.Add(-restartStormWindow)
-	kept := i.recentRestartTimes[:0]
-	for _, t := range i.recentRestartTimes {
-		if t.After(cutoff) {
-			kept = append(kept, t)
-		}
-	}
-	i.recentRestartTimes = append(kept, now)
-
-	if int64(len(i.recentRestartTimes)) >= restartStormThreshold {
-		i.restartStormUntil = now.Add(restartStormCooldown)
-		log.Warn("restart storm detected, possible crash loop -- blocking further restarts until cooldown expires",
-			"session", i.Title, "count", len(i.recentRestartTimes), "window", restartStormWindow.Seconds(),
-			"total", i.restartCount, "cooldownUntil", i.restartStormUntil)
-	}
-}
-
-// checkRestartStorm reports whether Start() should be refused right now
-// because trackRestartRate armed a cooldown. Must be called before any real
-// work in startLocked --the whole point is to short-circuit before
-// forking tmux subprocesses, not after.
-func (i *Instance) checkRestartStorm() error {
-	i.restartMu.Lock()
-	defer i.restartMu.Unlock()
-	if i.restartStormUntil.IsZero() || time.Now().After(i.restartStormUntil) {
-		return nil
-	}
-	return fmt.Errorf("refusing to start %q: %d+ restarts within %s (crash loop) -- cooldown until %s",
-		i.Title, restartStormThreshold, restartStormWindow, i.restartStormUntil.Format(time.RFC3339))
-}
-
 // TmuxSessionExists reports whether the underlying tmux session is currently alive.
 // Used at startup to reconcile stale Stopped status against live tmux sessions.
 func (i *Instance) TmuxSessionExists() bool {
@@ -1024,7 +941,7 @@ func (i *Instance) IsBackendProcessAlive() bool {
 	if i.pm().HasLiveSessionNoCache() {
 		return true
 	}
-	if p, ok := capabilityOf[OrphanProber](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.OrphanProber](i.processManager); ok {
 		return p.PanePIDStillAlive()
 	}
 	return false
@@ -1034,7 +951,7 @@ func (i *Instance) IsBackendProcessAlive() bool {
 // for the driver's stall check, which stays outside the Instance package.
 // SetProcessManager installs the pane backend on an Instance built from a struct
 // literal (external_discovery.go wraps a discovered tmux session this way).
-func (i *Instance) SetProcessManager(pm ProcessManager) {
+func (i *Instance) SetProcessManager(pm proccontract.ProcessManager) {
 	i.pmMu.Lock()
 	defer i.pmMu.Unlock()
 	i.processManager = pm
@@ -1058,7 +975,7 @@ func (i *Instance) IsLiveOrStoredSessionLive() bool {
 	if i.pm().HasSession() {
 		return false
 	}
-	if p, ok := capabilityOf[StoredSessionProber](i.pm()); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.StoredSessionProber](i.pm()); ok {
 		return p.StoredSessionLive()
 	}
 	return false
@@ -1143,7 +1060,7 @@ func (i *Instance) PaneExitInfoIgnoringStatus() (dead bool, code int, signal str
 	if !i.started.Load() || !i.pm().HasSession() || !i.pm().IsAlive() {
 		return false, 0, ""
 	}
-	r, ok := capabilityOf[ExitStatusReporter](i.pm())
+	r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](i.pm())
 	if !ok {
 		return false, 0, ""
 	}
@@ -1203,7 +1120,7 @@ func (i *Instance) GetPTYSession(ctx context.Context, cols, rows int) (tmux.PtyS
 		return &localPTYSession{File: ptyFile}, nil
 	}
 
-	remote, ok := i.executionTarget().(RemoteExecutionTarget)
+	remote, ok := i.executionTarget().(proccontract.RemoteExecutionTarget)
 	if !ok {
 		return nil, fmt.Errorf("session: IsRemote() true but ExecutionTarget is %T, not RemoteExecutionTarget", i.executionTarget())
 	}
@@ -1325,7 +1242,7 @@ func (i *Instance) CapturePaneContentPriority() (string, error) {
 	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		return p.CapturePaneContentPriority()
 	}
 	i.logFastLaneAssertionFailure("CapturePaneContentPriority")
@@ -1348,7 +1265,7 @@ func (i *Instance) CapturePaneContentRawPriority(ctx context.Context) (streamhub
 	if !i.terminalScreenReady() {
 		return "", streamhub.ErrSessionNotStarted
 	}
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		content, err := p.CapturePaneContentRawPriority(ctx)
 		return streamhub.RawPaneContent(content), err
 	}
@@ -1363,7 +1280,7 @@ func (i *Instance) CapturePaneContentRawPriority(ctx context.Context) (streamhub
 // CapturePaneContentPriority's doc comment for the fallback rationale, and
 // CapturePaneContentRawPriority's for why ctx is caller-supplied.
 func (i *Instance) RefreshTmuxClientPriority(ctx context.Context) error {
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		return p.RefreshClientPriority(ctx)
 	}
 	i.logFastLaneAssertionFailure("RefreshTmuxClientPriority")
@@ -1376,7 +1293,7 @@ func (i *Instance) RefreshTmuxClientPriority(ctx context.Context) error {
 // comment. ctx is caller-supplied, for the same shared-deadline reason as
 // CapturePaneContentRawPriority.
 func (i *Instance) GetPaneDimensionsPriority(ctx context.Context) (width, height int, err error) {
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		return p.GetPaneDimensionsPriority(ctx)
 	}
 	i.logFastLaneAssertionFailure("GetPaneDimensionsPriority")
@@ -1415,7 +1332,7 @@ func (i *Instance) logFastLaneAssertionFailure(method string) {
 // (not an error) for a non-tmux backend or a failed query -- this is a
 // best-effort bootstrap, not a required capability.
 func (i *Instance) IsAlternateScreenActiveBootstrap() bool {
-	q, ok := capabilityOf[AltScreenQuerier](i.processManager)
+	q, ok := proccontract.CapabilityOf[proccontract.AltScreenQuerier](i.processManager)
 	if !ok {
 		return false
 	}
@@ -1456,7 +1373,7 @@ func (i *Instance) CapturePaneContentRawContext(ctx context.Context) (streamhub.
 // legacy paint; the no-capability case never touches the pane.
 // Satisfies streamhub.FullStateSnapshotter.
 func (i *Instance) CapturePaneRedraw(ctx context.Context) (streamhub.FullStateSnapshot, bool, error) {
-	c, ok := capabilityOf[RedrawCapturer](i.pm())
+	c, ok := proccontract.CapabilityOf[proccontract.RedrawCapturer](i.pm())
 	if !ok {
 		return streamhub.FullStateSnapshot{}, false, nil
 	}
@@ -1478,7 +1395,7 @@ func (i *Instance) CapturePaneRedraw(ctx context.Context) (streamhub.FullStateSn
 // SetPaneActivity forwards the hub's per-session priority class to the backend daemon when it
 // takes hints; otherwise it is a no-op. Satisfies streamhub.ActivityHinter.
 func (i *Instance) SetPaneActivity(ctx context.Context, activity qos.Activity) error {
-	h, ok := capabilityOf[PaneActivityHinter](i.pm())
+	h, ok := proccontract.CapabilityOf[proccontract.PaneActivityHinter](i.pm())
 	if !ok {
 		return nil
 	}
@@ -1488,14 +1405,14 @@ func (i *Instance) SetPaneActivity(ctx context.Context, activity qos.Activity) e
 // SupportsInStreamResync reports whether ResyncInStream can splice by sequence number right now.
 // Satisfies streamhub.InStreamResyncer.
 func (i *Instance) SupportsInStreamResync() bool {
-	c, ok := capabilityOf[InStreamResyncer](i.pm())
+	c, ok := proccontract.CapabilityOf[proccontract.InStreamResyncer](i.pm())
 	return ok && i.terminalScreenReady() && c.SupportsInStreamResync()
 }
 
 // ResyncInStream captures the pane and splices a redraw plus all later output into every raw
 // output subscriber's stream, in order. Satisfies streamhub.InStreamResyncer.
 func (i *Instance) ResyncInStream(ctx context.Context) error {
-	c, ok := capabilityOf[InStreamResyncer](i.pm())
+	c, ok := proccontract.CapabilityOf[proccontract.InStreamResyncer](i.pm())
 	if !ok {
 		return streamhub.ErrSessionNotStarted
 	}
@@ -1546,7 +1463,7 @@ func (i *Instance) SendPrompt(prompt string) error {
 // GetTmuxSession returns the underlying tmux session for direct access.
 // Returns nil if the session hasn't been started yet or if the backend is not tmux.
 func (i *Instance) GetTmuxSession() *tmux.TmuxSession {
-	if a, ok := capabilityOf[TmuxSessionAccessor](i.pm()); ok {
+	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.pm()); ok {
 		return a.TmuxSession()
 	}
 	return nil
@@ -1608,7 +1525,7 @@ func (i *Instance) UnsubscribeControlModeUpdates(id string) {
 
 // SetTmuxSession sets the tmux session for testing purposes.
 func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
-	if a, ok := capabilityOf[TmuxSessionAccessor](i.processManager); ok {
+	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.processManager); ok {
 		a.SetTmuxSession(session)
 	}
 	i.started.Store(session != nil)
@@ -1714,7 +1631,7 @@ func (i *Instance) SendInputViaControlMode(ctx context.Context, data []byte) err
 // CanFallBackToTmuxSendKeys reports whether the pane is a real tmux session, so `tmux send-keys`
 // against a title-derived session name can reach it. False for tymux and native backends.
 func (i *Instance) CanFallBackToTmuxSendKeys() bool {
-	_, ok := capabilityOf[TmuxSessionAccessor](i.pm())
+	_, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.pm())
 	return ok
 }
 

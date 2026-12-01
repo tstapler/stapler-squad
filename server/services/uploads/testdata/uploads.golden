@@ -141,10 +141,10 @@
   file /uploads/<TS>-<RND>-a.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 600 512 6c452774e761
 == session/filename/11
   status=200 headers=[Content-Type=application/json]
-  body="{\"path\":\"<DIR>/uploads/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé\\ufffd.go\",\"filename\":\"<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé\\ufffd.go\"}\n"
+  body="{\"path\":\"<DIR>/uploads/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé.go\",\"filename\":\"<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé.go\"}\n"
   tree(2)
   dir  /uploads 750
-  file /uploads/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé�.go 600 512 6c452774e761
+  file /uploads/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé.go 600 512 6c452774e761
 == session/filename/12
   status=200 headers=[Content-Type=application/json]
   body="{\"path\":\"<DIR>/uploads/<TS>-<RND>-evil.php.png\",\"filename\":\"<TS>-<RND>-evil.php.png\"}\n"
@@ -463,10 +463,10 @@
   file /att/<TS>-<RND>-a.png 600 512 dd275b72e103
 == backlog/filename/11
   status=200 headers=[Content-Type=application/json]
-  body="{\"path\":\"<DIR>/att/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé\\ufffd.png\",\"filename\":\"<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé\\ufffd.png\"}\n"
+  body="{\"path\":\"<DIR>/att/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé.png\",\"filename\":\"<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé.png\"}\n"
   tree(2)
   dir  /att 750
-  file /att/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé�.png 600 512 dd275b72e103
+  file /att/<TS>-<RND>-éééééééééééééééééééééééééééééééééééééééééééééééé.png 600 512 dd275b72e103
 == backlog/filename/12
   status=200 headers=[Content-Type=application/json]
   body="{\"path\":\"<DIR>/att/<TS>-<RND>-evil.php.png\",\"filename\":\"<TS>-<RND>-evil.php.png\"}\n"

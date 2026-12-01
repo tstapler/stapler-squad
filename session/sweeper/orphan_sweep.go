@@ -214,10 +214,10 @@ func collectKnownSessions(instances []*instance.Instance) knownSessions {
 		if name := inst.GetTmuxSessionName(); name != "" {
 			k.names[name] = struct{}{}
 		}
-		// Shells are independent sibling tmux sessions (see instance_shells.go) with
+		// Shells are independent sibling tmux sessions (see session/shells) with
 		// no Instance-level identity of their own — without this, every shell is
 		// unconditionally treated as an orphan and killed on the next sweep/restart.
-		for _, shell := range inst.ListShellsInMemory() {
+		for _, shell := range inst.Shells().ListShellsInMemory() {
 			if shell.TmuxSessionName != "" {
 				k.names[shell.TmuxSessionName] = struct{}{}
 			}

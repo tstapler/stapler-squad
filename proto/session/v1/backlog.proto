@@ -1583,7 +1583,7 @@ message BacklogItemEvent {
     // iteration — permanently stuck at connectionState "connecting" even
     // though the stream is healthy and correctly has nothing to report. See
     // useWatchBacklogItems.ts's handling (falls through to a no-op case) and
-    // backlog_service_events.go's watchBacklogItems doc comment.
+    // backlogsvc/reads/events.go's watchBacklogItems doc comment.
     BacklogSnapshotCompleteEvent snapshot_complete = 9;
     // Field 8 is seq (message-level, not part of this oneof); 9 is
     // snapshot_complete above, so 10 is next.

@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/panereply"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // Reply fixtures duplicated from server/services/qareply's tests, for the tests
@@ -52,7 +53,7 @@ func replyDialogFixture(t *testing.T, name string) string {
 
 // replyPM is a recording pane: it shows dialog until a key was written, then after.
 type replyPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	mu     sync.Mutex
 	sent   []string
 	dialog string
@@ -135,7 +136,7 @@ func newReplyEnv(t *testing.T) *replyEnv {
 }
 
 // addPane registers a started instance titled title on pm.
-func (e *replyEnv) addPane(title string, pm instance.ProcessManager, tweak ...func(*instance.Instance)) *instance.Instance {
+func (e *replyEnv) addPane(title string, pm proccontract.ProcessManager, tweak ...func(*instance.Instance)) *instance.Instance {
 	e.t.Helper()
 	inst := instance.NewStartedInstanceForTest(e.t, title, pm)
 	inst.UUID = title + "-uuid"

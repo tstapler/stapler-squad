@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -322,7 +323,7 @@ func TestRegenerateSessionSummary_should_RefreshDiffAndGoalFromLiveInstance_When
 		UUID:      sessionID,
 		CreatedAt: time.Now().Add(-time.Hour), // old enough that isTrivialSession's duration check doesn't skip the LLM call
 	}
-	liveInst.SetSessionGoalCached(&instance.SessionGoalData{Goal: "a very particular live goal"})
+	liveInst.Goal().SetCached(&sessiongoal.SessionGoalData{Goal: "a very particular live goal"})
 
 	svc := NewSessionSummaryService(gen, &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{sessionID: liveInst}})
 

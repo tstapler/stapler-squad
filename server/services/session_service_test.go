@@ -43,6 +43,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection/binaries"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -671,10 +672,10 @@ func TestCleanupPartialCreation_should_NotKillTmuxSession_When_ItLooksAliveDespi
 
 // TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted is the
 // BUG-099 regression test. The other cleanupPartialCreation tests all use a
-// bare &session.Instance{} on which StopSessionDriver is a no-op (no driver
+// bare &session.Instance{} on which Driver().Stop is a no-op (no driver
 // was ever started), so they can't distinguish "the call is present" from
 // "the call was deleted." This test starts a real driver against a live
-// tmux session first, so a removed StopSessionDriver call leaves an
+// tmux session first, so a removed Driver().Stop call leaves an
 // observably still-running goroutine.
 func TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted(t *testing.T) {
 	t.Parallel()
@@ -698,13 +699,13 @@ func TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted(t *test
 	require.NoError(t, err)
 	assert.True(t, inst.TmuxSessionExists(), "tmux session must survive: this test isolates the driver, not the defense-in-depth kill guard")
 
-	// If StopSessionDriver's call were removed, the driver goroutine keeps
-	// polling the still-alive tmux session forever, so JoinSessionDriver
+	// If Driver().Stop's call were removed, the driver goroutine keeps
+	// polling the still-alive tmux session forever, so Driver().Join
 	// would block for its full internal timeout (10s) before giving up.
 	// Bound the assertion well under that so a regression fails fast rather
 	// than passing by accident on a slow machine.
 	start := time.Now()
-	instance.JoinSessionDriver(inst)
+	inst.Driver().Join()
 	elapsed := time.Since(start)
 	assert.Less(t, elapsed, 3*time.Second,
 		"driver goroutine should already be stopped by cleanupPartialCreation's StopSessionDriver call; "+
@@ -801,7 +802,7 @@ func TestShutdown_WaitsForDeleteSessionCleanup_LiveInstancePresent(t *testing.T)
 	require.NoError(t, storage.AddInstance(testInst))
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	poller.SetInstances([]*instance.Instance{testInst})
 	svc.SetReviewQueuePoller(poller)
@@ -991,7 +992,7 @@ func TestDeleteSession_LiveInstance_LogsWarningOnSlowCleanupButStillWaits(t *tes
 	require.NoError(t, storage.AddInstance(testInst))
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	poller.SetInstances([]*instance.Instance{testInst})
 	svc.SetReviewQueuePoller(poller)
@@ -2407,7 +2408,7 @@ func TestSessionService_IsReadyForSteer_ReturnsFalse_When_ControllerNotRegistere
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	fix.svc.SetStatusManager(instance.NewInstanceStatusManager())
+	fix.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	inst := &instance.Instance{
 		Title:       "no-controller-session",

@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
@@ -68,7 +69,7 @@ func TestWireTmuxSession_DeliversLaunchCommandToTymuxBackend(t *testing.T) {
 	inst := &instance.Instance{Title: "wire-tymux", Path: t.TempDir(), Program: "claude", Backend: domain.BackendTymux}
 	inst.SetProcessManagerForTest(procbackend.NewTymuxBackend(fake))
 
-	inst.WireTmuxSessionForTest(instance.ShellLaunch("claude --resume abc"))
+	inst.WireTmuxSessionForTest(proccontract.ShellLaunch("claude --resume abc"))
 
 	assert.Equal(t, "claude --resume abc", fake.GotCommand)
 }
@@ -79,7 +80,7 @@ func TestWireTmuxSession_InstallsTmuxSessionOnTmuxBackend(t *testing.T) {
 	inst := &instance.Instance{Title: "wire-tmux", Path: t.TempDir(), Program: "claude"}
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mgr))
 
-	inst.WireTmuxSessionForTest(instance.ShellLaunch("claude"))
+	inst.WireTmuxSessionForTest(proccontract.ShellLaunch("claude"))
 
 	assert.NotNil(t, mgr.Session())
 }

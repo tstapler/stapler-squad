@@ -91,7 +91,7 @@ func TestCDPStreamHandler_CDPPortZero_Returns503(t *testing.T) {
 
 	// Verify the precondition: the CDP manager must return Port()==0 in the test
 	// environment (Chrome is absent in CI).
-	if inst.CDPManager().Port() != 0 {
+	if inst.Display().CDPManager().Port() != 0 {
 		t.Skip("Chrome is present on this host; CDPManager already has a non-zero port")
 	}
 

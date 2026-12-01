@@ -2,9 +2,10 @@ package backlogsvc
 
 // backlog_service.go — core struct, constructor, setter methods, and shared helpers
 // for BacklogService. RPC handlers are split across:
-//   - backlog_service_query.go    (read-only handlers)
+//   - reads/                      (read and watch handlers)
 //   - backlog_service_lifecycle.go (state-mutation handlers)
-//   - backlog_service_triage.go   (session spawning + triage orchestration)
+//   - backlog_service_triage.go   (session spawning and automatic remediation)
+//   - triage/                     (headless triage, re-review, chat and intent handlers)
 
 import (
 	"context"
@@ -29,6 +30,9 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/reads"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -40,8 +44,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/headless"
-	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/wtconsistency"
 )
@@ -81,26 +83,25 @@ type BacklogService struct {
 	// ConfigHandlers serves the workflow-configuration RPCs and owns their late-set
 	// repositories and engines; its methods are promoted.
 	*workflowcfg.ConfigHandlers
+	// DeliveryHandlers serves the ship RPCs and owns PR-fix/verdict steering state
+	// and the late-set steerer and one-shot runner; its methods are promoted.
+	*steer.DeliveryHandlers
+	// ReadHandlers serves the read and watch RPCs; its methods are promoted.
+	*reads.ReadHandlers
+	// TriageHandlers serves the triage, re-review, chat and intent RPCs and owns the
+	// headless pool, the in-flight triage set and their late setters; its methods are promoted.
+	*triage.TriageHandlers
 
-	storage        *session.Storage
-	cleanup        *cleanupWiring
-	sourceBackend  itemSourceBackend
-	sessionCreator SessionCreator
-	sessionStopper sessionports.SessionStopper
-	sessionSteerer sessionports.SessionSteerer
-	// verdictSteer* override the verdict-delivery readiness poll (zero = defaults); tests only.
-	verdictSteerPollInterval, verdictSteerReadyTimeout time.Duration
-	// verdictSteerLatest maps itemID -> latest verdict key (see dispatchVerdictSteer).
-	verdictSteerLatest sync.Map
-	autonomousStarter  sessionports.AutonomousDriverStarter
+	storage           *session.Storage
+	cleanup           *cleanupWiring
+	sourceBackend     itemSourceBackend
+	sessionCreator    SessionCreator
+	sessionStopper    sessionports.SessionStopper
+	autonomousStarter sessionports.AutonomousDriverStarter
 	// repoWatchRemover tells the unfinished-changes scanner to stop watching a
 	// worktree path once it's removed from disk (BUG-034). nil-safe — wired via
 	// SetRepoWatchRemover.
 	repoWatchRemover RepoWatchRemover
-	// oneShotRunner drives TriggerShipPR (backlog_service_ship.go) — the
-	// self-service "Ship PR" action on the item detail page. nil (the default)
-	// makes TriggerShipPR return CodeUnimplemented; wired via SetOneShotRunner.
-	oneShotRunner PRRunner
 	// staleWorkInspector snapshots and nudges a stale work session before
 	// RemediateStaleWorkSession restarts it. nil keeps the plain restart.
 	staleWorkInspector autonomysvc.StaleWorkInspector
@@ -120,9 +121,6 @@ type BacklogService struct {
 	// without waiting on GitHub; refresh=true still uses repoSettings.
 	repoSettingsFast RepoSettingsLookup
 	engine           domain.WorkflowEngine
-	// reviewGuard is the listener's process-wide review-spawn reservation, so
-	// headless re-review honors the same one-reviewer-per-item rule. nil-safe.
-	reviewGuard *session.ReviewSpawnGuard
 	// worktreeMu serializes context-file writes to the same worktree path so that
 	// concurrent SpawnSessionFromItem / AttachSessionToItem calls cannot produce
 	// a partially-written .claude/backlog-context.md.
@@ -190,42 +188,6 @@ type BacklogService struct {
 	// section.
 	spawnInFlight sync.Map
 
-	// steerDedup maps itemID -> lastSteerReason, the most recently delivered
-	// PR-fix steer reason signature, when, and which session received it —
-	// suppresses an exact-repeat steer within steerCooldown, but only for the
-	// same session (a changed active work session is always treated as never
-	// delivered — architecture review concern). In-memory only (see plan.md's
-	// Pattern Decisions: bounded blast radius, no DB durability needed).
-	steerDedup sync.Map
-	// steerConflictDebounce maps itemID -> conflictDebounceState — the
-	// two-consecutive-tick confirmation gate for a newly-appearing merge
-	// conflict signal (pitfalls research §6, cli/cli#9583), also keyed by
-	// session identity via conflictDebounceState's own pendingConflict.sessionUUID.
-	steerConflictDebounce sync.Map
-	// steerInFlight maps itemID -> struct{}, guarding steerActiveSessionForPRFix
-	// against two overlapping reconcile ticks racing to steer the same item
-	// before steerDedup is updated. Mirrors spawnInFlight's self-cleaning
-	// LoadOrStore/defer-Delete idiom.
-	steerInFlight sync.Map
-
-	// headless triage pool and concurrency controls.
-	headlessPool   headless.PoolClient
-	shutdownCtx    context.Context
-	shutdownCancel context.CancelFunc
-	triageSem      chan struct{}
-
-	// headlessCallers maps a stage executor's configured program name (e.g.
-	// "gemini") to the headless.PoolClient that runs it, consulted by
-	// resolveHeadlessCaller. Always contains at least "claude" -> headlessPool
-	// once SetHeadlessPool has run (see NewBacklogService's degradation
-	// contract: a nil creator/headlessPool is expected in test environments).
-	// Populated incrementally as dependencies.go wires each caller in, since
-	// GeminiCaller (Epic 3.1) is constructed after backlogSvc itself.
-	headlessCallers map[string]headless.PoolClient
-	// backendSelector, when set, routes stage programs and the default headless
-	// client through the live backend selection (nil in tests).
-	backendSelector *headless.Selector
-
 	// modelFamilies resolves a stage executor's "family:<alias>" Model value
 	// (e.g. "family:opus") to a concrete model ID via session.ResolveModel,
 	// mirroring server/workflows.Scheduler's own modelFamilies field.
@@ -235,21 +197,7 @@ type BacklogService struct {
 	// both fire paths resolve a given alias identically.
 	modelFamilies map[string]string
 
-	// triageInFlight tracks, per item ID, whether a headless triage call this
-	// process itself started is still genuinely running. tombstoneOrphanTriageSessions
-	// has no other way to tell a still-running headless call apart from a dead one —
-	// unlike a work/review session, there's no tmux session to query liveness against
-	// (see BUG-054: before this field existed, tombstoneOrphanTriageSessions treated
-	// every not-yet-ended headless triage session as dead unconditionally, so
-	// retriggering triage for an item with a genuinely still-running call silently
-	// orphaned that live call in the DB and started a fully redundant duplicate).
-	// Same self-cleaning LoadOrStore-on-entry/Delete-via-defer-on-exit shape as
-	// spawnInFlight above, for the same reason: a sync.Map here never leaks an entry
-	// past the life of the call it tracks, and this is a single-process server so an
-	// in-process guard is sufficient. Deliberately NOT persisted — on a fresh process
-	// start after a restart, every item's entry is (correctly) absent, since no
-	// goroutine in the new process could possibly still be running an old triage call.
-	triageInFlight sync.Map
+	shutdownCancel context.CancelFunc
 
 	// budgetWarnedItems tracks, per item ID, whether the work-stage soft
 	// budget warning (Story 4.2.3, ADR-003) has already fired for that item's
@@ -260,31 +208,6 @@ type BacklogService struct {
 	// convention. checkWorkStageBudget deletes an item's entry once its cost
 	// drops back under threshold, so a future re-crossing warns again.
 	budgetWarnedItems sync.Map
-
-	// capabilityCheck gates codebase-read calls with a cached smoke-test result
-	// (Story 2.2.6): a success is cached for the process lifetime, a failure only
-	// for a bounded window before it's re-attempted. Defaults to
-	// headless.DefaultCapabilitySelfCheck (shared with ReviewGateRunner so a
-	// failure discovered via either call site short-circuits the other) but is a
-	// field — not a hardcoded package-var reference — so tests can inject a fresh
-	// instance instead of fighting the shared singleton's cached state.
-	capabilityCheck *headless.CodebaseReadCapabilitySelfCheck
-
-	// triageCleanupTimeout bounds the post-LLM-call DB writes in TriggerTriage's
-	// goroutine. An instance field (not a package var) so tests can override it on
-	// their own *BacklogService without any shared global state or data-race risk
-	// across concurrently running tests — see SetTriageCleanupTimeout and
-	// TestTriggerTriage_SlowLLMCallDoesNotExpireCleanupContext, a regression test
-	// for a bug where this timeout used to start counting down BEFORE the
-	// (7-15 minute) LLM call instead of after it, so it was always already expired
-	// by the time these persistence calls ran and every successful triage
-	// silently failed to ever mark the item ready.
-	triageCleanupTimeout time.Duration
-
-	// triageCleanupContextFn, when set, replaces the default timeout-bound context for
-	// TriggerTriage's post-call persistence writes. Tests use it to assert WHEN those
-	// contexts are created (after the LLM call returns) without sleeping past a real timeout.
-	triageCleanupContextFn func() (context.Context, context.CancelFunc)
 
 	// pluginRegistry and syncKeyFunc back TriggerSync / GetSyncHistory. Both are
 	// optional: if pluginRegistry is nil, TriggerSync degrades to CodeUnimplemented
@@ -311,21 +234,6 @@ type BacklogService struct {
 	// eventBus publishes operator-facing notifications (e.g. rework-iteration-cap hit).
 	// Optional — nil means those notifications are disabled.
 	eventBus *events.EventBus
-
-	// scrollbackMu guards scrollbackManager for concurrent Set/get access. Previously
-	// unguarded, on the (false) assumption that SetScrollbackManager was always
-	// called during single-threaded startup wiring before any concurrent RPC
-	// handling began. In production, server/dependencies.go wires
-	// SetScrollbackManager at Step 9+ (backlogSvc.SetScrollbackManager) while the
-	// HTTP server can already be serving TriggerReReview RPCs that read
-	// s.scrollbackManager concurrently — the field is genuinely racy and must be
-	// mutex-guarded like every other optional-dependency field on this struct.
-	scrollbackMu sync.RWMutex
-	// scrollbackManager backs the "## Session Transcript" prompt section on the
-	// empty-diff codebase-read re-review path (session.WriteReviewTranscriptFile).
-	// Optional — nil (the default, until SetScrollbackManager is called) simply omits
-	// that section. Guarded by scrollbackMu — see its doc comment.
-	scrollbackManager *scrollback.ScrollbackManager
 
 	// pipelineEngine resolves a BacklogItemData.PipelineMode's slash-command
 	// set / prompts, and (via ContentHashFor) the content hash snapshotted
@@ -467,21 +375,17 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &BacklogService{
-		storage:              storage,
-		sourceBackend:        storage,
-		sessionCreator:       creator,
-		cfg:                  cfg,
-		flags:                flagsvc.FlagRegistry(),
-		engine:               engine,
-		pipelineEngine:       pipelineEngine,
-		shutdownCtx:          ctx,
-		shutdownCancel:       cancel,
-		triageSem:            make(chan struct{}, cfg.MaxConcurrentTriageOrDefault()),
-		triageCleanupTimeout: defaultTriageCleanupTimeout,
-		resolveGitHubInput:   repopath.ResolveGitHubInput,
-		capabilityCheck:      headless.DefaultCapabilitySelfCheck,
-		modelFamilies:        workflows.DefaultModelFamilies(),
-		cleanup:              newCleanupWiring(storage),
+		storage:            storage,
+		sourceBackend:      storage,
+		sessionCreator:     creator,
+		cfg:                cfg,
+		flags:              flagsvc.FlagRegistry(),
+		engine:             engine,
+		pipelineEngine:     pipelineEngine,
+		shutdownCancel:     cancel,
+		resolveGitHubInput: repopath.ResolveGitHubInput,
+		modelFamilies:      workflows.DefaultModelFamilies(),
+		cleanup:            newCleanupWiring(storage),
 	}
 	s.ConfigHandlers = workflowcfg.New(workflowcfg.Deps{
 		Storage:               storage,
@@ -490,6 +394,54 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		PipelineModeRepo:      pipelineModeRepo,
 		HasUnresolvedBlockers: s.HasUnresolvedBlockers,
 		IsCodeShippedToMain:   s.isCodeShippedToMain,
+	})
+	s.DeliveryHandlers = steer.New(steer.Deps{
+		Storage:                             storage,
+		ShutdownCtx:                         ctx,
+		EventBus:                            func() *events.EventBus { return s.eventBus },
+		ScopeOn:                             s.cleanup.scopeOn,
+		RuleLProbe:                          s.cleanup.ruleLProbe,
+		AutoReopenAfterFailedReview:         s.AutoReopenAfterFailedReview,
+		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
+		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
+		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+	})
+	s.ReadHandlers = reads.New(reads.Deps{
+		Storage:              storage,
+		Engine:               engine,
+		EventBus:             func() *events.EventBus { return s.eventBus },
+		TokenData:            func() (tokens.TokenStoreReader, *tokens.PricingTable) { return s.tokenStore, s.pricing },
+		EnterpriseHosts:      s.EnterpriseHosts,
+		AttachDependencies:   s.attachDependencies,
+		AttachPRSet:          s.attachPRSet,
+		BuildCostLookup:      s.buildCostLookup,
+		CheckWorkStageBudget: s.checkWorkStageBudget,
+	})
+	s.TriageHandlers = triage.New(triage.Deps{
+		Storage:        storage,
+		Config:         cfg,
+		Engine:         engine,
+		ShutdownCtx:    ctx,
+		SessionCreator: creator,
+
+		EventBus:          func() *events.EventBus { return s.eventBus },
+		SessionStopper:    func() sessionports.SessionStopper { return s.sessionStopper },
+		AutonomousStarter: func() sessionports.AutonomousDriverStarter { return s.autonomousStarter },
+		PipelineEngine:    func() pipeline.PipelineEngine { return s.pipelineEngine },
+		LivenessEngine:    s.LivenessEngine,
+		ModelFamilies:     func() map[string]string { return s.modelFamilies },
+
+		BuildCostLookup:               s.buildCostLookup,
+		CreateBacklogItem:             s.CreateBacklogItem,
+		SpawnSessionFromItem:          s.SpawnSessionFromItem,
+		TombstoneOrphanTriageSessions: s.tombstoneOrphanTriageSessions,
+		MaybeSplitOversized:           s.maybeSplitOversized,
+		ResolveCodebaseWorkDir:        s.resolveCodebaseWorkDir,
+		GetWorkSessionDiffTruncated:   s.getWorkSessionDiffTruncated,
+		ArchiveItemWorkSessions:       s.archiveItemWorkSessions,
+		StampBaseCommit:               s.stampBaseCommit,
+		NotifyTransitionFailed:        s.notifyTransitionFailed,
+		IsCodeShippedToMain:           s.isCodeShippedToMain,
 	})
 	return s
 }
@@ -517,54 +469,6 @@ func (s *BacklogService) claimantHostID() string {
 		return ""
 	}
 	return id
-}
-
-// SetScrollbackManager wires in the scrollback manager used to write a searchable
-// session transcript file on the empty-diff codebase-read re-review path. Optional —
-// nil (the default) simply omits the "## Session Transcript" prompt section. Safe to
-// call concurrently with RPC handlers that read the scrollback manager.
-func (s *BacklogService) SetScrollbackManager(sm *scrollback.ScrollbackManager) {
-	s.scrollbackMu.Lock()
-	defer s.scrollbackMu.Unlock()
-	s.scrollbackManager = sm
-}
-
-// getScrollbackManager returns the current scrollback manager under a read lock.
-func (s *BacklogService) getScrollbackManager() *scrollback.ScrollbackManager {
-	s.scrollbackMu.RLock()
-	defer s.scrollbackMu.RUnlock()
-	return s.scrollbackManager
-}
-
-// SetCapabilityCheck overrides the codebase-read capability self-check instance.
-// Exposed for tests, which need a fresh (non-shared) instance to avoid the
-// package-level singleton's sync.Once making later tests observe an earlier test's
-// cached result. Production callers should rely on the default.
-func (s *BacklogService) SetCapabilityCheck(c *headless.CodebaseReadCapabilitySelfCheck) {
-	s.capabilityCheck = c
-}
-
-// SetTriageCleanupTimeout overrides the default timeout for TriggerTriage's
-// post-LLM-call DB writes. Exposed for tests; production callers should rely
-// on the default.
-func (s *BacklogService) SetTriageCleanupTimeout(d time.Duration) {
-	s.triageCleanupTimeout = d
-}
-
-// SetTriageCleanupContextFactory overrides how TriggerTriage creates the contexts for its
-// post-LLM-call DB writes. Exposed for tests; production callers should rely on the default.
-func (s *BacklogService) SetTriageCleanupContextFactory(f func() (context.Context, context.CancelFunc)) {
-	s.triageCleanupContextFn = f
-}
-
-// newTriageCleanupContext returns a fresh context bounding one batch of post-call persistence
-// writes. Callers must invoke it after the LLM call returns, never before: see the
-// triageCleanupTimeout field comment.
-func (s *BacklogService) newTriageCleanupContext() (context.Context, context.CancelFunc) {
-	if s.triageCleanupContextFn != nil {
-		return s.triageCleanupContextFn()
-	}
-	return context.WithTimeout(context.Background(), s.triageCleanupTimeout)
 }
 
 // SetPluginRegistry wires the item-source plugin registry, enabling TriggerSync.
@@ -600,23 +504,6 @@ func (s *BacklogService) SetStaleWorkInspector(i autonomysvc.StaleWorkInspector)
 // SetSessionStopper wires the optional session stopper used to kill orphaned sessions on re-triage.
 func (s *BacklogService) SetSessionStopper(stopper sessionports.SessionStopper) {
 	s.sessionStopper = stopper
-}
-
-// SetSessionSteerer wires the optional session steerer used to inject a
-// PR-fix problem description into an already-active session instead of
-// skipping the respawn outright.
-func (s *BacklogService) SetSessionSteerer(steerer sessionports.SessionSteerer) {
-	s.sessionSteerer = steerer
-}
-
-// GetSessionSteerer returns the wired SessionSteerer, or nil if
-// SetSessionSteerer was never called. Exists so server-package tests can
-// assert real bootstrap wiring (dependencies.go) without exposing the
-// field directly — mirrors SessionService.GetBacklogLifecycleListener's
-// wiring-test-support role (pre-mortem.md P2 #5: this is the first such
-// getter for this pattern on BacklogService).
-func (s *BacklogService) GetSessionSteerer() sessionports.SessionSteerer {
-	return s.sessionSteerer
 }
 
 // GetSessionStopper returns the wired SessionStopper, or nil. Added
@@ -920,10 +807,4 @@ func (s *BacklogService) checkWorkStageBudget(itemID string, thresholdUSD *float
 		return
 	}
 	log.WarningLog().Printf("[BudgetWarning] item=%s stage=work threshold=%.2f spent=%.2f", itemID, *thresholdUSD, totalCostUSD)
-}
-
-// SetReviewSpawnGuard wires the lifecycle listener's review-spawn guard into the
-// headless re-review paths (TriggerReReview, AutoRespawnReview).
-func (s *BacklogService) SetReviewSpawnGuard(g *session.ReviewSpawnGuard) {
-	s.reviewGuard = g
 }

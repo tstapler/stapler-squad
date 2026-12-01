@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
@@ -64,16 +65,28 @@ func sanitizeFilename(name string) string {
 		ext := filepath.Ext(name)
 		prefixLen := 100 - len(ext)
 		if prefixLen > 0 {
-			name = name[:prefixLen] + ext
+			name = truncateUTF8(name, prefixLen) + ext
 		} else {
 			// Extension itself is too long — truncate the whole thing.
-			name = name[:100]
+			name = truncateUTF8(name, 100)
 		}
 	}
 	if name == "" || name == "." || name == ".." {
 		name = "upload"
 	}
 	return name
+}
+
+// truncateUTF8 cuts s to at most n bytes without splitting a rune; a split rune is invalid
+// UTF-8 that macOS filesystems reject at create time.
+func truncateUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // +http: POST /api/v1/upload-image upload:file

@@ -1,0 +1,69 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "pisession",
+    srcs = [
+        "events.go",
+        "health.go",
+        "pi.go",
+        "status_source.go",
+        "status_source_metrics.go",
+        "testing.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/pisession",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//executor/safeexec",
+        "//log",
+        "//session/detection",
+        "//session/domain",
+        "//session/programkind",
+        "//session/statusmgr",
+        "//telemetry",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":pisession",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "pisession_test",
+    srcs = [
+        "events_internal_test.go",
+        "main_test.go",
+        "pi_test.go",
+        "status_source_metrics_test.go",
+        "status_source_test.go",
+    ],
+    embed = [":pisession"],
+    deps = [
+        "//executor/safeexec",
+        "//session/detection",
+        "//session/domain",
+        "//session/internal/fixturetest",
+        "//session/internal/sessiontest",
+        "//session/statusmgr",
+        "//testutil/wait",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_sdk_metric//metricdata",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

@@ -3,7 +3,9 @@ package ptydiscovery
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -83,7 +85,7 @@ func batchProcessStates(pids []int) map[int]PTYStatus {
 	cmd := safeexec.CommandContext(ctx, "ps", "-p", strings.Join(pidStrs, ","), "-o", "pid=,state=")
 	output, err := cmd.Output()
 	result := make(map[int]PTYStatus, len(pids))
-	if err == nil {
+	if psOutputUsable(ctx, err) {
 		for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
 			fields := strings.Fields(line)
 			if len(fields) < 2 {
@@ -103,6 +105,17 @@ func batchProcessStates(pids []int) map[int]PTYStatus {
 		}
 	}
 	return result
+}
+
+// psOutputUsable reports whether ps's stdout can be parsed. BSD ps (macOS) exits 1 when any
+// requested pid is gone, but still prints the rows for the live ones; a timeout or a failure
+// to start the command leaves nothing to parse.
+func psOutputUsable(ctx context.Context, err error) bool {
+	if err == nil {
+		return true
+	}
+	var exitErr *exec.ExitError
+	return ctx.Err() == nil && errors.As(err, &exitErr)
 }
 
 // parseProcessState maps a single-character ps state to PTYStatus.
@@ -140,7 +153,7 @@ func batchIsClaudeProcess(pids []int) map[int]bool {
 	defer cancel()
 	cmd := safeexec.CommandContext(ctx, "ps", "-p", strings.Join(pidStrs, ","), "-o", "pid=,command=")
 	output, err := cmd.Output()
-	if err != nil {
+	if !psOutputUsable(ctx, err) {
 		return nil
 	}
 	result := make(map[int]bool, len(pids))
