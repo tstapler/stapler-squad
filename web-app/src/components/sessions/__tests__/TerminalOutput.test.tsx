@@ -828,6 +828,36 @@ describe("TerminalOutput Epic 1.4 — scroll-forward client rendering", () => {
     });
   });
 
+  // The server can answer a forwarded scroll with a full-pane snapshot of the same
+  // page, which the stream manager reports through onFullSnapshot.
+  describe("full-pane snapshot while forwarded history is showing", () => {
+    const PAGE = "1866 1867 1868";
+
+    async function forwardThenSnapshot(outcome: ScrollForwardOutcome, snapshotText: string) {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await act(async () => {
+        callArgs.onAppScrollback(PAGE, outcome, "Claude Code", "fwd-1", ScrollBlockedReason.SCROLL_BLOCKED_REASON_UNSPECIFIED);
+      });
+      const onFullSnapshot = mockManagerState.instance.setOnFullSnapshot.mock.calls[0][0];
+      act(() => { onFullSnapshot(`\x1b[!p\x1b[2J\x1b[H${snapshotText}`); });
+    }
+
+    it("keeps the banner when the snapshot is the echo of that page", async () => {
+      await forwardThenSnapshot(ScrollForwardOutcome.DELIVERED, PAGE);
+      expect(screen.getByTestId("scroll-source-indicator")).toBeInTheDocument();
+    });
+
+    it("keeps the no-more-history line when the snapshot is the echo of that page", async () => {
+      await forwardThenSnapshot(ScrollForwardOutcome.AT_TOP, PAGE);
+      expect(screen.getByTestId("no-more-app-history")).toBeInTheDocument();
+    });
+
+    it("clears the banner when the snapshot shows different content", async () => {
+      await forwardThenSnapshot(ScrollForwardOutcome.DELIVERED, "a fresh live screen");
+      expect(screen.queryByTestId("scroll-source-indicator")).not.toBeInTheDocument();
+    });
+  });
+
   // ---- Story 1.4.3 (REQ-11/11b) — Blocked outcome toast ----
   describe("Story 1.4.3 — Blocked outcome toast", () => {
     it("shows the MULTIPLE_VIEWERS toast with the canonical 'another viewer' copy", async () => {

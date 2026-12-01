@@ -559,7 +559,10 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // Detect + clear on a full-pane replacement snapshot (ANSI_SNAPSHOT_PREFIX) — the
     // single spot this is handled; every write() call site (live output, the RESIZING
     // queue flush) benefits without needing its own check.
-    manager.setOnFullSnapshot(() => {
+    manager.setOnFullSnapshot((snapshot) => {
+      // The echo of our own scroll-forward can arrive as a snapshot; it replaces nothing.
+      const showingHistory = appScrollbackActiveRef.current || !hasMoreAppScrollbackRef.current;
+      if (showingHistory && echoGuard.isSelfEcho(snapshot)) return;
       resetScrollbackPaging();
       bumpConnectionEpoch();
       if (clearedAtRef.current !== null) {
@@ -612,7 +615,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     streamManagerRef.current = manager;
     return manager;
-  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef]);
+  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef, echoGuard]);
 
   const handleAppScrollbackFrame = useCallback((frame: AppScrollbackFrame) => {
     // Task 1.4.5b — the pill never persists past outcome delivery.
