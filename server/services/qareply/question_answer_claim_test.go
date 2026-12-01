@@ -98,7 +98,7 @@ func TestAnswerRouter_ShouldRecordTheSecondReply_WhenAStalePromptReplyCameFirst(
 // A holder gives up long before its claim can lapse and let a second writer in.
 func TestAttemptContext_ShouldEndWellBeforeTheClaimExpires(t *testing.T) {
 	t.Parallel()
-	ctx, cancel := attemptContext(context.Background())
+	ctx, cancel := attemptContext(context.Background(), 0)
 	defer cancel()
 
 	deadline, ok := ctx.Deadline()

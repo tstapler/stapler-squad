@@ -90,7 +90,7 @@ func (c *PaneReplyCore) sequenceAuditLine(in sequenceInput, inst *instance.Insta
 	return auditkit.AuditLine{
 		Kind: auditkit.AuditKindReply, ChangeID: uuid.NewString(),
 		SessionUUID: in.sessionUUID, SessionTitle: inst.Snapshot().Title,
-		QuestionID: in.questionID, ReplyID: in.replyID, OptionLabel: truncateRunes(in.summary, 80),
+		QuestionID: in.questionID, ReplyID: in.replyID, OptionLabel: truncateRunes(questionkit.RedactAnswer(in.summary), 80),
 		QuestionToken: questionkit.QuestionToken(in.question),
 		Listener:      facts.Refusal.Listener, PeerAddr: facts.Refusal.Peer, Host: facts.Refusal.Host, Origin: facts.Refusal.Origin,
 		UserAgent: facts.UserAgent, AuthMode: facts.Refusal.AuthMode,

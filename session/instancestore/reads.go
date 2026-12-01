@@ -35,7 +35,8 @@ func (i *Instances) GetClaudeConversationUUIDBySessionUUID(ctx context.Context, 
 // ConversationIDsFor maps each requested id that names a session, by UUID or by
 // title, to that session's Claude conversation UUID. Sessions with no
 // conversation, and ids that match nothing, are left out. When rows share an id
-// the unarchived, then newest, one wins (the order Storage.ListSessionRecords uses).
+// the unarchived, then newest, one wins (the order Storage.ListSessionRecords
+// uses), and an older row's conversation never stands in for it.
 func (i *Instances) ConversationIDsFor(ctx context.Context, ids []string) (map[string]string, error) {
 	out := make(map[string]string, len(ids))
 	if len(ids) == 0 {
@@ -53,13 +54,20 @@ func (i *Instances) ConversationIDsFor(ctx context.Context, ids []string) (map[s
 	for _, id := range ids {
 		wanted[id] = true
 	}
+	decided := make(map[string]bool, len(ids))
 	for _, row := range rows {
-		if row.Edges.ClaudeSession == nil || row.Edges.ClaudeSession.ClaudeSessionID == "" {
-			continue
+		conversation := ""
+		if row.Edges.ClaudeSession != nil {
+			conversation = row.Edges.ClaudeSession.ClaudeSessionID
 		}
 		for _, key := range []string{row.UUID, row.Title} {
-			if _, taken := out[key]; wanted[key] && !taken {
-				out[key] = row.Edges.ClaudeSession.ClaudeSessionID
+			if !wanted[key] || decided[key] {
+				continue
+			}
+			// The preferred row speaks for the id, even with no conversation.
+			decided[key] = true
+			if conversation != "" {
+				out[key] = conversation
 			}
 		}
 	}

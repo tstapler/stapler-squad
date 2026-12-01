@@ -95,12 +95,10 @@ func (r *HookReplyResolver) serve(ctx context.Context, row *domain.GuidanceReque
 	if len(qs) != 1 || qs[0].MultiSelect || qs[0].Text != asked.Question {
 		return nil
 	}
-	// The stored answer is redacted; the dialog shows, and Claude expects, the raw label.
-	i := slices.IndexFunc(asked.Labels, func(l string) bool { return l == row.Answer || questionkit.RedactAnswer(l) == row.Answer })
-	if i < 0 {
+	answer, ok := labelStoredAs(asked.Labels, row.Answer)
+	if !ok {
 		return nil
 	}
-	answer := asked.Labels[i]
 	key := rawQuestionText(toolInput)
 	if key == "" {
 		return nil
@@ -117,6 +115,22 @@ func (r *HookReplyResolver) serve(ctx context.Context, row *domain.GuidanceReque
 		r.acks.Sent(questionkit.SentDelivery{RowID: row.ID, SessionUUID: sessionUUID, Route: domain.DeliveryRouteHookReply})
 	}
 	return hookAllowWithAnswers(toolInput, map[string]string{key: answer})
+}
+
+// labelStoredAs finds the asked label (sanitised, not redacted) that the stored
+// answer was made from. Labels that store alike, such as two with different
+// secrets, cannot be told apart, so the match must be unique.
+func labelStoredAs(labels []string, stored string) (string, bool) {
+	var found []string
+	for _, l := range labels {
+		if l == stored || questionkit.StoredAnswerForm(l) == stored {
+			found = append(found, l)
+		}
+	}
+	if len(found) != 1 {
+		return "", false
+	}
+	return found[0], true
 }
 
 // rawQuestionText is the unmodified text of question 1: the answers object is

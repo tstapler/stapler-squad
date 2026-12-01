@@ -48,6 +48,7 @@ alias(
 go_test(
     name = "qareply_test",
     srcs = [
+        "attempt_deadline_test.go",
         "helpers_test.go",
         "hidden_question_reply_archived_test.go",
         "hidden_question_reply_test.go",

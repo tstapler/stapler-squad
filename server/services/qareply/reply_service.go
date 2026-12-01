@@ -48,6 +48,8 @@ type Service struct {
 	// rows and acks are the delivery record, installed by NewAnswerRouter.
 	rows questionkit.AnswerRows
 	acks questionkit.DeliverySink
+	// attemptTimeout overrides the per-attempt deadline in tests; zero is the default.
+	attemptTimeout time.Duration
 }
 
 // New builds the Reply machinery with the flag off.

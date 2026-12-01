@@ -803,6 +803,27 @@ func TestConversationIDsFor_should_AnswerToTheTitleAndTheUUID_OfASessionWithBoth
 	assert.Equal(t, map[string]string{"uuid-named": "conv-named"}, byUUID)
 }
 
+// The preferred row speaks for its id even with no conversation: an older row's
+// conversation is not its usage.
+func TestConversationIDsFor_should_NotFallBackToAnOlderRow_When_ThePreferredOneHasNoConversation(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, row := range []domain.InstanceData{
+		{Title: "older-with-conversation", UUID: "shared", CreatedAt: base, ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-old"}},
+		{Title: "newer-without", UUID: "shared", CreatedAt: base.Add(time.Hour)},
+	} {
+		row.Path, row.Program, row.Status, row.UpdatedAt = "/tmp/test", "claude", domain.Paused, row.CreatedAt
+		require.NoError(t, storage.CreateInstanceData(context.Background(), row))
+	}
+
+	got, err := storage.ConversationIDsFor(context.Background(), []string{"shared"})
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
 // Rows that share a UUID resolve to the one ListSessionRecords prefers.
 func TestConversationIDsFor_should_PreferTheNewestUnarchivedRow_When_UUIDsRepeat(t *testing.T) {
 	t.Parallel()

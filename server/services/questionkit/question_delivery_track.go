@@ -38,6 +38,12 @@ func RedactAnswer(answer string) string {
 	return redacted
 }
 
+// StoredAnswerForm is how a pane label reads once stored: the mirrored row's
+// options went through SanitizeNotificationText and then redaction.
+func StoredAnswerForm(label string) string {
+	return RedactAnswer(SanitizeNotificationText(label))
+}
+
 // AnswerRows is the slice of guidance storage the answer router reads and writes.
 type AnswerRows interface {
 	GetGuidanceRequest(ctx context.Context, id uuid.UUID) (*domain.GuidanceRequestData, error)
