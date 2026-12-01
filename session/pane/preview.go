@@ -42,8 +42,9 @@ func (t Terminal) Preview() (string, error) {
 	// approximation reconstructed from a raw byte stream. CapturePaneContent has
 	// a 1s TTL cache (see TmuxProcessManager), so preferring it here does not add
 	// a subprocess spawn on every poll tick.
-	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](t.host.WiredManager()); ok {
-		if content, err := t.host.WiredManager().CapturePaneContent(); err == nil {
+	mgr := t.host.WiredManager()
+	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](mgr); ok {
+		if content, err := mgr.CapturePaneContent(); err == nil {
 			return content, nil
 		}
 	}

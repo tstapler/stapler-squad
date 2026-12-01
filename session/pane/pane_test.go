@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,19 +15,20 @@ import (
 )
 
 type fakeHost struct {
-	Host     // unimplemented methods panic, so a test names what it reads
-	pm       proccontract.ProcessManager
-	gate     domain.Status
-	snap     domain.InstanceSnapshot
-	tail     string
-	hasTail  bool
-	recorded []string
-	altSets  []bool
+	Host      // unimplemented methods panic, so a test names what it reads
+	pm        proccontract.ProcessManager
+	gate      domain.Status
+	snap      domain.InstanceSnapshot
+	tail      string
+	hasTail   bool
+	unstarted bool
+	recorded  []string
+	altSets   []bool
 }
 
 func (h *fakeHost) Manager() proccontract.ProcessManager      { return h.pm }
 func (h *fakeHost) WiredManager() proccontract.ProcessManager { return h.pm }
-func (h *fakeHost) Started() bool                             { return true }
+func (h *fakeHost) Started() bool                             { return !h.unstarted }
 func (h *fakeHost) Gate() domain.Status                       { return h.gate }
 func (h *fakeHost) Snapshot() *domain.InstanceSnapshot        { return &h.snap }
 func (h *fakeHost) RecentOutput(int) ([]byte, bool)           { return []byte(h.tail), h.hasTail }
@@ -41,6 +43,17 @@ type fakePM struct {
 	content    string
 	captureErr error
 	redrawAlt  bool
+	sent       *[]string
+}
+
+func (p fakePM) SendKeys(keys string) (int, error) {
+	*p.sent = append(*p.sent, "SendKeys")
+	return len(keys), nil
+}
+
+func (p fakePM) SendInputViaControlMode(context.Context, []byte) error {
+	*p.sent = append(*p.sent, "SendInputViaControlMode")
+	return nil
 }
 
 func (p fakePM) IsAlive() bool                       { return true }
@@ -113,8 +126,86 @@ func TestCapturePaneRedraw_should_SyncTheAltScreenFlag_OnlyWhenStale(t *testing.
 	}
 }
 
-func TestSendKeys_should_Refuse_When_Paused(t *testing.T) {
+func TestInputPrimitives_should_RefuseBeforeTouchingThePane_When_PausedOrNotStarted(t *testing.T) {
 	t.Parallel()
-	err := New(&fakeHost{gate: domain.Paused}).SendKeys("x")
-	assert.ErrorContains(t, err, "paused")
+	inputs := map[string]func(Terminal) error{
+		"SendKeys":  func(tm Terminal) error { return tm.SendKeys("x") },
+		"SendKeysN": func(tm Terminal) error { _, err := tm.SendKeysN("x"); return err },
+		"SendInputViaControlMode": func(tm Terminal) error {
+			return tm.SendInputViaControlMode(context.Background(), []byte("x"))
+		},
+	}
+	for name, send := range inputs {
+		for state, host := range map[string]func(sent *[]string) *fakeHost{
+			"paused":      func(sent *[]string) *fakeHost { return &fakeHost{pm: fakePM{sent: sent}, gate: domain.Paused} },
+			"not started": func(sent *[]string) *fakeHost { return &fakeHost{pm: fakePM{sent: sent}, unstarted: true} },
+		} {
+			t.Run(name+"/"+state, func(t *testing.T) {
+				t.Parallel()
+				var sent []string
+				assert.Error(t, send(New(host(&sent))))
+				assert.Empty(t, sent, "a refused input must not reach the pane")
+			})
+		}
+		t.Run(name+"/active", func(t *testing.T) {
+			t.Parallel()
+			var sent []string
+			require.NoError(t, send(New(&fakeHost{pm: fakePM{sent: &sent}, gate: domain.Active})))
+			assert.Len(t, sent, 1)
+		})
+	}
+}
+
+func TestWriteToPTY_should_Refuse_When_NotStarted(t *testing.T) {
+	t.Parallel()
+	var sent []string
+	_, err := New(&fakeHost{pm: fakePM{sent: &sent}, unstarted: true}).WriteToPTY([]byte("x"))
+	assert.Error(t, err)
+	assert.Empty(t, sent)
+
+	n, err := New(&fakeHost{pm: fakePM{sent: &sent}}).WriteToPTY([]byte("xy"))
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.Equal(t, []string{"SendKeys"}, sent)
+}
+
+type adoptingPM struct {
+	fakePM
+	err error
+}
+
+func (p adoptingPM) AdoptForViewing(context.Context) error { return p.err }
+
+func TestPrepareRetainedTerminalView_should_NeverEnterTheRestorePath_ForAnArchivedView(t *testing.T) {
+	t.Parallel()
+	archivedAt := time.Now()
+	adoptErr := errors.New("adopt failed")
+	cases := map[string]struct {
+		pm          proccontract.ProcessManager
+		status      domain.Status
+		archived    bool
+		wantHandled bool
+		wantErr     error
+	}{
+		"archived, backend cannot adopt":     {fakePM{}, domain.Active, true, true, nil},
+		"stopped, backend cannot adopt":      {fakePM{}, domain.Stopped, false, false, nil},
+		"active and live":                    {adoptingPM{err: adoptErr}, domain.Active, false, false, nil},
+		"archived, adopted":                  {adoptingPM{}, domain.Active, true, true, nil},
+		"stopped, adopt failure is returned": {adoptingPM{err: adoptErr}, domain.Stopped, false, true, adoptErr},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			host := &fakeHost{pm: tc.pm}
+			host.snap.Status = tc.status
+			if tc.archived {
+				host.snap.ArchivedAt = &archivedAt
+			}
+
+			handled, err := New(host).PrepareRetainedTerminalView(context.Background())
+
+			assert.Equal(t, tc.wantHandled, handled)
+			assert.ErrorIs(t, err, tc.wantErr)
+		})
+	}
 }

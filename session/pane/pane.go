@@ -13,8 +13,8 @@ import (
 type Host interface {
 	// Manager returns the process manager, building the default backend if none is wired.
 	Manager() proccontract.ProcessManager
-	// WiredManager returns the process manager as it is, without the lock or the lazy
-	// build; capability probes use it and treat nil as "not capable".
+	// WiredManager returns the process manager as wired, without the lazy build; capability
+	// probes use it and treat nil as "not capable".
 	WiredManager() proccontract.ProcessManager
 	Started() bool
 	// Gate is the status the I/O gates read; it never waits on the session's lock.

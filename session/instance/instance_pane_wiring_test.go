@@ -39,9 +39,28 @@ func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 	assert.Equal(t, proccontract.LocalTarget{}, host.ExecutionTarget())
 
 	inst.started.Store(false)
-	inst.AutoYes = false
 	assert.False(t, host.Started())
-	assert.False(t, host.AutoYes())
+
+	plain := &Instance{Title: "plain"}
+	assert.False(t, paneHost{plain}.AutoYes())
+}
+
+func TestPaneHost_should_WaitForTheRestartSwap_When_ProbingTheManager(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "probe"}
+	inst.processManager = meaningfulPM{}
+	inst.pmMu.Lock()
+	got := make(chan proccontract.ProcessManager, 1)
+	go func() { got <- paneHost{inst}.WiredManager() }()
+
+	select {
+	case <-got:
+		t.Fatal("the probe read the manager while a restart held pmMu")
+	case <-time.After(50 * time.Millisecond):
+	}
+	inst.pmMu.Unlock()
+
+	assert.NotNil(t, <-got)
 }
 
 func TestPaneHost_should_LeaveAnUnwiredManagerNil_When_OnlyProbed(t *testing.T) {

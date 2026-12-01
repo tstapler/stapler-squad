@@ -170,7 +170,7 @@ func (i *Instance) CaptureCurrentState() error {
 		return nil
 	}
 	path, err := func() (string, error) {
-		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.processManager)
+		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.wiredManager())
 		if !ok {
 			return "", nil
 		}

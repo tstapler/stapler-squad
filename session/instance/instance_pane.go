@@ -22,14 +22,21 @@ var _ pane.Host = paneHost{}
 
 func (h paneHost) Manager() proccontract.ProcessManager { return h.i.pm() }
 
-// WiredManager is the unlocked field read the capability probes have always used.
-func (h paneHost) WiredManager() proccontract.ProcessManager { return h.i.processManager }
+// WiredManager reads the field under pmMu, so a restart's swap is never observed half-made, and
+// does not build the default backend.
+func (h paneHost) WiredManager() proccontract.ProcessManager { return h.i.wiredManager() }
+
+func (i *Instance) wiredManager() proccontract.ProcessManager {
+	i.pmMu.Lock()
+	defer i.pmMu.Unlock()
+	return i.processManager
+}
 
 func (h paneHost) Started() bool       { return h.i.started.Load() }
 func (h paneHost) Gate() domain.Status { return h.i.gateStatus() }
-func (h paneHost) Title() string       { return h.i.Title }
-func (h paneHost) UUID() string        { return h.i.UUID }
-func (h paneHost) AutoYes() bool       { return h.i.AutoYes }
+func (h paneHost) Title() string       { return h.i.Snapshot().Title }
+func (h paneHost) UUID() string        { return h.i.Snapshot().UUID }
+func (h paneHost) AutoYes() bool       { return h.i.Snapshot().AutoYes }
 
 func (h paneHost) Snapshot() *domain.InstanceSnapshot { return h.i.Snapshot() }
 

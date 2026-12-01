@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -57,4 +58,18 @@ func TestInstanceHubController_should_ExposeTheEscapeAnalyticsSource(t *testing.
 	assert.Zero(t, source.GetTotalBytesWritten())
 	assert.Same(t, inst, hubInstance(newInstanceHubController(inst)))
 	assert.Nil(t, hubInstance(&fakeSessionController{}))
+}
+
+// A controller that is not an instanceHubController gets no output observer, so a
+// bare Terminal passed to the registry would silently drop Stage 2 escape analytics.
+func TestEscapeAnalyticsHubOptions_should_InstallAnObserver_OnlyForTheInstanceController(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewStartedInstanceForTest(t, "hub-options", hubFeedPM{})
+	registry := streamhub.NewTapRegistry(streamhub.TapRegistryOptions{})
+
+	withInstance := escapeAnalyticsHubOptions(registry, "hub-options", newInstanceHubController(inst))
+	bareTerminal := escapeAnalyticsHubOptions(registry, "hub-options", inst.Terminal())
+
+	assert.Len(t, withInstance, 2, "capture tap plus output observer")
+	assert.Len(t, bareTerminal, 1, "capture tap only")
 }

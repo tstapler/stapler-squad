@@ -275,7 +275,7 @@ func (i *Instance) IsRemote() bool {
 
 // SetTmuxSession sets the tmux session for testing purposes.
 func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
-	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.processManager); ok {
+	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.wiredManager()); ok {
 		a.SetTmuxSession(session)
 	}
 	i.started.Store(session != nil)
