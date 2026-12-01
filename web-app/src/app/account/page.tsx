@@ -104,8 +104,8 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
           />
           {error && <p className={s.errorText}>{error}</p>}
           <div className={s.modalActions}>
-            <button className={s.ghostButton} onClick={onClose}>Cancel</button>
-            <button className={s.primaryButton} onClick={generate} disabled={loading}>
+            <button className={s.ghostButton} onClick={onClose}>{/* analytics-exempt */}Cancel</button>
+            <button className={s.primaryButton} onClick={generate} disabled={loading}>{/* analytics-exempt */}
               {loading ? "Generating…" : "Generate Invite"}
             </button>
           </div>
@@ -169,7 +169,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
                   <span className={s.urlText} title={invite.registration_url}>
                     {invite.registration_url}
                   </span>
-                  <button className={s.ghostButton} onClick={copyUrl}>
+                  <button className={s.ghostButton} onClick={copyUrl}>{/* analytics-exempt */}
                     {copied ? "Copied!" : "Copy"}
                   </button>
                 </div>
@@ -177,7 +177,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
                 <button
                   className={`${s.ghostButton} ${s.urlShowButton}`}
                   onClick={() => setShowUrl(true)}
-                >
+                >{/* analytics-exempt */}
                   Can&rsquo;t scan? Show URL
                 </button>
               )}
@@ -186,10 +186,10 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
         </ol>
 
         <div className={s.modalActions}>
-          <button className={s.ghostButton} onClick={() => { setInvite(null); setLabel(""); }}>
+          <button className={s.ghostButton} onClick={() => { setInvite(null); setLabel(""); }}>{/* analytics-exempt */}
             Regenerate
           </button>
-          <button className={s.primaryButton} onClick={() => { onSuccess(); onClose(); }}>
+          <button className={s.primaryButton} onClick={() => { onSuccess(); onClose(); }}>{/* analytics-exempt */}
             Done
           </button>
         </div>
@@ -224,8 +224,8 @@ function RevokeConfirmDialog({
           </p>
         )}
         <div className={s.modalActions}>
-          <button className={s.ghostButton} onClick={onCancel}>Cancel</button>
-          <button className={s.dangerButton} onClick={onConfirm}>
+          <button className={s.ghostButton} onClick={onCancel}>{/* analytics-exempt */}Cancel</button>
+          <button className={s.dangerButton} onClick={onConfirm}>{/* analytics-exempt */}
             {isLast ? "Revoke and lock out" : "Revoke"}
           </button>
         </div>
@@ -247,7 +247,7 @@ function CredentialRow({
 }) {
   const createdAt = cred.created_at
     ? new Date(cred.created_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
-    : "Unknown";
+    : "Unknown date";
   const lastUsed = cred.last_used_at
     ? new Date(cred.last_used_at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
     : "Never";
@@ -260,7 +260,7 @@ function CredentialRow({
           Registered {createdAt} · Last used {lastUsed}
         </span>
       </div>
-      <button className={s.dangerButton} onClick={() => onRevoke(cred)} title="Revoke this passkey">
+      <button className={s.dangerButton} onClick={() => onRevoke(cred)} title="Revoke this passkey">{/* analytics-exempt */}
         Revoke
       </button>
     </div>
@@ -365,7 +365,7 @@ export default function AccountPage() {
         )}
 
         <div>
-          <button className={s.primaryButton} onClick={() => setShowAddModal(true)}>
+          <button className={s.primaryButton} onClick={() => setShowAddModal(true)}>{/* analytics-exempt */}
             Add New Device
           </button>
         </div>

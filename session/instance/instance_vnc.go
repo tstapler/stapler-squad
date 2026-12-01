@@ -80,7 +80,7 @@ func (i *Instance) startVNCDisplay(ctx context.Context) {
 
 // startVNCServer starts x11vnc and the window tracker goroutine.
 // Called AFTER tmuxManager.Start() so the agent already has DISPLAY in its
-// environment from the new-session injection done in start(). Non-fatal.
+// environment from the new-session injection done in startLocked. Non-fatal.
 func (i *Instance) startVNCServer(ctx context.Context) {
 	if i.vncManager == nil {
 		return

@@ -3,7 +3,7 @@ package session
 // instance_tagging_race_test.go holds the two -race regression tests plan.md's Story 3.3.1
 // and Story 3.3.2 both call for explicitly: proof that the fixpoint hook's field
 // reads/writes never race a concurrent reader, and that ReclassifyTagsAfterCreate's fresh
-// i.mu.Lock() (not setupFirstTimeWorktree's startMu) is what protects Tags/RuleTagProvenance
+// i.mu.Lock() is what protects Tags/RuleTagProvenance
 // on the new-session-creation path. Run with `go test -race`.
 
 import (
@@ -68,8 +68,8 @@ func TestReclassifyTagsLocked_should_NotRace_When_SetterAndGetTagsRunConcurrentl
 }
 
 // TestReclassifyTagsAfterCreate_should_AcquireOwnLock_When_CalledConcurrentlyWithGetTags proves
-// ReclassifyTagsAfterCreate acquires i.mu itself rather than assuming setupFirstTimeWorktree's
-// startMu covers Tags/RuleTagProvenance (Story 3.3.2's lock-boundary correctness): a real
+// ReclassifyTagsAfterCreate acquires i.mu itself for Tags/RuleTagProvenance
+// (Story 3.3.2's lock-boundary correctness): a real
 // Start() (which runs setupFirstTimeWorktree() then ReclassifyTagsAfterCreate()) races against
 // a separate goroutine hammering GetTags()/Snapshot() throughout. `-race` must report clean.
 func TestReclassifyTagsAfterCreate_should_AcquireOwnLock_When_CalledConcurrentlyWithGetTags(t *testing.T) {
@@ -83,7 +83,7 @@ func TestReclassifyTagsAfterCreate_should_AcquireOwnLock_When_CalledConcurrently
 	projectDir := base + "/lock-order-race-project"
 
 	title := fmt.Sprintf("test-tag-lock-order-race-%d", time.Now().UnixNano())
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             projectDir,
 		Program:          "sleep 300",

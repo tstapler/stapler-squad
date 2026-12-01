@@ -6,7 +6,8 @@ const HOUR = 3600;
 export const COUNTDOWN_MAX_SECONDS = 48 * HOUR;
 export { SOON_SECONDS } from "./expiryWarning";
 
-export const AUTH_MENU_ID = "auth-menu";
+/** Marks the header/drawer chip so other components can return focus to it (the menu id is per-instance). */
+export const AUTH_CHIP_SELECTOR = "button[data-auth-chip]";
 
 export function methodLabel(method: AuthMethod | undefined): { long: string; short: string | null } {
   switch (method) {

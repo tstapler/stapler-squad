@@ -1,4 +1,4 @@
-package backlogsvc
+package backlogkernel
 
 import (
 	"testing"
@@ -12,17 +12,17 @@ import (
 
 func TestPinnedStageModel_should_PinOnlyClaudeWithoutModeModel(t *testing.T) {
 	svctest.WithIsolatedStateDir(t)
-	assert.Equal(t, "family:sonnet", pinnedStageModel(stagecfg.StageRoleReview, "", ""))
-	assert.Equal(t, "family:sonnet", pinnedStageModel(stagecfg.StageRoleReview, "claude", ""))
-	assert.Equal(t, "family:opus", pinnedStageModel(stagecfg.StageRoleReview, "", "family:opus"), "mode pin wins")
+	assert.Equal(t, "family:sonnet", PinnedStageModel(stagecfg.StageRoleReview, "", ""))
+	assert.Equal(t, "family:sonnet", PinnedStageModel(stagecfg.StageRoleReview, "claude", ""))
+	assert.Equal(t, "family:opus", PinnedStageModel(stagecfg.StageRoleReview, "", "family:opus"), "mode pin wins")
 	for _, prog := range []string{"agy", "gemini", "proxy-claude"} {
-		assert.Empty(t, pinnedStageModel(stagecfg.StageRoleReview, prog, ""), prog)
+		assert.Empty(t, PinnedStageModel(stagecfg.StageRoleReview, prog, ""), prog)
 	}
 }
 
 func TestPinnedWorkStageModel_should_SkipWhenExecutorProgramNotClaude(t *testing.T) {
 	svctest.WithIsolatedStateDir(t)
-	assert.Empty(t, pinnedWorkStageModel(t.TempDir(), "agy", ""))
+	assert.Empty(t, PinnedWorkStageModel(t.TempDir(), "agy", ""))
 }
 
 func TestPinnedWorkStageModel_should_PinOnlyWhenDefaultProgramIsBareClaude(t *testing.T) {
@@ -33,12 +33,12 @@ func TestPinnedWorkStageModel_should_PinOnlyWhenDefaultProgramIsBareClaude(t *te
 	cfg.DefaultProgram = "claude"
 	cfg.SessionDefaults.Program = ""
 	require.NoError(t, config.SaveConfig(cfg))
-	assert.Equal(t, "family:sonnet", pinnedWorkStageModel(repo, "", ""))
-	assert.Equal(t, "family:opus", pinnedWorkStageModel(repo, "", "family:opus"), "mode pin wins")
+	assert.Equal(t, "family:sonnet", PinnedWorkStageModel(repo, "", ""))
+	assert.Equal(t, "family:opus", PinnedWorkStageModel(repo, "", "family:opus"), "mode pin wins")
 
 	for _, prog := range []string{"proxy-claude", "claude --dangerously-skip-permissions", "agy"} {
 		cfg.DefaultProgram = prog
 		require.NoError(t, config.SaveConfig(cfg))
-		assert.Empty(t, pinnedWorkStageModel(repo, "", ""), "default program %q must not be pinned", prog)
+		assert.Empty(t, PinnedWorkStageModel(repo, "", ""), "default program %q must not be pinned", prog)
 	}
 }

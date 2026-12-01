@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock } from "lucide-react";
 import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
-import { AUTH_MENU_ID, clockTime, expiryDate, hasCountdown } from "@/lib/auth/sessionDisplay";
+import { AUTH_CHIP_SELECTOR, clockTime, expiryDate, hasCountdown } from "@/lib/auth/sessionDisplay";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { visuallyHidden } from "@/styles/a11y.css";
 import { SignInCommand } from "./SignInCommand";
@@ -81,7 +81,7 @@ export function ExpiryBanner() {
     setDismissed((prev) => new Set(prev).add(threshold));
     if (!hadFocus) return;
     // The chip is not rendered below 900px; the main region is the next sensible home for focus.
-    (document.querySelector<HTMLElement>(`button[aria-controls="${AUTH_MENU_ID}"]`) ?? document.getElementById("main-content"))?.focus();
+    (document.querySelector<HTMLElement>(AUTH_CHIP_SELECTOR) ?? document.getElementById("main-content"))?.focus();
   }, [threshold]);
 
   return (

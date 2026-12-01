@@ -48,7 +48,8 @@ describe("AuthIndicator chip", () => {
 
     const button = screen.getByRole("button", { name: NAME_42 });
     expect(button).toHaveAttribute("aria-expanded", "false");
-    expect(button).toHaveAttribute("aria-controls", "auth-menu");
+    expect(button.getAttribute("aria-controls")).toBeTruthy();
+    expect(document.getElementById(button.getAttribute("aria-controls") ?? "")).toHaveAttribute("aria-label", "Session");
     expect(button).not.toHaveAttribute("aria-haspopup");
     expect(button).toHaveTextContent("42m");
     expect(screen.queryByRole("menu")).toBeNull();
@@ -319,6 +320,55 @@ describe("AuthIndicator drawer variant", () => {
     fireEvent.click(chip());
     fireEvent.mouseDown(screen.getByRole("group", { name: "Session" }));
     expect(chip()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("AuthIndicator_should_TabChipToPanelAndBackAndOut_When_DrawerOpen", async () => {
+    const user = userEvent.setup();
+    mockAuth = signedIn({ expiresInSeconds: 540 });
+    render(<DrawerHarness />);
+    await user.click(chip());
+    act(() => chip().focus());
+
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Session ends soon. Show sign-in command" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(chip()).toHaveFocus();
+
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("link", { name: "Account" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Sign out" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "elsewhere" })).toHaveFocus();
+    expect(chip()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("AuthIndicator_should_ReturnFocusToChip_When_TabOutHasNoNextStop", async () => {
+    const user = userEvent.setup();
+    render(
+      <SessionClockProvider expiresInSeconds={mockAuth.expiresInSeconds} anchorKey={1} confirm={async () => true}>
+        <AuthIndicator variant="drawer" />
+      </SessionClockProvider>,
+    );
+    await user.click(chip());
+    act(() => chip().focus());
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(chip()).toHaveFocus();
+    expect(chip()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("AuthIndicator_should_GiveEachInstanceItsOwnMenuId_When_RenderedTwice", () => {
+    render(
+      <SessionClockProvider expiresInSeconds={mockAuth.expiresInSeconds} anchorKey={1} confirm={async () => true}>
+        <AuthIndicator />
+        <AuthIndicator variant="drawer" />
+      </SessionClockProvider>,
+    );
+    const ids = screen.getAllByRole("button", { name: /Open account menu/ }).map((b) => b.getAttribute("aria-controls"));
+    expect(new Set(ids).size).toBe(2);
   });
 
   it("AuthIndicator_should_KeepAccessibleName_When_CompactIconOnly", () => {

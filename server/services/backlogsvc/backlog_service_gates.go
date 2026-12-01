@@ -17,32 +17,15 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
-	"github.com/tstapler/stapler-squad/session/stagecfg"
 )
-
-// gateSatisfactionToProto converts a session.GateSatisfactionData to its
-// proto representation.
-func gateSatisfactionToProto(rec *stagecfg.GateSatisfactionData) *sessionv1.GateSatisfactionRecord {
-	out := &sessionv1.GateSatisfactionRecord{
-		Id:          rec.ID.String(),
-		ItemId:      rec.ItemID.String(),
-		GateId:      rec.GateID.String(),
-		Satisfied:   rec.Satisfied,
-		SatisfiedBy: rec.SatisfiedBy,
-		CreatedAt:   timestamppb.New(rec.CreatedAt),
-	}
-	if rec.SatisfiedAt != nil {
-		out.SatisfiedAt = timestamppb.New(*rec.SatisfiedAt)
-	}
-	return out
-}
 
 // RecordGateApproval records one explicit approve/reject decision for a
 // human_approval-kind gate (Epic 2.4, Story 2.4.1; reject semantics added by
@@ -81,20 +64,8 @@ func (s *BacklogService) RecordGateApproval(
 	}
 
 	return connect.NewResponse(&sessionv1.RecordGateApprovalResponse{
-		Record: gateSatisfactionToProto(record),
+		Record: backlogproto.GateSatisfactionToProto(record),
 	}), nil
-}
-
-// gateStatusToProto converts a session.GateStatus to its proto representation.
-func gateStatusToProto(g domain.GateStatus) *sessionv1.GateStatus {
-	return &sessionv1.GateStatus{
-		GateId:      g.GateID,
-		Kind:        string(g.Kind),
-		Satisfied:   g.Satisfied,
-		Description: g.Description,
-		ActionHint:  g.ActionHint,
-		ConfigError: g.ConfigError,
-	}
 }
 
 // GetPendingGates previews which gates (if any) block item_id from
@@ -135,7 +106,7 @@ func (s *BacklogService) GetPendingGates(
 
 	protoGates := make([]*sessionv1.GateStatus, 0, len(gates))
 	for _, g := range gates {
-		protoGates = append(protoGates, gateStatusToProto(g))
+		protoGates = append(protoGates, backlogproto.GateStatusToProto(g))
 	}
 
 	return connect.NewResponse(&sessionv1.GetPendingGatesResponse{Gates: protoGates}), nil
@@ -189,6 +160,6 @@ func (s *BacklogService) buildGuardInput(
 	guardInput.OverallOutcome = overallOutcome
 	guardInput.HasUnshippedCode = hasUnshippedCode
 	guardInput.HasUnresolvedBlockers = hasUnresolvedBlockers && blockersErr == nil
-	guardInput.PlanArtifactsPathMissing = planArtifactsPathMissing(item, to)
+	guardInput.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, to)
 	return guardInput, blockersErr
 }

@@ -191,6 +191,7 @@ go_test(
         "instance_rename_test.go",
         "instance_scroll_forward_test.go",
         "instance_serialization_test.go",
+        "instance_start_path_test.go",
         "instance_state_test.go",
         "instance_status_gate_test.go",
         "instance_status_race_test.go",
