@@ -108,6 +108,17 @@ describe("AuthIndicator chip", () => {
     expect(screen.queryByText("Couldn't refresh. Showing the last known time.")).toBeNull();
   });
 
+  it("AuthIndicator_should_ShowSignedOutWithWarningIcon_When_ClockReachesZero", () => {
+    mockAuth = signedIn({ expiresInSeconds: 0 });
+
+    render(<Harness />);
+
+    expect(chip()).toHaveTextContent("Signed out");
+    expect(chip()).not.toHaveTextContent("Expires soon");
+    expect(chip()).toHaveAccessibleName("Signed out. Open account menu");
+    expect(chip().className).toContain("chipWarning");
+  });
+
   it("ux30_should_NotMutateWithin59sAndHaveNoAriaLiveAncestor_When_FakeTimers", () => {
     jest.useFakeTimers();
     try {

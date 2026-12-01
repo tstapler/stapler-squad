@@ -103,21 +103,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const lastFetchAt = useRef<number | null>(null);
   const channel = useRef<AuthChannel | null>(null);
 
-  /** Fetches status and resolves to its `authenticated`, or undefined when the fetch failed. */
-  const fetchStatus = useCallback(async (): Promise<boolean | undefined> => {
+  const inFlightFetch = useRef<Promise<boolean | undefined> | null>(null);
+
+  /**
+   * Fetches status and resolves to its `authenticated`, or undefined when the fetch failed. Callers that
+   * overlap (focus refresh, expiry banner, clock confirm on wake) share one request.
+   */
+  const fetchStatus = useCallback((): Promise<boolean | undefined> => {
+    if (inFlightFetch.current) return inFlightFetch.current;
     lastFetchAt.current = performance.now();
-    try {
-      const status = await getAuthStatus();
-      if (status.authenticated) markSessionAuthenticated();
-      setState(stateFromStatus(status));
-      setFetchCount((n) => n + 1);
-      return status.authenticated;
-    } catch (err) {
-      // A failed fetch says nothing about whether auth is on: keep the last known state.
-      const errorKind = err instanceof AuthStatusError ? err.kind : "network";
-      setState((prev) => ({ ...prev, loading: false, loadState: "error", errorKind }));
-      return undefined;
-    }
+    const run = (async (): Promise<boolean | undefined> => {
+      try {
+        const status = await getAuthStatus();
+        if (status.authenticated) markSessionAuthenticated();
+        setState(stateFromStatus(status));
+        setFetchCount((n) => n + 1);
+        return status.authenticated;
+      } catch (err) {
+        // A failed fetch says nothing about whether auth is on: keep the last known state.
+        const errorKind = err instanceof AuthStatusError ? err.kind : "network";
+        setState((prev) => ({ ...prev, loading: false, loadState: "error", errorKind }));
+        return undefined;
+      }
+    })().finally(() => {
+      inFlightFetch.current = null;
+    });
+    inFlightFetch.current = run;
+    return run;
   }, []);
 
   const refresh = useCallback(() => fetchStatus(), [fetchStatus]);

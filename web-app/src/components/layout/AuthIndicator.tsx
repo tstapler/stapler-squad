@@ -9,6 +9,7 @@ import { SignInCommand } from "@/components/auth/SignInCommand";
 import { useSignOut } from "@/components/auth/useSignOut";
 import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
 import {
+  AUTH_MENU_ID,
   SOON_SECONDS,
   chipTime,
   clockTime,
@@ -22,7 +23,6 @@ import { useAuth } from "@/lib/contexts/AuthContext";
 import { routes } from "@/lib/routes";
 import * as styles from "./AuthIndicator.css";
 
-const MENU_ID = "auth-menu";
 const STALE_NAME = "connection check failed, showing last known time";
 
 /** Header chip showing how you are signed in and for how long, with a disclosure menu (Account, Sign out). */
@@ -49,15 +49,18 @@ export function AuthIndicator() {
   if (!settled) return <span className={styles.placeholder} aria-hidden="true" data-testid="auth-chip-placeholder" />;
   if (!authEnabled || !authenticated) return null;
 
-  const stale = loadState === "error";
+  const stale = loadState === "error" && hasLoaded === true;
   const label = methodLabel(method);
   const live = expiresInSeconds === undefined ? undefined : remainingSeconds;
   const counting = hasCountdown(method, live);
+  const ended = counting && live === 0;
   const soon = counting && live <= SOON_SECONDS;
 
   const withMethod = method === "unknown" || method === undefined ? "Signed in" : `Signed in with ${label.long === "Sign-in link" ? "sign-in link" : label.long}`;
-  const name = `${withMethod}${counting ? `, expires in ${spokenTime(live)}` : ""}. Open account menu${stale ? `, ${STALE_NAME}` : ""}`;
-  const text = counting ? chipTime(live) : "Signed in";
+  const name = ended
+    ? `Signed out. Open account menu${stale ? `, ${STALE_NAME}` : ""}`
+    : `${withMethod}${counting ? `, expires in ${spokenTime(live)}` : ""}. Open account menu${stale ? `, ${STALE_NAME}` : ""}`;
+  const text = ended ? "Signed out" : counting ? chipTime(live) : "Signed in";
 
   const close = (returnFocus: boolean) => {
     setOpen(false);
@@ -86,16 +89,16 @@ export function AuthIndicator() {
         className={`${styles.chip} ${soon ? styles.chipWarning : ""}`}
         aria-label={name}
         aria-expanded={open}
-        aria-controls={MENU_ID}
+        aria-controls={AUTH_MENU_ID}
         onClick={() => setOpen((o) => !o)}
       >
         {/* analytics-exempt */}
         {soon ? <AlertTriangle size={14} aria-hidden="true" /> : counting ? <Clock size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
         <span>{text}</span>
-        {soon && <span>Expires soon</span>}
+        {soon && !ended && <span>Expires soon</span>}
         {stale && <span className={styles.staleDot} aria-hidden="true" />}
       </button>
-      <div id={MENU_ID} role="group" aria-label="Session" className={styles.panel} hidden={!open}>
+      <div id={AUTH_MENU_ID} role="group" aria-label="Session" className={styles.panel} hidden={!open}>
         <p className={styles.panelTitle}>Signed in</p>
         <p className={styles.panelLine}>Method: {label.long}</p>
         {counting && <p className={styles.panelLine}>{`Expires ${clockTime(expiryDate(live))} (in ${shortTime(live)})`}</p>}

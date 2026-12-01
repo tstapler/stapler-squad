@@ -108,6 +108,22 @@ describe("ExpiryBanner", () => {
     expect(screen.getByRole("button", { name: "chip" })).toHaveFocus();
   });
 
+  it("ux40_should_MoveFocusToMain_When_DismissHadFocusAndChipIsNotRendered", () => {
+    render(
+      <>
+        <main id="main-content" tabIndex={-1} />
+        <Banner />
+      </>,
+    );
+    advance(100);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+
+    fireEvent.click(dismiss);
+
+    expect(document.getElementById("main-content")).toHaveFocus();
+  });
+
   it("ux41_should_ExpandCommandEqualToSignInCommand_When_ShowCommandPressed", () => {
     render(<Banner />);
     advance(100);
