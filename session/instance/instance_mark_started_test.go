@@ -114,7 +114,7 @@ func TestMarkStartedIfTmuxAlive_should_SerializeWithConcurrentStart_When_BothCal
 	fixturetest.CheckTmuxAvailable(t)
 
 	title := fmt.Sprintf("test-mark-started-race-%d", time.Now().UnixNano())
-	inst, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          "sleep 300",
