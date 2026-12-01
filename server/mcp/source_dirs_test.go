@@ -12,8 +12,8 @@ import (
 )
 
 // mcpSourceDirs are the directories holding server/mcp's production code. Every source-scanning
-// guard in this package covers each of them; a new subpackage is added here and to allowedImports,
-// to the BUILD go_sources filegroup, and to its own depguard row.
+// guard in this package covers each of them; a new subpackage is added here, to allowedImports and
+// to its own depguard row. Under Bazel the sources come from scandata's module_go_sources.
 var mcpSourceDirs = []string{".", "backlogtools", "mcpkit"}
 
 // testSupportDir holds fixtures only; the import set keeps production code from importing it.

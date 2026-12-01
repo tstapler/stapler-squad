@@ -423,7 +423,7 @@ func (s *BacklogService) UpdateBacklogItem(
 		prURL = *req.Msg.PrUrl
 		prNumber = int(*req.Msg.PrNumber)
 		// Same cheap, no-network cross-check reportPRCreated does
-		// (server/mcp/tools_backlog.go) before ever touching storage: a
+		// (server/mcp/backlogtools/tools_backlog.go) before ever touching storage: a
 		// typo'd URL/number pair fails fast here.
 		//
 		// Known, deliberately-scoped-out gap (code review, security pass):

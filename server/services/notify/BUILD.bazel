@@ -77,11 +77,7 @@ go_test(
     data = glob([
         "*.go",
         "testdata/**",
-    ]) + [
-        "//server/mcp:go_sources",
-        "//server/mcp/backlogtools:go_sources",
-        "//server/mcp/mcpkit:go_sources",
-    ],
+    ]) + ["//tools/bzl/scandata:module_go_sources"],
     embed = [":notify"],
     deps = [
         "//config",

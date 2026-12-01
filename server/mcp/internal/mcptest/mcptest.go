@@ -1,5 +1,5 @@
 // Package mcptest holds fixtures and fakes shared by the server/mcp test packages. Only _test.go
-// files may import it (TestServerMCP_should_ImportMCPTestOnlyFromTests).
+// files may import it (TestServerMCP_should_ImportExactlyTheAllowedSet_When_NonTestSourceScanned).
 package mcptest
 
 import (

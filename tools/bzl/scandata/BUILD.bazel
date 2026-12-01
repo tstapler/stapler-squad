@@ -327,8 +327,11 @@ filegroup(
     ],
     visibility = [
         "//server/deliverygate:__pkg__",
+        "//server/mcp:__pkg__",
         "//server/services:__pkg__",
+        "//server/services/notify:__pkg__",
         "//session:__pkg__",
+        "//session/markerstore:__pkg__",
         "//tools/ci/guardpaths:__pkg__",
     ],
 )

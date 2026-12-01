@@ -95,6 +95,7 @@ go_test(
         "github_port_test.go",
         "github_userpr_port_test.go",
         "help_answerer_port_test.go",
+        "identity_authority_guard_test.go",
         "import_set_guard_test.go",
         "logging_test.go",
         "main_test.go",
@@ -160,12 +161,7 @@ go_test(
         "wake_tools_rig_test.go",
         "worktree_opener_test.go",
     ],
-    data = [
-        ":go_sources",
-        "//server/mcp/backlogtools:go_sources",
-        "//server/mcp/internal/mcptest:go_sources",
-        "//server/mcp/mcpkit:go_sources",
-    ],
+    data = ["//tools/bzl/scandata:module_go_sources"],
     embed = [":mcp"],
     deps = [
         "//config",

@@ -92,17 +92,18 @@ func CallerSessionUUID(ctx context.Context) (string, error) {
 	return uuid, nil
 }
 
-// callerSessionUUIDForAudit returns the session UUID from context, or the
-// sentinel "manual" if absent — never an error. Use this for tools that only
+// ManualCallerSentinel is the audit identity of a caller with no session UUID.
+const ManualCallerSentinel = "manual"
+
+// CallerSessionUUIDForAudit returns the session UUID from context, or the
+// ManualCallerSentinel if absent — never an error. Use this for tools that only
 // reference the caller's session for an audit-trail log line and have no
 // session-scoped invariant to enforce (create_backlog_item,
 // import_github_issue: CreateBacklogItem takes no session parameter and
-// creates no session/item link). Unlike callerSessionUUID, a manual/external
+// creates no session/item link). Unlike CallerSessionUUID, a manual/external
 // MCP client (e.g. `claude mcp add` from a plain terminal, with no
 // STAPLER_SESSION_UUID set) is a legitimate caller for these tools and must
 // not be rejected just because there's no session identity to log.
-const ManualCallerSentinel = "manual"
-
 func CallerSessionUUIDForAudit(ctx context.Context) string {
 	if uuid, ok := SessionUUIDFromContext(ctx); ok {
 		return uuid
