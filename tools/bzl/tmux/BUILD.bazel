@@ -51,4 +51,7 @@ sh_test(
     target_compatible_with = ["@platforms//os:linux"],
 )
 
-exports_files(["PIN"])
+exports_files([
+    "PIN",
+    "rules_foreign_cc-reproducible-log.patch",
+])
