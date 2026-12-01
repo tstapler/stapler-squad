@@ -9,6 +9,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
@@ -63,14 +64,14 @@ func (s *BacklogService) GetWorkflowEngineStatus(
 	for _, c := range engineStatusClasses {
 		m := src.ModeFor(c)
 		anyEnforced = anyEnforced || m == workflowengine.ModeEnforce
-		resp.ClassModes[string(c)] = engineModeToProto(m)
+		resp.ClassModes[string(c)] = backlogproto.EngineModeToProto(m)
 	}
 
 	var stranded int64
 	if src.ConfigDiff != nil {
 		if diff, items, err := src.ConfigDiff(ctx); err == nil {
 			stranded = int64(len(items))
-			resp.ConfigProvenance = provenanceToProto(diff.Label)
+			resp.ConfigProvenance = backlogproto.ProvenanceToProto(diff.Label)
 		}
 	}
 	divergence := divergenceCounts(ledger, ledgerErr, now)
@@ -79,7 +80,7 @@ func (s *BacklogService) GetWorkflowEngineStatus(
 		v := evaluateClassSoak(src, c, ledger, ledgerErr, now, anyEnforced)
 		resp.ClassReadiness[string(c)] = &sessionv1.ClassReadiness{
 			Divergence_24H:    divergence[string(c)],
-			SoakVerdict:       verdictToProto(v.Status),
+			SoakVerdict:       backlogproto.VerdictToProto(v.Status),
 			StrandedItemCount: stranded,
 		}
 	}
@@ -128,38 +129,4 @@ func fillReviewState(resp *sessionv1.GetWorkflowEngineStatusResponse, l workflow
 	default:
 		resp.ReviewState = sessionv1.WorkflowEngineReviewState_WORKFLOW_ENGINE_REVIEW_STATE_NOT_DUE
 	}
-}
-
-func engineModeToProto(m workflowengine.EngineMode) sessionv1.WorkflowEngineMode {
-	switch m {
-	case workflowengine.ModeOff:
-		return sessionv1.WorkflowEngineMode_WORKFLOW_ENGINE_MODE_OFF
-	case workflowengine.ModeShadow:
-		return sessionv1.WorkflowEngineMode_WORKFLOW_ENGINE_MODE_SHADOW
-	case workflowengine.ModeEnforce:
-		return sessionv1.WorkflowEngineMode_WORKFLOW_ENGINE_MODE_ENFORCE
-	}
-	return sessionv1.WorkflowEngineMode_WORKFLOW_ENGINE_MODE_UNSPECIFIED
-}
-
-func provenanceToProto(label string) sessionv1.WorkflowEngineConfigProvenance {
-	switch label {
-	case workflowengine.ConfigSeeded:
-		return sessionv1.WorkflowEngineConfigProvenance_WORKFLOW_ENGINE_CONFIG_PROVENANCE_SEEDED
-	case workflowengine.ConfigEdited:
-		return sessionv1.WorkflowEngineConfigProvenance_WORKFLOW_ENGINE_CONFIG_PROVENANCE_EDITED
-	}
-	return sessionv1.WorkflowEngineConfigProvenance_WORKFLOW_ENGINE_CONFIG_PROVENANCE_UNSPECIFIED
-}
-
-func verdictToProto(v workflowengine.VerdictStatus) sessionv1.WorkflowEngineSoakVerdict {
-	switch v {
-	case workflowengine.VerdictReady:
-		return sessionv1.WorkflowEngineSoakVerdict_WORKFLOW_ENGINE_SOAK_VERDICT_READY
-	case workflowengine.VerdictNotReady:
-		return sessionv1.WorkflowEngineSoakVerdict_WORKFLOW_ENGINE_SOAK_VERDICT_NOT_READY
-	case workflowengine.VerdictNeedsOwnerAck:
-		return sessionv1.WorkflowEngineSoakVerdict_WORKFLOW_ENGINE_SOAK_VERDICT_NEEDS_OWNER_ACK
-	}
-	return sessionv1.WorkflowEngineSoakVerdict_WORKFLOW_ENGINE_SOAK_VERDICT_UNAVAILABLE
 }
