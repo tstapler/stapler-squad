@@ -43,8 +43,8 @@ func TestGetSessionDiff_ShouldDiffTheRecordedWorktree_When_TheStoredRecordHasOne
 		Worktree: domain.GitWorktreeData{RepoPath: dir, WorktreePath: dir, SessionName: "done", BranchName: "main", BaseCommitSHA: base},
 	}
 	h := New(nil, Ports{
-		FindInstance:     func(string) *instance.Instance { return nil },
-		ListInstanceData: func() ([]domain.InstanceData, error) { return []domain.InstanceData{record}, nil },
+		FindInstance: func(string) *instance.Instance { return nil },
+		ListStored:   func() ([]domain.InstanceData, error) { return []domain.InstanceData{record}, nil },
 	})
 
 	resp, err := h.GetSessionDiff(context.Background(), connect.NewRequest(&sessionv1.GetSessionDiffRequest{Id: "done"}))

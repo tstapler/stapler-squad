@@ -69,7 +69,7 @@ func (h *Handler) GetSessionDiff(
 		}
 	} else {
 		// Completed session: reconstruct worktree from DB and compute diff on-demand.
-		allData, err := h.ports.ListInstanceData()
+		allData, err := h.ports.ListStored()
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list sessions: %w", err))
 		}
