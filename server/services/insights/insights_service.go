@@ -620,7 +620,7 @@ func (s *InsightsService) ListSessionTokens(
 // Satisfied structurally (no explicit "implements") by
 // *connect.ServerStream[sessionv1.InsightsEvent] in production, and by a
 // mutex-guarded fake in tests (server/services/insights/insights_service_test.go).
-// Mirrors backlogItemEventSender (backlog_service_events.go) — same problem
+// Mirrors backlogItemEventSender (backlogsvc/reads/events.go) — same problem
 // (*connect.ServerStream[T] has no exported constructor, so no real fake can
 // be built outside the connect package), same fix.
 type insightsEventSender interface {

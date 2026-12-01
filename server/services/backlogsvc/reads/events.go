@@ -1,10 +1,10 @@
-package backlogsvc
+package reads
 
-// backlog_service_events.go — WatchBacklogItems streaming RPC handler for
-// BacklogService. Mirrors session_service.go's WatchSessions: subscribe to
-// the event bus before building the snapshot, then either replay events
-// buffered since after_seq (reconnect) or send a fresh per-item snapshot,
-// then fan out live events until the client disconnects.
+// events.go — the WatchBacklogItems streaming RPC handler. Mirrors
+// session_service.go's WatchSessions: subscribe to the event bus before
+// building the snapshot, then either replay events buffered since after_seq
+// (reconnect) or send a fresh per-item snapshot, then fan out live events
+// until the client disconnects.
 //
 // The registered RPC method (WatchBacklogItems) is a thin wrapper around the
 // unexported watchBacklogItems core-logic method, which sends through the
@@ -40,7 +40,7 @@ import (
 // backlogItemEventSender is the narrow interface watchBacklogItems sends
 // through. Satisfied structurally (no explicit "implements") by
 // *connect.ServerStream[sessionv1.BacklogItemEvent] in production, and by a
-// mutex-guarded fake in tests (server/services/backlog_service_events_test.go).
+// mutex-guarded fake in tests (events_test.go).
 type backlogItemEventSender interface {
 	Send(*sessionv1.BacklogItemEvent) error
 }
@@ -49,8 +49,8 @@ type backlogItemEventSender interface {
 // after-Subscribe hook (see withTestAfterSubscribeHook) is stashed. Using
 // ctx instead of a package-global var/mutex means each watchBacklogItems
 // call only ever sees the hook its own caller attached — a global slot
-// (this package's earlier design, and the still-live pattern in
-// backlog_service_triage.go's testTriageCompleteHook) is read by every
+// (the earlier design, and the still-live pattern in backlogsvc's
+// testTriageCompleteHook) is read by every
 // t.Parallel() test's watchBacklogItems call, not just the one that set it,
 // so an unrelated concurrently-running test's Subscribe() can trigger
 // another test's hook and double-publish its race-marker event. Scoping the
@@ -59,7 +59,7 @@ type backlogItemEventSender interface {
 type testAfterSubscribeHookKey struct{}
 
 // withTestAfterSubscribeHook returns a copy of ctx carrying hook, to be
-// invoked immediately after s.eventBus.Subscribe(ctx) below, before the
+// invoked immediately after bus.Subscribe(ctx) below, before the
 // after_seq branch's EventsSince(afterSeq) read. Production code never uses
 // this — it exists solely so Epic 3.2's tests can deterministically land a
 // Publish() call inside the narrow race window between Subscribe() and
@@ -67,7 +67,7 @@ type testAfterSubscribeHookKey struct{}
 // (pre-mortem P2 #4): without a seam here, reproducing that specific
 // interleaving depends on non-deterministic goroutine scheduling, which
 // cannot be turned into a reliable regression test. See
-// backlog_service_events_test.go's race-window test for the only caller.
+// events_test.go's race-window test for the only caller.
 func withTestAfterSubscribeHook(ctx context.Context, hook func()) context.Context {
 	return context.WithValue(ctx, testAfterSubscribeHookKey{}, hook)
 }
@@ -82,7 +82,7 @@ func callTestAfterSubscribeHook(ctx context.Context) {
 // snapshot (or, on reconnect via after_seq, a replay of buffered events)
 // followed by live fan-out, filtered by status_filter/category_filter.
 // +api: backlog:watch
-func (s *BacklogService) WatchBacklogItems(
+func (s *ReadHandlers) WatchBacklogItems(
 	ctx context.Context,
 	req *connect.Request[sessionv1.WatchBacklogItemsRequest],
 	stream *connect.ServerStream[sessionv1.BacklogItemEvent],
@@ -93,12 +93,14 @@ func (s *BacklogService) WatchBacklogItems(
 // watchBacklogItems is WatchBacklogItems's core logic, extracted behind the
 // backlogItemEventSender interface (see its doc comment) so it is directly
 // unit-testable without a real RPC round-trip.
-func (s *BacklogService) watchBacklogItems(
+func (s *ReadHandlers) watchBacklogItems(
 	ctx context.Context,
 	msg *sessionv1.WatchBacklogItemsRequest,
 	sender backlogItemEventSender,
 ) error {
-	if s.eventBus == nil {
+	// Read once so subscribe, replay and unsubscribe use the same bus.
+	bus := s.eventBus()
+	if bus == nil {
 		return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("backlog event stream is not available"))
 	}
 
@@ -109,8 +111,8 @@ func (s *BacklogService) watchBacklogItems(
 	// lost between the two phases (snapshot races are resolved by
 	// client-side upsert semantics) — mirrors session_service.go's
 	// WatchSessions ordering-safety comment.
-	eventCh, subID := s.eventBus.Subscribe(ctx)
-	defer s.eventBus.Unsubscribe(subID)
+	eventCh, subID := bus.Subscribe(ctx)
+	defer bus.Unsubscribe(subID)
 
 	callTestAfterSubscribeHook(ctx)
 
@@ -118,62 +120,21 @@ func (s *BacklogService) watchBacklogItems(
 
 	// Counts events actually sent during the initial phase below (replay or
 	// fresh snapshot) so we can tell whether it sent nothing at all — see the
-	// unconditional-marker send after this if/else-if block.
+	// unconditional-marker send after this switch.
 	initialPhaseSent := 0
-
-	if msg.GetAfterSeq() > 0 {
-		// Reconnecting client: replay events missed since last disconnect.
-		// This covers the window between disconnect and the new
-		// subscription above.
-		for _, evt := range s.eventBus.EventsSince(msg.GetAfterSeq()) {
-			if evt.Type != events.EventBacklogItemChanged || evt.BacklogItemPayload == nil {
-				continue
-			}
-			evt = withSourcePlugin(ctx, s.storage, evt)
-			if !backlogItemMatchesFilters(evt.BacklogItemPayload.Item, msg) {
-				continue
-			}
-			converted := convertEventToBacklogItemEvent(ctx, s.storage, s.engine, evt, costFor, s.checkWorkStageBudget)
-			// Force is_snapshot: true on every replayed event, unconditionally,
-			// regardless of the value the event was originally published
-			// with. A live event published in the race window between
-			// Subscribe() (above) and this EventsSince(after_seq) read can be
-			// delivered via BOTH this replay branch and the live fan-out loop
-			// below. Forcing it here guarantees the replay-branch copy is
-			// always treated as non-flash/non-announce-worthy by the
-			// frontend, even though the live-branch copy of the SAME event
-			// (correctly) is not — preventing a double-flash/double-
-			// aria-live-announce on reconnect.
-			forceIsSnapshot(converted)
-			if err := sender.Send(converted); err != nil {
-				return fmt.Errorf("failed to send replayed backlog event: %w", err)
-			}
-			initialPhaseSent++
-		}
-	} else if s.storage != nil {
-		// Fresh connection: send one event per currently-visible item as its
-		// current state. There is no prior state to diff against, so every
-		// item is delivered as an item_updated variant (empty updated_fields).
-		items, err := s.storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{})
-		if err != nil {
-			return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to load backlog items: %w", err))
-		}
-		visible := make([]*backlogdto.BacklogItemData, 0, len(items))
-		for i := range items {
-			if backlogItemMatchesFilters(&items[i], msg) {
-				visible = append(visible, &items[i])
-			}
-		}
-		for _, ev := range snapshotEventsForItems(ctx, s.storage, s.engine, visible, costFor, s.checkWorkStageBudget) {
-			if err := sender.Send(ev); err != nil {
-				return fmt.Errorf("failed to send initial backlog snapshot: %w", err)
-			}
-			initialPhaseSent++
-		}
+	var err error
+	switch {
+	case msg.GetAfterSeq() > 0:
+		initialPhaseSent, err = s.replayMissedEvents(ctx, bus, msg, sender, costFor)
+	case s.storage != nil:
+		initialPhaseSent, err = s.sendItemSnapshot(ctx, msg, sender, costFor)
+	}
+	if err != nil {
+		return err
 	}
 
 	// A zero-item backlog (or a status_filter/category_filter matching
-	// nothing) means the branch above sent literally zero bytes on the wire.
+	// nothing) means the phase above sent literally zero bytes on the wire.
 	// ConnectRPC's client-side `for await` loop (useWatchBacklogItems.ts)
 	// never resolves past its first iteration until *something* arrives, so
 	// without this the client is stuck at connectionState "connecting"
@@ -217,6 +178,73 @@ func (s *BacklogService) watchBacklogItems(
 			}
 		}
 	}
+}
+
+// replayMissedEvents resends the events a reconnecting client missed since its
+// after_seq, covering the window between disconnect and the new subscription,
+// and returns how many it sent.
+func (s *ReadHandlers) replayMissedEvents(
+	ctx context.Context,
+	bus *events.EventBus,
+	msg *sessionv1.WatchBacklogItemsRequest,
+	sender backlogItemEventSender,
+	costFor func(tmuxUUID string) float64,
+) (int, error) {
+	sent := 0
+	for _, evt := range bus.EventsSince(msg.GetAfterSeq()) {
+		if evt.Type != events.EventBacklogItemChanged || evt.BacklogItemPayload == nil {
+			continue
+		}
+		evt = withSourcePlugin(ctx, s.storage, evt)
+		if !backlogItemMatchesFilters(evt.BacklogItemPayload.Item, msg) {
+			continue
+		}
+		converted := convertEventToBacklogItemEvent(ctx, s.storage, s.engine, evt, costFor, s.checkWorkStageBudget)
+		// Force is_snapshot: true on every replayed event, unconditionally,
+		// regardless of the value the event was originally published
+		// with. A live event published in the race window between
+		// Subscribe() and this EventsSince(after_seq) read can be
+		// delivered via BOTH this replay and the live fan-out loop.
+		// Forcing it here guarantees the replayed copy is always treated
+		// as non-flash/non-announce-worthy by the frontend, even though
+		// the live copy of the SAME event (correctly) is not — preventing
+		// a double-flash/double-aria-live-announce on reconnect.
+		forceIsSnapshot(converted)
+		if err := sender.Send(converted); err != nil {
+			return sent, fmt.Errorf("failed to send replayed backlog event: %w", err)
+		}
+		sent++
+	}
+	return sent, nil
+}
+
+// sendItemSnapshot sends a fresh connection one event per currently-visible item
+// and returns how many it sent. There is no prior state to diff against, so every
+// item is delivered as an item_updated variant (empty updated_fields).
+func (s *ReadHandlers) sendItemSnapshot(
+	ctx context.Context,
+	msg *sessionv1.WatchBacklogItemsRequest,
+	sender backlogItemEventSender,
+	costFor func(tmuxUUID string) float64,
+) (int, error) {
+	items, err := s.storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{})
+	if err != nil {
+		return 0, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to load backlog items: %w", err))
+	}
+	visible := make([]*backlogdto.BacklogItemData, 0, len(items))
+	for i := range items {
+		if backlogItemMatchesFilters(&items[i], msg) {
+			visible = append(visible, &items[i])
+		}
+	}
+	sent := 0
+	for _, ev := range snapshotEventsForItems(ctx, s.storage, s.engine, visible, costFor, s.checkWorkStageBudget) {
+		if err := sender.Send(ev); err != nil {
+			return sent, fmt.Errorf("failed to send initial backlog snapshot: %w", err)
+		}
+		sent++
+	}
+	return sent, nil
 }
 
 // backlogItemMatchesFilters reports whether item passes msg's status_filter

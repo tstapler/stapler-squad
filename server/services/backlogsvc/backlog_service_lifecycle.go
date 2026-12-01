@@ -822,13 +822,6 @@ func (s *BacklogService) attachDependencies(ctx context.Context, pb *sessionv1.B
 	pb.Blocking = backlogproto.DependencyRefsToProto(blocking)
 }
 
-// attachUnresolvedBlockers fills BlockedBy on list results with each item's
-// still-unresolved blockers via one batched query. Best-effort like
-// attachDependencies.
-func (s *BacklogService) attachUnresolvedBlockers(ctx context.Context, items []*sessionv1.BacklogItem) {
-	backlogkernel.AttachUnresolvedBlockersTo(ctx, s.storage, items)
-}
-
 // --- TransitionBacklogItemStatus ---
 
 // resolveLatestWorkCommit returns the true current tip commit of the work

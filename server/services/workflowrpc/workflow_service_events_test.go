@@ -1,7 +1,7 @@
 package workflowrpc
 
 // workflow_service_events_test.go — WatchWorkflows handler test suite,
-// mirroring backlog_service_events_test.go's shape: drive
+// mirroring backlogsvc/reads/events_test.go's shape: drive
 // svc.watchWorkflows directly through the workflowEventSender interface
 // rather than a fake connect.ServerStream[T] (same vendored-connect
 // constructor limitation documented there).

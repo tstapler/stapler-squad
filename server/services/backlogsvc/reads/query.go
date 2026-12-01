@@ -1,7 +1,7 @@
-package backlogsvc
+package reads
 
-// backlog_service_query.go — read-only RPC handlers for BacklogService.
-// All functions here are pure reads; they mutate no state.
+// query.go — read RPC handlers. Their only write is GetBacklogItem ending stale
+// headless-triage session rows.
 
 import (
 	"context"
@@ -31,7 +31,7 @@ import (
 
 // GetBacklogItem retrieves a single backlog item by ID.
 // +api: backlog:get-item
-func (s *BacklogService) GetBacklogItem(
+func (s *ReadHandlers) GetBacklogItem(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetBacklogItemRequest],
 ) (*connect.Response[sessionv1.GetBacklogItemResponse], error) {
@@ -145,7 +145,7 @@ func enrichItemsSessionsWorktreeData(ctx context.Context, storage *session.Stora
 
 // ListBacklogItems returns backlog items with optional filtering and sorting.
 // +api: backlog:list-items
-func (s *BacklogService) ListBacklogItems(
+func (s *ReadHandlers) ListBacklogItems(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ListBacklogItemsRequest],
 ) (*connect.Response[sessionv1.ListBacklogItemsResponse], error) {
@@ -183,7 +183,7 @@ func (s *BacklogService) ListBacklogItems(
 		protoItems[i] = backlogproto.BacklogItemSummaryToProto(&summaries[i], s.engine, costFor)
 		annotateDuplicatePending(protoItems[i], summaries[i].ItemSessions)
 	}
-	s.attachUnresolvedBlockers(ctx, protoItems)
+	backlogkernel.AttachUnresolvedBlockersTo(ctx, s.storage, protoItems)
 
 	return connect.NewResponse(&sessionv1.ListBacklogItemsResponse{
 		Items: protoItems,
@@ -192,7 +192,7 @@ func (s *BacklogService) ListBacklogItems(
 
 // ListItemSources returns all registered external item sources.
 // +api: backlog:list-sources
-func (s *BacklogService) ListItemSources(
+func (s *ReadHandlers) ListItemSources(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ListItemSourcesRequest],
 ) (*connect.Response[sessionv1.ListItemSourcesResponse], error) {
@@ -217,7 +217,7 @@ func (s *BacklogService) ListItemSources(
 
 // SuggestNextItem recommends the highest-priority ready backlog item.
 // +api: backlog:suggest-next
-func (s *BacklogService) SuggestNextItem(
+func (s *ReadHandlers) SuggestNextItem(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.SuggestNextItemRequest],
 ) (*connect.Response[sessionv1.SuggestNextItemResponse], error) {
@@ -248,7 +248,7 @@ func (s *BacklogService) SuggestNextItem(
 // GetSyncHistory returns the sync event history for an item source, most
 // recent first.
 // +api: backlog:get-sync-history
-func (s *BacklogService) GetSyncHistory(
+func (s *ReadHandlers) GetSyncHistory(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetSyncHistoryRequest],
 ) (*connect.Response[sessionv1.GetSyncHistoryResponse], error) {
@@ -275,7 +275,7 @@ func (s *BacklogService) GetSyncHistory(
 	return connect.NewResponse(&sessionv1.GetSyncHistoryResponse{Events: protoEvents, Truncated: truncated}), nil
 }
 
-func (s *BacklogService) SearchGitHubRepos(ctx context.Context, req *connect.Request[sessionv1.SearchGitHubReposRequest]) (*connect.Response[sessionv1.SearchGitHubReposResponse], error) {
+func (s *ReadHandlers) SearchGitHubRepos(ctx context.Context, req *connect.Request[sessionv1.SearchGitHubReposRequest]) (*connect.Response[sessionv1.SearchGitHubReposResponse], error) {
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
@@ -284,7 +284,7 @@ func (s *BacklogService) SearchGitHubRepos(ctx context.Context, req *connect.Req
 		limit = 30
 	}
 
-	hosts := append([]string{""}, s.EnterpriseHosts()...)
+	hosts := append([]string{""}, s.enterpriseHosts()...)
 	var results []gh.RepoResult
 	var lastErr error
 	for _, host := range hosts {
@@ -316,7 +316,7 @@ func (s *BacklogService) SearchGitHubRepos(ctx context.Context, req *connect.Req
 	return connect.NewResponse(&sessionv1.SearchGitHubReposResponse{Repos: entries}), nil
 }
 
-func (s *BacklogService) ListGitHubIssues(ctx context.Context, req *connect.Request[sessionv1.ListGitHubIssuesRequest]) (*connect.Response[sessionv1.ListGitHubIssuesResponse], error) {
+func (s *ReadHandlers) ListGitHubIssues(ctx context.Context, req *connect.Request[sessionv1.ListGitHubIssuesRequest]) (*connect.Response[sessionv1.ListGitHubIssuesResponse], error) {
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
@@ -367,7 +367,7 @@ func (s *BacklogService) ListGitHubIssues(ctx context.Context, req *connect.Requ
 	return connect.NewResponse(&sessionv1.ListGitHubIssuesResponse{Issues: entries}), nil
 }
 
-func (s *BacklogService) GetBacklogItemDiff(
+func (s *ReadHandlers) GetBacklogItemDiff(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetBacklogItemDiffRequest],
 ) (*connect.Response[sessionv1.GetBacklogItemDiffResponse], error) {
@@ -394,69 +394,7 @@ func (s *BacklogService) GetBacklogItemDiff(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list item sessions: %w", err))
 	}
 
-	// An item's branch can carry more than one work session (rework/reopen
-	// cycles): session 1 does the real implementation, review sends it back,
-	// session 2 picks up the same branch to address feedback, etc. The diff
-	// must reflect everything committed across ALL of those sessions, so:
-	//   - diffBaseSHA comes from the EARLIEST work session's BaseCommitSHA —
-	//     the point where the branch actually diverged, before any rework
-	//     cycle began. Using the most recent session's own BaseCommitSHA is
-	//     wrong whenever that latest session made zero new commits (e.g. a
-	//     reopen that just re-verifies already-complete work and exits): its
-	//     BaseCommitSHA was captured at that session's spawn time, which by
-	//     definition already equals the current branch tip, so base == head
-	//     and the diff comes back empty even though earlier sessions on the
-	//     same branch carry substantial real, already-committed work.
-	//   - headRef still comes from the MOST RECENT work session so it always
-	//     resolves to the branch's actual current tip (see the wt.BranchName
-	//     rationale below).
-	// ListItemSessions returns sessions ordered oldest-first (see
-	// EntRepository.ListItemSessions), but we compare CreatedAt explicitly
-	// rather than depending on that ordering.
-	var earliestWorkSession, mostRecentWorkSession *backlogdto.ItemSessionSummary
-	for i := range sessions {
-		is := &sessions[i]
-		if is.Role != instance.SessionRoleWork {
-			continue
-		}
-		if earliestWorkSession == nil || is.CreatedAt.Before(earliestWorkSession.CreatedAt) {
-			earliestWorkSession = is
-		}
-		if mostRecentWorkSession == nil || is.CreatedAt.After(mostRecentWorkSession.CreatedAt) {
-			mostRecentWorkSession = is
-		}
-	}
-	diffBaseSHA := "HEAD~1"
-	var headRef string
-	if earliestWorkSession != nil {
-		if wt, wtErr := s.storage.GetWorktreeDataBySessionUUID(ctx, earliestWorkSession.SessionUUID); wtErr == nil {
-			if wt.BaseCommitSHA != "" {
-				diffBaseSHA = wt.BaseCommitSHA
-			}
-		}
-	}
-	if mostRecentWorkSession != nil {
-		if wt, wtErr := s.storage.GetWorktreeDataBySessionUUID(ctx, mostRecentWorkSession.SessionUUID); wtErr == nil {
-			// Prefer the branch name over the session's LastCommitSha. LastCommitSha
-			// is only ever written once, at session spawn, to the PRE-work base
-			// commit (see AttachSessionToItem / SpawnSessionFromItem step 12b) —
-			// nothing updates it as the agent makes further commits during the
-			// session, so in practice it is usually identical to diffBaseSHA itself,
-			// producing a spurious empty base..head diff ("No changes to display")
-			// for items that genuinely have real, already-reviewed work on their
-			// branch (e.g. a Review-status item with a full Gate Verdict on record).
-			// wt.BranchName always resolves to the branch's actual current tip —
-			// worktrees share one object store, so this works whether or not the
-			// session's own worktree directory still exists — the same fallback
-			// review_gate.go's spawnReviewGate already relies on via
-			// GetGitDiffRef(item.RepoPath, wt.BaseCommitSHA, wt.BranchName).
-			if wt.BranchName != "" {
-				headRef = wt.BranchName
-			} else if mostRecentWorkSession.LastCommitSha != "" {
-				headRef = mostRecentWorkSession.LastCommitSha
-			}
-		}
-	}
+	diffBaseSHA, headRef := s.itemDiffRange(ctx, sessions)
 
 	// Always diff from item.RepoPath (the shared, stable checkout) with an
 	// explicit headRef, never the work session's own worktree path — worktrees
@@ -486,8 +424,76 @@ func (s *BacklogService) GetBacklogItemDiff(
 	}), nil
 }
 
+// itemDiffRange picks the base and head of an item's diff from its work sessions.
+//
+// An item's branch can carry more than one work session (rework/reopen
+// cycles): session 1 does the real implementation, review sends it back,
+// session 2 picks up the same branch to address feedback, etc. The diff
+// must reflect everything committed across ALL of those sessions, so:
+//   - diffBaseSHA comes from the EARLIEST work session's BaseCommitSHA —
+//     the point where the branch actually diverged, before any rework
+//     cycle began. Using the most recent session's own BaseCommitSHA is
+//     wrong whenever that latest session made zero new commits (e.g. a
+//     reopen that just re-verifies already-complete work and exits): its
+//     BaseCommitSHA was captured at that session's spawn time, which by
+//     definition already equals the current branch tip, so base == head
+//     and the diff comes back empty even though earlier sessions on the
+//     same branch carry substantial real, already-committed work.
+//   - headRef still comes from the MOST RECENT work session so it always
+//     resolves to the branch's actual current tip (see the wt.BranchName
+//     rationale below).
+func (s *ReadHandlers) itemDiffRange(ctx context.Context, sessions []backlogdto.ItemSessionSummary) (diffBaseSHA, headRef string) {
+	// ListItemSessions returns sessions ordered oldest-first (see
+	// EntRepository.ListItemSessions), but we compare CreatedAt explicitly
+	// rather than depending on that ordering.
+	var earliestWorkSession, mostRecentWorkSession *backlogdto.ItemSessionSummary
+	for i := range sessions {
+		is := &sessions[i]
+		if is.Role != instance.SessionRoleWork {
+			continue
+		}
+		if earliestWorkSession == nil || is.CreatedAt.Before(earliestWorkSession.CreatedAt) {
+			earliestWorkSession = is
+		}
+		if mostRecentWorkSession == nil || is.CreatedAt.After(mostRecentWorkSession.CreatedAt) {
+			mostRecentWorkSession = is
+		}
+	}
+	diffBaseSHA = "HEAD~1"
+	if earliestWorkSession != nil {
+		if wt, wtErr := s.storage.GetWorktreeDataBySessionUUID(ctx, earliestWorkSession.SessionUUID); wtErr == nil {
+			if wt.BaseCommitSHA != "" {
+				diffBaseSHA = wt.BaseCommitSHA
+			}
+		}
+	}
+	if mostRecentWorkSession != nil {
+		if wt, wtErr := s.storage.GetWorktreeDataBySessionUUID(ctx, mostRecentWorkSession.SessionUUID); wtErr == nil {
+			// Prefer the branch name over the session's LastCommitSha. LastCommitSha
+			// is only ever written once, at session spawn, to the PRE-work base
+			// commit (see AttachSessionToItem / SpawnSessionFromItem step 12b) —
+			// nothing updates it as the agent makes further commits during the
+			// session, so in practice it is usually identical to diffBaseSHA itself,
+			// producing a spurious empty base..head diff ("No changes to display")
+			// for items that genuinely have real, already-reviewed work on their
+			// branch (e.g. a Review-status item with a full Gate Verdict on record).
+			// wt.BranchName always resolves to the branch's actual current tip —
+			// worktrees share one object store, so this works whether or not the
+			// session's own worktree directory still exists — the same fallback
+			// review_gate.go's spawnReviewGate already relies on via
+			// GetGitDiffRef(item.RepoPath, wt.BaseCommitSHA, wt.BranchName).
+			if wt.BranchName != "" {
+				headRef = wt.BranchName
+			} else if mostRecentWorkSession.LastCommitSha != "" {
+				headRef = mostRecentWorkSession.LastCommitSha
+			}
+		}
+	}
+	return diffBaseSHA, headRef
+}
+
 // GetBacklogItemCost returns estimated token costs for all sessions linked to an item.
-func (s *BacklogService) GetBacklogItemCost(
+func (s *ReadHandlers) GetBacklogItemCost(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetBacklogItemCostRequest],
 ) (*connect.Response[sessionv1.GetBacklogItemCostResponse], error) {
@@ -512,7 +518,8 @@ func (s *BacklogService) GetBacklogItemCost(
 	}
 
 	resp := &sessionv1.GetBacklogItemCostResponse{}
-	if s.tokenStore == nil || s.pricing == nil {
+	tokenStore, pricing := s.tokenData()
+	if tokenStore == nil || pricing == nil {
 		return connect.NewResponse(resp), nil
 	}
 
@@ -533,11 +540,11 @@ func (s *BacklogService) GetBacklogItemCost(
 		if convID == "" {
 			continue
 		}
-		result := s.tokenStore.GetByUUID(convID)
+		result := tokenStore.GetByUUID(convID)
 		if result == nil {
 			continue
 		}
-		cost, _ := s.pricing.EstimateCost(result)
+		cost, _ := pricing.EstimateCost(result)
 		resp.TotalCostUsd += cost
 		resp.Sessions = append(resp.Sessions, &sessionv1.SessionCostEntry{
 			SessionId:        is.SessionUUID,
@@ -553,7 +560,7 @@ func (s *BacklogService) GetBacklogItemCost(
 
 // GetSessionBacklogIndex returns a flat list of all item sessions with their parent backlog
 // item metadata, keyed by session UUID. Used by the Insights dashboard to annotate sessions.
-func (s *BacklogService) GetSessionBacklogIndex(
+func (s *ReadHandlers) GetSessionBacklogIndex(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.GetSessionBacklogIndexRequest],
 ) (*connect.Response[sessionv1.GetSessionBacklogIndexResponse], error) {
