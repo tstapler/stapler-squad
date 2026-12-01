@@ -101,6 +101,10 @@ const (
 	// StuckReasonReworkCap: the auto-rework loop hit maxAutoReworkIterations
 	// and parked the item for manual action.
 	StuckReasonReworkCap StuckReason = "rework_cap"
+	// StuckReasonOversizedScope: TriggerTriage found the item's estimated scope over
+	// the configured diff budget, split it into sibling items and parked the original.
+	// The row doubles as the idempotency record that stops a re-split.
+	StuckReasonOversizedScope StuckReason = "oversized_scope"
 	// StuckReasonAbandonedReview: a review-status item has a review verdict on
 	// record but nothing active in flight.
 	StuckReasonAbandonedReview StuckReason = "abandoned_review"
@@ -363,6 +367,7 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonMergedPRUnverified,
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
+	StuckReasonOversizedScope,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -375,7 +380,8 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonRespawnBlockedActive, StuckReasonLikelyFlaky, StuckReasonBlockedByDependency,
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
-		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied:
+		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
+		StuckReasonOversizedScope:
 		return true
 	}
 	return false

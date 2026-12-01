@@ -33,7 +33,7 @@ import (
 // panicking. MarkStuck only ever writes validated compile-time constants, but
 // this mapping stays defensive against any row a future migration or direct
 // DB write could introduce.
-func toProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
+func toProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason { //nolint:gocyclo // one case per enum value
 	switch reason {
 	case domain.StuckReasonPRReadyUnmerged:
 		return sessionv1.StuckReason_STUCK_REASON_PR_READY_UNMERGED
@@ -85,6 +85,8 @@ func toProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
 		return sessionv1.StuckReason_STUCK_REASON_VERDICT_UNDELIVERED
 	case domain.StuckReasonTransitionDenied:
 		return sessionv1.StuckReason_STUCK_REASON_TRANSITION_DENIED
+	case domain.StuckReasonOversizedScope:
+		return sessionv1.StuckReason_STUCK_REASON_OVERSIZED_SCOPE
 	default:
 		return sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED
 	}
