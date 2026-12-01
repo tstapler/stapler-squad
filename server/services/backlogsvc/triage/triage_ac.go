@@ -1,6 +1,6 @@
-package backlogsvc
+package triage
 
-// backlog_service_triage_ac.go — the acceptance-criteria gate at the end of headless
+// triage_ac.go — the acceptance-criteria gate at the end of headless
 // triage: an item must leave triage with at least one verifiable criterion, or the owner
 // is told why it cannot.
 
@@ -55,12 +55,12 @@ func deriveAcFromDescription(ctx context.Context, caller headless.PoolClient, mo
 
 // ensureTriageAcceptanceCriteria guarantees result carries criteria when the item has none,
 // deriving them with a second call. It returns false when none could be derived.
-func (s *BacklogService) ensureTriageAcceptanceCriteria(caller headless.PoolClient, model, workDir string,
+func (h *TriageHandlers) ensureTriageAcceptanceCriteria(caller headless.PoolClient, model, workDir string,
 	item *backlogdto.BacklogItemData, result *pipeline.HeadlessTriageResult) bool {
 	if len(result.AcceptanceCriteria) > 0 || itemHasAcceptanceCriteria(item) {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(s.shutdownCtx, acDerivationBudget)
+	ctx, cancel := context.WithTimeout(h.shutdownCtx, acDerivationBudget)
 	defer cancel()
 	generated, err := deriveAcFromDescription(ctx, caller, model, workDir, item, result.Summary)
 	if err != nil {
@@ -77,12 +77,13 @@ func (s *BacklogService) ensureTriageAcceptanceCriteria(caller headless.PoolClie
 
 // notifyMissingAcceptanceCriteria tells the owner triage could not derive criteria; the item
 // stays at idea. No-op without an event bus.
-func (s *BacklogService) notifyMissingAcceptanceCriteria(itemID, itemTitle string) {
+func (h *TriageHandlers) notifyMissingAcceptanceCriteria(itemID, itemTitle string) {
 	log.Warn("[TriggerTriage] triage could not derive acceptance criteria; item left at idea", "item", itemID, "reason", reasonNoAcceptanceCriteria)
-	if s.eventBus == nil {
+	bus := h.eventBus()
+	if bus == nil {
 		return
 	}
-	s.eventBus.Publish(events.NewNotificationEvent(
+	bus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
 		notify.DerivePriority(true, true),

@@ -50,7 +50,7 @@ type backlogItemEventSender interface {
 // ctx instead of a package-global var/mutex means each watchBacklogItems
 // call only ever sees the hook its own caller attached — a global slot
 // (the earlier design, and the still-live pattern in backlogsvc's
-// testTriageCompleteHook) is read by every
+// triage.SetTriageCompleteHook) is read by every
 // t.Parallel() test's watchBacklogItems call, not just the one that set it,
 // so an unrelated concurrently-running test's Subscribe() can trigger
 // another test's hook and double-publish its race-marker event. Scoping the

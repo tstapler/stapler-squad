@@ -1,4 +1,4 @@
-package backlogsvc
+package triage
 
 import (
 	"fmt"

@@ -1,6 +1,6 @@
-package backlogsvc
+package triage
 
-// backlog_service_chat.go — CreateBacklogItemFromChat: a thin front door onto
+// chat.go — CreateBacklogItemFromChat: a thin front door onto
 // the existing CreateBacklogItem/TriggerTriage handlers for chat-originated
 // creation and refinement turns.
 
@@ -41,7 +41,7 @@ func deriveChatItemTitle(message string) string {
 // this is a refinement turn: it delegates to TriggerTriage with
 // Feedback = message, reusing the existing feedback/iteration mechanism.
 // +api: backlog:create-item-from-chat
-func (s *BacklogService) CreateBacklogItemFromChat(
+func (h *TriageHandlers) CreateBacklogItemFromChat(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateBacklogItemFromChatRequest],
 ) (*connect.Response[sessionv1.CreateBacklogItemFromChatResponse], error) {
@@ -51,7 +51,7 @@ func (s *BacklogService) CreateBacklogItemFromChat(
 	}
 
 	if existingItemID := strings.TrimSpace(req.Msg.ExistingItemId); existingItemID != "" {
-		if _, err := s.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{
+		if _, err := h.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{
 			ItemId:   existingItemID,
 			Feedback: message,
 			ChatMode: true,
@@ -61,13 +61,13 @@ func (s *BacklogService) CreateBacklogItemFromChat(
 
 		// s.storage is guaranteed non-nil here: TriggerTriage above already
 		// returns CodeUnavailable as its first check when storage is nil.
-		updated, err := s.storage.GetBacklogItem(ctx, existingItemID)
+		updated, err := h.storage.GetBacklogItem(ctx, existingItemID)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reload backlog item: %w", err))
 		}
 
 		return connect.NewResponse(&sessionv1.CreateBacklogItemFromChatResponse{
-			Item:            backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
+			Item:            backlogproto.BacklogItemToProto(updated, h.engine, h.buildCostLookup()),
 			TriageTriggered: true,
 		}), nil
 	}
@@ -77,12 +77,12 @@ func (s *BacklogService) CreateBacklogItemFromChat(
 		Description: message,
 		RepoPath:    strings.TrimSpace(req.Msg.RepoPath),
 	}
-	createResp, err := s.CreateBacklogItem(ctx, connect.NewRequest(createReq))
+	createResp, err := h.createBacklogItem(ctx, connect.NewRequest(createReq))
 	if err != nil && createReq.RepoPath != "" && connect.CodeOf(err) == connect.CodeInvalidArgument {
 		// An unresolvable repo path (e.g. a mistyped GitHub URL) must not lose the
 		// user's text: keep the item, skip triage, and let the client say so.
 		createReq.RepoPath = ""
-		createResp, err = s.CreateBacklogItem(ctx, connect.NewRequest(createReq))
+		createResp, err = h.createBacklogItem(ctx, connect.NewRequest(createReq))
 	}
 	if err != nil {
 		return nil, err

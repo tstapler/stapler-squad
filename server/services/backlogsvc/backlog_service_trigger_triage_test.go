@@ -19,7 +19,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
-	"github.com/tstapler/stapler-squad/session/headless"
 )
 
 const (
@@ -37,27 +36,6 @@ func newNoAcItem(t *testing.T, storage interface {
 	})
 	require.NoError(t, err)
 	return item
-}
-
-func TestDeriveAcFromDescription_Success(t *testing.T) {
-	t.Parallel()
-	pool := &fakeHeadlessPool{response: derivedACJSON}
-	item := &backlogdto.BacklogItemData{ID: "i1", Title: "t", Description: "make foo testable"}
-
-	got, err := deriveAcFromDescription(t.Context(), pool, "", t.TempDir(), item, "summary")
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "go test ./foo passes", got[0].Text)
-	assert.Contains(t, pool.firstCall().userPrompt, "make foo testable")
-	assert.Equal(t, headless.FeatureKeyTriage, pool.firstCall().key)
-}
-
-func TestDeriveAcFromDescription_EmptyResponse_ReturnsNoCriteria(t *testing.T) {
-	t.Parallel()
-	pool := &fakeHeadlessPool{response: emptyDerivation}
-	got, err := deriveAcFromDescription(t.Context(), pool, "", t.TempDir(), &backlogdto.BacklogItemData{ID: "i1"}, "")
-	require.NoError(t, err)
-	assert.Empty(t, got)
 }
 
 func TestTriggerTriage_GeneratesAC_Integration(t *testing.T) {

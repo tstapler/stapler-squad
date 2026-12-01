@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -480,11 +481,6 @@ func (s *SessionService) KillTmuxPaneOnly(ctx context.Context, sessionUUID strin
 // readSessionOwnerUUID is a seam so tests don't need a live tmux server.
 var readSessionOwnerUUID = tmux.ReadSessionOwnerUUID
 
-// ErrTmuxKillRefused is returned by KillTmuxSessionByTitle when the pane's
-// owner couldn't be verified as one of the allowed UUIDs. Callers that treat
-// a refused kill as non-fatal can check it with errors.Is.
-var ErrTmuxKillRefused = errors.New("tmux kill refused: pane owner not verified")
-
 // isTmuxSessionAbsentText reports whether tmux output/error text means the
 // session (or its server) no longer exists.
 func isTmuxSessionAbsentText(text string) bool {
@@ -505,7 +501,7 @@ func isTmuxSessionAbsentText(text string) bool {
 //
 // The kill only proceeds if the pane's STAPLER_SESSION_UUID is in
 // allowedOwnerUUIDs; a name match alone can hit an unrelated Instance's pane
-// (ce71ad1a). Otherwise it returns ErrTmuxKillRefused.
+// (ce71ad1a). Otherwise it returns sessionports.ErrTmuxKillRefused.
 func (s *SessionService) KillTmuxSessionByTitle(ctx context.Context, title string, allowedOwnerUUIDs ...string) error {
 	return killTmuxSessionByTitle(ctx, title, false, allowedOwnerUUIDs)
 }
@@ -519,7 +515,7 @@ func killTmuxSessionByTitle(ctx context.Context, title string, allowUnmarked boo
 	name := stapleSquadTmuxName(title)
 
 	if !tmuxSessionKillAllowed(ctx, name, allowedOwnerUUIDs, allowUnmarked) {
-		return fmt.Errorf("%w: %q", ErrTmuxKillRefused, name)
+		return fmt.Errorf("%w: %q", sessionports.ErrTmuxKillRefused, name)
 	}
 
 	killCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

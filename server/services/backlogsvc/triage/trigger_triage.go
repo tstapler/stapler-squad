@@ -1,6 +1,6 @@
-package backlogsvc
+package triage
 
-// backlog_service_trigger_triage.go — TriggerTriage/CancelTriage, the RPC handlers that
+// trigger_triage.go — TriggerTriage/CancelTriage, the RPC handlers that
 // kick off (and cancel) headless triage for a backlog item, plus the helpers used
 // exclusively by them. Split out of backlog_service_triage.go (2026-09-12,
 // complexity x churn hotspot — see docs/reference/hotspot-ranking.md): TriggerTriage was
@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -46,8 +45,9 @@ import (
 // path, or transitioning the item to Ready) fails. These failures previously only reached
 // the log file — never the operator — so an item could complete triage successfully and
 // still sit stuck at 'idea' forever with no signal. No-op if no event bus is wired.
-func (s *BacklogService) notifyTriagePersistFailure(ctx context.Context, itemID, itemTitle string, failures []string, statusAdvanced bool) {
-	if s.eventBus == nil {
+func (h *TriageHandlers) notifyTriagePersistFailure(ctx context.Context, itemID, itemTitle string, failures []string, statusAdvanced bool) {
+	bus := h.eventBus()
+	if bus == nil {
 		return
 	}
 	title := "Triage completed but a save step failed"
@@ -56,35 +56,13 @@ func (s *BacklogService) notifyTriagePersistFailure(ctx context.Context, itemID,
 		body += " The item is still at 'idea' — retry manually or re-trigger triage."
 	}
 	// itemID as sessionID — see comment in notifyReworkCapHit above.
-	s.eventBus.Publish(events.NewNotificationEvent(
+	bus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
 		notify.DerivePriority(true, true), // urgent, important — a silent save failure that leaves the item stuck
 		title, body,
 		map[string]string{"item_id": itemID},
 	))
-}
-
-// sanitizeTriageTitle turns an LLM-supplied HeadlessTriageResult.Title into a
-// value safe to use as a filepath.Join path segment, a commit message
-// fragment, and branch-name input. ParseHeadlessTriageResult
-// (session/backlog_triage.go) unmarshals Title straight from the triage LLM's
-// JSON output and never sanitizes it — used raw, a crafted title such as
-// "../../../etc/passwd" resolves outside triageWorkDir when joined into
-// PlanArtifactsPath, which readPlanFile (session/backlog_review.go) later
-// opens: an arbitrary-file-read primitive if a backlog item's content can
-// steer the triage LLM's output (this repo already treats triage-time prompt
-// injection as a realistic threat, not hypothetical). Slugify already strips
-// everything but lowercase alnum/hyphen, which rules out ".." and any path
-// separator, so it doubles as the sanitizer here; callers must use this
-// return value (not result.Title) everywhere the title reaches a path,
-// commit message, or branch name. Falls back to a short itemID-derived slug
-// when the title sanitizes away to nothing (empty, or all punctuation/symbols).
-func sanitizeTriageTitle(title, itemID string) string {
-	if s := backlogkernel.Slugify(title); s != "" {
-		return s
-	}
-	return "item-" + itemID[:min(len(itemID), 8)]
 }
 
 // sddPlanArtifactsSubdirs are the project_plans/<name>/ subdirectories SDD
@@ -110,8 +88,8 @@ var sddPlanArtifactsSubdirs = []string{"implementation", ""}
 // directory; returning the "implementation" fallback here is only a label
 // for the not-found case, not a claim that it exists.
 // kibitzer:ignore primitive-obsession -- two plain path components for a
-// private path-join helper; matches sanitizeTriageTitle's identical shape
-// immediately above, no behavior hides behind either string here.
+// private path-join helper; matches backlogkernel.SanitizeTriageTitle's
+// identical shape, no behavior hides behind either string here.
 func resolveSDDPlanArtifactsPath(triageWorkDir, sanitizedTitle string) string {
 	base := filepath.Join(triageWorkDir, "project_plans", sanitizedTitle)
 	for _, sub := range sddPlanArtifactsSubdirs {
@@ -242,45 +220,6 @@ func cleanupProvisionalTriageWorktree(itemID string, wt *git.GitWorktree) {
 	}
 }
 
-// testTriageCompleteHook, when non-nil, is invoked with the item's ID as the
-// last thing TriggerTriage's background goroutine does on every exit path.
-// Production code never sets this; it exists so tests can wait for the
-// goroutine to actually finish instead of polling item status, which flips
-// before the goroutine's trailing writes land. Callers must filter by item
-// ID themselves — this is one shared hook across all tests, and a leftover
-// goroutine from an unmigrated test can still fire it. Modeled on
-// reads/events.go's testAfterSubscribeHook.
-//
-// WARNING: this is one package-level variable shared by the whole test
-// binary. Do not add t.Parallel() to a test that sets this hook unless it
-// also filters by item ID and tolerates callbacks from concurrently running
-// tests — see session_service_test.go's newRateLimitHiddenTestFixture for the
-// kind of cross-subtest crosstalk a shared-state test double can cause under
-// t.Parallel().
-var (
-	// testTriageCompleteHookMu guards concurrent read/write of the hook from
-	// a test goroutine (setter) and a still-running TriggerTriage goroutine
-	// (reader) — required under -race even though a stale read would often
-	// be harmless in practice.
-	testTriageCompleteHookMu sync.Mutex
-	testTriageCompleteHook   func(itemID string)
-)
-
-func setTestTriageCompleteHook(hook func(itemID string)) {
-	testTriageCompleteHookMu.Lock()
-	defer testTriageCompleteHookMu.Unlock()
-	testTriageCompleteHook = hook
-}
-
-func callTestTriageCompleteHook(itemID string) {
-	testTriageCompleteHookMu.Lock()
-	hook := testTriageCompleteHook
-	testTriageCompleteHookMu.Unlock()
-	if hook != nil {
-		hook(itemID)
-	}
-}
-
 // triageResetError maps a failed ready->idea reset to the RPC error. A lost
 // compare-and-swap means a work session raced the re-triage; anything else is
 // an engine denial, returned to the operator as is.
@@ -298,16 +237,16 @@ func triageResetError(itemID string, transErr error) error {
 // +api: backlog:trigger-triage
 //
 //nolint:gocognit,gocyclo,funlen // pre-existing complexity relocated verbatim by the backlog_service_triage.go split (sdd:fix-hotspot, 2026-09-12); reducing it is a separate follow-up, not a file move
-func (s *BacklogService) TriggerTriage(
+func (h *TriageHandlers) TriggerTriage(
 	ctx context.Context,
 	req *connect.Request[sessionv1.TriggerTriageRequest],
 ) (*connect.Response[sessionv1.TriggerTriageResponse], error) {
-	if s.storage == nil {
+	if h.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
 
 	// 1. Load item.
-	item, err := s.storage.GetBacklogItem(ctx, req.Msg.ItemId)
+	item, err := h.storage.GetBacklogItem(ctx, req.Msg.ItemId)
 	if err != nil {
 		if ent.IsNotFound(err) || errors.Is(err, domain.ErrNotFound) {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
@@ -354,11 +293,11 @@ func (s *BacklogService) TriggerTriage(
 	// genuinely still running — via s.triageInFlight for a headless call (this
 	// process's own in-memory liveness record, see that field's doc comment) or via
 	// sessionStopper for a live tmux session — and tombstone it only if it is not.
-	existingSessions, listErr := s.storage.ListItemSessions(ctx, req.Msg.ItemId)
+	existingSessions, listErr := h.storage.ListItemSessions(ctx, req.Msg.ItemId)
 	if listErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list triage sessions: %w", listErr))
 	}
-	if err := s.tombstoneOrphanTriageSessions(ctx, req.Msg.ItemId, item.Status, existingSessions); err != nil {
+	if err := h.tombstoneOrphanTriageSessions(ctx, req.Msg.ItemId, item.Status, existingSessions); err != nil {
 		return nil, err
 	}
 
@@ -370,14 +309,14 @@ func (s *BacklogService) TriggerTriage(
 	// Mirrors spawnInFlight's identical guard on SpawnSessionFromItem above. Cleared
 	// via triageStarted below if this call returns before actually launching the
 	// goroutine, or via the goroutine's own defer once it does launch.
-	if _, alreadyInFlight := s.triageInFlight.LoadOrStore(req.Msg.ItemId, struct{}{}); alreadyInFlight {
+	if _, alreadyInFlight := h.triageInFlight.LoadOrStore(req.Msg.ItemId, struct{}{}); alreadyInFlight {
 		return nil, connect.NewError(connect.CodeAlreadyExists,
 			fmt.Errorf("triage session already running for item %s", req.Msg.ItemId))
 	}
 	triageStarted := false
 	defer func() {
 		if !triageStarted {
-			s.triageInFlight.Delete(req.Msg.ItemId)
+			h.triageInFlight.Delete(req.Msg.ItemId)
 		}
 	}()
 
@@ -386,7 +325,7 @@ func (s *BacklogService) TriggerTriage(
 	// siblings of an earlier split. Runs under the in-flight guard so two concurrent
 	// triggers cannot both split.
 	if req.Msg.Feedback == "" {
-		if split, splitErr := s.maybeSplitOversized(ctx, item, existingSessions); splitErr != nil {
+		if split, splitErr := h.maybeSplitOversized(ctx, item, existingSessions); splitErr != nil {
 			return nil, splitErr
 		} else if split {
 			return connect.NewResponse(&sessionv1.TriggerTriageResponse{}), nil
@@ -398,7 +337,7 @@ func (s *BacklogService) TriggerTriage(
 	// races with this re-triage doesn't drag the item backwards to idea.
 	if item.Status == string(domain.BacklogStatusReady) {
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady)}
-		if _, transErr := s.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
+		if _, transErr := h.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
 			Caller: domain.CallerOperatorTriggerTriage, ItemID: req.Msg.ItemId, Observed: item, To: domain.BacklogStatusIdea,
 			Precondition: precondition, TriggeredBy: instance.TriggeredByUser,
 		}); transErr != nil {
@@ -419,7 +358,7 @@ func (s *BacklogService) TriggerTriage(
 
 	// 4. Build artifact dir path under ~/.stapler-squad/triage-artifacts/<item-id>/
 	//    so triage workers don't write into the item's git repo.
-	triageBase, triageBaseErr := s.cfg.TriageArtifactDirOrDefault()
+	triageBase, triageBaseErr := h.cfg.TriageArtifactDirOrDefault()
 	if triageBaseErr != nil {
 		return nil, connect.NewError(connect.CodeInternal,
 			fmt.Errorf("failed to resolve triage artifact dir: %w", triageBaseErr))
@@ -433,7 +372,7 @@ func (s *BacklogService) TriggerTriage(
 	}
 
 	// 6. Require headless pool.
-	if s.headlessPool == nil {
+	if h.headlessPool == nil {
 		return nil, connect.NewError(connect.CodeUnimplemented,
 			fmt.Errorf("headless pool not available — ensure claude binary is installed"))
 	}
@@ -452,7 +391,7 @@ func (s *BacklogService) TriggerTriage(
 			triagePrompt = pipeline.BuildHeadlessRetriagePrompt(item, artifactAbsPath, priorResult, feedback)
 		}
 	} else {
-		triagePrompt = s.triagePromptFor(item, artifactAbsPath)
+		triagePrompt = h.triagePromptFor(item, artifactAbsPath)
 	}
 
 	log.Info("[PipelineEngine] stage=triage", "item", item.ID, "mode", backlogdto.ResolvedModeLabel(item.PipelineMode))
@@ -462,8 +401,9 @@ func (s *BacklogService) TriggerTriage(
 	// equivalent SpawnSessionFromItem call site above for the nil-guard rationale.
 	triageSessionUUID := domain.HeadlessTriageUUIDPrefix + uuid.New().String()
 	var triagePipelineModeSnapshotHash string
-	if s.pipelineEngine != nil {
-		triagePipelineModeSnapshotHash, _ = s.pipelineEngine.ContentHashFor(backlogdto.PipelineMode(item.PipelineMode))
+	pipelineEngine := h.pipelineEngine()
+	if pipelineEngine != nil {
+		triagePipelineModeSnapshotHash, _ = pipelineEngine.ContentHashFor(backlogdto.PipelineMode(item.PipelineMode))
 	}
 
 	// Resolve this stage's configured (program, model) executor before creating
@@ -474,14 +414,14 @@ func (s *BacklogService) TriggerTriage(
 	// the resolved value would permanently false-flag drift against the
 	// mode-side hash (Task 5.2.4a).
 	var triageExecProgram, triageExecModel string
-	if s.pipelineEngine != nil {
-		triageExecProgram, triageExecModel = s.pipelineEngine.ExecutorFor(item, stagecfg.StageRoleTriage)
+	if pipelineEngine != nil {
+		triageExecProgram, triageExecModel = pipelineEngine.ExecutorFor(item, stagecfg.StageRoleTriage)
 	}
 	triageExecutorHash := pipeline.ComputeExecutorHash(triageExecProgram, triageExecModel)
-	triageCaller, triageConfiguredProgram, triageFallbackReason := s.resolveHeadlessCaller(triageExecProgram, item.ID, "triage")
-	triageResolvedModel := resolveTriageModel(s.cfg, s.modelFamilies, triageExecProgram, triageExecModel)
+	triageCaller, triageConfiguredProgram, triageFallbackReason := h.resolveHeadlessCaller(triageExecProgram, item.ID, "triage")
+	triageResolvedModel := resolveTriageModel(h.cfg, h.modelFamilies(), triageExecProgram, triageExecModel)
 
-	is, err := s.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
+	is, err := h.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
 		ItemID:                   item.ID,
 		SessionUUID:              triageSessionUUID,
 		SessionRole:              instance.SessionRoleTriage,
@@ -509,17 +449,17 @@ func (s *BacklogService) TriggerTriage(
 	go func() {
 		// Registered first so it runs last (defers are LIFO) — fires only after
 		// every other defer in this goroutine (semaphore release, cancel) has
-		// run, on every exit path. See testTriageCompleteHook's doc comment.
-		defer callTestTriageCompleteHook(itemID)
+		// run, on every exit path. See SetTriageCompleteHook's doc comment.
+		defer h.callTriageCompleteHook(itemID)
 
 		// Clears the triageInFlight entry set at 3a-i above no matter how this
 		// goroutine exits, so the item is never left permanently un-retriggerable.
-		defer s.triageInFlight.Delete(itemID)
+		defer h.triageInFlight.Delete(itemID)
 
 		// Acquire concurrency semaphore (cfg.MaxConcurrentTriageOrDefault; excess runs queue here).
 		select {
-		case s.triageSem <- struct{}{}:
-		case <-s.shutdownCtx.Done():
+		case h.triageSem <- struct{}{}:
+		case <-h.shutdownCtx.Done():
 			// cleanupCtx is a separate context for DB writes that must complete even
 			// after shutdownCtx is cancelled. Passing shutdownCtx here would cause the
 			// write to fail immediately with context.Canceled.
@@ -532,10 +472,10 @@ func (s *BacklogService) TriggerTriage(
 			// only recognizes EndReason=="shutdown" to respawn for free with no
 			// stuck-notification; leaving this blank made every queued-but-never-started
 			// item indistinguishable from a genuine unclassified triage failure.
-			_ = s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "shutdown")
+			_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "shutdown")
 			return
 		}
-		defer func() { <-s.triageSem }()
+		defer func() { <-h.triageSem }()
 
 		// Shape A (session.LivenessKindDurationBudget), keyed session.BacklogStatusIdea —
 		// the same key reconcileOrphanedTriageItems' staleness gate resolves against
@@ -549,12 +489,12 @@ func (s *BacklogService) TriggerTriage(
 		// an unwired/unresolvable engine falls back to the literal TriageCallBudget constant,
 		// byte-for-byte unchanged from before.
 		callBudget := backlogkernel.TriageCallBudget
-		if livenessEngine := s.LivenessEngine(); livenessEngine != nil {
+		if livenessEngine := h.livenessEngine(); livenessEngine != nil {
 			if def, defErr := livenessEngine.LivenessFor(domain.BacklogStatusIdea, backlogdto.PipelineMode(item.PipelineMode)); defErr == nil && !def.IsNoTimeout() {
 				callBudget = def.ExpectedDuration
 			}
 		}
-		triageCtx, cancel := context.WithTimeout(s.shutdownCtx, callBudget)
+		triageCtx, cancel := context.WithTimeout(h.shutdownCtx, callBudget)
 		defer cancel()
 
 		// Run triage in a dedicated worktree, not itemRepoPath directly. SDD-mode
@@ -641,7 +581,7 @@ func (s *BacklogService) TriggerTriage(
 			// earlier), not a permission-mode gap. Do not add bypassPermissions here
 			// without a fresh empirical repro, per ADR-001's own "don't trust
 			// unverified CLI-behavior assumptions" precedent.
-			triageCallOptions(s.cfg, item.PipelineMode, triageWorkDir, triageResolvedModel, func(id string) { triageConversationID = id }),
+			triageCallOptions(h.cfg, item.PipelineMode, triageWorkDir, triageResolvedModel, func(id string) { triageConversationID = id }),
 			func(usd float64, priced bool) {
 				triageCostUSD = usd
 				triageCostPriced = priced
@@ -656,7 +596,7 @@ func (s *BacklogService) TriggerTriage(
 		// already expired by the time these persistence calls run below — every
 		// successful triage would silently fail to ever mark the item ready. This
 		// was a live, 100%-reproducible bug: see the backlog cross-platform audit.
-		cleanupCtx, cleanupCancel := s.newTriageCleanupContext()
+		cleanupCtx, cleanupCancel := h.newTriageCleanupContext()
 		defer cleanupCancel()
 
 		// Persisted unconditionally, before the success/failure branches below: the
@@ -666,13 +606,13 @@ func (s *BacklogService) TriggerTriage(
 		// untrustworthy $0 gets recorded as unpriced rather than silently read back
 		// as "genuinely free."
 		if triageCostUSD > 0 || !triageCostPriced {
-			if costErr := s.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced); costErr != nil {
+			if costErr := h.storage.UpdateItemSessionCost(cleanupCtx, isID, triageCostUSD, triageCostPriced); costErr != nil {
 				log.Warn("[TriggerTriage] failed to persist cost", "item", itemID, "error", costErr)
 			}
 		}
 
 		if triageConversationID != "" {
-			if convErr := s.storage.UpdateItemSessionConversationUUID(cleanupCtx, isID, triageConversationID); convErr != nil {
+			if convErr := h.storage.UpdateItemSessionConversationUUID(cleanupCtx, isID, triageConversationID); convErr != nil {
 				log.Warn("[TriggerTriage] failed to persist conversation uuid", "item", itemID, "error", convErr)
 			}
 		}
@@ -688,7 +628,7 @@ func (s *BacklogService) TriggerTriage(
 			// into a few high-signal buckets so a grep over historical logs can
 			// answer "how often do we hit each failure mode" without parsing %v text.
 			errType := classifyHeadlessCallError(callErr, callElapsed, backlogkernel.TriageCallBudget)
-			capturePath := s.captureHeadlessFailure(triageSessionUUID, raw)
+			capturePath := h.captureHeadlessFailure(triageSessionUUID, raw)
 			var fanoutErr *headless.FanoutCeilingError
 			if errors.As(callErr, &fanoutErr) {
 				log.Warn("[TriggerTriage] fan-out ceiling aborted triage", "item", itemID, "turns", fanoutErr.Turns, "subagents", fanoutErr.Subagents,
@@ -696,9 +636,9 @@ func (s *BacklogService) TriggerTriage(
 			}
 			log.Error("[TriggerTriage] headless triage failed",
 				"item", itemID, "elapsed", callElapsed.Round(time.Second), "errType", errType, "capture", capturePath, "error", callErr)
-			s.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			h.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
 			if capturePath != "" {
-				_ = s.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
+				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
 			cleanupProvisionalTriageWorktree(itemID, triageWorktree)
 			return
@@ -706,7 +646,7 @@ func (s *BacklogService) TriggerTriage(
 
 		result, parseErr := pipeline.ParseHeadlessTriageResult(raw)
 		if parseErr != nil {
-			capturePath := s.captureHeadlessFailure(triageSessionUUID, raw)
+			capturePath := h.captureHeadlessFailure(triageSessionUUID, raw)
 			log.Error("[TriggerTriage] parse result failed",
 				"item", itemID, "elapsed", callElapsed.Round(time.Second), "rawLen", len(raw), "capture", capturePath, "error", parseErr)
 			// "parse_error" (not the plain UpdateItemSessionEnded): the call itself
@@ -718,9 +658,9 @@ func (s *BacklogService) TriggerTriage(
 			// though captureHeadlessFailure just wrote the full raw output to
 			// capturePath — the diagnostic exists but the UI has no reason string to
 			// key off, so it never links to it.
-			_ = s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error")
+			_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error")
 			if capturePath != "" {
-				_ = s.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
+				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
 			cleanupProvisionalTriageWorktree(itemID, triageWorktree)
 			return
@@ -733,7 +673,7 @@ func (s *BacklogService) TriggerTriage(
 		// sanitizes it) and reaches a commit message, a branch name, and — below
 		// — a filepath.Join path segment (PlanArtifactsPath), so it must be
 		// sanitized once, up front, and every downstream use must go through
-		// sanitizedTitle rather than the raw field. See sanitizeTriageTitle's
+		// sanitizedTitle rather than the raw field. See SanitizeTriageTitle's
 		// doc comment for the path-traversal primitive this closes.
 		//
 		// result.Title itself is overwritten with sanitizedTitle below, not just
@@ -745,7 +685,7 @@ func (s *BacklogService) TriggerTriage(
 		// already used above to create the worktree/branch here — reintroducing
 		// the worktree/branch drift regression BacklogWorkBranchSlug's doc
 		// comment says was already fixed once.
-		sanitizedTitle := sanitizeTriageTitle(result.Title, itemID)
+		sanitizedTitle := backlogkernel.SanitizeTriageTitle(result.Title, itemID)
 		result.Title = sanitizedTitle
 
 		// Commit whatever the triage prompt wrote (project_plans/<name>/ for SDD
@@ -769,22 +709,22 @@ func (s *BacklogService) TriggerTriage(
 		// -race -count=5 when those git ops alone ate its budget. See
 		// TestBacklogFullLifecycle_SDDTriageWorktreeIsReusedBySpawnedWorkSession's
 		// "Second root cause" comment for the full history.
-		persistCtx, persistCancel := s.newTriageCleanupContext()
+		persistCtx, persistCancel := h.newTriageCleanupContext()
 		defer persistCancel()
 
 		// An item must leave triage with a verifiable criterion; otherwise the owner is told
 		// and the item stays at idea rather than reaching review with nothing to grade.
-		if !s.ensureTriageAcceptanceCriteria(triageCaller, triageResolvedModel, triageWorkDir, item, &result) {
-			_ = s.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
-			s.triageInFlight.Delete(itemID)
-			s.notifyMissingAcceptanceCriteria(itemID, item.Title)
+		if !h.ensureTriageAcceptanceCriteria(triageCaller, triageResolvedModel, triageWorkDir, item, &result) {
+			_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+			h.triageInFlight.Delete(itemID)
+			h.notifyMissingAcceptanceCriteria(itemID, item.Title)
 			return
 		}
 
 		payloadJSON, marshalErr := json.Marshal(result)
 		if marshalErr != nil {
 			log.Error("[TriggerTriage] marshal triage result failed", "item", itemID, "error", marshalErr)
-			_ = s.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+			_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 			return
 		}
 		// persistFailures accumulates which of the post-triage persistence steps below
@@ -793,7 +733,7 @@ func (s *BacklogService) TriggerTriage(
 		// surfaces a single operator-facing notification so a failure here is never silent.
 		var persistFailures []string
 
-		if updateErr := s.storage.UpdateItemSessionTriageResult(persistCtx, isID, string(payloadJSON)); updateErr != nil {
+		if updateErr := h.storage.UpdateItemSessionTriageResult(persistCtx, isID, string(payloadJSON)); updateErr != nil {
 			log.Error("[TriggerTriage] persist triage result failed", "item", itemID, "error", updateErr)
 			persistFailures = append(persistFailures, "saving the triage result")
 		}
@@ -872,7 +812,7 @@ func (s *BacklogService) TriggerTriage(
 			}
 		}
 		applyTriageResultToUpdate(&result, &update)
-		if updatedItem, updateErr := s.storage.UpdateBacklogItem(domain.WithAcActor(persistCtx, domain.AcActor{Class: domain.AcActorSystem, Source: "system"}), itemID, update, nil); updateErr == nil {
+		if updatedItem, updateErr := h.storage.UpdateBacklogItem(domain.WithAcActor(persistCtx, domain.AcActor{Class: domain.AcActorSystem, Source: "system"}), itemID, update, nil); updateErr == nil {
 			if updatedItem != nil && len(updatedItem.ClearedAcWaivers) > 0 {
 				log.Warn("re-triage dropped acceptance-criterion waivers whose text changed or disappeared", "item", itemID, "count", len(updatedItem.ClearedAcWaivers))
 			}
@@ -903,12 +843,12 @@ func (s *BacklogService) TriggerTriage(
 		// where DB lock contention under -p made that window wide enough to hit
 		// reliably. Clearing triageInFlight before the status write closes it: by the
 		// time Ready is observable to any caller, this item is already re-triggerable.
-		_ = s.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
-		s.triageInFlight.Delete(itemID)
+		_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+		h.triageInFlight.Delete(itemID)
 
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}
 		statusAdvanced := true
-		if _, transErr := s.storage.GatedTransition(persistCtx, backlogdto.TransitionRequest{
+		if _, transErr := h.storage.GatedTransition(persistCtx, backlogdto.TransitionRequest{
 			Caller: domain.CallerTriageComplete, ItemID: itemID, To: domain.BacklogStatusReady,
 			Precondition: precondition, TriggeredBy: instance.TriggeredBySystem,
 		}); transErr != nil {
@@ -918,7 +858,7 @@ func (s *BacklogService) TriggerTriage(
 		}
 
 		if len(persistFailures) > 0 {
-			s.notifyTriagePersistFailure(persistCtx, itemID, item.Title, persistFailures, statusAdvanced)
+			h.notifyTriagePersistFailure(persistCtx, itemID, item.Title, persistFailures, statusAdvanced)
 		}
 
 		// Opt-in: skip the manual "Spawn Session" click when the item is configured to
@@ -927,7 +867,7 @@ func (s *BacklogService) TriggerTriage(
 		// first, which is the whole point of this toggle (default false; existing manual
 		// flow is unchanged unless explicitly opted in).
 		if statusAdvanced && item.AutoSpawnSession {
-			if _, spawnErr := s.SpawnSessionFromItem(persistCtx, connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{
+			if _, spawnErr := h.spawnSessionFromItem(persistCtx, connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{
 				ItemId:     itemID,
 				Autonomous: true,
 			})); spawnErr != nil {
@@ -942,21 +882,21 @@ func (s *BacklogService) TriggerTriage(
 	}()
 
 	return connect.NewResponse(&sessionv1.TriggerTriageResponse{
-		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
+		ItemSession: backlogproto.ItemSessionToProto(is, h.buildCostLookup()),
 	}), nil
 }
 
 // CancelTriage stops a running triage session for a backlog item.
 // +api: backlog:cancel-triage
-func (s *BacklogService) CancelTriage(
+func (h *TriageHandlers) CancelTriage(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CancelTriageRequest],
 ) (*connect.Response[sessionv1.CancelTriageResponse], error) {
-	if s.storage == nil {
+	if h.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
 
-	existingSessions, err := s.storage.ListItemSessions(ctx, req.Msg.ItemId)
+	existingSessions, err := h.storage.ListItemSessions(ctx, req.Msg.ItemId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list sessions: %w", err))
 	}
@@ -967,10 +907,10 @@ func (s *BacklogService) CancelTriage(
 		if is.Role != string(instance.SessionRoleTriage) || is.EndedAt != nil {
 			continue
 		}
-		if s.sessionStopper != nil {
-			_ = s.sessionStopper.StopSessionByUUID(ctx, is.SessionUUID)
+		if stopper := h.sessionStopper(); stopper != nil {
+			_ = stopper.StopSessionByUUID(ctx, is.SessionUUID)
 		}
-		_ = s.storage.UpdateItemSessionEnded(ctx, is.ID, now) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+		_ = h.storage.UpdateItemSessionEnded(ctx, is.ID, now) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		cancelled = true
 	}
 
@@ -1047,31 +987,4 @@ func triageCallOptions(cfg *config.Config, pipelineMode, workDir, model string, 
 		opts.MaxSubagents = cfg.HeadlessTriageMaxSubagentsOrDefault()
 	}
 	return opts
-}
-
-// maybeSplitOversized runs the size gate. It reports true when it split the item (the
-// caller must not start a triage session), and returns FailedPrecondition when the
-// item was already split so AutoRespawnTriage and repeat triggers do not loop.
-func (s *BacklogService) maybeSplitOversized(ctx context.Context, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) (bool, error) {
-	if isSplitSibling(item) {
-		return false, nil
-	}
-	already, err := s.alreadySplit(ctx, item.ID)
-	if err != nil {
-		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("check split state: %w", err))
-	}
-	if already {
-		return false, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("item %s was already split into sibling items; triage the siblings instead", item.ID))
-	}
-	maxLines, maxFiles := s.triageSplitBudget()
-	est := estimateItemScope(item, sessions, git.FileStatsBetween)
-	n := siblingCount(est, maxLines, maxFiles)
-	if n < 2 {
-		return false, nil
-	}
-	if _, err := s.splitOversizedItem(ctx, item, est, n); err != nil {
-		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("split oversized item: %w", err))
-	}
-	return true, nil
 }
