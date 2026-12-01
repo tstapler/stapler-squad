@@ -12,6 +12,8 @@ session/internal/procbackendtest !server
 server/services/sessionbundle !server/web
 server/services/devtools !server/web
 server/services/backlogsvc !server/web
+server/services/backlogsvc/backlogkernel !server/web
+server/services/backlogsvc/backlogproto !server/web
 session/importer !server
 session/procbackend !server
 session/sshtransport !server

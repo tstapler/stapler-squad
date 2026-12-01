@@ -17,6 +17,7 @@ import (
 	"connectrpc.com/connect"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
@@ -173,7 +174,7 @@ func (s *BacklogService) GetBacklogItemShipStatus(
 				for _, fs := range decoded {
 					status.FileStats = append(status.FileStats, &sessionv1.ShippedFileStat{
 						Path:      fs.Path,
-						Status:    fileStatStatusToProto(fs.Status),
+						Status:    backlogproto.FileStatStatusToProto(fs.Status),
 						Additions: int32(fs.Additions), //#nosec G115 -- bounded diff-stat count
 						Deletions: int32(fs.Deletions), //#nosec G115 -- bounded diff-stat count
 					})
@@ -183,22 +184,4 @@ func (s *BacklogService) GetBacklogItemShipStatus(
 	}
 
 	return connect.NewResponse(&sessionv1.GetBacklogItemShipStatusResponse{Status: status}), nil
-}
-
-// fileStatStatusToProto maps git.FileStatsBetween's plain-string status
-// ("added", "deleted", "renamed", "modified") onto the shared FileStatus
-// proto enum used elsewhere for live file-change status.
-func fileStatStatusToProto(s string) sessionv1.FileStatus {
-	switch s {
-	case "added":
-		return sessionv1.FileStatus_FILE_STATUS_ADDED
-	case "deleted":
-		return sessionv1.FileStatus_FILE_STATUS_DELETED
-	case "renamed":
-		return sessionv1.FileStatus_FILE_STATUS_RENAMED
-	case "modified":
-		return sessionv1.FileStatus_FILE_STATUS_MODIFIED
-	default:
-		return sessionv1.FileStatus_FILE_STATUS_UNSPECIFIED
-	}
 }

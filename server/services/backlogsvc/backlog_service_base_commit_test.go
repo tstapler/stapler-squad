@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -33,7 +34,7 @@ func TestStampBaseCommit_should_RecordHeadSHA_When_DirIsGitRepo(t *testing.T) {
 	svctest.InitGitRepoWithCommit(t, repo)
 	svc, item, is := newItemSessionForStamp(t, repo)
 
-	got := svc.stampBaseCommit(t.Context(), baseCommitStamp{Caller: "test", Item: item, Session: is, Dir: repo, RaisesNotification: true})
+	got := svc.stampBaseCommit(t.Context(), backlogkernel.BaseCommitStamp{Caller: "test", Item: item, Session: is, Dir: repo, RaisesNotification: true})
 
 	assert.Regexp(t, `^[0-9a-f]{40}$`, got)
 	sessions, err := svc.storage.ListItemSessions(t.Context(), item.ID)
@@ -53,7 +54,7 @@ func TestStampBaseCommit_should_NotifyOperator_When_WorkSessionHeadUnreadable(t 
 	svc.SetEventBus(bus)
 	ch, _ := bus.Subscribe(t.Context())
 
-	got := svc.stampBaseCommit(t.Context(), baseCommitStamp{Caller: "test", Item: item, Session: is, Dir: t.TempDir(), RaisesNotification: true})
+	got := svc.stampBaseCommit(t.Context(), backlogkernel.BaseCommitStamp{Caller: "test", Item: item, Session: is, Dir: t.TempDir(), RaisesNotification: true})
 
 	assert.Empty(t, got)
 	assert.Equal(t, []string{"Work session has no base commit"}, drainNotificationTitles(ch))
@@ -71,7 +72,7 @@ func TestStampBaseCommit_should_OnlyLog_When_SessionDoesNotGuardPR(t *testing.T)
 	svc.SetEventBus(bus)
 	ch, _ := bus.Subscribe(t.Context())
 
-	got := svc.stampBaseCommit(t.Context(), baseCommitStamp{Caller: "test", Item: item, Session: is, Dir: t.TempDir()})
+	got := svc.stampBaseCommit(t.Context(), backlogkernel.BaseCommitStamp{Caller: "test", Item: item, Session: is, Dir: t.TempDir()})
 
 	assert.Empty(t, got)
 	assert.Empty(t, drainNotificationTitles(ch))
