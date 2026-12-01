@@ -2,12 +2,14 @@
 // +feature: auth:session-expired-overlay
 
 import { lazy, Suspense, useEffect, useState } from "react";
+import type { ComponentType } from "react";
 import { onSessionExpired } from "@/lib/auth/authEvents";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { lockPage, unlockPage } from "./pageInert";
 import { SessionEndedFallback } from "./SessionEndedFallback";
 
-const loadDialog = () => import("./SessionExpiredDialog").then((m) => ({ default: m.SessionExpiredDialog }));
+type DialogModule = { default: ComponentType<{ openedFrom: HTMLElement | null }> };
+const loadDialog = (): Promise<DialogModule> => import("./SessionExpiredDialog").then((m) => ({ default: m.SessionExpiredDialog }));
 
 // Plain React.lazy, not lazyComponent: its stale-chunk recovery would reload the page or hang, dropping drafts.
 // A failed chunk hands the page back and resolves to the fallback bar instead of throwing into the app-wide boundary.
