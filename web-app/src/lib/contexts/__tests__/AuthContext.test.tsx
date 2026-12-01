@@ -26,6 +26,10 @@ async function mount() {
 }
 
 describe("AuthProvider", () => {
+  // Warm the lazy chunks so no test depends on a cold import finishing inside a timeout.
+  beforeAll(async () => {
+    await Promise.all([import("@/lib/auth/ExpiryWatcher"), import("@/lib/auth/SessionClockDriver")]);
+  });
   beforeEach(() => {
     jest.useFakeTimers({ now: new Date("2026-11-30T12:00:00Z") });
     mockedStatus.mockReset();
@@ -200,6 +204,44 @@ describe("AuthProvider", () => {
     await mount();
 
     expect(handler).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("AuthProvider_should_CountDownAndChangeWarning_When_RealLazyDriverRuns", async () => {
+    mockedStatus.mockResolvedValue({ ...base, expires_in_seconds: 700 });
+    const seen: { remainingSeconds: number | undefined; warning: string }[] = [];
+    const ClockProbe = () => {
+      seen.push(useSessionClockValue());
+      return null;
+    };
+    render(
+      <AuthProvider>
+        <ClockProbe />
+      </AuthProvider>,
+    );
+    await act(async () => undefined);
+    expect(seen[seen.length - 1]).toEqual({ remainingSeconds: 700, warning: "none" });
+
+    await act(async () => void jest.advanceTimersByTime(30_000));
+    expect(seen[seen.length - 1].remainingSeconds).toBe(670);
+
+    await act(async () => void jest.advanceTimersByTime(70_000));
+    expect(seen[seen.length - 1]).toEqual({ remainingSeconds: 600, warning: "soon" });
+  });
+
+  it("AuthProvider_should_CallExpiredHandler_When_StatusFlipsToUnauthenticatedWithoutClockExpiry", async () => {
+    const handler = jest.fn();
+    const off = onSessionExpired(handler);
+    mockedStatus.mockResolvedValueOnce({ ...base, expires_in_seconds: 43200 });
+    const { result } = await mount();
+    mockedStatus.mockResolvedValue({ ...base, authenticated: false });
+
+    await act(async () => {
+      await result.current.refresh();
+    });
+
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledWith({ reason: "expired" });
     off();
   });
 
