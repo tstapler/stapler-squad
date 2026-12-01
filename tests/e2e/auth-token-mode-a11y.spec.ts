@@ -245,20 +245,35 @@ test.describe('token mode a11y and layout', () => {
                 .map((a) => a.finished.catch(() => undefined)),
             ),
           );
-          const box = await menu.boundingBox();
-          const vp = page.viewportSize()!;
-          expect(box, `${when} menu box`).not.toBeNull();
-          expect(box!.x, `${when} left`).toBeGreaterThanOrEqual(0);
-          expect(box!.y, `${when} top`).toBeGreaterThanOrEqual(0);
-          expect(box!.x + box!.width, `${when} right`).toBeLessThanOrEqual(vp.width);
-          expect(box!.y + box!.height, `${when} bottom`).toBeLessThanOrEqual(vp.height);
+          // Retry: the panel is clamped by a ResizeObserver, so one read right after a resize can be stale.
+          await expect
+            .poll(
+              async () => {
+                const box = await menu.boundingBox();
+                const vp = page.viewportSize()!;
+                if (!box) return ['no box'];
+                const problems: string[] = [];
+                if (box.x < 0) problems.push(`left ${box.x}`);
+                if (box.y < 0) problems.push(`top ${box.y}`);
+                if (box.x + box.width > vp.width) problems.push(`right ${box.x + box.width} > ${vp.width}`);
+                if (box.y + box.height > vp.height) problems.push(`bottom ${box.y + box.height} > ${vp.height}`);
+                return problems;
+              },
+              { message: `${when} menu inside viewport` },
+            )
+            .toEqual([]);
           await signOut.scrollIntoViewIfNeeded();
-          const hit = await signOut.evaluate((el) => {
-            const r = el.getBoundingClientRect();
-            const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-            return !!top && el.contains(top);
-          });
-          expect(hit, `${when} Sign out reachable (not covered)`).toBe(true);
+          await expect
+            .poll(
+              () =>
+                signOut.evaluate((el) => {
+                  const r = el.getBoundingClientRect();
+                  const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                  return !!top && el.contains(top);
+                }),
+              { message: `${when} Sign out reachable (not covered)` },
+            )
+            .toBe(true);
         };
 
         await inViewportAndUncovered('open');
