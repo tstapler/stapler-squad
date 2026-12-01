@@ -122,7 +122,7 @@ func (i *Instance) allocateCDPPort() {
 
 // startCDP starts the CDP polling/screencast goroutine.
 // Called AFTER tmuxManager.Start() so the agent already has CDP_PORT in its
-// environment from the ExtraEnv injection done in start(). Non-fatal.
+// environment from the ExtraEnv injection done in startLocked. Non-fatal.
 func (i *Instance) startCDP(ctx context.Context) {
 	if i.cdpManager == nil {
 		return

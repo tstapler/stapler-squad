@@ -30,7 +30,7 @@ func TestReclassifyTagsAfterCreate_should_ApplyTagImmediately_When_NewWorktreeSe
 	require.NoError(t, git.InitializeProjectDirectory(repoDir))
 
 	title := fmt.Sprintf("test-tag-new-worktree-%d", time.Now().UnixNano())
-	inst, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(InstanceOptions{
 		Title:            title,
 		Path:             repoDir,
 		Program:          "sleep 300",
@@ -63,7 +63,7 @@ func TestReclassifyTagsAfterCreate_should_ApplyTagImmediately_When_NewProjectOrE
 		projectDir := base + "/brand-new-project"
 
 		title := fmt.Sprintf("test-tag-new-project-%d", time.Now().UnixNano())
-		inst, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+		inst, cleanup, err := newInstanceWithCleanup(InstanceOptions{
 			Title:            title,
 			Path:             projectDir,
 			Program:          "sleep 300",
@@ -90,7 +90,7 @@ func TestReclassifyTagsAfterCreate_should_ApplyTagImmediately_When_NewProjectOrE
 		require.NoError(t, worktree.Setup(), "must physically create the worktree via `git worktree add` before it can be reused as ExistingWorktree")
 
 		title := fmt.Sprintf("test-tag-existing-worktree-%d", time.Now().UnixNano())
-		inst, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+		inst, cleanup, err := newInstanceWithCleanup(InstanceOptions{
 			Title:            title,
 			Path:             mainRepoDir,
 			Program:          "sleep 300",
