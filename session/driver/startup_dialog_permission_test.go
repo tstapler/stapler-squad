@@ -42,6 +42,27 @@ func TestIsStartupDialog_should_BeFalse_When_DialogTextIsNotAtTheBottom(t *testi
 	}
 }
 
+// The terminal may colour the dialog or wrap it at a narrow width; it is still the dialog.
+func TestIsStartupDialog_should_BeTrue_When_DialogHasEscapesOrWraps(t *testing.T) {
+	t.Parallel()
+	const esc = "\x1b"
+	for name, screen := range map[string]string{
+		"ansi": esc + "[1m Quick safety check:" + esc + "[0m Is this a project you created or one you trust?\n" +
+			esc + "[36m❯ 1. Yes, I trust this folder" + esc + "[0m\n  2. No, exit\n",
+		"osc title": esc + "]0;claude" + "\x07" + "Quick safety check: Is this a project you created?\n❯ 1. Yes, I trust this folder\n  2. No, exit",
+		"narrow": " Quick safety check: Is this a project\n you created or one you trust? (Like your\n own code, a well-known open\n source project)\n\n" +
+			" ❯ 1. Yes, I trust this folder\n   2. No, exit\n\n Enter to confirm · Esc to\n cancel\n",
+		"wrapped header": "Quick safety check: Is this a\nproject you created or one you trust?\n❯ 1. Yes, I trust this folder\n  2. No, exit",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if !isStartupDialog(screen) {
+				t.Fatalf("the dialog was not recognized: %q", screen)
+			}
+		})
+	}
+}
+
 // Claude Code 2.1.333 shows no option numbers and selects "No, exit" first, so "1" +
 // Enter would decline the folder. That shape is deliberately not answered; the launch
 // path pre-trusts the working directory instead (session/launch/trust.go).

@@ -10,7 +10,7 @@ extract "echo 'https://quoted.dev' \"https://dq.app\\n\"" = []string{"quoted.dev
 extract "curl ftp://nope.com https://user@auth.net/p" = []string{"nope.com", "auth.net"}
 extract "curl https://github.io/x https://foo.github.io/y" = []string{"github.io", "foo.github.io"}
 defaults timeout=3s ttl=24h0m0s thresh=720h0m0s enabled=true getter=720h0m0s transportNil=true
-safe=[127.0.0.1 amazonaws.com azure.com cloudfront.net crates.io example.com files.pythonhosted.org github.com golang.org google.com googleapis.com hub.docker.com localhost microsoft.com npmjs.com pkg.go.dev pypi.org raw.githubusercontent.com registry-1.docker.io registry.npmjs.org s3.amazonaws.com stackoverflow.com static.crates.io storage.googleapis.com]
+safe=[127.0.0.1 amazonaws.com azure.com cloudfront.net crates.io docker.com docker.io example.com files.pythonhosted.org github.com githubusercontent.com go.dev golang.org google.com googleapis.com hub.docker.com localhost microsoft.com npmjs.com npmjs.org pkg.go.dev pypi.org pythonhosted.org raw.githubusercontent.com registry-1.docker.io registry.npmjs.org s3.amazonaws.com stackoverflow.com static.crates.io storage.googleapis.com]
 new #0: new=true err=<nil> calls=1
 new #1: new=true err=<nil> calls=1
   cached=true notFound=false zero=false
@@ -52,9 +52,8 @@ no registration event #1: new=false err=<nil> calls=1
   expired: new=false err=look up registration date of "err.xyz": RDAP returned HTTP 500 for err.xyz calls=2
   request GET https://rdap.org/domain/err.xyz [Accept=application/json User-Agent=claude-squad-domain-checker/1.0]
 429 #0: new=false err=look up registration date of "limit.xyz": RDAP returned HTTP 429 for limit.xyz calls=1
-429 #1: new=false err=look up registration date of "limit.xyz": RDAP returned HTTP 429 for limit.xyz calls=1
-  cached=true notFound=false zero=true
-  expired: new=false err=look up registration date of "limit.xyz": RDAP returned HTTP 429 for limit.xyz calls=2
+429 #1: new=false err=look up registration date of "limit.xyz": RDAP is rate limiting lookups; not asking again for 30s calls=1
+  cached=false notFound=false zero=true
   request GET https://rdap.org/domain/limit.xyz [Accept=application/json User-Agent=claude-squad-domain-checker/1.0]
 bad json #0: new=false err=look up registration date of "json.xyz": parse RDAP response: unexpected EOF calls=1
 bad json #1: new=false err=look up registration date of "json.xyz": parse RDAP response: unexpected EOF calls=1

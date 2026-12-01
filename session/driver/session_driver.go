@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1155,8 +1154,10 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 }
 
 var (
-	trustOptionLine = regexp.MustCompile(`^\s*(?:❯\s*)?1\.\s+Yes, I trust this folder\s*$`)
-	trustFooterLine = regexp.MustCompile(`(?i)^\s*(?:(?:❯\s*)?2\.\s+No, exit|Enter to confirm\b.*)\s*$`)
+	trustOption = regexp.MustCompile(`1\.\s+Yes, I trust this folder`)
+	trustFooter = regexp.MustCompile(`(?i)^(?:(?:❯\s*)?2\.\s+No, exit|Enter to confirm\b.*)$`)
+	// ansiSequence matches CSI and OSC sequences and two-byte escapes.
+	ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
 )
 
 // trustDialogTailLines is how much of the screen's bottom the dialog must fit in.
@@ -1169,6 +1170,7 @@ const trustDialogTailLines = 14
 // 2.1.333 draws no numbers and selects "No, exit" first, so answering "1" there would
 // decline; the launch path pre-trusts the folder instead, see session/launch/trust.go.)
 func isStartupDialog(output string) bool {
+	output = ansiSequence.ReplaceAllString(output, "")
 	lower := strings.ToLower(output)
 	for _, marker := range []string{"do you want to ", "don't ask again", "allow reading", "allow writing", "allow executing"} {
 		if strings.Contains(lower, marker) {
@@ -1177,17 +1179,28 @@ func isStartupDialog(output string) bool {
 	}
 	var lines []string
 	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, line)
+		if text := strings.Join(strings.Fields(line), " "); text != "" {
+			lines = append(lines, text)
 		}
 	}
-	if len(lines) == 0 || !trustFooterLine.MatchString(lines[len(lines)-1]) {
+	if len(lines) == 0 || !endsWithTrustFooter(lines) {
 		return false
 	}
-	lines = lines[max(0, len(lines)-trustDialogTailLines):]
-	option := slices.ContainsFunc(lines, trustOptionLine.MatchString)
-	tail := strings.ToLower(strings.Join(lines, " "))
-	return option && (strings.Contains(tail, "quick safety check") || strings.Contains(tail, "is this a project you created"))
+	// Lines are joined, so a dialog wrapped by a narrow terminal reads as it does wide.
+	tail := strings.Join(lines[max(0, len(lines)-trustDialogTailLines):], " ")
+	lowerTail := strings.ToLower(tail)
+	return trustOption.MatchString(tail) &&
+		(strings.Contains(lowerTail, "quick safety check") || strings.Contains(lowerTail, "is this a project you created"))
+}
+
+// endsWithTrustFooter reports whether the screen's last line, or its last two where the
+// terminal wrapped it, is the dialog's own bottom line.
+func endsWithTrustFooter(lines []string) bool {
+	last := lines[len(lines)-1]
+	if trustFooter.MatchString(last) {
+		return true
+	}
+	return len(lines) > 1 && trustFooter.MatchString(lines[len(lines)-2]+" "+last)
 }
 
 // outputShowsConversationStarted returns true when live terminal content

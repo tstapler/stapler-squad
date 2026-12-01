@@ -1931,6 +1931,9 @@ func (i *Instance) Resume() error {
 		// Continue with resume - Claude session attachment is not critical for basic functionality
 	}
 
+	// Resume starts a pane without going through initTmuxSession.
+	i.markWorkingDirTrusted()
+
 	// Check if tmux session still exists from pause, otherwise create new one
 	if i.pm().IsAlive() {
 		// Session exists, just restore PTY connection to it (retains stdout from before pause)
@@ -2216,6 +2219,9 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	restorePiSession()
 
 	i.LaunchCommand = command.ShellString()
+
+	// Restart relaunches without going through initTmuxSession.
+	i.markWorkingDirTrusted()
 
 	if err := i.updateProcessManagerForRestart(migrating, backendOverride, command); err != nil {
 		return err

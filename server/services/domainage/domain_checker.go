@@ -4,10 +4,12 @@ package domainage
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,10 @@ var knownSafeHosts = map[string]bool{
 	"microsoft.com": true, "azure.com": true,
 	"google.com": true, "stackoverflow.com": true,
 	"example.com": true, "localhost": true, "127.0.0.1": true,
+	// The registered (eTLD+1) forms of the hosts above: extraction reduces
+	// registry.npmjs.org to npmjs.org, pkg.go.dev to go.dev, and so on.
+	"npmjs.org": true, "go.dev": true, "docker.com": true, "docker.io": true,
+	"pythonhosted.org": true, "githubusercontent.com": true,
 }
 
 const (
@@ -45,6 +51,13 @@ const (
 
 	defaultMaxEntries = 4096
 	defaultMaxPending = 16
+	maxQueued         = 256
+
+	// maxParallelLookups bounds simultaneous RDAP requests from every caller.
+	maxParallelLookups = 3
+	// rateLimitBackoff is how long lookups pause after RDAP answers 429 without saying.
+	rateLimitBackoff = 30 * time.Second
+	maxRetryAfter    = 5 * time.Minute
 
 	// expansionChars mark a host that is not known until a shell expands it.
 	expansionChars = "$`{}*%"
@@ -71,9 +84,13 @@ type DomainAgeChecker struct {
 	newThresh  time.Duration // how old counts as "new"
 	enabled    bool
 	pending    map[string]bool // domains with a Prefetch in flight
+	queued     map[string]bool // domains waiting for a Prefetch slot
+	queue      []string
 	maxEntries int
 	maxPending int
 	now        func() time.Time
+	slots      chan struct{} // one token per RDAP request in flight
+	backoff    time.Time     // no requests before this, after a 429
 }
 
 // NewDomainAgeChecker creates a DomainAgeChecker with sensible defaults.
@@ -90,6 +107,7 @@ func NewDomainAgeChecker(enabled bool) *DomainAgeChecker {
 		maxEntries: defaultMaxEntries,
 		maxPending: defaultMaxPending,
 		now:        time.Now,
+		slots:      make(chan struct{}, maxParallelLookups),
 	}
 }
 
@@ -142,23 +160,54 @@ func (d *DomainAgeChecker) Prefetch(domain string) {
 	if entry, ok := d.cache[domain]; ok && !d.expired(entry) {
 		return
 	}
-	if d.pending[domain] || len(d.pending) >= d.maxPending {
+	if d.pending[domain] || d.queued[domain] {
 		return
 	}
+	if len(d.pending) >= d.maxPending {
+		if len(d.queue) < maxQueued {
+			if d.queued == nil {
+				d.queued = make(map[string]bool)
+			}
+			d.queued[domain] = true
+			d.queue = append(d.queue, domain)
+		}
+		return
+	}
+	d.startPrefetchLocked(domain)
+}
+
+// startPrefetchLocked runs domain, then the queued domains in turn, in one goroutine.
+func (d *DomainAgeChecker) startPrefetchLocked(domain string) {
 	if d.pending == nil {
 		d.pending = make(map[string]bool)
 	}
 	d.pending[domain] = true
 	go func() {
-		defer func() {
+		for domain != "" {
+			if _, err := d.IsNewlyRegistered(context.Background(), domain); err != nil {
+				log.Debug("[DomainAgeChecker] prefetch failed", "domain", domain, "err", err)
+			}
 			d.mu.Lock()
 			delete(d.pending, domain)
+			domain = d.nextQueuedLocked()
+			if domain != "" {
+				d.pending[domain] = true
+			}
 			d.mu.Unlock()
-		}()
-		if _, err := d.IsNewlyRegistered(context.Background(), domain); err != nil {
-			log.Debug("[DomainAgeChecker] prefetch failed", "domain", domain, "err", err)
 		}
 	}()
+}
+
+func (d *DomainAgeChecker) nextQueuedLocked() string {
+	for len(d.queue) > 0 {
+		next := d.queue[0]
+		d.queue = d.queue[1:]
+		delete(d.queued, next)
+		if entry, ok := d.cache[next]; !ok || d.expired(entry) {
+			return next
+		}
+	}
+	return ""
 }
 
 // exempt reports whether domain needs no age check at all. A host that depends on
@@ -212,14 +261,57 @@ func (d *DomainAgeChecker) lookupRegistrationDate(ctx context.Context, domain st
 		return entry.registrationDate, entry.failure
 	}
 
+	if wait := d.backoffRemaining(); wait > 0 {
+		return time.Time{}, fmt.Errorf("RDAP is rate limiting lookups; not asking again for %s", wait.Round(time.Second))
+	}
+	select {
+	case d.slots <- struct{}{}:
+		defer func() { <-d.slots }()
+	case <-ctx.Done():
+		return time.Time{}, ctx.Err() // gave up waiting for a turn: not a failure of the domain
+	}
+
 	regDate, notFound, err := fetchRDAPRegistrationDate(ctx, d.httpClient, domain)
-	if err != nil {
+	var limited *rateLimitedError
+	switch {
+	case err == nil:
+		d.store(domain, domainCacheEntry{registrationDate: regDate, notFound: notFound})
+		return regDate, nil
+	case ctx.Err() != nil:
+		return time.Time{}, err // the caller gave up; remembering it would block the next try
+	case errors.As(err, &limited):
+		d.pauseFor(limited.retryAfter)
+		return time.Time{}, err
+	default:
 		log.Warn("[DomainAgeChecker] RDAP lookup failed", "domain", domain, "err", err)
 		d.store(domain, domainCacheEntry{failure: err})
 		return time.Time{}, err
 	}
-	d.store(domain, domainCacheEntry{registrationDate: regDate, notFound: notFound})
-	return regDate, nil
+}
+
+func (d *DomainAgeChecker) backoffRemaining() time.Duration {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.backoff.Sub(d.now())
+}
+
+func (d *DomainAgeChecker) pauseFor(wait time.Duration) {
+	if wait <= 0 {
+		wait = rateLimitBackoff
+	}
+	d.mu.Lock()
+	d.backoff = d.now().Add(min(wait, maxRetryAfter))
+	d.mu.Unlock()
+}
+
+// rateLimitedError is RDAP answering 429; retryAfter is zero when it did not say.
+type rateLimitedError struct {
+	domain     string
+	retryAfter time.Duration
+}
+
+func (e *rateLimitedError) Error() string {
+	return fmt.Sprintf("RDAP returned HTTP %d for %s", http.StatusTooManyRequests, e.domain)
 }
 
 // store records entry, evicting expired and then the oldest entries past maxEntries.
@@ -288,6 +380,10 @@ func fetchRDAPRegistrationDate(ctx context.Context, client *http.Client, domain 
 
 	if resp.StatusCode == http.StatusNotFound {
 		return time.Time{}, true, nil
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return time.Time{}, false, &rateLimitedError{domain: domain, retryAfter: time.Duration(seconds) * time.Second}
 	}
 	if resp.StatusCode != http.StatusOK {
 		return time.Time{}, false, fmt.Errorf("RDAP returned HTTP %d for %s", resp.StatusCode, domain)

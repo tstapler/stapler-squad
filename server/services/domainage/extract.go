@@ -47,11 +47,19 @@ var wordURL = regexp.MustCompile(`(?i)(?:https?|ssh|git|ftps?|sftp|rsync)://`)
 // command both as text and as shell words, and keeps every reading that could be
 // the host contacted.
 func ExtractDomainsFromCommand(command string) []string {
+	return ExtractDomainsFromCommandWithEnv(command, nil)
+}
+
+// ExtractDomainsFromCommandWithEnv is ExtractDomainsFromCommand, reading a variable
+// from env when nothing in the command can change it. Any other variable stays in a
+// host as "$name", which is reported like any host that cannot be looked up.
+func ExtractDomainsFromCommandWithEnv(command string, env map[string]string) []string {
+	get := analyseMutations(command).lookupIn(env)
 	hosts := &hostSet{}
-	for _, raw := range rawURL.FindAllString(command, -1) {
+	for _, raw := range rawURL.FindAllString(expandText(command, get), -1) {
 		addURLHosts(hosts, raw[strings.Index(raw, "://")+3:])
 	}
-	addShellHosts(hosts, command, 0)
+	addShellHosts(hosts, command, 0, get)
 	return hosts.list
 }
 
@@ -118,36 +126,89 @@ var clients = map[string]clientSpec{
 
 const maxNestedShell = 3
 
-func addShellHosts(hosts *hostSet, command string, depth int) {
+func addShellHosts(hosts *hostSet, command string, depth int, get lookup) {
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
 		return // the text scan still applies
 	}
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if call, ok := node.(*syntax.CallExpr); ok {
-			addCallHosts(hosts, call, depth)
+			addCallHosts(hosts, call, depth, get)
 		}
 		return true
 	})
 }
 
-func addCallHosts(hosts *hostSet, call *syntax.CallExpr, depth int) {
+// wrappers run the program that follows them; the value is how many arguments after
+// each option they take.
+var wrappers = map[string]map[string]int{
+	"sudo": {"-u": 1, "-g": 1, "-h": 1, "-p": 1, "-C": 1, "-r": 1, "-t": 1, "-U": 1, "-D": 1, "-R": 1}, "doas": {"-u": 1, "-C": 1},
+	"env": {"-u": 1, "-C": 1, "-S": 1}, "time": {"-f": 1, "-o": 1}, "nohup": nil, "command": nil, "exec": {"-a": 1}, "builtin": nil,
+	"setsid": nil, "stdbuf": nil, "nice": {"-n": 1}, "ionice": {"-c": 1, "-n": 1, "-p": 1}, "timeout": {"-s": 1, "-k": 1},
+	"xargs": {"-I": 1, "-n": 1, "-P": 1, "-d": 1, "-L": 1, "-E": 1, "-s": 1, "-a": 1},
+}
+
+// clientIndex is the index of the program a call runs, once wrappers are skipped, if it
+// is a known client; otherwise -1. A client name that is only an argument is no client.
+func clientIndex(words []string) int {
+	for i := 0; i < len(words); {
+		name := filepath.Base(words[i])
+		options, wrapper := wrappers[name]
+		if !wrapper {
+			if _, ok := clients[name]; ok {
+				return i
+			}
+			return -1
+		}
+		i = skipWrapperArgs(words, i+1, name, options)
+	}
+	return -1
+}
+
+// skipWrapperArgs returns the index of the word after a wrapper's own options and
+// operands (env assignments, timeout's duration).
+func skipWrapperArgs(words []string, i int, name string, options map[string]int) int {
+	for i < len(words) {
+		w := words[i]
+		switch {
+		case strings.HasPrefix(w, "-"):
+			i += 1 + options[w]
+		case name == "env" && strings.Contains(w, "="):
+			i++
+		default:
+			if name == "timeout" && isDuration(w) {
+				i++
+			}
+			return i
+		}
+	}
+	return i
+}
+
+var duration = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
+
+func isDuration(s string) bool { return duration.MatchString(s) }
+
+func addCallHosts(hosts *hostSet, call *syntax.CallExpr, depth int, get lookup) {
 	words := make([]string, len(call.Args))
 	for i, w := range call.Args {
-		words[i] = wordText(w)
+		words[i] = wordText(w, get)
 	}
+	idx := clientIndex(words)
 	var client clientSpec
-	var named, skipNext bool
+	if idx >= 0 {
+		client = clients[filepath.Base(words[idx])]
+	}
+	var skipNext bool
 	positional := 0
-	for _, word := range words {
+	for i, word := range words {
 		if loc := wordURL.FindStringIndex(word); loc != nil {
 			addURLHosts(hosts, word[loc[1]:])
 		}
 		if depth < maxNestedShell && strings.ContainsAny(word, " \n") {
-			addShellHosts(hosts, word, depth+1) // e.g. bash -c "curl host"
+			addShellHosts(hosts, word, depth+1, nil) // e.g. bash -c "curl host"
 		}
-		if !named {
-			client, named = clients[filepath.Base(word)]
+		if idx < 0 || i <= idx {
 			continue
 		}
 		switch {
@@ -201,13 +262,13 @@ func addBareHost(hosts *hostSet, word string, mode int) {
 }
 
 // wordText is a shell word after quote removal; expansions keep their "$" form.
-func wordText(word *syntax.Word) string {
+func wordText(word *syntax.Word, get lookup) string {
 	var b strings.Builder
-	writeParts(&b, word.Parts, false)
+	writeParts(&b, word.Parts, false, get)
 	return b.String()
 }
 
-func writeParts(b *strings.Builder, parts []syntax.WordPart, quoted bool) {
+func writeParts(b *strings.Builder, parts []syntax.WordPart, quoted bool, get lookup) {
 	for _, part := range parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
@@ -215,15 +276,26 @@ func writeParts(b *strings.Builder, parts []syntax.WordPart, quoted bool) {
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
-			writeParts(b, p.Parts, true)
+			writeParts(b, p.Parts, true, get)
 		case *syntax.ParamExp:
-			if p.Param != nil {
-				b.WriteString("$" + p.Param.Value)
-			}
+			writeParam(b, p, get)
 		default:
 			b.WriteString("$")
 		}
 	}
+}
+
+func writeParam(b *strings.Builder, p *syntax.ParamExp, get lookup) {
+	if p.Param == nil {
+		return
+	}
+	if get != nil && plainRef(p) {
+		if value, ok := get(p.Param.Value); ok {
+			b.WriteString(value)
+			return
+		}
+	}
+	b.WriteString("$" + p.Param.Value)
 }
 
 // unescape removes backslashes as the shell would; inside double quotes only before

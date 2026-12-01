@@ -183,6 +183,7 @@ go_test(
         "instance_tmux_command_length_test.go",
         "instance_tmux_nonleak_test.go",
         "instance_tmux_test.go",
+        "instance_trust_paths_test.go",
         "instance_workspace_test.go",
         "instance_worktree_test.go",
         "main_test.go",

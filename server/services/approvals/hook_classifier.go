@@ -39,15 +39,16 @@ func (h *HookClassifier) HasDomainChecker() bool { return h.domains != nil && h.
 
 // askForDomain replaces any non-deny result when the domain check objects. The
 // "ask" raises a permission prompt, where the PermissionRequest handler repeats the
-// check with time to wait for the lookup. Variables in a host are not expanded: a
-// command can set the variable it reads, so such a host is unverified.
+// check with time to wait for the lookup. A variable in a host is read from the hook's
+// environment only when nothing in the command can change it; otherwise the host is
+// unverified.
 func (h *HookClassifier) askForDomain(request hookipc.ClassificationEnvelope, result classifier.ClassificationResult) (classifier.ClassificationResult, bool) {
 	command, _ := request.Payload.ToolInput["command"].(string)
 	if h.domains == nil || command == "" || result.Decision == classifier.AutoDeny ||
 		!interactiveSession(h.sessions, request.Context.Env[SessionUUIDEnv]) {
 		return result, false
 	}
-	if escalation, ask := cachedDomainEscalation(h.domains, command); ask {
+	if escalation, ask := cachedDomainEscalation(h.domains, command, request.Context.Env); ask {
 		return escalation, true
 	}
 	return result, false

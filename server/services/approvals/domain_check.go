@@ -56,7 +56,7 @@ const (
 )
 
 // domainBudget bounds the whole domain phase of one request, well under the hook timeout.
-var domainBudget = 10 * time.Second
+const domainBudget = 10 * time.Second
 
 // checkDomains looks the command's domains up, waiting for RDAP. Interactive sessions
 // look them up together within domainBudget and treat failures as unverified; others
@@ -66,7 +66,7 @@ func checkDomains(ctx context.Context, checker *domainage.DomainAgeChecker, comm
 		return domainFindings{}
 	}
 	if interactive {
-		return checkDomainsTogether(ctx, checker, domainage.ExtractDomainsFromCommand(command))
+		return checkDomainsTogether(ctx, checker, domainage.ExtractDomainsFromCommand(command), domainBudget)
 	}
 	var found domainFindings
 	for _, domain := range domainage.ExtractDomainsLegacy(command) {
@@ -83,13 +83,15 @@ func checkDomains(ctx context.Context, checker *domainage.DomainAgeChecker, comm
 	return found
 }
 
-func checkDomainsTogether(ctx context.Context, checker *domainage.DomainAgeChecker, domains []string) domainFindings {
+// checkDomainsTogether starts every lookup at once; the checker lets only a few run
+// at a time, and anything unfinished at budget counts as unverified.
+func checkDomainsTogether(ctx context.Context, checker *domainage.DomainAgeChecker, domains []string, budget time.Duration) domainFindings {
 	var found domainFindings
 	if len(domains) > maxCheckedDomains {
 		found.unverified = domains[maxCheckedDomains]
 		domains = domains[:maxCheckedDomains]
 	}
-	ctx, cancel := context.WithTimeout(ctx, domainBudget)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	type outcome struct {
 		isNew bool
@@ -117,9 +119,9 @@ func checkDomainsTogether(ctx context.Context, checker *domainage.DomainAgeCheck
 
 // cachedDomainEscalation never waits on the network: a domain without a cached
 // answer is escalated while its lookup runs in the background.
-func cachedDomainEscalation(checker *domainage.DomainAgeChecker, command string) (classifier.ClassificationResult, bool) {
+func cachedDomainEscalation(checker *domainage.DomainAgeChecker, command string, env map[string]string) (classifier.ClassificationResult, bool) {
 	var unverified string
-	for _, domain := range domainage.ExtractDomainsFromCommand(command) {
+	for _, domain := range domainage.ExtractDomainsFromCommandWithEnv(command, env) {
 		isNew, known := checker.Cached(domain)
 		switch {
 		case isNew:

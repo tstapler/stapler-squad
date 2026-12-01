@@ -76,6 +76,7 @@ go_test(
         "approval_service_test.go",
         "approval_tool_input_test.go",
         "domain_check_round2_test.go",
+        "domain_check_round3_test.go",
         "helpers_test.go",
         "hook_classifier_test.go",
         "hook_context_cache_test.go",

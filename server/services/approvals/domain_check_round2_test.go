@@ -25,8 +25,8 @@ func TestHookClassifier_Classify_should_Ask_When_HostIsAVariableTheCommandSets(t
 		`export HOST=evil.xyz && curl "https://${HOST}/x"`,
 		`env H=evil.xyz curl https://$H`,
 		`H=evil.xyz curl https://$H`,
-		`curl https://$H.local`,
-		`curl https://${H}.internal/`,
+		`curl https://$NOT_SET.local`,
+		`curl https://${NOT_SET}.internal/`,
 	} {
 		service := NewHookClassifier(&hookPolicyStub{result: classifier.ClassificationResult{Decision: classifier.AutoAllow}}, nil)
 		service.SetDomainChecker(newDomainChecker(400*24*time.Hour), interactiveFinder())
@@ -63,7 +63,7 @@ func manyDomainsCommand(n int) string {
 
 func TestCheckDomains_should_LookDomainsUpTogether_When_CommandNamesSeveral(t *testing.T) {
 	t.Parallel()
-	const n = 4
+	const n = 3 // the checker runs at most three lookups at once
 	var arrived atomic.Int32
 	var wg sync.WaitGroup
 	wg.Add(n)
@@ -94,12 +94,8 @@ func TestCheckDomains_should_GiveUp_When_LookupsOutlastTheBudget(t *testing.T) {
 		<-r.Context().Done()
 		return nil, r.Context().Err()
 	}))
-	restore := domainBudget
-	domainBudget = 100 * time.Millisecond
-	t.Cleanup(func() { domainBudget = restore })
-
 	start := time.Now()
-	found := checkDomains(context.Background(), checker, manyDomainsCommand(2), true)
+	found := checkDomainsTogether(context.Background(), checker, domainage.ExtractDomainsFromCommand(manyDomainsCommand(2)), 100*time.Millisecond)
 
 	assert.Less(t, time.Since(start), 5*time.Second)
 	assert.NotEmpty(t, found.unverified)
