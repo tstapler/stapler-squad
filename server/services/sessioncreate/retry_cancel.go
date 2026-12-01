@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // CancelSessionCreation cancels an in-progress (Status == Creating) session
@@ -137,6 +138,13 @@ func (h *Handler) RetrySessionCreation(
 			fmt.Errorf("session %s is not in Failed status (current status=%s)", req.Msg.Id, status))
 	}
 
+	// The retried pipeline's and the sweeper's terminal writes are fenced on the
+	// stored epoch, so it has to be durable before either can run.
+	if err := h.persistCreationEpoch(ctx, inst, newEpoch); err != nil {
+		inst.TryForceStatusIfEpoch(newEpoch, domain.Failed, "StartupError")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start retry: %w", err))
+	}
+
 	// Nil-safe: a post-restart instance's pipeline goroutine (and its
 	// context.CancelFunc) is process-local and never persisted (ADR-002's
 	// Consequences), so a nil CancelFunc here means there is no live
@@ -183,4 +191,16 @@ func (h *Handler) RetrySessionCreation(
 		Success: true,
 		Message: fmt.Sprintf("session creation '%s' retrying", req.Msg.Id),
 	}), nil
+}
+
+// persistCreationEpoch detaches from ctx's cancellation: a caller that goes away
+// must not leave the in-memory epoch ahead of the stored one.
+func (h *Handler) persistCreationEpoch(ctx context.Context, inst *instance.Instance, epoch uint64) error {
+	storage := h.d.ConcreteStorage()
+	if storage == nil {
+		return nil // no durable row to fence
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), staleCreationWriteTimeout)
+	defer cancel()
+	return storage.AdvanceCreationEpoch(writeCtx, inst.GetStableID(), epoch)
 }

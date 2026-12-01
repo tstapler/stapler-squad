@@ -1180,6 +1180,25 @@ func TestUpdateInstanceIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T
 	assert.Equal(t, domain.Creating, loaded[0].Status, "the persisted row must be unchanged when epochs mismatch")
 }
 
+// A late writer of an older epoch must not reopen the fence a later retry closed,
+// and a full-row save must leave it alone.
+func TestAdvanceCreationEpoch_should_NeverLowerTheStoredEpoch(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	inst := newTestInstance("epoch-monotonic")
+	require.NoError(t, storage.AddInstance(inst))
+	ctx := context.Background()
+
+	require.NoError(t, storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 3))
+	require.NoError(t, storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 2))
+	require.NoError(t, storage.UpdateInstance(inst))
+
+	data, err := storage.FindInstanceDataByID("epoch-monotonic")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, data.CreationEpoch)
+}
+
 // ── Epic 2.2: TaggingRule Storage CRUD ──────────────────────────────────────
 
 // TestStorage_UpsertTaggingRule_should_PersistRow_When_ValidDataGiven covers

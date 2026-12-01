@@ -817,6 +817,26 @@ func (s *Storage) UpdateInstanceIfEpoch(ctx context.Context, id string, captured
 	return n == 1, nil
 }
 
+// AdvanceCreationEpoch persists a bumped creation_epoch, the fence
+// UpdateInstanceIfEpoch conditions on. It never lowers the stored value.
+func (s *Storage) AdvanceCreationEpoch(ctx context.Context, id string, epoch uint64) error {
+	client := s.GetEntClient()
+	if client == nil {
+		return fmt.Errorf("AdvanceCreationEpoch not supported by this backend")
+	}
+	_, err := client.Session.Update().
+		Where(
+			entsession.Or(entsession.UUID(id), entsession.Title(id)),
+			entsession.Or(entsession.CreationEpochIsNil(), entsession.CreationEpochLT(epoch)),
+		).
+		SetCreationEpoch(epoch).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to advance creation epoch of instance %s: %w", id, err)
+	}
+	return nil
+}
+
 // GetAllInstanceArtifacts returns a map of title → raw artifacts JSON for all sessions
 // that have stored artifacts. Single bulk query (M-4 fix).
 func (s *Storage) GetAllInstanceArtifacts() (map[string]string, error) {
