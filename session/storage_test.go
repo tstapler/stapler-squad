@@ -715,6 +715,24 @@ func TestListSessionRecords_WhenSessionHasNoWorktree_ExpectPathIsIdentityPath(t 
 	assert.Equal(t, inst.Path, records[0].Path)
 }
 
+// The conversation UUID is an eager-loaded edge, and every consumer keys token
+// usage on it.
+func TestListSessionRecords_should_CarryTheConversationID_When_TheSessionHasAClaudeSession(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "with-conversation", UUID: "with-conversation-uuid", Path: "/tmp/test", Program: "claude",
+		Status: domain.Paused, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conversation-1"},
+	}))
+
+	records := storage.ListSessionRecords()
+
+	require.Len(t, records, 1)
+	assert.Equal(t, "conversation-1", records[0].ConversationID)
+}
+
 // TestStorage_ArchiveInstanceDataByID_should_setArchivedAt_When_SessionExistsInStorageOnly
 // is the regression test for the fix in server/services/session_service.go's
 // ArchiveSessionByUUID: a session that is not resident in the live in-memory

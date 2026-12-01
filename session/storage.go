@@ -451,16 +451,14 @@ func (s *Storage) ListInstanceIDs() ([]string, error) {
 // ListSessionRecords returns a snapshot of all sessions as SessionRecords,
 // for use by the tokens.Associator to match JSONL files to stapler-squad sessions.
 //
-// Uses domain.LoadMinimal.WithTags() rather than plain ListInstanceData() (domain.LoadMinimal):
-// Tags is an eager-loaded ent edge (session/ent/schema/session.go), not a plain
-// column, so it comes back empty under domain.LoadMinimal — see domain.LoadOptions.LoadTags's
-// doc comment and TestStorage_UpdateInstance's identical note.
+// Tags, the worktree and the Claude session are eager-loaded ent edges, so all
+// three must be requested or their fields come back empty.
 func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 	// LoadWorktree so ActiveDir() below can resolve to the worktree path —
 	// Claude's JSONL ProjectPath is derived from the process cwd (the
 	// worktree), so matching against the identity Path orphans every
 	// worktree session's token records.
-	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{LoadTags: true, LoadWorktree: true})
+	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{LoadTags: true, LoadWorktree: true, LoadClaudeSession: true})
 	if err != nil {
 		return nil
 	}
