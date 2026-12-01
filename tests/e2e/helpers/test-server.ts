@@ -36,7 +36,7 @@ export interface TestServerConfig {
   /** 0 means "pick a free port at start() time"; only used when remoteAuth is set. */
   remotePort: number;
   /**
-   * Seed `"require_local_auth": true` into config.json so the :8543-style listener demands credentials
+   * Seed `"require_local_auth": true` into config.json so the local listener demands credentials
    * (token mode). Skips all session seeding: every RPC the seeders use would 401. Read the token header
    * file through getLocalTokenHeaderPath().
    */

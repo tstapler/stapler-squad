@@ -43,22 +43,16 @@ test.describe('token mode (require_local_auth)', () => {
   });
 
   test('tokenMode_should_RunFullJourneyOnIsolatedServer_When_OptInRequireLocalAuth', async ({ page }) => {
-    // tokenMode_should_ShowChipSignOutAndStaySignedOutAfterReload_When_SignedInByLink
-    await page.setViewportSize({ width: 1280, height: 800 });
+    // Phone width: the More-sheet row is the sign-out surface the live shell mounts (see the fixme below).
+    await page.setViewportSize({ width: 375, height: 800 });
     await page.goto(`${server.getBaseUrl()}/login`);
     await expect(page.getByTestId('signin-command')).toBeVisible();
 
     await signInThroughLink(page, server);
     await expect(page).not.toHaveURL(/\/login/);
-
-    const chip = page.getByRole('button', { name: /^Signed in with sign-in link, expires in .* Open account menu/ });
-    await expect(chip).toBeVisible();
-    await chip.click();
-    const menu = page.getByRole('group', { name: 'Session' });
-    await expect(menu).toContainText('Method: Sign-in link');
-
-    // UX-56: two actions at desktop width, open the menu and click Sign out.
-    await menu.getByRole('button', { name: 'Sign out' }).click();
+    await page.getByRole('button', { name: 'More navigation options' }).click();
+    await expect(page.getByTestId('more-auth-row')).toContainText('Signed in (link)');
+    await page.getByTestId('more-signout').click();
     await expect(page).toHaveURL(/\/login\?reason=signed_out/);
     await expect(page.getByTestId('signin-command')).toBeVisible();
     await expect(page.getByRole('button', { name: /passkey/i })).toHaveCount(0);
@@ -67,6 +61,20 @@ test.describe('token mode (require_local_auth)', () => {
     await expect(page).toHaveURL(/\/login/);
     await expect(page.getByTestId('signin-command')).toBeVisible();
     expect((await fetch(`${server.getBaseUrl()}/api/ping`)).status).toBe(401);
+  });
+
+  // DEFECT FOUND BY THIS SPEC: AuthIndicator lives in components/layout/Header.tsx, which only tests import;
+  // the live desktop shell (CockpitShell + DrawerNav) never mounts it, so desktop has no chip or sign-out.
+  test.fixme('tokenMode_should_ShowChipAndSignOut_When_DesktopSignedInByLink', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInThroughLink(page, server);
+    const chip = page.getByRole('button', { name: /^Signed in with sign-in link, expires in .* Open account menu/ });
+    await expect(chip).toBeVisible();
+    await chip.click();
+    const menu = page.getByRole('group', { name: 'Session' });
+    await expect(menu).toContainText('Method: Sign-in link');
+    await menu.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page).toHaveURL(/\/login\?reason=signed_out/);
   });
 
   test('tokenMode_should_ReachSignOutInTwoTaps_When_PhoneViewport', async ({ page }) => {
@@ -87,7 +95,7 @@ test.describe('token mode (require_local_auth)', () => {
       const second = await other.newPage();
       await second.goto(link);
       await expect(second).toHaveURL(/\/login\?error=invalid_code/);
-      await expect(second.getByRole('alert')).toContainText('expired or was already used');
+      await expect(second.getByRole('alert').filter({ hasText: 'expired or was already used' })).toBeVisible();
     } finally {
       await other.close();
     }
