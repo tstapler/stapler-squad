@@ -12,7 +12,7 @@ import (
 
 // runMediaText scans DOM text dumps (always blocking) and Tesseract TSV output
 // (blocking only at or above the configured word confidence; lower hits warn).
-func runMediaText(dir, budgetsPath, ocrAllowPath string, stdout, stderr io.Writer) int {
+func runMediaText(dir, budgetsPath, ocrAllowPath string, show func(string) string, stdout, stderr io.Writer) int {
 	if dir == "" {
 		fmt.Fprintln(stderr, "termcheck: -dir is required for -mode=media-text")
 		return ExitError
@@ -28,10 +28,13 @@ func runMediaText(dir, budgetsPath, ocrAllowPath string, stdout, stderr io.Write
 		return ExitError
 	}
 	for _, f := range res.Findings {
-		fmt.Fprintln(stdout, f)
+		fmt.Fprintln(stdout, show(f))
 	}
 	for _, s := range res.Stale {
 		fmt.Fprintf(stdout, "stale OCR allow-list entry (shot has no banned term): %s\n", s)
+	}
+	for i := range res.Warnings {
+		res.Warnings[i] = show(res.Warnings[i])
 	}
 	reportWarnings(res.Warnings, stdout)
 	if res.Clean() {
