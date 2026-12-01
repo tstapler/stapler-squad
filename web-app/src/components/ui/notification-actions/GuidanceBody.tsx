@@ -8,6 +8,7 @@ import type { PlainGuidanceRequest } from "@/lib/api/guidanceApi";
 import { useAnnounce } from "@/lib/hooks/useAnnounce";
 import type { ActionSpec, InvokeState } from "@/lib/hooks/useInvokeNotificationAction";
 import { announceTransition, deliveryView, snapshotOf, type ClientDelivery, type DeliveryAction, type DeliveryView } from "@/lib/guidance/deliveryView";
+import { notSentReason } from "@/lib/copy/notificationCopy";
 import { GuidanceDeliveryLine } from "@/components/guidance/GuidanceDeliveryLine";
 import { GuidanceQuestionForm, formatAnswers, type FormQuestion, type QuestionAnswer } from "@/components/guidance/GuidanceQuestionForm";
 import { buildSpec } from "./actionSpec";
@@ -27,7 +28,7 @@ export function clientDeliveryOf(state: InvokeState): ClientDelivery {
     case ActionOutcome.APPLIED:
       return { applied: true };
     case ActionOutcome.NOT_SENT:
-      return { notSent: detail === "human_active" ? "human_active" : "plain" };
+      return { notSent: notSentReason(detail) };
     case ActionOutcome.SEND_INDETERMINATE:
       return { indeterminate: true };
     case ActionOutcome.STALE:

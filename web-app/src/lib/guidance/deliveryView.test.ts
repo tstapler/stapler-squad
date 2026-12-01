@@ -51,6 +51,12 @@ describe("deliveryView", () => {
     expect(v?.text).toBe("Not sent: someone is typing in that session. Retry when they are done.");
   });
 
+  it("says another answer is being sent on row 5 for answer_in_flight", () => {
+    const v = deliveryView(null, { notSent: "answer_in_flight" });
+    expect(v?.row).toBe(5);
+    expect(v?.text).toBe("Not sent: another answer to this question is being sent. Retry in a moment.");
+  });
+
   it("never gives row 16 the Nothing was typed string, and never row 17 the Session ended before this was answered string", () => {
     expect(deliveryView(row({ status: "answered", deliveryState: "delivery_failed" }))?.text).not.toMatch(/Nothing was typed/);
     expect(deliveryView(row({ status: "answered", deliveryState: "delivery_failed", sessionEnded: true }))?.text).not.toMatch(/before this was answered/);
@@ -68,7 +74,9 @@ describe("deliveryView", () => {
 
   it("offers Retry anyway (not a bare Retry) on rows 6 and 16, and Mark as handled only on row 3", () => {
     const actions = (n: number) => {
-      const [, , snap, client] = TABLE.find(([r]) => r === n)!;
+      const found = TABLE.find(([r]) => r === n);
+      if (!found) throw new Error(`no table row ${n}`);
+      const [, , snap, client] = found;
       return deliveryView(snap, client)?.actions;
     };
     expect(actions(6)).toEqual(["open", "retryAnyway"]);
