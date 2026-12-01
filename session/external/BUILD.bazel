@@ -18,6 +18,7 @@ go_library(
         "//session/instance",
         "//session/mux",
         "//session/procbackend",
+        "//session/proccontract",
         "//session/tmux",
         "@com_github_google_uuid//:uuid",
         "@com_github_linkdata_deadlock//:deadlock",

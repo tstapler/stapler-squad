@@ -81,19 +81,6 @@ func (i *Instance) SetMCPServerURLProvider(fn func() string) {
 	i.mcpServerURLProvider.Store(&fn)
 }
 
-// SetMCPProofProvider installs the process-wide source of per-session MCP
-// proofs (ADR-007 rule 0), wired from server because session cannot import
-// server/services. Process-wide rather than per instance so every launch path
-// (create, resume, restart) sees it without per-call-site wiring; nil, or a
-// provider returning ok=false, means no proof is emitted.
-func SetMCPProofProvider(fn func(sessionUUID string) (headerValue string, ok bool)) {
-	if fn == nil {
-		mcpProofProvider.Store(nil)
-		return
-	}
-	mcpProofProvider.Store(&fn)
-}
-
 // ---- CreationProgress ------------------------------------------------------------
 
 func setCreationProgressLocked(s *instanceState, msg string) {
@@ -536,7 +523,7 @@ func setInitialPromptSentAtLocked(s *instanceState, t time.Time) {
 
 // SetInitialPromptSentAt records when InitialPrompt was actually typed into the
 // tmux pane, updates the in-memory field/snapshot, and persists it (best-effort,
-// non-fatal on error, same convention as shellRepo -- see instance_shells.go) via
+// non-fatal on error, same convention as the shell repository -- see session/shells) via
 // the injected initialPromptRepo so a later service restart's driver goroutine
 // can trust it instead of re-deriving via fragile output/JSONL heuristics.
 func (i *Instance) SetInitialPromptSentAt(t time.Time) {

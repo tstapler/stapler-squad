@@ -6,11 +6,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // NewStartedInstanceForTest returns an Instance that reports itself started and
@@ -18,7 +22,7 @@ import (
 // server/mcp handler tests) can observe SendKeys traffic without a real tmux
 // session. The testing.TB parameter keeps it out of production call sites; the
 // Instance is otherwise zero-valued, so only terminal I/O methods are safe.
-func NewStartedInstanceForTest(tb testing.TB, title string, pm ProcessManager) *Instance {
+func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
 	tb.Helper()
 	inst := &Instance{Title: title}
 	inst.processManager = pm
@@ -31,9 +35,9 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm ProcessManager) *
 func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
 	tb.Helper()
 	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
-	src := NewPiStatusSource(inst.Title, nil)
-	src.status.Store(int32(status))
-	mgr := NewInstanceStatusManager()
+	src := pisession.NewPiStatusSource(inst.Title, nil)
+	src.SetStatusForTest(status)
+	mgr := statusmgr.NewInstanceStatusManager()
 	mgr.RegisterPiStatusSource(inst.Title, src)
 	inst.SetStatusManager(mgr)
 	return inst
@@ -44,13 +48,13 @@ func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive
 func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
 	tb.Helper()
 	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
-	inst.SetStatusManager(NewInstanceStatusManager())
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 	return inst
 }
 
 // NewUnstartedActiveInstanceForTest is NewStartedInstanceForTest for an Active Instance whose
 // Start() has not run (a boot-loaded record awaiting its first lazy restore).
-func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm ProcessManager) *Instance {
+func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
 	tb.Helper()
 	inst := &Instance{Title: title}
 	inst.processManager = pm
@@ -91,9 +95,9 @@ func SetHiddenForTest(tb testing.TB, inst *Instance, hidden bool) {
 
 // hotRestorablePM is a live backing process whose attach succeeds; the embedded nil
 // ProcessManager means only the methods Start(false)'s attach path uses are safe.
-type hotRestorablePM struct{ ProcessManager }
+type hotRestorablePM struct{ proccontract.ProcessManager }
 
-func (hotRestorablePM) WireLaunch(LaunchSpec)                       {}
+func (hotRestorablePM) WireLaunch(proccontract.LaunchSpec)          {}
 func (hotRestorablePM) AppendLaunchEnv(...string)                   {}
 func (hotRestorablePM) ResetExitOnce()                              {}
 func (hotRestorablePM) SetOnExitCallback(func(string))              {}
@@ -136,16 +140,16 @@ func FinishInstanceForTest(i *Instance) { FinishInstanceConstruction(i) }
 
 // SetProcessManagerForTest swaps the instance's pane backend so tests in packages that import session can
 // stand in a fake without reaching the unexported field.
-func (i *Instance) SetProcessManagerForTest(pm ProcessManager) { i.processManager = pm }
+func (i *Instance) SetProcessManagerForTest(pm proccontract.ProcessManager) { i.processManager = pm }
 
 // WithProcessManagerForTest swaps the pane backend and returns i, so a struct literal can seed it inline.
-func (i *Instance) WithProcessManagerForTest(pm ProcessManager) *Instance {
+func (i *Instance) WithProcessManagerForTest(pm proccontract.ProcessManager) *Instance {
 	i.processManager = pm
 	return i
 }
 
 // ProcessManagerForTest returns the raw pane backend, unlike pm(), which takes pmMu.
-func (i *Instance) ProcessManagerForTest() ProcessManager { return i.processManager }
+func (i *Instance) ProcessManagerForTest() proccontract.ProcessManager { return i.processManager }
 
 // SetStartedForTest sets the started flag; MarkStarted covers the true case.
 func (i *Instance) SetStartedForTest(v bool) { i.started.Store(v) }
@@ -169,7 +173,7 @@ func (i *Instance) WithClaudeSessionForTest(s *domain.ClaudeSessionData) *Instan
 }
 
 // WithHistoryDetectorForTest sets the conversation-history detector and returns i, for seeding a struct literal inline.
-func (i *Instance) WithHistoryDetectorForTest(d *HistoryFileDetector) *Instance {
+func (i *Instance) WithHistoryDetectorForTest(d *claudeproc.HistoryFileDetector) *Instance {
 	i.historyDetector = d
 	return i
 }
@@ -216,12 +220,6 @@ func (i *Instance) InitTmuxSessionForTest() { i.initTmuxSession() }
 // InitTagManagerForTest attaches the tag manager NewInstance would have installed.
 func (i *Instance) InitTagManagerForTest() { i.tagManager = NewTagManager(&i.Tags) }
 
-// AddStoppedShellForTest registers a stopped companion shell, creating the registry first.
-func (i *Instance) AddStoppedShellForTest(sh *Shell) {
-	i.initShellRegistry()
-	i.shells.AddStopped(sh)
-}
-
 // SetPRPersistPendingForTest marks a PR set change as awaiting the next full save.
 func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prPersistPending.Store(v) }
 
@@ -254,7 +252,7 @@ func (l *LiveInstance) ContextErrForTest() error { return l.ctx.Err() }
 func (i *Instance) PublishSnapshotForTest() { i.snapshot.Store(BuildSnapshot(i)) }
 
 // PMForTest calls the lock-taking pm() accessor, so a test can observe pmMu contention.
-func (i *Instance) PMForTest() ProcessManager { return i.pm() }
+func (i *Instance) PMForTest() proccontract.ProcessManager { return i.pm() }
 
 // SetTerminalViewersForTest sets the attached-viewer count.
 func (i *Instance) SetTerminalViewersForTest(n int64) { i.terminalViewers.Store(n) }
@@ -276,15 +274,3 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { r
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.cancel() }
-
-// DriverGoroutinesForTest returns the live driver goroutine count.
-func (i *Instance) DriverGoroutinesForTest() int {
-	i.driverMu.Lock()
-	defer i.driverMu.Unlock()
-	return i.driverGoroutines
-}
-
-// SetStatusForTest sets the inferred status, so a test can drive the status poller without a pi subprocess.
-func (s *PiStatusSource) SetStatusForTest(status detection.DetectedStatus) {
-	s.status.Store(int32(status))
-}

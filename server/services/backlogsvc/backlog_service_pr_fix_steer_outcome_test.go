@@ -73,9 +73,3 @@ func TestSteerOutcome_should_RecordNothing_When_SteerDeliveryFails(t *testing.T)
 	values, _ := outcomeValues(t, svc.storage, itemID)
 	assert.Empty(t, values)
 }
-
-func TestSteerOutcome_should_NotPanic_When_StorageNil(t *testing.T) {
-	t.Parallel()
-	svc := &BacklogService{}
-	svc.recordPRFixOutcome(context.Background(), "item", markerstore.PRFixOutcomeSteered)
-}

@@ -2,7 +2,6 @@ package ptydiscovery
 
 import (
 	"context"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,8 +58,13 @@ func TestBatchProcessStates_LiveAndMissingPID(t *testing.T) {
 		_ = cmd.Wait()
 	})
 
-	// Above any kernel pid_max, so no process can ever own it: ps omits it.
-	gonePID := math.MaxInt32
+	// A reaped child's pid: ps omits it (macOS ps rejects pids above 99999, so a huge
+	// sentinel would fail the whole call instead).
+	done := safeexec.CommandContext(context.Background(), "true")
+	if err := done.Run(); err != nil {
+		t.Skipf("cannot run short-lived child: %v", err)
+	}
+	gonePID := done.Process.Pid
 
 	// A just-forked child is briefly runnable (Busy) before it blocks in sleep.
 	var got map[int]PTYStatus

@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -53,14 +54,14 @@ func newWorktreeGuardHandlers(t *testing.T, occupants ...*instance.Instance) *li
 	storage := mcptest.NewTestBacklogStorage(t)
 	bus := events.NewEventBus(16)
 	svc := services.NewSessionService(storage, bus)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	// Registered first so it runs after Shutdown: Shutdown joins the async creation pipeline
 	// that starts a created session's driver, which would otherwise keep polling config.json
 	// from the process-wide state dir after this test's TempDir is gone.
 	t.Cleanup(func() {
 		for _, inst := range poller.GetInstances() {
-			instance.StopSessionDriver(inst)
-			instance.JoinSessionDriver(inst)
+			inst.Driver().Stop()
+			inst.Driver().Join()
 		}
 	})
 	t.Cleanup(func() { bus.Close() })

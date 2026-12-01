@@ -42,7 +42,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/ptydiscovery"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
@@ -193,7 +193,7 @@ var (
 			// for tymuxNeeded's startup-supervision decision below: whether
 			// tymuxd needs to be running *right now*, given the flag's value at
 			// this instant.
-			resolvedBackend := instance.ResolveSessionBackend(cfg, "", "")
+			resolvedBackend := proccontract.ResolveSessionBackend(cfg, "", "")
 
 			// Load discovery config
 			discoveryCfg := config.LoadDiscoveryConfig()
@@ -428,7 +428,7 @@ var (
 					}
 					tymux.MonitorDaemon(ctx, daemonCfg, func() bool {
 						current := config.LoadConfig()
-						if tymuxNeeded(current, instance.ResolveSessionBackend(current, "", "")) {
+						if tymuxNeeded(current, proccontract.ResolveSessionBackend(current, "", "")) {
 							return true
 						}
 						rows, err := coreDeps.Storage.ListInstanceData()

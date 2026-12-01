@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // recordingIOPM records which pane calls got past a status gate.
@@ -105,7 +105,7 @@ func (p cwdPM) PaneCurrentPath() (string, error) { return p.path, nil }
 
 // newStaleSnapshotInstance replays the lost update: a snapshot of old is built, the instance
 // moves to current, and only then is the old snapshot stored.
-func newStaleSnapshotInstance(t *testing.T, pm ProcessManager, old, current domain.Status) *Instance {
+func newStaleSnapshotInstance(t *testing.T, pm proccontract.ProcessManager, old, current domain.Status) *Instance {
 	t.Helper()
 	inst := &Instance{Title: "stale-snapshot", Status: old, Path: t.TempDir(), IsManaged: true}
 	inst.processManager = pm
@@ -145,12 +145,9 @@ func TestGateStatus_should_MatchStatus_When_BuiltByEachConstructionPath(t *testi
 
 // Status writes outside loadStatus would leave the mirror the I/O gates read behind. The check
 // is syntactic: it covers this package only, so a write to an *Instance's Status from another
-// package is not caught. The allow-listed targets are Status fields of other types.
+// package is not caught.
 func TestStatusWrites_should_GoThroughLoadStatus(t *testing.T) {
 	t.Parallel()
-	otherTypes := map[string]bool{
-		"session_goal.go:tasks[i]": true, "shell_registry.go:newShell": true, "shell_registry.go:copied": true,
-	}
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
@@ -159,26 +156,22 @@ func TestStatusWrites_should_GoThroughLoadStatus(t *testing.T) {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		for _, w := range statusWrites(t, name) {
-			if !otherTypes[name+":"+w.target] {
-				writes = append(writes, name+":"+w.in)
-			}
+		for _, in := range statusWrites(t, name) {
+			writes = append(writes, name+":"+in)
 		}
 	}
 	assert.Equal(t, []string{"instance_state.go:loadStatus"}, writes)
 }
 
-type statusWrite struct{ target, in string }
-
-// statusWrites lists assignments to, range assignments into and addresses taken of any
-// .Status selector in the file, including in package-level function literals.
-func statusWrites(t *testing.T, name string) []statusWrite {
+// statusWrites names the function of each assignment to, range assignment into and address
+// taken of any .Status selector in the file, including in package-level function literals.
+func statusWrites(t *testing.T, name string) []string {
 	t.Helper()
 	src, err := os.ReadFile(name)
 	require.NoError(t, err)
 	file, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
 	require.NoError(t, err)
-	var found []statusWrite
+	var found []string
 	for _, decl := range file.Decls {
 		in := "package scope"
 		if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -187,7 +180,7 @@ func statusWrites(t *testing.T, name string) []statusWrite {
 		ast.Inspect(decl, func(n ast.Node) bool {
 			for _, expr := range writtenExprs(n) {
 				if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok && sel.Sel.Name == "Status" {
-					found = append(found, statusWrite{types.ExprString(sel.X), in})
+					found = append(found, in)
 				}
 			}
 			return true

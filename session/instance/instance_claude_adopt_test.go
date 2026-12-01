@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -110,7 +111,7 @@ const (
 )
 
 type claimFixture struct {
-	detector *HistoryFileDetector
+	detector *claudeproc.HistoryFileDetector
 	dir      string
 	now      time.Time
 }
@@ -118,9 +119,9 @@ type claimFixture struct {
 func newClaimFixture(t *testing.T, repoPath string) *claimFixture {
 	t.Helper()
 	home := t.TempDir()
-	dir := filepath.Join(home, ".claude", "projects", ClaudeProjectDirName(repoPath))
+	dir := filepath.Join(home, ".claude", "projects", claudeproc.ClaudeProjectDirName(repoPath))
 	require.NoError(t, os.MkdirAll(dir, 0755))
-	detector := NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, home)
+	detector := claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, home)
 	return &claimFixture{detector: detector, dir: dir, now: time.Now()}
 }
 
@@ -136,6 +137,24 @@ func (f *claimFixture) write(t *testing.T, uuid, content string, age time.Durati
 
 func stampedEntry(ts time.Time) string {
 	return `{"type":"queue-operation","timestamp":"` + ts.UTC().Format(time.RFC3339Nano) + `"}` + "\n"
+}
+
+func TestTryExtract_WorktreeSessionTakesNewestOfSeveral(t *testing.T) {
+	t.Parallel()
+	// GetEffectiveRootDir resolves symlinks (macOS /var -> /private/var); key the fixture the same way.
+	worktree, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	f := newClaimFixture(t, worktree)
+	f.write(t, claimOther, "{}", 2*time.Second)
+	f.write(t, claimSibling, "{}", time.Second)
+
+	inst := extractFixtureInstance(f, "/repo/extract", func(i *Instance) {
+		i.EverHadConversationHistory = true
+		i.GitManager().SetWorktree(fixturetest.NewTestGitWorktree("/repo/extract", worktree))
+	})
+	inst.TryExtractConversationUUID()
+
+	assert.Equal(t, claimSibling, extractedUUID(inst))
 }
 
 // Resuming the newest conversation in a shared directory attached several sessions to

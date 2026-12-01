@@ -51,7 +51,7 @@ type WorkflowService struct {
 	fireEventRepo session.TriggerFireEventRepository
 	// eventBus backs WatchWorkflows (workflow_service_events.go). Optional — nil
 	// degrades gracefully: publishes become no-ops and WatchWorkflows returns
-	// CodeUnavailable, matching backlog_service_events.go's convention.
+	// CodeUnavailable, matching backlogsvc/reads/events.go's convention.
 	eventBus *events.EventBus
 	// attachmentDir bounds RunWorkflow's attachment_paths (see SetAttachmentDir).
 	attachmentDir string

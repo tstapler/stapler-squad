@@ -107,7 +107,7 @@ func (s *SessionService) wireSessionExitedPublisher(inst *instance.Instance) {
 
 // sessionStartedPublisher publishes a SessionUpdatedEvent once a start completes
 // (status already Active), covering restarts that publish nothing themselves
-// (automated retry in session/retry_state.go) so terminal streams attached while
+// (automated retry in session/instance/retry_state.go) so terminal streams attached while
 // the session was down can upgrade without waiting for a client frame.
 type sessionStartedPublisher struct {
 	svc  *SessionService

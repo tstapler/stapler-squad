@@ -5,8 +5,8 @@
   "method": "ListItemSources",
   "protoFile": "proto/session/v1/backlog.proto",
   "markerFound": true,
-  "handlerFile": "server/services/backlogsvc/backlog_service_query.go",
+  "handlerFile": "server/services/backlogsvc/reads/query.go",
   "tested": false,
   "testIds": [],
-  "lastModified": "2026-11-04T19:49:24.282436485-08:00"
+  "lastModified": "2026-12-01T02:12:21.265882451-08:00"
 }

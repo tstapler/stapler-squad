@@ -238,7 +238,7 @@ func TestTriggerPRFixForEvent_should_TagFixAttemptLogAsWebhookTriggered(t *testi
 // conflict resolved, CI now failing — the same example requirements.md uses
 // for Success Metric #2) would not reach AutoReopenForPRFix again for up to
 // 72h after the first tick. Distinct from the server/services-level tests
-// (Epic 5.3) that cover steerActiveSessionForPRFix's own dedup/debounce
+// (Epic 5.3) that cover SteerActiveSessionForPRFix's own dedup/debounce
 // logic in isolation — this test only proves the gate bypass at the
 // session-package boundary, via fakePRFixSpawner.callCount.
 func TestReconcilePRPending_should_SteerOnEveryTick_When_ActiveSessionPresentEvenWithinBackoffWindow(t *testing.T) {

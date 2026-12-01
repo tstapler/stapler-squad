@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 
 	"github.com/stretchr/testify/assert"
@@ -33,10 +34,10 @@ func (r *attachRecorder) CurrentBranch(_ context.Context, loc backend.RepoLocati
 	return "feature-x", nil
 }
 
-func attachRemoteWorktree(t *testing.T, rec *attachRecorder) (*Instance, RemoteExecutionTarget) {
+func attachRemoteWorktree(t *testing.T, rec *attachRecorder) (*Instance, proccontract.RemoteExecutionTarget) {
 	t.Helper()
 	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
-	target := NewRemoteExecutionTarget(RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
 	inst := &Instance{
 		Title:            "remote-attach",
 		Path:             "/srv/repo",

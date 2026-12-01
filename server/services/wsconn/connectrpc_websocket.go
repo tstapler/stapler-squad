@@ -1184,7 +1184,7 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	}
 	defer releaseView()
 
-	// Shell tabs are independent sibling tmux sessions (see instance_shells.go), not the
+	// Shell tabs are independent sibling tmux sessions (see session/shells), not the
 	// main session's PTY, so they route separately from the main-terminal logic below.
 	if shellID != "" {
 		return h.routeShellStream(stream, instance, sessionID, shellID)
@@ -1205,7 +1205,7 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 // default instead of falling back to capture-pane polling.
 func (h *ConnectRPCWebSocketHandler) routeShellStream(stream *connectWebSocketStream, instance *instance.Instance, sessionID, shellID string) error {
 	stream.creation.End(false) // creation timing covers the hub path only
-	shellTmuxSessionName, ok := instance.GetShellTmuxSessionName(shellID)
+	shellTmuxSessionName, ok := instance.Shells().GetShellTmuxSessionName(shellID)
 	if !ok {
 		return fmt.Errorf("shell not found: %s (session %s)", shellID, sessionID)
 	}

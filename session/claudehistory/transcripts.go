@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 )
 
 // ErrTranscriptNotFound reports a history session with no conversation file on disk.
@@ -83,10 +83,10 @@ func addSessionRefs(path string, into map[string]string) {
 }
 
 // Messages returns all messages of sessionID, oldest first.
-func (t *Transcripts) Messages(sessionID string) ([]instance.ClaudeConversationMessage, error) {
+func (t *Transcripts) Messages(sessionID string) ([]claudeproc.ClaudeConversationMessage, error) {
 	path, ok := t.paths[sessionID]
 	if !ok {
 		return nil, fmt.Errorf("%w for session ID: %s", ErrTranscriptNotFound, sessionID)
 	}
-	return instance.ReadAllMessagesFromFile(path)
+	return claudeproc.ReadAllMessagesFromFile(path)
 }

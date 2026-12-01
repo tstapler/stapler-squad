@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
 // ─── Lifecycle: two independent signals (AC6) ─────────────────────────────────
@@ -26,7 +26,7 @@ func TestWorkspacePeer_Lifecycle_distinguishesDeadFromStuck(t *testing.T) {
 func TestApplyTmuxLiveness_confirmsDeathEvenWhenStatusSaysActive(t *testing.T) {
 	t.Parallel()
 	peers := []WorkspacePeer{
-		{SessionUUID: "live-uuid", InstanceLive: true, Goal: &instance.SessionGoalData{UpdatedAt: time.Now().Add(-time.Hour)}},
+		{SessionUUID: "live-uuid", InstanceLive: true, Goal: &sessiongoal.SessionGoalData{UpdatedAt: time.Now().Add(-time.Hour)}},
 		{SessionUUID: "crashed-uuid", InstanceLive: true}, // Status said Active, but tmux disagrees
 	}
 	ApplyTmuxLiveness(peers, map[string]struct{}{"live-uuid": {}})
@@ -39,7 +39,7 @@ func TestApplyTmuxLiveness_confirmsDeathEvenWhenStatusSaysActive(t *testing.T) {
 
 func TestApplyTmuxLiveness_clearsStaleGoalOfPeerConfirmedDead(t *testing.T) {
 	t.Parallel()
-	peers := []WorkspacePeer{{SessionUUID: "dead", InstanceLive: true, StaleGoal: true, Goal: &instance.SessionGoalData{UpdatedAt: time.Now().Add(-time.Hour)}}}
+	peers := []WorkspacePeer{{SessionUUID: "dead", InstanceLive: true, StaleGoal: true, Goal: &sessiongoal.SessionGoalData{UpdatedAt: time.Now().Add(-time.Hour)}}}
 
 	ApplyTmuxLiveness(peers, map[string]struct{}{})
 
@@ -55,8 +55,8 @@ func TestApplyTmuxLiveness_staleGoalBoundaryIsExclusive(t *testing.T) {
 	// "elapsed == goalStaleThreshold exactly" is inherently racy against the wall clock.
 	const margin = time.Second
 	peers := []WorkspacePeer{
-		{SessionUUID: "just-under-threshold", InstanceLive: true, Goal: &instance.SessionGoalData{UpdatedAt: time.Now().Add(-goalStaleThreshold + margin)}},
-		{SessionUUID: "just-over-threshold", InstanceLive: true, Goal: &instance.SessionGoalData{UpdatedAt: time.Now().Add(-goalStaleThreshold - margin)}},
+		{SessionUUID: "just-under-threshold", InstanceLive: true, Goal: &sessiongoal.SessionGoalData{UpdatedAt: time.Now().Add(-goalStaleThreshold + margin)}},
+		{SessionUUID: "just-over-threshold", InstanceLive: true, Goal: &sessiongoal.SessionGoalData{UpdatedAt: time.Now().Add(-goalStaleThreshold - margin)}},
 	}
 	live := map[string]struct{}{"just-under-threshold": {}, "just-over-threshold": {}}
 	ApplyTmuxLiveness(peers, live)
@@ -87,7 +87,7 @@ func TestBuildWorkspacePeersBlock_emptyWhenNoPeers(t *testing.T) {
 func TestBuildWorkspacePeersBlock_includesTitleAndGoal(t *testing.T) {
 	t.Parallel()
 	peers := []WorkspacePeer{
-		{Title: "other-session", Branch: "feature-x", InstanceLive: true, Goal: &instance.SessionGoalData{Goal: "fix the bug"}},
+		{Title: "other-session", Branch: "feature-x", InstanceLive: true, Goal: &sessiongoal.SessionGoalData{Goal: "fix the bug"}},
 	}
 	block := BuildWorkspacePeersBlock(peers)
 	assert.Contains(t, block, "other-session")

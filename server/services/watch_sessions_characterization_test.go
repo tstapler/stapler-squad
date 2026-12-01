@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 type watchStream struct {
@@ -316,7 +317,7 @@ func TestGetDetectionEventsChar_ShouldReturnEmptyOrNotFound_When_NoController(t 
 	resp, err := get("a")
 	require.NoError(t, err, "no status manager")
 	assert.Empty(t, resp.Msg.Events)
-	e.svc.SetStatusManager(instance.NewInstanceStatusManager())
+	e.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 	resp, err = get("a")
 	require.NoError(t, err, "no controller")
 	assert.Empty(t, resp.Msg.Events)

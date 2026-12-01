@@ -102,6 +102,7 @@ go_test(
         "//session/instance",
         "//session/panereply",
         "//session/queue",
+        "//session/statusmgr",
         "//testutil",
         "//testutil/wait",
         "@com_connectrpc_connect//:connect",

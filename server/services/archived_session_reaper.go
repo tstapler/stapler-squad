@@ -8,6 +8,7 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -26,11 +27,11 @@ var listTmuxSessionNames = func(ctx context.Context) ([]string, error) {
 // releaseArchivedProcesses ends the terminal processes of a just-archived session.
 // Archiving only marks the record, so without this the agent keeps running.
 func (s *SessionService) releaseArchivedProcesses(ctx context.Context, inst *instance.Instance) {
-	for _, shell := range inst.ListShellsInMemory() {
-		if shell.Status != instance.ShellStatusRunning {
+	for _, shell := range inst.Shells().ListShellsInMemory() {
+		if shell.Status != shells.ShellStatusRunning {
 			continue
 		}
-		if err := inst.StopShell(ctx, shell.ID); err != nil {
+		if err := inst.Shells().StopShell(ctx, shell.ID); err != nil {
 			log.Warn("archive: failed to stop shell", "session", inst.Snapshot().Title, "shell", shell.ID, "err", err)
 		}
 	}

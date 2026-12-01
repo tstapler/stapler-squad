@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -83,7 +84,7 @@ type ReactiveQueueManager struct {
 	queue         *queue.ReviewQueue
 	poller        *session.ReviewQueuePoller
 	eventBus      *events.EventBus
-	statusManager *instance.InstanceStatusManager
+	statusManager *statusmgr.InstanceStatusManager
 	storage       *session.Storage // For persisting timestamps
 
 	// oneShotRunner is set via SetOneShotRunner and drives the opt-in AutoCreatePR
@@ -166,7 +167,7 @@ func NewReactiveQueueManager(
 	queue *queue.ReviewQueue,
 	poller *session.ReviewQueuePoller,
 	eventBus *events.EventBus,
-	statusManager *instance.InstanceStatusManager,
+	statusManager *statusmgr.InstanceStatusManager,
 	storage *session.Storage,
 ) *ReactiveQueueManager {
 	// Buffered so senders never block even if the poll loop is momentarily busy.

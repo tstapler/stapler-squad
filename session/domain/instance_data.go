@@ -23,7 +23,7 @@ func WorkspaceKey(githubOwner, githubRepo, mainRepoPath, path string) string {
 	return ""
 }
 
-// ShellStatusRunning is the persisted status of a live shell; session/instance.ShellStatusRunning aliases it.
+// ShellStatusRunning is the persisted status of a live shell; session/shells.ShellStatusRunning aliases it.
 const ShellStatusRunning = "running"
 
 // ShellData carries the input fields for creating a new shell.
