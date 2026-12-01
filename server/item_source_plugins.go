@@ -1,7 +1,7 @@
 package server
 
 import (
-	servermcp "github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/itemsources"
 )
@@ -15,14 +15,14 @@ func NewItemSourceRegistry() *session.PluginRegistry {
 // trackerRefParser adapts the itemsources parsers to the MCP import tools' port.
 type trackerRefParser struct{}
 
-// NewTrackerRefParser returns the production servermcp.TrackerRefParser.
-func NewTrackerRefParser() servermcp.TrackerRefParser { return trackerRefParser{} }
+// NewTrackerRefParser returns the production backlogtools.TrackerRefParser.
+func NewTrackerRefParser() backlogtools.TrackerRefParser { return trackerRefParser{} }
 
 func (trackerRefParser) ParseLinearRef(ref string) (string, error) {
 	return itemsources.ParseLinearIssueRef(ref)
 }
 
-func (trackerRefParser) ParseJiraRef(ref string) (servermcp.JiraIssueRef, error) {
+func (trackerRefParser) ParseJiraRef(ref string) (backlogtools.JiraIssueRef, error) {
 	r, err := itemsources.ParseJiraIssueRef(ref)
-	return servermcp.JiraIssueRef{BaseURL: r.BaseURL, Key: r.Key}, err
+	return backlogtools.JiraIssueRef{BaseURL: r.BaseURL, Key: r.Key}, err
 }

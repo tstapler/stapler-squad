@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -48,7 +50,7 @@ func (e *liveSessionExecutor) Output(_ *exec.Cmd) ([]byte, error) {
 func newWorktreeGuardHandlers(t *testing.T, occupants ...*instance.Instance) *lifecycleHandlers {
 	t.Helper()
 	envtest.NewIsolatedStateDir(t)
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	bus := events.NewEventBus(16)
 	svc := services.NewSessionService(storage, bus)
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
@@ -120,10 +122,10 @@ func TestRefuseIfWorktreeSharedWithOtherLiveSession_BlocksWhenSiblingStillRunnin
 	res := lh.refuseIfWorktreeSharedWithOtherLiveSession(target)
 
 	require.NotNil(t, res, "a worktree still occupied by another live session must not be deleted")
-	parsed := parseResult(t, res)
+	parsed := mcptest.ParseResult(t, res)
 	errObj, ok := parsed["error"].(map[string]interface{})
 	require.True(t, ok, "blocked result must carry an MCPError, got %v", parsed)
-	assert.Equal(t, ErrConflict, errObj["code"])
+	assert.Equal(t, mcpkit.ErrConflict, errObj["code"])
 	assert.Contains(t, errObj["message"], sibling.UUID, "the message must name the session that has to be stopped first")
 }
 

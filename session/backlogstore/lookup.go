@@ -33,7 +33,7 @@ import (
 // uuid.Parse calls (PipelineMode, Workflow, ItemSource ids) parse distinct
 // entity types, not BacklogItem, so they're correctly left on the legacy
 // path. Every consumer of a BacklogItem id string -- MCP tools
-// (server/mcp/tools_backlog.go), the deep-link resolver
+// (server/mcp/backlogtools/tools_backlog.go), the deep-link resolver
 // (server/services/federation/deep_link_resolver.go's resolveLocal), and the review/
 // triage/lifecycle update paths -- funnels through Storage.GetBacklogItem or
 // another EntRepository method that already calls ResolveBacklogItemLookup,

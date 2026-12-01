@@ -2,13 +2,13 @@ package mcp
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
 
@@ -25,9 +25,9 @@ var uiOnlyPRRPCs = map[string]string{
 
 func TestMCPTools_ShouldNotRouteToPRMutatingRPCs(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, nil)
-	core := NewCore(&stubStore{}, realSession{svc}, nil, storage, nil, nil, nil, nil, nil)
+	core := NewCore(&mcptest.StubStore{}, realSession{svc}, nil, storage, nil, nil, nil, nil, nil)
 
 	for name := range core.ListTools() {
 		for rpc, snake := range uiOnlyPRRPCs {
@@ -37,13 +37,8 @@ func TestMCPTools_ShouldNotRouteToPRMutatingRPCs(t *testing.T) {
 	}
 
 	// Handlers are closures, so also forbid naming the RPCs anywhere in the
-	// package's non-test sources (a tool could call the service method directly).
-	files, err := filepath.Glob("*.go")
-	require.NoError(t, err)
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	// non-test sources of server/mcp and its subpackages (a tool could call the service method directly).
+	for _, f := range nonTestSources(t) {
 		src, err := os.ReadFile(f)
 		require.NoError(t, err)
 		for rpc := range uiOnlyPRRPCs {

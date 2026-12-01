@@ -165,7 +165,11 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=89 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=115 imports=3
-server files=55 loc=8980 imports=144
+server files=55 loc=8984 imports=146
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=15
 server/tlscert files=1 loc=378 imports=2
+server/mcp files=37 loc=7653 imports=22
+server/mcp/mcpkit files=9 loc=813 imports=10
+server/mcp/backlogtools files=11 loc=5558 imports=16
+server/mcp/internal/mcptest files=2 loc=548 imports=7

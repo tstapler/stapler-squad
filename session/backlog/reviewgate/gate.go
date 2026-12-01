@@ -157,7 +157,7 @@ func NewReviewGateRunner(
 }
 
 // parseDuplicateRef reports whether notes — VerificationNotes as written by
-// report_duplicate (server/mcp/tools_backlog.go), entries joined by
+// report_duplicate (server/mcp/backlogtools/tools_backlog.go), entries joined by
 // "\n\n---\n\n" — ends in a "duplicate_ref=<ref> reason=<reason>" marker for the
 // CURRENT attempt, and if so returns its ref.
 //
@@ -330,7 +330,7 @@ func (r *ReviewGateRunner) Run(
 	// through AutoReopenAfterFailedReview to in_progress instead of letting it
 	// silently pass review.
 	//
-	// Exception: report_duplicate (server/mcp/tools_backlog.go) deliberately routes an
+	// Exception: report_duplicate (server/mcp/backlogtools/tools_backlog.go) deliberately routes an
 	// item to review with zero committed diff — a duplicate claim has nothing to
 	// commit by design — and writes a duplicate_ref= marker into VerificationNotes
 	// before triggering this gate specifically so a real reviewer can confirm it

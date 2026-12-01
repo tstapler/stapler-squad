@@ -4,11 +4,11 @@ import (
 	"context"
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
-	servermcp "github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // The production client must keep satisfying the MCP tools' port.
-var _ servermcp.GitHub = mcpGitHub{}
+var _ mcpkit.GitHub = mcpGitHub{}
 
 // NewMCPGitHub is the production GitHub port the HTTP and stdio MCP cores
 // share. It wraps the github package's request-building functions, so every
@@ -16,7 +16,7 @@ var _ servermcp.GitHub = mcpGitHub{}
 // UserPRCache: the cache holds only open PRs without the author the
 // report_pr_created cross-check needs, and its cached login may belong to a
 // different account than the default token the identity check must use.
-func NewMCPGitHub() servermcp.GitHub { return mcpGitHub{} }
+func NewMCPGitHub() mcpkit.GitHub { return mcpGitHub{} }
 
 type mcpGitHub struct{}
 

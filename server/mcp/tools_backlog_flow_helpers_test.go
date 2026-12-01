@@ -10,6 +10,7 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/flow"
@@ -135,7 +136,7 @@ func newFakeFlowHandlers(agg *fakeFlowAgg) *flowHandlers {
 // callFlowTool runs a handler and returns the result text and decoded JSON.
 func callFlowTool(t *testing.T, h func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error), args map[string]any) (string, map[string]any) {
 	t.Helper()
-	res, err := h(context.Background(), makeToolReq(args))
+	res, err := h(context.Background(), mcptest.MakeToolReq(args))
 	require.NoError(t, err)
 	require.NotEmpty(t, res.Content)
 	text := res.Content[0].(mcpgo.TextContent).Text

@@ -51,10 +51,10 @@ var clsLegacyWriterNames = func() map[string]bool {
 // clsLegacyAllowedFiles are the only files an allow-listed legacy-name call may
 // live in: the Storage wrappers, the gate, the repository writers and the MCP delegate.
 var clsLegacyAllowedFiles = map[string]bool{
-	"session/storage.go":                       true,
-	"session/transition_gate.go":               true,
-	"session/backlogstore/status_writers.go":   true,
-	"server/mcp/tools_backlog_dependencies.go": true,
+	"session/storage.go":                                    true,
+	"session/transition_gate.go":                            true,
+	"session/backlogstore/status_writers.go":                true,
+	"server/mcp/backlogtools/tools_backlog_dependencies.go": true,
 }
 
 // clsLegacyHandlerForwarders call the BacklogService RPC handler, which shares
