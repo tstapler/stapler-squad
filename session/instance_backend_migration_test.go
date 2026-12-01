@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
@@ -91,7 +92,7 @@ func TestMigrationToTymux_RegistersExitCallbackAndEnvironmentBeforeStart(t *test
 // initializeBaselineForRestartTest installs a factory-built process manager matching
 // i.Backend, skipping the rest of NewInstance.
 func initializeBaselineForRestartTest(i *instance.Instance) error {
-	pm, err := procbackend.NewProcessManager(context.Background(), domain.BackendTmux, instance.ProcessManagerOptions{Backend: i.Backend})
+	pm, err := procbackend.NewProcessManager(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: i.Backend})
 	if err != nil {
 		return err
 	}

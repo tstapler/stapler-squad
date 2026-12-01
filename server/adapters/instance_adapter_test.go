@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 
@@ -152,7 +153,7 @@ func TestInstanceToProto_RemoteName_EmptyForLocal(t *testing.T) {
 // badge (ssh-remote-workspaces Epic 6.2).
 func TestInstanceToProto_RemoteName_SetForRemote(t *testing.T) {
 	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "prod-box", Addr: "prod-box.example.com:22"}, ssh.ClientConfig{})
-	target := instance.NewRemoteExecutionTarget(instance.RemoteTarget{Name: "prod-box"}, runner)
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "prod-box"}, runner)
 	inst := &instance.Instance{ExecutionTarget: target}
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {

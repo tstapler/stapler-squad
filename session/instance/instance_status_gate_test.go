@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // recordingIOPM records which pane calls got past a status gate.
@@ -105,7 +106,7 @@ func (p cwdPM) PaneCurrentPath() (string, error) { return p.path, nil }
 
 // newStaleSnapshotInstance replays the lost update: a snapshot of old is built, the instance
 // moves to current, and only then is the old snapshot stored.
-func newStaleSnapshotInstance(t *testing.T, pm ProcessManager, old, current domain.Status) *Instance {
+func newStaleSnapshotInstance(t *testing.T, pm proccontract.ProcessManager, old, current domain.Status) *Instance {
 	t.Helper()
 	inst := &Instance{Title: "stale-snapshot", Status: old, Path: t.TempDir(), IsManaged: true}
 	inst.processManager = pm
@@ -149,7 +150,7 @@ func TestGateStatus_should_MatchStatus_When_BuiltByEachConstructionPath(t *testi
 func TestStatusWrites_should_GoThroughLoadStatus(t *testing.T) {
 	t.Parallel()
 	otherTypes := map[string]bool{
-		"session_goal.go:tasks[i]": true, "shell_registry.go:newShell": true, "shell_registry.go:copied": true,
+		"session_goal.go:tasks[i]": true,
 	}
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)

@@ -1,4 +1,4 @@
-package instance
+package shells
 
 import (
 	"context"
@@ -70,7 +70,7 @@ type Shell struct {
 	watcherDone chan struct{}
 }
 
-// SpawnShellRequest carries the parameters for Instance.SpawnShell.
+// SpawnShellRequest carries the parameters for Shells.SpawnShell.
 type SpawnShellRequest struct {
 	// Name is the optional user-visible label. Defaults to the command base name.
 	Name string
@@ -91,12 +91,4 @@ type ShellRepository interface {
 	UpdateShellStatus(ctx context.Context, shellID, status string, exitCode *int) error
 	// DeleteShell removes the shell record with the given ID.
 	DeleteShell(ctx context.Context, shellID string) error
-}
-
-// InitialPromptRepository is the minimal persistence interface for recording when
-// Instance.InitialPrompt was actually sent. It is implemented by EntRepository;
-// pass nil to disable persistence (e.g., tests).
-type InitialPromptRepository interface {
-	// UpdateInitialPromptSentAt sets the initial_prompt_sent_at field for a session.
-	UpdateInitialPromptSentAt(ctx context.Context, title string, t time.Time) error
 }
