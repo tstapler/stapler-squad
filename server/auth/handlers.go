@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 )
 
 // RegisterRoutes registers all /auth/* endpoints on mux.
@@ -20,8 +20,8 @@ import (
 // know which server issued the cert (e.g. "myhost.local").
 // remotePort is the HTTPS port used when building invite URLs.
 //
-// With RequireLocalAuth, /auth/status stops treating loopback RemoteAddr as
-// proof of identity (see status).
+// With RequireLocalAuth, /auth/status reports auth as required to every caller
+// (see openToCaller).
 func RegisterRoutes(mux *http.ServeMux, waHandler *Handler, sessions *SessionManager, store *CredentialStore, setup *SetupManager, invites *InviteManager, tlsCAPath, primaryDomain string, remotePort int, opts ...RouteOption) {
 	h := &httpHandlers{
 		wa:            waHandler,
@@ -80,23 +80,38 @@ func RequireLocalAuth(on bool) RouteOption {
 	return func(h *httpHandlers) { h.requireLocalAuth = on }
 }
 
-// IsLocalhostRequest returns true when the request originates from the loopback
-// interface (127.0.0.1 or ::1). Auth is not required for local access. Exported
-// so main.go's loopback-only manual redetect-hostnames endpoint (Task 4.2.2a)
-// can reuse the same check rather than duplicating it.
+// IsLocalhostRequest reports whether the caller is on this machine: a loopback socket
+// peer whose forwarding headers, if any, name this machine. Exported for main.go's
+// manual redetect-hostnames endpoint.
 func IsLocalhostRequest(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
+	return middleware.PeerIsLoopback(r.RemoteAddr) && middleware.ForwardedClientIsThisHost(r.Header)
+}
+
+// openToCaller reports whether status may say no login is needed, which follows what the
+// serving listener enforces. Without require_local_auth the local listener serves every
+// caller it admits, proxied ones included; the remote listener serves none of them.
+func (h *httpHandlers) openToCaller(r *http.Request) bool {
+	if h.requireLocalAuth {
+		return false
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	listener := ListenerUnknown
+	if h.listener != nil {
+		listener = h.listener(r)
+	}
+	switch listener {
+	case ListenerLocal:
+		return middleware.PeerIsLoopback(r.RemoteAddr)
+	case ListenerRemote:
+		return false
+	default:
+		return IsLocalhostRequest(r)
+	}
 }
 
 // status returns the current auth configuration state.
 // Used by the frontend to decide what to show (setup page, login, or nothing).
-// Requests from localhost always get auth_enabled=false so the local UI never
-// requires a passkey — only remote (HTTPS) clients need to authenticate.
+// Callers of an open listener get auth_enabled=false, so the local UI never
+// requires a passkey (see openToCaller).
 func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -105,8 +120,7 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 
 	st := SessionStatus{HasCredentials: h.store.HasCredentials(), SetupActive: h.setup.IsActive()}
 
-	// Local clients bypass auth entirely.
-	if IsLocalhostRequest(r) && !h.requireLocalAuth {
+	if h.openToCaller(r) {
 		st.Authenticated = true
 		st.setLoginMethods(nil, "")
 		writeStatus(w, st)

@@ -26,6 +26,7 @@ go_library(
         "//proto/session/v1:sessionv1_go",
         "//server/deliverygate",
         "//server/events",
+        "//server/middleware",
         "//server/notifications",
         "//server/services/access",
         "//server/services/approvalkit",
@@ -57,6 +58,7 @@ go_test(
     srcs = [
         "backlog_notifier_test.go",
         "helpers_test.go",
+        "local_caller_test.go",
         "notification_actions_descriptor_test.go",
         "notification_actions_history_test.go",
         "notification_actions_test.go",
