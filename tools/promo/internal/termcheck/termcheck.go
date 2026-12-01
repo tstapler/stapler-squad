@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"github.com/tstapler/stapler-squad/tools/promolib/gitbase"
 	"github.com/tstapler/stapler-squad/tools/promolib/termscan"
@@ -41,6 +42,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	dir := fs.String("dir", "", "directory to scan (dist and media-text modes)")
 	budgets := fs.String("budgets", BudgetsPath, "budgets file read for ocrMinConfidence (media-text mode; absent means the default)")
 	ocrAllow := fs.String("ocr-allowlist", OCRAllowlistPath, "OCR false-positive allow-list, shot-name:reason (media-text mode; absent means empty)")
+	redact := fs.Bool("redact", false, "name only the file and line of a finding, never the term (CI logs are public)")
 	patterns := fs.String("patterns", "banned", "banned (trademark terms) or leak (paths, tokens, emails; needs -dir)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError
@@ -53,15 +55,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if *mode == "media-text" {
-		return runMediaText(*dir, *budgets, *ocrAllow, stdout, stderr)
+		return runMediaText(*dir, *budgets, *ocrAllow, redactor(*redact), stdout, stderr)
 	}
 	res, err := run(*mode, *repo, *base, *allowPath, *dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "termcheck:", err)
 		return ExitError
 	}
+	show := redactor(*redact)
 	for _, f := range res.Findings {
-		fmt.Fprintln(stdout, f)
+		fmt.Fprintln(stdout, show(f.String()))
 	}
 	for _, s := range res.Stale {
 		fmt.Fprintf(stdout, "stale allow-list entry (file no longer contains a banned term): %s\n", s)
@@ -70,6 +73,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return ExitOK
 	}
 	return ExitFindings
+}
+
+var quotedTerm = regexp.MustCompile(`banned term "(?:[^"\\]|\\.)*"`)
+
+// redactor returns the identity, or a function that drops the quoted term from a diagnostic line.
+func redactor(on bool) func(string) string {
+	if !on {
+		return func(s string) string { return s }
+	}
+	return func(s string) string { return quotedTerm.ReplaceAllString(s, "banned term (redacted)") }
 }
 
 func run(mode, repoDir, base, allowPath, dir string) (termscan.Result, error) {
