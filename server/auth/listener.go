@@ -13,8 +13,7 @@ const (
 // ListenerRemote or ListenerUnknown. The server package supplies the real one
 // because server/auth cannot import the listener stamp's package.
 //
-// The resolver is injected via WithListener/WithLoginListener but has no
-// consumers yet; they arrive in A2 (Story 1.1.4).
+// It is injected via WithListener/WithLoginListener and drives the cookie policy.
 type ListenerResolver func(*http.Request) string
 
 // DefaultListenerResolver is used when no resolver is injected; it never guesses.
@@ -32,4 +31,22 @@ type LocalLoginOption func(*LocalLogin)
 // LocalLogin counterpart of WithListener (Go cannot overload one name over two option types).
 func WithLoginListener(r ListenerResolver) LocalLoginOption {
 	return func(l *LocalLogin) { l.listener = r }
+}
+
+// WithTrustedProxyHost injects the trusted-proxy-host predicate that decides
+// whether X-Forwarded-Proto: https can make a session cookie Secure.
+func WithTrustedProxyHost(isTrusted func(string) bool) RouteOption {
+	return func(h *httpHandlers) { h.isTrustedProxyHost = isTrusted }
+}
+
+// WithLoginTrustedProxyHost is the LocalLogin counterpart of WithTrustedProxyHost.
+func WithLoginTrustedProxyHost(isTrusted func(string) bool) LocalLoginOption {
+	return func(l *LocalLogin) { l.isTrustedProxyHost = isTrusted }
+}
+
+// WithLoginAllowedOrigin injects the server's allowed-origin predicate (the set
+// HostGuard uses) for LocalLogin's logout Origin check. Without it, any
+// request that carries an Origin header is refused.
+func WithLoginAllowedOrigin(isAllowed func(string) bool) LocalLoginOption {
+	return func(l *LocalLogin) { l.isAllowedOrigin = isAllowed }
 }
