@@ -1,6 +1,6 @@
 import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 import React from "react";
-import { render, act } from "@testing-library/react";
+import { render, act, screen } from "@testing-library/react";
 import { OmnibarProvider } from "../OmnibarContext";
 
 // ---------------------------------------------------------------------------
@@ -195,7 +195,7 @@ describe("OmnibarProvider bare 'n' shortcut", () => {
         <div data-context="diff" tabIndex={0} data-testid="pane" />
       </OmnibarProvider>,
     );
-    pressN(document.querySelector('[data-testid="pane"]')!);
+    pressN(screen.getByTestId("pane"));
     expect(capturedIsOpen).toBe(false);
   });
 });
