@@ -1,8 +1,9 @@
 // @feature app-scrollback-forwarding
 /**
- * UX-AC-7: every stopping point (Blocked toast, "no more history" line,
- * stalled-loading pill) exposes a concrete next action — no state requires
- * page.reload().
+ * UX-AC-7: every stopping point ("no more history" line, stalled-loading pill)
+ * exposes a concrete next action — no state requires page.reload(). The
+ * multiple-viewers fallback is not a stopping point; see
+ * scroll-forward-multi-client-recovery.spec.ts.
  */
 import { test, expect } from '@playwright/test';
 import { SessionDetailPage } from './pages/SessionDetailPage';
@@ -15,37 +16,12 @@ import {
   openAndWaitConnected,
   scrollDownOnTerminal,
   scrollUpUntilVisible,
-  attachSecondViewer,
 } from './helpers/scroll-forward-fixture';
 
 test.describe('scroll-forward no dead ends (UX-AC-7)', () => {
   test.describe.configure({ timeout: 120000 });
   test.beforeEach(hubGatedBeforeEach);
   test.afterEach(hubGatedAfterEach);
-
-  test('Blocked toast exposes an actionable next step, no reload required', async ({ page, browser }) => {
-    const client = new SessionClient(BASE_URL);
-    const { session } = await createAltScreenScrollSession(client, `e2e-scroll-deadend-blocked-${Date.now()}`);
-    const detailA = new SessionDetailPage(page);
-    await detailA.gotoSession(session.id);
-    await openAndWaitConnected(page, detailA);
-
-    const { contextB } = await attachSecondViewer(browser, detailA, session.id);
-    try {
-      const toast = detailA.getScrollBlockedToast();
-      await scrollUpUntilVisible(page, detailA, () => expect(toast).toBeVisible({ timeout: 2500 }));
-      // The toast itself names the concrete next action.
-      await expect(toast).toContainText(/close other tabs or sessions/i);
-    } finally {
-      await contextB.close();
-    }
-
-    // The action described in the toast — closing the other tab — then
-    // actually works, with no reload.
-    await scrollUpUntilVisible(page, detailA, () =>
-      expect(detailA.getScrollSourceIndicator()).toBeVisible({ timeout: 2500 }),
-    );
-  });
 
   test('"no more history" state still allows scrolling back down to live, no reload required', async ({ page }) => {
     const client = new SessionClient(BASE_URL);

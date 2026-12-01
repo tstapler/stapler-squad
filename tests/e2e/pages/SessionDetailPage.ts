@@ -90,13 +90,14 @@ export class SessionDetailPage {
     return this.page.getByTestId("no-more-app-history");
   }
 
+  /** Inline note shown when scrolling falls back because several viewers are attached. */
+  getTooManyViewersNotice(): Locator {
+    return this.page.getByTestId("scroll-too-many-viewers");
+  }
+
   /** Story 1.4.3 — BLOCKED-outcome toast, portal-rendered to document.body. */
   getScrollBlockedToast(): Locator {
     return this.page.getByTestId("scroll-blocked-toast");
-  }
-
-  getScrollBlockedToastDismiss(): Locator {
-    return this.page.getByTestId("scroll-blocked-toast-dismiss");
   }
 
   // ---------------------------------------------------------------------

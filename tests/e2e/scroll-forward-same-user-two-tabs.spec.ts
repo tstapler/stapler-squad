@@ -28,7 +28,7 @@ test.describe('scroll-forward same-user two tabs (REQ-3b)', () => {
   test.beforeEach(hubGatedBeforeEach);
   test.afterEach(hubGatedAfterEach);
 
-  test('two BrowserContexts authenticated as the same user should still block scroll-forwarding while both are open', async ({
+  test('two BrowserContexts authenticated as the same user should fall back to terminal history while both are open', async ({
     page,
     browser,
   }) => {
@@ -43,12 +43,13 @@ test.describe('scroll-forward same-user two tabs (REQ-3b)', () => {
     // tab/device rather than a second distinct person.
     const { contextB } = await attachSecondViewer(browser, detailA, session.id);
     try {
-      // Identical MULTIPLE_VIEWERS blocked toast as the two-distinct-viewers
-      // case (UX-AC-4's Case 1) — the gate has no way to tell these apart.
-      const toast = detailA.getScrollBlockedToast();
-      await scrollUpUntilVisible(page, detailA, () => expect(toast).toBeVisible({ timeout: 2500 }));
-      await expect(toast).toHaveAttribute('data-blocked-reason', 'MULTIPLE_VIEWERS');
-      await expect(detailA.getConnectionCountIndicator()).toHaveAttribute('data-pulse', 'true');
+      // The same fallback two distinct viewers would get — the gate has no way
+      // to tell these apart.
+      const notice = detailA.getTooManyViewersNotice();
+      await scrollUpUntilVisible(page, detailA, () => expect(notice).toBeVisible({ timeout: 2500 }));
+      await expect(notice).toHaveText('Showing terminal history: this session is open in more than one tab.');
+      await expect(detailA.getScrollSourceIndicator()).not.toBeAttached();
+      await expect(detailA.getScrollBlockedToast()).not.toBeAttached();
     } finally {
       // Closing the second tab...
       await contextB.close();

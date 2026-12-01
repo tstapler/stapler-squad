@@ -359,12 +359,6 @@
       "accessibility",
       "ui:header-nav"
     ],
-    "tests/e2e/scroll-forward-blocked-reason-copy.spec.ts": [
-      "app-scrollback-forwarding"
-    ],
-    "tests/e2e/scroll-forward-blocked-toast-keyboard.spec.ts": [
-      "app-scrollback-forwarding"
-    ],
     "tests/e2e/scroll-forward-contrast.spec.ts": [
       "app-scrollback-forwarding"
     ],
@@ -392,7 +386,7 @@
     "tests/e2e/scroll-forward-stalled-loading-cancel.spec.ts": [
       "app-scrollback-forwarding"
     ],
-    "tests/e2e/scroll-forward-unsupported-path-honest-copy.spec.ts": [
+    "tests/e2e/scroll-forward-unsupported-path-silent-fallback.spec.ts": [
       "app-scrollback-forwarding"
     ],
     "tests/e2e/scroll-policy.spec.ts": [
