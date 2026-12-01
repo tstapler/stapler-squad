@@ -53,10 +53,9 @@ func TestReviveOutcomeForColdRestore(t *testing.T) {
 // TestColdRestore_SignalsFreshLostHistory_When_RecoveryFailsButEverHadHistory
 // verifies session-revive-uuid-loss AC3/AC4: when a cold restore's recovery
 // attempt finds nothing (no live pane, no recoverable JSONL) but
-// EverHadConversationHistory is true, both start entry points
-// (startLocked via Start(), and the legacy start() via StartWithCleanup())
-// set LastReviveOutcome to ReviveOutcomeFreshLostHistory and fire
-// EventStarted with ReasonColdRestoreLostHistory.
+// EverHadConversationHistory is true, Start() sets LastReviveOutcome to
+// ReviveOutcomeFreshLostHistory and fires EventStarted with
+// ReasonColdRestoreLostHistory.
 func TestColdRestore_SignalsFreshLostHistory_When_RecoveryFailsButEverHadHistory(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -64,67 +63,41 @@ func TestColdRestore_SignalsFreshLostHistory_When_RecoveryFailsButEverHadHistory
 	}
 	fixturetest.CheckTmuxAvailable(t)
 
-	tests := []struct {
-		name    string
-		startFn func(inst *instance.Instance) error
-	}{
-		{
-			name: "startLocked (actor-routed Start)",
-			startFn: func(inst *instance.Instance) error {
-				return inst.Start(false)
-			},
-		},
-		{
-			name: "legacy start (StartWithCleanup)",
-			startFn: func(inst *instance.Instance) error {
-				startCleanup, err := inst.StartWithCleanup(false)
-				if startCleanup != nil {
-					t.Cleanup(func() { _ = startCleanup() })
-				}
-				return err
-			},
-		},
-	}
+	title := fmt.Sprintf("test-cold-lost-history-%d", time.Now().UnixNano())
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
+		Title:            title,
+		Path:             t.TempDir(),
+		Program:          "sleep 300",
+		SessionType:      domain.SessionTypeDirectory,
+		AutoYes:          false,
+		TmuxPrefix:       fmt.Sprintf("test_coldrestore_%d_", time.Now().UnixNano()),
+		TmuxServerSocket: fixturetest.ColdRestoreSocket(t),
+	})
+	require.NoError(t, err)
+	defer func() {
+		if cleanupErr := cleanup(); cleanupErr != nil {
+			t.Logf("cleanup warning: %v", cleanupErr)
+		}
+	}()
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			title := fmt.Sprintf("test-cold-lost-history-%d", time.Now().UnixNano())
-			inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
-				Title:            title,
-				Path:             t.TempDir(),
-				Program:          "sleep 300",
-				SessionType:      domain.SessionTypeDirectory,
-				AutoYes:          false,
-				TmuxPrefix:       fmt.Sprintf("test_coldrestore_%d_", time.Now().UnixNano()),
-				TmuxServerSocket: fixturetest.ColdRestoreSocket(t),
-			})
-			require.NoError(t, err)
-			defer func() {
-				if cleanupErr := cleanup(); cleanupErr != nil {
-					t.Logf("cleanup warning: %v", cleanupErr)
-				}
-			}()
+	// Simulate a session that had a captured conversation before, but the
+	// in-memory UUID and any recoverable JSONL are both gone by the time of
+	// this restart (e.g. the JSONL was deleted, or it lives under a home
+	// dir this test's real inspector cannot see — no historyDetector
+	// override, so DetectByPath finds nothing for this fresh t.TempDir()
+	// path, matching TestColdRestore_WithoutUUID's assumption).
+	inst.EverHadConversationHistory = true
 
-			// Simulate a session that had a captured conversation before, but the
-			// in-memory UUID and any recoverable JSONL are both gone by the time of
-			// this restart (e.g. the JSONL was deleted, or it lives under a home
-			// dir this test's real inspector cannot see — no historyDetector
-			// override, so DetectByPath finds nothing for this fresh t.TempDir()
-			// path, matching TestColdRestore_WithoutUUID's assumption).
-			inst.EverHadConversationHistory = true
+	recorder := &reviveOutcomeRecorder{}
+	inst.RegisterLifecycleListener(recorder)
 
-			recorder := &reviveOutcomeRecorder{}
-			inst.RegisterLifecycleListener(recorder)
+	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
 
-			assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
+	require.NoError(t, inst.Start(false), "cold start with lost history should not error")
 
-			require.NoError(t, tt.startFn(inst), "cold start with lost history should not error")
-
-			assert.Equal(t, domain.ReviveOutcomeFreshLostHistory, inst.LastReviveOutcome)
-			require.Len(t, recorder.reasons, 1, "expected exactly one EventStarted")
-			assert.Equal(t, domain.ReasonColdRestoreLostHistory, recorder.reasons[0])
-		})
-	}
+	assert.Equal(t, domain.ReviveOutcomeFreshLostHistory, inst.LastReviveOutcome)
+	require.Len(t, recorder.reasons, 1, "expected exactly one EventStarted")
+	assert.Equal(t, domain.ReasonColdRestoreLostHistory, recorder.reasons[0])
 }
 
 // TestColdRestore_NoSignal_When_GenuinelyNeverHadHistory is the negative case
@@ -140,7 +113,7 @@ func TestColdRestore_NoSignal_When_GenuinelyNeverHadHistory(t *testing.T) {
 	fixturetest.CheckTmuxAvailable(t)
 
 	title := fmt.Sprintf("test-cold-no-history-%d", time.Now().UnixNano())
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          "sleep 300",
@@ -186,7 +159,7 @@ func TestColdRestore_LastReviveOutcomeClears_When_LaterCycleIsHotRestore(t *test
 	fixturetest.CheckTmuxAvailable(t)
 
 	title := fmt.Sprintf("test-cold-then-hot-%d", time.Now().UnixNano())
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          "sleep 300",
