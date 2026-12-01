@@ -2,6 +2,7 @@ package adminmisc
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -9,9 +10,8 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 )
 
-// maxPackageLevelBodyBytes bounds the request body for the per-package
-// log-level endpoints — the payload is a single {"package":..,"level":..}
-// object, so 4KB is generous.
+// maxPackageLevelBodyBytes bounds the request body for the log-level
+// endpoints — the payload is a single small object, so 4KB is generous.
 const maxPackageLevelBodyBytes = 4 << 10
 
 // auditSensitivePackages lists packages whose Info/Warn output forms a
@@ -20,9 +20,12 @@ const maxPackageLevelBodyBytes = 4 << 10
 // only via the pre-existing, less-surgical global level toggle.
 var auditSensitivePackages = []string{"server/auth"} //nolint:gochecknoglobals
 
+// isAuditSensitive reports whether an override on pkg would apply to an audit
+// package: overrides are inherited by subpackages, so ancestors count too.
 func isAuditSensitive(pkg string) bool {
+	pkg = log.NormalizePackagePath(pkg)
 	for _, p := range auditSensitivePackages {
-		if pkg == p || strings.HasPrefix(pkg, p+"/") {
+		if pkg == p || strings.HasPrefix(pkg, p+"/") || strings.HasPrefix(p, pkg+"/") {
 			return true
 		}
 	}
@@ -34,6 +37,15 @@ func isAuditSensitive(pkg string) bool {
 // silently coercing it to INFO (log.ParseLogLevel's default).
 var validLogLevelNames = map[string]bool{ //nolint:gochecknoglobals
 	"DEBUG": true, "INFO": true, "WARNING": true, "WARN": true, "ERROR": true, "FATAL": true,
+}
+
+// decodeBounded reads the whole body before decoding, so the size limit covers all of it.
+func decodeBounded(w http.ResponseWriter, r *http.Request, v any) error {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
 }
 
 // LogLevelHandler exposes a simple REST endpoint for adjusting the server log level
@@ -64,7 +76,7 @@ func (h *LogLevelHandler) HandleGet(w http.ResponseWriter, _ *http.Request) {
 // HandleSet sets the global runtime log level. Body: {"level":"DEBUG"|"INFO"|"WARNING"|"ERROR"}
 func (h *LogLevelHandler) HandleSet(w http.ResponseWriter, r *http.Request) {
 	var req logLevelResponse
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeBounded(w, r, &req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
@@ -99,9 +111,8 @@ func (h *LogLevelHandler) HandleGetPackages(w http.ResponseWriter, _ *http.Reque
 // HandleSetPackage sets (or replaces) one package's level override.
 // Body: {"package":"session/tmux","level":"DEBUG"}
 func (h *LogLevelHandler) HandleSetPackage(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes)
 	var req packageLevelEntry
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Package == "" {
+	if err := decodeBounded(w, r, &req); err != nil || req.Package == "" {
 		http.Error(w, "invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}", http.StatusBadRequest)
 		return
 	}
@@ -124,9 +135,8 @@ func (h *LogLevelHandler) HandleSetPackage(w http.ResponseWriter, r *http.Reques
 // HandleClearPackage removes one package's override, falling back to the
 // global level (or a less-specific ancestor override). Body: {"package":"session/tmux"}
 func (h *LogLevelHandler) HandleClearPackage(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes)
 	var req packageLevelEntry
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Package == "" {
+	if err := decodeBounded(w, r, &req); err != nil || req.Package == "" {
 		http.Error(w, "invalid JSON body — want {\"package\":\"...\"}", http.StatusBadRequest)
 		return
 	}

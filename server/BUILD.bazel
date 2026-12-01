@@ -291,6 +291,7 @@ go_test(
         "admin_leaves_wiring_test.go",
         "attention_options_injected_test.go",
         "attention_options_test.go",
+        "auth_status_chain_test.go",
         "backlog_engine_status_chain_test.go",
         "backlog_flow_wiring_test.go",
         "backlog_item_state_lookup_test.go",
