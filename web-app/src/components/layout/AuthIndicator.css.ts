@@ -1,30 +1,32 @@
-import { style } from "@vanilla-extract/css";
+import { createVar, fallbackVar, style } from "@vanilla-extract/css";
 import { vars, zIndex } from "@/styles/theme.css";
 
-// The header is always a dark surface, so the chip and its panel use the header text tokens and
-// borders (headerTextSecondary), not cardBackground/textMuted. No transitions: reduced-motion safe.
+// Default surface is the dark header (header text tokens); see drawerFooter for the themed variant.
+// No transitions: reduced-motion safe.
 
 const focusRing = { outline: `2px solid ${vars.color.primary}`, outlineOffset: "2px" };
 const HIDE_BELOW = "(max-width: 768px)";
 
-/** Live-shell mount point: a dark surface (the chip uses header tokens) pinned top-right, hidden at 768px and below. */
-export const shellSlot = style({
-  position: "fixed",
-  top: "0.5rem",
-  right: "0.75rem",
-  zIndex: zIndex.dropdown,
-  padding: "0.25rem",
-  background: "rgba(20, 20, 20, 0.98)",
-  borderRadius: "1.25rem",
-  selectors: { "&:empty": { display: "none" } },
-  "@media": { [HIDE_BELOW]: { display: "none" } },
+// Surface colors default to the dark header tokens; the drawer footer overrides the vars with theme tokens.
+const fgVar = createVar();
+const fgMutedVar = createVar();
+const surfaceVar = createVar();
+const fg = fallbackVar(fgVar, vars.color.headerTextPrimary);
+const fgMuted = fallbackVar(fgMutedVar, vars.color.headerTextSecondary);
+const surface = fallbackVar(surfaceVar, "rgba(20, 20, 20, 0.98)");
+
+/** Drawer footer row holding the chip, on a themed card surface rather than the dark header. */
+export const drawerFooter = style({
+  vars: { [fgVar]: vars.color.textPrimary, [fgMutedVar]: vars.color.textMuted, [surfaceVar]: vars.color.cardBackground },
+  padding: "0.25rem 0.5rem",
+  display: "flex",
+  justifyContent: "flex-start",
 });
 
 export const wrapper = style({
   position: "relative",
   display: "flex",
   alignItems: "center",
-  "@media": { [HIDE_BELOW]: { display: "none" } },
 });
 
 /** Holds the chip's width while status loads, so the header does not shift. */
@@ -43,14 +45,14 @@ export const chip = style({
   minWidth: "2rem",
   padding: "0 0.65rem",
   background: "transparent",
-  color: vars.color.headerTextPrimary,
-  border: `1px solid ${vars.color.headerTextSecondary}`,
+  color: fg,
+  border: `1px solid ${fgMuted}`,
   borderRadius: "1rem",
   fontSize: "0.8rem",
   fontWeight: 600,
   cursor: "pointer",
   selectors: {
-    "&:hover": { borderColor: vars.color.headerTextPrimary },
+    "&:hover": { borderColor: fg },
     "&:focus-visible": focusRing,
   },
 });
@@ -81,18 +83,21 @@ export const panel = style({
   display: "flex",
   flexDirection: "column",
   gap: "0.4rem",
-  background: "rgba(20, 20, 20, 0.98)",
-  color: vars.color.headerTextPrimary,
-  border: `1px solid ${vars.color.headerTextSecondary}`,
+  background: surface,
+  color: fg,
+  border: `1px solid ${fgMuted}`,
   borderRadius: "8px",
   boxShadow: "0 4px 12px rgba(0, 0, 0, 0.4)",
   fontSize: "0.85rem",
   selectors: { "&[hidden]": { display: "none" } },
 });
 
+/** The panel escapes the drawer's overflow clipping by being fixed; AuthIndicator sets left/bottom inline. */
+export const panelFixed = style({ position: "fixed", top: "auto", right: "auto" });
+
 export const panelTitle = style({ margin: 0, fontWeight: 700 });
 
-export const panelLine = style({ margin: 0, color: vars.color.headerTextSecondary });
+export const panelLine = style({ margin: 0, color: fgMuted });
 
 export const menuList = style({
   listStyle: "none",
@@ -101,7 +106,7 @@ export const menuList = style({
   display: "flex",
   flexDirection: "column",
   gap: "0.25rem",
-  borderTop: `1px solid ${vars.color.headerTextSecondary}`,
+  borderTop: `1px solid ${fgMuted}`,
   paddingTop: "0.5rem",
 });
 
@@ -113,7 +118,7 @@ export const menuItem = style({
   minHeight: "2rem",
   padding: "0.25rem 0.5rem",
   background: "transparent",
-  color: vars.color.headerTextPrimary,
+  color: fg,
   border: "none",
   borderRadius: "4px",
   font: "inherit",
@@ -134,3 +139,6 @@ export const failureText = style({
   color: vars.color.errorText,
   borderRadius: "4px",
 });
+
+/** Icon-only chip for the collapsed drawer; the accessible name still carries the full text. */
+export const compactText = style({ display: "none" });
