@@ -113,6 +113,13 @@ describe('recordShotList', () => {
     expect(fs.existsSync(path.join(out, 'shots', 'b-mobile.png'))).toBe(true);
   });
 
+  test("dumps each shot's DOM text so a still is scanned by more than OCR", async () => {
+    const out = tmpDir();
+    const { browser } = fakeBrowser({ url: 'http://localhost/x', domText: 'Needs approval' });
+    await recordShotList(browser, 'http://localhost:1', list({ shots: [{ name: 'b-mobile', route: '/x', landmark: 'main', formFactor: 'mobile' }] }), env(out));
+    expect(fs.readFileSync(path.join(out, 'dom-text', 'shot-b-mobile.txt'), 'utf8')).toBe('Needs approval');
+  });
+
   test('a wrong theme fails once, leaves a fatal marker and one failed row per shot', async () => {
     const out = tmpDir();
     const { browser } = fakeBrowser({ background: 'rgb(15, 17, 23)' });

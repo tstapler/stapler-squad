@@ -4,7 +4,7 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding } from './assertions';
+import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, dumpDomText } from './assertions';
 import { type FormFactor, type MediaEntry, type Seeded, fileFacts } from './manifest';
 import type { ShotSpec } from './scene';
 
@@ -19,6 +19,11 @@ export const BADGE_COLORS = { fill: '#c0a020', text: '#0c0a08' } as const;
 
 export function viewportFor(formFactor: FormFactor = 'desktop') {
   return formFactor === 'mobile' ? MOBILE_VIEWPORT : DESKTOP_VIEWPORT;
+}
+
+/** The DOM-text dump name for a still; the prefix keeps it clear of a clip's dump, which the clip check matches by name. */
+export function shotDomName(name: string): string {
+  return `shot-${name}`;
 }
 
 export function shotSrc(name: string): string {
@@ -98,6 +103,8 @@ export async function captureShot(page: Page, spec: ShotSpec, ctx: ShotContext):
   const src = shotSrc(spec.name);
   const file = path.join(ctx.outDir, src);
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // A still has no other text to scan: dump it like a clip so the banned-term and leak scans read what the shot shows.
+  await dumpDomText(page, ctx.outDir, shotDomName(spec.name));
   await page.screenshot({
     path: file,
     type: 'png',
