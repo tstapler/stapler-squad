@@ -102,6 +102,11 @@ func (h *Handler) GetSessionDiff(
 		}
 	}
 
+	// The response has no error field, so an empty diff's cause goes to the log.
+	if instance == nil && diffStats != nil && diffStats.Error != nil {
+		log.Warn("failed to compute diff of a stored session", "session", req.Msg.Id, "err", diffStats.Error)
+	}
+
 	if diffStats == nil {
 		return connect.NewResponse(&sessionv1.GetSessionDiffResponse{
 			DiffStats: &sessionv1.DiffStats{},
