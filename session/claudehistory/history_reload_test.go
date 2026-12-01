@@ -1,6 +1,7 @@
 package claudehistory
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -609,4 +610,18 @@ func TestLastLoadTime_UpdatedAfterReload(t *testing.T) {
 	lt := sh.LastLoadTime()
 	assert.True(t, lt.After(before) || lt.Equal(before))
 	assert.True(t, lt.Before(after) || lt.Equal(after))
+}
+
+// Not parallel: t.Setenv points the history load at this test's HOME.
+func TestNewClaudeSessionHistoryFromClaudeDirContext_ReturnsContextError_WhenCancelled(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".claude"), 0o750))
+	writeHistoryJSONL(t, filepath.Join(home, ".claude", "history.jsonl"), []string{historyLine("task", "/proj", "sess-1", 1000)})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, err := NewClaudeSessionHistoryFromClaudeDirContext(ctx)
+
+	assert.ErrorIs(t, err, context.Canceled)
 }
