@@ -5,6 +5,7 @@ go_library(
     name = "instance",
     srcs = [
         "actor.go",
+        "backend_pin.go",
         "backlog.go",
         "checkpoint.go",
         "claude_scroll_adapter.go",

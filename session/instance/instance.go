@@ -2407,23 +2407,3 @@ func (i *Instance) RecreateWorktreeIfMissing() error {
 	log.Info("recreated missing worktree", "session", i.Title, "path", workDir)
 	return nil
 }
-
-// pinResolvedBackend records the backend the process manager actually resolved
-// when no per-session pin exists, so a later change of the process-wide default
-// cannot silently move this Instance to another backend. Used for new Instances
-// only: restored unpinned records keep following the live default. Call before
-// the Instance is shared.
-func (i *Instance) pinResolvedBackend() {
-	if i.Backend != "" {
-		return
-	}
-	i.Backend = proccontract.ProcessManagerBackendKey(i.processManager)
-}
-
-// InitialPromptRepository is the minimal persistence interface for recording when
-// Instance.InitialPrompt was actually sent. It is implemented by EntRepository;
-// pass nil to disable persistence (e.g., tests).
-type InitialPromptRepository interface {
-	// UpdateInitialPromptSentAt sets the initial_prompt_sent_at field for a session.
-	UpdateInitialPromptSentAt(ctx context.Context, title string, t time.Time) error
-}
