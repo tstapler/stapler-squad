@@ -1,7 +1,10 @@
-package instance
+// Package statusmgr tracks the claude controller or pi status source of each session and
+// derives its extended status. It never imports session, session/instance or server.
+package statusmgr
 
 import (
 	"fmt"
+	"reflect"
 	"sync"
 
 	"github.com/puzpuzpuz/xsync/v4"
@@ -11,6 +14,20 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
+
+// StatusSubject is what GetStatus reads from a session.
+type StatusSubject interface {
+	// GetTitle is the live title the controller and pi source maps are keyed by.
+	GetTitle() string
+	Snapshot() *domain.InstanceSnapshot
+}
+
+// PiSource is the status a pi session reports in place of a claude controller.
+// session/pisession implements it; it is declared here because pisession imports statusmgr.
+type PiSource interface {
+	CurrentStatus() detection.DetectedStatus
+	StatusContext() string
+}
 
 // InstanceStatusInfo provides extended status information for an instance.
 type InstanceStatusInfo struct {
@@ -32,14 +49,14 @@ type InstanceStatusManager struct {
 	// ponytail: xsync.Map replaces map+RWMutex — lock-free reads on the hot GetStatus path
 	controllers *xsync.Map[string, *claudectl.ClaudeController]
 
-	// piSources holds registered PiStatusSources, keyed by instance title —
+	// piSources holds registered pi status sources, keyed by instance title —
 	// a parallel map to controllers, not a shared interface. See plan.md's
 	// Pattern Decisions table: pi status is a purpose-built event-to-status
-	// mapping (session/pi_status_source.go) with no PTY-scraping, queued
+	// mapping (session/pisession/status_source.go) with no PTY-scraping, queued
 	// commands, or subagent concepts, so unifying it behind
 	// claudectl.ClaudeController's interface would force those concepts onto pi for
 	// no benefit.
-	piSources *xsync.Map[string, *PiStatusSource]
+	piSources *xsync.Map[string, PiSource]
 
 	// approvalProviderMu guards approvalProvider, set at most once during
 	// startup wiring (see server/dependencies.go) and read on every
@@ -54,25 +71,29 @@ type InstanceStatusManager struct {
 func NewInstanceStatusManager() *InstanceStatusManager {
 	return &InstanceStatusManager{
 		controllers: xsync.NewMap[string, *claudectl.ClaudeController](),
-		piSources:   xsync.NewMap[string, *PiStatusSource](),
+		piSources:   xsync.NewMap[string, PiSource](),
 	}
 }
 
-// RegisterPiStatusSource registers a PiStatusSource for an instance. Mirrors
+// RegisterPiStatusSource registers a pi status source for an instance. Mirrors
 // RegisterController.
-func (ism *InstanceStatusManager) RegisterPiStatusSource(instanceTitle string, source *PiStatusSource) {
+func (ism *InstanceStatusManager) RegisterPiStatusSource(instanceTitle string, source PiSource) {
+	// A nil pointer in a non-nil interface would pass GetStatus's nil check and be called.
+	if v := reflect.ValueOf(source); v.Kind() == reflect.Pointer && v.IsNil() {
+		source = nil
+	}
 	ism.piSources.Store(instanceTitle, source)
 	log.Debug("registered pi status source", "session", instanceTitle, "count", ism.piSources.Size())
 }
 
-// UnregisterPiStatusSource removes a PiStatusSource for an instance. Mirrors
+// UnregisterPiStatusSource removes a pi status source for an instance. Mirrors
 // UnregisterController.
 func (ism *InstanceStatusManager) UnregisterPiStatusSource(instanceTitle string) {
 	ism.piSources.Delete(instanceTitle)
 }
 
-// GetPiStatusSource retrieves a PiStatusSource for an instance.
-func (ism *InstanceStatusManager) GetPiStatusSource(instanceTitle string) (*PiStatusSource, bool) {
+// GetPiStatusSource retrieves the pi status source for an instance.
+func (ism *InstanceStatusManager) GetPiStatusSource(instanceTitle string) (PiSource, bool) {
 	return ism.piSources.Load(instanceTitle)
 }
 
@@ -120,12 +141,12 @@ func (ism *InstanceStatusManager) GetAllControllers() map[string]*claudectl.Clau
 }
 
 // GetStatus retrieves comprehensive status for an instance.
-func (ism *InstanceStatusManager) GetStatus(instance *Instance) InstanceStatusInfo {
-	controller, exists := ism.controllers.Load(instance.Title)
+func (ism *InstanceStatusManager) GetStatus(instance StatusSubject) InstanceStatusInfo {
+	controller, exists := ism.controllers.Load(instance.GetTitle())
 
 	info := InstanceStatusInfo{
-		// Snapshot(), not instance.Status directly — an unguarded read of instance.Status
-		// doesn't synchronize with actor commands' direct field writes (see
+		// Snapshot(), not the live Status field — an unguarded read of it doesn't
+		// synchronize with actor commands' direct field writes (see
 		// Instance.GetStatus's doc comment).
 		BasicStatus:        instance.Snapshot().Status,
 		IsControllerActive: exists && controller != nil && controller.IsStarted(),
@@ -149,11 +170,11 @@ func (ism *InstanceStatusManager) GetStatus(instance *Instance) InstanceStatusIn
 		return info
 	}
 
-	// No Claude controller registered — fall back to a PiStatusSource if one
+	// No Claude controller registered — fall back to a pi status source if one
 	// is registered for this instance (Story 5.2.2). This is a parallel
 	// lookup, not a shared-interface dispatch — see the Pattern Decision on
 	// the piSources field.
-	if src, ok := ism.piSources.Load(instance.Title); ok && src != nil {
+	if src, ok := ism.piSources.Load(instance.GetTitle()); ok && src != nil {
 		info.ClaudeStatus = src.CurrentStatus()
 		info.StatusContext = src.StatusContext()
 		info.IsControllerActive = true

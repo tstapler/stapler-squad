@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/detection"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // matrixFlags mirrors the six attention-inbox flags (server/services.AttentionFlags).
@@ -141,7 +141,7 @@ type matrixHarness struct {
 
 func newMatrixHarness() *matrixHarness {
 	h := &matrixHarness{
-		status:  newFakeStatusProvider(map[string]instance.InstanceStatusInfo{}),
+		status:  newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{}),
 		content: newFakeContentProvider(map[string]string{}),
 		rec:     &raisedRecorder{},
 	}
@@ -166,7 +166,7 @@ func (h *matrixHarness) run(t *testing.T, idx int, st matrixStage) {
 	human := fmt.Sprintf("human-%d", idx)
 	idleTitle := fmt.Sprintf("idle-%d", idx)
 	prose := fmt.Sprintf("prose-%d", idx)
-	h.status.statuses[human] = instance.InstanceStatusInfo{IsControllerActive: true, ClaudeStatus: detection.StatusInputRequired}
+	h.status.statuses[human] = statusmgr.InstanceStatusInfo{IsControllerActive: true, ClaudeStatus: detection.StatusInputRequired}
 	h.content.content[prose] = matrixProsePrompt
 
 	humanInst := startedInstance(human, withCreatedAgo(time.Hour), withAges(0, 60*time.Second))
@@ -232,8 +232,8 @@ func TestFlagMatrix_Should_MatchAllOffOutcome_When_InertFlagsOnOverCorpus(t *tes
 			t.Fatal(err)
 		}
 		raw := string(data)
-		off := determiner.Determine(goldenInstance(c.name), raw, instance.InstanceStatusInfo{}, detector, DeterminerOptions{})
-		on := determiner.Determine(goldenInstance(c.name), raw, instance.InstanceStatusInfo{}, detector, DeterminerOptions{ProseQuestion: true})
+		off := determiner.Determine(goldenInstance(c.name), raw, statusmgr.InstanceStatusInfo{}, detector, DeterminerOptions{})
+		on := determiner.Determine(goldenInstance(c.name), raw, statusmgr.InstanceStatusInfo{}, detector, DeterminerOptions{ProseQuestion: true})
 		if outcomeOf(off) != outcomeOf(on) {
 			t.Errorf("%s/%s: ProseQuestion changed outcome %+v -> %+v", c.program, c.name, outcomeOf(off), outcomeOf(on))
 		}

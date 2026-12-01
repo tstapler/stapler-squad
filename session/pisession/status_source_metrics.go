@@ -1,6 +1,6 @@
-package instance
+package pisession
 
-// pi_status_source_metrics.go implements Epic 6.1 Story 6.1.1's
+// status_source_metrics.go implements Epic 6.1 Story 6.1.1's
 // pi_status_source_events_total counter, following the existing
 // telemetry.GetMeter() registration idiom already used by
 // executor/safeexec/safeexec_metrics.go and

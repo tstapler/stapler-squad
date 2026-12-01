@@ -1052,7 +1052,7 @@ func buildGrowingPrefixContent(chunk string, reps int, dialogText string) string
 // NeedsApproval branch requires inst.GetStatusManager().GetStatus(inst).ClaudeStatus
 // == detection.StatusNeedsApproval, which in turn requires a REAL, started
 // *claudectl.ClaudeController registered in an *InstanceStatusManager for this instance's
-// Title — InstanceStatusManager.GetStatus (instance_status.go:73-104) only
+// Title — InstanceStatusManager.GetStatus (session/statusmgr/status.go) only
 // consults its internal controllers map, so there is no interface seam to fake
 // this condition directly. claudectl.ClaudeController.Start (claude_controller.go:128ff)
 // requires a real PTY reader from the instance, persistence directories for its

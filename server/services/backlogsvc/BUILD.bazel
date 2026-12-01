@@ -225,6 +225,7 @@ go_test(
         "//session/repopath",
         "//session/sessiongoal",
         "//session/stagecfg",
+        "//session/statusmgr",
         "//session/tmux",
         "//session/tokens",
         "//session/workflowengine",

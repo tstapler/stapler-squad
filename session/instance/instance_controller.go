@@ -215,10 +215,8 @@ func (i *Instance) SetControllerForTest(c *claudectl.ClaudeController) {
 // Supported() re-checks it live. If a user disables the flag while a pi
 // session's PiStatusSource is still running, re-checking the flag here
 // would route to the Claude-controller branch instead and never call
-// Stop() on the still-live PiStatusSource — a goroutine/subprocess leak, and
-// a violation of SetPiSessionID's documented invariant that Restart's
-// unlocked i.piSession access is safe because Stop() has already joined the
-// only writer goroutine. The flag should only gate whether a NEW
+// Stop() on the still-live PiStatusSource — a goroutine/subprocess leak that
+// keeps writing the pi session ID. The flag should only gate whether a NEW
 // PiStatusSource gets started (StartController); an already-running one must
 // always be stoppable regardless of the flag's current value.
 func (i *Instance) StopController() {

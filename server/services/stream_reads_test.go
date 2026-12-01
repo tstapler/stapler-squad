@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // changedRepo is a repo with one committed 40-line file and one edited line.
@@ -110,7 +111,7 @@ func TestGetDetectionEvents_ShouldReturnTheNewestUpToTheCappedLimit_When_Control
 	}
 	controller := claudectl.NewBareForTest(p.inst.Title, nil)
 	controller.SetDetectorsForTest(detector, nil)
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	statusMgr.RegisterController(p.inst.Title, controller)
 	e.svc.SetStatusManager(statusMgr)
 

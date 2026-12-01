@@ -7,6 +7,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -35,9 +37,9 @@ func startLoopDriverWith(t *testing.T, title string, status detection.DetectedSt
 	pm := &stuckDialogProcessManager{dialogText: pane}
 	inst := (&instance.Instance{Title: title, Status: domain.Active, Tags: tags}).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
-	source := instance.NewPiStatusSource(inst.Title, nil)
+	source := pisession.NewPiStatusSource(inst.Title, nil)
 	source.SetStatusForTest(status)
-	manager := instance.NewInstanceStatusManager()
+	manager := statusmgr.NewInstanceStatusManager()
 	manager.RegisterPiStatusSource(inst.Title, source)
 	inst.SetStatusManager(manager)
 	StartSessionDriverForTest(t, inst, "/tmp")

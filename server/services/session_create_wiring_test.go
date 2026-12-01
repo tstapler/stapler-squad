@@ -18,11 +18,11 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/headless"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
@@ -70,9 +70,9 @@ func TestCreateDeps_ShouldReadTheServiceFieldsAtCallTime_When_SettersRunLater(t 
 	assert.Nil(t, deps.PhaseHook())
 
 	reg := &registry.Registry{}
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	tags := &tagpoller.SessionTagClassificationPoller{}
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	prCache := &githubpkg.UserPRCache{}
 	keyStore := sshremote.NewKeyStore()
 	knownHosts := &sshremote.KnownHostsStore{}

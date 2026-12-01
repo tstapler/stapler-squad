@@ -9,18 +9,19 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // fakeStatusProvider is a test double for StatusProvider that returns predetermined statuses.
 type fakeStatusProvider struct {
-	statuses map[string]instance.InstanceStatusInfo
+	statuses map[string]statusmgr.InstanceStatusInfo
 }
 
-func (f *fakeStatusProvider) GetStatus(inst *instance.Instance) instance.InstanceStatusInfo {
-	if s, ok := f.statuses[inst.Title]; ok {
+func (f *fakeStatusProvider) GetStatus(inst statusmgr.StatusSubject) statusmgr.InstanceStatusInfo {
+	if s, ok := f.statuses[inst.GetTitle()]; ok {
 		return s
 	}
-	return instance.InstanceStatusInfo{}
+	return statusmgr.InstanceStatusInfo{}
 }
 
 func (f *fakeStatusProvider) GetController(instanceTitle string) (*claudectl.ClaudeController, bool) {
@@ -32,7 +33,7 @@ type fakeContentProvider struct {
 	content map[string]string
 }
 
-func (f *fakeContentProvider) GetContent(inst *instance.Instance, _ instance.InstanceStatusInfo, _ map[string]time.Time) string {
+func (f *fakeContentProvider) GetContent(inst *instance.Instance, _ statusmgr.InstanceStatusInfo, _ map[string]time.Time) string {
 	return f.content[inst.Title]
 }
 
@@ -44,7 +45,7 @@ func newFakeContentProvider(content map[string]string) *fakeContentProvider {
 	return &fakeContentProvider{content: content}
 }
 
-func newFakeStatusProvider(statuses map[string]instance.InstanceStatusInfo) *fakeStatusProvider {
+func newFakeStatusProvider(statuses map[string]statusmgr.InstanceStatusInfo) *fakeStatusProvider {
 	return &fakeStatusProvider{statuses: statuses}
 }
 
@@ -68,7 +69,7 @@ func TestStartupScanner_Scan_AddsSessionWithApprovalPrompt(t *testing.T) {
 	inst := makeStartedInstance("session-with-approval")
 	approvalContent := "Do you want to allow reading /etc/hosts?\nYes, allow once\nNo"
 
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {IsControllerActive: false},
 	})
 	contentProvider := newFakeContentProvider(map[string]string{
@@ -102,7 +103,7 @@ func TestStartupScanner_Scan_SkipsSessionWithNoApproval(t *testing.T) {
 	inst.LastMeaningfulOutput = now // prevents staleness threshold (2min)
 	inst.SyncAtomicTimestamps()     // keep atomic shadow in sync — Determine() reads it lock-free
 
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {IsControllerActive: false},
 	})
 	contentProvider := newFakeContentProvider(map[string]string{
@@ -132,7 +133,7 @@ func TestStartupScanner_Scan_SkipsPausedInstances(t *testing.T) {
 	inst.MarkStarted()
 
 	approvalContent := "Yes, allow once"
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{})
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{})
 	contentProvider := newFakeContentProvider(map[string]string{
 		inst.Title: approvalContent,
 	})
@@ -152,7 +153,7 @@ func TestStartupScanner_Scan_ControllerActiveWithApproval(t *testing.T) {
 	t.Parallel()
 	inst := makeStartedInstance("controller-approval-session")
 
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {
 			IsControllerActive: true,
 			ClaudeStatus:       detection.StatusNeedsApproval,
@@ -192,7 +193,7 @@ func TestStartupScanner_Scan_MultipleSessionsMixedState(t *testing.T) {
 	activeSession.SyncAtomicTimestamps() // keep atomic shadow in sync — Determine() reads it lock-free
 	inputRequired := makeStartedInstance("input-required")
 
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		needsApproval.Title: {IsControllerActive: false},
 		activeSession.Title: {IsControllerActive: false},
 		inputRequired.Title: {IsControllerActive: false},
@@ -231,7 +232,7 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 		inst := makeStartedInstance("hidden-task-complete")
 		inst.Hidden = true
 
-		statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+		statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 			inst.Title: {
 				IsControllerActive: true,
 				ClaudeStatus:       detection.StatusSuccess,
@@ -258,7 +259,7 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 		inst := makeStartedInstance("hidden-error-state")
 		inst.Hidden = true
 
-		statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+		statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 			inst.Title: {
 				IsControllerActive: true,
 				ClaudeStatus:       detection.StatusError,
@@ -301,7 +302,7 @@ func TestStartupScanner_Scan_SkipsArchivedInstance(t *testing.T) {
 	inst.LastMeaningfulOutput = archivedAt
 	inst.SyncAtomicTimestamps()
 
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {IsControllerActive: false},
 	})
 	contentProvider := newFakeContentProvider(map[string]string{
@@ -323,7 +324,7 @@ func TestStartupScanner_Scan_SkipsArchivedInstance(t *testing.T) {
 // TestStartupScanner_Scan_EmptyInstanceList verifies graceful handling of an empty list.
 func TestStartupScanner_Scan_EmptyInstanceList(t *testing.T) {
 	t.Parallel()
-	statusProvider := newFakeStatusProvider(map[string]instance.InstanceStatusInfo{})
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{})
 	contentProvider := newFakeContentProvider(map[string]string{})
 
 	queue := queuepkg.NewReviewQueue()

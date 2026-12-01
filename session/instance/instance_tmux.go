@@ -50,7 +50,7 @@ type launchCommandBuilder interface {
 	Matches(program string) bool
 	// Build returns the full launch command for i. resumeSessionID is
 	// buildLaunchCommand's claudeSessionID parameter passed through — only
-	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piSession instead.
+	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piState instead.
 	Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand
 	// StderrLog returns the file this program's stderr is appended to so it
 	// doesn't reach the visible pane, or "" to leave stderr alone. Must be a
@@ -95,13 +95,7 @@ type piLaunchBuilder struct{}
 func (b *piLaunchBuilder) Matches(program string) bool { return programkind.IsPi(program) }
 
 func (b *piLaunchBuilder) Build(i *Instance, base, _ string) launchcmd.ExecCommand {
-	i.piSessionMu.Lock()
-	var piSessionID string
-	if i.piSession != nil {
-		piSessionID = i.piSession.SessionID
-	}
-	i.piSessionMu.Unlock()
-	return i.buildPiCommand(base, piSessionID)
+	return i.buildPiCommand(base, i.piState.SessionID())
 }
 
 // StderrLog keeps pi's stderr out of the visible pane -- pi writes a

@@ -1,10 +1,10 @@
-package instance
+package pisession
 
-// pi_status_source.go implements Epic 5.2: a PiStatusSource owns a dedicated
+// status_source.go implements Epic 5.2: a PiStatusSource owns a dedicated
 // `pi --mode json` subprocess and maps its event stream (session/historyadapters/pi_adapter.go)
 // onto the same detection.DetectedStatus vocabulary Claude's PTY-scraping
 // detector produces, so pi sessions render in the session list the same way
-// Claude sessions do (see session/instance_status.go's GetStatus, which
+// Claude sessions do (see session/statusmgr/status.go's GetStatus, which
 // consults this as a fallback -- Pattern Decision: parallel map, not a
 // shared ProgramStatusController interface).
 
@@ -68,11 +68,10 @@ type PiStatusSource struct {
 	// onSessionID, if set via SetOnSessionIDCallback before Start(), is
 	// invoked with the real pi session UUID the first time it is observed in
 	// a "session" header event (Task 2.2.1e) -- this is how the owning
-	// Instance's piSession field gets populated from a live pi run, so a
+	// State's session field gets populated from a live pi run, so a
 	// later Restart's buildLaunchCommand call can inject `--session <id>`
 	// and actually resume the conversation. A callback (rather than an
-	// *Instance back-reference) keeps PiStatusSource testable in isolation
-	// and avoids a circular session <-> PiStatusSource dependency.
+	// back-reference to the session) keeps PiStatusSource testable in isolation.
 	onSessionID func(id string)
 	// lastSessionID is the most recently observed non-empty session ID,
 	// guarded by mu. Deduplicates onSessionID calls: a repeated "session"
@@ -331,7 +330,7 @@ func (p *PiStatusSource) launch() error {
 // a fatal read error, dispatching each to handleEvent. An unrecognized event
 // type is logged and skipped (per PiEventReader.Next's contract) rather than
 // treated as fatal. Every event -- recognized or not -- increments
-// pi_status_source_events_total{type} (session/pi_status_source_metrics.go,
+// pi_status_source_events_total{type} (session/pisession/status_source_metrics.go,
 // Epic 6.1 Story 6.1.1) before it's dispatched, so the counter observes
 // throughput even for events handleEvent's own default case would otherwise
 // treat identically to a recognized "processing" event.
