@@ -7,18 +7,19 @@ import (
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 
 	"connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/middleware"
 )
 
 // Service serves the FocusWindow RPC.
 type Service struct {
 	activator WindowActivator
+	// PeerAddr reads a request's socket peer; nil means req.Peer().Addr. Tests set it.
+	PeerAddr func(connect.AnyRequest) string
 }
 
 // NewService creates a service that activates windows through Launch Services.
@@ -33,8 +34,7 @@ func (s *Service) FocusWindow(
 	ctx context.Context,
 	req *connect.Request[sessionv1.FocusWindowRequest],
 ) (*connect.Response[sessionv1.FocusWindowResponse], error) {
-	// Validate localhost-only origin
-	if err := validateLocalhostOriginForFocus(ctx, req); err != nil {
+	if err := s.checkCallerIsThisHost(req); err != nil {
 		return nil, err
 	}
 
@@ -103,32 +103,17 @@ func (s *Service) FocusWindow(
 	}), nil
 }
 
-// validateLocalhostOriginForFocus ensures FocusWindow requests come from localhost.
-func validateLocalhostOriginForFocus(ctx context.Context, req *connect.Request[sessionv1.FocusWindowRequest]) error {
-	// Check X-Real-IP header first (if behind a proxy)
-	realIP := req.Header().Get("X-Real-IP")
-	if realIP != "" {
-		if !notify.IsLocalhostIP(realIP) {
-			return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("FocusWindow can only be called from localhost"))
-		}
+// checkCallerIsThisHost allows a request whose socket peer is this machine and whose
+// forwarding headers, if any, say the same (see middleware.ForwardedClientIsThisHost).
+func (s *Service) checkCallerIsThisHost(req *connect.Request[sessionv1.FocusWindowRequest]) error {
+	peer := req.Peer().Addr
+	if s.PeerAddr != nil {
+		peer = s.PeerAddr(req)
+	}
+	if middleware.PeerIsThisHost(peer) && middleware.ForwardedClientIsThisHost(req.Header()) {
 		return nil
 	}
-
-	// Check X-Forwarded-For header
-	forwardedFor := req.Header().Get("X-Forwarded-For")
-	if forwardedFor != "" {
-		ips := strings.Split(forwardedFor, ",")
-		if len(ips) > 0 {
-			clientIP := strings.TrimSpace(ips[0])
-			if !notify.IsLocalhostIP(clientIP) {
-				return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("FocusWindow can only be called from localhost"))
-			}
-			return nil
-		}
-	}
-
-	// Direct connection mode - server binds to localhost
-	return nil
+	return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("FocusWindow can only be called from localhost"))
 }
 
 // detectPlatform returns the current operating system.

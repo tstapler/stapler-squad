@@ -53,6 +53,10 @@ var guardedProcedures = map[string]middleware.GuardProfile{
 
 	writeFileProcedurePath: middleware.ProfileRebinding,
 
+	// Host-changing actions the web UI starts: tmux server restart and hook install.
+	"/api" + sessionv1connect.SessionServiceRestartTmuxServerProcedure: middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServiceInstallHooksProcedure:      middleware.ProfileRebinding,
+
 	// Session/item PR link writes (session_multi_pr). Called from the browser
 	// like UpdateFeatureFlag and WriteFile, so they take the same rebinding
 	// profile (POST + Host/Origin verdict; no loopback-bind condition).
