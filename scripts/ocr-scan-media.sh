@@ -43,7 +43,7 @@ for root in "$@"; do
     sources=$((sources + 1))
     case "${file,,}" in
       *.webm | *.mp4)
-        ffmpeg -y -loglevel error -i "$file" -vf "fps=1/$frame_every_s" -frames:v "$max_frames" "$work/frame-%03d.png"
+        ffmpeg -nostdin -y -loglevel error -i "$file" -vf "fps=1/$frame_every_s" -frames:v "$max_frames" "$work/frame-%03d.png"
         frames=("$work"/frame-*.png)
         if [[ ${#frames[@]} -eq 0 ]]; then
           echo "::error::no frames could be read from a video under $base" >&2
@@ -55,7 +55,7 @@ for root in "$@"; do
         done
         ;;
       *)
-        ffmpeg -y -loglevel error -i "$file" "$image"
+        ffmpeg -nostdin -y -loglevel error -i "$file" "$image"
         ocr_png "$image" "$name"
         rm -f "$image"
         ;;
