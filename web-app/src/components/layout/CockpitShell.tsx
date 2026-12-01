@@ -8,8 +8,6 @@ import { KeyboardShortcutOverlay } from "@/components/ui/KeyboardShortcutOverlay
 import { Tooltip } from "@/components/ui/Tooltip";
 import { useShortcut } from "@/lib/shortcuts/useShortcut";
 import { useNotificationShortcuts } from "@/lib/shortcuts/useNotificationShortcuts";
-import { AuthIndicator } from "./AuthIndicator";
-import { shellSlot } from "./AuthIndicator.css";
 import { CommandBar } from "@/components/command-bar/CommandBar";
 import { useNavigation } from "@/lib/contexts/NavigationContext";
 import { useViewport } from "@/components/providers/ViewportProvider";
@@ -80,9 +78,6 @@ export function CockpitShell({ children }: CockpitShellProps) {
         </div>
         <div className={mainContent}>
           {children}
-        </div>
-        <div className={shellSlot} data-testid="auth-chip-slot">
-          <AuthIndicator />
         </div>
       </div>
       <BottomNav />

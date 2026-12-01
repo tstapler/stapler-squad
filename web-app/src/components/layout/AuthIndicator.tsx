@@ -1,7 +1,7 @@
 "use client";
 // +feature: auth:header-indicator
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AlertTriangle, Clock, Lock } from "lucide-react";
 import { AppLink } from "@/components/ui/AppLink";
@@ -26,7 +26,7 @@ import * as styles from "./AuthIndicator.css";
 const STALE_NAME = "connection check failed, showing last known time";
 
 /** Header chip showing how you are signed in and for how long, with a disclosure menu (Account, Sign out). */
-export function AuthIndicator() {
+export function AuthIndicator({ variant = "header", compact = false }: { variant?: "header" | "drawer"; compact?: boolean } = {}) {
   const { authEnabled, authenticated, loadState, hasLoaded, method, expiresInSeconds } = useAuth();
   const { remainingSeconds } = useSessionClockValue();
   const { pending, signOut, errorText } = useSignOut();
@@ -34,6 +34,15 @@ export function AuthIndicator() {
   const [showCommand, setShowCommand] = useState(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<{ left: number; bottom: number } | undefined>();
+  const inDrawer = variant === "drawer";
+
+  // The drawer clips overflow, so its panel is fixed and anchored beside the chip.
+  useLayoutEffect(() => {
+    if (!open || !inDrawer || !chipRef.current) return;
+    const r = chipRef.current.getBoundingClientRect();
+    setAnchor({ left: r.right + 8, bottom: window.innerHeight - r.bottom });
+  }, [open, inDrawer]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -45,8 +54,8 @@ export function AuthIndicator() {
   }, [open]);
 
   const settled = hasLoaded === true || loadState === "ready";
-  // Reserve the slot while status loads so the header does not shift when the chip appears.
-  if (!settled) return <span className={styles.placeholder} aria-hidden="true" data-testid="auth-chip-placeholder" />;
+  // Header: reserve the slot while status loads so it does not shift. Drawer: render nothing, so no blank pill shows when auth is off.
+  if (!settled) return inDrawer ? null : <span className={styles.placeholder} aria-hidden="true" data-testid="auth-chip-placeholder" />;
   if (!authEnabled || !authenticated) return null;
 
   const stale = loadState === "error" && hasLoaded === true;
@@ -94,11 +103,13 @@ export function AuthIndicator() {
       >
         {/* analytics-exempt */}
         {soon ? <AlertTriangle size={14} aria-hidden="true" /> : counting ? <Clock size={14} aria-hidden="true" /> : <Lock size={14} aria-hidden="true" />}
-        <span>{text}</span>
-        {soon && !ended && <span>Expires soon</span>}
+        <span className={compact ? styles.compactText : undefined}>{text}</span>
+        {soon && !ended && <span className={compact ? styles.compactText : undefined}>Expires soon</span>}
         {stale && <span className={styles.staleDot} aria-hidden="true" />}
       </button>
-      <div id={AUTH_MENU_ID} role="group" aria-label="Session" className={styles.panel} hidden={!open}>
+      <div id={AUTH_MENU_ID} role="group" aria-label="Session" className={`${styles.panel} ${inDrawer ? styles.panelFixed : ""}`}
+        style={inDrawer && anchor ? { left: anchor.left, bottom: anchor.bottom } : undefined}
+        hidden={!open}>
         <p className={styles.panelTitle}>Signed in</p>
         <p className={styles.panelLine}>Method: {label.long}</p>
         {counting && <p className={styles.panelLine}>{`Expires ${clockTime(expiryDate(live))} (in ${shortTime(live)})`}</p>}
