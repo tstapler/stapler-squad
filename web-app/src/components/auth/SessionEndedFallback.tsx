@@ -1,7 +1,7 @@
 "use client";
 
 import { loginUrl } from "@/lib/config";
-import * as styles from "./SessionExpiredOverlay.css";
+import * as styles from "./sessionBar.css";
 
 /** Non-lazy last resort when the expiry dialog's chunk cannot load: the page stays as it is, one link leaves it. */
 export function SessionEndedFallback() {

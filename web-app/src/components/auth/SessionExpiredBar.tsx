@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
-import * as styles from "./SessionExpiredOverlay.css";
+import * as styles from "./sessionBar.css";
 
 /** Collapsed form of the expired overlay: the page stays readable and selectable, one button brings the dialog back. */
 export function SessionExpiredBar({ onReopen }: { onReopen: () => void }) {
