@@ -1,10 +1,19 @@
 package instance
 
-import "github.com/tstapler/stapler-squad/session/shells"
+import (
+	"context"
+
+	"github.com/tstapler/stapler-squad/session/shells"
+)
 
 // Shells returns the custom-shell operations of this instance.
 func (i *Instance) Shells() shells.Shells {
 	return i.shellState.View(shellHost{i})
+}
+
+// stopShells stops this instance's shells as part of destroying it.
+func (i *Instance) stopShells() {
+	i.Shells().StopAll(context.Background())
 }
 
 // shellHost feeds shells the same live fields they read when they were Instance methods

@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,8 +65,29 @@ func TestPi_should_ExposeOnlyTheConversation_When_CalledFromOutside(t *testing.T
 	assert.False(t, widened)
 	_, widened = view.(interface{ Stop(pisession.Host) })
 	assert.False(t, widened)
-	_, widened = view.(interface{ Suppress(bool) func() })
-	assert.False(t, widened)
+}
+
+// Not parallel: it writes the process-global pi-support feature flag.
+func TestRestartLaunchCommand_should_NeverHideThePiSession_When_BuiltConcurrently(t *testing.T) {
+	original := config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, false))
+	t.Cleanup(func() { _ = config.LoadConfig().SetFeatureFlag(config.FeaturePiSupport, original) })
+	inst := &Instance{Title: "pi-concurrent-restart", Program: "pi"}
+	inst.piState.SetSessionID("abc123")
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				cmd := inst.restartLaunchCommand("")
+				assert.NotContains(t, cmd.ShellString(), "--session")
+				assert.Equal(t, "abc123", inst.piState.SessionID())
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 // Not parallel: both tests write the process-global pi-support feature flag.

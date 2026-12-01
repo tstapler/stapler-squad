@@ -38,12 +38,33 @@ func (c piController) StartController(i *Instance) error { return c.pi.Start(piH
 
 func (c piController) StopController(i *Instance) { c.pi.Stop(piHost{i}) }
 
-// piHost feeds pisession the same live fields it read when it was part of Instance.
+// piHost feeds pisession this instance's current fields.
 type piHost struct{ i *Instance }
 
-func (h piHost) Title() string   { return h.i.Title }
-func (h piHost) Program() string { return h.i.Program }
-func (h piHost) Path() string    { return h.i.Path }
+func (h piHost) Title() string   { return h.i.Snapshot().Title }
+func (h piHost) Program() string { return h.i.Snapshot().Program }
+func (h piHost) Path() string    { return h.i.Snapshot().Path }
+
+func (h piHost) MayRun() bool {
+	return !h.i.destroyed.Load() && h.i.started.Load() && !h.i.IsArchived()
+}
+
+// SessionIDChanged saves on its own goroutine: the caller is the reader that Stop joins, and
+// the save goes through the actor, which may be the one calling Stop.
+func (h piHost) SessionIDChanged() {
+	h.i.claudeSessionMu.RLock()
+	save := h.i.claudeSessionIDSavedCallback
+	h.i.claudeSessionMu.RUnlock()
+	if save == nil {
+		return
+	}
+	go func() {
+		// Saving a destroyed session could re-create its deleted row.
+		if !h.i.destroyed.Load() {
+			save()
+		}
+	}()
+}
 
 func (h piHost) StatusRegistrar() pisession.Registrar {
 	if manager := h.i.controllerManager.GetStatusManager(); manager != nil {

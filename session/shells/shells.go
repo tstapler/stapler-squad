@@ -13,6 +13,7 @@ package shells
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,6 +46,25 @@ type State struct {
 	spawnMu deadlock.Mutex
 	// repo persists shells; nil disables persistence (tests, external instances).
 	repo ShellRepository
+	// closed is set by StopAll so no shell starts for a destroyed session; guarded by spawnMu.
+	closed bool
+	// ptyFactory and cmdExec run tmux; nil means the real ones (tests substitute them).
+	ptyFactory tmux.PtyFactory
+	cmdExec    executor.Executor
+}
+
+// errSessionDestroyed is returned when a shell is started for a destroyed session.
+var errSessionDestroyed = errors.New("session was destroyed")
+
+func (c Shells) newHandle(sessionName string) *tmux.ShellTmuxHandle {
+	ptyFactory, cmdExec := c.state.ptyFactory, c.state.cmdExec
+	if ptyFactory == nil {
+		ptyFactory = tmux.MakePtyFactory()
+	}
+	if cmdExec == nil {
+		cmdExec = executor.Exec{}
+	}
+	return tmux.NewShellTmuxHandle(sessionName, c.host.TmuxServerSocket(), ptyFactory, cmdExec)
 }
 
 // Init installs an empty registry, replacing any earlier one.
@@ -108,6 +128,9 @@ func (c Shells) SpawnShell(ctx context.Context, req SpawnShellRequest) (*Shell, 
 	// Serialize spawn calls to prevent concurrent tmux new-session races.
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
+	if c.state.closed {
+		return nil, fmt.Errorf("SpawnShell: %w", errSessionDestroyed)
+	}
 
 	// Resolve working directory.
 	workDir := req.WorkingDir
@@ -152,9 +175,7 @@ func (c Shells) SpawnShell(ctx context.Context, req SpawnShellRequest) (*Shell, 
 
 	orderIndex := c.state.registry.Len()
 
-	// Build the ShellTmuxHandle.
-	cmdExec := executor.Exec{}
-	handle := tmux.NewShellTmuxHandle(sessionName, c.host.TmuxServerSocket(), tmux.MakePtyFactory(), cmdExec)
+	handle := c.newHandle(sessionName)
 
 	// Spawn the sibling tmux session.
 	if err := handle.Spawn(workDir, command); err != nil {
@@ -192,9 +213,9 @@ func (c Shells) SpawnShell(ctx context.Context, req SpawnShellRequest) (*Shell, 
 		}
 	}
 
-	// Watch for exit in background.
+	// Watch for exit in background. The watcher outlives the request that spawned the shell.
 	c.state.wgAdd(1)
-	go c.watchShellExit(ctx, shellID, handle, shell.exitCh, shell.watcherDone)
+	go c.watchShellExit(context.WithoutCancel(ctx), shellID, handle, shell.exitCh, shell.watcherDone)
 
 	log.Info("shell spawned", "session", c.host.Title(), "shell", shellID, "name", name, "command", command)
 	return shell, nil
@@ -304,6 +325,11 @@ func (c Shells) StopShell(ctx context.Context, shellID string) error {
 
 // RestartShell stops a shell (if running) and relaunches it with the same command and workdir.
 func (c Shells) RestartShell(ctx context.Context, shellID string) error {
+	c.state.spawnMu.Lock()
+	defer c.state.spawnMu.Unlock()
+	if c.state.closed {
+		return fmt.Errorf("RestartShell: %w", errSessionDestroyed)
+	}
 	sh, ok := c.state.registry.Get(shellID)
 	if !ok {
 		return fmt.Errorf("RestartShell: shell %q not found", shellID)
@@ -317,11 +343,12 @@ func (c Shells) RestartShell(ctx context.Context, shellID string) error {
 	if err := c.StopShell(ctx, shellID); err != nil {
 		log.Warn("RestartShell: StopShell failed (may already be stopped)", "shell", shellID, "err", err)
 	}
+	// The old watcher must finish first, or it reports its EOF against the new shell.
+	waitForWatcher(shellID, sh.watcherDone)
 
 	// Build a new sibling session name (reuse same shell ID so ent FK survives).
 	newSessionName := c.shellTmuxSessionName(shellID)
-	cmdExec := executor.Exec{}
-	handle := tmux.NewShellTmuxHandle(newSessionName, c.host.TmuxServerSocket(), tmux.MakePtyFactory(), cmdExec)
+	handle := c.newHandle(newSessionName)
 	if err := handle.Spawn(workDir, command); err != nil {
 		return fmt.Errorf("RestartShell: spawn failed: %w", err)
 	}
@@ -335,11 +362,69 @@ func (c Shells) RestartShell(ctx context.Context, shellID string) error {
 		}
 	}
 
-	// Launch new exit watcher.
+	// Launch new exit watcher, detached from the request like SpawnShell's.
 	c.state.wgAdd(1)
-	go c.watchShellExit(ctx, shellID, handle, exitCh, watcherDone)
+	go c.watchShellExit(context.WithoutCancel(ctx), shellID, handle, exitCh, watcherDone)
 
 	return nil
+}
+
+// waitForWatcher waits, with a bound, for a shell's exit watcher; nil means it has none.
+func waitForWatcher(shellID string, done <-chan struct{}) {
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+	case <-time.After(6 * time.Second):
+		log.Warn("timeout waiting for shell watcher to drain", "shell", shellID)
+	}
+}
+
+// StopAll stops every shell of the session and refuses later spawns. It is for destroying the
+// session; it also closes persisted running shells that were never reconciled into memory.
+func (c Shells) StopAll(ctx context.Context) {
+	c.state.spawnMu.Lock()
+	defer c.state.spawnMu.Unlock()
+	c.state.closed = true
+
+	inMemory := map[string]bool{}
+	for _, sh := range c.state.registry.List() {
+		inMemory[sh.ID] = true
+		var err error
+		if sh.Status == ShellStatusRunning {
+			err = c.StopShell(ctx, sh.ID)
+		} else if handle, ok := c.state.registry.GetHandle(sh.ID); ok && handle != nil {
+			err = handle.Close() // an exited shell can leave its tmux session behind
+		}
+		if err != nil {
+			log.Warn("StopAll: failed to stop shell", "session", c.host.Title(), "shell", sh.ID, "err", err)
+		}
+	}
+	c.stopPersisted(ctx, inMemory)
+}
+
+// stopPersisted closes the repository's running shells that are not in skip.
+func (c Shells) stopPersisted(ctx context.Context, skip map[string]bool) {
+	if c.state.repo == nil {
+		return
+	}
+	rows, err := c.state.repo.ListShells(ctx, c.host.Title())
+	if err != nil {
+		log.Warn("StopAll: failed to list shells", "session", c.host.Title(), "err", err)
+		return
+	}
+	for _, row := range rows {
+		if skip[row.ID] || row.Status != string(ShellStatusRunning) {
+			continue
+		}
+		if err := c.newHandle(row.TmuxSessionName).Close(); err != nil {
+			log.Warn("StopAll: failed to close shell", "shell", row.ID, "err", err)
+		}
+		if err := c.state.repo.UpdateShellStatus(ctx, row.ID, string(ShellStatusStopped), nil); err != nil {
+			log.Warn("StopAll: failed to persist status", "shell", row.ID, "err", err)
+		}
+	}
 }
 
 // GetShellPTYReader returns the PTY for streaming shell output.
@@ -401,12 +486,8 @@ func (c Shells) DeleteShell(ctx context.Context, shellID string) error {
 	_ = c.StopShell(ctx, shellID)
 
 	// Wait for this shell's watcher goroutine to finish before removing from the map.
-	if sh != nil && sh.watcherDone != nil {
-		select {
-		case <-sh.watcherDone:
-		case <-time.After(6 * time.Second):
-			log.Warn("DeleteShell: timeout waiting for shell watcher to drain", "shell", shellID)
-		}
+	if sh != nil {
+		waitForWatcher(shellID, sh.watcherDone)
 	}
 
 	c.state.registry.Remove(shellID)
@@ -440,8 +521,6 @@ func (c Shells) ReconcileShells(ctx context.Context) {
 		return
 	}
 
-	cmdExec := executor.Exec{}
-
 	// preparedShell holds all pre-computed state for one reconcile entry.
 	type preparedShell struct {
 		dbShell     domain.ShellData
@@ -454,7 +533,7 @@ func (c Shells) ReconcileShells(ctx context.Context) {
 	// Phase 1 (no lock): create handles and probe subprocess existence for running shells.
 	prepared := make([]preparedShell, len(dbShells))
 	for idx, dbShell := range dbShells {
-		handle := tmux.NewShellTmuxHandle(dbShell.TmuxSessionName, c.host.TmuxServerSocket(), tmux.MakePtyFactory(), cmdExec)
+		handle := c.newHandle(dbShell.TmuxSessionName)
 		exitCh := make(chan struct{})
 		watcherDone := make(chan struct{})
 		var alive bool
@@ -531,6 +610,6 @@ func (c Shells) ReconcileShells(ctx context.Context) {
 	// Phase 4 (post-map): launch watcher goroutines for restored running shells.
 	for _, w := range watchers {
 		c.state.wgAdd(1)
-		go c.watchShellExit(ctx, w.shellID, w.handle, w.exitCh, w.watcherDone)
+		go c.watchShellExit(context.WithoutCancel(ctx), w.shellID, w.handle, w.exitCh, w.watcherDone)
 	}
 }

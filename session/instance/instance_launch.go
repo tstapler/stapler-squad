@@ -37,6 +37,16 @@ func (i *Instance) launchCommand(claudeSessionID string) launchcmd.ExecCommand {
 	return i.launchState.Command(i.launchInput(claudeSessionID))
 }
 
+// restartLaunchCommand omits pi's --session resume unless pi is supported, as an input
+// override: the stored session ID is never hidden or rewritten.
+func (i *Instance) restartLaunchCommand(claudeSessionID string) launchcmd.ExecCommand {
+	in := i.launchInput(claudeSessionID)
+	if !i.piState.Supported(in.ConfiguredProgram) {
+		in.PiSessionID = ""
+	}
+	return i.launchState.Command(in)
+}
+
 // launchInput copies what the launch command is built from.
 func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 	// Session fields come from one Snapshot(): setters write them concurrently

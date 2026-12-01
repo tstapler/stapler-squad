@@ -229,6 +229,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	// Always wire the squad session ID from Instance.UUID so the API response
 	// always carries both identifiers in the ClaudeSession sub-object.
 	data.ClaudeSession.SquadSessionID = snap.UUID
+	data.PiSession = i.piState.Data()
 
 	return data
 }
@@ -569,6 +570,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		claudeSessionCopy := data.ClaudeSession
 		instance.claudeSession = &claudeSessionCopy
 	}
+	instance.piState.Restore(data.PiSession)
 
 	// Auto-detect worktree info for migration (existing sessions without this info)
 	// This populates IsWorktree, MainRepoPath, GitHubOwner, and GitHubRepo

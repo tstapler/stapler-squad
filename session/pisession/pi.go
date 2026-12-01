@@ -29,6 +29,11 @@ type Host interface {
 	Path() string
 	// StatusRegistrar is nil (not a nil pointer) when no status manager is set.
 	StatusRegistrar() Registrar
+	// MayRun is false for a session that is destroyed, archived or not started.
+	MayRun() bool
+	// SessionIDChanged asks for the new pi session ID to be persisted. It is called from the
+	// subprocess reader, which Stop joins, so it must not block.
+	SessionIDChanged()
 }
 
 // Registrar is where a running status source is published; *statusmgr.InstanceStatusManager
@@ -42,26 +47,24 @@ type Registrar interface {
 // session data and no running status source.
 type State struct {
 	// session holds pi-coding-agent session information for resume-on-restart.
-	// Populated only for a pi program with the pi-support feature flag enabled
-	// (see Suppress). Guarded by sessionMu, not the session's lock.
+	// Guarded by sessionMu, not the session's lock.
 	session *domain.PiSessionData
 	// sessionMu protects session. SetSessionID is called from PiStatusSource's
-	// reader goroutine (via the onSessionID callback) and a restart touches
-	// session too, so a dedicated lock makes both access points structurally
-	// safe without relying on the (fragile, and broken by Bug 2) argument that
-	// Stop always finishes joining the writer goroutine first.
+	// reader goroutine (via the onSessionID callback) while saves and restarts
+	// read it.
 	sessionMu sync.Mutex
 
 	// statusSrc holds the status-only subprocess. Set by Start, cleared by Stop.
 	// atomic.Pointer since Start/Stop can race concurrent Running reads.
 	statusSrc atomic.Pointer[PiStatusSource]
 
-	// startMu serializes Start's check-then-act sequence (load statusSrc, and if
-	// nil construct+Start()+Store() a new PiStatusSource). Without it, two
-	// concurrent Start calls can both observe a nil statusSrc, both spawn a
-	// subprocess+goroutine pair, and the loser is silently overwritten with no
-	// Stop() ever called on it, leaking it for the life of the process.
+	// startMu serializes Start, Stop and Rekey. Without it two Starts can both spawn
+	// a subprocess and a Stop can miss the one an in-flight Start is about to store.
 	startMu sync.Mutex
+	// starting is true while a Start is in flight, so Running() reports it.
+	starting atomic.Bool
+	// registeredAs is the title statusSrc is registered under; guarded by startMu.
+	registeredAs string
 }
 
 // Supported reports whether a NEW Start should happen for program: it must
@@ -75,20 +78,29 @@ func (s *State) Supported(program string) bool {
 	return programkind.IsPi(program) && config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport)
 }
 
-// Running reports whether a PiStatusSource is currently registered.
+// Running reports whether a PiStatusSource is registered or being started.
 func (s *State) Running() bool {
-	return s.statusSrc.Load() != nil
+	// starting first: Start stores statusSrc before it clears starting.
+	return s.starting.Load() || s.statusSrc.Load() != nil
 }
 
 // Start launches the status-only `pi --mode json` subprocess and registers it
 // with the host's status registrar, if there is one. A no-op if a source is
-// already registered.
+// already registered or the host may not run one.
 //
 // startMu is held for the entire check-then-act sequence; see its doc comment.
 func (s *State) Start(host Host) error {
 	s.startMu.Lock()
 	defer s.startMu.Unlock()
+	s.starting.Store(true)
+	defer s.starting.Store(false)
 
+	// Checked after starting is set: a retiring caller either sees Running() and
+	// waits in Stop, or retired the host early enough to be seen here.
+	if !host.MayRun() {
+		log.Debug("instance may not run, refusing to start pi status source", "session", host.Title())
+		return nil
+	}
 	if s.statusSrc.Load() != nil {
 		log.Debug("pi status source already exists for instance", "session", host.Title())
 		return nil
@@ -104,32 +116,68 @@ func (s *State) Start(host Host) error {
 	// Wire the "session" header event's ID back to this State so a later
 	// restart can inject --session <id> and actually resume. Must be set before
 	// Start() -- see SetOnSessionIDCallback's doc comment.
-	src.SetOnSessionIDCallback(s.SetSessionID)
+	src.SetOnSessionIDCallback(func(id string) {
+		if s.SetSessionID(id) {
+			host.SessionIDChanged()
+		}
+	})
 	if err := src.Start(); err != nil {
 		return err
 	}
 
 	s.statusSrc.Store(src)
-	registrar.RegisterPiStatusSource(host.Title(), src)
+	s.registeredAs = host.Title()
+	registrar.RegisterPiStatusSource(s.registeredAs, src)
 
-	log.Info("started pi status source for instance", "session", host.Title())
+	log.Info("started pi status source for instance", "session", s.registeredAs)
 	return nil
 }
 
-// Stop stops and unregisters the status subprocess, if one is running. Safe to
-// call even when no source was ever started.
-func (s *State) Stop(host Host) {
-	src := s.statusSrc.Swap(nil)
-	if src == nil {
+// Rekey moves a running source's registration to the host's current title after a rename.
+func (s *State) Rekey(host Host) {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+
+	src, title := s.statusSrc.Load(), host.Title()
+	registrar := host.StatusRegistrar()
+	if src == nil || registrar == nil || title == s.registeredAs {
 		return
 	}
+	registrar.UnregisterPiStatusSource(s.registeredAs)
+	s.registeredAs = title
+	registrar.RegisterPiStatusSource(title, src)
+}
 
-	if registrar := host.StatusRegistrar(); registrar != nil {
-		registrar.UnregisterPiStatusSource(host.Title())
+// Stop stops and unregisters the status subprocess, if one is running. Safe to
+// call even when no source was ever started. Waits for an in-flight Start.
+func (s *State) Stop(host Host) {
+	src := s.detach(host)
+	if src == nil {
+		return
 	}
 	src.Stop()
 
 	log.Info("stopped pi status source for instance", "session", host.Title())
+}
+
+// detach removes and unregisters the running source, if any, for the caller to stop.
+func (s *State) detach(host Host) *PiStatusSource {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
+
+	src := s.statusSrc.Swap(nil)
+	if src == nil {
+		return nil
+	}
+	if registrar := host.StatusRegistrar(); registrar != nil {
+		title := s.registeredAs
+		if title == "" { // installed by SetSourceForTest
+			title = host.Title()
+		}
+		registrar.UnregisterPiStatusSource(title)
+	}
+	s.registeredAs = ""
+	return src
 }
 
 // commandFactory builds the piCommandFactory used to (re)launch the status-only
@@ -186,37 +234,40 @@ func (s *State) WithSession(fn func(*domain.PiSessionData)) {
 
 // SetSessionID records the real pi session UUID observed from the status
 // subprocess's "session" header event, so a later restart can resume the
-// conversation. An empty id is ignored.
-func (s *State) SetSessionID(id string) {
+// conversation, and reports whether it changed. An empty id is ignored.
+func (s *State) SetSessionID(id string) bool {
 	if id == "" {
-		return
+		return false
 	}
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
 	if s.session != nil && s.session.SessionID == id {
-		return
+		return false
 	}
 	if s.session == nil {
 		s.session = &domain.PiSessionData{}
 	}
 	s.session.SessionID = id
 	s.session.LastAttached = time.Now()
+	return true
 }
 
-// Suppress hides the pi session data (when hide is true) while a restart builds
-// its launch command. restore puts back the record seen at the call, discarding a
-// record created in between (a hidden one is replaced by any SetSessionID). The data
-// is kept rather than cleared, so it is not lost if the feature flag is re-enabled.
-func (s *State) Suppress(hide bool) (restore func()) {
+// Data returns a copy of the pi session data for persistence.
+func (s *State) Data() domain.PiSessionData {
 	s.sessionMu.Lock()
 	defer s.sessionMu.Unlock()
-	saved := s.session
-	if hide {
-		s.session = nil
+	if s.session == nil {
+		return domain.PiSessionData{}
 	}
-	return func() {
-		s.sessionMu.Lock()
-		defer s.sessionMu.Unlock()
-		s.session = saved
+	return *s.session
+}
+
+// Restore installs persisted pi session data; data without a session ID is ignored.
+func (s *State) Restore(data domain.PiSessionData) {
+	if data.SessionID == "" {
+		return
 	}
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	s.session = &data
 }

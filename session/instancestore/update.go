@@ -194,6 +194,12 @@ func setSessionTimeFields(sessionUpdate *ent.SessionUpdateOne, data domain.Insta
 	if data.LastPromptSignature != "" {
 		sessionUpdate.SetLastPromptSignature(data.LastPromptSignature)
 	}
+	if data.PiSession.SessionID != "" {
+		sessionUpdate.SetPiSessionID(data.PiSession.SessionID)
+	}
+	if !data.PiSession.LastAttached.IsZero() {
+		sessionUpdate.SetPiLastAttached(data.PiSession.LastAttached)
+	}
 	if data.MCPServerURL != "" {
 		sessionUpdate.SetMcpServerURL(data.MCPServerURL)
 	}

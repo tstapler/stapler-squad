@@ -1678,13 +1678,14 @@ func (i *Instance) destroy(force bool) error {
 	// re-resolving config via the tmux exec gate) after Destroy() returns.
 	i.Driver().Stop()
 
+	// Stop the controller first, started or not: a status source can outlive a start.
+	i.StopController()
+
 	if !i.started.Load() {
-		// If instance was never started, just return success
+		// If instance was never started, only shells can be left to stop
+		i.stopShells()
 		return nil
 	}
-
-	// Stop the controller first
-	i.StopController()
 
 	done := make(chan error, 1)
 	go func() {
@@ -1711,6 +1712,9 @@ func (i *Instance) destroyChain(force bool) error {
 	i.Display().StopCDP()
 
 	var errs []error
+
+	// Shells run in sibling tmux sessions that may sit in the worktree removed below.
+	i.stopShells()
 
 	// Always try to cleanup both resources, even if one fails
 	// Clean up tmux session first since it's using the git worktree
@@ -2207,13 +2211,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	// Suppress pi's --session resume injection (the launch builder reads the pi
-	// session ID itself, unlike claude's explicit claudeSessionID param) unless
-	// pi is supported for this program, mirroring the claudeSessionID capture
-	// above's gating intent.
-	restorePiSession := i.piState.Suppress(!i.piState.Supported(i.Program))
-	command := i.launchCommand(claudeSessionID)
-	restorePiSession()
+	command := i.restartLaunchCommand(claudeSessionID)
 
 	i.LaunchCommand = command.ShellString()
 
@@ -2241,6 +2239,11 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		if err := i.pm().TapEnter(); err != nil {
 			log.Warn("failed to send enter after marker", "err", err)
 		}
+	}
+
+	// The new process is live; a controller refuses to start for an unstarted instance.
+	if recovered {
+		i.started.Store(true)
 	}
 
 	// Restart the controller

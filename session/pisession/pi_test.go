@@ -23,6 +23,8 @@ type fakeHost struct {
 func (h fakeHost) Title() string   { return "pi-host" }
 func (h fakeHost) Program() string { return h.program }
 func (h fakeHost) Path() string    { return h.path }
+func (h fakeHost) MayRun() bool    { return true }
+func (h fakeHost) SessionIDChanged() {}
 
 func (h fakeHost) StatusRegistrar() Registrar {
 	if h.manager != nil {
@@ -109,38 +111,11 @@ func TestStart_should_DoNothing_When_NoStatusRegistrar(t *testing.T) {
 	assert.NoFileExists(t, record)
 }
 
-func TestSuppress_should_HideAndThenRestore_When_Asked(t *testing.T) {
-	t.Parallel()
-	var state State
-	state.SetSessionID("kept")
-
-	restore := state.Suppress(true)
-	assert.Empty(t, state.SessionID())
-	state.SetSessionID("arrived-inside-the-window")
-	restore()
-
-	assert.Equal(t, "kept", state.SessionID(), "restore overwrites an ID set inside the window")
-}
-
-func TestSuppress_should_LeaveDataVisible_When_NotHiding(t *testing.T) {
-	t.Parallel()
-	var state State
-	state.SetSessionID("kept")
-
-	restore := state.Suppress(false)
-	assert.Equal(t, "kept", state.SessionID())
-	state.SetSessionID("arrived-inside-the-window")
-	restore()
-
-	assert.Equal(t, "arrived-inside-the-window", state.SessionID(), "visible data is the same record, updated in place")
-}
-
 func TestState_should_BeEmpty_When_Zero(t *testing.T) {
 	t.Parallel()
 	var state State
 
-	state.SetSessionID("")
-	state.Suppress(true)()
+	assert.False(t, state.SetSessionID(""))
 	state.Stop(fakeHost{})
 
 	assert.Empty(t, state.SessionID())

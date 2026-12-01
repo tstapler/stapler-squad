@@ -574,6 +574,7 @@ func setTitleDirectLocked(s *instanceState, title string) {
 	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
 	s.inst.syncProcessLabel(title)
+	s.inst.piState.Rekey(piHost{s.inst})
 }
 
 // SetTitleDirect sets the Title field directly without tmux-session constraints.

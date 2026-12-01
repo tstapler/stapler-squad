@@ -228,7 +228,7 @@ func TestPiStatusSource_SessionEventPropagatesToState(t *testing.T) {
 	var state State
 
 	src := NewPiStatusSource("pi-session-propagation-test", nil)
-	src.SetOnSessionIDCallback(state.SetSessionID)
+	src.SetOnSessionIDCallback(func(id string) { state.SetSessionID(id) })
 
 	src.handleEvent(PiSessionEvent{Type: "session", ID: "real-pi-uuid-1", Version: 1})
 
