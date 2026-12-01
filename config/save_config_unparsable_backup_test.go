@@ -59,15 +59,29 @@ func TestSaveConfig_should_KeepOnlyNewestFiveBackups(t *testing.T) {
 	assert.Len(t, backups, maxUnparsableBackups)
 }
 
-func TestBeginUpdate_should_NameFileAndRecovery_When_ConfigIsEmpty(t *testing.T) {
+func TestBeginUpdate_should_NameFileAndRecovery_When_ConfigIsUnparsable(t *testing.T) {
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
+	dir, err := GetConfigDir()
+	require.NoError(t, err)
+	path := filepath.Join(dir, ConfigFileName)
+	require.NoError(t, os.WriteFile(path, []byte(`{"half": `), 0o644))
+
+	_, _, err = BeginUpdate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), path)
+	assert.Contains(t, err.Error(), "move the file aside")
+}
+
+func TestBeginUpdate_should_StartFromDefaults_When_ConfigIsZeroBytes(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	dir, err := GetConfigDir()
 	require.NoError(t, err)
 	path := filepath.Join(dir, ConfigFileName)
 	require.NoError(t, os.WriteFile(path, nil, 0o644))
 
-	_, _, err = BeginUpdate()
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), path)
-	assert.Contains(t, err.Error(), "move the file aside")
+	require.NoError(t, UpdateConfig(func(c *Config) error {
+		c.ApplyFeatureFlag("zero_byte_probe", true)
+		return nil
+	}))
+	require.True(t, LoadConfig().GetFeatureFlag("zero_byte_probe"))
 }

@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // fakeRemoteRunner is a remote CommandRunner whose Start hands back in-memory pipes
@@ -43,16 +45,16 @@ func newRemoteExitTestSession(t *testing.T) (*TmuxSession, *fakeRemoteRunner) {
 
 func requireWaitCalledOnce(t *testing.T, runner *fakeRemoteRunner) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if runner.waits.Load() >= 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if got := runner.waits.Load(); got != 1 {
-		t.Fatalf("wait() called %d times after the remote control mode exited on its own, want exactly 1", got)
-	}
+	require.Eventually(t, func() bool { return runner.waits.Load() >= 1 }, 3*time.Second, 10*time.Millisecond,
+		"wait() was never called after the remote control mode exited on its own")
+	requireWaitsStayAtOne(t, runner)
+}
+
+// requireWaitsStayAtOne fails if wait() is ever called a second time during a short window.
+func requireWaitsStayAtOne(t *testing.T, runner *fakeRemoteRunner) {
+	t.Helper()
+	require.Never(t, func() bool { return runner.waits.Load() != 1 }, 150*time.Millisecond, 10*time.Millisecond,
+		"wait() must run exactly once")
 }
 
 func TestRemoteControlMode_should_ReapProc_When_RemoteSendsExit(t *testing.T) {
@@ -69,20 +71,14 @@ func TestRemoteControlMode_should_WaitOnce_When_UnilateralExitThenStop(t *testin
 	requireWaitCalledOnce(t, runner)
 
 	_ = sess.StopControlMode()
-	time.Sleep(150 * time.Millisecond)
-	if got := runner.waits.Load(); got != 1 {
-		t.Fatalf("wait() called %d times after exit then Stop, want exactly 1", got)
-	}
+	requireWaitsStayAtOne(t, runner)
 }
 
 func TestRemoteControlMode_should_WaitOnce_When_StopThenStdoutCloses(t *testing.T) {
 	sess, runner := newRemoteExitTestSession(t)
 	_ = sess.StopControlMode()
 	_ = runner.stdoutW.Close()
-	time.Sleep(150 * time.Millisecond)
-	if got := runner.waits.Load(); got != 1 {
-		t.Fatalf("wait() called %d times after Stop then stdout close, want exactly 1", got)
-	}
+	requireWaitsStayAtOne(t, runner)
 }
 
 func TestRemoteControlMode_should_ReapProc_When_StdoutHitsEOF(t *testing.T) {

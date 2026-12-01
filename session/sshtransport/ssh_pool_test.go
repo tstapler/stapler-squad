@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -167,18 +168,19 @@ func TestSSHClientPool_GetOrDial_should_NotQueueCallersBehindAStalledDial(t *tes
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("%d callers took %v against a stalled dial, want about one 400ms budget", callers, elapsed)
 	}
-	pool.mu.Lock()
-	n := len(pool.inflight)
-	pool.mu.Unlock()
-	if n != 0 {
-		// The aborted dial removes itself as soon as the handshake unblocks.
-		time.Sleep(500 * time.Millisecond)
+	// The aborted dial removes itself as soon as the handshake unblocks.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
 		pool.mu.Lock()
-		n = len(pool.inflight)
+		n := len(pool.inflight)
 		pool.mu.Unlock()
-		if n != 0 {
-			t.Errorf("%d in-flight dial entries left behind", n)
+		if n == 0 {
+			break
 		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d in-flight dial entries left behind", n)
+		}
+		runtime.Gosched()
 	}
 }
 

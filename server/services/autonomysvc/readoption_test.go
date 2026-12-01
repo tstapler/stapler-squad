@@ -24,6 +24,7 @@ func newReadoptEnv(t *testing.T, title string, flagOn bool) *readoptEnv {
 	f.inst.SetStartedForTest(true)
 	instance.SetStatusForTest(t, f.inst, domain.Active, nil)
 	env := &readoptEnv{f: f}
+	f.svc.readoptLive = func(*instance.Instance) bool { return true }
 	f.svc.readoptStart = func(i *instance.Instance) bool {
 		env.started = append(env.started, i.Snapshot().Title)
 		return true
@@ -94,4 +95,39 @@ func TestReadoptDrivers_should_StartOnce_When_RunTwice(t *testing.T) {
 	assert.Equal(t, []string{"ro-adopt"}, e.started, "the second pass must not start another driver")
 	assert.Zero(t, second.Adopted)
 	assert.Equal(t, 1, second.Skipped["already_running"])
+}
+
+func TestReadoptDrivers_should_EndMode_When_RecordSaysActiveButPaneIsDead(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-deadpane", true)
+	e.f.svc.readoptLive = nil // the real probe: this instance has no running backend
+
+	res := e.run()
+	assert.Empty(t, e.started)
+	assert.Equal(t, 1, res.Cleared)
+	assert.False(t, e.f.inst.Snapshot().Autonomous.AutonomousMode)
+}
+
+func TestReadoptDrivers_should_NotAdopt_When_SessionIsOneShotOrHidden(t *testing.T) {
+	t.Parallel()
+	for _, tag := range []string{"backlog:triage", "backlog:review", "backlog:diagnose"} {
+		t.Run(tag, func(t *testing.T) {
+			t.Parallel()
+			e := newReadoptEnv(t, "ro-oneshot-"+tag, true)
+			e.f.inst.AddTag(tag)
+
+			res := e.run()
+			assert.Empty(t, e.started)
+			assert.Equal(t, 1, res.Cleared)
+		})
+	}
+	t.Run("hidden", func(t *testing.T) {
+		t.Parallel()
+		e := newReadoptEnv(t, "ro-hidden", true)
+		instance.SetHiddenForTest(t, e.f.inst, true)
+
+		res := e.run()
+		assert.Empty(t, e.started)
+		assert.Equal(t, 1, res.Cleared)
+	})
 }

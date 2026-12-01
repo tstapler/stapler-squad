@@ -28,6 +28,7 @@ go_test(
     name = "remote_test",
     srcs = [
         "branches_test.go",
+        "connection_fingerprint_test.go",
         "golden_test.go",
         "remote_service_test.go",
     ],

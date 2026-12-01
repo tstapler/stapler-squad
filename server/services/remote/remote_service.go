@@ -322,6 +322,8 @@ func (s *RemoteService) CreateRemote(
 	// via GenerateRemoteIdentity (called from "Test connection"); generate
 	// one on demand here too so CreateRemote can never persist a
 	// RemoteConfig with a dangling IdentityRef.
+	_, _, lookupErr := s.keyStore.GetIdentity(ctx, name)
+	identityExisted := lookupErr == nil
 	if _, err := s.keyStore.GenerateOrDescribeIdentity(ctx, name); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("ensure identity for %q: %w", name, err))
 	}
@@ -341,6 +343,12 @@ func (s *RemoteService) CreateRemote(
 		disk.Remotes = append(disk.Remotes, remote)
 		return nil
 	}); err != nil {
+		if !identityExisted {
+			// Do not leave behind the identity this call just generated for a remote that was not saved.
+			if delErr := s.keyStore.DeleteIdentity(ctx, name); delErr != nil && !errors.Is(delErr, sshremote.ErrIdentityNotFound) {
+				log.Warn("remove identity of a remote that was not created", "remote", name, "err", delErr)
+			}
+		}
 		var ce *connect.Error
 		if errors.As(err, &ce) {
 			return nil, ce
@@ -487,22 +495,27 @@ func ResolveIdentityAuthMethods(ctx context.Context, keyStore *sshremote.KeyStor
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}
 }
 
-// ConnectionFingerprint digests the stored identity behind identityRef so the SSH
-// pool re-dials when the key under an unchanged remote name is replaced.
-func ConnectionFingerprint(ctx context.Context, keyStore *sshremote.KeyStore, identityRef string) string {
-	if identityRef == "" || keyStore == nil {
-		return identityRef
-	}
-	kind, value, err := keyStore.GetIdentity(ctx, identityRef)
-	if err != nil {
-		return identityRef + "\x00missing"
-	}
+// ConnectionFingerprint digests everything besides address and user that decides whether a
+// pooled SSH connection may be reused: the stored identity behind identityRef (key kind and
+// bytes) and the trusted host-key pin for addr. A change to either re-dials.
+func ConnectionFingerprint(ctx context.Context, keyStore *sshremote.KeyStore, knownHosts *sshremote.KnownHostsStore, identityRef, addr string) string {
 	sum := sha256.New()
 	sum.Write([]byte(identityRef))
 	sum.Write([]byte{0})
-	fmt.Fprint(sum, kind)
+	if identityRef != "" && keyStore != nil {
+		kind, value, err := keyStore.GetIdentity(ctx, identityRef)
+		if err != nil {
+			sum.Write([]byte("missing"))
+		} else {
+			fmt.Fprint(sum, kind)
+			sum.Write([]byte{0})
+			sum.Write(value)
+		}
+	}
 	sum.Write([]byte{0})
-	sum.Write(value)
+	if knownHosts != nil {
+		sum.Write([]byte(knownHosts.PinFingerprint(addr)))
+	}
 	return hex.EncodeToString(sum.Sum(nil))
 }
 
@@ -599,7 +612,7 @@ func BuildRemoteHealthProber(
 	keyStore *sshremote.KeyStore,
 	publisher sshremote.HealthEventPublisher,
 ) (*sshremote.RemoteHealthProber, error) {
-	target := sshtransport.SSHTarget{Name: remote.Name, Addr: RemoteAddr(remote.Host), Fingerprint: ConnectionFingerprint(ctx, keyStore, remote.IdentityRef)}
+	target := sshtransport.SSHTarget{Name: remote.Name, Addr: RemoteAddr(remote.Host), Fingerprint: ConnectionFingerprint(ctx, keyStore, knownHosts, remote.IdentityRef, RemoteAddr(remote.Host))}
 	clientConfig := ssh.ClientConfig{
 		User:            remote.User,
 		Auth:            ResolveIdentityAuthMethods(ctx, keyStore, remote.IdentityRef),

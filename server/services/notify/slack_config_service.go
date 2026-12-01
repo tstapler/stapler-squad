@@ -60,7 +60,8 @@ func (s *SlackConfigService) UpdateSlackConfig(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateSlackConfigRequest],
 ) (*connect.Response[sessionv1.UpdateSlackConfigResponse], error) {
-	// Create the encryption key before taking the update lock: creating it saves config.json itself.
+	// Create the encryption key before taking the update lock: creating it saves config.json
+	// through UpdateConfig, which is not reentrant, so doing it under BeginUpdate would deadlock.
 	if req.Msg.WebhookUrl != "" || req.Msg.SigningSecret != "" {
 		if _, err := config.LoadConfig().GetOrCreateEncryptionKey(); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get encryption key: %w", err))

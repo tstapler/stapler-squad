@@ -77,6 +77,8 @@ type AutonomousOrchestrationService struct {
 	readoptionGate func() (allow bool, reason string)
 	// readoptStart replaces the real driver start in tests of the boot re-adoption pass.
 	readoptStart func(*instance.Instance) bool
+	// readoptLive replaces the real backend-process probe in tests of the boot re-adoption pass.
+	readoptLive func(*instance.Instance) bool
 
 	// Stall nudge seams; nil values fall back to the config-backed / real ones.
 	stallNudger          StallNudger

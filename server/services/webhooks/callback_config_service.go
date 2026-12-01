@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -61,6 +62,9 @@ func (c *CallbackConfigService) GetCallbackConfig(
 	}), nil
 }
 
+// callbackValidateTimeout bounds the SSRF check of one callback URL.
+const callbackValidateTimeout = 5 * time.Second
+
 // UpdateCallbackConfig sets one or more outbound-callback URLs. Each provided
 // (non-nil) URL is SSRF-validated via ValidateCallbackURL before being persisted
 // (AC11, config-save half) — an empty string clears/disables that callback; an unset
@@ -69,38 +73,39 @@ func (c *CallbackConfigService) UpdateCallbackConfig(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateCallbackConfigRequest],
 ) (*connect.Response[sessionv1.UpdateCallbackConfigResponse], error) {
+	// Validate every URL (DNS lookups) before taking the global config update lock, each
+	// bounded by its own deadline, so a slow resolver cannot stall other config writers.
+	type field struct {
+		name string
+		in   *string
+		set  func(*config.CallbackConfig, string)
+	}
+	fields := []field{
+		{"on_session_complete_url", req.Msg.OnSessionCompleteUrl, func(c *config.CallbackConfig, u string) { c.OnSessionCompleteURL = u }},
+		{"on_session_stale_url", req.Msg.OnSessionStaleUrl, func(c *config.CallbackConfig, u string) { c.OnSessionStaleURL = u }},
+		{"on_queue_item_created_url", req.Msg.OnQueueItemCreatedUrl, func(c *config.CallbackConfig, u string) { c.OnQueueItemCreatedURL = u }},
+	}
+	for _, f := range fields {
+		if f.in == nil || *f.in == "" {
+			continue
+		}
+		vctx, cancel := context.WithTimeout(ctx, callbackValidateTimeout)
+		err := ValidateCallbackURL(vctx, *f.in)
+		cancel()
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("%s: %w", f.name, err))
+		}
+	}
+
 	txn, cfg, err := config.BeginUpdate()
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	defer txn.Close()
-
-	if req.Msg.OnSessionCompleteUrl != nil {
-		url := req.Msg.GetOnSessionCompleteUrl()
-		if url != "" {
-			if err := ValidateCallbackURL(ctx, url); err != nil {
-				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("on_session_complete_url: %w", err))
-			}
+	for _, f := range fields {
+		if f.in != nil {
+			f.set(&cfg.Callbacks, *f.in)
 		}
-		cfg.Callbacks.OnSessionCompleteURL = url
-	}
-	if req.Msg.OnSessionStaleUrl != nil {
-		url := req.Msg.GetOnSessionStaleUrl()
-		if url != "" {
-			if err := ValidateCallbackURL(ctx, url); err != nil {
-				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("on_session_stale_url: %w", err))
-			}
-		}
-		cfg.Callbacks.OnSessionStaleURL = url
-	}
-	if req.Msg.OnQueueItemCreatedUrl != nil {
-		url := req.Msg.GetOnQueueItemCreatedUrl()
-		if url != "" {
-			if err := ValidateCallbackURL(ctx, url); err != nil {
-				return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("on_queue_item_created_url: %w", err))
-			}
-		}
-		cfg.Callbacks.OnQueueItemCreatedURL = url
 	}
 
 	if err := txn.Commit(); err != nil {

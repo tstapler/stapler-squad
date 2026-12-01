@@ -1902,6 +1902,10 @@ func BeginUpdate() (*ConfigUpdate, *Config, error) {
 	mu.Lock()
 
 	cfg, err := LoadConfigFromPath(configPath)
+	if err != nil && configFileIsBlank(configPath) {
+		// A zero-byte (or whitespace-only) file holds nothing to lose; treat it like a missing one.
+		err = os.ErrNotExist
+	}
 	if err != nil {
 		if !os.IsNotExist(err) {
 			mu.Unlock()
@@ -1910,6 +1914,13 @@ func BeginUpdate() (*ConfigUpdate, *Config, error) {
 		cfg = DefaultConfig()
 	}
 	return &ConfigUpdate{mu: mu, configPath: configPath, cfg: cfg}, cfg, nil
+}
+
+// configFileIsBlank reports whether path exists and holds only whitespace.
+func configFileIsBlank(path string) bool {
+	// #nosec G304 -- path is built from GetConfigDir() and ConfigFileName.
+	data, err := os.ReadFile(path)
+	return err == nil && len(strings.TrimSpace(string(data))) == 0
 }
 
 // Commit saves the config this update returned and releases the lock.

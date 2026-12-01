@@ -16,14 +16,36 @@ import (
 
 // Writers must go through UpdateConfig/BeginUpdate (or a Config setter). A bare
 // LoadConfig()+SaveConfig() pair loses concurrent updates and, when config.json does not
-// parse, replaces it with defaults.
-func TestSaveConfig_should_HaveNoProductionCallers(t *testing.T) {
+// parse, replaces it with defaults. Any mention of SaveConfig outside its declaration is
+// flagged, not only calls, so a method value (f := config.SaveConfig) or an alias cannot
+// hide a caller; the unexported variants are allowed only inside config/config.go.
+func TestSaveConfig_should_HaveNoProductionReferences(t *testing.T) {
 	if _, err := os.Stat(filepath.Join("..", "go.mod")); err != nil {
 		t.Skip("repo root not available (sandboxed test run)")
 	}
+	offenders := saveConfigReferences(t, "..")
+	assert.Empty(t, offenders, "use config.UpdateConfig or config.BeginUpdate instead of SaveConfig")
+}
+
+func TestSaveConfigGuard_should_FlagCallsMethodValuesAndAliases(t *testing.T) {
+	dir := t.TempDir()
+	src := `package x
+import "example.com/config"
+func a() { _ = config.SaveConfig(nil) }
+func b() { f := config.SaveConfig; _ = f }
+var c = config.SaveConfig
+func SaveConfig() {}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o644))
+	got := saveConfigReferences(t, dir)
+	assert.Len(t, got, 3, "the call, the method value and the alias are references; the declaration is not")
+}
+
+func saveConfigReferences(t *testing.T, root string) []string {
+	t.Helper()
 	skipDirs := map[string]bool{"web-app": true, "node_modules": true, ".claude": true, ".git": true, "gen": true, "website": true, "tests": true}
 	var offenders []string
-	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -40,25 +62,36 @@ func TestSaveConfig_should_HaveNoProductionCallers(t *testing.T) {
 		if perr != nil {
 			return nil
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			switch fn := call.Fun.(type) {
-			case *ast.Ident:
-				if fn.Name == "SaveConfig" {
-					offenders = append(offenders, path)
-				}
-			case *ast.SelectorExpr:
-				if fn.Sel.Name == "SaveConfig" {
-					offenders = append(offenders, path)
-				}
-			}
-			return true
-		})
+		offenders = append(offenders, savedConfigIdents(f, path)...)
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Empty(t, offenders, "use config.UpdateConfig or config.BeginUpdate instead of SaveConfig")
+	return offenders
+}
+
+func savedConfigIdents(f *ast.File, path string) []string {
+	declared := map[*ast.Ident]bool{}
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			declared[fd.Name] = true
+		}
+	}
+	inConfigGo := filepath.ToSlash(path) != "" && filepath.Base(path) == "config.go" && filepath.Base(filepath.Dir(path)) == "config"
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if !ok || declared[id] {
+			return true
+		}
+		switch id.Name {
+		case "SaveConfig":
+			out = append(out, path)
+		case "saveConfig", "saveConfigLocked":
+			if !inConfigGo {
+				out = append(out, path)
+			}
+		}
+		return true
+	})
+	return out
 }
