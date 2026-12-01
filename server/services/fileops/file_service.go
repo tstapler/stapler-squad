@@ -473,12 +473,8 @@ func collectAllGitignorePatterns(rootPath string) []gitignore.Pattern {
 // readIgnoreFile returns the patterns of dir's .gitignore. As git does, it reads
 // only a regular file.
 func readIgnoreFile(dir string, domain []string) []gitignore.Pattern {
-	name := filepath.Join(dir, ".gitignore")
-	if info, err := os.Lstat(name); err != nil || !info.Mode().IsRegular() {
-		return nil
-	}
-	// #nosec G304 -- dir comes from a walk of, or a resolved path in, the session tree.
-	f, err := os.Open(name)
+	// Opened without following a link or waiting for a writer, then checked on the open file.
+	f, _, err := fsops.OpenRegularIn(dir, ".gitignore")
 	if err != nil {
 		return nil
 	}

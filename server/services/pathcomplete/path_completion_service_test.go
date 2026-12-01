@@ -653,15 +653,60 @@ func TestPathPickers_ShouldWithholdEntries_When_OutsideBrowsableAreas(t *testing
 	}
 }
 
-func TestListWorktrees_ShouldReturnNothing_When_RepoIsOutsideBrowsableAreas(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
+func initRepo(t *testing.T, dir string) {
+	t.Helper()
 	svctest.RunGit(t, dir, "init", "-q")
 	svctest.RunGit(t, dir, "commit", "--allow-empty", "-q", "-m", "init")
+}
+
+func TestListWorktrees_ShouldSayWhy_When_RepoIsOutsideBrowsableAreas(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	initRepo(t, dir)
 	svc := NewPathCompletionService()
 	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: t.TempDir()})
 
-	resp, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{RepoPath: dir}))
+	_, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{RepoPath: dir}))
+
+	require.Error(t, err)
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	assert.Contains(t, err.Error(), "home directory")
+}
+
+// A ".." after a link leads somewhere other than the cleaned text suggests; the list
+// must be judged, and run, by where the path really is.
+func TestListWorktrees_ShouldNotRun_When_PathGoesUpThroughALink(t *testing.T) {
+	t.Parallel()
+	home, outside := t.TempDir(), t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(outside, "inner"), 0o750))
+	secret := filepath.Join(outside, "secretrepo")
+	require.NoError(t, os.Mkdir(secret, 0o750))
+	initRepo(t, secret)
+	require.NoError(t, os.Symlink(filepath.Join(outside, "inner"), filepath.Join(home, "link")))
+	svc := NewPathCompletionService()
+	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: home})
+
+	resp, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{
+		RepoPath: home + "/link/../secretrepo",
+	}))
+
+	if err == nil {
+		assert.Empty(t, resp.Msg.Worktrees)
+	}
+}
+
+func TestListWorktrees_ShouldListTheResolvedRepo_When_PathIsALinkInsideHome(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	repo := filepath.Join(home, "repo")
+	require.NoError(t, os.Mkdir(repo, 0o750))
+	initRepo(t, repo)
+	require.NoError(t, os.Symlink(repo, filepath.Join(home, "alias")))
+	svc := NewPathCompletionService()
+	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: home})
+
+	resp, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{RepoPath: filepath.Join(home, "alias")}))
+
 	require.NoError(t, err)
-	assert.Empty(t, resp.Msg.Worktrees)
+	require.Len(t, resp.Msg.Worktrees, 1)
 }

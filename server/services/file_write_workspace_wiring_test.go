@@ -130,7 +130,13 @@ func TestSessionService_ShouldServePathCompletionsAndWorktrees_ThroughPathComple
 	svc := NewSessionService(svctest.CreateTestStorage(t), nil)
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "alpha"), 0o755))
+	branches := func() error {
+		_, err := svc.ListBranches(context.Background(), connect.NewRequest(&sessionv1.ListBranchesRequest{RepoPath: dir}))
+		return err
+	}
+	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(branches()), "outside the default home")
 	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: dir})
+	require.NoError(t, branches(), "the policy reaches the branch list too")
 
 	resp, err := svc.ListPathCompletions(context.Background(), connect.NewRequest(&sessionv1.ListPathCompletionsRequest{PathPrefix: dir + "/"}))
 	require.NoError(t, err)

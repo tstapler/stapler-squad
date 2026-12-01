@@ -2,6 +2,7 @@ package pathcomplete
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,6 +40,9 @@ const (
 	dirCacheMaxSize      = 256
 	dirCacheTTL          = 60 * time.Second
 )
+
+// outsideMessage is what the worktree list says for a repository it may not look at.
+const outsideMessage = "worktrees are listed for repositories under the home directory or in a session; this path is neither"
 
 // PathCompletionService handles RPC methods for filesystem path completion.
 // It caches directory listings in a DirCache to avoid repeated os.ReadDir calls.
@@ -226,10 +230,18 @@ func (p *PathCompletionService) ListWorktrees(
 	}
 	expanded = strings.TrimRight(expanded, "/")
 
-	// Same graceful empty answer as for a directory that is not a repository.
-	if _, err := p.browse.Resolve(expanded); err != nil {
+	if !filepath.IsAbs(expanded) {
 		return connect.NewResponse(&sessionv1.ListWorktreesResponse{}), nil
 	}
+	// The repository is judged, and then used, by where it really is.
+	browsed, err := p.browse.Resolve(expanded)
+	if err != nil {
+		if errors.Is(err, fsops.ErrNotBrowsable) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New(outsideMessage))
+		}
+		return connect.NewResponse(&sessionv1.ListWorktreesResponse{}), nil
+	}
+	expanded = browsed.Abs()
 
 	// Bound the git subprocess so a hung/slow filesystem can't block the
 	// omnibar's "existing worktree" dropdown forever.

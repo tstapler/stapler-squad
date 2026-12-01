@@ -145,15 +145,25 @@ func (ws *WorkspaceService) GetWorkspace(sessionID string) (domain.Workspace, er
 		return domain.Workspace{}, err
 	}
 	workspace := inst.Workspace()
-	if workspace.ActiveDir != workspace.ExistingDir {
-		if inst.IsArchived() {
-			return domain.Workspace{}, fileops.ArchivedSessionRefusal()
-		}
-		if inst.Snapshot().Hidden {
-			return domain.Workspace{}, fileops.HiddenSessionRefusal()
-		}
+	if err := fallbackRefusal(inst, workspace); err != nil {
+		return domain.Workspace{}, err
 	}
 	return workspace, nil
+}
+
+// fallbackRefusal is the refusal for an archived or hidden session whose worktree is
+// gone, whose reads would otherwise answer from the main checkout.
+func fallbackRefusal(inst *instancepkg.Instance, workspace domain.Workspace) error {
+	if workspace.ActiveDir == workspace.ExistingDir {
+		return nil
+	}
+	if inst.IsArchived() {
+		return fileops.ArchivedSessionRefusal()
+	}
+	if inst.Snapshot().Hidden {
+		return fileops.HiddenSessionRefusal()
+	}
+	return nil
 }
 
 // CheckWriteAccess is the WriteGuard for file saves: archived sessions are refused (a
@@ -193,7 +203,13 @@ func (ws *WorkspaceService) GetVCSStatus(
 		return nil, err
 	}
 
-	workDir := instance.Workspace().ExistingDir
+	workspace := instance.Workspace()
+	if err := fallbackRefusal(instance, workspace); err != nil {
+		return connect.NewResponse(&sessionv1.GetVCSStatusResponse{
+			Error: "session worktree is not available",
+		}), nil
+	}
+	workDir := workspace.ExistingDir
 	if workDir == "" {
 		return connect.NewResponse(&sessionv1.GetVCSStatusResponse{
 			Error: "session has no working directory",
@@ -458,9 +474,13 @@ func (ws *WorkspaceService) ListBranches(
 	}
 
 	// Normalize and validate the path: symlinks resolved, then checked against the browsable areas.
-	requested, err := filepath.Abs(repoPath)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid repo_path: %w", err))
+	requested := repoPath
+	if !filepath.IsAbs(requested) {
+		abs, err := filepath.Abs(requested)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid repo_path: %w", err))
+		}
+		requested = abs
 	}
 	browsed, err := ws.browse.Resolve(requested)
 	if err != nil {

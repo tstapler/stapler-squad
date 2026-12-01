@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "fsops",
     srcs = [
+        "browse_links.go",
         "browse_policy.go",
         "dir_cache.go",
         "dup_fd_unix.go",
@@ -22,6 +23,9 @@ go_library(
         "files_telemetry.go",
         "fsops.go",
         "mem_fixture.go",
+        "open_flags_unix.go",
+        "open_flags_windows.go",
+        "open_regular.go",
         "path_resolver.go",
         "served_content.go",
         "settings_file_atomic_write.go",
@@ -57,6 +61,8 @@ alias(
 go_test(
     name = "fsops_test",
     srcs = [
+        "browse_links_test.go",
+        "browse_loops_test.go",
         "browse_policy_test.go",
         "dir_cache_test.go",
         "expand_tilde_test.go",

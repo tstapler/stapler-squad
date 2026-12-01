@@ -5,93 +5,146 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-func browseFixture(t *testing.T) (base, home string) {
+// browseTree is  <base>/home/u  (the home directory) plus places around it.
+type browseTree struct{ base, home string }
+
+func (b browseTree) at(rel string) string { return filepath.Join(b.base, rel) }
+
+func newBrowseTree(t *testing.T) browseTree {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	home = filepath.Join(base, "home", "u")
+	require.NoError(t, err)
+	b := browseTree{base: base, home: filepath.Join(base, "home", "u")}
 	for _, d := range []string{
-		"home/u/code", "home/u/.ssh", "home/u/.claude", "home/u/dotfiles/aws",
-		"home/u/.stapler-squad/attachments", "outside/repo", "state/attach",
+		"home/u/code", "home/u/.ssh", "home/u/.claude", "home/u/dotfiles/aws", "home/u/.config/nvim", "home/u/.config/other",
+		"home/u/.dotfiles", "home/u/.stapler-squad/attachments", "home/u/Library", "outside/repo", "outside/layout/proj", "state/attach",
 	} {
-		if err := os.MkdirAll(filepath.Join(base, d), 0o750); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.MkdirAll(b.at(d), 0o750))
 	}
-	for link, target := range map[string]string{
-		"home/u/escape":      filepath.Join(base, "outside"),
-		"home/u/code/keys":   filepath.Join(home, ".ssh"),
-		"home/u/.aws":        filepath.Join(home, "dotfiles", "aws"),
-		"home/u/code/inside": filepath.Join(home, "dotfiles"),
-		"home/u/code/ghost":  filepath.Join(base, "outside", "not-yet"),
+	for _, f := range []string{
+		"home/u/.ssh/id_rsa", "home/u/.claude/settings.json", "home/u/.bash_history", "home/u/code/.env",
+		"home/u/code/app.env", "home/u/.config/other/x", "home/u/.dotfiles/rc", "home/u/.config/nvim/init.lua",
+		"home/u/code/ok.txt", "home/u/Library/x", "home/u/.stapler-squad/config.json", "state/config.json",
+		"outside/repo/a.go", "outside/layout/proj/p.go", "outside/secret.txt",
 	} {
-		if err := os.Symlink(target, filepath.Join(base, link)); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, os.WriteFile(b.at(f), []byte("x"), 0o600))
 	}
-	return base, home
+	links := map[string]string{
+		"home/u/code/escape": b.at("outside"), // not directly under home, so no layout link
+		"home/u/code/keys":   b.at("home/u/.ssh"),
+		"home/u/.aws":        b.at("home/u/dotfiles/aws"),
+		"home/u/code/inside": b.at("home/u/dotfiles"),
+		"home/u/code/ghost":  b.at("outside/not-yet"),
+		"home/u/code/idrsa":  b.at("home/u/.ssh/id_rsa"),
+		"home/u/layout":      b.at("outside/layout"), // like ~/code kept on another disk
+	}
+	for link, target := range links {
+		require.NoError(t, os.Symlink(target, b.at(link)))
+	}
+	require.NoError(t, os.Link(b.at("home/u/.ssh/id_rsa"), b.at("home/u/code/hard-copy")))
+	return b
 }
 
-func TestBrowsePolicyResolve(t *testing.T) {
-	t.Parallel()
-	base, home := browseFixture(t)
-	policy := BrowsePolicy{
-		Home:        home,
-		PrivateDirs: []string{filepath.Join(base, "state")},
+func (b browseTree) policy() BrowsePolicy {
+	return BrowsePolicy{
+		Home:        b.home,
+		PrivateDirs: []string{b.at("state")},
 		Roots: func() []string {
-			// The last three are ignored: they would open home or state wholesale.
 			return []string{
-				filepath.Join(base, "outside", "repo"), filepath.Join(base, "state", "attach"),
-				filepath.Join(home, ".stapler-squad", "attachments"),
-				"/", home, filepath.Join(base, "state"),
+				b.at("outside/repo"), b.at("state/attach"), b.at("home/u/.stapler-squad/attachments"),
+				"/", "/etc", "/tmp", b.home, b.at("state"), b.at("home/u/.ssh"), b.at("home/u/.config/other"),
 			}
 		},
 	}
-	allowed := []string{
-		home, "home/u/code", "home/u/code/missing.txt", "home/u/code/inside", "home/u/.claude/settings.json",
-		"outside/repo/a.go", "state/attach/x.png", "home/u/.stapler-squad/attachments/x.png",
+}
+
+func TestBrowsePolicyResolve_Allowed(t *testing.T) {
+	t.Parallel()
+	b := newBrowseTree(t)
+	for _, rel := range []string{
+		"home/u", "home/u/code", "home/u/code/missing.txt", "home/u/code/ok.txt", "home/u/code/inside", "home/u/.dotfiles/rc",
+		"home/u/.config/nvim/init.lua", "outside/repo/a.go", "state/attach/x.png", "home/u/.stapler-squad/attachments/x.png",
+		"home/u/layout/proj/p.go", "home/u/.config/other/x", // a root of its own, so a session there is browsable
+	} {
+		_, err := b.policy().Resolve(b.at(rel))
+		assert.NoErrorf(t, err, "%s", rel)
 	}
-	refused := []string{
-		"/", "/etc/passwd", "home", "outside", "outside/other", "home/u/escape/repo-not", "home/u/code/../../..",
-		"home/u/.ssh/id_rsa", "home/u/.SSH/id_rsa", "home/u/code/ghost", "home/u/code/keys/id_rsa", "home/u/dotfiles/aws/credentials",
-		"home/u/.claude/.credentials.json", "home/u/.claude.json", "home/u/.stapler-squad/config.json",
-		"state/config.json", "relative/path",
+}
+
+func TestBrowsePolicyResolve_Refused(t *testing.T) {
+	t.Parallel()
+	b := newBrowseTree(t)
+	for _, rel := range []string{
+		"home", "outside", "outside/secret.txt", "outside/other", "home/u/code/escape/secret.txt", "home/u/code/../../..",
+		"home/u/.ssh/id_rsa", "home/u/.SSH/id_rsa", "home/u/code/keys/id_rsa", "home/u/dotfiles/aws/credentials", "home/u/.aws",
+		"home/u/code/idrsa", "home/u/code/hard-copy", "home/u/code/ghost", "home/u/code/.env", "home/u/code/app.env",
+		"home/u/.claude/settings.json", "home/u/.bash_history", "home/u/.config/x", "home/u/Library/x",
+		"home/u/.stapler-squad/config.json", "state/config.json", "relative/path",
+	} {
+		got, err := b.policy().Resolve(b.at(rel))
+		assert.Truef(t, errors.Is(err, ErrNotBrowsable), "%s = %q, %v", rel, got.Abs(), err)
 	}
-	abs := func(p string) string {
-		if filepath.IsAbs(p) || p == "relative/path" {
-			return p
-		}
-		return base + "/" + p
+	for _, abs := range []string{"/", "/etc/hostname", "/tmp", "/proc/self/environ"} {
+		_, err := b.policy().Resolve(abs)
+		assert.Truef(t, errors.Is(err, ErrNotBrowsable), "%s: %v", abs, err)
 	}
-	for _, p := range allowed {
-		if _, err := policy.Resolve(abs(p)); err != nil {
-			t.Errorf("Resolve(%q) = %v, want allowed", p, err)
-		}
-	}
-	for _, p := range refused {
-		if got, err := policy.Resolve(abs(p)); !errors.Is(err, ErrNotBrowsable) {
-			t.Errorf("Resolve(%q) = %q, %v; want ErrNotBrowsable", p, got.Abs(), err)
-		}
+}
+
+// A root never widens what is closed: system directories and credential locations stay shut.
+func TestBrowsePolicy_ShouldIgnoreRootsThatAreSystemDirsOrCredentialLocations(t *testing.T) {
+	t.Parallel()
+	b := newBrowseTree(t)
+	policy := BrowsePolicy{Home: b.home, Roots: func() []string {
+		return []string{"/", "/etc", "/proc", "/dev", "/tmp", b.at("home/u/.ssh"), b.at("home/u/.claude")}
+	}}
+	for _, p := range []string{"/etc/hostname", "/proc/self/environ", "/dev/null", b.at("home/u/.ssh/id_rsa"), b.at("home/u/.claude/settings.json")} {
+		_, err := policy.Resolve(p)
+		assert.Truef(t, errors.Is(err, ErrNotBrowsable), "%s: %v", p, err)
 	}
 }
 
 func TestBrowsePolicyListing_ShouldShowOnlyTheWayIn_When_DirectoryIsAboveAllowedAreas(t *testing.T) {
 	t.Parallel()
-	base, home := browseFixture(t)
-	policy := BrowsePolicy{Home: home}
+	b := newBrowseTree(t)
+	_, show, err := b.policy().Listing(b.base)
+	require.NoError(t, err)
+	assert.True(t, show("home"))
+	assert.True(t, show("outside"), "outside/repo is a root")
+	assert.True(t, show("state"), "state/attach is a root")
+	assert.False(t, show("missing"))
 
-	_, show, err := policy.Listing(base)
-	if err != nil {
-		t.Fatal(err)
+	_, show, err = b.policy().Listing(b.at("outside"))
+	require.NoError(t, err)
+	assert.True(t, show("repo"))
+	assert.True(t, show("layout"), "home/u/layout leads there")
+	assert.False(t, show("secret.txt"))
+
+	_, _, err = b.policy().Listing(b.at("outside/layout") + "/..") // ".." is never accepted
+	assert.True(t, errors.Is(err, ErrNotBrowsable))
+	_, show, err = b.policy().Listing(b.at("state"))
+	require.NoError(t, err)
+	assert.True(t, show("attach"))
+	assert.False(t, show("config.json"), "private state is not on the way to anything")
+}
+
+func TestBrowsePolicyListing_ShouldHideClosedEntriesDirectlyUnderHome(t *testing.T) {
+	t.Parallel()
+	b := newBrowseTree(t)
+	real, show, err := b.policy().Listing(b.home)
+	require.NoError(t, err)
+	assert.Equal(t, b.home, real)
+	for name, want := range map[string]bool{
+		"code": true, "dotfiles": true, ".dotfiles": true, ".vim": true, ".config": false, ".ssh": false, ".claude": false,
+		".bash_history": false, "Library": false, ".stapler-squad": false,
+	} {
+		assert.Equalf(t, want, show(name), "show(%q)", name)
 	}
-	if !show("home") || show("outside") || show("state") {
-		t.Errorf("show: home=%v outside=%v state=%v, want true false false", show("home"), show("outside"), show("state"))
-	}
-	if _, _, err := policy.Listing(filepath.Join(base, "outside")); !errors.Is(err, ErrNotBrowsable) {
-		t.Errorf("Listing(outside) = %v, want ErrNotBrowsable", err)
-	}
+	_, show, err = b.policy().Listing(b.at("home/u/code"))
+	require.NoError(t, err)
+	assert.True(t, show(".env"), "only home itself filters")
 }

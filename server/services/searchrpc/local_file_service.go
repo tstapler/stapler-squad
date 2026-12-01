@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
@@ -71,7 +72,8 @@ func (s *LocalFileService) ListLocalDirectory(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	realDir, show, err := s.policy.Listing(dir)
+	// The policy sees the path as asked for: it refuses ".." rather than cleaning it away.
+	realDir, show, err := s.policy.Listing(rawPath)
 	if err != nil {
 		writeBrowseError(w, dir, "directory not found", err)
 		return
@@ -164,29 +166,13 @@ func (s *LocalFileService) ServeLocalFile(w http.ResponseWriter, r *http.Request
 		writeBrowseError(w, filePath, "not found", err)
 		return
 	}
-	// Opened through an os.Root, relative to the area Resolve chose.
-	root, err := os.OpenRoot(browsed.Root)
-	if err != nil {
-		writeBrowseError(w, filePath, "not found", err)
-		return
-	}
-	defer func() { _ = root.Close() }()
-
-	info, err := root.Stat(browsed.Rel)
-	if err != nil {
-		writeBrowseError(w, filePath, "not found", err)
-		return
-	}
-	if info.IsDir() {
+	// Only a regular file is served; it is opened by its resolved name inside its own directory.
+	abs := browsed.Abs()
+	if dirInfo, statErr := os.Stat(abs); statErr == nil && dirInfo.IsDir() {
 		http.Error(w, "path is a directory; use /api/local/files/list", http.StatusBadRequest)
 		return
 	}
-	// Only regular files are served.
-	if !info.Mode().IsRegular() {
-		http.Error(w, "not a regular file", http.StatusForbidden)
-		return
-	}
-	f, err := root.Open(browsed.Rel)
+	f, info, err := fsops.OpenRegularIn(filepath.Dir(abs), filepath.Base(abs))
 	if err != nil {
 		writeBrowseError(w, filePath, "not found", err)
 		return
@@ -224,6 +210,8 @@ func writeBrowseError(w http.ResponseWriter, path, notFound string, err error) {
 	switch {
 	case errors.Is(err, fsops.ErrNotBrowsable):
 		http.Error(w, fsops.ErrNotBrowsable.Error(), http.StatusForbidden)
+	case errors.Is(err, fsops.ErrNotRegular), errors.Is(err, syscall.ELOOP):
+		http.Error(w, "not a regular file", http.StatusForbidden)
 	case errors.Is(err, os.ErrNotExist):
 		http.Error(w, notFound, http.StatusNotFound)
 	case errors.Is(err, os.ErrPermission):

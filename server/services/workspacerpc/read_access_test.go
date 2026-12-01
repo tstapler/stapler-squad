@@ -1,6 +1,7 @@
 package workspacerpc
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 )
@@ -37,6 +39,21 @@ func worktreeSession(t *testing.T, archived, hidden, worktreeOnDisk bool) *Works
 	ws := NewWorkspaceService(nil, nil)
 	ws.SetLiveFinder(oneInstance{inst})
 	return ws
+}
+
+func TestGetVCSStatus_ShouldReportAnUnavailableWorktree_When_SessionIsArchivedOrHidden(t *testing.T) {
+	for name, c := range map[string]struct{ archived, hidden bool }{
+		"archived": {archived: true}, "hidden": {hidden: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ws := worktreeSession(t, c.archived, c.hidden, false)
+
+			resp, err := ws.GetVCSStatus(context.Background(), connect.NewRequest(&sessionv1.GetVCSStatusRequest{Id: "id"}))
+
+			require.NoError(t, err)
+			assert.Equal(t, "session worktree is not available", resp.Msg.Error)
+		})
+	}
 }
 
 // A finished (archived or hidden) session without its worktree reports it unavailable.
