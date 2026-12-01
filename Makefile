@@ -1212,6 +1212,7 @@ ready-scoping-budget: ## Fail when a budgeted package outgrows tools/bzl/scoping
 ready-scoping-boundaries: ## Fail when a scoped package depends (transitively) on a package listed in tools/bzl/scoping/boundaries.txt
 	go run ./tools/bzl/scoping boundaries
 
+# 10m as in lint.yml: a cold runner took 5m33s to report "0 issues".
 ready-complexity-gate: ensure-tools ## New-code-only gocyclo/gocognit/funlen/revive/dupl gate, mirroring lint.yml's PR-only complexity/duplication check
 	@GOBIN=$$(go env GOBIN); \
 	if [ -z "$$GOBIN" ]; then GOBIN=$$(go env GOPATH)/bin; fi; \
@@ -1219,7 +1220,7 @@ ready-complexity-gate: ensure-tools ## New-code-only gocyclo/gocognit/funlen/rev
 		echo "Installing golangci-lint v2..."; \
 		go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
 	fi; \
-	golangci-lint run --timeout=5m --max-issues-per-linter=0 --max-same-issues=0 \
+	golangci-lint run --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 \
 		--enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
 
 # Blocking (2026-08-24): web-app/.jscpd.json sets minLines/minTokens to a precision-tuned

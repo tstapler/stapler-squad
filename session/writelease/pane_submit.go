@@ -1,4 +1,4 @@
-package instance
+package writelease
 
 import (
 	"context"
@@ -13,15 +13,50 @@ import (
 )
 
 // DefaultPaneSettlePollInterval and DefaultPaneSettleMaxWait mirror
-// AutonomousDriver's own defaults (autonomous_driver.go) so every
+// AutonomousDriver's own defaults (session/autonomous) so every
 // driver-generated submission through SubmitDriverContent waits on the same
 // tuning unless a caller has its own configured values (as AutonomousDriver does).
-// Exported so callers outside the session package (server/mcp, server/services)
+// Exported so callers outside this package (server/mcp, server/services)
 // can drive SubmitDriverContent without duplicating these constants.
 const (
 	DefaultPaneSettlePollInterval = 150 * time.Millisecond
 	DefaultPaneSettleMaxWait      = 2 * time.Second
 )
+
+// MaxInlinePromptBytes bounds how large an Instance's Prompt can be before it is
+// embedded directly (shell-quoted) into the tmux new-session command string,
+// versus written to a temp file and referenced via command substitution (see
+// promptArg in session/instance). It is also SendKeysChunked's chunk size. tmux's client/server protocol caps the entire new-session
+// command around 16KB -- measured empirically: `tmux new-session -d -s <name>
+// <command>` succeeds with a ~16KB command string and fails client-side with
+// "command too long" once the string crosses somewhere between 16000 and
+// 16500 bytes -- and that budget also has to cover the rest of the claude
+// invocation (--mcp-config JSON, --allowedTools, --permission-mode, etc.) plus
+// tmux's own session-name/workdir/env args, not just the prompt. 4KB leaves
+// generous headroom for all of that.
+//
+// This is the exact failure that broke backlog review-gate spawns: a large
+// description plus many acceptance criteria (each carrying a verbose
+// self-reported implementation note) pushed the review prompt alone past
+// tmux's limit, so `tmux new-session` rejected the command outright with
+// "command too long" on every single attempt, and
+// BacklogLifecycle.ReconcileStuckReviewGates kept re-spawning the identical,
+// permanently-doomed command every ~8 minutes with no operator-visible signal
+// beyond a repeating log line.
+const MaxInlinePromptBytes = 4096
+
+// EnterKeySequence is the byte sequence that submits a line of input to an
+// interactive terminal session, matching what a real terminal sends for a
+// physical Enter keypress in raw/cbreak mode (TapEnter, in session/instance,
+// writes the same 0x0D byte directly to the PTY). Raw-mode TUIs —
+// including the Claude Code CLI's Ink-based interface running inside these
+// tmux panes — read '\r' as submit; a bare '\n' is not recognized as Enter,
+// so text sent with only a trailing '\n' is written into the pane but never
+// actually submitted and sits unactioned in the input buffer indefinitely
+// (BUG-047). Every call site that appends an "Enter" to text sent via
+// SendKeys must use this constant (via instance.BuildSubmittableInput, where
+// applicable) rather than hand-rolling its own terminator.
+const EnterKeySequence = "\r"
 
 // DefaultSendKeysTimeout bounds a plain (no-Enter) SendKeys write via
 // SendKeysWithTimeout, matching the timeout server/mcp and server/services
@@ -39,33 +74,23 @@ const DefaultSendKeysTimeout = 5 * time.Second
 var ErrSubmitNotConfirmed = errors.New("submit keystroke sent but pane showed no change (may have been swallowed by paste detection)")
 
 // keySender is the narrow interface SendKeysWithTimeout needs — satisfied by
-// *Instance's existing SendKeys method.
+// *instance.Instance's SendKeys method.
 type keySender interface {
 	LeaseOwner
 	SendKeys(keys string) error
 }
 
-// paneSubmitter is the narrow interface SubmitDriverContent needs — satisfied
-// by *Instance's existing SendKeys and HasUpdated methods.
+// PaneSubmitter is the narrow interface SubmitDriverContent needs — satisfied
+// by *instance.Instance's SendKeys and HasUpdated methods.
 type PaneSubmitter interface {
 	paneSettleChecker
 	keySender
 }
 
-// paneOwnerVerifier is optionally implemented by paneSubmitters backed by a
+// PaneOwnerVerifier is optionally implemented by PaneSubmitters backed by a
 // real tmux pane; SubmitDriverContent calls it just before the first write.
-type paneOwnerVerifier interface {
+type PaneOwnerVerifier interface {
 	VerifyPaneOwner(ctx context.Context) error
-}
-
-// VerifyPaneOwner re-checks, right before a write, that the tmux pane under
-// this instance's name is still stamped with this instance's UUID
-// (ce71ad1a). A no-op for non-tmux backends.
-func (i *Instance) VerifyPaneOwner(ctx context.Context) error {
-	if i.GetTmuxSession() == nil {
-		return nil
-	}
-	return VerifyPaneOwnershipBeforeWrite(ctx, i)
 }
 
 // SubmitDriverContent sends driver-generated content to inst, then submits it
@@ -73,22 +98,22 @@ func (i *Instance) VerifyPaneOwner(ctx context.Context) error {
 // distinct SendKeys writes (BUG-031): concatenating them into a single write
 // lets the trailing Enter land inside Claude Code TUI's paste-detection window
 // for sufficiently long content, folding it into the pasted block instead of
-// submitting it. waitForPaneSettle gives the paste detector a chance to close
+// submitting it. WaitForPaneSettle gives the paste detector a chance to close
 // before the submit keystroke goes out.
 //
 // This is the ONLY sanctioned way for session-driver code to submit
 // LLM/driver-generated content terminated by Enter — never call
 // inst.SendKeys(content + EnterKeySequence) directly. BUG-031's single-write
 // pattern was fixed once (AutonomousDriver.run), then independently
-// reintroduced at two more call sites (session_driver.go's initial-prompt and
+// reintroduced at two more call sites (session/driver's initial-prompt and
 // backlog-nudge sends) before this consolidation; routing every call site
 // through one function is what stops a fourth one from repeating it.
-// TestSessionPackage_NoDirectSendKeysPlusEnterConcatenation enforces this
-// structurally: any new inst.SendKeys(x + EnterKeySequence) call site outside
-// this file fails that test.
+// TestWriteLeasePackage_NoDirectSendKeysPlusEnterConcatenation, and its
+// counterparts in the other writing packages (session/sendkeysguard), enforce
+// this structurally: an inst.SendKeys(x + EnterKeySequence) call site fails them.
 //
 // After the Enter write, it confirms the submit actually registered by
-// polling for a pane change (waitForPaneUpdate) — a swallowed Enter is
+// polling for a pane change (WaitForPaneUpdate) — a swallowed Enter is
 // otherwise indistinguishable from success (SendKeys returning nil either
 // way). One retry of the Enter write is attempted before giving up, since a
 // slow-to-render pane can otherwise be mistaken for a swallowed submit; if
@@ -109,7 +134,7 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("submit cancelled before sending content: %w", err)
 	}
-	if v, ok := inst.(paneOwnerVerifier); ok {
+	if v, ok := inst.(PaneOwnerVerifier); ok {
 		if err := v.VerifyPaneOwner(ctx); err != nil {
 			log.Error("SubmitDriverContent: refusing to write, pane owner not verified", "err", err)
 			return fmt.Errorf("pane owner not verified, content not sent: %w", err)
@@ -119,7 +144,7 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 		return fmt.Errorf("send content: %w", err)
 	}
 	WaitForPaneSettle(ctx, inst, pollInterval, maxWait)
-	// A ctx that expired during waitForPaneSettle must stop us here — otherwise
+	// A ctx that expired during WaitForPaneSettle must stop us here — otherwise
 	// an abandoned goroutine (caller already gave up on timeoutCtx) still fires
 	// a real Enter keystroke into the pane after the fact.
 	if err := ctx.Err(); err != nil {
@@ -146,7 +171,7 @@ func SubmitDriverContent(ctx context.Context, inst PaneSubmitter, lease *HeldLea
 	return ErrSubmitNotConfirmed
 }
 
-// sendKeysChunked writes content in maxInlinePromptBytes pieces (ADR-031's
+// SendKeysChunked writes content in MaxInlinePromptBytes pieces (ADR-031's
 // inline class) so one write never holds the pane writer for a whole large
 // prompt. The pane is a byte stream, so splitting is lossless. A failure says
 // how much was already written: partial delivery must be visible.
@@ -236,14 +261,14 @@ func SendKeysWithTimeout(ctx context.Context, inst keySender, lease *HeldLease, 
 	}
 }
 
-// paneCapturer is optionally implemented by paneSubmitters that can snapshot
-// their pane; *Instance does.
-type paneCapturer interface {
+// PaneCapturer is optionally implemented by PaneSubmitters that can snapshot
+// their pane; *instance.Instance does.
+type PaneCapturer interface {
 	CapturePaneContent() (string, error)
 }
 
 func capturePaneBaseline(inst paneSettleChecker) (string, bool) {
-	c, ok := inst.(paneCapturer)
+	c, ok := inst.(PaneCapturer)
 	if !ok {
 		return "", false
 	}
@@ -251,7 +276,7 @@ func capturePaneBaseline(inst paneSettleChecker) (string, bool) {
 	return content, err == nil
 }
 
-// waitForSubmitEffect is waitForPaneUpdate plus a private check: HasUpdated is
+// waitForSubmitEffect is WaitForPaneUpdate plus a private check: HasUpdated is
 // a shared consume-on-read hash diff, so a concurrent poller can swallow the
 // change this submit caused and make a delivered message look unconfirmed
 // (ErrSubmitNotConfirmed, inviting duplicate sends). Comparing the pane
@@ -260,7 +285,7 @@ func waitForSubmitEffect(ctx context.Context, inst paneSettleChecker, baseline s
 	if !haveBaseline {
 		return WaitForPaneUpdate(ctx, inst, pollInterval, maxWait)
 	}
-	c := inst.(paneCapturer)
+	c := inst.(PaneCapturer)
 	deadline := time.Now().Add(maxWait)
 	for time.Now().Before(deadline) {
 		select {
@@ -278,9 +303,9 @@ func waitForSubmitEffect(ctx context.Context, inst paneSettleChecker, baseline s
 	return false
 }
 
-// waitForPaneUpdate polls inst until it reports a pane change or maxWait
+// WaitForPaneUpdate polls inst until it reports a pane change or maxWait
 // elapses, returning whether a change was observed. The counterpart to
-// waitForPaneSettle (which waits for changes to STOP): this waits for a
+// WaitForPaneSettle (which waits for changes to STOP): this waits for a
 // change to START, so a caller verifying "did my send take effect" isn't
 // forced to guess a single fixed sleep duration — a slow-to-render PTY
 // capture that resolves at, say, 700ms no longer reads as "swallowed" just
@@ -300,13 +325,13 @@ func WaitForPaneUpdate(ctx context.Context, inst paneSettleChecker, pollInterval
 	return false
 }
 
-// paneSettleChecker is the narrow interface waitForPaneSettle needs — satisfied
-// by *Instance's existing HasUpdated method.
+// paneSettleChecker is the narrow interface WaitForPaneSettle needs — satisfied
+// by *instance.Instance's HasUpdated method.
 type paneSettleChecker interface {
 	HasUpdated() (updated bool, hasPrompt bool)
 }
 
-// waitForPaneSettle polls inst until its pane content stops changing for two
+// WaitForPaneSettle polls inst until its pane content stops changing for two
 // consecutive polls, or maxWait elapses — whichever first. Used between
 // writing a turn's content and sending the submit keystroke (BUG-031): a
 // large paste can still be landing/rendering in the TUI's paste-detection
@@ -336,32 +361,28 @@ func WaitForPaneSettle(ctx context.Context, inst paneSettleChecker, pollInterval
 	}
 }
 
-// VerifyPaneOwnershipBeforeWrite re-reads the target tmux pane's
-// STAPLER_SESSION_UUID marker via `tmux show-environment` and confirms it
-// still matches inst's own UUID, immediately before a nudge write is sent.
+// PaneIdentity is what a pane-ownership check compares.
+type PaneIdentity struct {
+	SessionUUID string // names the session in errors
+	PaneOwner   string // the STAPLER_SESSION_UUID the pane must report
+	TmuxName    string
+}
+
+// VerifyPaneOwnership re-reads the tmux pane's STAPLER_SESSION_UUID marker via
+// `tmux show-environment` and confirms it still matches id, immediately before
+// a write.
 //
-// This exists because CheckNudgeEligible's idle check (and any earlier
-// identity check made when the diagnostic agent selected its nudge target)
-// can go stale: a tmux session-name collision can cause a completely
-// different Instance's pane to be reattached under the name this Instance
-// expects (the stapler-squad-backlog-devbug incident, backlog item
-// ce71ad1a) between the eligibility check and the write itself. Re-reading
-// the marker right before the write — rather than trusting a value cached
-// at attach or eligibility-check time — is the only way to catch that
-// window. Deliberately independent of the tmux pane-ownership fix landed on
-// the (as of this writing, unmerged) backlog/stapler-squad-verify-tmux-session-ownership
-// branch (commit 6c9026e81), which hardens reattach/kill call sites, not
-// this one — this check reads the same STAPLER_SESSION_UUID marker via the
-// same technique already used on main (LiveTmuxSessionUUIDs,
-// session/workspacepeers/workspace_peers.go), so it does not depend on that branch merging.
-func VerifyPaneOwnershipBeforeWrite(ctx context.Context, inst *Instance) error {
-	if inst == nil {
-		return fmt.Errorf("nudge target session not found")
-	}
-	expected := inst.Snapshot().UUID
-	name := inst.GetTmuxSessionName()
+// CheckNudgeEligible's idle check (and any earlier identity check made when the
+// diagnostic agent selected its nudge target) can go stale: a tmux session-name
+// collision can reattach a different session's pane under the expected name
+// (the stapler-squad-backlog-devbug incident, backlog item ce71ad1a) between
+// the eligibility check and the write. Re-reading the marker right before the
+// write is the only way to catch that window. It reads the marker the same way
+// LiveTmuxSessionUUIDs (session/workspacepeers) does.
+func VerifyPaneOwnership(ctx context.Context, id PaneIdentity) error {
+	expected, name := id.PaneOwner, id.TmuxName
 	if expected == "" || name == "" {
-		return fmt.Errorf("nudge target session %s has no tmux identity to verify", inst.UUID)
+		return fmt.Errorf("nudge target session %s has no tmux identity to verify", id.SessionUUID)
 	}
 
 	envCtx, cancel := context.WithTimeout(ctx, ownershipCheckTimeout)
@@ -369,7 +390,7 @@ func VerifyPaneOwnershipBeforeWrite(ctx context.Context, inst *Instance) error {
 	socketArgs := tmux.ResolveSocket("").Args
 	out, err := safeexec.CommandContext(envCtx, tmux.Binary(), socketArgs("show-environment", "-t", name, "STAPLER_SESSION_UUID")...).Output()
 	if err != nil {
-		return fmt.Errorf("could not re-verify pane ownership for session %s (tmux target %s): %w", inst.UUID, name, err)
+		return fmt.Errorf("could not re-verify pane ownership for session %s (tmux target %s): %w", id.SessionUUID, name, err)
 	}
 	actual := strings.TrimPrefix(strings.TrimSpace(string(out)), "STAPLER_SESSION_UUID=")
 	if actual == "" || actual != expected {
@@ -379,7 +400,7 @@ func VerifyPaneOwnershipBeforeWrite(ctx context.Context, inst *Instance) error {
 }
 
 // ownershipCheckTimeout bounds the tmux show-environment call
-// VerifyPaneOwnershipBeforeWrite makes, mirroring the timeout used by the
+// VerifyPaneOwnership makes, mirroring the timeout used by the
 // existing STAPLER_SESSION_UUID readers (LiveTmuxSessionUUIDs,
 // ReconcileOrphanedTmuxSessions) this function's technique is modeled on.
 const ownershipCheckTimeout = 5 * time.Second

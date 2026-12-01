@@ -1,4 +1,4 @@
-package instance
+package writelease
 
 // Lease metrics are mirrored in-process (the OTel meter is a no-op when
 // telemetry is not initialized), following server/deliverygate/metrics.go.

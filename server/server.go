@@ -96,7 +96,6 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/otelconnect"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Server manages the HTTP server with ConnectRPC handlers.
@@ -1755,11 +1754,7 @@ func (s *Server) Start(ctx context.Context) error {
 	// otelhttp -> logging -> CORS -> gzip -> [auth] -> mux
 	localDispatcher := s.localDispatcherWith(guardedProcedures)
 	s.setUnaryDispatcher(access.ListenerLocal, localDispatcher)
-	handler := otelhttp.NewHandler(
-		wrapOuterMiddleware(localDispatcher, s.origins),
-		"stapler-squad-http",
-		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
-	)
+	handler := instrumentHTTP(wrapOuterMiddleware(localDispatcher, s.origins), "stapler-squad-http")
 	s.httpServer.Handler = stampArrival(handler)
 
 	scheme := "http"
@@ -2184,11 +2179,7 @@ func (s *Server) probeGuardConfig() middleware.ProbeGuardConfig {
 func (s *Server) StartRemote(ctx context.Context, remoteAddr string, tlsCfg *tls.Config, authMW func(http.Handler) http.Handler, requiresAuth bool) error {
 	remoteDispatcher := s.remoteDispatcher(authMW, requiresAuth)
 	s.setUnaryDispatcher(access.ListenerRemote, remoteDispatcher)
-	handler := otelhttp.NewHandler(
-		wrapOuterMiddleware(remoteDispatcher, s.origins),
-		"stapler-squad-remote",
-		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
-	)
+	handler := instrumentHTTP(wrapOuterMiddleware(remoteDispatcher, s.origins), "stapler-squad-remote")
 
 	remoteSrv := &http.Server{
 		Addr:         remoteAddr,

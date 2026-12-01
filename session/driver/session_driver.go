@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // spinnerTimeRe matches the time/token suffix of an active Claude Code spinner,
@@ -677,7 +678,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 	// The lease is taken BEFORE the attempt counter: a busy lease must not burn
 	// one of the three attempts after which the prompt is dropped for good.
-	lease, leaseOK := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	lease, leaseOK := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	if !leaseOK {
 		log.Debug("SessionDriver: write lease busy, deferring initial prompt", "session", inst.Title)
 		return
@@ -704,7 +705,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	contentBefore, _ := inst.PreviewContext(ctx)
 
 	if err := submitInitialPrompt(ctx, inst, lease, initialPrompt); err != nil {
-		if errors.Is(err, instance.ErrNoLease) || errors.Is(err, instance.ErrLeaseMismatch) {
+		if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
 			// A programming error (the lease was acquired just above), not a
 			// failed delivery: it must neither count toward the attempt limit
 			// nor drop the prompt.
@@ -762,7 +763,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	// "same message delivered repeatedly" bug this replaces the sleep to fix).
 	// Only fall back to the exact-content comparison (the real swallow case)
 	// if the pane never reported any change at all within the wait window.
-	if !instance.WaitForPaneUpdate(ctx, inst, instance.DefaultPaneSettlePollInterval, 1500*time.Millisecond) {
+	if !writelease.WaitForPaneUpdate(ctx, inst, writelease.DefaultPaneSettlePollInterval, 1500*time.Millisecond) {
 		contentAfter, verifyErr := inst.PreviewContext(ctx)
 		if verifyErr == nil && contentBefore != "" && contentAfter == contentBefore {
 			// Terminal content identical to before the send — the
@@ -946,22 +947,22 @@ func attachScannedPRURL(inst *instance.Instance, prURL string) {
 
 // submitInitialPrompt is a variable only so a test can force a lease-API error
 // out of the otherwise unreachable ErrNoLease/ErrLeaseMismatch branch.
-var submitInitialPrompt = func(ctx context.Context, inst *instance.Instance, lease *instance.HeldLease, prompt string) error {
+var submitInitialPrompt = func(ctx context.Context, inst *instance.Instance, lease *writelease.HeldLease, prompt string) error {
 	typed, err := ParseDriverPrompt(prompt)
 	if err != nil {
 		lease.Release()
 		return err
 	}
-	return instance.SubmitDriverContent(ctx, inst, lease, typed.Keys(), instance.DefaultPaneSettlePollInterval, instance.DefaultPaneSettleMaxWait)
+	return writelease.SubmitDriverContent(ctx, inst, lease, typed.Keys(), writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait)
 }
 
 // sendAnswerKeyUnderLease types the affirmative key for a dialog. It is the
 // chain's acquirer; a busy lease returns ErrLeaseBusy, which answerDialogOnce
 // does not count as an attempt.
 func sendAnswerKeyUnderLease(inst *instance.Instance) error {
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	if !ok {
-		return instance.ErrLeaseBusy
+		return writelease.ErrLeaseBusy
 	}
 	defer lease.Release()
 	return inst.SendKeys("1\n")
@@ -985,14 +986,14 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 	nudge := "You appear to have paused. Run `/backlog/status` to see remaining " +
 		"acceptance criteria. Mark each complete criterion with `/backlog/done-N`, " +
 		"then submit with `/backlog/review` once all are done."
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterNudge)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterNudge)
 	if !ok {
 		// Another writer holds the pane: skip this tick and nudge on the next
 		// (a zero time leaves the caller's nudgeSentAt unset).
 		log.Debug("SessionDriver: write lease busy, skipping backlog nudge", "session", inst.Title)
 		return time.Time{}
 	}
-	if sendErr := instance.SubmitDriverContent(ctx, inst, lease, nudge, instance.DefaultPaneSettlePollInterval, instance.DefaultPaneSettleMaxWait); sendErr != nil {
+	if sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait); sendErr != nil {
 		log.Warn("SessionDriver: failed to send backlog nudge, will not retry — falling through to inactivity timeout",
 			"session", inst.Title, "err", sendErr)
 	} else {
@@ -1116,7 +1117,7 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 	}
 
 	if err := send(); err != nil {
-		if errors.Is(err, instance.ErrLeaseBusy) {
+		if errors.Is(err, writelease.ErrLeaseBusy) {
 			// Another writer holds the pane: not a failed attempt, or three
 			// busy ticks would abandon the dialog for good (sticky gave-up).
 			log.Debug("SessionDriver: write lease busy, will retry "+logContext, "session", sessionTitle)

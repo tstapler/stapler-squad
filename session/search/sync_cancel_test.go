@@ -126,7 +126,7 @@ func TestIncrementalSyncContext_should_RefreshTotalsAndStayIncremental_When_Canc
 	md.TotalSessions, md.TotalDocuments = 3, 6
 	md.LastIncrementalSync = time.Time{}
 
-	_, err := engine.IncrementalSyncContext(newCancelAfterCtx(1), hist)
+	_, err := engine.IncrementalSyncContext(newCancelAfterCtx(2), hist)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
@@ -152,8 +152,8 @@ func TestIncrementalSyncContext_should_RefreshTotalsAndStayIncremental_When_Canc
 }
 
 // Not parallel: t.Setenv keeps conversation-file lookup inside an empty HOME.
-// The ctx budget of 1 is spent by the up-front check, so the cancel lands in
-// the updates loop (no session is added).
+// The ctx budget of 2 is spent by the transcript scan and the up-front check, so
+// the cancel lands in the updates loop (no session is added).
 func TestIncrementalSyncContext_should_StampLastIncrementalSync_When_CancelledInUpdatesLoop(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	hist := writeHistory(t, 3)
@@ -167,7 +167,7 @@ func TestIncrementalSyncContext_should_StampLastIncrementalSync_When_CancelledIn
 	}
 	md.LastIncrementalSync = time.Time{}
 
-	_, err := engine.IncrementalSyncContext(newCancelAfterCtx(1), hist)
+	_, err := engine.IncrementalSyncContext(newCancelAfterCtx(2), hist)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
@@ -196,5 +196,36 @@ func TestIncrementalSyncContext_should_ClearMetadata_When_RebuildStartsWithCance
 	}
 	if engine.GetSyncMetadata() != nil {
 		t.Error("a cancelled rebuild must clear the sync metadata so the next sync rebuilds")
+	}
+}
+
+// Not parallel: t.Setenv points the transcript scan at this test's HOME.
+func TestIncrementalSyncContext_should_AbandonTranscriptScan_When_CancelledMidScan(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	hist := writeHistory(t, 1)
+	engine := NewSearchEngine()
+	if _, err := engine.IncrementalSync(hist); err != nil {
+		t.Fatal(err)
+	}
+	projects := filepath.Join(home, ".claude", "projects", "repo")
+	if err := os.MkdirAll(projects, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projects, "sess-0.jsonl"), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine.GetSyncMetadata().Sessions["gone"] = &SessionIndexMetadata{SessionID: "gone"}
+
+	// One Err call is allowed, so the cancel lands inside the scan.
+	_, err := engine.IncrementalSyncContext(newCancelAfterCtx(1), hist)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	// A scan that ignored ctx would leave the budget to the up-front check, and
+	// the pass would go on to drop the vanished session.
+	if _, ok := engine.GetSyncMetadata().Sessions["gone"]; !ok {
+		t.Error("a pass cancelled during the scan must not go on to apply changes")
 	}
 }

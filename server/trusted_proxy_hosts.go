@@ -60,6 +60,36 @@ func (s *Server) trustedProxyHostList() []string {
 	return nil
 }
 
+// IsTrustedProxyHost reports whether host (case-insensitive, port ignored) is a
+// configured trusted proxy hostname. It reads the list on each call, so it
+// reflects SetTrustedProxyHosts calls made after a method value was taken.
+func (s *Server) IsTrustedProxyHost(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(host, "[]"))
+	if host == "" {
+		return false
+	}
+	for _, t := range s.trustedProxyHostList() {
+		if strings.EqualFold(t, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAllowedOrigin reports whether origin is in the same allow-list HostGuard
+// uses (guardOrigins), so logout's Origin check and HostGuard cannot drift.
+func (s *Server) IsAllowedOrigin(origin string) bool {
+	for _, a := range s.guardOrigins() {
+		if strings.EqualFold(a, origin) {
+			return true
+		}
+	}
+	return false
+}
+
 // guardHosts is the Host allowlist of the local-listener guards: the detected set
 // plus trusted proxy hosts. GetHostnames itself stays unchanged because it also
 // feeds TLS SANs and QR codes.
