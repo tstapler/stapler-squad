@@ -141,13 +141,17 @@ func NewQuestionID() string {
 
 // Register stores q (stamping CreatedAt). A live entry of the same session with
 // the same question text and labels is replaced; the oldest entry goes when a
-// bound is hit. It returns the session's PendingCount including q, taken in the
+// bound is hit. A claimed question id is left as it is: replacing it would let
+// a second writer claim the same question. It returns the session's PendingCount including q, taken in the
 // same critical section so a concurrent Register cannot split the two.
 func (s *PendingQuestionStore) Register(q PendingQuestion) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	s.expireLocked(now)
+	if e := s.entries[q.QuestionID]; e != nil && e.state != pendingRegistered {
+		return s.pendingCountLocked(q.SessionUUID, now)
+	}
 	q.CreatedAt = now
 	for _, id := range s.bySession[q.SessionUUID] {
 		if e := s.entries[id]; e != nil && e.state == pendingRegistered && sameDialog(e.q.Dialog, q.Dialog) {

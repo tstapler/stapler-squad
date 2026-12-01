@@ -221,12 +221,15 @@ type PaneReplyCore struct {
 	after            func(time.Duration) <-chan time.Time
 	controllerActive func(*instance.Instance) bool
 	canary           *questionkit.DialogMatchCanary
+	// rows and acks track delivery of a durable question; nil tracks nothing.
+	rows questionkit.AnswerRows
+	acks questionkit.DeliverySink
 }
 
 // paneReplyCore builds the core from the service's current ports.
 func (s *Service) paneReplyCore() *PaneReplyCore {
 	return &PaneReplyCore{
-		store: s.store, limiters: s.limiters,
+		store: s.store, limiters: s.limiters, rows: s.rows, acks: s.acks,
 		auditSink: s.ports.AuditSink, count: s.ports.Count,
 		after: s.ports.After, controllerActive: s.controllerActiveFor, canary: s.ports.Canary(),
 	}
@@ -260,15 +263,20 @@ func (c *PaneReplyCore) Run(ctx context.Context, target AnswerTarget, in replyIn
 		reservation.cancel()
 		return done(sessionv1.ReplyOutcome_REPLY_OUTCOME_NO_PENDING), false
 	}
+	track := c.beginDelivery(ctx, in.questionID)
 	line := c.auditLine(in, claim, inst, facts)
 	if aerr := c.appendRequest(ctx, line); aerr != nil {
+		res = questionkit.ReplyOutcomeResult{Err: connect.NewError(connect.CodeInternal, errors.New("audit log unavailable, reply not sent"))}
+		c.finishDelivery(ctx, track, in, claim.Question().Dialog, res)
 		c.store.Release(claim)
 		reservation.cancel()
 		c.count(replyLabelAuditFailed)
 		log.Error("[Reply] audit append failed; nothing written", "session", in.sessionUUID, "err", aerr)
-		return questionkit.ReplyOutcomeResult{Err: connect.NewError(connect.CodeInternal, errors.New("audit log unavailable, reply not sent"))}, false
+		return res, false
 	}
 	res, stage, consumed := c.writeUnderLease(ctx, target, in, claim, inst)
+	// Before the claim goes back, so the next holder starts from the recorded state.
+	c.finishDelivery(ctx, track, in, claim.Question().Dialog, res)
 	if consumed {
 		c.store.Consume(claim)
 	} else {

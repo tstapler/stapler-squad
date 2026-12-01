@@ -186,3 +186,21 @@ func TestPendingCount_ShouldNotCountClaimedQuestions(t *testing.T) {
 	require.Equal(t, ClaimOK, res)
 	assert.Equal(t, 0, s.PendingCount("s1"))
 }
+
+// A rehydration of the same question while it is claimed must not hand it to a second writer.
+func TestRegister_ShouldLeaveAClaimedQuestionClaimed_WhenItIsRegisteredAgain(t *testing.T) {
+	t.Parallel()
+	s := NewPendingQuestionStore(nil)
+	key := QuestionKey{SessionUUID: "s1", QuestionID: "q1"}
+	s.Register(testQuestion("s1", "q1"))
+	claim, res := s.Claim(key)
+	require.Equal(t, ClaimOK, res)
+
+	s.Register(testQuestion("s1", "q1"))
+
+	_, again := s.Claim(key)
+	assert.Equal(t, ClaimNoPending, again)
+	assert.False(t, claim.Deleted(), "the holder's claim stays valid")
+	s.Consume(claim)
+	assert.Zero(t, s.Len())
+}

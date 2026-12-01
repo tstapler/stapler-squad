@@ -16,7 +16,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notifyactions"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -36,67 +35,47 @@ type answerReturn struct {
 	err error
 }
 
-// overlap holds one answer just after it has read the question (parked in the
-// human-active check) and a second one while it types.
-type overlap struct {
-	peeked, typing       chan struct{}
-	resume, finishTyping func()
-}
-
-func parkAnswers(t *testing.T, e *routerEnv) overlap {
+// parkFirstAnswer holds the first answer in the human-active check, after it has
+// been admitted and read the question.
+func parkFirstAnswer(t *testing.T, e *routerEnv) (parked chan struct{}, resume func()) {
 	t.Helper()
-	o := overlap{peeked: make(chan struct{}), typing: make(chan struct{})}
-	resumed, finished := make(chan struct{}), make(chan struct{})
-	o.resume = sync.OnceFunc(func() { close(resumed) })
-	o.finishTyping = sync.OnceFunc(func() { close(finished) })
-	t.Cleanup(func() { o.resume(); o.finishTyping() })
+	parked, resumed := make(chan struct{}), make(chan struct{})
+	resume = sync.OnceFunc(func() { close(resumed) })
+	t.Cleanup(resume)
 	var checks atomic.Int32
 	e.router.guard = access.NewHumanActiveGuard(e.activity, func(context.Context, string) ([]tmux.ClientActivity, error) {
 		if checks.Add(1) == 1 {
-			close(o.peeked)
+			close(parked)
 			<-resumed
 		}
 		return nil, nil
 	})
-	e.controllerActive = func(*instance.Instance) bool {
-		close(o.typing)
-		<-finished
-		return true
-	}
-	return o
+	return parked, resume
 }
 
-// Two answers with their own reply_ids both read the question before either
-// claims it. The one that writes nothing must not decide the row's delivery state.
+// Two answers with their own reply_ids overlap before either claims the
+// question. The one that writes nothing must not decide the row's delivery state.
 func TestAnswerRouter_ShouldKeepTheRowSent_WhenTwoAnswersOverlap(t *testing.T) {
 	e := newRouterEnv(t)
 	inst, pm := e.addVisible("visible-overlap")
 	qid := e.hookRow(inst, colorDialog)
-	o := parkAnswers(t, e)
+	parked, resume := parkFirstAnswer(t, e)
 	ctx := e.localCtx()
-	start := func() chan answerReturn {
-		ch := make(chan answerReturn, 1)
-		go func() {
-			res, err := e.router.ReplyToQuestion(ctx, notifyactions.QuestionAnswer{
-				SessionID: inst.UUID, QuestionID: qid, OptionLabel: replyColorLabel, ReplyID: "r-" + uuid.NewString(),
-			})
-			ch <- answerReturn{res, err}
-		}()
-		return ch
-	}
+	first := make(chan answerReturn, 1)
+	go func() {
+		res, err := e.router.ReplyToQuestion(ctx, notifyactions.QuestionAnswer{
+			SessionID: inst.UUID, QuestionID: qid, OptionLabel: replyColorLabel, ReplyID: "r-" + uuid.NewString(),
+		})
+		first <- answerReturn{res, err}
+	}()
+	awaitSignal(t, parked, "the first answer never read the question")
 
-	early := start()
-	awaitSignal(t, o.peeked, "the first call never read the question")
-	late := start()
-	awaitSignal(t, o.typing, "the second call never reached the pane")
-	o.resume()
-	loser := awaitSignal(t, early, "the losing answer never returned")
-	o.finishTyping()
-	winner := awaitSignal(t, late, "the typing answer never finished")
+	second := e.answer(inst, qid, replyColorLabel)
+	resume()
+	winner := awaitSignal(t, first, "the first answer never finished")
 
-	require.NoError(t, loser.err)
-	assert.Equal(t, sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, loser.res.Outcome)
-	assert.Equal(t, detailAnswerInFlight, loser.res.Detail)
+	assert.Equal(t, sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, second.Outcome)
+	assert.Equal(t, detailAnswerInFlight, second.Detail)
 	require.NoError(t, winner.err)
 	assert.Equal(t, outApplied, winner.res.Outcome)
 	assert.Equal(t, []string{"2"}, pm.writes())

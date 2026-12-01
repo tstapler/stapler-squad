@@ -80,23 +80,15 @@ func (r *AnswerRouter) liveSequence(ctx context.Context, s routedSession, in not
 		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailAnswerInFlight), nil
 	}
 	defer done()
-	track := questionkit.BeginDelivery(ctx, r.rows, r.acks, in.QuestionID)
-	track.Pending(ctx)
 	out := r.visible().RunSequence(ctx, AnswerTargetVisible, sequenceInput{
 		sessionID: in.SessionID, sessionUUID: s.inst.GetStableID(), questionID: in.QuestionID, replyID: in.ReplyID,
 		steps: steps, summary: sequenceSummary(picks), question: qs[0].Text,
+		answer: EncodeSequencePicks(picks), matches: questionkit.TabbedHeadersMatch(qs),
 	}, s.inst, access.SteerRequestFacts{Refusal: refusal})
 	if out.Err != nil {
-		track.Finish(ctx, questionkit.ActionResult{}, out.Err, questionkit.SentDelivery{}, "")
 		return questionkit.ActionResult{}, out.Err
 	}
-	res := sequenceActionResult(out)
-	track.Finish(ctx, res, nil, questionkit.SentDelivery{
-		RowID: in.QuestionID, SessionUUID: s.inst.GetStableID(), Route: domain.DeliveryRouteLiveKeystroke,
-		Indeterminate: res.Outcome == sessionv1.ActionOutcome_ACTION_OUTCOME_SEND_INDETERMINATE,
-		Matches:       questionkit.TabbedHeadersMatch(qs),
-	}, EncodeSequencePicks(picks))
-	return res, nil
+	return sequenceActionResult(out), nil
 }
 
 // sequenceActionResult maps a sequence outcome to the action vocabulary. Any

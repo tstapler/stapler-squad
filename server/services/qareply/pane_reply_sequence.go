@@ -40,6 +40,10 @@ type sequenceInput struct {
 	// summary is the audited, truncated text of the answer.
 	summary  string
 	question string
+	// answer is what a delivered sequence stores on the row; matches recognises
+	// its dialog for acknowledgement detection.
+	answer  string
+	matches func(capture string) bool
 }
 
 // sequenceOutcome is what a sequence attempt returns.
@@ -108,13 +112,17 @@ func (c *PaneReplyCore) writeSequenceUnderLease(ctx context.Context, target Answ
 		o, stage := target.mismatchOutcome()
 		return notSent(o, stage)
 	}
+	// The lease is this chain's claim, so the row is tracked from here.
+	track := c.beginDelivery(ctx, in.questionID)
 	res := panereply.SubmitReplySequence(ctx, inst, lease, in.steps, panereply.SequenceOptions{
 		StillOpen:       panereply.TabbedStillOpen,
 		BeforeFirstByte: c.sequenceChecks(target, in, inst),
 		BeforeEachWrite: refuseArchived(inst),
 		After:           c.after,
 	})
-	return mapSequenceResult(res)
+	out, stage, consumed := mapSequenceResult(res)
+	c.finishSequenceDelivery(ctx, track, in, out)
+	return out, stage, consumed
 }
 
 // sequenceChecks run under the lease before the first key: still the target

@@ -80,7 +80,6 @@ type AnswerRouter struct {
 	guard     *access.HumanActiveGuard
 	flags     AnswerFlags
 	rows      questionkit.AnswerRows
-	acks      questionkit.DeliverySink
 	// typing holds the question IDs with a keystroke attempt in progress.
 	typing sync.Map
 }
@@ -121,17 +120,19 @@ func inProcessPeer(req connect.AnyRequest) string {
 }
 
 // NewAnswerRouter installs the in-process peer the router needs to call the
-// reply handler (unless a peer reader is already set) and returns the
-// QuestionReplier over this service. The router always refuses to type while a
-// person is active in the pane.
+// reply handler (unless a peer reader is already set) and the delivery rows the
+// reply core records to, and returns the QuestionReplier over this service. The
+// router always refuses to type while a person is active in the pane. Call it
+// before serving.
 func (s *Service) NewAnswerRouter(d AnswerRouterDeps, flags AnswerFlags) *AnswerRouter {
 	if s.peerAddr == nil {
 		s.peerAddr = inProcessPeer
 	}
+	s.rows, s.acks = d.Rows, d.Acks
 	return &AnswerRouter{
 		sessions: s.classify, questions: s.store, hidden: s.Reply,
 		visible: s.paneReplyCore, guard: access.NewHumanActiveGuard(access.DefaultHumanActivity(), tmux.ListClientActivity),
-		flags: flags, rows: d.Rows, acks: d.Acks,
+		flags: flags, rows: d.Rows,
 		ensure: s.ensureRegistered(d.Mirror),
 		reopen: func(q questionkit.PendingQuestion) {
 			s.store.Forget(questionkit.QuestionKey{SessionUUID: q.SessionUUID, QuestionID: q.QuestionID})
@@ -216,9 +217,8 @@ func (r *AnswerRouter) ReplyToQuestion(ctx context.Context, in notifyactions.Que
 	return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_INVALID, "this question cannot be answered here"), nil
 }
 
-// startTyping admits one delivery-tracked attempt per question: the delivery
-// state belongs to the row, so an overlapping attempt that writes nothing would
-// overwrite what the writing one records. A repeated reply_id never gets here
+// startTyping admits one routed attempt per question, so a confirmed retry cannot
+// reopen a row another attempt is working on. A repeated reply_id never gets here
 // twice (the dispatcher makes it wait for the first). done is nil when ok is false.
 func (r *AnswerRouter) startTyping(questionID string) (done func(), ok bool) {
 	if _, busy := r.typing.LoadOrStore(questionID, struct{}{}); busy {
@@ -227,12 +227,26 @@ func (r *AnswerRouter) startTyping(questionID string) (done func(), ok bool) {
 	return func() { r.typing.Delete(questionID) }, true
 }
 
+// busyResult is what a second attempt reports. Once the first holds the claim the
+// question is no longer offered, which reads as the dialog being gone.
+func (r *AnswerRouter) busyResult(key questionkit.QuestionKey, confirm bool) questionkit.ActionResult {
+	if _, ok := r.questions.Peek(key); ok || confirm {
+		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailAnswerInFlight)
+	}
+	return questionkit.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_STALE, StaleReason: "dialog_gone"}
+}
+
 // liveKeystroke writes one digit into the on-screen dialog.
 func (r *AnswerRouter) liveKeystroke(ctx context.Context, s routedSession, in notifyactions.QuestionAnswer) (questionkit.ActionResult, error) {
 	if qs, ok := r.sequenceQuestions(ctx, in.QuestionID); ok {
 		return r.liveSequence(ctx, s, in, qs)
 	}
 	key := questionkit.QuestionKey{SessionUUID: in.SessionID, QuestionID: in.QuestionID}
+	done, free := r.startTyping(in.QuestionID)
+	if !free {
+		return r.busyResult(key, in.Confirm), nil
+	}
+	defer done()
 	if in.Confirm {
 		if res, stop := r.reopenForRetry(ctx, key); stop {
 			return res, nil
@@ -253,25 +267,11 @@ func (r *AnswerRouter) liveKeystroke(ctx context.Context, s routedSession, in no
 	if visible && r.guard != nil && r.guard.Active(ctx, s.inst) {
 		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailHumanActive), nil
 	}
-	done, ok := r.startTyping(in.QuestionID)
-	if !ok {
-		return questionkit.Outcome(sessionv1.ActionOutcome_ACTION_OUTCOME_NOT_SENT, detailAnswerInFlight), nil
-	}
-	defer done()
-	track := questionkit.BeginDelivery(ctx, r.rows, r.acks, in.QuestionID)
-	track.Pending(ctx)
-	var res questionkit.ActionResult
-	var err error
+	// Delivery state is recorded by the core, and only for the claim holder.
 	if visible {
-		res, err = r.writeVisible(ctx, s.inst, in, digit[0])
-	} else {
-		res, err = r.writeHidden(ctx, in, digit)
+		return r.writeVisible(ctx, s.inst, in, digit[0])
 	}
-	track.Finish(ctx, res, err, questionkit.SentDelivery{
-		RowID: in.QuestionID, SessionUUID: s.inst.GetStableID(), Dialog: q.Dialog, Route: domain.DeliveryRouteLiveKeystroke,
-		Indeterminate: res.Outcome == sessionv1.ActionOutcome_ACTION_OUTCOME_SEND_INDETERMINATE,
-	}, in.OptionLabel)
-	return res, err
+	return r.writeHidden(ctx, in, digit)
 }
 
 // writeHidden goes through the existing hidden-session reply handler, which keeps
