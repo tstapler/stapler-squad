@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // Regenerate goldens with: go test ./session -run TestDetermineGolden -update
@@ -102,10 +103,10 @@ func determineCase(program, name, content string) determineGolden {
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 	title := program + "-" + name
 
-	noController := determiner.Determine(goldenInstance(title), content, instance.InstanceStatusInfo{}, detector, DeterminerOptions{})
+	noController := determiner.Determine(goldenInstance(title), content, statusmgr.InstanceStatusInfo{}, detector, DeterminerOptions{})
 
 	detected, detectedCtx := detector.DetectWithContextFromLines(strings.Split(content, "\n"))
-	withController := determiner.Determine(goldenInstance(title), "", instance.InstanceStatusInfo{
+	withController := determiner.Determine(goldenInstance(title), "", statusmgr.InstanceStatusInfo{
 		IsControllerActive: true,
 		ClaudeStatus:       detected,
 		StatusContext:      detectedCtx,

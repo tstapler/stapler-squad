@@ -35,6 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -791,7 +792,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 func driverWaitingForOperator(inst *instance.Instance) bool {
 	status := inst.GetDetectedStatus()
-	if (instance.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
+	if (statusmgr.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
 		return true
 	}
 	if inst.HasTag(instance.TagBacklogWork) {

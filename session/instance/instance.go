@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/ptyio"
@@ -34,6 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -461,17 +463,11 @@ type Instance struct {
 	// (claudeSession/claudeSessionMu/conversationClearedAt), embedded
 	// anonymously so those fields stay accessible as i.claudeSession etc.
 	// See claudeExtension's doc comment (instance_claude.go) for why this is
-	// always populated regardless of Program, unlike piExtension below.
+	// always populated regardless of Program, unlike piState below.
 	claudeExtension
 
-	// piExtension holds pi-coding-agent controller and session state
-	// (piSession/piSessionMu/piStatusSrc/piStatusStartMu), embedded
-	// anonymously so those fields stay accessible as i.piSession etc. See
-	// piExtension's doc comment (instance_pi_status.go) -- it implements
-	// programExtension so StartController/StopController
-	// (instance_controller.go) dispatch to it instead of growing another
-	// if-branch.
-	piExtension
+	// piState holds the pi session data and status source; reach it through Pi().
+	piState pisession.State
 
 	// Review queue integration for tracking sessions needing attention
 	reviewQueue *queue.ReviewQueue
@@ -500,7 +496,7 @@ type Instance struct {
 	notifier InstanceNotifier
 
 	// controllerManager owns the claudectl.ClaudeController and InstanceStatusManager references.
-	controllerManager ControllerManager
+	controllerManager statusmgr.ControllerManager
 
 	// Instance type and management metadata
 	// InstanceType indicates whether this is a squad-managed or external instance
@@ -1683,7 +1679,7 @@ func (i *Instance) destroy(force bool) error {
 	// every single non-pi session's destroy; nil-checked since not every
 	// deployment wires SetPiExtensionHealthForgetter (e.g. tests).
 	if programkind.IsPi(i.Program) {
-		if forgetter := getPiExtensionHealthForgetter(); forgetter != nil {
+		if forgetter := pisession.PiExtensionHealthForgetter(); forgetter != nil {
 			forgetter(i.GetStableID())
 		}
 	}
@@ -2234,29 +2230,13 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	// Suppress pi's --session resume injection (buildLaunchCommand reads
-	// i.piSession directly for piProgram, unlike claude's explicit
-	// claudeSessionID param) unless both IsPi(i.Program) and the pi-support
-	// feature flag are true — mirroring the claudeSessionID capture above's
-	// gating intent. The field itself is restored afterward rather than
-	// cleared outright, so a stale piSession isn't lost if the flag is later
-	// re-enabled.
-	//
-	// Guarded by piSessionMu (not i.mu), mirroring claudeSessionMu's usage:
-	// this used to rely on Stop() always having joined SetPiSessionID's only
-	// writer goroutine before Restart reached this code, an argument Bug 2
-	// broke (a disabled flag could skip stopPiStatusSource entirely, leaving
-	// that goroutine alive). The lock makes this safe structurally instead.
-	i.piSessionMu.Lock()
-	restorePiSession := i.piSession
-	if !programkind.IsPi(i.Program) || !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) {
-		i.piSession = nil
-	}
-	i.piSessionMu.Unlock()
+	// Suppress pi's --session resume injection (the launch builder reads the pi
+	// session ID itself, unlike claude's explicit claudeSessionID param) unless
+	// pi is supported for this program, mirroring the claudeSessionID capture
+	// above's gating intent.
+	restorePiSession := i.piState.Suppress(!i.piState.Supported(i.Program))
 	command := i.launchCommand(claudeSessionID)
-	i.piSessionMu.Lock()
-	i.piSession = restorePiSession
-	i.piSessionMu.Unlock()
+	restorePiSession()
 
 	i.LaunchCommand = command.ShellString()
 

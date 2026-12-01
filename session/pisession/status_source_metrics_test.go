@@ -1,4 +1,4 @@
-package instance
+package pisession
 
 import (
 	"context"
@@ -16,7 +16,7 @@ import (
 )
 
 // attributeKeyEventType is the attribute key pi_status_source_events_total's
-// data points are tagged with (session/pi_status_source_metrics.go).
+// data points are tagged with (session/pisession/status_source_metrics.go).
 const attributeKeyEventType = attribute.Key("type")
 
 // collectPiEventsMetric returns pi_status_source_events_total's current

@@ -200,6 +200,7 @@ go_test(
         "//session/sendkeysguard",
         "//session/sessiongoal",
         "//session/stagecfg",
+        "//session/statusmgr",
         "//session/streamhub",
         "//session/tmux",
         "//session/workspacepeers",

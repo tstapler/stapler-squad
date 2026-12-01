@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // testDBCounter guarantees each createTestStorage call gets a uniquely-named
@@ -241,7 +242,7 @@ func TestStorage_UUID_MigrationAssignsAndPersists(t *testing.T) {
 func TestReviewQueuePoller_FindInstanceByUUID(t *testing.T) {
 	t.Parallel()
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusMgr, nil)
 
 	inst := &instance.Instance{
@@ -264,7 +265,7 @@ func TestReviewQueuePoller_FindInstanceByUUID(t *testing.T) {
 func TestReviewQueuePoller_AddInstanceByUUID(t *testing.T) {
 	t.Parallel()
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusMgr, nil)
 
 	existing := &instance.Instance{

@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 func TestRateLimitStateToProto_AllStates(t *testing.T) {
@@ -222,7 +223,7 @@ func TestInstanceToProto_includesGoalSummaryWhenSet(t *testing.T) {
 // maps to SUB_STATUS_WAITING_FOR_AGENT in the toProtoSubStatusFromInfo switch.
 func TestToProtoSubStatus_WaitingForAgent(t *testing.T) {
 	// Verify the non-Active short-circuit: a non-Active instance always returns UNSPECIFIED.
-	got := toProtoSubStatusFromInfo(domain.Paused, 0, instance.InstanceStatusInfo{})
+	got := toProtoSubStatusFromInfo(domain.Paused, 0, statusmgr.InstanceStatusInfo{})
 	if got != sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED {
 		t.Errorf("toProtoSubStatusFromInfo(Paused) = %v, want SUB_STATUS_UNSPECIFIED", got)
 	}
@@ -235,7 +236,7 @@ func TestToProtoSubStatus_WaitingForAgent(t *testing.T) {
 	}
 
 	// An Active instance with no controller (IsControllerActive=false) returns UNSPECIFIED.
-	gotActive := toProtoSubStatusFromInfo(domain.Active, 0, instance.InstanceStatusInfo{IsControllerActive: false})
+	gotActive := toProtoSubStatusFromInfo(domain.Active, 0, statusmgr.InstanceStatusInfo{IsControllerActive: false})
 	if gotActive != sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED {
 		t.Logf("toProtoSubStatusFromInfo(Active/no-controller) = %v (expected UNSPECIFIED)", gotActive)
 	}
@@ -267,7 +268,7 @@ func TestToProtoSubStatus_CoversAllDetectedStatusValues(t *testing.T) {
 
 	for _, status := range statuses {
 		t.Run(status.String(), func(t *testing.T) {
-			info := instance.InstanceStatusInfo{IsControllerActive: true, ClaudeStatus: status}
+			info := statusmgr.InstanceStatusInfo{IsControllerActive: true, ClaudeStatus: status}
 			gotInstance := toProtoSubStatusFromInfo(domain.Active, 0, info)
 			if gotInstance == sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED {
 				t.Errorf("toProtoSubStatusFromInfo(%s) = SUB_STATUS_UNSPECIFIED, want a defined mapping", status)

@@ -29,6 +29,7 @@ go_test(
         "//session/prpoller",
         "//session/registry",
         "//session/scrollback",
+        "//session/statusmgr",
         "//testutil",
         "//testutil/wait",
         "@com_connectrpc_connect//:connect",

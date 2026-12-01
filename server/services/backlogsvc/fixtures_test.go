@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // The fixtures below are the backlogsvc copies of server/services' in-package test helpers of the same names: those
@@ -76,7 +77,7 @@ func setupForkTestFixture(t testing.TB) *forkTestFixture {
 	t.Cleanup(func() { bus.Close() })
 	t.Cleanup(func() { svc.Shutdown() })
 
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	svc.SetReviewQueuePoller(poller)
 	// Registered after Shutdown's cleanup so it runs first: no created session may leave its SessionDriver polling.
 	t.Cleanup(func() { svctest.StopPollerSessionDrivers(poller) })

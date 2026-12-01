@@ -87,6 +87,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
@@ -110,7 +111,7 @@ type SessionService struct {
 	tccEnrichment     tccrpc.State
 	storage           session.InstanceStore
 	eventBus          *events.EventBus
-	statusManager     *instance.InstanceStatusManager
+	statusManager     *statusmgr.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
 	federation        *federation.FederatedSessions // nil unless host gossip is running
 

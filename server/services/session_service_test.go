@@ -43,6 +43,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection/binaries"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -801,7 +802,7 @@ func TestShutdown_WaitsForDeleteSessionCleanup_LiveInstancePresent(t *testing.T)
 	require.NoError(t, storage.AddInstance(testInst))
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	poller.SetInstances([]*instance.Instance{testInst})
 	svc.SetReviewQueuePoller(poller)
@@ -991,7 +992,7 @@ func TestDeleteSession_LiveInstance_LogsWarningOnSlowCleanupButStillWaits(t *tes
 	require.NoError(t, storage.AddInstance(testInst))
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	poller.SetInstances([]*instance.Instance{testInst})
 	svc.SetReviewQueuePoller(poller)
@@ -2407,7 +2408,7 @@ func TestSessionService_IsReadyForSteer_ReturnsFalse_When_ControllerNotRegistere
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	fix.svc.SetStatusManager(instance.NewInstanceStatusManager())
+	fix.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	inst := &instance.Instance{
 		Title:       "no-controller-session",

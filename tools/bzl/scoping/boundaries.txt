@@ -97,6 +97,12 @@ session/driverrun !session/instance
 session/restartguard !server
 session/restartguard !github
 session/restartguard !session/instance
+session/statusmgr !server
+session/statusmgr !github
+session/statusmgr !session/instance
+session/pisession !server
+session/pisession !github
+session/pisession !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

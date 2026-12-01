@@ -10,8 +10,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // livenessPM reports a fixed pane liveness; every other ProcessManager call
@@ -89,9 +91,9 @@ func newStallFixture(t *testing.T, sc stallScenario) *stallFixture {
 	}
 	inst.SetProcessManagerForTest(&livenessPM{alive: !sc.paneDead})
 	inst.SetLastMeaningfulOutput(last)
-	manager := instance.NewInstanceStatusManager()
+	manager := statusmgr.NewInstanceStatusManager()
 	if !sc.controllerOff {
-		source := instance.NewPiStatusSource(inst.Title, nil)
+		source := pisession.NewPiStatusSource(inst.Title, nil)
 		source.SetStatusForTest(sc.status)
 		manager.RegisterPiStatusSource(inst.Title, source)
 	}
@@ -374,7 +376,7 @@ func TestInteractiveStall_StatusFlappingDoesNotRefireFlag(t *testing.T) {
 	if !ok {
 		t.Fatal("fixture has no status source")
 	}
-	set := func(s detection.DetectedStatus) { source.SetStatusForTest(s) }
+	set := func(s detection.DetectedStatus) { source.(*pisession.PiStatusSource).SetStatusForTest(s) }
 	now := stallTestNow.Add(4 * time.Hour)
 
 	f.tick(policy, now)

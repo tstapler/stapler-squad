@@ -9,7 +9,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 func TestDriverAttempt_WaitingForOperatorDoesNotEscalate(t *testing.T) {
@@ -24,9 +26,9 @@ func TestDriverAttempt_WaitingForOperatorDoesNotEscalate(t *testing.T) {
 			old := now.Add(-time.Hour)
 			inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: old}
 			inst.SetLastMeaningfulOutput(old)
-			source := instance.NewPiStatusSource(inst.Title, nil)
+			source := pisession.NewPiStatusSource(inst.Title, nil)
 			source.SetStatusForTest(status)
-			manager := instance.NewInstanceStatusManager()
+			manager := statusmgr.NewInstanceStatusManager()
 			manager.RegisterPiStatusSource(inst.Title, source)
 			inst.SetStatusManager(manager)
 			attempt := newDriverAttempt(inst, "task", old)
@@ -50,9 +52,9 @@ func TestDriverAttempt_BacklogApprovalWaitResetsBudget(t *testing.T) {
 			old := now.Add(-time.Hour)
 			inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{instance.TagBacklogWork}, InitialPromptSentAt: old}
 			inst.SetLastMeaningfulOutput(old)
-			source := instance.NewPiStatusSource(inst.Title, nil)
+			source := pisession.NewPiStatusSource(inst.Title, nil)
 			source.SetStatusForTest(status)
-			manager := instance.NewInstanceStatusManager()
+			manager := statusmgr.NewInstanceStatusManager()
 			manager.RegisterPiStatusSource(inst.Title, source)
 			inst.SetStatusManager(manager)
 			attempt := newDriverAttempt(inst, "task", old)
@@ -84,9 +86,9 @@ func TestDriverAttempt_BacklogIdleStillEscalates(t *testing.T) {
 	old := now.Add(-time.Hour)
 	inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{instance.TagBacklogWork}, InitialPromptSentAt: old}
 	inst.SetLastMeaningfulOutput(old)
-	source := instance.NewPiStatusSource(inst.Title, nil)
+	source := pisession.NewPiStatusSource(inst.Title, nil)
 	source.SetStatusForTest(detection.StatusIdle)
-	manager := instance.NewInstanceStatusManager()
+	manager := statusmgr.NewInstanceStatusManager()
 	manager.RegisterPiStatusSource(inst.Title, source)
 	inst.SetStatusManager(manager)
 	attempt := newDriverAttempt(inst, "task", old)
