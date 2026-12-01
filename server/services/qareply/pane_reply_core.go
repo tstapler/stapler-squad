@@ -263,20 +263,29 @@ func (c *PaneReplyCore) Run(ctx context.Context, target AnswerTarget, in replyIn
 		reservation.cancel()
 		return done(sessionv1.ReplyOutcome_REPLY_OUTCOME_NO_PENDING), false
 	}
-	track := c.beginDelivery(ctx, in.questionID)
+	// An attempt that dies holding the claim may have reached the pane, so it is
+	// spent rather than released, or the question stays blocked until a restart.
+	settled := false
+	defer func() {
+		if !settled {
+			c.store.Consume(claim)
+		}
+	}()
 	line := c.auditLine(in, claim, inst, facts)
 	if aerr := c.appendRequest(ctx, line); aerr != nil {
-		res = questionkit.ReplyOutcomeResult{Err: connect.NewError(connect.CodeInternal, errors.New("audit log unavailable, reply not sent"))}
-		c.finishDelivery(ctx, track, in, claim.Question().Dialog, res)
+		settled = true
 		c.store.Release(claim)
 		reservation.cancel()
 		c.count(replyLabelAuditFailed)
 		log.Error("[Reply] audit append failed; nothing written", "session", in.sessionUUID, "err", aerr)
-		return res, false
+		return questionkit.ReplyOutcomeResult{Err: connect.NewError(connect.CodeInternal, errors.New("audit log unavailable, reply not sent"))}, false
 	}
+	// Tracked from the first step that can write, as RunSequence does after its lease.
+	track := c.beginDelivery(ctx, in.questionID)
 	res, stage, consumed := c.writeUnderLease(ctx, target, in, claim, inst)
 	// Before the claim goes back, so the next holder starts from the recorded state.
 	c.finishDelivery(ctx, track, in, claim.Question().Dialog, res)
+	settled = true
 	if consumed {
 		c.store.Consume(claim)
 	} else {

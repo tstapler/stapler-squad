@@ -24,6 +24,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
@@ -171,21 +172,53 @@ func (s *ReadHandlers) watchBacklogItems(
 			if !backlogItemMatchesFilters(evt.BacklogItemPayload.Item, msg) {
 				continue
 			}
-			if err := sender.Send(convertEventToBacklogItemEvent(ctx, s.storage, s.engine, evt, s.liveCostLookup(evt), s.checkWorkStageBudget)); err != nil {
+			if err := sender.Send(convertEventToBacklogItemEvent(ctx, s.storage, s.engine, evt, s.liveCostLookup(ctx, evt), s.checkWorkStageBudget)); err != nil {
 				return fmt.Errorf("failed to send backlog event: %w", err)
 			}
 		}
 	}
 }
 
-// liveCostLookup builds the price lookup when the event is sent: one taken when
-// the stream opened prices later sessions at 0, which lowers an item's total and
-// re-arms its budget warning. Nil for an event with no session to price.
-func (s *ReadHandlers) liveCostLookup(evt *events.Event) func(tmuxUUID string) float64 {
-	if item := evt.BacklogItemPayload.Item; item == nil || len(item.ItemSessions) == 0 {
+// liveCostLookup prices an event's own sessions when it is sent: a lookup taken
+// when the stream opened prices later sessions at 0, which lowers an item's total
+// and re-arms its budget warning. It reads just those sessions, not every one.
+// Nil for an event with no session to price or no token data.
+func (s *ReadHandlers) liveCostLookup(ctx context.Context, evt *events.Event) func(tmuxUUID string) float64 {
+	item := evt.BacklogItemPayload.Item
+	if item == nil || len(item.ItemSessions) == 0 || s.storage == nil {
 		return nil
 	}
-	return s.buildCostLookup()
+	store, pricing := s.tokenData()
+	if store == nil || pricing == nil {
+		return nil
+	}
+	conversations, err := s.storage.ConversationIDsFor(ctx, sessionUUIDs(item.ItemSessions))
+	if err != nil {
+		log.Warn("[WatchBacklogItems] could not resolve session conversations; pricing every session", "item", item.ID, "err", err)
+		return s.buildCostLookup()
+	}
+	return func(tmuxUUID string) float64 {
+		conversation := conversations[tmuxUUID]
+		if conversation == "" {
+			return 0
+		}
+		usage := store.GetByUUID(conversation)
+		if usage == nil {
+			return 0
+		}
+		cost, _ := pricing.EstimateCost(usage)
+		return cost
+	}
+}
+
+func sessionUUIDs(sessions []backlogdto.ItemSessionSummary) []string {
+	ids := make([]string, 0, len(sessions))
+	for _, is := range sessions {
+		if is.SessionUUID != "" {
+			ids = append(ids, is.SessionUUID)
+		}
+	}
+	return ids
 }
 
 // replayMissedEvents resends the events a reconnecting client missed since its

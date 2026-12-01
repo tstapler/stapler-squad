@@ -39,6 +39,7 @@ export const COPY = {
   notSent: "Not sent. Nothing was typed into the session. Retry",
   notSentHumanActive: "Not sent: someone is typing in that session. Retry when they are done.",
   notSentAnswerInFlight: "Not sent: another answer to this question is being sent. Retry in a moment.",
+  notSentUnknown: "Delivery didn't finish. Check the session before retrying.",
   indeterminate: "Sent, but we couldn't confirm it arrived. Check the session before retrying.",
   transient: "Couldn't send your action. Retry",
   cantShowCommand: "Can't show this command. Open session to review it.",
@@ -54,14 +55,18 @@ export const COPY = {
   retryAnywayConfirm: "Retry",
 } as const;
 
-/** Why a NOT_SENT answer was not typed; "plain" covers every detail without its own wording. */
-export type NotSentReason = "plain" | "human_active" | "answer_in_flight";
+/**
+ * Why a NOT_SENT answer was not typed; "plain" covers every detail without its own wording.
+ * "unknown" is a failed delivery this browser saw no outcome for (a reload, another tab, a
+ * restart mid-write), which may have typed something.
+ */
+export type NotSentReason = "plain" | "human_active" | "answer_in_flight" | "unknown";
 
 export const notSentReason = (detail: string | undefined): NotSentReason =>
   detail === "human_active" || detail === "answer_in_flight" ? detail : "plain";
 
 export const notSentCopy = (reason: NotSentReason): string =>
-  ({ plain: COPY.notSent, human_active: COPY.notSentHumanActive, answer_in_flight: COPY.notSentAnswerInFlight })[reason];
+  ({ plain: COPY.notSent, human_active: COPY.notSentHumanActive, answer_in_flight: COPY.notSentAnswerInFlight, unknown: COPY.notSentUnknown })[reason];
 
 /**
  * The delivery-state line of a question card (design/ux.md 3.1; UX-AC23). Rows 4 and 13

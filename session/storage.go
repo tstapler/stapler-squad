@@ -435,6 +435,12 @@ func (s *Storage) FindInstanceDataByID(id string) (*domain.InstanceData, error) 
 	return s.Repo.FindByIDWithOptions(context.Background(), id, domain.LoadMinimal)
 }
 
+// ConversationIDsFor resolves just the named sessions' Claude conversation UUIDs,
+// for a caller that prices a few sessions and must not read them all.
+func (s *Storage) ConversationIDsFor(ctx context.Context, ids []string) (map[string]string, error) {
+	return s.Repo.ConversationIDsFor(ctx, ids)
+}
+
 // ListInstanceIDs returns the stable ID (UUID if set, else Title) for every stored
 // InstanceData. Used by Registry.AcquireAll to seed the initial live-handle set.
 func (s *Storage) ListInstanceIDs() ([]string, error) {

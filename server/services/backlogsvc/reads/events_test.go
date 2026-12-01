@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -333,15 +334,24 @@ func TestWatchBacklogItems_should_forwardLiveEvent_When_PublishedWhileStreamIsLi
 func TestWatchBacklogItems_should_priceASession_When_ItAppearedAfterTheStreamOpened(t *testing.T) {
 	t.Parallel()
 	svc, storage, bus := newTestReadHandlersWithBus(t)
-	var priced atomic.Bool
+	pricing := tokens.DefaultPricingTable()
+	usage := &tokens.ParseResult{
+		SessionUUID: "later-conversation", PrimaryModel: "claude-sonnet-4", TotalInput: 1_000_000,
+		TurnTimeline: []tokens.TurnStats{{Model: "claude-sonnet-4", Input: 1_000_000}},
+	}
+	want, _ := pricing.EstimateCost(usage)
+	require.Positive(t, want)
+	svc.tokenData = func() (tokens.TokenStoreReader, *tokens.PricingTable) {
+		return oneConversationStore{uuid: "later-conversation", result: usage}, pricing
+	}
+	// A live event must price just its own sessions, not rescan every session
+	// (the opening snapshot may).
+	var live atomic.Bool
 	svc.buildCostLookup = func() func(string) float64 {
-		known := priced.Load() // a lookup knows only the sessions that existed when it was built
-		return func(uuid string) float64 {
-			if known && uuid == "later-session" {
-				return 2.5
-			}
-			return 0
+		if live.Load() {
+			t.Error("a live event must not build the all-sessions lookup")
 		}
+		return nil
 	}
 	item, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "Priced later", Status: string(domain.BacklogStatusInProgress)})
 	require.NoError(t, err)
@@ -350,7 +360,12 @@ func TestWatchBacklogItems_should_priceASession_When_ItAppearedAfterTheStreamOpe
 	done := runWatchBacklogItems(runCtx, svc, &sessionv1.WatchBacklogItemsRequest{}, sender)
 	wait.RequireEventually(t, func() bool { return len(sender.Sent()) >= 1 }, 2*time.Second, 10*time.Millisecond)
 
-	priced.Store(true)
+	live.Store(true)
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "later-session", UUID: "later-session", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "later-conversation"},
+	}))
 	item.ItemSessions = []backlogdto.ItemSessionSummary{{ID: "is-later", BacklogItemID: item.ID, SessionUUID: "later-session", Role: "work"}}
 	bus.Publish(events.NewBacklogItemChangedEvent(&events.BacklogItemEventPayload{Kind: events.BacklogChangeSessionAttached, Item: item, SessionID: "later-session"}))
 	wait.RequireEventually(t, func() bool { return len(sender.Sent()) >= 2 }, 2*time.Second, 10*time.Millisecond)
@@ -358,7 +373,46 @@ func TestWatchBacklogItems_should_priceASession_When_ItAppearedAfterTheStreamOpe
 
 	got := sender.Sent()[1].GetSessionAttached()
 	require.NotNil(t, got)
-	assert.InDelta(t, 2.5, got.GetItem().GetTotalEstimatedCostUsd(), 1e-9)
+	assert.InDelta(t, want, got.GetItem().GetTotalEstimatedCostUsd(), 1e-9)
+}
+
+// A failure to read the sessions must not price them at 0 and lower the total.
+func TestLiveCostLookup_should_FallBackToTheFullLookup_When_ConversationsCannotBeRead(t *testing.T) {
+	t.Parallel()
+	svc, storage, _ := newTestReadHandlersWithBus(t)
+	svc.tokenData = func() (tokens.TokenStoreReader, *tokens.PricingTable) {
+		return oneConversationStore{}, tokens.DefaultPricingTable()
+	}
+	full := false
+	svc.buildCostLookup = func() func(string) float64 {
+		full = true
+		return func(string) float64 { return 7 }
+	}
+	require.NoError(t, storage.GetEntClient().Close())
+	evt := events.NewBacklogItemChangedEvent(&events.BacklogItemEventPayload{
+		Kind: events.BacklogChangeSessionAttached,
+		Item: &backlogdto.BacklogItemData{ID: "item", ItemSessions: []backlogdto.ItemSessionSummary{{SessionUUID: "s"}}},
+	})
+
+	got := svc.liveCostLookup(context.Background(), evt)
+
+	require.NotNil(t, got)
+	assert.True(t, full)
+	assert.InDelta(t, 7, got("s"), 1e-9)
+}
+
+// oneConversationStore holds the usage of a single conversation.
+type oneConversationStore struct {
+	tokens.TokenStoreReader
+	uuid   string
+	result *tokens.ParseResult
+}
+
+func (s oneConversationStore) GetByUUID(uuid string) *tokens.ParseResult {
+	if uuid != s.uuid {
+		return nil
+	}
+	return s.result
 }
 
 // ─── Filters (status_filter / category_filter) ────────────────────────────

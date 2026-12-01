@@ -30,6 +30,34 @@ func (i *Instances) GetClaudeConversationUUIDBySessionUUID(ctx context.Context, 
 	return sess.Edges.ClaudeSession.ClaudeSessionID, nil
 }
 
+// ConversationIDsFor maps each id that names a session (by UUID, or by title for
+// a row with no UUID) to that session's Claude conversation UUID. Sessions with
+// no conversation, and ids that match nothing, are left out.
+func (i *Instances) ConversationIDsFor(ctx context.Context, ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := i.client.Session.Query().
+		Where(session.Or(session.UUIDIn(ids...), session.TitleIn(ids...))).
+		WithClaudeSession().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ConversationIDsFor: %w", err)
+	}
+	for _, row := range rows {
+		if row.Edges.ClaudeSession == nil || row.Edges.ClaudeSession.ClaudeSessionID == "" {
+			continue
+		}
+		key := row.UUID
+		if key == "" {
+			key = row.Title
+		}
+		out[key] = row.Edges.ClaudeSession.ClaudeSessionID
+	}
+	return out, nil
+}
+
 // Get retrieves a single session by title
 func (i *Instances) Get(ctx context.Context, title string) (*domain.InstanceData, error) {
 	// Find session with all relationships eagerly loaded

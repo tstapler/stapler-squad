@@ -13,6 +13,8 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/notifyactions"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/server/services/auditkit"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // A direct ReplyToPendingQuestion claims the question while a notification
@@ -40,20 +42,67 @@ func TestAnswerRouter_ShouldKeepTheRowSent_WhenADirectReplyClaimsFirst(t *testin
 	assert.Equal(t, replyColorLabel, row.Answer)
 }
 
-// An attempt that holds the claim but cannot be audited must not stay "pending".
-func TestAnswerRouter_ShouldRecordDeliveryFailed_WhenTheAuditLogIsUnavailable(t *testing.T) {
+// With no audit line nothing is attempted, so single-digit and multi-key answers
+// leave the row as it was.
+func TestAnswerRouter_ShouldLeaveTheRowAlone_WhenTheAuditLogIsUnavailable(t *testing.T) {
+	for name, answer := range map[string]func(e *routerEnv) (inst *instance.Instance, pm *replyPM, qid, label string){
+		"single digit": func(e *routerEnv) (*instance.Instance, *replyPM, string, string) {
+			inst, pm := e.addVisible("visible-no-audit")
+			return inst, pm, e.hookRow(inst, colorDialog), replyColorLabel
+		},
+		"multi key": func(e *routerEnv) (*instance.Instance, *replyPM, string, string) {
+			inst, pm := e.addTabbed("seq-no-audit", tabbedFrames(t))
+			return inst, pm, e.twoQuestionRow(inst, false), redisAndAB
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRouterEnv(t)
+			inst, pm, qid, label := answer(e)
+			e.sink = nil
+
+			_, err := e.router.ReplyToQuestion(e.localCtx(), notifyactions.QuestionAnswer{
+				SessionID: inst.UUID, QuestionID: qid, OptionLabel: label, ReplyID: "r-" + uuid.NewString(),
+			})
+
+			assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+			assert.Empty(t, pm.writes())
+			row := e.row(qid)
+			assert.Empty(t, row.DeliveryState)
+			assert.Zero(t, row.DeliveryAttempts)
+		})
+	}
+}
+
+// A reply that finds another prompt on screen releases the claim, so the next
+// reply can still send; the row must follow it.
+func TestAnswerRouter_ShouldRecordTheSecondReply_WhenAStalePromptReplyCameFirst(t *testing.T) {
 	e := newRouterEnv(t)
-	inst, pm := e.addVisible("visible-no-audit")
-	qid := e.hookRow(inst, colorDialog)
-	e.sink = nil
+	qid := e.hookRow(e.inst, colorDialog)
+	shown := e.pm.dialog
+	e.pm.dialog = "unrelated pane content\n❯ \n"
+	first, err := e.reply(e.inst.UUID, qid, "2", "r-stale")
+	require.NoError(t, err)
+	require.Equal(t, sessionv1.ReplyOutcome_REPLY_OUTCOME_STALE_PROMPT, first.Outcome)
+	require.Equal(t, domain.DeliveryStateStale, e.row(qid).DeliveryState)
+	e.pm.dialog = shown
+	e.clock.Advance(10 * time.Second)
 
-	_, err := e.router.ReplyToQuestion(e.localCtx(), notifyactions.QuestionAnswer{
-		SessionID: inst.UUID, QuestionID: qid, OptionLabel: replyColorLabel, ReplyID: "r-" + uuid.NewString(),
-	})
+	second, err := e.reply(e.inst.UUID, qid, "2", "r-sent")
 
-	assert.Equal(t, connect.CodeInternal, connect.CodeOf(err))
-	assert.Empty(t, pm.writes())
-	assert.Equal(t, domain.DeliveryStateFailed, e.row(qid).DeliveryState)
+	require.NoError(t, err)
+	assert.Equal(t, sessionv1.ReplyOutcome_REPLY_OUTCOME_SENT, second.Outcome)
+	assert.Equal(t, domain.DeliveryStateSent, e.row(qid).DeliveryState)
+}
+
+// An attempt that dies while holding the claim may have reached the pane, so its
+// claim is spent, not released.
+func TestReply_ShouldSpendTheClaim_WhenTheAttemptPanics(t *testing.T) {
+	e := newReplyEnv(t)
+	e.svc.ports.AuditSink = func() *auditkit.AuditSink { panic("audit sink gone") }
+
+	require.Panics(t, func() { _, _ = e.reply(e.inst.UUID, e.qid, "2", "r-panic") })
+
+	assert.Zero(t, e.svc.PendingQuestions().Len(), "a claim left behind would block the question until a restart")
 }
 
 // "Retry anyway" declares a sent row failed, so it must not run while another

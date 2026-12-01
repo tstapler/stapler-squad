@@ -117,7 +117,7 @@ function pendingRow(snap: DeliverySnapshot, client: ClientDelivery): DeliveryVie
 }
 
 const notSent = (client: ClientDelivery) =>
-  view(5, notSentCopy(client.notSent ?? "plain"), ["retry", "open"], { needsYou: true, locked: false });
+  view(5, notSentCopy(client.notSent ?? "unknown"), ["retry", "open"], { needsYou: true, locked: false });
 
 function clientRow(client: ClientDelivery): DeliveryView | null {
   if (client.sending) return view(1, DELIVERY_COPY.sending, [], { locked: false });

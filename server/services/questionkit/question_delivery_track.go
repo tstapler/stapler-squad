@@ -7,6 +7,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/panereply"
 )
@@ -92,6 +93,8 @@ func (t DeliveryTrack) Finish(ctx context.Context, res ActionResult, err error, 
 	}
 	switch res.Outcome {
 	case sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED, sessionv1.ActionOutcome_ACTION_OUTCOME_SEND_INDETERMINATE:
+		// The mirrored row's text was redacted; the stored answer must not be less so.
+		answer, _ = secretscan.RedactSecrets(answer)
 		if _, aerr := t.rows.AnswerGuidanceRequest(ctx, t.id, answer); aerr != nil {
 			log.Warn("[AnswerRouter] keystroke sent but answer not stored", "row", t.id, "err", aerr)
 		}

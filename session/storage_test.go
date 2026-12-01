@@ -758,6 +758,31 @@ func TestListSessionRecords_should_NotLoadClaudeMetadata(t *testing.T) {
 	assert.Zero(t, queries.Load())
 }
 
+// Pricing one item's sessions must not read every session.
+func TestConversationIDsFor_should_ResolveOnlyTheRequestedSessions(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	for _, row := range []domain.InstanceData{
+		{Title: "has-uuid", UUID: "uuid-1", ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-1"}},
+		{Title: "old-title-key", ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-2"}},
+		{Title: "unrequested", UUID: "uuid-3", ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-3"}},
+		{Title: "no-conversation", UUID: "uuid-4"},
+	} {
+		row.Path, row.Program, row.Status = "/tmp/test", "claude", domain.Paused
+		row.CreatedAt, row.UpdatedAt = time.Now(), time.Now()
+		require.NoError(t, storage.CreateInstanceData(context.Background(), row))
+	}
+
+	got, err := storage.ConversationIDsFor(context.Background(), []string{"uuid-1", "old-title-key", "uuid-4", "missing"})
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"uuid-1": "conv-1", "old-title-key": "conv-2"}, got)
+	empty, err := storage.ConversationIDsFor(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
 // A resumed conversation has one row per session; usage goes to the one in use.
 func TestListSessionRecords_should_PreferTheNewestUnarchivedSession_When_AConversationIsShared(t *testing.T) {
 	t.Parallel()
@@ -781,8 +806,9 @@ func TestListSessionRecords_should_PreferTheNewestUnarchivedSession_When_AConver
 		}))
 	}
 
-	var order []string
-	for _, r := range storage.ListSessionRecords() {
+	records := storage.ListSessionRecords()
+	order := make([]string, 0, len(records))
+	for _, r := range records {
 		order = append(order, r.SessionID)
 	}
 

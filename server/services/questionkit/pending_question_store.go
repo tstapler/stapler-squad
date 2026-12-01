@@ -18,6 +18,9 @@ const (
 	pendingQuestionMaxTotal      = 256
 	pendingQuestionMaxPerSession = 8
 	pendingQuestionTTL           = 30 * time.Minute // INFERRED
+	// pendingClaimTTL bounds a claim whose holder never settled it. A write takes
+	// seconds; INFERRED.
+	pendingClaimTTL = 5 * time.Minute
 	// pendingParallelWindow bounds how far apart two questions may be and still
 	// count as asked in the same turn. INFERRED: parallel tool-call hooks fire together.
 	pendingParallelWindow        = 30 * time.Second
@@ -283,7 +286,7 @@ func (s *PendingQuestionStore) Claim(k QuestionKey) (PendingQuestionClaim, Claim
 		return PendingQuestionClaim{}, ClaimNoPending
 	}
 	s.nextClaim++
-	e.state, e.claim = pendingClaimed, s.nextClaim
+	e.state, e.claim, e.expiry = pendingClaimed, s.nextClaim, s.now().Add(pendingClaimTTL)
 	return PendingQuestionClaim{store: s, q: e.q, token: e.claim}, ClaimOK
 }
 
@@ -300,7 +303,7 @@ func (s *PendingQuestionStore) Release(c PendingQuestionClaim) {
 		s.removeLocked(c.q.QuestionID)
 		return
 	}
-	e.state, e.claim = pendingRegistered, 0
+	e.state, e.claim, e.expiry = pendingRegistered, 0, s.now().Add(pendingQuestionTTL)
 }
 
 // Consume removes a claimed entry after the digit was handed to the pane.
@@ -346,7 +349,7 @@ func (s *PendingQuestionStore) claimDeleted(c PendingQuestionClaim) bool {
 
 func (s *PendingQuestionStore) expireLocked(now time.Time) {
 	for id, e := range s.entries {
-		if e.state == pendingRegistered && !now.Before(e.expiry) {
+		if !now.Before(e.expiry) {
 			s.removeLocked(id)
 		}
 	}
