@@ -26,7 +26,7 @@ func treeSources(t *testing.T) []string {
 		}
 		return err
 	}))
-	for _, leaf := range []string{"backlogkernel", "backlogproto"} {
+	for _, leaf := range []string{"backlogkernel", "backlogproto", "workflowcfg"} {
 		require.Contains(t, files, filepath.Join(leaf, "doc.go"), "leaf sources are missing from the scan")
 	}
 	return files

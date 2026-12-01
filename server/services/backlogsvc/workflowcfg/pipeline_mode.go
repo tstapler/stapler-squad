@@ -1,6 +1,6 @@
-package backlogsvc
+package workflowcfg
 
-// backlog_service_pipeline_mode.go — CRUD RPC handlers for PipelineMode
+// pipeline_mode.go — CRUD RPC handlers for PipelineMode
 // (Epic 2.2 of project_plans/backlog-configurable-pipeline). Structural
 // pattern mirrors workflow_service.go's Workflow CRUD handlers (closest
 // existing precedent: a slug-addressed, ent-backed entity with Create/
@@ -38,13 +38,13 @@ import (
 
 // invalidatePipelineCache refreshes s.pipelineEngine's cache after a successful
 // Create/Update/Delete (Story 2.2.1: an invalidation failure never fails the RPC).
-func (s *BacklogService) invalidatePipelineCache(ctx context.Context, id string) {
-	invalidateEngineCache(ctx, s.pipelineEngine, engineLabelPipeline, id)
+func (s *ConfigHandlers) invalidatePipelineCache(ctx context.Context, id string) {
+	invalidateEngineCache(ctx, s.pipelineEngine(), engineLabelPipeline, id)
 }
 
 // CreatePipelineMode registers a new runtime-definable pipeline mode.
 // +api: backlog:create-pipeline-mode
-func (s *BacklogService) CreatePipelineMode(
+func (s *ConfigHandlers) CreatePipelineMode(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreatePipelineModeRequest],
 ) (*connect.Response[sessionv1.CreatePipelineModeResponse], error) {
@@ -107,7 +107,7 @@ func (s *BacklogService) CreatePipelineMode(
 
 // UpdatePipelineMode modifies an existing pipeline mode's fields via partial update.
 // +api: backlog:update-pipeline-mode
-func (s *BacklogService) UpdatePipelineMode(
+func (s *ConfigHandlers) UpdatePipelineMode(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdatePipelineModeRequest],
 ) (*connect.Response[sessionv1.UpdatePipelineModeResponse], error) {
@@ -219,7 +219,7 @@ func (s *BacklogService) UpdatePipelineMode(
 // PipelineEngine's fail-closed resolution (Story 1.3.3: an unresolved slug
 // falls back to the default pipeline with a Warn log, it never errors).
 // +api: backlog:delete-pipeline-mode
-func (s *BacklogService) DeletePipelineMode(
+func (s *ConfigHandlers) DeletePipelineMode(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeletePipelineModeRequest],
 ) (*connect.Response[sessionv1.DeletePipelineModeResponse], error) {
@@ -246,7 +246,7 @@ func (s *BacklogService) DeletePipelineMode(
 
 // GetPipelineMode retrieves a single pipeline mode by slug.
 // +api: backlog:get-pipeline-mode
-func (s *BacklogService) GetPipelineMode(
+func (s *ConfigHandlers) GetPipelineMode(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetPipelineModeRequest],
 ) (*connect.Response[sessionv1.GetPipelineModeResponse], error) {
@@ -271,7 +271,7 @@ func (s *BacklogService) GetPipelineMode(
 // management UI must be able to see (and re-enable) disabled modes, unlike
 // PipelineEngine's cache, which is backed by ListEnabled only.
 // +api: backlog:list-pipeline-modes
-func (s *BacklogService) ListPipelineModes(
+func (s *ConfigHandlers) ListPipelineModes(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.ListPipelineModesRequest],
 ) (*connect.Response[sessionv1.ListPipelineModesResponse], error) {

@@ -1,8 +1,8 @@
-package backlogsvc
+package workflowcfg
 
-// backlog_service_liveness.go — CRUD RPC handlers for LivenessDefinition
+// liveness.go — CRUD RPC handlers for LivenessDefinition
 // (Epic 1.3, Story 1.3.2 of project_plans/backlog-custom-workflow-stages).
-// Structural pattern mirrors backlog_service_pipeline_mode.go's PipelineMode
+// Structural pattern mirrors pipeline_mode.go's PipelineMode
 // CRUD handlers (closest existing precedent: a slug/mode-addressed, ent-backed
 // entity with Create/Update/Delete/Get/List RPCs and a downstream in-process
 // cache that must be kept in sync on every write).
@@ -35,7 +35,7 @@ import (
 
 // invalidateLivenessCache refreshes s.livenessEngine's cache after a successful
 // Create/Update/Delete; a failure never fails the RPC.
-func (s *BacklogService) invalidateLivenessCache(ctx context.Context, id string) {
+func (s *ConfigHandlers) invalidateLivenessCache(ctx context.Context, id string) {
 	invalidateEngineCache(ctx, s.livenessEngine, engineLabelLiveness, id)
 }
 
@@ -71,7 +71,7 @@ func livenessDefinitionFromCreateRequest(req *sessionv1.CreateLivenessDefinition
 // CreateLivenessDefinition registers a new stage/pipeline-mode liveness
 // override.
 // +api: backlog:create-liveness-definition
-func (s *BacklogService) CreateLivenessDefinition(
+func (s *ConfigHandlers) CreateLivenessDefinition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateLivenessDefinitionRequest],
 ) (*connect.Response[sessionv1.CreateLivenessDefinitionResponse], error) {
@@ -133,7 +133,7 @@ func (s *BacklogService) CreateLivenessDefinition(
 // via partial update. StageSlug/PipelineMode/Kind are immutable — see
 // session.LivenessRepository.Update's doc comment.
 // +api: backlog:update-liveness-definition
-func (s *BacklogService) UpdateLivenessDefinition(
+func (s *ConfigHandlers) UpdateLivenessDefinition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateLivenessDefinitionRequest],
 ) (*connect.Response[sessionv1.UpdateLivenessDefinitionResponse], error) {
@@ -190,7 +190,7 @@ func (s *BacklogService) UpdateLivenessDefinition(
 
 // DeleteLivenessDefinition removes a liveness definition override.
 // +api: backlog:delete-liveness-definition
-func (s *BacklogService) DeleteLivenessDefinition(
+func (s *ConfigHandlers) DeleteLivenessDefinition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteLivenessDefinitionRequest],
 ) (*connect.Response[sessionv1.DeleteLivenessDefinitionResponse], error) {
@@ -207,7 +207,7 @@ func (s *BacklogService) DeleteLivenessDefinition(
 // slug/mode-addressed, ent-backed entity, then invalidate its in-process
 // cache" RPC handler in this package (DeleteLivenessDefinition here;
 // DeletePipelineMode's identical inline version in
-// backlog_service_pipeline_mode.go predates this helper and is left as-is —
+// pipeline_mode.go predates this helper and is left as-is —
 // dupl's new-code-only gate only requires the new copy to stop being a
 // literal duplicate, not a retroactive rewrite of already-shipped code).
 func deleteByIDAndInvalidateCache(
@@ -235,7 +235,7 @@ func deleteByIDAndInvalidateCache(
 // (stage_slug, pipeline_mode) exact match — no fallback (that logic lives
 // exclusively in livenessCache.Get, consulted only via LivenessEngine.LivenessFor).
 // +api: backlog:get-liveness-definition
-func (s *BacklogService) GetLivenessDefinition(
+func (s *ConfigHandlers) GetLivenessDefinition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetLivenessDefinitionRequest],
 ) (*connect.Response[sessionv1.GetLivenessDefinitionResponse], error) {
@@ -265,7 +265,7 @@ func (s *BacklogService) GetLivenessDefinition(
 // ListLivenessDefinitions returns all liveness definitions, including
 // disabled ones — mirrors ListPipelineModes' management-visibility posture.
 // +api: backlog:list-liveness-definitions
-func (s *BacklogService) ListLivenessDefinitions(
+func (s *ConfigHandlers) ListLivenessDefinitions(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.ListLivenessDefinitionsRequest],
 ) (*connect.Response[sessionv1.ListLivenessDefinitionsResponse], error) {

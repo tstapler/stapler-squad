@@ -1,6 +1,6 @@
-package backlogsvc
+package workflowcfg
 
-// backlog_service_transitions.go — CRUD RPC handlers for StageTransition and
+// transitions.go — CRUD RPC handlers for StageTransition and
 // TransitionGate (Story 2.7.2 of backlog-custom-workflow-stages).
 //
 // CreateStageTransition/UpdateStageTransition wrap their validate-then-persist
@@ -76,7 +76,7 @@ const strandedItemIDSampleSize = 5
 // enforced graph (Configured edges UNION system-required edges). The live
 // counts come from tx; the sample of item ids is a best-effort read outside
 // it, only to make the message actionable.
-func (s *BacklogService) rejectStrandedStatuses(ctx context.Context, tx stagecfg.TransitionTxRepository, candidateEdges []stagecfg.TransitionDefinition) error {
+func (s *ConfigHandlers) rejectStrandedStatuses(ctx context.Context, tx stagecfg.TransitionTxRepository, candidateEdges []stagecfg.TransitionDefinition) error {
 	stages, _, err := tx.ListGraphForValidation(ctx)
 	if err != nil {
 		return fmt.Errorf("load graph for stranded-item check: %w", err)
@@ -136,7 +136,7 @@ func candidateStatusSlugs(stages []stagecfg.StageDefinition) []string {
 
 // withStrandedItemIDs adds a sample of affected item ids to a stranding
 // rejection; any other error passes through unchanged.
-func (s *BacklogService) withStrandedItemIDs(ctx context.Context, err error) error {
+func (s *ConfigHandlers) withStrandedItemIDs(ctx context.Context, err error) error {
 	var se *strandedStatusError
 	if !errors.As(err, &se) || s.storage == nil {
 		return err
@@ -155,7 +155,7 @@ func (s *BacklogService) withStrandedItemIDs(ctx context.Context, err error) err
 // the insert and Epic 2.6's ValidateGraph re-check both run inside one ent
 // transaction, against that transaction's own read view.
 // +api: backlog:create-stage-transition
-func (s *BacklogService) CreateStageTransition(
+func (s *ConfigHandlers) CreateStageTransition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateStageTransitionRequest],
 ) (*connect.Response[sessionv1.CreateStageTransitionResponse], error) {
@@ -211,7 +211,7 @@ func (s *BacklogService) CreateStageTransition(
 // non-blocking warnings, never as a rejection. Both the disable check and
 // the persist run inside one ent transaction (Task 2.7.2h2).
 // +api: backlog:update-stage-transition
-func (s *BacklogService) UpdateStageTransition(
+func (s *ConfigHandlers) UpdateStageTransition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateStageTransitionRequest],
 ) (*connect.Response[sessionv1.UpdateStageTransitionResponse], error) {
@@ -306,7 +306,7 @@ func (s *BacklogService) UpdateStageTransition(
 // it gets the identical live-item safety check, run inside the same
 // transaction as the delete (Task 2.7.2h2's pattern).
 // +api: backlog:delete-stage-transition
-func (s *BacklogService) DeleteStageTransition(
+func (s *ConfigHandlers) DeleteStageTransition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteStageTransitionRequest],
 ) (*connect.Response[sessionv1.DeleteStageTransitionResponse], error) {
@@ -370,7 +370,7 @@ func (s *BacklogService) DeleteStageTransition(
 
 // GetStageTransition retrieves a single transition by id.
 // +api: backlog:get-stage-transition
-func (s *BacklogService) GetStageTransition(
+func (s *ConfigHandlers) GetStageTransition(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetStageTransitionRequest],
 ) (*connect.Response[sessionv1.GetStageTransitionResponse], error) {
@@ -396,7 +396,7 @@ func (s *BacklogService) GetStageTransition(
 // ListStageTransitions returns transitions, optionally filtered by
 // from_stage_slug.
 // +api: backlog:list-stage-transitions
-func (s *BacklogService) ListStageTransitions(
+func (s *ConfigHandlers) ListStageTransitions(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ListStageTransitionsRequest],
 ) (*connect.Response[sessionv1.ListStageTransitionsResponse], error) {
@@ -430,7 +430,7 @@ func (s *BacklogService) ListStageTransitions(
 // allowlist, is rejected here with CodeInvalidArgument and nothing is
 // written.
 // +api: backlog:create-transition-gate
-func (s *BacklogService) CreateTransitionGate(
+func (s *ConfigHandlers) CreateTransitionGate(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateTransitionGateRequest],
 ) (*connect.Response[sessionv1.CreateTransitionGateResponse], error) {
@@ -473,7 +473,7 @@ func (s *BacklogService) CreateTransitionGate(
 // backlog.proto) and revalidated atomically via ParseGateConfig before
 // persisting, same as CreateTransitionGate.
 // +api: backlog:update-transition-gate
-func (s *BacklogService) UpdateTransitionGate(
+func (s *ConfigHandlers) UpdateTransitionGate(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateTransitionGateRequest],
 ) (*connect.Response[sessionv1.UpdateTransitionGateResponse], error) {
@@ -534,7 +534,7 @@ func resolveUpdateStateful(kind string, requested *bool) (*bool, error) {
 
 // DeleteTransitionGate removes a gate from its transition.
 // +api: backlog:delete-transition-gate
-func (s *BacklogService) DeleteTransitionGate(
+func (s *ConfigHandlers) DeleteTransitionGate(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteTransitionGateRequest],
 ) (*connect.Response[sessionv1.DeleteTransitionGateResponse], error) {
@@ -558,7 +558,7 @@ func (s *BacklogService) DeleteTransitionGate(
 
 // GetTransitionGate retrieves a single gate by id.
 // +api: backlog:get-transition-gate
-func (s *BacklogService) GetTransitionGate(
+func (s *ConfigHandlers) GetTransitionGate(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetTransitionGateRequest],
 ) (*connect.Response[sessionv1.GetTransitionGateResponse], error) {
@@ -583,7 +583,7 @@ func (s *BacklogService) GetTransitionGate(
 
 // ListTransitionGates returns gates, optionally filtered by transition_id.
 // +api: backlog:list-transition-gates
-func (s *BacklogService) ListTransitionGates(
+func (s *ConfigHandlers) ListTransitionGates(
 	ctx context.Context,
 	req *connect.Request[sessionv1.ListTransitionGatesRequest],
 ) (*connect.Response[sessionv1.ListTransitionGatesResponse], error) {

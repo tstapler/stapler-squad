@@ -1002,9 +1002,9 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
 	// Gather the guard inputs (review verdict, unshipped code, unresolved
 	// blockers) so TransitionGuard can evaluate its business rules. A PrURL alone
-	// is not proof the code shipped, so buildGuardInput verifies the most recent
+	// is not proof the code shipped, so BuildGuardInput verifies the most recent
 	// work session's commit is an ancestor of main when moving to done.
-	guardInput, blockersErr := s.buildGuardInput(ctx, item, to, "TransitionBacklogItemStatus")
+	guardInput, blockersErr := s.BuildGuardInput(ctx, item, to, "TransitionBacklogItemStatus")
 	if blockersErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check unresolved blockers: %w", blockersErr))
 	}
