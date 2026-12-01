@@ -18,9 +18,10 @@ const (
 	pendingQuestionMaxTotal      = 256
 	pendingQuestionMaxPerSession = 8
 	pendingQuestionTTL           = 30 * time.Minute // INFERRED
-	// pendingClaimTTL bounds a claim whose holder never settled it. A write takes
-	// seconds; INFERRED.
-	pendingClaimTTL = 5 * time.Minute
+	// ClaimTTL bounds a claim whose holder never settled it. A holder must give up
+	// well before it (see qareply's attempt deadline), or a second writer could
+	// claim the question while the first is still typing. INFERRED.
+	ClaimTTL = 5 * time.Minute
 	// pendingParallelWindow bounds how far apart two questions may be and still
 	// count as asked in the same turn. INFERRED: parallel tool-call hooks fire together.
 	pendingParallelWindow        = 30 * time.Second
@@ -286,7 +287,7 @@ func (s *PendingQuestionStore) Claim(k QuestionKey) (PendingQuestionClaim, Claim
 		return PendingQuestionClaim{}, ClaimNoPending
 	}
 	s.nextClaim++
-	e.state, e.claim, e.expiry = pendingClaimed, s.nextClaim, s.now().Add(pendingClaimTTL)
+	e.state, e.claim, e.expiry = pendingClaimed, s.nextClaim, s.now().Add(ClaimTTL)
 	return PendingQuestionClaim{store: s, q: e.q, token: e.claim}, ClaimOK
 }
 

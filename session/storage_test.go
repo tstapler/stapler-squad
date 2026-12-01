@@ -783,6 +783,55 @@ func TestConversationIDsFor_should_ResolveOnlyTheRequestedSessions(t *testing.T)
 	assert.Empty(t, empty)
 }
 
+// The caller may hold a session's title or its UUID; both must find it.
+func TestConversationIDsFor_should_AnswerToTheTitleAndTheUUID_OfASessionWithBoth(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "named", UUID: "uuid-named", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-named"},
+	}))
+
+	byTitle, err := storage.ConversationIDsFor(context.Background(), []string{"named"})
+	require.NoError(t, err)
+	byUUID, err := storage.ConversationIDsFor(context.Background(), []string{"uuid-named"})
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{"named": "conv-named"}, byTitle)
+	assert.Equal(t, map[string]string{"uuid-named": "conv-named"}, byUUID)
+}
+
+// Rows that share a UUID resolve to the one ListSessionRecords prefers.
+func TestConversationIDsFor_should_PreferTheNewestUnarchivedRow_When_UUIDsRepeat(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	archived := base.Add(72 * time.Hour)
+	for _, row := range []struct {
+		title      string
+		created    time.Time
+		archivedAt *time.Time
+	}{
+		{"a-oldest", base, nil},
+		{"b-archived-newest", base.Add(48 * time.Hour), &archived},
+		{"c-newest-in-use", base.Add(24 * time.Hour), nil},
+	} {
+		require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+			Title: row.title, UUID: "repeated", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+			CreatedAt: row.created, UpdatedAt: row.created, ArchivedAt: row.archivedAt,
+			ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-" + row.title},
+		}))
+	}
+
+	got, err := storage.ConversationIDsFor(context.Background(), []string{"repeated"})
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"repeated": "conv-c-newest-in-use"}, got)
+}
+
 // A resumed conversation has one row per session; usage goes to the one in use.
 func TestListSessionRecords_should_PreferTheNewestUnarchivedSession_When_AConversationIsShared(t *testing.T) {
 	t.Parallel()

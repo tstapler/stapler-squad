@@ -768,6 +768,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 			if deps.BacklogService != nil {
 				backlogTransitions = deps.BacklogService
 			}
+			// Before any attempt can start: no attempt survives a restart, so a row still pending is dead.
+			sweepCtx, cancelSweep := context.WithTimeout(context.Background(), 30*time.Second)
+			guidance.FailInterruptedDeliveries(sweepCtx, deps.Storage)
+			cancelSweep()
 			deps.SessionService.WireNotificationActions(services.NotificationActionWiring{
 				Storage: deps.Storage, Guidance: guidanceRequestSvc, Backlog: backlogTransitions, Cancels: wakeTriggerSvc,
 			})

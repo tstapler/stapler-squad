@@ -30,6 +30,14 @@ type SentDelivery struct {
 	Indeterminate bool
 }
 
+// RedactAnswer is what a stored answer looks like: the mirrored row's text was
+// redacted, so an answer taken from the pane's raw labels is too. Compare a raw
+// label with a stored answer through it.
+func RedactAnswer(answer string) string {
+	redacted, _ := secretscan.RedactSecrets(answer)
+	return redacted
+}
+
 // AnswerRows is the slice of guidance storage the answer router reads and writes.
 type AnswerRows interface {
 	GetGuidanceRequest(ctx context.Context, id uuid.UUID) (*domain.GuidanceRequestData, error)
@@ -94,7 +102,7 @@ func (t DeliveryTrack) Finish(ctx context.Context, res ActionResult, err error, 
 	switch res.Outcome {
 	case sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED, sessionv1.ActionOutcome_ACTION_OUTCOME_SEND_INDETERMINATE:
 		// The mirrored row's text was redacted; the stored answer must not be less so.
-		answer, _ = secretscan.RedactSecrets(answer)
+		answer = RedactAnswer(answer)
 		if _, aerr := t.rows.AnswerGuidanceRequest(ctx, t.id, answer); aerr != nil {
 			log.Warn("[AnswerRouter] keystroke sent but answer not stored", "row", t.id, "err", aerr)
 		}

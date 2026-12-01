@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -68,6 +69,26 @@ func (e *hookReplyEnv) row(t *testing.T, id string) *domain.GuidanceRequestData 
 	row, err := e.storage.GetGuidanceRequest(context.Background(), uuid.MustParse(id))
 	require.NoError(t, err)
 	return row
+}
+
+// A stored answer is redacted, so it must still find the raw label the dialog shows,
+// and the hook must answer with that raw label.
+func TestHookReply_ShouldServeAnOptionWhoseLabelWasRedacted(t *testing.T) {
+	e := newHookReplyEnv(t)
+	raw := "use ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+	redacted := questionkit.RedactAnswer(raw)
+	require.NotEqual(t, raw, redacted)
+	id := e.openRow(t, "s1", "Which token?", false, redacted, "Other")
+	pre, err := e.resolver.PreAnswer(context.Background(), id, redacted)
+	require.NoError(t, err)
+	require.True(t, pre)
+
+	out := e.resolver.Reply(context.Background(), "s1", askToolInput("Which token?", raw, "Other"))
+
+	require.NotNil(t, out)
+	body, err := json.Marshal(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), raw)
 }
 
 func TestHookReply_ShouldReturnAllowWithAnswers_WhenARowWasPreAnswered(t *testing.T) {

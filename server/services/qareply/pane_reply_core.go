@@ -244,9 +244,20 @@ type replyInput struct {
 	digit       byte
 }
 
+// replyAttemptTimeout bounds one attempt that holds a claim. It is far below
+// questionkit.ClaimTTL: once the claim lapses another writer may claim the
+// question, so a still-typing holder must already have given up.
+const replyAttemptTimeout = questionkit.ClaimTTL / 5
+
+func attemptContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, replyAttemptTimeout)
+}
+
 // Run is the leader's path: limiters, claim, audit, lease, write. cache is
 // true when the result must be returned to a Retry instead of attempted again.
 func (c *PaneReplyCore) Run(ctx context.Context, target AnswerTarget, in replyInput, inst *instance.Instance, facts access.SteerRequestFacts) (res questionkit.ReplyOutcomeResult, cache bool) {
+	ctx, cancel := attemptContext(ctx)
+	defer cancel()
 	key := questionkit.QuestionKey{SessionUUID: in.sessionUUID, QuestionID: in.questionID}
 	done := func(o sessionv1.ReplyOutcome) questionkit.ReplyOutcomeResult {
 		c.count(replyOutcomeLabel(o))

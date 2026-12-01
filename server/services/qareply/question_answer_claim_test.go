@@ -11,9 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/services/notifyactions"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/server/services/auditkit"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/questionkit"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -92,6 +93,19 @@ func TestAnswerRouter_ShouldRecordTheSecondReply_WhenAStalePromptReplyCameFirst(
 	require.NoError(t, err)
 	assert.Equal(t, sessionv1.ReplyOutcome_REPLY_OUTCOME_SENT, second.Outcome)
 	assert.Equal(t, domain.DeliveryStateSent, e.row(qid).DeliveryState)
+}
+
+// A holder gives up long before its claim can lapse and let a second writer in.
+func TestAttemptContext_ShouldEndWellBeforeTheClaimExpires(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := attemptContext(context.Background())
+	defer cancel()
+
+	deadline, ok := ctx.Deadline()
+
+	require.True(t, ok)
+	assert.Positive(t, time.Until(deadline))
+	assert.LessOrEqual(t, time.Until(deadline), questionkit.ClaimTTL/2)
 }
 
 // An attempt that dies while holding the claim may have reached the pane, so its

@@ -92,9 +92,15 @@ func (r *HookReplyResolver) serve(ctx context.Context, row *domain.GuidanceReque
 		return nil
 	}
 	qs := payload.Questions()
-	if len(qs) != 1 || qs[0].MultiSelect || qs[0].Text != asked.Question || !slices.Contains(asked.Labels, row.Answer) {
+	if len(qs) != 1 || qs[0].MultiSelect || qs[0].Text != asked.Question {
 		return nil
 	}
+	// The stored answer is redacted; the dialog shows, and Claude expects, the raw label.
+	i := slices.IndexFunc(asked.Labels, func(l string) bool { return l == row.Answer || questionkit.RedactAnswer(l) == row.Answer })
+	if i < 0 {
+		return nil
+	}
+	answer := asked.Labels[i]
 	key := rawQuestionText(toolInput)
 	if key == "" {
 		return nil
@@ -110,7 +116,7 @@ func (r *HookReplyResolver) serve(ctx context.Context, row *domain.GuidanceReque
 	if r.acks != nil {
 		r.acks.Sent(questionkit.SentDelivery{RowID: row.ID, SessionUUID: sessionUUID, Route: domain.DeliveryRouteHookReply})
 	}
-	return hookAllowWithAnswers(toolInput, map[string]string{key: row.Answer})
+	return hookAllowWithAnswers(toolInput, map[string]string{key: answer})
 }
 
 // rawQuestionText is the unmodified text of question 1: the answers object is

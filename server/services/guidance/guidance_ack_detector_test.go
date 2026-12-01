@@ -226,9 +226,24 @@ func TestAckDetector_ShouldFailDeliveriesInterruptedByARestart(t *testing.T) {
 		ID: e.rowID, AskerSessionUUID: "s1", DeliveryRoute: domain.DeliveryRouteLiveKeystroke, DeliveryState: domain.DeliveryStatePending,
 	}}
 
-	e.det.FailInterruptedDeliveries(context.Background())
+	FailInterruptedDeliveries(context.Background(), e.store)
 
 	assert.Equal(t, []ackMove{{e.rowID, domain.DeliveryRouteLiveKeystroke, domain.DeliveryStateFailed}}, e.store.allMoves())
+}
+
+// The sweep is a boot step: a detector that is re-wired while attempts are live
+// must not fail their rows.
+func TestAckDetector_ShouldNotFailPendingRows_WhenItStarts(t *testing.T) {
+	e := newAckEnv(t)
+	e.store.sent = []*domain.GuidanceRequestData{{
+		ID: e.rowID, AskerSessionUUID: "s1", DeliveryRoute: domain.DeliveryRouteLiveKeystroke, DeliveryState: domain.DeliveryStatePending,
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	e.det.Run(ctx)
+
+	assert.Empty(t, e.store.allMoves())
 }
 
 // ackCards records where the question's notification cards were moved.

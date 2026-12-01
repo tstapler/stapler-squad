@@ -197,7 +197,7 @@ func TestClaim_ShouldExpire_WhenTheHolderNeverSettlesIt(t *testing.T) {
 	stale, res := s.Claim(key)
 	require.Equal(t, ClaimOK, res)
 
-	clock.Advance(pendingClaimTTL + time.Second)
+	clock.Advance(ClaimTTL + time.Second)
 	s.Register(testQuestion("s1", "q1"))
 
 	_, ok := s.Peek(key)
