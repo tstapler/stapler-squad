@@ -1,7 +1,7 @@
 name: Bazel upgrade canary
 
 # PROVISIONAL (Task 11.8a). Weekly and on demand: tries the latest Bazel 9.x patch and the latest stable
-# rules_go and gazelle from the BCR in a discarded checkout, runs the generated-independent subset, runs the pinned
+# rules_go and gazelle from the BCR in a discarded checkout, builds and tests the full graph, runs the pinned
 # macOS job, and opens an issue naming the first failing step. Nothing here pushes or edits the repo.
 # Action pins are SHAs (version in the trailing comment).
 on:
@@ -69,13 +69,16 @@ jobs:
         continue-on-error: true
         run: bazel mod tidy --lockfile_mode=update
 
-      - name: Build and test the generated-independent subset
-        id: subset
+      # Same HOME fixture and targets as bazel.yml's full-graph step.
+      - name: Build and test the full graph
+        id: full_graph
         continue-on-error: true
         run: |
-          sed 's#^#//#;s#$#/...#' tools/bzl/no-gen-packages.txt > "$RUNNER_TEMP/targets.txt"
+          mkdir -p "$RUNNER_TEMP/home"
+          printf '[user]\n\tname = Bazel Test\n\temail = test@example.invalid\n' > "$RUNNER_TEMP/home/.gitconfig"
           bazel test --config=ci --lockfile_mode=update --remote_upload_local_results=false --keep_going \
-            --target_pattern_file="$RUNNER_TEMP/targets.txt"
+            --test_env=HOME="$RUNNER_TEMP/home" --sandbox_writable_path="$RUNNER_TEMP/home" \
+            --test_env=GO_TEST_WRAP_TESTV=1 //...
 
       - name: Open an issue naming the first failing step
         if: always()
@@ -119,16 +122,17 @@ jobs:
           disk-cache: ${{ github.workflow }}-macos
           repository-cache: true
 
-      - name: Build and test the generated-independent subset
-        id: subset
+      # Same targets as bazel-macos.yml: the release binary and the darwin-tagged tests.
+      - name: Build the binary and test the darwin targets
+        id: darwin
         continue-on-error: true
         run: |
-          sed 's#^#//#;s#$#/...#' tools/bzl/no-gen-packages.txt > "$RUNNER_TEMP/targets.txt"
+          bazel build --config=ci --config=release --lockfile_mode=error //:stapler-squad
           bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false --keep_going \
-            --target_pattern_file="$RUNNER_TEMP/targets.txt"
+            --build_tests_only --test_tag_filters=darwin //...
 
       - name: Open an issue on failure
-        if: steps.subset.outcome == 'failure'
+        if: steps.darwin.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -137,6 +141,6 @@ jobs:
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number --jq length)
           if [ "$existing" = 0 ]; then
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" \
-              --body "First failing step: \`subset\`. Run: $RUN_URL. Runbook: docs/how-to/troubleshoot-bazel.md."
+              --body "First failing step: \`darwin\`. Run: $RUN_URL. Runbook: docs/how-to/troubleshoot-bazel.md."
           fi
           exit 1

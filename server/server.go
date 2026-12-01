@@ -1146,8 +1146,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Evict a destroyed session's tracker entry (pi-support Epic 4.2 MAJOR 1
 	// fix) -- session cannot import server/services directly (services
 	// already imports session), so this is the mirror-image of the resolver
-	// wiring just above: session.Instance.Destroy() calls this closure via
-	// session.SetPiExtensionHealthForgetter, and server.go is the one place
+	// wiring just above: instance.Instance.Destroy() calls this closure via
+	// pisession.SetPiExtensionHealthForgetter, and server.go is the one place
 	// that can wire the two packages together.
 	pisession.SetPiExtensionHealthForgetter(func(sessionID string) {
 		piHealthTracker.Forget(sessionID)
@@ -1489,7 +1489,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 
 	// One-time best-effort sweep of the launch-prompt temp-file cache
-	// (session/instance_tmux.go's promptArg). Instance.Destroy() and
+	// (session/launch's promptArg). Instance.Destroy() and
 	// promptFileCleanupDelay's timer both clean up individual files during
 	// normal operation; this sweep catches orphans left behind by a crash or
 	// an unclean shutdown.

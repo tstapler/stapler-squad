@@ -15,7 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 // toolOverHTTP runs a registered tool behind the real identity middleware, as
@@ -69,9 +69,9 @@ func TestWakeTools_should_RefuseForgedHeaderAndCrossSessionProof_WithZeroWrites(
 	}
 	attacks := map[string]map[string]string{
 		"forged uuid header, no proof":             {"X-Stapler-Session-UUID": "B"},
-		"garbage proof":                            {"X-Stapler-Session-UUID": "B", instance.MCPProofHeader: "ssqmcp1.zzzz"},
-		"session A's valid proof with B's uuid":    {"X-Stapler-Session-UUID": "B", instance.MCPProofHeader: proofs.HeaderValue("A")},
-		"valid proof of a session that is deleted": {"X-Stapler-Session-UUID": "gone", instance.MCPProofHeader: proofs.HeaderValue("gone")},
+		"garbage proof":                            {"X-Stapler-Session-UUID": "B", launch.MCPProofHeader: "ssqmcp1.zzzz"},
+		"session A's valid proof with B's uuid":    {"X-Stapler-Session-UUID": "B", launch.MCPProofHeader: proofs.HeaderValue("A")},
+		"valid proof of a session that is deleted": {"X-Stapler-Session-UUID": "gone", launch.MCPProofHeader: proofs.HeaderValue("gone")},
 	}
 	for tool, a := range args {
 		for name, headers := range attacks {
@@ -100,7 +100,7 @@ func TestWakeTools_should_Proceed_When_ProofMatchesTheClaimedSession(t *testing.
 		return mcpkit.NewIdentityMiddleware(next, proofs.Verify, func(id string) bool { return id == "A" })
 	}
 	r := newToolRig(t)
-	headers := map[string]string{"X-Stapler-Session-UUID": "A", instance.MCPProofHeader: proofs.HeaderValue("A")}
+	headers := map[string]string{"X-Stapler-Session-UUID": "A", launch.MCPProofHeader: proofs.HeaderValue("A")}
 
 	m := toolOverHTTP(t, r, mw, mcpkit.ToolScheduleWake, headers, map[string]any{"trigger_type": "at", "message": "m", "delay_minutes": float64(5)})
 
