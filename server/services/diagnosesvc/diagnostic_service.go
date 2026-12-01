@@ -159,7 +159,7 @@ func (d *DiagnosticService) DispatchDiagnose(
 // idle-status (autonomous.CheckNudgeEligible). No target, or no stuck reason to
 // key the cap on, means diagnose-only — nudgeAllowed is false, not an error.
 // The write-time pane-ownership re-verification
-// (session.VerifyPaneOwnershipBeforeWrite) happens later, immediately before
+// (instance.VerifyPaneOwnershipBeforeWrite) happens later, immediately before
 // the actual nudge write — see the diagnose_nudge_session MCP tool.
 func (d *DiagnosticService) evaluateNudgeEligibility(ctx context.Context, itemID string, stuckReason sessionv1.StuckReason, targetSessionUUID string) (allowed bool, disallowedReason string) {
 	if targetSessionUUID == "" {

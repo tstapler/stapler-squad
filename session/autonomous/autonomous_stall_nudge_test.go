@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudectl/claudectltest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 const (
@@ -51,8 +52,8 @@ func testNudgeSeams(inst *instance.Instance) nudgeSeams {
 	return nudgeSeams{
 		poll:     time.Millisecond,
 		tryLease: inst.TryTerminalWriteLease,
-		submit: func(ctx context.Context, i instance.PaneSubmitter, l *instance.HeldLease, content string, _, _ time.Duration) error {
-			return instance.SubmitDriverContent(ctx, i, l, content, time.Millisecond, 20*time.Millisecond)
+		submit: func(ctx context.Context, i writelease.PaneSubmitter, l *writelease.HeldLease, content string, _, _ time.Duration) error {
+			return writelease.SubmitDriverContent(ctx, i, l, content, time.Millisecond, 20*time.Millisecond)
 		},
 	}
 }
@@ -137,7 +138,7 @@ func TestNudgeStalledAutonomousSession_NotIdle_ClaimUntouched(t *testing.T) {
 	require.ErrorIs(t, err, ErrNudgeTargetNotIdle)
 	assert.Zero(t, cc.calls.Load())
 	assert.Empty(t, pm.recorded())
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-2
@@ -145,17 +146,17 @@ func TestNudgeStalledAutonomousSession_LeaseBusy_ClaimUntouched(t *testing.T) {
 	t.Parallel()
 	pm := &fakeSendKeysProcessManager{}
 	inst := newNudgeWriterInstance(t, nudgeTestIdlePane, pm)
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 	cc := &claimCounter{granted: true}
 
 	err := nudgeStalledWith(context.Background(), inst, cc.claim, testNudgeSeams(inst))
 
-	require.ErrorIs(t, err, instance.ErrLeaseBusy)
+	require.ErrorIs(t, err, writelease.ErrLeaseBusy)
 	assert.Zero(t, cc.calls.Load())
 	assert.Empty(t, pm.recorded())
 	held.Release()
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-3
@@ -170,7 +171,7 @@ func TestNudgeStalledAutonomousSession_ClaimLost_ReleasesLeaseNoWrite(t *testing
 	require.ErrorIs(t, err, ErrNudgeSlotUnavailable)
 	assert.EqualValues(t, 1, cc.calls.Load())
 	assert.Empty(t, pm.recorded())
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-4
@@ -198,7 +199,7 @@ func TestNudgeStalledAutonomousSession_RefusesNonActiveArchivedPaused(t *testing
 			assert.NotErrorIs(t, err, ErrNudgeTargetNotIdle)
 			assert.Zero(t, cc.calls.Load())
 			assert.Empty(t, pm.recorded())
-			instance.AssertLeaseFree(t, inst)
+			writelease.AssertLeaseFree(t, inst)
 		})
 	}
 }
@@ -213,7 +214,7 @@ func TestNudgeStalledAutonomousSession_CancelMidSettle_NoWriteNoLeaseNoClaim(t *
 	var leaseTaken atomic.Int32
 	seams := testNudgeSeams(inst)
 	seams.settleWindow = time.Hour
-	seams.tryLease = func(w string) (*instance.HeldLease, bool) {
+	seams.tryLease = func(w string) (*writelease.HeldLease, bool) {
 		leaseTaken.Add(1)
 		return inst.TryTerminalWriteLease(w)
 	}
@@ -225,7 +226,7 @@ func TestNudgeStalledAutonomousSession_CancelMidSettle_NoWriteNoLeaseNoClaim(t *
 	assert.Empty(t, pm.recorded())
 	assert.Zero(t, leaseTaken.Load())
 	assert.Zero(t, cc.calls.Load())
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-6: Err() passes inside the gate, then reports cancelled before the lease.
@@ -236,7 +237,7 @@ func TestNudgeStalledAutonomousSession_CancelAfterGateBeforeLease(t *testing.T) 
 	cc := &claimCounter{granted: true}
 	var leaseTaken atomic.Int32
 	seams := testNudgeSeams(inst)
-	seams.tryLease = func(w string) (*instance.HeldLease, bool) {
+	seams.tryLease = func(w string) (*writelease.HeldLease, bool) {
 		leaseTaken.Add(1)
 		return inst.TryTerminalWriteLease(w)
 	}
@@ -248,7 +249,7 @@ func TestNudgeStalledAutonomousSession_CancelAfterGateBeforeLease(t *testing.T) 
 	assert.Empty(t, pm.recorded())
 	assert.Zero(t, leaseTaken.Load())
 	assert.Zero(t, cc.calls.Load())
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-7: an unconfirmed submit keeps the slot (the row count stays
@@ -266,12 +267,12 @@ func TestNudgeStalledAutonomousSession_SubmitNotConfirmed_UncertainNoRefund(t *t
 	err := nudgeStalledWith(ctx, inst, claim, testNudgeSeams(inst))
 
 	require.ErrorIs(t, err, domain.ErrNudgeSubmitUncertain)
-	require.ErrorIs(t, err, instance.ErrSubmitNotConfirmed)
+	require.ErrorIs(t, err, writelease.ErrSubmitNotConfirmed)
 	rows, findErr := storage.FindOpenStuckStates(ctx)
 	require.NoError(t, findErr)
 	require.Len(t, rows, 1)
 	assert.Equal(t, int32(1), rows[0].DiagnoseNudgeCount, "no refund after an uncertain delivery")
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-8
@@ -286,7 +287,7 @@ func TestNudgeStalledAutonomousSession_FailureAfterTextSent_Uncertain(t *testing
 	require.ErrorIs(t, err, domain.ErrNudgeSubmitUncertain)
 	require.ErrorIs(t, err, errTestSendKeysFailure)
 	assert.Equal(t, []string{autonomousStallNudgeText}, pm.recorded())
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // NDG-9
@@ -302,8 +303,8 @@ func TestAutonomousStallNudgeText_ExactBytes(t *testing.T) {
 
 	require.NoError(t, nudgeStalledWith(context.Background(), inst, cc.claim, testNudgeSeams(inst)))
 
-	assert.Equal(t, []string{want, instance.EnterKeySequence}, pm.recorded())
-	instance.AssertLeaseFree(t, inst)
+	assert.Equal(t, []string{want, writelease.EnterKeySequence}, pm.recorded())
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // Status can change between the first check and the lease; the claim must not run.
@@ -313,7 +314,7 @@ func TestNudgeStalledAutonomousSession_StatusChangesWhileTakingLease_ClaimUntouc
 	inst := newNudgeWriterInstance(t, nudgeTestIdlePane, pm)
 	cc := &claimCounter{granted: true}
 	seams := testNudgeSeams(inst)
-	seams.tryLease = func(w string) (*instance.HeldLease, bool) {
+	seams.tryLease = func(w string) (*writelease.HeldLease, bool) {
 		lease, ok := inst.TryTerminalWriteLease(w)
 		inst.ForceStatus(domain.Paused)
 		return lease, ok
@@ -324,5 +325,5 @@ func TestNudgeStalledAutonomousSession_StatusChangesWhileTakingLease_ClaimUntouc
 	require.ErrorIs(t, err, ErrNudgeSessionNotActive)
 	assert.Zero(t, cc.calls.Load())
 	assert.Empty(t, pm.recorded())
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }

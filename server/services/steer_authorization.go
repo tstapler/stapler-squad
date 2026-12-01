@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/services/access"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // steerAuthKind names which decision produced a steerAuthorization.
@@ -43,16 +44,16 @@ var (
 
 // verify refuses a zero token, a token for another instance and a lease bound
 // to another instance. It has no side effects.
-func (a steerAuthorization) verify(inst *instancepkg.Instance, lease *instancepkg.HeldLease) error {
+func (a steerAuthorization) verify(inst *instancepkg.Instance, lease *writelease.HeldLease) error {
 	switch {
 	case a.kind == steerAuthNone || a.instanceUUID == "":
 		return errSteerNoAuthorization
 	case inst == nil || a.instanceUUID != inst.LeaseOwnerUUID():
 		return errSteerAuthTargetDiffer
 	case lease == nil || lease.OwnerUUID() == "":
-		return instancepkg.ErrNoLease
+		return writelease.ErrNoLease
 	case lease.OwnerUUID() != inst.LeaseOwnerUUID():
-		return instancepkg.ErrLeaseMismatch
+		return writelease.ErrLeaseMismatch
 	}
 	return nil
 }
@@ -131,9 +132,9 @@ func (s *SessionService) decideSteerAccess(ctx context.Context, req connect.AnyR
 // the write lease once and hands it to steerAuthorized with a token that
 // decideSteerAccess built for this instance.
 func (s *SessionService) steerUnderLease(ctx context.Context, auth steerAuthorization, instance *instancepkg.Instance, message string) error {
-	lease, ok := instance.TryTerminalWriteLease(instancepkg.LeaseWriterSteer)
+	lease, ok := instance.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
-		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, instancepkg.ErrLeaseBusy)
+		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
 	return s.steerAuthorized(ctx, auth, lease, instance, message)
 }
@@ -142,9 +143,9 @@ func (s *SessionService) steerUnderLease(ctx context.Context, auth steerAuthoriz
 // the guarded-steer family). Their access is pinned by the guard set instead of
 // decided per request, so it alone builds the internal kind.
 func (s *SessionService) steerInternal(ctx context.Context, instance *instancepkg.Instance, message string) error {
-	lease, ok := instance.TryTerminalWriteLease(instancepkg.LeaseWriterSteer)
+	lease, ok := instance.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
-		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, instancepkg.ErrLeaseBusy)
+		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
 	return s.steerAuthorized(ctx, internalSteerAuthorization(instance), lease, instance, message)
 }
@@ -159,7 +160,7 @@ func (s *SessionService) steerInternal(ctx context.Context, instance *instancepk
 // Returns only plain fmt.Errorf-wrapped errors, never connect.NewError, since
 // SteerActiveSession calls this in-process from BacklogService; UpdateSession is
 // the sole caller that translates the error into a connect.Code.
-func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthorization, lease *instancepkg.HeldLease, instance *instancepkg.Instance, message string) error {
+func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthorization, lease *writelease.HeldLease, instance *instancepkg.Instance, message string) error {
 	if err := auth.verify(instance, lease); err != nil {
 		lease.Release()
 		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, err)
@@ -197,12 +198,12 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 	}
 
 	// Non-autonomous sessions get the same PTY send primitive the MCP
-	// steer_session tool falls back to (session.SubmitContentWithEnter,
+	// steer_session tool falls back to (writelease.SubmitContentWithEnter,
 	// bounded with a generous timeout so a browser click against a
 	// wedged/dead session can't hang this goroutine forever) — content and
 	// the submit keystroke travel as two separate SendKeys writes (BUG-031),
 	// never concatenated.
-	if err := instancepkg.SubmitContentWithEnter(ctx, instance, lease, message); err != nil {
+	if err := writelease.SubmitContentWithEnter(ctx, instance, lease, message); err != nil {
 		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, err)
 	}
 	s.notifySteerSent(instance, message)
@@ -211,6 +212,6 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 
 // steerBacklogLinked is the O7 chain's hand-off to steerAuthorized: the token
 // is built here, in the one file that constructs them, from a resolved link.
-func (s *SessionService) steerBacklogLinked(ctx context.Context, link BacklogReviewLink, lease *instancepkg.HeldLease, message string) error {
+func (s *SessionService) steerBacklogLinked(ctx context.Context, link BacklogReviewLink, lease *writelease.HeldLease, message string) error {
 	return s.steerAuthorized(ctx, backlogLinkAuthorization(link), lease, link.inst, message)
 }

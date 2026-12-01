@@ -15,13 +15,14 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func leaseTestInstance(t *testing.T, title string) (*instance.Instance, *steerRecordingPM) {
 	t.Helper()
 	pm := &steerRecordingPM{}
 	inst := instance.NewStartedInstanceForTest(t, title, pm)
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	return inst, pm
 }
 
@@ -30,17 +31,17 @@ func leaseTestInstance(t *testing.T, title string) (*instance.Instance, *steerRe
 func TestSteerInstance_ShouldReturnRetryableBusyWithZeroWrites_WhenTheLeaseIsHeld(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	inst, pm := leaseTestInstance(t, "steer-lease")
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 
 	err := fix.svc.steerInternal(context.Background(), inst, "fix it")
-	require.ErrorIs(t, err, instance.ErrLeaseBusy)
+	require.ErrorIs(t, err, writelease.ErrLeaseBusy)
 	assert.Empty(t, pm.writes())
 
 	held.Release()
 	require.NoError(t, fix.svc.steerInternal(context.Background(), inst, "fix it"))
-	assert.Equal(t, []string{"fix it", instance.EnterKeySequence}, pm.writes())
-	instance.AssertLeaseFree(t, inst)
+	assert.Equal(t, []string{"fix it", writelease.EnterKeySequence}, pm.writes())
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // A held lease is SteerBusy with no failure cooldown, so the same signature
@@ -50,7 +51,7 @@ func TestSteerInstanceGuarded_ShouldReturnSteerBusyWithoutFailureCooldown_WhenTh
 	inst, pm := leaseTestInstance(t, "guarded-lease")
 	fix.svc.guardedSteer.ready = func(*instance.Instance) notReadyReason { return notReadyNone }
 	fix.svc.guardedSteer.verifyPane = func(context.Context, *instance.Instance) error { return nil }
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 
 	out, err := fix.svc.SteerInstanceGuarded(context.Background(), inst, "sigA", "msg")
@@ -81,7 +82,7 @@ func newLeaseTerminalService(t *testing.T, insts ...*instance.Instance) *session
 func TestWriteToSession_ShouldReturnFailedPreconditionWithZeroWrites_WhenTheLeaseIsHeldAndWriteWhenTheFlagIsOff(t *testing.T) {
 	inst, pm := leaseTestInstance(t, "wts-lease")
 	ts := newLeaseTerminalService(t, inst)
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 
 	_, err := ts.WriteToSession(context.Background(), writeToSessionReq("wts-lease"))
@@ -90,19 +91,19 @@ func TestWriteToSession_ShouldReturnFailedPreconditionWithZeroWrites_WhenTheLeas
 	assert.Empty(t, pm.writes())
 
 	// Flag off: non-exclusive leases, so the write proceeds exactly as before.
-	flag := &instance.LeaseFlag{}
+	flag := &writelease.LeaseFlag{}
 	flag.SetEnabled(false)
 	inst.SetLeaseFlag(flag)
 	_, err = ts.WriteToSession(context.Background(), writeToSessionReq("wts-lease"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ls", instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{"ls", writelease.EnterKeySequence}, pm.writes())
 
 	held.Release()
 	flag.SetEnabled(true)
 	_, err = ts.WriteToSession(context.Background(), writeToSessionReq("wts-lease"))
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
-		l, free := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		l, free := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		if free {
 			l.Release()
 		}

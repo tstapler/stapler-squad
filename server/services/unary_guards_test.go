@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // Story 5.2 unary guards: a hidden (background) session is read-only for the UI
@@ -37,11 +38,11 @@ func TestWriteToSession_ShouldReturnFailedPreconditionWhenHiddenAndSucceedWhenVi
 	_, err := ts.WriteToSession(context.Background(), writeToSessionReq("wts-hidden"))
 	requireReadOnlyRefusal(t, err, "hidden")
 	assert.Empty(t, hidden.pm.writes())
-	instance.AssertLeaseFree(t, hidden.inst)
+	writelease.AssertLeaseFree(t, hidden.inst)
 
 	_, err = ts.WriteToSession(context.Background(), writeToSessionReq("wts-visible"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ls", instance.EnterKeySequence}, visible.pm.writes())
+	assert.Equal(t, []string{"ls", writelease.EnterKeySequence}, visible.pm.writes())
 }
 
 // T-RO-13
