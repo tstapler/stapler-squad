@@ -1604,6 +1604,41 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     }
   };
 
+  const showPasteError = useCallback((msg: string) => {
+    if (pasteErrorTimerRef.current) clearTimeout(pasteErrorTimerRef.current);
+    setPasteError(msg);
+    pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
+  }, []);
+
+  // Upload a pasted image and inject the returned server-side path.
+  const uploadPastedImage = useCallback(async (blob: Blob, contentType: string) => {
+    try {
+      // Strip the "data:image/...;base64," prefix
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve((reader.result as string).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const resp = await fetch(`${baseUrl}/upload/file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: base64, contentType }),
+      });
+      if (resp.ok) {
+        const { path } = await resp.json();
+        handleTerminalData(path);
+      } else {
+        const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
+        console.warn('[TerminalOutput] Image upload failed:', msg);
+        showPasteError('Upload failed');
+      }
+    } catch (err) {
+      console.warn('[TerminalOutput] Image upload failed:', err);
+      showPasteError('Upload failed');
+    }
+  }, [baseUrl, handleTerminalData, showPasteError]);
+
   // Read from clipboard and inject into the terminal.
   // Text is sent directly; images are uploaded to the server and the resulting
   // file path is inserted so the terminal process (e.g. Claude Code) can read
@@ -1616,30 +1651,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         for (const item of items) {
           const imageType = item.types.find(t => t.startsWith('image/'));
           if (imageType) {
-            const blob = await item.getType(imageType);
-            // Convert to base64 (strip the "data:image/...;base64," prefix)
-            const base64 = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve((reader.result as string).split(',')[1]);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
-            const uploadUrl = `${baseUrl}/upload/file`;
-            const resp = await fetch(uploadUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ data: base64, contentType: imageType }),
-            });
-            if (resp.ok) {
-              const { path } = await resp.json();
-              handleTerminalData(path);
-            } else {
-              const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
-              console.warn('[TerminalOutput] Image upload failed:', msg);
-              if (pasteErrorTimerRef.current) clearTimeout(pasteErrorTimerRef.current);
-              setPasteError('Upload failed');
-              pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
-            }
+            await uploadPastedImage(await item.getType(imageType), imageType);
             return;
           }
           if (item.types.includes('text/plain')) {
@@ -1660,7 +1672,25 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       setPasteError('Clipboard access denied');
       pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
     }
-  }, [handleTerminalData, baseUrl]);
+  }, [handleTerminalData, uploadPastedImage]);
+
+  // Keyboard paste (Cmd+V, Ctrl+Shift+V, soft-keyboard paste) fires a DOM paste
+  // event that carries the clipboard synchronously. xterm and the mobile input
+  // textarea drop image-only pastes, so intercept them here, before they reach
+  // xterm. Text pastes fall through untouched.
+  const handleKeyboardPaste = useCallback((e: React.ClipboardEvent) => {
+    if (readOnly) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageItem = Array.from(items).find(
+      (it) => it.kind === 'file' && it.type.startsWith('image/'),
+    );
+    const blob = imageItem?.getAsFile();
+    if (!imageItem || !blob) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void uploadPastedImage(blob, imageItem.type);
+  }, [readOnly, uploadPastedImage]);
 
   const handleScrollToBottom = () => {
     if (xtermRef.current?.terminal) {
@@ -2271,6 +2301,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         className={styles.terminal}
         ref={terminalContainerRef}
         {...dropHandlers}
+        onPasteCapture={handleKeyboardPaste}
         data-testid="terminal-drop-zone"
       >
         {isDragOver && (

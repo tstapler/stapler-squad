@@ -25,47 +25,13 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
-
-// livenessDefinitionToProto converts a session.LivenessDefinitionRecord
-// (the no_ent_in_services-lint-compliant DTO — see that type's doc comment)
-// to its proto representation. Nullable ms/count fields not applicable to
-// the record's Kind are left at their proto zero value.
-func livenessDefinitionToProto(row *liveness.LivenessDefinitionRecord) *sessionv1.LivenessDefinition {
-	msg := &sessionv1.LivenessDefinition{
-		Id:        row.ID.String(),
-		StageSlug: row.StageSlug,
-		Kind:      row.Kind,
-		Enabled:   row.Enabled,
-		CreatedAt: timestamppb.New(row.CreatedAt),
-		UpdatedAt: timestamppb.New(row.UpdatedAt),
-	}
-	if row.PipelineMode != nil {
-		msg.PipelineMode = row.PipelineMode
-	}
-	if row.ExpectedDurationMs != nil {
-		msg.ExpectedDurationMs = *row.ExpectedDurationMs
-	}
-	if row.StalenessMarginMs != nil {
-		msg.StalenessMarginMs = *row.StalenessMarginMs
-	}
-	if row.MaxNoProgressDurationMs != nil {
-		msg.MaxNoProgressDurationMs = *row.MaxNoProgressDurationMs
-	}
-	if row.CycleThreshold != nil {
-		msg.CycleThreshold = *row.CycleThreshold
-	}
-	if row.CycleLookbackMs != nil {
-		msg.CycleLookbackMs = *row.CycleLookbackMs
-	}
-	return msg
-}
 
 // invalidateLivenessCache refreshes s.livenessEngine's cache after a successful
 // Create/Update/Delete; a failure never fails the RPC.
@@ -159,7 +125,7 @@ func (s *BacklogService) CreateLivenessDefinition(
 	s.invalidateLivenessCache(ctx, row.ID.String())
 
 	return connect.NewResponse(&sessionv1.CreateLivenessDefinitionResponse{
-		Item: livenessDefinitionToProto(row),
+		Item: backlogproto.LivenessDefinitionToProto(row),
 	}), nil
 }
 
@@ -218,7 +184,7 @@ func (s *BacklogService) UpdateLivenessDefinition(
 	s.invalidateLivenessCache(ctx, req.Msg.Id)
 
 	return connect.NewResponse(&sessionv1.UpdateLivenessDefinitionResponse{
-		Item: livenessDefinitionToProto(row),
+		Item: backlogproto.LivenessDefinitionToProto(row),
 	}), nil
 }
 
@@ -292,7 +258,7 @@ func (s *BacklogService) GetLivenessDefinition(
 	}
 
 	return connect.NewResponse(&sessionv1.GetLivenessDefinitionResponse{
-		Item: livenessDefinitionToProto(row),
+		Item: backlogproto.LivenessDefinitionToProto(row),
 	}), nil
 }
 
@@ -314,7 +280,7 @@ func (s *BacklogService) ListLivenessDefinitions(
 
 	items := make([]*sessionv1.LivenessDefinition, len(rows))
 	for i, row := range rows {
-		items[i] = livenessDefinitionToProto(row)
+		items[i] = backlogproto.LivenessDefinitionToProto(row)
 	}
 
 	return connect.NewResponse(&sessionv1.ListLivenessDefinitionsResponse{

@@ -8,7 +8,6 @@ package backlogsvc
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -16,20 +15,19 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/backlogaux"
-	"github.com/tstapler/stapler-squad/session/backlogstore"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
@@ -39,7 +37,6 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
-	"github.com/tstapler/stapler-squad/session/backlog/stuck"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
@@ -828,417 +825,6 @@ func (s *BacklogService) isEnterpriseGitHubURL(input string) bool {
 	return instance.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
 }
 
-// itemSessionToProto converts an ItemSessionSummary to its proto representation.
-// costFor, if non-nil, is called with the tmux session UUID to populate EstimatedCostUsd.
-func itemSessionToProto(is backlogdto.ItemSessionSummary, costFor func(tmuxUUID string) float64) *sessionv1.ItemSession {
-	p := &sessionv1.ItemSession{
-		Id:          is.ID,
-		SessionUuid: is.SessionUUID,
-		SessionRole: is.Role,
-		// #nosec G115 -- git commit count for a single session's worktree, bounded
-		// by realistic repo activity during one session's lifetime.
-		CommitCountSinceSpawn:    int32(is.CommitCountSinceSpawn),
-		LastCommitMessage:        is.LastCommitMessage,
-		CreatedAt:                timestamppb.New(is.CreatedAt),
-		PipelineModeSnapshot:     is.PipelineModeSnapshot,
-		PipelineModeSnapshotHash: is.PipelineModeSnapshotHash,
-		ResolvedProgram:          is.ResolvedProgram,
-		ResolvedModel:            is.ResolvedModel,
-		ExecutorSnapshotHash:     is.ExecutorSnapshotHash,
-		ConfiguredProgram:        is.ConfiguredProgram,
-		ExecutorFallbackReason:   is.ExecutorFallbackReason,
-		CostPriced:               is.CostPriced,
-		EndReason:                is.EndReason,
-		FailureCapturePath:       is.FailureCapturePath,
-		ErrorDetail:              is.ErrorDetail,
-		ClaimantHostId:           is.ClaimantHostID,
-		BaseCommitSha:            is.BaseCommitSha,
-	}
-	if is.StartedAt != nil {
-		p.StartedAt = timestamppb.New(*is.StartedAt)
-	}
-	if is.EndedAt != nil {
-		p.EndedAt = timestamppb.New(*is.EndedAt)
-	}
-	if is.LastCommitAt != nil {
-		p.LastCommitAt = timestamppb.New(*is.LastCommitAt)
-	}
-	if is.LastFileTouchAt != nil {
-		p.LastFileTouchAt = timestamppb.New(*is.LastFileTouchAt)
-	}
-	// Populate the review verdict when it was eagerly loaded.
-	if rv := is.ReviewVerdict; rv != nil {
-		p.ReviewVerdict = &sessionv1.ReviewVerdict{
-			Id:             rv.ID,
-			OverallOutcome: rv.OverallOutcome,
-			Summary:        rv.Summary,
-			// #nosec G115 -- token count for one review's diff, bounded by realistic
-			// diff/LLM-context sizes, nowhere near int32 range.
-			DiffTokenCount: int32(rv.DiffTokenCount),
-			DiffTruncated:  rv.DiffTruncated,
-			OverrideBy:     rv.OverrideBy,
-			OverrideReason: rv.OverrideReason,
-			CreatedAt:      timestamppb.New(rv.CreatedAt),
-		}
-		if rv.OverrideAt != nil {
-			p.ReviewVerdict.OverrideAt = timestamppb.New(*rv.OverrideAt)
-		}
-		// Deserialize per-criterion verdicts from JSON storage.
-		if rv.PerCriterion != "" {
-			var cvs []domain.CriterionVerdict
-			if jsonErr := json.Unmarshal([]byte(rv.PerCriterion), &cvs); jsonErr == nil {
-				p.ReviewVerdict.PerCriterion = make([]*sessionv1.CriterionVerdict, len(cvs))
-				for i, cv := range cvs {
-					p.ReviewVerdict.PerCriterion[i] = &sessionv1.CriterionVerdict{
-						// #nosec G115 -- index into one backlog item's acceptance-criteria
-						// list, bounded by realistic AC list length (a handful of entries).
-						CriterionIndex: int32(cv.CriterionIndex),
-						Outcome:        string(cv.Outcome),
-						Evidence:       cv.Evidence,
-						FailureClass:   string(cv.FailureClass),
-						ProposedWaiver: cv.ProposedWaiver,
-					}
-				}
-			}
-		}
-	}
-	// Populate triage result when stored as JSON in ItemSession.TriageResult.
-	if is.TriageResult != "" {
-		var tr triageResultJSON
-		if jsonErr := json.Unmarshal([]byte(is.TriageResult), &tr); jsonErr != nil {
-			log.WarningLog().Printf("[itemSessionToProto] invalid triage_result JSON for session %s: %v", is.ID, jsonErr)
-		} else {
-			suggs := make([]*sessionv1.TriageSuggestion, len(tr.Suggestions))
-			for i, sg := range tr.Suggestions {
-				suggs[i] = &sessionv1.TriageSuggestion{Text: sg.Text, Rationale: sg.Rationale}
-			}
-			tasks := make([]*sessionv1.TriageTask, len(tr.Tasks))
-			for i, t := range tr.Tasks {
-				tasks[i] = &sessionv1.TriageTask{Text: t.Text, Estimate: t.Estimate, Category: t.Category}
-			}
-			// ClarifyingQuestions: MCP-submitted results store them as a top-level field.
-			// Headless triage embeds questions as suggestions with rationale="question".
-			// Derive from both sources so both paths populate the proto field correctly.
-			clarifying := tr.ClarifyingQuestions
-			for _, sg := range tr.Suggestions {
-				if sg.Rationale == "question" {
-					clarifying = append(clarifying, sg.Text)
-				}
-			}
-			p.TriageResult = &sessionv1.TriageResult{
-				Summary:             tr.Summary,
-				Suggestions:         suggs,
-				ClarifyingQuestions: clarifying,
-				Tasks:               tasks,
-				// #nosec G115 -- triage rework iteration counter, bounded by the small
-				// configurable rework cap (config.MaxAutoReworkIterationsOrDefault, default 5).
-				Iteration: int32(tr.Iteration),
-				Feedback:  tr.Feedback,
-			}
-		}
-	}
-	if dr, ok := backlogstore.ParseDiagnoseResult(is.DiagnoseResult); ok {
-		p.DiagnoseResult = &sessionv1.DiagnoseResult{
-			Outcome: dr.Outcome, Summary: dr.Summary, FiledItemId: dr.FiledItemID,
-			DiagnosedAt: timestamppb.New(dr.DiagnosedAt),
-		}
-	}
-	if costFor != nil && is.SessionUUID != "" {
-		p.EstimatedCostUsd = costFor(is.SessionUUID)
-	}
-	// Fall back to the persisted cost for headless sessions where live lookup returns 0.
-	if p.EstimatedCostUsd == 0 && is.EstimatedCostUsd > 0 {
-		p.EstimatedCostUsd = is.EstimatedCostUsd
-	}
-	return p
-}
-
-// triageResultJSON is the JSON shape stored by submit_triage_result and read back
-// by itemSessionToProto. Uses canonical session.TriageSuggestion / session.TriageTask
-// to keep the schema in sync across the MCP tool, headless path, and proto conversion.
-type triageResultJSON struct {
-	Summary             string                      `json:"summary"`
-	Suggestions         []pipeline.TriageSuggestion `json:"suggestions"`
-	ClarifyingQuestions []string                    `json:"clarifying_questions,omitempty"`
-	Tasks               []pipeline.TriageTask       `json:"tasks,omitempty"`
-	Iteration           int                         `json:"iteration,omitempty"`
-	Feedback            string                      `json:"feedback,omitempty"`
-}
-
-// backlogItemSummaryToProto maps a BacklogItemSummary to the proto BacklogItem message.
-// Used by ListBacklogItems to avoid over-hydrating description/plan fields.
-// engine must be the caller's s.engine (see allowedTransitionStrings); no
-// per-item StageConfigSnapshot fallback is passed here — unlike
-// backlogItemToProto, BacklogItemSummary doesn't carry StatusEvents (that's
-// the whole point of the "summary" — avoid over-hydration), so
-// BuildStageConfigSnapshotFallback has nothing to reconstruct from.
-func backlogItemSummaryToProto(item *backlogdto.BacklogItemSummary, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
-	p := &sessionv1.BacklogItem{
-		Id:                 item.ID,
-		PublicId:           item.PublicIDRaw,
-		IsIntegrationChild: item.IsIntegrationChild,
-		IntegrationChildId: item.IntegrationChildID,
-		Title:              item.Title,
-		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
-		Priority:   int32(item.Priority),
-		Status:     string(item.Status),
-		RepoPath:   item.RepoPath,
-		Notes:      item.Notes,
-		ExternalId: item.ExternalID,
-		Labels:     item.Labels,
-		PrUrl:      item.PrURL,
-		// #nosec G115 -- pr_number is a GitHub PR number; production writers store it
-		// from a *int32 RPC field, structurally bounded well under int32 range.
-		PrNumber:           int32(item.PrNumber),
-		CreatedAt:          timestamppb.New(item.CreatedAt),
-		UpdatedAt:          timestamppb.New(item.UpdatedAt),
-		AllowedTransitions: allowedTransitionStrings(engine, item.Status, nil),
-		// Plan-gating fields: board/list-view cards derive their primary
-		// action (getAvailableActions in itemActions.ts) from
-		// SkipPlanning/PlanApproved/PlanArtifactsPath directly, so this
-		// "lightweight" summary must carry them too, not just GetBacklogItem's
-		// full backlogItemToProto — omitting them here silently zero-valued
-		// PlanArtifactsPath for any item whose data reached the client via
-		// ListBacklogItems (or a WatchBacklogItems reconnect resync, which
-		// shares this same conversion), flipping a ready item with an
-		// approved-pending plan to show "Trigger Triage" instead of "Approve
-		// Plan". Same class of gap as AllowedTransitions (#585).
-		SkipPlanning:        item.SkipPlanning,
-		PlanApproved:        item.PlanApproved,
-		PlanArtifactsPath:   item.PlanArtifactsPath,
-		PlanRejectionReason: item.PlanRejectionReason,
-	}
-	p.PluginId = item.SourcePluginID
-	p.HasPendingGuidanceRequests = item.HasPendingGuidanceRequests
-	if item.ExternalURL != "" {
-		p.ExternalUrl = &item.ExternalURL
-	}
-	if item.ArchivedAt != nil {
-		p.ArchivedAt = timestamppb.New(*item.ArchivedAt)
-	}
-	if item.AcceptanceCriteria != "" {
-		criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-		if err == nil {
-			protoAC := make([]*sessionv1.AcCriterion, len(criteria))
-			for i, c := range criteria {
-				protoAC[i] = &sessionv1.AcCriterion{
-					// #nosec G115 -- index into one backlog item's acceptance-criteria
-					// list, bounded by realistic AC list length (a handful of entries).
-					Index:  int32(c.Index),
-					Text:   c.Text,
-					Status: string(c.Status),
-
-					WaiverReason: c.WaiverReason,
-					WaivedBy:     c.WaivedBy,
-					WaivedAt:     c.WaivedAt,
-				}
-			}
-			p.AcceptanceCriteria = protoAC
-		}
-	}
-	if len(item.ItemSessions) > 0 {
-		protoSessions := make([]*sessionv1.ItemSession, len(item.ItemSessions))
-		var totalCost float64
-		for i, is := range item.ItemSessions {
-			ps := itemSessionToProto(is, costFor)
-			protoSessions[i] = ps
-			totalCost += ps.EstimatedCostUsd
-		}
-		p.ItemSessions = protoSessions
-		p.TotalEstimatedCostUsd = totalCost
-	}
-	return p
-}
-
-// allowedTransitionStrings returns the string form of
-// engine.AllowedTransitions(from, fallback), for BacklogItem.allowed_transitions.
-// engine must be the caller's real, request-scoped s.engine (not a hardcoded
-// DefaultWorkflowEngine) so a CUSTOM-stage item gets its actual configured
-// transitions rather than an empty slice (#585) — see the docstrings on
-// backlogItemToProto/backlogItemSummaryToProto below for how fallback is
-// derived per caller.
-func allowedTransitionStrings(engine domain.WorkflowEngine, from domain.BacklogStatus, fallback *domain.StageConfigSnapshot) []string {
-	targets := engine.AllowedTransitions(from, fallback)
-	out := make([]string, len(targets))
-	for i, t := range targets {
-		out[i] = string(t)
-	}
-	return out
-}
-
-// backlogItemToProto maps a BacklogItemData to the proto BacklogItem message.
-// engine must be the caller's s.engine — see allowedTransitionStrings.
-func backlogItemToProto(item *backlogdto.BacklogItemData, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
-	p := &sessionv1.BacklogItem{
-		WorkflowSuggestions: workflowSuggestionsToProto(backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions)),
-		Id:                  item.ID,
-		IsIntegrationChild:  item.IsIntegrationChild,
-		IntegrationChildId:  item.IntegrationChildID,
-		Title:               item.Title,
-		Description:         item.Description,
-		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
-		Priority:            int32(item.Priority),
-		Status:              item.Status,
-		RepoPath:            item.RepoPath,
-		SkipReviewGate:      item.SkipReviewGate,
-		SkipPlanning:        item.SkipPlanning,
-		AutoSpawnSession:    item.AutoSpawnSession,
-		AutoCreatePr:        item.AutoCreatePR,
-		AutoApprovePlan:     item.AutoApprovePlan,
-		PipelineMode:        &item.PipelineMode,
-		Category:            &item.Category,
-		PlanApproved:        item.PlanApproved,
-		PlanArtifactsPath:   item.PlanArtifactsPath,
-		PlanRejectionReason: item.PlanRejectionReason,
-		Notes:               item.Notes,
-		ExternalId:          item.ExternalID,
-		Labels:              item.Labels,
-		SourceId:            item.SourceID,
-		PrUrl:               item.PrURL,
-		// #nosec G115 -- pr_number is a GitHub PR number; production writers store it
-		// from a *int32 RPC field, structurally bounded well under int32 range.
-		PrNumber:           int32(item.PrNumber),
-		CreatedAt:          timestamppb.New(item.CreatedAt),
-		UpdatedAt:          timestamppb.New(item.UpdatedAt),
-		AllowedTransitions: allowedTransitionStrings(engine, domain.BacklogStatus(item.Status), backlogdto.BuildStageConfigSnapshotFallback(item)),
-		DuplicateRef:       duplicateRefPending(item),
-		DuplicatePending:   duplicateRefPending(item) != "",
-		PublicId:           item.PublicIDRaw,
-	}
-	p.PluginId = item.SourcePluginID
-	p.HasPendingGuidanceRequests = item.HasPendingGuidanceRequests
-	if item.ExternalURL != "" {
-		p.ExternalUrl = &item.ExternalURL
-	}
-	p.ClaimingHostId = item.ClaimingHostID
-	if item.BaseBranch != "" {
-		p.BaseBranch = &item.BaseBranch
-	}
-	if item.PlanApprovedAt != nil {
-		p.PlanApprovedAt = timestamppb.New(*item.PlanApprovedAt)
-	}
-	if item.PlanRejectedAt != nil {
-		p.PlanRejectedAt = timestamppb.New(*item.PlanRejectedAt)
-	}
-	if item.ArchivedAt != nil {
-		p.ArchivedAt = timestamppb.New(*item.ArchivedAt)
-	}
-	if item.ReworkCapOverride != nil {
-		// #nosec G115 -- rework_cap_override is only ever set from a *int32 RPC field
-		// (backlog_service_lifecycle.go's int(*req.Msg.ReworkCapOverride)), so this
-		// int -> int32 round trip cannot lose information.
-		override := int32(*item.ReworkCapOverride)
-		p.ReworkCapOverride = &override
-	}
-	if item.CostBudgetThresholdUsd != nil {
-		threshold := *item.CostBudgetThresholdUsd
-		p.CostBudgetThresholdUsd = &threshold
-	}
-
-	// Parse acceptance criteria JSON into repeated AcCriterion.
-	if item.AcceptanceCriteria != "" {
-		criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-		if err == nil {
-			protoAC := make([]*sessionv1.AcCriterion, len(criteria))
-			for i, c := range criteria {
-				protoAC[i] = &sessionv1.AcCriterion{
-					// #nosec G115 -- index into one backlog item's acceptance-criteria
-					// list, bounded by realistic AC list length (a handful of entries).
-					Index:  int32(c.Index),
-					Text:   c.Text,
-					Status: string(c.Status),
-
-					WaiverReason: c.WaiverReason,
-					WaivedBy:     c.WaivedBy,
-					WaivedAt:     c.WaivedAt,
-				}
-			}
-			p.AcceptanceCriteria = protoAC
-		}
-	}
-
-	// Populate item sessions when they were eagerly loaded.
-	if len(item.ItemSessions) > 0 {
-		protoSessions := make([]*sessionv1.ItemSession, len(item.ItemSessions))
-		var totalCost float64
-		for i, is := range item.ItemSessions {
-			ps := itemSessionToProto(is, costFor)
-			protoSessions[i] = ps
-			totalCost += ps.EstimatedCostUsd
-		}
-		p.ItemSessions = protoSessions
-		p.TotalEstimatedCostUsd = totalCost
-	}
-
-	// Populate status events when they were eagerly loaded.
-	if len(item.StatusEvents) > 0 {
-		protoEvents := make([]*sessionv1.BacklogStatusEvent, len(item.StatusEvents))
-		for i, ev := range item.StatusEvents {
-			protoEvents[i] = &sessionv1.BacklogStatusEvent{
-				Id:                         ev.ID,
-				FromStatus:                 ev.FromStatus,
-				ToStatus:                   ev.ToStatus,
-				TriggeredBy:                ev.TriggeredBy,
-				CreatedAt:                  timestamppb.New(ev.CreatedAt),
-				Note:                       ev.Note,
-				StageNameSnapshot:          ev.StageNameSnapshot,
-				AllowedTransitionsSnapshot: ev.AllowedTransitionsSnapshot,
-			}
-		}
-		p.StatusEvents = protoEvents
-	}
-
-	// Populate progress notes (the implementer's report_progress audit trail)
-	// when they were eagerly loaded.
-	if len(item.ProgressNotes) > 0 {
-		protoNotes := make([]*sessionv1.BacklogProgressNote, len(item.ProgressNotes))
-		for i, n := range item.ProgressNotes {
-			protoNotes[i] = &sessionv1.BacklogProgressNote{
-				Id: n.ID,
-				// #nosec G115 -- index into one backlog item's acceptance-criteria
-				// list, bounded by realistic AC list length (a handful of entries).
-				CriterionIndex: int32(n.CriterionIndex),
-				Note:           n.Note,
-				Status:         n.Status,
-				CreatedAt:      timestamppb.New(n.CreatedAt),
-			}
-		}
-		p.ProgressNotes = protoNotes
-	}
-
-	// Populate activity notes (the ungated post_backlog_update log) when they
-	// were eagerly loaded.
-	if len(item.ActivityNotes) > 0 {
-		protoActivityNotes := make([]*sessionv1.BacklogActivityNote, len(item.ActivityNotes))
-		for i := range item.ActivityNotes {
-			protoActivityNotes[i] = activityNoteDataToProto(&item.ActivityNotes[i])
-		}
-		p.ActivityNotes = protoActivityNotes
-	}
-
-	return p
-}
-
-// itemSourceToProto maps an ItemSourceData to the proto ItemSource message.
-func itemSourceToProto(src *backlogdto.ItemSourceData) *sessionv1.ItemSource {
-	p := &sessionv1.ItemSource{
-		Id:                    src.ID,
-		PluginId:              src.PluginID,
-		DisplayName:           src.DisplayName,
-		Enabled:               src.Enabled,
-		ForwardSyncEnabled:    src.ForwardSyncEnabled,
-		BackwardSyncEnabled:   src.BackwardSyncEnabled,
-		ForwardSyncCloseLabel: src.ForwardSyncCloseLabel,
-		TokenConfigured:       src.TokenConfigured,
-		CreatedAt:             timestamppb.New(src.CreatedAt),
-		UpdatedAt:             timestamppb.New(src.UpdatedAt),
-	}
-	if src.LastSyncedAt != nil {
-		p.LastSyncedAt = timestamppb.New(*src.LastSyncedAt)
-	}
-	return p
-}
-
 // commitAndPushItemWorktrees commits any dirty work and pushes branches to the remote
 // for all work-role item sessions. Called BEFORE status transitions to ensure changes
 // are durable before the item is marked done. Errors are logged but not returned.
@@ -1421,56 +1007,6 @@ func (s *BacklogService) archiveItemWorkSessions(ctx context.Context, sessions [
 	}
 }
 
-// cumulativeItemSpendUSD sums EstimatedCostUsd across sessions and counts how
-// many of them are unpriced (cost_priced == false). Per Epic 2.5, an unpriced
-// session's EstimatedCostUsd is always 0 by construction (never incremented),
-// so summing every session's EstimatedCostUsd unconditionally already yields
-// the correct known-spend total — unpricedCount exists only so callers can
-// surface the gap in a log line rather than silently treating it as "under
-// threshold" (Task 4.2.2b).
-func cumulativeItemSpendUSD(sessions []backlogdto.ItemSessionSummary) (totalUSD float64, unpricedCount int) {
-	for _, is := range sessions {
-		totalUSD += is.EstimatedCostUsd
-		if !is.CostPriced {
-			unpricedCount++
-		}
-	}
-	return totalUSD, unpricedCount
-}
-
-// effectiveBudgetThreshold resolves the soft budget for an item: its own
-// threshold wins, otherwise the live global quota.default_cost_budget_threshold_usd
-// (read per call so edits apply without restart). nil = off; 0.0 is a valid
-// threshold. Resolution lives here so backlogaux.EvaluateBudgetThreshold stays pure.
-// Crossing is log-only ([BudgetWarning]); no notification is sent.
-func effectiveBudgetThreshold(itemThresholdUSD *float64) *float64 {
-	if itemThresholdUSD != nil {
-		return itemThresholdUSD
-	}
-	return config.LoadConfig().Quota.DefaultCostBudgetThresholdUSD
-}
-
-// logBudgetWarningIfCrossed evaluates the per-item soft budget threshold
-// (ADR-003) inline at cost-recording time for a headless triage/review call:
-// priorSessions is that item's ItemSession set fetched before this call's own
-// row was created/persisted, so priorSessions' cost sum plus callCostUSD is
-// the item's new cumulative spend. Purely observational — never blocks,
-// retries, or errors the call that triggered it (see EvaluateBudgetThreshold's
-// own doc comment).
-func logBudgetWarningIfCrossed(itemID, stage string, thresholdUSD *float64, priorSessions []backlogdto.ItemSessionSummary, callCostUSD float64) {
-	thresholdUSD = effectiveBudgetThreshold(thresholdUSD)
-	priorTotal, unpricedCount := cumulativeItemSpendUSD(priorSessions)
-	cumulative := priorTotal + callCostUSD
-	if !backlogaux.EvaluateBudgetThreshold(itemID, stage, thresholdUSD, cumulative) {
-		return
-	}
-	suffix := ""
-	if unpricedCount > 0 {
-		suffix = fmt.Sprintf(" (excludes %d unpriced session(s))", unpricedCount)
-	}
-	log.WarningLog().Printf("[BudgetWarning] item=%s stage=%s threshold=%.2f spent=%.2f%s", itemID, stage, *thresholdUSD, cumulative, suffix)
-}
-
 // checkWorkStageBudget evaluates the per-item soft budget threshold (ADR-003)
 // for an active work-stage session at live-cost-recompute time (Story 4.2.3)
 // — called from WatchBacklogItems's snapshot/live paths and GetBacklogItem,
@@ -1480,7 +1016,7 @@ func logBudgetWarningIfCrossed(itemID, stage string, thresholdUSD *float64, prio
 // re-log; deleting the item's entry once its cost drops back under threshold
 // lets a future re-crossing warn again. No-ops when thresholdUSD is nil.
 func (s *BacklogService) checkWorkStageBudget(itemID string, thresholdUSD *float64, totalCostUSD float64) {
-	thresholdUSD = effectiveBudgetThreshold(thresholdUSD)
+	thresholdUSD = backlogkernel.EffectiveBudgetThreshold(thresholdUSD)
 	if thresholdUSD == nil {
 		return
 	}
@@ -1494,31 +1030,8 @@ func (s *BacklogService) checkWorkStageBudget(itemID string, thresholdUSD *float
 	log.WarningLog().Printf("[BudgetWarning] item=%s stage=work threshold=%.2f spent=%.2f", itemID, *thresholdUSD, totalCostUSD)
 }
 
-// duplicateRefPending returns the claimed duplicate_ref while item sits in
-// review awaiting confirmation, "" otherwise. Needs eagerly loaded ItemSessions.
-func duplicateRefPending(item *backlogdto.BacklogItemData) string {
-	if item.Status != string(domain.BacklogStatusReview) {
-		return ""
-	}
-	return stuck.PendingDuplicateRef(item.ItemSessions)
-}
-
 // SetReviewSpawnGuard wires the lifecycle listener's review-spawn guard into the
 // headless re-review paths (TriggerReReview, AutoRespawnReview).
 func (s *BacklogService) SetReviewSpawnGuard(g *session.ReviewSpawnGuard) {
 	s.reviewGuard = g
-}
-
-func workflowSuggestionsToProto(in []backlogdto.WorkflowSuggestionData) []*sessionv1.WorkflowSuggestion {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]*sessionv1.WorkflowSuggestion, len(in))
-	for i, w := range in {
-		out[i] = &sessionv1.WorkflowSuggestion{
-			SuggestionId: w.SuggestionID, ActionType: w.ActionType, Recommendation: w.Recommendation,
-			SessionUuid: w.SessionUUID, CreatedAt: timestamppb.New(w.CreatedAt), Dismissed: w.Dismissed,
-		}
-	}
-	return out
 }

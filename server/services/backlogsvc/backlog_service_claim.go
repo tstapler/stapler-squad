@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/claimcheck"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/session"
@@ -346,7 +347,7 @@ func (s *BacklogService) OverrideClaimBlock(ctx context.Context, req *connect.Re
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reload backlog item: %w", err))
 	}
 	return connect.NewResponse(&sessionv1.OverrideClaimBlockResponse{
-		Item: backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
