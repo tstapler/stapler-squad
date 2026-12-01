@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/analytics"
 	"github.com/tstapler/stapler-squad/session/claudectl"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -94,7 +95,7 @@ func (i *Instance) StartController() error {
 		})
 		i.FireLifecycleEvent(domain.EventExited, "pty-eof")
 
-		if IsStaleResumeExit(i.Program, exitContent) {
+		if claudeproc.IsStaleResumeExit(i.Program, exitContent) {
 			go i.recoverFromStaleResume()
 		}
 	})

@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/ansi"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session/cdp"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git/backend"
@@ -414,7 +415,7 @@ type Instance struct {
 
 	// historyDetector is used by TryExtractConversationUUID. When nil the
 	// production inspector is used. Set in tests to inject a fake home dir.
-	historyDetector *HistoryFileDetector
+	historyDetector *claudeproc.HistoryFileDetector
 
 	// shellRepo is the persistence backend for shell operations. Injected by Storage
 	// after instance creation/loading; nil disables persistence (tests, external instances).

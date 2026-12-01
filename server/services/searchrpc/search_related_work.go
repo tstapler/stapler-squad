@@ -6,6 +6,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -13,7 +14,7 @@ import (
 // toProtoClaudeMessages converts raw conversation messages to their proto
 // representation. Shared by GetClaudeHistoryMessages and the context-window
 // enrichment in SearchClaudeHistory.
-func toProtoClaudeMessages(messages []instance.ClaudeConversationMessage) []*sessionv1.ClaudeMessage {
+func toProtoClaudeMessages(messages []claudeproc.ClaudeConversationMessage) []*sessionv1.ClaudeMessage {
 	out := make([]*sessionv1.ClaudeMessage, 0, len(messages))
 	for _, msg := range messages {
 		out = append(out, &sessionv1.ClaudeMessage{
@@ -51,7 +52,7 @@ func groupResultsBySession(results []*sessionv1.SearchResult) []*sessionv1.Searc
 // corresponding boundary, to avoid returning duplicate content across the
 // two fields (e.g. a hit near the start of a long session must not repeat
 // messages[0:3] in both context_window and bookend_first).
-func contextWindowAndBookends(messages []instance.ClaudeConversationMessage, hitIndex int) (window, bookendFirst, bookendLast []instance.ClaudeConversationMessage) {
+func contextWindowAndBookends(messages []claudeproc.ClaudeConversationMessage, hitIndex int) (window, bookendFirst, bookendLast []claudeproc.ClaudeConversationMessage) {
 	if len(messages) == 0 {
 		return nil, nil, nil
 	}

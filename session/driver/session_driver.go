@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -1233,7 +1234,7 @@ func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 	if err != nil || output == "" {
 		return
 	}
-	uuid := instance.ParseClaudeSessionID(output)
+	uuid := claudeproc.ParseClaudeSessionID(output)
 	if uuid == "" {
 		return
 	}
