@@ -27,7 +27,8 @@ func applyParentFilter(q *ent.BacklogItemQuery, parentID string) *ent.BacklogIte
 }
 
 // applyEpicCreateFields copies the epic-decomposition columns of data onto a create builder.
-func applyEpicCreateFields(c *ent.BacklogItemCreate, data backlogdto.BacklogItemData) {
+// A non-empty ParentID or DiscoveredFromItemID that is not a UUID is an error, never silently dropped.
+func applyEpicCreateFields(c *ent.BacklogItemCreate, data backlogdto.BacklogItemData) error {
 	c.SetItemType(data.ItemType).
 		SetItemSubtype(data.ItemSubtype).
 		SetFileBoundaries(epicplan.NormalizeBoundaries(data.FileBoundaries)).
@@ -36,12 +37,21 @@ func applyEpicCreateFields(c *ent.BacklogItemCreate, data backlogdto.BacklogItem
 	if data.PlanVersion > 0 {
 		c.SetPlanVersion(data.PlanVersion)
 	}
-	if id, err := uuid.Parse(data.ParentID); err == nil {
+	if data.ParentID != "" {
+		id, err := uuid.Parse(data.ParentID)
+		if err != nil {
+			return fmt.Errorf("parent_id %q is not a valid id: %w", data.ParentID, err)
+		}
 		c.SetParentID(id)
 	}
-	if id, err := uuid.Parse(data.DiscoveredFromItemID); err == nil {
+	if data.DiscoveredFromItemID != "" {
+		id, err := uuid.Parse(data.DiscoveredFromItemID)
+		if err != nil {
+			return fmt.Errorf("discovered_from_item_id %q is not a valid id: %w", data.DiscoveredFromItemID, err)
+		}
 		c.SetDiscoveredFromItemID(id)
 	}
+	return nil
 }
 
 // ListEpicChildren returns every child of the epic, integration child included, oldest first.
@@ -50,8 +60,13 @@ func (b *Backlog) ListEpicChildren(ctx context.Context, epicID string) ([]backlo
 	if err != nil {
 		return nil, fmt.Errorf("parse epic id: %w", err)
 	}
+	// An integration child created before parent_id was set on it is found through the epic's link.
+	match := backlogitem.ParentID(id)
+	if epic, getErr := b.client.BacklogItem.Get(ctx, id); getErr == nil && epic.IntegrationChildID != nil {
+		match = backlogitem.Or(match, backlogitem.ID(*epic.IntegrationChildID))
+	}
 	rows, err := b.client.BacklogItem.Query().
-		Where(backlogitem.ParentID(id)).
+		Where(match).
 		Order(ent.Asc(backlogitem.FieldCreatedAt)).
 		All(ctx)
 	if err != nil {

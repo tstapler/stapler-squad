@@ -65,7 +65,9 @@ func (b *Backlog) CreateBacklogItem(ctx context.Context, data backlogdto.Backlog
 		SetNillableGithubSyncedIssueUpdatedAt(data.GitHubSyncedIssueUpdatedAt).
 		SetClaimingHostID(data.ClaimingHostID).
 		SetGithubLastProgressCommentStatus(data.GitHubLastProgressCommentStatus)
-	applyEpicCreateFields(c, data)
+	if err := applyEpicCreateFields(c, data); err != nil {
+		return nil, err
+	}
 
 	if data.SourceID != "" {
 		sourceUUID, parseErr := uuid.Parse(data.SourceID)

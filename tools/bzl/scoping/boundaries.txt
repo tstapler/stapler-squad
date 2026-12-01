@@ -113,6 +113,7 @@ session/registry !server
 session/pipelinemode !server
 session/claudehistory !server
 session/steertext !server
+session/epicplan !server
 session/conflictretry !server
 session/nudgeoutcomes !server
 session/slowops !server
