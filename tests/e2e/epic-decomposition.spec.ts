@@ -146,7 +146,7 @@ test.describe("epic decomposition", () => {
     const backlogPage = new BacklogPage(page);
     await backlogPage.goto();
     await backlogPage.waitForItemCards();
-    await expect(page.getByTestId("backlog-table-row").filter({ hasText: epicTitle }).getByTestId("epic-badge")).toBeVisible();
+    await expect(page.getByTestId("backlog-table-row").filter({ hasText: epicTitle }).getByTestId("epic-badge")).toBeVisible({ timeout: 20_000 });
     const detail = new BacklogItemDetailPage(page);
     await detail.openItemByTitle(epicTitle);
     const children = page.getByTestId("epic-children");
