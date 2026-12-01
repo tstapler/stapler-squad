@@ -28,6 +28,13 @@ function expire() {
   });
 }
 
+/** The dialog and its sign-in command are lazy chunks: wait for them. */
+async function expireAndLoad(command = true) {
+  expire();
+  await screen.findByRole("alertdialog", {}, { timeout: 5000 });
+  if (command) await screen.findByTestId("overlay-command", {}, { timeout: 5000 });
+}
+
 function advance(seconds: number) {
   act(() => {
     jest.advanceTimersByTime(seconds * 1000);
@@ -53,7 +60,7 @@ function observable() {
 
 interface DeadEndCase {
   name: string;
-  render: () => void;
+  render: () => void | Promise<void>;
   timers?: boolean;
 }
 
@@ -82,14 +89,14 @@ const cases: DeadEndCase[] = [
       advance(10);
     },
   },
-  { name: "S8 overlay", render: () => { mockAuth = signedInAuth({ authenticated: false }); render(<SessionExpiredOverlay />); expire(); } },
-  { name: "S8 proxy overlay", render: () => { mockAuth = signedInAuth({ authenticated: false, loadState: "error", errorKind: "html" }); render(<SessionExpiredOverlay />); expire(); } },
+  { name: "S8 overlay", render: async () => { mockAuth = signedInAuth({ authenticated: false }); render(<SessionExpiredOverlay />); await expireAndLoad(); } },
+  { name: "S8 proxy overlay", render: async () => { mockAuth = signedInAuth({ authenticated: false, loadState: "error", errorKind: "html" }); render(<SessionExpiredOverlay />); await expireAndLoad(false); } },
   {
     name: "S8 collapsed bar",
-    render: () => {
+    render: async () => {
       mockAuth = signedInAuth({ authenticated: false });
       render(<SessionExpiredOverlay />);
-      expire();
+      await expireAndLoad(false);
       fireEvent.click(screen.getByRole("button", { name: "Keep looking at the page" }));
     },
   },
@@ -118,7 +125,7 @@ afterEach(() => {
 describe("no dead ends (UX-69)", () => {
   it.each(cases)("ux69_should_ExposeEnabledActionThatChangesStateOrNavigates_When_EachStateRendered $name", async ({ render: renderState, timers }) => {
     if (timers) jest.useFakeTimers();
-    renderState();
+    await renderState();
     const before = observable();
     const actions = enabledActions();
     expect(actions.length).toBeGreaterThan(0);

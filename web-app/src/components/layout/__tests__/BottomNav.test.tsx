@@ -323,14 +323,14 @@ describe("BottomNav More sheet session row", () => {
     mockAuth = undefined;
   });
 
-  it("BottomNav_should_ShowAuthRowAndSignOut_When_MoreSheetOpenAuthenticated", () => {
+  it("BottomNav_should_ShowAuthRowAndSignOut_When_MoreSheetOpenAuthenticated", async () => {
     mockAuth = signedIn();
     renderNav();
 
     openSheet();
 
     expect(sheet().className).toContain("moreSheetOpen");
-    const row = screen.getByTestId("more-auth-row");
+    const row = await screen.findByTestId("more-auth-row", {}, { timeout: 5000 });
     expect(row).toHaveTextContent("Signed in (link) - 42m");
     expect(row).toHaveTextContent(/Expires \d/);
     expect(screen.getByTestId("more-signout")).toBeInTheDocument();

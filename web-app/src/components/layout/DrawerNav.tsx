@@ -12,7 +12,7 @@ import { ReviewQueueNavBadge } from "@/components/sessions/ReviewQueueNavBadge";
 import { UnfinishedNavBadge } from "@/components/unfinished/UnfinishedNavBadge";
 import { StuckNavBadge } from "@/components/backlog-stuck/StuckNavBadge";
 import { NotificationsNavBadge } from "@/components/ui/NotificationsNavBadge";
-import { AuthIndicator } from "./AuthIndicator";
+import { AuthIndicator } from "./LazyAuthIndicator";
 import { drawerFooter } from "./AuthIndicator.css";
 import { Tooltip } from "@/components/ui/Tooltip";
 import {

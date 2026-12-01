@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode, type RefObject } from "react";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { AuthProvider } from "@/lib/contexts/AuthContext";
-import { ExpiryBanner } from "@/components/auth/ExpiryBanner";
+import { ExpiryBanner } from "@/components/auth/LazyExpiryBanner";
 import { SessionExpiredOverlay } from "@/components/auth/SessionExpiredOverlay";
 import { Providers } from "./Providers";
 import { NotificationPanel } from "@/components/ui/NotificationPanel";

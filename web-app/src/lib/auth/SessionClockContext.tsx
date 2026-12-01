@@ -1,13 +1,17 @@
 "use client";
 
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { lazyComponent } from "@/lib/lazy";
+import { expiryWarning } from "./expiryWarning";
 import type { SessionClock, SessionClockOptions } from "./useSessionClock";
 
 const NO_CLOCK: SessionClock = { remainingSeconds: undefined, warning: "none" };
 const SessionClockContext = createContext<SessionClock>(NO_CLOCK);
 const SessionClockDriver = lazyComponent(() => import("./SessionClockDriver"));
+
+/** Test seam: lets a test supply a synchronous clock instead of the lazy driver. */
+export const SessionClockValueProvider = SessionClockContext.Provider;
 
 /**
  * Holds the 1 Hz clock state. It sits below AuthContext, so its ticks re-render only components
@@ -15,10 +19,18 @@ const SessionClockDriver = lazyComponent(() => import("./SessionClockDriver"));
  * The countdown itself lives in a lazy driver that mounts only for a session that expires.
  */
 export function SessionClockProvider({ children, ...options }: SessionClockOptions & { children: ReactNode }) {
-  const [clock, setClock] = useState<SessionClock>(NO_CLOCK);
-  const expires = options.expiresInSeconds !== undefined;
+  const [published, setClock] = useState<SessionClock | null>(null);
+  const { expiresInSeconds, anchorKey } = options;
+  const expires = expiresInSeconds !== undefined;
+  // Until the lazy driver publishes its first tick, show the server's value so the chip does not flash "Signed in".
+  const initial = useMemo<SessionClock>(
+    () => ({ remainingSeconds: expiresInSeconds, warning: expiryWarning(expiresInSeconds) }),
+    // anchorKey: a refetch with an identical value still starts a fresh anchor
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [expiresInSeconds, anchorKey],
+  );
   return (
-    <SessionClockContext.Provider value={expires ? clock : NO_CLOCK}>
+    <SessionClockContext.Provider value={expires ? published ?? initial : NO_CLOCK}>
       {children}
       {expires && <SessionClockDriver {...options} onClock={setClock} />}
     </SessionClockContext.Provider>
