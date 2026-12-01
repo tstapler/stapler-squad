@@ -38,7 +38,7 @@ func reportPRWithProvenance(t *testing.T, post func(context.Context, githubpkg.R
 	require.NoError(t, err)
 	storage.SetPRProvenanceSource(fakeProvenanceSource{host: host})
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
-	handler := &BacklogHandlers{
+	handler := &backlogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -95,7 +95,7 @@ func TestReportPRCreated_should_NotPostComment_When_NoProvenanceSourceWired(t *t
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	calls := 0
-	handler := &BacklogHandlers{
+	handler := &backlogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {

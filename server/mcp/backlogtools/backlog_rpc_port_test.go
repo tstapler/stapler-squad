@@ -100,18 +100,18 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 
 	t.Run("enterpriseHosts returns the service's hosts, nil when unwired", func(t *testing.T) {
 		t.Parallel()
-		assert.Nil(t, (&BacklogHandlers{}).enterpriseHosts())
+		assert.Nil(t, (&backlogHandlers{}).enterpriseHosts())
 		fake := &recordingBacklogRPC{hosts: []string{"ghe.example.com"}}
-		assert.Equal(t, []string{"ghe.example.com"}, (&BacklogHandlers{backlogSvc: fake}).enterpriseHosts())
+		assert.Equal(t, []string{"ghe.example.com"}, (&backlogHandlers{backlogSvc: fake}).enterpriseHosts())
 	})
 
 	t.Run("headlessLive asks the service about triage, and only triage", func(t *testing.T) {
 		t.Parallel()
 		fake := &recordingBacklogRPC{triageLive: false}
-		h := &BacklogHandlers{backlogSvc: fake}
+		h := &backlogHandlers{backlogSvc: fake}
 		assert.False(t, h.headlessLive(domain.HeadlessRoleTriage, "item-1"))
 		assert.Equal(t, []string{"item-1"}, fake.triageLiveQ)
-		assert.True(t, (&BacklogHandlers{}).headlessLive(domain.HeadlessRoleTriage, "item-1"), "unwired fails closed to live")
+		assert.True(t, (&backlogHandlers{}).headlessLive(domain.HeadlessRoleTriage, "item-1"), "unwired fails closed to live")
 		fake.triageLive = true
 		assert.True(t, h.headlessLive(domain.HeadlessRoleTriage, "item-1"))
 	})
@@ -123,7 +123,7 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 			{ItemID: "item-1", Path: "/p/one", Reason: "held by owner", Since: time.Now().Add(-time.Hour)},
 		}}
 		var sb strings.Builder
-		(&BacklogHandlers{backlogSvc: fake}).writeBlockedCleanup(&sb, "item-1")
+		(&backlogHandlers{backlogSvc: fake}).writeBlockedCleanup(&sb, "item-1")
 		assert.Contains(t, sb.String(), "/p/one")
 		assert.Contains(t, sb.String(), "held by owner")
 		assert.NotContains(t, sb.String(), "other-reason")
@@ -132,7 +132,7 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 	t.Run("dependency tools pass blocker and blocked through", func(t *testing.T) {
 		t.Parallel()
 		fake := &recordingBacklogRPC{}
-		h := &BacklogHandlers{backlogSvc: fake}
+		h := &backlogHandlers{backlogSvc: fake}
 		args := map[string]any{"blocker_item_id": blocker, "blocked_item_id": blocked}
 		callTool(t, h.addBacklogItemDependency, args)
 		callTool(t, h.removeBacklogItemDependency, args)
@@ -147,7 +147,7 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 	t.Run("trigger_triage passes item and feedback", func(t *testing.T) {
 		t.Parallel()
 		fake := &recordingBacklogRPC{}
-		callTool(t, (&BacklogHandlers{backlogSvc: fake}).triggerTriage, map[string]any{"item_id": blocker, "feedback": "look again"})
+		callTool(t, (&backlogHandlers{backlogSvc: fake}).triggerTriage, map[string]any{"item_id": blocker, "feedback": "look again"})
 		require.Len(t, fake.triggerReqs, 1)
 		assert.Equal(t, blocker, fake.triggerReqs[0].ItemId)
 		assert.Equal(t, "look again", fake.triggerReqs[0].Feedback)
@@ -156,7 +156,7 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 	t.Run("transition tool stamps the agent actor and omits override", func(t *testing.T) {
 		t.Parallel()
 		fake := &recordingBacklogRPC{transitionResp: &sessionv1.TransitionBacklogItemStatusResponse{}}
-		res := callTool(t, (&BacklogHandlers{backlogSvc: fake}).transitionBacklogItemStatus,
+		res := callTool(t, (&backlogHandlers{backlogSvc: fake}).transitionBacklogItemStatus,
 			map[string]any{"item_id": blocker, "target_status": "review", "expected_status": "in_progress"})
 		assert.False(t, res.IsError)
 		require.Len(t, fake.transitionReqs, 1)
@@ -168,7 +168,7 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 
 	t.Run("unwired service answers unavailable, not a panic", func(t *testing.T) {
 		t.Parallel()
-		h := &BacklogHandlers{}
+		h := &backlogHandlers{}
 		for name, fn := range map[string]func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error){
 			"trigger": h.triggerTriage, "transition": h.transitionBacklogItemStatus, "add": h.addBacklogItemDependency,
 		} {
@@ -182,7 +182,7 @@ func TestCreateEpicIntegrationChildTool_should_ForwardEpicAndSiblings(t *testing
 	t.Parallel()
 	const epic, a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
 	fake := &recordingBacklogRPC{}
-	h := &BacklogHandlers{backlogSvc: fake}
+	h := &backlogHandlers{backlogSvc: fake}
 
 	res := callTool(t, h.createEpicIntegrationChild, map[string]any{"epic_item_id": epic, "sibling_item_ids": []any{a, b}})
 	require.Contains(t, mcptest.ToolText(t, res), "Integration child child-1 is in place")

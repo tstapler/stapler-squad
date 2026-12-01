@@ -69,8 +69,8 @@ func TestGetSessionDiffTruncation(t *testing.T) {
 	}
 	mcptest.WriteFile(t, repoDir, "large.go", large.String())
 	// Stage and commit so we have a base; then add more content to diff against it.
-	mcptest.RunGit(t, repoDir, "add", ".")
-	mcptest.RunGit(t, repoDir, "commit", "-m", "add large file")
+	runGit(t, repoDir, "add", ".")
+	runGit(t, repoDir, "commit", "-m", "add large file")
 	// Append more lines so there is a diff relative to HEAD~1.
 	large.WriteString("extra line to create diff\n")
 	mcptest.WriteFile(t, repoDir, "large.go", large.String())
@@ -181,4 +181,18 @@ func TestCountDiffFilesNoTrailingNewline(t *testing.T) {
 	if n := countDiffFiles(diff); n != 1 {
 		t.Errorf("countDiffFiles=%d, want 1", n)
 	}
+}
+
+// runGit runs an arbitrary git subcommand against dir. Used for git operations
+// go-git doesn't cover directly (e.g. rev-parse); prefer go-git per
+// the `prefer-go-git-over-subshells` skill when a native call exists.
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := safeexec.CommandContext(context.Background(), "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
 }

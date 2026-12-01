@@ -71,6 +71,7 @@ go_test(
     data = glob(["*.go"]),
     embed = [":backlogtools"],
     deps = [
+        "//executor/safeexec",
         "//github",
         "//log",
         "//pkg/events",

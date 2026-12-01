@@ -62,7 +62,7 @@ type dependencyOp struct {
 	apply func(backlogdto.BacklogItemDependencyEdge) error
 }
 
-func (h *BacklogHandlers) addBacklogItemDependency(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) addBacklogItemDependency(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	return h.mutateDependency(ctx, req, dependencyOp{
 		tool: "add_backlog_item_dependency",
 		verb: "Added",
@@ -76,7 +76,7 @@ func (h *BacklogHandlers) addBacklogItemDependency(ctx context.Context, req mcpg
 	})
 }
 
-func (h *BacklogHandlers) removeBacklogItemDependency(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) removeBacklogItemDependency(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	return h.mutateDependency(ctx, req, dependencyOp{
 		tool: "remove_backlog_item_dependency",
 		verb: "Removed (or already absent)",
@@ -90,7 +90,7 @@ func (h *BacklogHandlers) removeBacklogItemDependency(ctx context.Context, req m
 	})
 }
 
-func (h *BacklogHandlers) mutateDependency(_ context.Context, req mcpgo.CallToolRequest, op dependencyOp) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) mutateDependency(_ context.Context, req mcpgo.CallToolRequest, op dependencyOp) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -116,7 +116,7 @@ func (h *BacklogHandlers) mutateDependency(_ context.Context, req mcpgo.CallTool
 
 // createEpicIntegrationChild is the epic-planning-complete hook for agent planners: call it once
 // every child of an epic exists. It creates the epic's integration child (blocked on every sibling).
-func (h *BacklogHandlers) createEpicIntegrationChild(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) createEpicIntegrationChild(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -160,7 +160,7 @@ func integrationChildResultText(child *sessionv1.BacklogItem, epicID string, sib
 
 // --- trigger_triage ---
 
-func (h *BacklogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -189,7 +189,7 @@ func (h *BacklogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolR
 // transitionBacklogItemStatus deliberately omits the RPC's override_reason:
 // an agent must not be able to bypass the status gates (review verdict,
 // unresolved blockers) through this tool.
-func (h *BacklogHandlers) transitionBacklogItemStatus(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) transitionBacklogItemStatus(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -226,7 +226,7 @@ const maxDependsOn = 50
 // parseDependsOn validates create_backlog_item's optional depends_on list and
 // confirms each blocker exists, so a bad ID fails the call before any item is
 // created rather than leaving a half-linked item behind.
-func (h *BacklogHandlers) parseDependsOn(ctx context.Context, args map[string]any) ([]string, *mcpgo.CallToolResult) {
+func (h *backlogHandlers) parseDependsOn(ctx context.Context, args map[string]any) ([]string, *mcpgo.CallToolResult) {
 	rawVal, present := args["depends_on"]
 	if !present || rawVal == nil {
 		return nil, nil
@@ -260,7 +260,7 @@ func (h *BacklogHandlers) parseDependsOn(ctx context.Context, args map[string]an
 	return ids, nil
 }
 
-func registerBacklogDependencyTools(s *mcpserver.MCPServer, h *BacklogHandlers) {
+func registerBacklogDependencyTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 	edgeTool := func(name, desc string) mcpgo.Tool {
 		return mcpgo.NewTool(name,
 			mcpgo.WithDescription(desc),
@@ -319,7 +319,7 @@ func registerBacklogDependencyTools(s *mcpserver.MCPServer, h *BacklogHandlers) 
 // writeDependenciesSection renders blocked_by/blocking edges (id, title,
 // status) so an agent can see why an item is blocked. Titles come from other
 // items, so they are sanitized like any other agent-visible user text.
-func (h *BacklogHandlers) writeDependenciesSection(ctx context.Context, sb *strings.Builder, itemID string) {
+func (h *backlogHandlers) writeDependenciesSection(ctx context.Context, sb *strings.Builder, itemID string) {
 	blockedBy, blocking, err := h.storage.ListBacklogItemDependencies(ctx, itemID)
 	if err != nil || (len(blockedBy) == 0 && len(blocking) == 0) {
 		return

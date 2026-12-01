@@ -49,7 +49,7 @@ func TestNew_should_CarryEveryDepIntoTheHandlers(t *testing.T) {
 		require.False(t, depsValue.Field(i).IsZero(), "give Deps.%s a value here and assert it below", depsValue.Type().Field(i).Name)
 	}
 
-	h := New(d)
+	h := New(d).h
 
 	assert.Same(t, d.Gate, h.gate)
 	assert.Same(t, d.Storage, h.storage)

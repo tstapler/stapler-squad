@@ -176,7 +176,7 @@ func (dh *diagnoseHandlers) resetRemediation(ctx context.Context, req mcpgo.Call
 }
 
 // resolveDiagnoseItemLink is resolveItemLink's diagnose-role counterpart:
-// BacklogHandlers.resolveItemLink is a method on a different struct, so this
+// backlogHandlers.resolveItemLink is a method on a different struct, so this
 // is a small free-function duplicate calling the same
 // itemlink.ResolveItemLink — mirrors submitReviewVerdict's own
 // resolveItemLink-then-role-check shape for SessionRoleReview.

@@ -26,7 +26,7 @@ func importedItemID(t *testing.T, text string) string {
 func TestImportLinearIssue_should_CreateItemFromIssue(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	var gotID string
-	h := &BacklogHandlers{storage: storage, refParser: testRefParser{}, fetchLinearIssue: func(_ context.Context, id string) (session.ExternalItem, error) {
+	h := &backlogHandlers{storage: storage, refParser: testRefParser{}, fetchLinearIssue: func(_ context.Context, id string) (session.ExternalItem, error) {
 		gotID = id
 		return session.ExternalItem{ExternalID: "ENG-123", Title: "Fix login", Description: "body", Labels: []string{"bug"}, Priority: 5, URL: "https://linear.app/acme/issue/ENG-123/fix-login"}, nil
 	}}
@@ -44,7 +44,7 @@ func TestImportLinearIssue_should_CreateItemFromIssue(t *testing.T) {
 }
 
 func TestImportLinearIssue_should_RejectBadInput_And_SurfaceFetchErrors(t *testing.T) {
-	h := &BacklogHandlers{storage: mcptest.NewTestBacklogStorage(t), refParser: testRefParser{}, fetchLinearIssue: func(context.Context, string) (session.ExternalItem, error) {
+	h := &backlogHandlers{storage: mcptest.NewTestBacklogStorage(t), refParser: testRefParser{}, fetchLinearIssue: func(context.Context, string) (session.ExternalItem, error) {
 		return session.ExternalItem{}, errors.New("linear: authentication failed (401)")
 	}}
 	for _, args := range []map[string]interface{}{{}, {"issue_url": "https://example.com/x"}} {
@@ -61,7 +61,7 @@ func TestImportLinearIssue_should_RejectBadInput_And_SurfaceFetchErrors(t *testi
 func TestImportJiraIssue_should_CreateItemFromURL_And_BareKeyWithBaseURL(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
 	var gotBase, gotKey string
-	h := &BacklogHandlers{storage: storage, refParser: testRefParser{}, fetchJiraIssue: func(_ context.Context, r JiraIssueRef) (session.ExternalItem, error) {
+	h := &backlogHandlers{storage: storage, refParser: testRefParser{}, fetchJiraIssue: func(_ context.Context, r JiraIssueRef) (session.ExternalItem, error) {
 		gotBase, gotKey = r.BaseURL, r.Key
 		return session.ExternalItem{ExternalID: r.Key, Title: "Crash", Description: "stack", Priority: 4, URL: r.BaseURL + "/browse/" + r.Key}, nil
 	}}
@@ -107,7 +107,7 @@ func (fakeRefParser) ParseJiraRef(string) (JiraIssueRef, error) {
 func TestImportTrackerIssue_should_UseInjectedRefParser(t *testing.T) {
 	t.Parallel()
 	var gotID string
-	h := &BacklogHandlers{storage: mcptest.NewTestBacklogStorage(t), refParser: fakeRefParser{},
+	h := &backlogHandlers{storage: mcptest.NewTestBacklogStorage(t), refParser: fakeRefParser{},
 		fetchLinearIssue: func(_ context.Context, id string) (session.ExternalItem, error) {
 			gotID = id
 			return session.ExternalItem{ExternalID: id, Title: "t"}, nil
@@ -116,7 +116,7 @@ func TestImportTrackerIssue_should_UseInjectedRefParser(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "FAKE-1", gotID)
 
-	res, err := (&BacklogHandlers{}).importJiraIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "ENG-1"}))
+	res, err := (&backlogHandlers{}).importJiraIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "ENG-1"}))
 	require.NoError(t, err)
 	assert.Contains(t, mcptest.ToolText(t, res), "not wired")
 }
@@ -130,14 +130,14 @@ func TestFetchTrackerIssue_should_ErrorWhenRegistryMissingPluginOrNotFetcher(t *
 	t.Parallel()
 	ctx := context.Background()
 
-	_, err := (&BacklogHandlers{}).fetchTrackerIssue(ctx, "linear", session.PluginConfig{}, "X-1")
+	_, err := (&backlogHandlers{}).fetchTrackerIssue(ctx, "linear", session.PluginConfig{}, "X-1")
 	require.ErrorContains(t, err, "not wired")
 
-	h := &BacklogHandlers{plugins: session.NewPluginRegistry()}
+	h := &backlogHandlers{plugins: session.NewPluginRegistry()}
 	_, err = h.fetchTrackerIssue(ctx, "linear", session.PluginConfig{}, "X-1")
 	require.ErrorContains(t, err, "no linear plugin registered")
 
-	h = &BacklogHandlers{plugins: session.NewPluginRegistry(itemsources.NewGitHubIssuesPlugin())}
+	h = &backlogHandlers{plugins: session.NewPluginRegistry(itemsources.NewGitHubIssuesPlugin())}
 	_, err = h.fetchTrackerIssue(ctx, "github_issues", session.PluginConfig{}, "1")
 	require.ErrorContains(t, err, "cannot fetch a single issue")
 }

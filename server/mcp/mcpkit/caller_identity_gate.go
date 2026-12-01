@@ -48,7 +48,6 @@ const (
 	ToolCancelWake   = "cancel_wake"
 	ToolRequestHelp  = "request_help"
 	ToolAnswerHelp   = "answer_help"
-	// toolRequestOwnerAction is declared in tools_owner_action.go.
 	// ToolReportPRCreated writes a PR onto a backlog item, so it is identity-gated
 	// even though it is a backlog tool (a forged UUID could record a PR on another
 	// session's item).

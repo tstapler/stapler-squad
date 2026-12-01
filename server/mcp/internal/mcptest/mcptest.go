@@ -18,7 +18,6 @@ import (
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/executor/safeexec"
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -511,20 +510,6 @@ func InitGitRepo(t *testing.T) string {
 		t.Fatalf("git commit: %v", err)
 	}
 	return dir
-}
-
-// runGit runs an arbitrary git subcommand against dir. Used for git operations
-// go-git doesn't cover directly (e.g. rev-parse); prefer go-git per
-// the `prefer-go-git-over-subshells` skill when a native call exists.
-func RunGit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := safeexec.CommandContext(context.Background(), "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
-	}
-	return string(out)
 }
 
 func WriteFile(t *testing.T, dir, name, content string) {

@@ -18,7 +18,7 @@ import (
 // other validation runs.
 func TestBacklogHandlers_FeatureDisabled(t *testing.T) {
 	storage := mcptest.NewTestBacklogStorage(t)
-	h := &BacklogHandlers{storage: storage, enabledCheck: func() bool { return false }}
+	h := &backlogHandlers{storage: storage, enabledCheck: func() bool { return false }}
 	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
 	req := mcptest.MakeToolReq(map[string]interface{}{})
@@ -82,7 +82,7 @@ func TestBacklogHandlers_LiveToggleTakesEffectWithoutRestart(t *testing.T) {
 	require.NoError(t, err)
 
 	enabled := true
-	h := &BacklogHandlers{storage: storage, enabledCheck: func() bool { return enabled }}
+	h := &backlogHandlers{storage: storage, enabledCheck: func() bool { return enabled }}
 	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID})
 
 	// First call: flag on, succeeds — getBacklogItem returns human-readable

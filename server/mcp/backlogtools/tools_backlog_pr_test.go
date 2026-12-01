@@ -39,7 +39,7 @@ func TestReportPRCreated_ShouldReject_WhenCallerSessionNotLinkedToItem(t *testin
 	t.Parallel()
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, linkedUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
-	handler := &BacklogHandlers{storage: storage}
+	handler := &backlogHandlers{storage: storage}
 
 	t.Run("unlinked caller is rejected", func(t *testing.T) {
 		ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
@@ -73,7 +73,7 @@ func TestReportPRCreated_ShouldReject_WhenCallerSessionNotLinkedToItem(t *testin
 	})
 
 	t.Run("linked caller is accepted", func(t *testing.T) {
-		h := &BacklogHandlers{
+		h := &backlogHandlers{
 			storage:            storage,
 			resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 			verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -101,7 +101,7 @@ func TestReportPRCreated_ShouldRejectMismatchedReplacesNumber_AndAcceptTrackedNu
 	_, err = storage.RawTransitionBacklogItemStatus(context.Background(), item.ID, domain.BacklogStatusPRPending, nil, instance.TriggeredBySystem)
 	require.NoError(t, err)
 
-	h := &BacklogHandlers{storage: storage}
+	h := &backlogHandlers{storage: storage}
 	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	args := reportPRArgs(item.ID, map[string]interface{}{"replaces_pr_number": float64(99), "override_reason": "bad PR"})
@@ -130,8 +130,8 @@ func pendingItemWithPR21(t *testing.T, storage *session.Storage, itemID string) 
 	require.NoError(t, err)
 }
 
-func additiveHandler(storage *session.Storage, scopeOn bool) *BacklogHandlers {
-	return &BacklogHandlers{
+func additiveHandler(storage *session.Storage, scopeOn bool) *backlogHandlers {
+	return &backlogHandlers{
 		storage:               storage,
 		backlogReaderOverride: func() bool { return scopeOn },
 		resolveSessionRepo:    testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
@@ -260,7 +260,7 @@ func TestReportPRCreated_ShouldNotStampProvenance_WhenReassignedToForeignRepo(t 
 
 // callReportPR drives the inner handler with the UUID carried on ctx, standing in
 // for the identity gate that reportPRCreatedTool applies in production.
-func callReportPR(h *BacklogHandlers, ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func callReportPR(h *backlogHandlers, ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	uuid, _ := mcpkit.SessionUUIDFromContext(ctx)
 	return h.reportPRCreated(ctx, uuid, req)
 }

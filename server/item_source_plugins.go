@@ -15,7 +15,7 @@ func NewItemSourceRegistry() *session.PluginRegistry {
 // trackerRefParser adapts the itemsources parsers to the MCP import tools' port.
 type trackerRefParser struct{}
 
-// NewTrackerRefParser returns the production servermcp.TrackerRefParser.
+// NewTrackerRefParser returns the production backlogtools.TrackerRefParser.
 func NewTrackerRefParser() backlogtools.TrackerRefParser { return trackerRefParser{} }
 
 func (trackerRefParser) ParseLinearRef(ref string) (string, error) {

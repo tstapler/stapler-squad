@@ -18,7 +18,7 @@ import (
 
 // blockedNotifyFixture returns a handler wired to an event bus, a work session
 // linked to a new item at status, and the bus's notification channel.
-func blockedNotifyFixture(t *testing.T, status domain.BacklogStatus, notes string) (*BacklogHandlers, context.Context, string, <-chan *events.Event) {
+func blockedNotifyFixture(t *testing.T, status domain.BacklogStatus, notes string) (*backlogHandlers, context.Context, string, <-chan *events.Event) {
 	t.Helper()
 	storage := mcptest.NewTestBacklogStorage(t)
 	ctx := context.Background()
@@ -31,10 +31,10 @@ func blockedNotifyFixture(t *testing.T, status domain.BacklogStatus, notes strin
 	bus := events.NewEventBus(32)
 	ch, subID := bus.Subscribe(ctx)
 	t.Cleanup(func() { bus.Unsubscribe(subID) })
-	return &BacklogHandlers{storage: storage, eventBus: bus}, mcpkit.WithSessionUUID(ctx, sessionUUID), item.ID, ch
+	return &backlogHandlers{storage: storage, eventBus: bus}, mcpkit.WithSessionUUID(ctx, sessionUUID), item.ID, ch
 }
 
-func blockOnce(t *testing.T, h *BacklogHandlers, ctx context.Context, itemID string) {
+func blockOnce(t *testing.T, h *backlogHandlers, ctx context.Context, itemID string) {
 	t.Helper()
 	res, err := h.reportBlocked(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "rationale": "AC 2 cannot pass: upstream API missing"}))
 	require.NoError(t, err)

@@ -44,7 +44,7 @@ const unknownPRHoldWarnAfter = time.Hour
 
 // --- get_backlog_stuck_report ---
 
-func (h *BacklogHandlers) getBacklogStuckReport(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) getBacklogStuckReport(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -103,7 +103,7 @@ func writeAcceptanceCriteria(sb *strings.Builder, item *backlogdto.BacklogItemDa
 	sb.WriteString("\n")
 }
 
-func (h *BacklogHandlers) writeStuckTimeline(ctx context.Context, sb *strings.Builder, itemID string) {
+func (h *backlogHandlers) writeStuckTimeline(ctx context.Context, sb *strings.Builder, itemID string) {
 	rows, err := h.storage.ListStuckStatesForItem(ctx, itemID)
 	if err != nil {
 		log.WarningLog().Printf("get_backlog_stuck_report: ListStuckStatesForItem failed for %s: %v", itemID, err)
@@ -124,7 +124,7 @@ func (h *BacklogHandlers) writeStuckTimeline(ctx context.Context, sb *strings.Bu
 	sb.WriteString("\n")
 }
 
-func (h *BacklogHandlers) writeItemSessions(ctx context.Context, sb *strings.Builder, itemID string) {
+func (h *backlogHandlers) writeItemSessions(ctx context.Context, sb *strings.Builder, itemID string) {
 	sessions, err := h.storage.ListItemSessions(ctx, itemID)
 	if err != nil {
 		log.WarningLog().Printf("get_backlog_stuck_report: ListItemSessions failed for %s: %v", itemID, err)
@@ -150,7 +150,7 @@ func (h *BacklogHandlers) writeItemSessions(ctx context.Context, sb *strings.Bui
 	sb.WriteString("\n")
 }
 
-func (h *BacklogHandlers) writeActivityNotes(ctx context.Context, sb *strings.Builder, itemID string) {
+func (h *backlogHandlers) writeActivityNotes(ctx context.Context, sb *strings.Builder, itemID string) {
 	notes, err := h.storage.ListActivityNotesForItem(ctx, itemID)
 	if err != nil {
 		log.WarningLog().Printf("get_backlog_stuck_report: ListActivityNotesForItem failed for %s: %v", itemID, err)
@@ -183,7 +183,7 @@ func orDash(s string) string {
 // scripts/backlog-stuck-report.py's analyze_failing_check into a built-in
 // diagnostic any session can call directly, instead of shelling out to a
 // standalone script.
-func (h *BacklogHandlers) writeCICrossCheck(ctx context.Context, sb *strings.Builder, item *backlogdto.BacklogItemData) {
+func (h *backlogHandlers) writeCICrossCheck(ctx context.Context, sb *strings.Builder, item *backlogdto.BacklogItemData) {
 	sb.WriteString("## Live CI cross-check against this PR's own diff\n")
 	var checker StuckReportPRChecker
 	if h.prCheckerFactory != nil {
@@ -272,7 +272,7 @@ func uniqueFailingTestClasses(logText string) []string {
 // --- Registration ---
 
 // registerStuckReportTools registers the stuck-item diagnostic MCP tool.
-func RegisterStuckReportTools(s *mcpserver.MCPServer, h *BacklogHandlers) {
+func registerStuckReportTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 	s.AddTool(
 		mcpgo.NewTool("get_backlog_stuck_report",
 			mcpgo.WithDescription("Reconstruct why a backlog item got (or is) stuck: the full stuck-state timeline (including resolved rows get_backlog_item never shows), acceptance-criteria status, item-session history with cost, and activity/diagnose notes. For a pr_pending item, also cross-references the PR's live failing CI checks against its own diff — a failing test outside the diff is flagged as likely pre-existing/flaky, with a `gh run rerun --failed` suggestion instead of spawning another fix session."),
@@ -286,7 +286,7 @@ func RegisterStuckReportTools(s *mcpserver.MCPServer, h *BacklogHandlers) {
 }
 
 // backlogReaderEnabled reports whether the reader:backlog scope is effective.
-func (h *BacklogHandlers) backlogReaderEnabled() bool {
+func (h *backlogHandlers) backlogReaderEnabled() bool {
 	if h.backlogReaderOverride != nil {
 		return h.backlogReaderOverride()
 	}
@@ -298,7 +298,7 @@ func (h *BacklogHandlers) backlogReaderEnabled() bool {
 // actions that release it. An item detach alone filters the verdict, but a session
 // link still holds that session's worktree, so both detaches are named when a
 // session also holds the PR.
-func (h *BacklogHandlers) writePullRequestSet(ctx context.Context, sb *strings.Builder, item *backlogdto.BacklogItemData) {
+func (h *backlogHandlers) writePullRequestSet(ctx context.Context, sb *strings.Builder, item *backlogdto.BacklogItemData) {
 	if !h.backlogReaderEnabled() {
 		return
 	}
@@ -345,7 +345,7 @@ func (h *BacklogHandlers) writePullRequestSet(ctx context.Context, sb *strings.B
 
 // sessionHoldersOf maps each PR to the item's sessions that link it, so the report
 // can name the session detach alongside the item detach. Best-effort: errors log.
-func (h *BacklogHandlers) sessionHoldersOf(ctx context.Context, itemID string) map[domain.PRRef][]string {
+func (h *backlogHandlers) sessionHoldersOf(ctx context.Context, itemID string) map[domain.PRRef][]string {
 	out := map[domain.PRRef][]string{}
 	sessions, err := h.storage.ListItemSessions(ctx, itemID)
 	if err != nil {
@@ -374,7 +374,7 @@ func (h *BacklogHandlers) sessionHoldersOf(ctx context.Context, itemID string) m
 // writeBlockedCleanup lists a done/archived item whose worktree cleanup the gate is
 // withholding, with the holding owner and how long it has been blocked (the same set
 // behind ssq_cleanup_gate_blocked_items). Nothing is written when the item is clear.
-func (h *BacklogHandlers) writeBlockedCleanup(sb *strings.Builder, itemID string) {
+func (h *backlogHandlers) writeBlockedCleanup(sb *strings.Builder, itemID string) {
 	if h.backlogSvc == nil {
 		return
 	}

@@ -13,8 +13,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
-func guidanceHandlersOn(f *mcptest.RecordingGuidanceStore) (*BacklogHandlers, context.Context) {
-	return &BacklogHandlers{guidance: f}, mcpkit.WithSessionUUID(context.Background(), "caller-1")
+func guidanceHandlersOn(f *mcptest.RecordingGuidanceStore) (*backlogHandlers, context.Context) {
+	return &backlogHandlers{guidance: f}, mcpkit.WithSessionUUID(context.Background(), "caller-1")
 }
 
 func TestCreateGuidanceRequest_should_PassScopeAndQuestionToTheStore_When_Standalone(t *testing.T) {

@@ -3,12 +3,14 @@
 package backlogtools
 
 import (
+	mcpserver "github.com/mark3labs/mcp-go/server"
+
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 )
 
-// Deps are the injected dependencies of the backlog tool families; BacklogHandlers
+// Deps are the injected dependencies of the backlog tool families; backlogHandlers
 // documents what each nil value means.
 type Deps struct {
 	Gate             *mcpkit.CallerIdentityGate
@@ -27,9 +29,21 @@ type Deps struct {
 	GitHub           mcpkit.GitHub
 }
 
-// New builds the one handler set shared by the backlog, stuck-report and guidance tools.
-func New(d Deps) *BacklogHandlers {
-	return &BacklogHandlers{
+// Toolset is the one handler set shared by the backlog, stuck-report and guidance tools.
+type Toolset struct{ h *backlogHandlers }
+
+// RegisterBacklog registers the backlog item tools.
+func (t Toolset) RegisterBacklog(s *mcpserver.MCPServer) { registerBacklogTools(s, t.h) }
+
+// RegisterStuckReport registers get_backlog_stuck_report.
+func (t Toolset) RegisterStuckReport(s *mcpserver.MCPServer) { registerStuckReportTools(s, t.h) }
+
+// RegisterGuidance registers the guidance request tools.
+func (t Toolset) RegisterGuidance(s *mcpserver.MCPServer) { registerGuidanceTools(s, t.h) }
+
+// New builds the toolset over the injected dependencies.
+func New(d Deps) Toolset {
+	return Toolset{h: &backlogHandlers{
 		gate:             d.Gate,
 		storage:          d.Storage,
 		guidance:         d.Storage,
@@ -45,5 +59,5 @@ func New(d Deps) *BacklogHandlers {
 		refParser:        d.RefParser,
 		prCheckerFactory: d.PRCheckerFactory,
 		github:           d.GitHub,
-	}
+	}}
 }

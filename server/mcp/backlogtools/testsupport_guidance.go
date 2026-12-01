@@ -19,6 +19,6 @@ import (
 // the same fixture — guarding against the MCP and RPC adapters drifting
 // apart from the itemlink.ResolveItemLink helper they both wrap.
 func ResolveItemLinkViaMCPAdapter(ctx context.Context, storage *session.Storage, callerUUID, itemID string) (backlogdto.ItemSessionSummary, *mcpgo.CallToolResult) {
-	h := &BacklogHandlers{storage: storage}
+	h := &backlogHandlers{storage: storage}
 	return h.resolveItemLink(ctx, callerUUID, itemID)
 }

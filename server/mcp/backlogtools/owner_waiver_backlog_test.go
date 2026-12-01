@@ -42,7 +42,7 @@ func TestSubmitTriageResult_should_RejectWaivedStatus_When_AgentSubmitsAC(t *tes
 	t.Parallel()
 	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := mcptest.SetupTriageSession(t, storage)
-	h := &BacklogHandlers{storage: storage}
+	h := &backlogHandlers{storage: storage}
 
 	res, err := h.submitTriageResult(mcpkit.WithSessionUUID(context.Background(), sessUUID), triageACReq(itemID, "waived"))
 
@@ -60,7 +60,7 @@ func TestSubmitTriageResult_should_KeepOwnerWaiver_When_AgentRewritesWaivedCrite
 	_, err = storage.UpdateBacklogItem(context.Background(), itemID, backlogdto.BacklogItemUpdate{AcceptanceCriteria: &ac}, nil)
 	require.NoError(t, err)
 	require.NoError(t, storage.WaiveAcCriterion(context.Background(), itemID, 0, "owner call"))
-	h := &BacklogHandlers{storage: storage}
+	h := &backlogHandlers{storage: storage}
 
 	_, err = h.submitTriageResult(mcpkit.WithSessionUUID(context.Background(), sessUUID), triageACReq(itemID, "pending"))
 

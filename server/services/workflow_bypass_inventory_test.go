@@ -124,7 +124,7 @@ var bypassInventory = []bypassSite{
 	exempt("session/transition_gate.go", "Storage.writeGatedReconcile", 1, gateReason+": the reconcile write after the engine allowed, appending the [auto] note in the same UPDATE"),
 	exempt("session/transition_gate.go", "Storage.Rollback", 1, gateReason+": exempt entry point, counted"),
 	exempt("session/transition_gate.go", "Storage.DebugForce", 2, gateReason+": exempt entry point, counted (transition and archive)"),
-	exempt("server/mcp/backlogtools/tools_backlog_dependencies.go", "BacklogHandlers.transitionBacklogItemStatus", 1, delegateReason),
+	exempt("server/mcp/backlogtools/tools_backlog_dependencies.go", "backlogHandlers.transitionBacklogItemStatus", 1, delegateReason),
 
 	// Engine-routed: operator handlers that reach the gate with a caller resolved at request time.
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.TransitionBacklogItemStatus", 1, "GatedTransition as operator_transition_rpc or mcp_transition_delegate, by context actor (Story 1.5.5a)"),
@@ -136,11 +136,11 @@ var bypassInventory = []bypassSite{
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.ArchiveBacklogItem", 1, "GatedArchive as operator_archive_rpc (Story 1.5.5b)"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.UnarchiveBacklogItem", 1, "GatedUnarchive as operator_unarchive_rpc (Story 1.5.5b)"),
 	gateRouted("server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.UpdateBacklogItem", 1, "GatedSetPRAndTransition as operator_update_pr_association (Story 1.5.5b)"),
-	gateRouted("server/mcp/backlogtools/tools_backlog.go", "BacklogHandlers.requestReview", 2, "GatedTransition as mcp_request_review, recovery reopen and the transition (Story 1.5.5c)"),
-	gateRouted("server/mcp/backlogtools/tools_backlog.go", "BacklogHandlers.reportBlocked", 1, "GatedTransition as mcp_report_blocked (Story 1.5.5c)"),
-	gateRouted("server/mcp/backlogtools/tools_backlog.go", "BacklogHandlers.resumeWork", 1, "GatedTransition as mcp_resume_work (Story 1.5.5c)"),
-	gateRouted("server/mcp/backlogtools/tools_backlog.go", "BacklogHandlers.reportDuplicate", 1, "GatedArchive as mcp_report_duplicate (Story 1.5.5c)"),
-	gateRouted("server/mcp/backlogtools/tools_backlog_pr.go", "BacklogHandlers.reportPRCreated", 1, "GatedSetPRAndTransition as mcp_report_pr_created (Story 1.5.5c)"),
+	gateRouted("server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.requestReview", 2, "GatedTransition as mcp_request_review, recovery reopen and the transition (Story 1.5.5c)"),
+	gateRouted("server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.reportBlocked", 1, "GatedTransition as mcp_report_blocked (Story 1.5.5c)"),
+	gateRouted("server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.resumeWork", 1, "GatedTransition as mcp_resume_work (Story 1.5.5c)"),
+	gateRouted("server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.reportDuplicate", 1, "GatedArchive as mcp_report_duplicate (Story 1.5.5c)"),
+	gateRouted("server/mcp/backlogtools/tools_backlog_pr.go", "backlogHandlers.reportPRCreated", 1, "GatedSetPRAndTransition as mcp_report_pr_created (Story 1.5.5c)"),
 
 	// Gated, Story 1.5.6 (system writers in server/services, the two operator triage writers,
 	// the rollbacks and the debug handler).
@@ -209,7 +209,7 @@ func walkModuleFiles(t *testing.T, root string, visit func(rel string, f *ast.Fi
 				return nil
 			case strings.HasPrefix(d.Name(), "."), d.Name() == "node_modules", d.Name() == "vendor",
 				rel == "web-app", rel == "tools/lint", rel == "gen",
-				rel == "server/services/internal/svctest", rel == "session/backlog/internal/blktest": // testonly support code, scanned like the _test.go files it came from
+				rel == "server/services/internal/svctest", rel == "session/backlog/internal/blktest", rel == "server/mcp/internal/mcptest": // testonly support code, scanned like the _test.go files it came from
 				return filepath.SkipDir
 			}
 			return nil
@@ -559,10 +559,10 @@ var createInventory = []createSite{
 	{"session/storage.go", "Storage.CreateBacklogItem", 1, classCreateForwarder, "forwards the caller's item to the repository"},
 	{"session/storage.go", "Storage.CreateBacklogItemForDebug", 1, classCreateForwarder, "forwards the debug caller's item; counted as debug_create"},
 
-	{"server/mcp/backlogtools/tools_backlog.go", "BacklogHandlers.createBacklogItem", 1, classCreate, idleCreateReason},
+	{"server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.createBacklogItem", 1, classCreate, idleCreateReason},
 	{"server/mcp/tools_diagnose_actions.go", "diagnoseHandlers.reportHarnessGap", 1, classCreate, idleCreateReason},
-	{"server/mcp/backlogtools/tools_backlog.go", "BacklogHandlers.importGitHubIssue", 1, classCreate, idleCreateReason},
-	{"server/mcp/backlogtools/tools_backlog_import_tracker.go", "BacklogHandlers.importTrackerIssue", 1, classCreate, idleCreateReason},
+	{"server/mcp/backlogtools/tools_backlog.go", "backlogHandlers.importGitHubIssue", 1, classCreate, idleCreateReason},
+	{"server/mcp/backlogtools/tools_backlog_import_tracker.go", "backlogHandlers.importTrackerIssue", 1, classCreate, idleCreateReason},
 	{"server/services/backlogsvc/backlog_service_lifecycle.go", "BacklogService.CreateBacklogItem", 1, classCreate, idleCreateReason + " (through its data literal)"},
 	{"server/services/backlogsvc/backlog_service_sync.go", "BacklogService.ImportGitHubIssue", 1, classCreate, idleCreateReason},
 	{"server/services/backlogsvc/backlog_service_epic.go", "BacklogService.createIntegrationFixChild", 1, classCreate, idleCreateReason + " (data literal sets no Status)"},

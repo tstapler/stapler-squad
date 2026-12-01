@@ -30,7 +30,7 @@ func reportPRIdentityRig(t *testing.T) (mcpserver.ToolHandlerFunc, *session.Stor
 	t.Helper()
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, workUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
-	h := &BacklogHandlers{
+	h := &backlogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
 		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
@@ -38,7 +38,7 @@ func reportPRIdentityRig(t *testing.T) (mcpserver.ToolHandlerFunc, *session.Stor
 		},
 	}
 	s := mcpserver.NewMCPServer("test", "0.0.0")
-	RegisterBacklogTools(s, h)
+	registerBacklogTools(s, h)
 	tool := s.GetTool("report_pr_created")
 	require.NotNil(t, tool)
 	return tool.Handler, storage, item, workUUID

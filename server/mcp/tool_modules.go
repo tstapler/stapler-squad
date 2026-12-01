@@ -150,24 +150,24 @@ func newHistoryModule(svc ClaudeHistoryRPC) ToolModule {
 	return toolModuleFunc(func(s *mcpserver.MCPServer) { registerHistoryTools(s, &historyHandlers{svc: svc}) })
 }
 
-// newBacklogModules builds the backlog-gated families. The one *backlogtools.BacklogHandlers
+// newBacklogModules builds the backlog-gated families. One backlogtools.Toolset
 // is shared by the backlog, stuck-report and guidance modules (guidance calls
-// its item-link check). Gated on storage and the live backlog flag at startup;
+// resolveItemLink). Gated on storage and the live backlog flag at startup;
 // handlers re-check the flag per call.
 func newBacklogModules(d coreDeps, liveFinder liveInstanceFinder) []ToolModule {
 	if d.storage == nil || (d.backlogEnabled != nil && !d.backlogEnabled()) {
 		return nil
 	}
-	h := backlogtools.New(backlogDeps(d))
+	backlog := backlogtools.New(backlogDeps(d))
 	return []ToolModule{
-		toolModuleFunc(func(s *mcpserver.MCPServer) { backlogtools.RegisterBacklogTools(s, h) }),
-		toolModuleFunc(func(s *mcpserver.MCPServer) { backlogtools.RegisterStuckReportTools(s, h) }),
+		toolModuleFunc(backlog.RegisterBacklog),
+		toolModuleFunc(backlog.RegisterStuckReport),
 		newClaimModule(d.backlogSvc, d.backlogEnabled),
 		toolModuleFunc(func(s *mcpserver.MCPServer) {
 			// d.storage is non-nil here (early return above), so the interface is never a boxed nil.
 			registerGoalTools(s, &goalHandlers{storage: d.storage, peers: d.cfg.peers, store: d.store, eventBus: d.eventBus, enabledCheck: d.backlogEnabled})
 		}),
-		toolModuleFunc(func(s *mcpserver.MCPServer) { backlogtools.RegisterGuidanceTools(s, h) }),
+		toolModuleFunc(backlog.RegisterGuidance),
 		newFlowModule(d.cfg.flowSvc, d.backlogEnabled),
 		toolModuleFunc(func(s *mcpserver.MCPServer) {
 			registerDiagnoseTools(s, newDiagnoseHandlers(d, liveFinder))

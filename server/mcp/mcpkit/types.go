@@ -1,3 +1,5 @@
+// Package mcpkit is the kernel the server/mcp tool families share: result types and error codes,
+// caller identity and its role gate, and the GitHub and guidance ports.
 package mcpkit
 
 import (

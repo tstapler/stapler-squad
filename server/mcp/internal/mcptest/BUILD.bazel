@@ -6,7 +6,6 @@ go_library(
     importpath = "github.com/tstapler/stapler-squad/server/mcp/internal/mcptest",
     visibility = ["//server/mcp:__subpackages__"],
     deps = [
-        "//executor/safeexec",
         "//github",
         "//session",
         "//session/domain",

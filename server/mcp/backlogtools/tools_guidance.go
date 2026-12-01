@@ -101,7 +101,7 @@ func parseGuidanceOptionsArg(args map[string]any) string {
 // function-length gate. Returns a non-nil *mcpgo.CallToolResult only on a
 // rejection (ownership failure or bad item_id); otherwise in is mutated
 // in place and the returned result is nil.
-func (h *BacklogHandlers) applyGuidanceRequestScopeFields(ctx context.Context, args map[string]any, callerUUID string, in *domain.CreateGuidanceRequestInput) *mcpgo.CallToolResult {
+func (h *backlogHandlers) applyGuidanceRequestScopeFields(ctx context.Context, args map[string]any, callerUUID string, in *domain.CreateGuidanceRequestInput) *mcpgo.CallToolResult {
 	switch in.Scope {
 	case domain.RequestScopeBacklogItem:
 		itemID, _ := args["item_id"].(string)
@@ -132,7 +132,7 @@ func (h *BacklogHandlers) applyGuidanceRequestScopeFields(ctx context.Context, a
 // h.resolveItemLink (via applyGuidanceRequestScopeFields) — the same
 // ownership check every other mutating backlog tool applies (AC6) — before
 // creating.
-func (h *BacklogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -192,7 +192,7 @@ func (h *BacklogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 
 // createStructuredGuidanceRequest stores in with its validated payload through
 // the domain constructor, so the cross-field rules apply to agent questions too.
-func (h *BacklogHandlers) createStructuredGuidanceRequest(ctx context.Context, in domain.CreateGuidanceRequestInput, payload domain.QuestionPayload) (*domain.GuidanceRequestData, error) {
+func (h *backlogHandlers) createStructuredGuidanceRequest(ctx context.Context, in domain.CreateGuidanceRequestInput, payload domain.QuestionPayload) (*domain.GuidanceRequestData, error) {
 	params := domain.GuidanceRequestParams{
 		Scope: in.Scope, SessionUUID: in.SessionUUID, QuestionText: in.QuestionText,
 		QuestionType: in.QuestionType, Options: in.Options, Payload: payload,
@@ -212,7 +212,7 @@ func (h *BacklogHandlers) createStructuredGuidanceRequest(ctx context.Context, i
 // matches this codebase's low-security-classification posture for reads
 // (mirrors get_backlog_item/wait_for_backlog_event, which likewise don't
 // re-verify the caller's link on every read).
-func (h *BacklogHandlers) getGuidanceRequest(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
+func (h *backlogHandlers) getGuidanceRequest(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
@@ -237,7 +237,7 @@ func (h *BacklogHandlers) getGuidanceRequest(ctx context.Context, req mcpgo.Call
 
 // registerGuidanceTools registers create_guidance_request/get_guidance_request
 // on the server, sibling to registerBacklogTools.
-func RegisterGuidanceTools(s *mcpserver.MCPServer, h *BacklogHandlers) {
+func registerGuidanceTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 	s.AddTool(
 		mcpgo.NewTool("create_guidance_request",
 			mcpgo.WithDescription("Ask the human a structured question durably — the request survives session restarts/respawns. Poll or re-check via get_guidance_request for the answer once notified/resumed. Use scope=backlog-item when the question concerns a specific backlog item this session is linked to (see link_session_to_item), scope=session when it concerns only this session's own work, or scope=standalone otherwise. Re-asking the identical question_text for the same scope resolves to the existing open request instead of creating a duplicate."),

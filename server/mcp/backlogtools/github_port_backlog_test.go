@@ -30,7 +30,7 @@ func TestVerifyGitHubRefExists_should_RouteEachRefTypeToItsPortMethod(t *testing
 			ref, err := githubpkg.ParseGitHubRef(tc.url)
 			require.NoError(t, err)
 
-			require.NoError(t, (&BacklogHandlers{github: fake}).verifyGitHubRefExists(context.Background(), ref))
+			require.NoError(t, (&backlogHandlers{github: fake}).verifyGitHubRefExists(context.Background(), ref))
 
 			assert.Equal(t, []string{tc.want}, fake.Recorded())
 		})
@@ -43,7 +43,7 @@ func TestVerifyGitHubRefExists_should_FailUnavailable_When_GitHubAbsent(t *testi
 		ref, err := githubpkg.ParseGitHubRef(url)
 		require.NoError(t, err)
 
-		err = (&BacklogHandlers{}).verifyGitHubRefExists(context.Background(), ref)
+		err = (&backlogHandlers{}).verifyGitHubRefExists(context.Background(), ref)
 
 		assert.ErrorIs(t, err, mcpkit.ErrGitHubUnavailable, url)
 	}
@@ -53,7 +53,7 @@ func TestCallerGitHubLogin_should_AskPortForHost(t *testing.T) {
 	t.Parallel()
 	fake := &mcptest.FakeGitHub{Login: "tstapler"}
 
-	got, err := (&BacklogHandlers{github: fake}).callerGitHubLogin(context.Background(), "ghe.example.com")
+	got, err := (&backlogHandlers{github: fake}).callerGitHubLogin(context.Background(), "ghe.example.com")
 
 	require.NoError(t, err)
 	assert.Equal(t, "tstapler", got)
@@ -62,14 +62,14 @@ func TestCallerGitHubLogin_should_AskPortForHost(t *testing.T) {
 
 func TestCallerGitHubLogin_should_FailUnavailable_When_GitHubAbsent(t *testing.T) {
 	t.Parallel()
-	_, err := (&BacklogHandlers{}).callerGitHubLogin(context.Background(), "")
+	_, err := (&backlogHandlers{}).callerGitHubLogin(context.Background(), "")
 	assert.ErrorIs(t, err, mcpkit.ErrGitHubUnavailable)
 }
 
 func TestVerifyPR_should_UseInjectedPortAndMapResult(t *testing.T) {
 	t.Parallel()
 	fake := &mcptest.FakeGitHub{Info: &githubpkg.PRInfo{HeadRef: "feat", State: "OPEN", Author: "tstapler"}}
-	h := &BacklogHandlers{github: fake}
+	h := &backlogHandlers{github: fake}
 
 	v, err := h.verifyPR(context.Background(), mcptest.MustRepoRef(t, "o", "r"), 7, "feat")
 
@@ -84,7 +84,7 @@ func TestVerifyPR_should_ReportNoPR_When_PortReturnsErrNoPR(t *testing.T) {
 	t.Parallel()
 	fake := &mcptest.FakeGitHub{Err: githubpkg.ErrNoPR}
 
-	v, err := (&BacklogHandlers{github: fake}).verifyPR(context.Background(), mcptest.MustRepoRef(t, "o", "r"), 7, "feat")
+	v, err := (&backlogHandlers{github: fake}).verifyPR(context.Background(), mcptest.MustRepoRef(t, "o", "r"), 7, "feat")
 
 	require.NoError(t, err)
 	assert.False(t, v.Exists)
@@ -94,7 +94,7 @@ func TestReportDuplicate_should_ReportPermanentUnavailable_When_GitHubAbsent(t *
 	t.Parallel()
 	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := mcptest.SetupReportDuplicateFixture(t, storage, domain.BacklogStatusInProgress)
-	h := &BacklogHandlers{storage: storage}
+	h := &backlogHandlers{storage: storage}
 
 	res, err := h.reportDuplicate(mcpkit.WithSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id":       item.ID,
@@ -112,7 +112,7 @@ func TestReportDuplicate_should_ReportPermanentUnavailable_When_GitHubAbsent(t *
 
 func TestVerifyPR_should_ReturnTransientError_When_GitHubAbsent(t *testing.T) {
 	t.Parallel()
-	v, err := (&BacklogHandlers{}).verifyPR(context.Background(), mcptest.MustRepoRef(t, "o", "r"), 7, "feat")
+	v, err := (&backlogHandlers{}).verifyPR(context.Background(), mcptest.MustRepoRef(t, "o", "r"), 7, "feat")
 
 	assert.True(t, errors.Is(err, mcpkit.ErrGitHubUnavailable))
 	assert.Equal(t, mcpkit.PRVerification{}, v)
