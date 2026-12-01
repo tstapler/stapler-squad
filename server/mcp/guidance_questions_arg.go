@@ -5,6 +5,7 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -19,23 +20,23 @@ func parseGuidanceQuestionsArg(args map[string]any) (domain.QuestionPayload, *mc
 	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
-		return zero, errResult(ErrInvalidArgument, "questions must be a non-empty array", "")
+		return zero, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "questions must be a non-empty array", "")
 	}
 	qs := make([]domain.Question, 0, len(items))
 	for i, item := range items {
 		m, ok := item.(map[string]any)
 		if !ok {
-			return zero, errResult(ErrInvalidArgument, fmt.Sprintf("questions[%d] must be an object", i), "")
+			return zero, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("questions[%d] must be an object", i), "")
 		}
 		q, err := questionFromArg(m)
 		if err != nil {
-			return zero, errResult(ErrInvalidArgument, fmt.Sprintf("questions[%d]: %v", i, err), "")
+			return zero, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("questions[%d]: %v", i, err), "")
 		}
 		qs = append(qs, q)
 	}
 	payload, err := domain.NewQuestionPayload(qs)
 	if err != nil {
-		return zero, errResult(ErrInvalidArgument, err.Error(), "Limits: 1-4 questions, 1-8 options each.")
+		return zero, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "Limits: 1-4 questions, 1-8 options each.")
 	}
 	return payload, nil
 }

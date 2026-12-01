@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
 )
@@ -18,17 +20,17 @@ func callUnverified(t *testing.T, opts []CoreOption, name string) {
 	repo := session.NewTestEntRepository(t)
 	storage, err := session.NewStorageWithRepository(repo)
 	require.NoError(t, err)
-	s := NewCore(&stubStore{}, nil, nil, storage, nil, nil, nil, nil, nil, opts...)
+	s := NewCore(&mcptest.StubStore{}, nil, nil, storage, nil, nil, nil, nil, nil, opts...)
 	tool := s.GetTool(name)
 	require.NotNil(t, tool, "tool %q must be registered", name)
-	res, err := tool.Handler(WithSessionUUID(context.Background(), "claimed"), makeToolReq(probeArgs))
+	res, err := tool.Handler(mcpkit.WithSessionUUID(context.Background(), "claimed"), mcptest.MakeToolReq(probeArgs))
 	require.NoError(t, err)
-	require.Equal(t, CodeIdentityUnverified, resultCode(parseResult(t, res)))
+	require.Equal(t, mcpkit.CodeIdentityUnverified, mcptest.ResultCode(mcptest.ParseResult(t, res)))
 }
 
 func TestNewCore_should_CountIdentityGateDenialsIntoInjectedMetrics(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{toolScheduleWake, toolRequestHelp, toolReportPRCreated} {
+	for _, tool := range []string{mcpkit.ToolScheduleWake, mcpkit.ToolRequestHelp, mcpkit.ToolReportPRCreated} {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
 			m := wakes.NewMetrics()
@@ -42,7 +44,7 @@ func TestNewCore_should_CountIdentityGateDenialsIntoInjectedMetrics(t *testing.T
 func TestNewCore_should_NotPanic_When_WakeMetricsAbsent(t *testing.T) {
 	t.Parallel()
 	assert.Nil(t, WakeMetricsFromOptions())
-	for _, tool := range []string{toolScheduleWake, toolReportPRCreated} {
+	for _, tool := range []string{mcpkit.ToolScheduleWake, mcpkit.ToolReportPRCreated} {
 		callUnverified(t, nil, tool)
 	}
 }

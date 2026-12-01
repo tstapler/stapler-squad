@@ -11,6 +11,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -62,7 +63,7 @@ func (h *backlogHandlers) importTrackerIssue(ctx context.Context, toolName, trac
 
 	if h.backlogSvc != nil {
 		if verdict, claimErr := h.backlogSvc.LookupCrossHostClaim(ctx, ext.URL); claimErr == nil && verdict.Kind == hostclaim.ClaimHeldByOther {
-			return errResult(ErrInvalidArgument,
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument,
 				fmt.Sprintf("issue %s is already claimed by host %s (see %s)", ext.URL, verdict.Record.ClaimingHostID.String(), verdict.Record.ItemDeepLink),
 				"Open that link to see the owning item, or import from the web UI with an override reason.")
 		}
@@ -81,9 +82,9 @@ func (h *backlogHandlers) importTrackerIssue(ctx context.Context, toolName, trac
 		ExternalURL: ext.URL,
 	})
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("create backlog item: %v", err), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create backlog item: %v", err), "")
 	}
-	log.InfoLog().Printf("[mcp:%s] session=%s item=%s issue=%s", toolName, callerSessionUUIDForAudit(ctx), created.ID, ext.URL)
+	log.InfoLog().Printf("[mcp:%s] session=%s item=%s issue=%s", toolName, mcpkit.CallerSessionUUIDForAudit(ctx), created.ID, ext.URL)
 
 	triageNote := " Auto-triage not triggered (no repo_path, skip_triage set, or triage unavailable)."
 	if h.backlogSvc != nil && h.backlogSvc.MaybeTriggerTriage(ctx, created.ID, skipTriage, created.RepoPath) {
@@ -94,27 +95,27 @@ func (h *backlogHandlers) importTrackerIssue(ctx context.Context, toolName, trac
 }
 
 func trackerFetchError(tracker string, err error) *mcpgo.CallToolResult {
-	return errResult(ErrInternalError, fmt.Sprintf("fetch %s issue: %v", tracker, err),
+	return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("fetch %s issue: %v", tracker, err),
 		"Retry — rate limits and network errors are usually transient. If it names missing credentials or a failed authentication, that is not transient; set LINEAR_API_KEY (Linear) or JIRA_BASE_URL/JIRA_EMAIL/JIRA_API_TOKEN (JIRA), or store them in the keychain.")
 }
 
 // importLinearIssue is the one-off Linear import (the sync loop's ItemSource
 // polling is the bulk path). The API key comes from the keychain.
 func (h *backlogHandlers) importLinearIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	args := req.GetArguments()
 	ref, _ := args["issue_url"].(string)
 	if strings.TrimSpace(ref) == "" {
-		return errResult(ErrInvalidArgument, "issue_url is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "issue_url is required", ""), nil
 	}
 	if h.refParser == nil {
 		return trackerFetchError("Linear", errors.New("tracker ref parser is not wired")), nil
 	}
 	identifier, err := h.refParser.ParseLinearRef(ref)
 	if err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), "Pass a Linear URL like https://linear.app/org/issue/ENG-123 or an identifier like ENG-123."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "Pass a Linear URL like https://linear.app/org/issue/ENG-123 or an identifier like ENG-123."), nil
 	}
 	fetch := h.fetchLinearIssue
 	if fetch == nil {
@@ -132,26 +133,26 @@ func (h *backlogHandlers) importLinearIssue(ctx context.Context, req mcpgo.CallT
 // importJiraIssue is the one-off JIRA Cloud import. Credentials come from the
 // keychain, keyed by the JIRA site's host.
 func (h *backlogHandlers) importJiraIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	args := req.GetArguments()
 	ref, _ := args["issue_url"].(string)
 	if strings.TrimSpace(ref) == "" {
-		return errResult(ErrInvalidArgument, "issue_url is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "issue_url is required", ""), nil
 	}
 	if h.refParser == nil {
 		return trackerFetchError("JIRA", errors.New("tracker ref parser is not wired")), nil
 	}
 	jref, err := h.refParser.ParseJiraRef(ref)
 	if err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), "Pass a JIRA URL like https://org.atlassian.net/browse/ENG-123, or a bare key plus base_url."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "Pass a JIRA URL like https://org.atlassian.net/browse/ENG-123, or a bare key plus base_url."), nil
 	}
 	if override, _ := args["base_url"].(string); jref.BaseURL == "" {
 		jref.BaseURL = strings.TrimSpace(override)
 	}
 	if jref.BaseURL == "" {
-		return errResult(ErrInvalidArgument, "base_url is required when issue_url is a bare issue key", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "base_url is required when issue_url is a bare issue key", ""), nil
 	}
 	fetch := h.fetchJiraIssue
 	if fetch == nil {

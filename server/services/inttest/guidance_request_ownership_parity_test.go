@@ -19,6 +19,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -122,14 +123,14 @@ func TestGuidanceRequestOwnershipParity_should_ProduceMatchingCodeAndRemediation
 			name:        "caller not linked to an existing item",
 			callerUUID:  uuid.New().String(),
 			itemID:      linkedItem.ID,
-			wantMCPCode: mcp.ErrPermissionDenied,
+			wantMCPCode: mcpkit.ErrPermissionDenied,
 			wantRPCCode: connect.CodePermissionDenied,
 		},
 		{
 			name:        "item does not exist",
 			callerUUID:  uuid.New().String(),
 			itemID:      uuid.New().String(),
-			wantMCPCode: mcp.ErrItemNotFound,
+			wantMCPCode: mcpkit.ErrItemNotFound,
 			wantRPCCode: connect.CodeNotFound,
 		},
 	}

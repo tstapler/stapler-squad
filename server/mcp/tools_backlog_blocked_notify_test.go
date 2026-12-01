@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -18,7 +20,7 @@ import (
 // linked to a new item at status, and the bus's notification channel.
 func blockedNotifyFixture(t *testing.T, status domain.BacklogStatus, notes string) (*backlogHandlers, context.Context, string, <-chan *events.Event) {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	ctx := context.Background()
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "Blocked item", Status: string(status), Notes: notes})
 	require.NoError(t, err)
@@ -29,14 +31,14 @@ func blockedNotifyFixture(t *testing.T, status domain.BacklogStatus, notes strin
 	bus := events.NewEventBus(32)
 	ch, subID := bus.Subscribe(ctx)
 	t.Cleanup(func() { bus.Unsubscribe(subID) })
-	return &backlogHandlers{storage: storage, eventBus: bus}, WithSessionUUID(ctx, sessionUUID), item.ID, ch
+	return &backlogHandlers{storage: storage, eventBus: bus}, mcpkit.WithSessionUUID(ctx, sessionUUID), item.ID, ch
 }
 
 func blockOnce(t *testing.T, h *backlogHandlers, ctx context.Context, itemID string) {
 	t.Helper()
-	res, err := h.reportBlocked(ctx, makeToolReq(map[string]interface{}{"item_id": itemID, "rationale": "AC 2 cannot pass: upstream API missing"}))
+	res, err := h.reportBlocked(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "rationale": "AC 2 cannot pass: upstream API missing"}))
 	require.NoError(t, err)
-	requireToolTextResult(t, res)
+	mcptest.RequireToolTextResult(t, res)
 }
 
 func drain(ch <-chan *events.Event) []*events.Event {

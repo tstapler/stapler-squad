@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
@@ -171,15 +173,9 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 			"trigger": h.triggerTriage, "transition": h.transitionBacklogItemStatus, "add": h.addBacklogItemDependency,
 		} {
 			res := callTool(t, fn, map[string]any{"item_id": blocker, "blocker_item_id": blocker, "blocked_item_id": blocked, "target_status": "review", "expected_status": "in_progress"})
-			assert.Contains(t, toolText(t, res), errBacklogSvcNotWired, name)
+			assert.Contains(t, mcptest.ToolText(t, res), errBacklogSvcNotWired, name)
 		}
 	})
-}
-
-func TestNewClaimModule_should_RegisterOnlyWhenBacklogRPCWired(t *testing.T) {
-	t.Parallel()
-	assert.Nil(t, newClaimModule(nil, nil), "a nil interface leaves the claim tool unregistered")
-	assert.NotNil(t, newClaimModule(&recordingBacklogRPC{}, nil))
 }
 
 func TestCreateEpicIntegrationChildTool_should_ForwardEpicAndSiblings(t *testing.T) {
@@ -189,15 +185,15 @@ func TestCreateEpicIntegrationChildTool_should_ForwardEpicAndSiblings(t *testing
 	h := &backlogHandlers{backlogSvc: fake}
 
 	res := callTool(t, h.createEpicIntegrationChild, map[string]any{"epic_item_id": epic, "sibling_item_ids": []any{a, b}})
-	require.Contains(t, toolText(t, res), "Integration child child-1 is in place")
+	require.Contains(t, mcptest.ToolText(t, res), "Integration child child-1 is in place")
 	require.Len(t, fake.epicChildReqs, 1)
 	assert.Equal(t, epic, fake.epicChildReqs[0].EpicItemId)
 	assert.Equal(t, []string{a, b}, fake.epicChildReqs[0].SiblingItemIds)
 
 	bad := callTool(t, h.createEpicIntegrationChild, map[string]any{"epic_item_id": epic, "sibling_item_ids": []any{"not-a-uuid"}})
-	assert.Contains(t, toolText(t, bad), ErrInvalidArgument)
+	assert.Contains(t, mcptest.ToolText(t, bad), mcpkit.ErrInvalidArgument)
 	empty := callTool(t, h.createEpicIntegrationChild, map[string]any{"epic_item_id": epic})
-	assert.Contains(t, toolText(t, empty), ErrInvalidArgument)
+	assert.Contains(t, mcptest.ToolText(t, empty), mcpkit.ErrInvalidArgument)
 	assert.Len(t, fake.epicChildReqs, 1, "invalid calls never reach the service")
 }
 

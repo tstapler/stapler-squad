@@ -11,6 +11,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -26,17 +27,17 @@ func connectErrResult(op string, err error) *mcpgo.CallToolResult {
 	msg := fmt.Sprintf("%s: %v", op, err)
 	switch connect.CodeOf(err) {
 	case connect.CodeNotFound:
-		return errResult(ErrItemNotFound, msg, itemNotFoundRemediation)
+		return mcpkit.ErrResult(mcpkit.ErrItemNotFound, msg, itemNotFoundRemediation)
 	case connect.CodeInvalidArgument:
-		return errResult(ErrInvalidArgument, msg, "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, msg, "")
 	case connect.CodeFailedPrecondition:
-		return errResult(ErrFailedPrecondition, msg, "")
+		return mcpkit.ErrResult(mcpkit.ErrFailedPrecondition, msg, "")
 	case connect.CodeAborted, connect.CodeAlreadyExists:
-		return errResult(ErrConflict, msg, "")
+		return mcpkit.ErrResult(mcpkit.ErrConflict, msg, "")
 	case connect.CodeUnavailable:
-		return errResult(ErrUnavailable, msg, "")
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, msg, "")
 	default:
-		return errResult(ErrInternalError, msg, "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, msg, "")
 	}
 }
 
@@ -44,10 +45,10 @@ func connectErrResult(op string, err error) *mcpgo.CallToolResult {
 func requireUUIDArg(args map[string]any, name string) (string, *mcpgo.CallToolResult) {
 	v, ok := args[name].(string)
 	if !ok || v == "" {
-		return "", errResult(ErrInvalidArgument, name+" is required", "")
+		return "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, name+" is required", "")
 	}
-	if err := validateUUID(v); err != nil {
-		return "", errResult(ErrInvalidArgument, fmt.Sprintf("%s: %v", name, err), "Provide a valid UUID (e.g. from list_backlog_items).")
+	if err := mcpkit.ValidateUUID(v); err != nil {
+		return "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("%s: %v", name, err), "Provide a valid UUID (e.g. from list_backlog_items).")
 	}
 	return v, nil
 }
@@ -90,11 +91,11 @@ func (h *backlogHandlers) removeBacklogItemDependency(ctx context.Context, req m
 }
 
 func (h *backlogHandlers) mutateDependency(_ context.Context, req mcpgo.CallToolRequest, op dependencyOp) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	if h.backlogSvc == nil {
-		return errResult(ErrUnavailable, errBacklogSvcNotWired, ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, ""), nil
 	}
 	args := req.GetArguments()
 	blocker, bad := requireUUIDArg(args, "blocker_item_id")
@@ -116,11 +117,11 @@ func (h *backlogHandlers) mutateDependency(_ context.Context, req mcpgo.CallTool
 // createEpicIntegrationChild is the epic-planning-complete hook for agent planners: call it once
 // every child of an epic exists. It creates the epic's integration child (blocked on every sibling).
 func (h *backlogHandlers) createEpicIntegrationChild(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	if h.backlogSvc == nil {
-		return errResult(ErrUnavailable, errBacklogSvcNotWired, ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, ""), nil
 	}
 	args := req.GetArguments()
 	epicID, bad := requireUUIDArg(args, "epic_item_id")
@@ -131,13 +132,13 @@ func (h *backlogHandlers) createEpicIntegrationChild(ctx context.Context, req mc
 	siblings := make([]string, 0, len(raw))
 	for _, v := range raw {
 		id, ok := v.(string)
-		if !ok || validateUUID(id) != nil {
-			return errResult(ErrInvalidArgument, "sibling_item_ids must be UUID strings", ""), nil
+		if !ok || mcpkit.ValidateUUID(id) != nil {
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "sibling_item_ids must be UUID strings", ""), nil
 		}
 		siblings = append(siblings, id)
 	}
 	if len(siblings) == 0 {
-		return errResult(ErrInvalidArgument, "sibling_item_ids is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "sibling_item_ids is required", ""), nil
 	}
 	resp, err := h.backlogSvc.CreateEpicIntegrationChild(ctx, connect.NewRequest(&sessionv1.CreateEpicIntegrationChildRequest{
 		EpicItemId: epicID, SiblingItemIds: siblings,
@@ -160,11 +161,11 @@ func integrationChildResultText(child *sessionv1.BacklogItem, epicID string, sib
 // --- trigger_triage ---
 
 func (h *backlogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	if h.backlogSvc == nil {
-		return errResult(ErrUnavailable, errBacklogSvcNotWired, ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, ""), nil
 	}
 	args := req.GetArguments()
 	itemID, bad := requireUUIDArg(args, "item_id")
@@ -189,11 +190,11 @@ func (h *backlogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolR
 // an agent must not be able to bypass the status gates (review verdict,
 // unresolved blockers) through this tool.
 func (h *backlogHandlers) transitionBacklogItemStatus(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	if h.backlogSvc == nil {
-		return errResult(ErrUnavailable, errBacklogSvcNotWired, ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, ""), nil
 	}
 	args := req.GetArguments()
 	itemID, bad := requireUUIDArg(args, "item_id")
@@ -202,11 +203,11 @@ func (h *backlogHandlers) transitionBacklogItemStatus(ctx context.Context, req m
 	}
 	target, _ := args["target_status"].(string)
 	if target == "" {
-		return errResult(ErrInvalidArgument, "target_status is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "target_status is required", ""), nil
 	}
 	expected, _ := args["expected_status"].(string)
 	if expected == "" {
-		return errResult(ErrInvalidArgument, "expected_status is required", "Pass the status you last observed via get_backlog_item; the transition is rejected if the item has moved since."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "expected_status is required", "Pass the status you last observed via get_backlog_item; the transition is rejected if the item has moved since."), nil
 	}
 	resp, err := h.backlogSvc.TransitionBacklogItemStatus(domain.WithTransitionActor(ctx, instance.TriggeredByAgent), connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{
 		ItemId:         itemID,
@@ -232,17 +233,17 @@ func (h *backlogHandlers) parseDependsOn(ctx context.Context, args map[string]an
 	}
 	raw, ok := rawVal.([]any)
 	if !ok {
-		return nil, errResult(ErrInvalidArgument, "depends_on must be an array of backlog item UUIDs", "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "depends_on must be an array of backlog item UUIDs", "")
 	}
 	if len(raw) > maxDependsOn {
-		return nil, errResult(ErrInvalidArgument, fmt.Sprintf("depends_on has %d entries; the maximum is %d", len(raw), maxDependsOn), "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("depends_on has %d entries; the maximum is %d", len(raw), maxDependsOn), "")
 	}
 	seen := make(map[string]bool, len(raw))
 	var ids []string
 	for _, v := range raw {
 		id, _ := v.(string)
-		if err := validateUUID(id); err != nil {
-			return nil, errResult(ErrInvalidArgument, fmt.Sprintf("depends_on: %v", err), "depends_on takes backlog item UUIDs.")
+		if err := mcpkit.ValidateUUID(id); err != nil {
+			return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("depends_on: %v", err), "depends_on takes backlog item UUIDs.")
 		}
 		if seen[id] {
 			continue
@@ -250,9 +251,9 @@ func (h *backlogHandlers) parseDependsOn(ctx context.Context, args map[string]an
 		seen[id] = true
 		if _, err := h.storage.GetBacklogItem(ctx, id); err != nil {
 			if errors.Is(err, domain.ErrNotFound) {
-				return nil, errResult(ErrItemNotFound, fmt.Sprintf("depends_on: backlog item %q not found", id), itemNotFoundRemediation)
+				return nil, mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("depends_on: backlog item %q not found", id), itemNotFoundRemediation)
 			}
-			return nil, errResult(ErrInternalError, fmt.Sprintf("depends_on: look up %s: %v", id, err), "")
+			return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("depends_on: look up %s: %v", id, err), "")
 		}
 		ids = append(ids, id)
 	}

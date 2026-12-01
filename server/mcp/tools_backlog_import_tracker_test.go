@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/itemsources"
 )
@@ -23,17 +24,17 @@ func importedItemID(t *testing.T, text string) string {
 }
 
 func TestImportLinearIssue_should_CreateItemFromIssue(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	var gotID string
 	h := &backlogHandlers{storage: storage, refParser: testRefParser{}, fetchLinearIssue: func(_ context.Context, id string) (session.ExternalItem, error) {
 		gotID = id
 		return session.ExternalItem{ExternalID: "ENG-123", Title: "Fix login", Description: "body", Labels: []string{"bug"}, Priority: 5, URL: "https://linear.app/acme/issue/ENG-123/fix-login"}, nil
 	}}
-	res, err := h.importLinearIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "https://linear.app/acme/issue/ENG-123/fix-login"}))
+	res, err := h.importLinearIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "https://linear.app/acme/issue/ENG-123/fix-login"}))
 	require.NoError(t, err)
 	assert.Equal(t, "ENG-123", gotID)
 
-	item, err := storage.GetBacklogItem(context.Background(), importedItemID(t, toolText(t, res)))
+	item, err := storage.GetBacklogItem(context.Background(), importedItemID(t, mcptest.ToolText(t, res)))
 	require.NoError(t, err)
 	assert.Equal(t, "Fix login", item.Title)
 	assert.Equal(t, "ENG-123", item.ExternalID)
@@ -43,44 +44,44 @@ func TestImportLinearIssue_should_CreateItemFromIssue(t *testing.T) {
 }
 
 func TestImportLinearIssue_should_RejectBadInput_And_SurfaceFetchErrors(t *testing.T) {
-	h := &backlogHandlers{storage: newTestBacklogStorage(t), refParser: testRefParser{}, fetchLinearIssue: func(context.Context, string) (session.ExternalItem, error) {
+	h := &backlogHandlers{storage: mcptest.NewTestBacklogStorage(t), refParser: testRefParser{}, fetchLinearIssue: func(context.Context, string) (session.ExternalItem, error) {
 		return session.ExternalItem{}, errors.New("linear: authentication failed (401)")
 	}}
 	for _, args := range []map[string]interface{}{{}, {"issue_url": "https://example.com/x"}} {
-		res, err := h.importLinearIssue(context.Background(), makeToolReq(args))
+		res, err := h.importLinearIssue(context.Background(), mcptest.MakeToolReq(args))
 		require.NoError(t, err)
-		assert.False(t, parseResult(t, res)["success"].(bool), "%v", args)
+		assert.False(t, mcptest.ParseResult(t, res)["success"].(bool), "%v", args)
 	}
-	res, err := h.importLinearIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "ENG-1"}))
+	res, err := h.importLinearIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "ENG-1"}))
 	require.NoError(t, err)
-	assert.False(t, parseResult(t, res)["success"].(bool))
-	assert.Contains(t, toolText(t, res), "authentication failed")
+	assert.False(t, mcptest.ParseResult(t, res)["success"].(bool))
+	assert.Contains(t, mcptest.ToolText(t, res), "authentication failed")
 }
 
 func TestImportJiraIssue_should_CreateItemFromURL_And_BareKeyWithBaseURL(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	var gotBase, gotKey string
 	h := &backlogHandlers{storage: storage, refParser: testRefParser{}, fetchJiraIssue: func(_ context.Context, r JiraIssueRef) (session.ExternalItem, error) {
 		gotBase, gotKey = r.BaseURL, r.Key
 		return session.ExternalItem{ExternalID: r.Key, Title: "Crash", Description: "stack", Priority: 4, URL: r.BaseURL + "/browse/" + r.Key}, nil
 	}}
 
-	res, err := h.importJiraIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "https://acme.atlassian.net/browse/ENG-9"}))
+	res, err := h.importJiraIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "https://acme.atlassian.net/browse/ENG-9"}))
 	require.NoError(t, err)
 	assert.Equal(t, "https://acme.atlassian.net", gotBase)
 	assert.Equal(t, "ENG-9", gotKey)
-	item, err := storage.GetBacklogItem(context.Background(), importedItemID(t, toolText(t, res)))
+	item, err := storage.GetBacklogItem(context.Background(), importedItemID(t, mcptest.ToolText(t, res)))
 	require.NoError(t, err)
 	assert.Equal(t, "https://acme.atlassian.net/browse/ENG-9", item.ExternalURL)
 
-	res, err = h.importJiraIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "ENG-10", "base_url": "https://other.atlassian.net"}))
+	res, err = h.importJiraIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "ENG-10", "base_url": "https://other.atlassian.net"}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), "Imported backlog item")
+	assert.Contains(t, mcptest.ToolText(t, res), "Imported backlog item")
 	assert.Equal(t, "https://other.atlassian.net", gotBase)
 
-	res, err = h.importJiraIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "ENG-11"}))
+	res, err = h.importJiraIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "ENG-11"}))
 	require.NoError(t, err)
-	assert.False(t, parseResult(t, res)["success"].(bool), "bare key without base_url must be rejected")
+	assert.False(t, mcptest.ParseResult(t, res)["success"].(bool), "bare key without base_url must be rejected")
 }
 
 // testRefParser is the production parser pair, wired through the port.
@@ -106,18 +107,18 @@ func (fakeRefParser) ParseJiraRef(string) (JiraIssueRef, error) {
 func TestImportTrackerIssue_should_UseInjectedRefParser(t *testing.T) {
 	t.Parallel()
 	var gotID string
-	h := &backlogHandlers{storage: newTestBacklogStorage(t), refParser: fakeRefParser{},
+	h := &backlogHandlers{storage: mcptest.NewTestBacklogStorage(t), refParser: fakeRefParser{},
 		fetchLinearIssue: func(_ context.Context, id string) (session.ExternalItem, error) {
 			gotID = id
 			return session.ExternalItem{ExternalID: id, Title: "t"}, nil
 		}}
-	_, err := h.importLinearIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "anything"}))
+	_, err := h.importLinearIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "anything"}))
 	require.NoError(t, err)
 	assert.Equal(t, "FAKE-1", gotID)
 
-	res, err := (&backlogHandlers{}).importJiraIssue(context.Background(), makeToolReq(map[string]interface{}{"issue_url": "ENG-1"}))
+	res, err := (&backlogHandlers{}).importJiraIssue(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"issue_url": "ENG-1"}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), "not wired")
+	assert.Contains(t, mcptest.ToolText(t, res), "not wired")
 }
 
 var (

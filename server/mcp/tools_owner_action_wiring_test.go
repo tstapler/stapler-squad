@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -26,15 +28,15 @@ func TestNewCore_should_ReachTheStorageFromRequestOwnerAction_When_StorageIsWire
 	SetWakeToolDeps(func() *WakeToolDeps { return deps })
 	t.Cleanup(func() { SetWakeToolDeps(nil) })
 
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "unlinked", Status: string(domain.BacklogStatusReady)})
 	require.NoError(t, err)
-	s := NewCore(&stubStore{}, nil, nil, storage, nil, nil, nil, nil, nil)
-	tool := s.GetTool(toolRequestOwnerAction)
+	s := NewCore(&mcptest.StubStore{}, nil, nil, storage, nil, nil, nil, nil, nil)
+	tool := s.GetTool(mcpkit.ToolRequestOwnerAction)
 	require.NotNil(t, tool)
 
-	res, err := tool.Handler(as(uuid.NewString()), makeToolReq(ownerActionArgs(item.ID)))
+	res, err := tool.Handler(as(uuid.NewString()), mcptest.MakeToolReq(ownerActionArgs(item.ID)))
 	require.NoError(t, err)
 
-	assert.Equal(t, ErrPermissionDenied, resultCode(parseResult(t, res)), "an existing item this session is not linked to proves the storage reached the handler")
+	assert.Equal(t, mcpkit.ErrPermissionDenied, mcptest.ResultCode(mcptest.ParseResult(t, res)), "an existing item this session is not linked to proves the storage reached the handler")
 }

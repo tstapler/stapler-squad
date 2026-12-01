@@ -9,6 +9,8 @@ import (
 	"time"
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/sendkeysguard"
@@ -31,7 +33,7 @@ func TestMCPPackage_NoDirectSendKeysPlusEnterConcatenation(t *testing.T) {
 // error every other SendKeys failure gets, and not success.
 func TestSubmitErrResult_MapsErrSubmitNotConfirmedToDistinctErrorCode(t *testing.T) {
 	res := submitErrResult(instance.ErrSubmitNotConfirmed, "message")
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 
 	if success, _ := m["success"].(bool); success {
 		t.Fatal("expected success=false for a swallowed submit")
@@ -49,7 +51,7 @@ func TestSubmitErrResult_MapsErrSubmitNotConfirmedToDistinctErrorCode(t *testing
 // path is distinguishable from both a swallowed submit and a generic failure.
 func TestSubmitErrResult_MapsDeadlineExceededToTimeoutCode(t *testing.T) {
 	res := submitErrResult(context.DeadlineExceeded, "command")
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 
 	errObj, _ := m["error"].(map[string]interface{})
 	if errObj == nil {
@@ -64,14 +66,14 @@ func TestSubmitErrResult_MapsDeadlineExceededToTimeoutCode(t *testing.T) {
 // case doesn't silently masquerade as one of the two distinct error codes.
 func TestSubmitErrResult_MapsOtherErrorsToInternalError(t *testing.T) {
 	res := submitErrResult(fmt.Errorf("pty closed"), "input")
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 
 	errObj, _ := m["error"].(map[string]interface{})
 	if errObj == nil {
 		t.Fatal("expected error object in result")
 	}
-	if code, _ := errObj["code"].(string); code != ErrInternalError {
-		t.Errorf("expected code %q, got %q", ErrInternalError, code)
+	if code, _ := errObj["code"].(string); code != mcpkit.ErrInternalError {
+		t.Errorf("expected code %q, got %q", mcpkit.ErrInternalError, code)
 	}
 }
 
@@ -91,7 +93,7 @@ func TestReadOutputLineCap(t *testing.T) {
 		t.Fatalf("AppendOutput: %v", err)
 	}
 
-	store := &stubStore{instances: []*instance.Instance{{Title: sessionID}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: mgr,
@@ -99,7 +101,7 @@ func TestReadOutputLineCap(t *testing.T) {
 	}
 
 	// Request 200 lines.
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": sessionID,
 		"lines":      float64(200),
 	})
@@ -108,7 +110,7 @@ func TestReadOutputLineCap(t *testing.T) {
 		t.Fatalf("readSessionOutput returned unexpected Go error: %v", err)
 	}
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 
 	if success, _ := m["success"].(bool); !success {
 		t.Fatalf("expected success=true, got false; result=%v", m)
@@ -146,20 +148,20 @@ func TestReadOutputLineCap(t *testing.T) {
 // TestReadOutputSessionNotFound verifies that readSessionOutput returns a
 // SESSION_NOT_FOUND error when the session does not exist.  (U-1.5 terminal)
 func TestReadOutputSessionNotFound(t *testing.T) {
-	store := &stubStore{}
+	store := &mcptest.StubStore{}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
 		writeLim:   newTokenBucket(10, 10),
 	}
 
-	req := makeToolReq(map[string]interface{}{"session_id": "ghost"})
+	req := mcptest.MakeToolReq(map[string]interface{}{"session_id": "ghost"})
 	result, err := th.readSessionOutput(context.Background(), req)
 	if err != nil {
 		t.Fatalf("readSessionOutput returned unexpected Go error: %v", err)
 	}
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 
 	if success, _ := m["success"].(bool); success {
 		t.Error("expected success=false, got true")
@@ -170,8 +172,8 @@ func TestReadOutputSessionNotFound(t *testing.T) {
 		t.Fatal("expected error object in result")
 	}
 	code, _ := errObj["code"].(string)
-	if code != ErrSessionNotFound {
-		t.Errorf("expected error code %q, got %q", ErrSessionNotFound, code)
+	if code != mcpkit.ErrSessionNotFound {
+		t.Errorf("expected error code %q, got %q", mcpkit.ErrSessionNotFound, code)
 	}
 }
 
@@ -187,20 +189,20 @@ func TestReadOutputSucceeds_When_ReadyWithNoNewBytes(t *testing.T) {
 		t.Fatalf("AppendOutput: %v", err)
 	}
 
-	store := &stubStore{instances: []*instance.Instance{{Title: sessionID}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: mgr,
 		writeLim:   newTokenBucket(10, 10),
 	}
 
-	req := makeToolReq(map[string]interface{}{"session_id": sessionID})
+	req := mcptest.MakeToolReq(map[string]interface{}{"session_id": sessionID})
 	result, err := th.readSessionOutput(context.Background(), req)
 	if err != nil {
 		t.Fatalf("readSessionOutput returned unexpected Go error: %v", err)
 	}
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	if success, _ := m["success"].(bool); !success {
 		t.Fatalf("expected success=true, got false; result=%v", m)
 	}
@@ -217,16 +219,16 @@ func fakePane(content string, err error) func(*instance.Instance) (string, error
 func TestReadSessionOutput_NoStreamSubscriber_FallsBackToPane(t *testing.T) {
 	sessionID := "mcp-only"
 	th := &terminalHandlers{
-		store:       &stubStore{instances: []*instance.Instance{{Title: sessionID}}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
 		scrollback:  makeScrollbackMgr(t),
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: fakePane("$ echo hi\nRUN_MARKER_9917\n$ ", nil),
 	}
-	result, err := th.readSessionOutput(context.Background(), makeToolReq(map[string]interface{}{"session_id": sessionID}))
+	result, err := th.readSessionOutput(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": sessionID}))
 	if err != nil {
 		t.Fatalf("unexpected Go error: %v", err)
 	}
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	if success, _ := m["success"].(bool); !success {
 		t.Fatalf("expected success=true, got %v", m)
 	}
@@ -243,13 +245,13 @@ func TestReadSessionOutput_PrefersScrollbackOverPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	th := &terminalHandlers{
-		store:       &stubStore{instances: []*instance.Instance{{Title: sessionID}}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
 		scrollback:  mgr,
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: fakePane("FROM_PANE", nil),
 	}
-	result, _ := th.readSessionOutput(context.Background(), makeToolReq(map[string]interface{}{"session_id": sessionID}))
-	out, _ := parseResult(t, result)["output"].(string)
+	result, _ := th.readSessionOutput(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": sessionID}))
+	out, _ := mcptest.ParseResult(t, result)["output"].(string)
 	if !strings.Contains(out, "FROM_SCROLLBACK") || strings.Contains(out, "FROM_PANE") {
 		t.Errorf("expected scrollback output only, got %q", out)
 	}
@@ -260,22 +262,22 @@ func TestReadSessionOutput_PrefersScrollbackOverPane(t *testing.T) {
 func TestReadOutputSessionNotReady(t *testing.T) {
 	sessionID := "not-ready-session"
 	th := &terminalHandlers{
-		store:       &stubStore{instances: []*instance.Instance{{Title: sessionID}}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
 		scrollback:  makeScrollbackMgr(t),
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: fakePane("", streamhub.ErrSessionNotStarted),
 	}
-	result, err := th.readSessionOutput(context.Background(), makeToolReq(map[string]interface{}{"session_id": sessionID}))
+	result, err := th.readSessionOutput(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": sessionID}))
 	if err != nil {
 		t.Fatalf("unexpected Go error: %v", err)
 	}
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	if success, _ := m["success"].(bool); success {
 		t.Error("expected success=false")
 	}
 	errObj, _ := m["error"].(map[string]interface{})
-	if errObj == nil || errObj["code"] != ErrSessionNotReady {
-		t.Errorf("expected error code %q, got %v", ErrSessionNotReady, errObj)
+	if errObj == nil || errObj["code"] != mcpkit.ErrSessionNotReady {
+		t.Errorf("expected error code %q, got %v", mcpkit.ErrSessionNotReady, errObj)
 	}
 }
 
@@ -284,14 +286,14 @@ func TestReadOutputSessionNotReady(t *testing.T) {
 func TestReadOutputSessionNotReady_RealUnstartedInstance(t *testing.T) {
 	sessionID := "unstarted"
 	th := &terminalHandlers{
-		store:      &stubStore{instances: []*instance.Instance{{Title: sessionID}}},
+		store:      &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
 		scrollback: makeScrollbackMgr(t),
 		writeLim:   newTokenBucket(10, 10),
 	}
-	result, _ := th.readSessionOutput(context.Background(), makeToolReq(map[string]interface{}{"session_id": sessionID}))
-	errObj, _ := parseResult(t, result)["error"].(map[string]interface{})
-	if errObj == nil || errObj["code"] != ErrSessionNotReady {
-		t.Errorf("expected error code %q, got %v", ErrSessionNotReady, errObj)
+	result, _ := th.readSessionOutput(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": sessionID}))
+	errObj, _ := mcptest.ParseResult(t, result)["error"].(map[string]interface{})
+	if errObj == nil || errObj["code"] != mcpkit.ErrSessionNotReady {
+		t.Errorf("expected error code %q, got %v", mcpkit.ErrSessionNotReady, errObj)
 	}
 }
 
@@ -302,7 +304,7 @@ func TestCollectCommandOutput_NoStreamSubscriber_ReturnsMarker(t *testing.T) {
 		scrollback:  makeScrollbackMgr(t),
 		capturePane: fakePane("$ echo RUN_MARKER_9917\nRUN_MARKER_9917\n$ ", nil),
 	}
-	m := parseResult(t, th.collectCommandOutput("mcp-only", &instance.Instance{}, 10, 50))
+	m := mcptest.ParseResult(t, th.collectCommandOutput("mcp-only", &instance.Instance{}, 10, 50))
 	if success, _ := m["success"].(bool); !success {
 		t.Fatalf("expected success=true, got %v", m)
 	}
@@ -320,7 +322,7 @@ func TestCollectCommandOutput_NeverNotReadyAfterSubmit(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			th := &terminalHandlers{scrollback: makeScrollbackMgr(t), capturePane: capture}
-			m := parseResult(t, th.collectCommandOutput("s", &instance.Instance{}, 10, 50))
+			m := mcptest.ParseResult(t, th.collectCommandOutput("s", &instance.Instance{}, 10, 50))
 			if success, _ := m["success"].(bool); !success {
 				t.Fatalf("expected success=true, got %v", m)
 			}
@@ -334,7 +336,7 @@ func TestCollectCommandOutput_NeverNotReadyAfterSubmit(t *testing.T) {
 // TestWriteInputLengthCap verifies that writeToSession rejects inputs longer
 // than maxInputBytes with an INPUT_TOO_LONG error.  (U-4.9)
 func TestWriteInputLengthCap(t *testing.T) {
-	store := &stubStore{instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -342,7 +344,7 @@ func TestWriteInputLengthCap(t *testing.T) {
 	}
 
 	oversized := strings.Repeat("x", maxInputBytes+1) // 4097 bytes
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "s1",
 		"input":      oversized,
 	})
@@ -351,7 +353,7 @@ func TestWriteInputLengthCap(t *testing.T) {
 		t.Fatalf("writeToSession returned unexpected Go error: %v", err)
 	}
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 
 	if success, _ := m["success"].(bool); success {
 		t.Error("expected success=false for oversized input, got true")
@@ -413,7 +415,7 @@ func TestWaitForOutputTimeout(t *testing.T) {
 		t.Fatalf("AppendOutput: %v", err)
 	}
 
-	store := &stubStore{instances: []*instance.Instance{{Title: sessionID}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: mgr,
@@ -421,7 +423,7 @@ func TestWaitForOutputTimeout(t *testing.T) {
 	}
 
 	start := time.Now()
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id":      sessionID,
 		"pattern":         "DONE",
 		"timeout_seconds": float64(2),
@@ -441,7 +443,7 @@ func TestWaitForOutputTimeout(t *testing.T) {
 		t.Errorf("timeout too slow: elapsed=%v, want <= 6s", elapsed)
 	}
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 
 	// Handler returns success=true even on timeout (timeout is a normal outcome).
 	if success, _ := m["success"].(bool); !success {
@@ -471,14 +473,14 @@ func TestWaitForOutputTimeout(t *testing.T) {
 // ─── U-GO-32: TestSteerSessionMCP_rejectsEmptyMessage ────────────────────────
 
 func TestSteerSessionMCP_rejectsEmptyMessage(t *testing.T) {
-	store := &stubStore{instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
 		writeLim:   newTokenBucket(10, 10),
 	}
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "s1",
 		"message":    "",
 	})
@@ -486,7 +488,7 @@ func TestSteerSessionMCP_rejectsEmptyMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("steerSession returned unexpected Go error: %v", err)
 	}
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	if success, _ := m["success"].(bool); success {
 		t.Error("expected success=false for empty message, got true")
 	}
@@ -495,7 +497,7 @@ func TestSteerSessionMCP_rejectsEmptyMessage(t *testing.T) {
 // ─── U-GO-33: TestSteerSessionMCP_rejectsMessageExceeding4096Bytes ────────────
 
 func TestSteerSessionMCP_rejectsMessageExceeding4096Bytes(t *testing.T) {
-	store := &stubStore{instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -503,7 +505,7 @@ func TestSteerSessionMCP_rejectsMessageExceeding4096Bytes(t *testing.T) {
 	}
 
 	oversized := strings.Repeat("x", maxInputBytes+1) // 4097 bytes
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "s1",
 		"message":    oversized,
 	})
@@ -511,7 +513,7 @@ func TestSteerSessionMCP_rejectsMessageExceeding4096Bytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("steerSession returned unexpected Go error: %v", err)
 	}
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	if success, _ := m["success"].(bool); success {
 		t.Error("expected success=false for oversized message, got true")
 	}
@@ -528,7 +530,7 @@ func TestSteerSessionMCP_rejectsMessageExceeding4096Bytes(t *testing.T) {
 // ─── U-GO-34: TestSteerSessionMCP_stripsNullBytes ─────────────────────────────
 
 func TestSteerSessionMCP_stripsNullBytes(t *testing.T) {
-	store := &stubStore{instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -536,7 +538,7 @@ func TestSteerSessionMCP_stripsNullBytes(t *testing.T) {
 	}
 
 	// Message with only null bytes should be rejected after sanitization.
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "s1",
 		"message":    "\x00\x00\x00",
 	})
@@ -544,7 +546,7 @@ func TestSteerSessionMCP_stripsNullBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("steerSession returned unexpected Go error: %v", err)
 	}
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	// After stripping null bytes, message is empty → should be rejected.
 	if success, _ := m["success"].(bool); success {
 		t.Error("expected success=false after null byte stripping results in empty message")
@@ -569,14 +571,14 @@ func TestSteerSessionMCP_passesValidationAndReachesSendKeys(t *testing.T) {
 		Status:  domain.Active,
 		Program: "claude",
 	}
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
 		writeLim:   newTokenBucket(10, 10),
 	}
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "active-session",
 		"message":    "focus on the authentication module",
 	})
@@ -585,7 +587,7 @@ func TestSteerSessionMCP_passesValidationAndReachesSendKeys(t *testing.T) {
 		t.Fatalf("steerSession returned unexpected Go error: %v", err)
 	}
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	// All validation passed; SendKeys will fail because the instance has no live
 	// PTY (not started). The response must be an INTERNAL_ERROR, not a validation
 	// rejection — proving the message reached the SendKeys call.
@@ -600,7 +602,7 @@ func TestSteerSessionMCP_passesValidationAndReachesSendKeys(t *testing.T) {
 	}
 	code, _ := errObj["code"].(string)
 	// Must be INTERNAL_ERROR or PTY_WRITE_TIMEOUT — not a validation rejection.
-	if code == ErrInvalidArgument || code == "MESSAGE_TOO_LONG" || code == ErrSessionNotFound {
+	if code == mcpkit.ErrInvalidArgument || code == "MESSAGE_TOO_LONG" || code == mcpkit.ErrSessionNotFound {
 		t.Errorf("steerSession returned validation error %q after valid message; expected SendKeys to be reached", code)
 	}
 }
@@ -635,7 +637,7 @@ func TestFindInstance_should_returnLiveInstance_When_LiveFinderHasIt(t *testing.
 	staleInst := &instance.Instance{Title: "s1", WorkingDir: "/stale/reconstructed/path"}
 
 	th := &terminalHandlers{
-		store: &stubStore{instances: []*instance.Instance{staleInst}},
+		store: &mcptest.StubStore{Instances: []*instance.Instance{staleInst}},
 		live:  &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{"s1": liveInst}},
 	}
 
@@ -655,7 +657,7 @@ func TestFindInstance_should_returnLiveInstance_When_LiveFinderHasIt(t *testing.
 func TestFindInstance_should_fallBackToStore_When_LiveFinderDoesNotHaveIt(t *testing.T) {
 	staleInst := &instance.Instance{Title: "s1"}
 	th := &terminalHandlers{
-		store: &stubStore{instances: []*instance.Instance{staleInst}},
+		store: &mcptest.StubStore{Instances: []*instance.Instance{staleInst}},
 		live:  &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{}}, // wired, but doesn't have "s1"
 	}
 
@@ -673,7 +675,7 @@ func TestFindInstance_should_fallBackToStore_When_LiveFinderDoesNotHaveIt(t *tes
 // file) must behave exactly as before this fix, not panic.
 func TestFindInstance_should_fallBackToStore_When_LiveFinderNil(t *testing.T) {
 	staleInst := &instance.Instance{Title: "s1"}
-	th := &terminalHandlers{store: &stubStore{instances: []*instance.Instance{staleInst}}}
+	th := &terminalHandlers{store: &mcptest.StubStore{Instances: []*instance.Instance{staleInst}}}
 
 	got, errRes := th.findInstance("s1")
 	if errRes != nil {
@@ -689,7 +691,7 @@ func TestFindInstance_should_fallBackToStore_When_LiveFinderNil(t *testing.T) {
 // state, write_to_session and send_control return the identical result for a
 // hidden and a visible session, and neither is a read-only refusal.
 func TestMCPWriteTools_ShouldBehaveAsBeforeForHidden_WhenWriteToSessionAndSendControlCalled(t *testing.T) {
-	store := &stubStore{instances: []*instance.Instance{
+	store := &mcptest.StubStore{Instances: []*instance.Instance{
 		{Title: "visible-s", Status: domain.Active, Program: "claude"},
 		{Title: "hidden-s", Status: domain.Active, Program: "claude", Hidden: true},
 	}}
@@ -705,14 +707,14 @@ func TestMCPWriteTools_ShouldBehaveAsBeforeForHidden_WhenWriteToSessionAndSendCo
 		var err error
 		switch tool {
 		case "write_to_session":
-			res, err = th.writeToSession(context.Background(), makeToolReq(map[string]interface{}{"session_id": id, "input": "ls"}))
+			res, err = th.writeToSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": id, "input": "ls"}))
 		case "send_control":
-			res, err = th.sendControl(context.Background(), makeToolReq(map[string]interface{}{"session_id": id, "key": "C"}))
+			res, err = th.sendControl(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": id, "key": "C"}))
 		}
 		if err != nil {
 			t.Fatalf("%s(%s): %v", tool, id, err)
 		}
-		return parseResult(t, res)
+		return mcptest.ParseResult(t, res)
 	}
 
 	for _, tool := range []string{"write_to_session", "send_control"} {

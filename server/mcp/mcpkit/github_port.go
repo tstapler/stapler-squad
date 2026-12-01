@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -23,8 +23,8 @@ type GitHub interface {
 	GetCurrentUserLogin(ctx context.Context, host string) (string, error)
 }
 
-// githubOrUnavailable maps an absent port to one that fails every call.
-func githubOrUnavailable(g GitHub) GitHub {
+// GithubOrUnavailable maps an absent port to one that fails every call.
+func GithubOrUnavailable(g GitHub) GitHub {
 	if g == nil {
 		return unavailableGitHub{}
 	}

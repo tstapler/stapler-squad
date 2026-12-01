@@ -13,6 +13,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -44,7 +45,7 @@ const unknownPRHoldWarnAfter = time.Hour
 // --- get_backlog_stuck_report ---
 
 func (h *backlogHandlers) getBacklogStuckReport(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	itemID, errRes, ok := requireItemIDArg(req)
@@ -55,9 +56,9 @@ func (h *backlogHandlers) getBacklogStuckReport(ctx context.Context, req mcpgo.C
 	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return errResult(ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), itemNotFoundRemediation), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), itemNotFoundRemediation), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get backlog item: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get backlog item: %v", err), ""), nil
 	}
 
 	var sb strings.Builder

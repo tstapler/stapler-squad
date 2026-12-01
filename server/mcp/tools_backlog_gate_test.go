@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -39,7 +41,7 @@ type gateFixture struct {
 // engine seeded with the built-in stages.
 func newEnforcedGateFixture(t *testing.T) *gateFixture {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	require.NoError(t, workflowengine.EnsureBuiltInWorkflowStages(t.Context(), storage.GetEntClient()))
 	repo := stagecfg.NewEntStageConfigRepository(storage.GetEntClient())
 	gates := stagecfg.NewEntGateSatisfactionRepository(storage.GetEntClient())
@@ -79,7 +81,7 @@ func (f *gateFixture) workItem(t *testing.T, status domain.BacklogStatus, ac str
 	sessionUUID := uuid.New().String()
 	_, err = f.storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
 	require.NoError(t, err)
-	return item, WithSessionUUID(t.Context(), sessionUUID)
+	return item, mcpkit.WithSessionUUID(t.Context(), sessionUUID)
 }
 
 func (f *gateFixture) status(t *testing.T, id string) string {
@@ -90,7 +92,7 @@ func (f *gateFixture) status(t *testing.T, id string) string {
 }
 
 // rawText returns a tool result's JSON text whether it is a success or an error
-// result (requireToolTextResult accepts only success).
+// result (mcptest.RequireToolTextResult accepts only success).
 func rawText(t *testing.T, res *mcpgo.CallToolResult) string {
 	t.Helper()
 	require.NotNil(t, res)
@@ -127,7 +129,7 @@ func TestRequestReview_Enforce_GateDeniesWithStructuredResultThenSucceedsOnceSat
 	item, ctx := f.workItem(t, domain.BacklogStatusInProgress, allDoneAC)
 	handler := &backlogHandlers{storage: f.storage}
 	call := func() string {
-		res, err := handler.requestReview(ctx, makeToolReq(map[string]interface{}{"item_id": item.ID, "message": "done"}))
+		res, err := handler.requestReview(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "message": "done"}))
 		require.NoError(t, err)
 		return rawText(t, res)
 	}
@@ -156,7 +158,7 @@ func TestRequestReview_Enforce_SkipReviewGateStillCompletesWithoutAVerdict(t *te
 	_, err := f.storage.UpdateBacklogItem(t.Context(), item.ID, backlogdto.BacklogItemUpdate{SkipReviewGate: boolPtr(true)}, nil)
 	require.NoError(t, err)
 
-	res, err := (&backlogHandlers{storage: f.storage}).requestReview(ctx, makeToolReq(map[string]interface{}{"item_id": item.ID, "message": "done"}))
+	res, err := (&backlogHandlers{storage: f.storage}).requestReview(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "message": "done"}))
 	require.NoError(t, err)
 	assert.Contains(t, rawText(t, res), "marked done directly")
 	assert.Equal(t, string(domain.BacklogStatusDone), f.status(t, item.ID))
@@ -167,7 +169,7 @@ func TestResumeWork_Enforce_GateOnReadyToInProgressDenies(t *testing.T) {
 	f.addApprovalGate(t, domain.BacklogStatusReady, domain.BacklogStatusInProgress)
 	item, ctx := f.workItem(t, domain.BacklogStatusReady, "")
 
-	res, err := (&backlogHandlers{storage: f.storage}).resumeWork(ctx, makeToolReq(map[string]interface{}{"item_id": item.ID}))
+	res, err := (&backlogHandlers{storage: f.storage}).resumeWork(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 	denied := requireDenied(t, rawText(t, res))
 	assert.Equal(t, "operator_gate", denied.Error.BlockedBy)
@@ -184,7 +186,7 @@ func TestReportBlocked_EscalationFromReview_DoesNotWriteAReviewToReviewTransitio
 			item, ctx = f.workItem(t, domain.BacklogStatusReview, "")
 			storage = f.storage
 		} else {
-			storage = newTestBacklogStorage(t)
+			storage = mcptest.NewTestBacklogStorage(t)
 			var err error
 			item, err = storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
 				Title: "blocked in review", Status: string(domain.BacklogStatusReview),
@@ -194,7 +196,7 @@ func TestReportBlocked_EscalationFromReview_DoesNotWriteAReviewToReviewTransitio
 			sessionUUID := uuid.New().String()
 			_, err = storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: instance.SessionRoleWork})
 			require.NoError(t, err)
-			ctx = WithSessionUUID(t.Context(), sessionUUID)
+			ctx = mcpkit.WithSessionUUID(t.Context(), sessionUUID)
 		}
 		if enforced {
 			notes := blockedNoteMarker + " first\n" + blockedNoteMarker + " second"
@@ -204,7 +206,7 @@ func TestReportBlocked_EscalationFromReview_DoesNotWriteAReviewToReviewTransitio
 		before, err := storage.GetBacklogItem(t.Context(), item.ID)
 		require.NoError(t, err)
 
-		res, err := (&backlogHandlers{storage: storage}).reportBlocked(ctx, makeToolReq(map[string]interface{}{"item_id": item.ID, "rationale": "still stuck"}))
+		res, err := (&backlogHandlers{storage: storage}).reportBlocked(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID, "rationale": "still stuck"}))
 		require.NoError(t, err)
 		assert.Contains(t, rawText(t, res), "escalated to review", "enforced=%v", enforced)
 
@@ -221,7 +223,7 @@ func TestReportDuplicate_Enforce_ArchivesFromAnyStatusAndHonorsAnOperatorGate(t 
 	require.NoError(t, err)
 	handler := &backlogHandlers{storage: f.storage}
 	report := func(item *backlogdto.BacklogItemData) string {
-		res, callErr := handler.reportDuplicate(WithSessionUUID(t.Context(), uuid.New().String()), makeToolReq(map[string]interface{}{
+		res, callErr := handler.reportDuplicate(mcpkit.WithSessionUUID(t.Context(), uuid.New().String()), mcptest.MakeToolReq(map[string]interface{}{
 			"item_id": item.ID, "duplicate_ref": backlogDuplicateRefPrefix + survivor.ID, "reason": "already covered",
 		}))
 		require.NoError(t, callErr)

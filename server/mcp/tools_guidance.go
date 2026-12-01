@@ -11,13 +11,14 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
 // GuidanceRequestResult is the JSON shape returned by
 // create_guidance_request/get_guidance_request.
 type GuidanceRequestResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	ID           string   `json:"id"`
 	Scope        string   `json:"scope"`
 	ItemID       string   `json:"item_id,omitempty"`
@@ -39,7 +40,7 @@ type GuidanceRequestResult struct {
 // MCP tool result shape.
 func guidanceRequestToResult(d *domain.GuidanceRequestData) GuidanceRequestResult {
 	res := GuidanceRequestResult{
-		MCPResult:    MCPResult{Success: true},
+		MCPResult:    mcpkit.MCPResult{Success: true},
 		ID:           d.ID,
 		Scope:        string(d.Scope),
 		SessionUUID:  d.SessionUUID,
@@ -105,17 +106,17 @@ func (h *backlogHandlers) applyGuidanceRequestScopeFields(ctx context.Context, a
 	case domain.RequestScopeBacklogItem:
 		itemID, _ := args["item_id"].(string)
 		if itemID == "" {
-			return errResult(ErrInvalidArgument, "item_id is required for scope=backlog-item", "")
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required for scope=backlog-item", "")
 		}
-		if err := validateUUID(itemID); err != nil {
-			return errResult(ErrInvalidArgument, err.Error(), "")
+		if err := mcpkit.ValidateUUID(itemID); err != nil {
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "")
 		}
 		if _, errRes := h.resolveItemLink(ctx, callerUUID, itemID); errRes != nil {
 			return errRes
 		}
 		id, err := uuid.Parse(itemID)
 		if err != nil {
-			return errResult(ErrInvalidArgument, err.Error(), "")
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "")
 		}
 		in.ItemID = &id
 	case domain.RequestScopeSession:
@@ -132,18 +133,18 @@ func (h *backlogHandlers) applyGuidanceRequestScopeFields(ctx context.Context, a
 // ownership check every other mutating backlog tool applies (AC6) — before
 // creating.
 func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	args := req.GetArguments()
 	scope := domain.RequestScope(fmt.Sprint(args["scope"]))
 	if !scope.IsValid() {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid scope %q", args["scope"]), "scope must be one of: backlog-item, session, standalone"), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid scope %q", args["scope"]), "scope must be one of: backlog-item, session, standalone"), nil
 	}
 	payload, errRes := parseGuidanceQuestionsArg(args)
 	if errRes != nil {
@@ -151,14 +152,14 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	}
 	questionText, _ := args["question_text"].(string)
 	if questionText == "" && payload.IsZero() {
-		return errResult(ErrInvalidArgument, "question_text is required (or pass questions)", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text is required (or pass questions)", ""), nil
 	}
 	questionType := domain.QuestionType(fmt.Sprint(args["question_type"]))
 	if _, given := args["question_type"]; !given && !payload.IsZero() {
 		questionType = domain.QuestionTypeMultipleChoice
 	}
 	if !questionType.IsValid() {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid question_type %q", args["question_type"]), "question_type must be one of: yes-no, multiple-choice, short-answer"), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid question_type %q", args["question_type"]), "question_type must be one of: yes-no, multiple-choice, short-answer"), nil
 	}
 
 	in := domain.CreateGuidanceRequestInput{
@@ -181,12 +182,12 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	}
 	if err != nil {
 		if errors.Is(err, domain.ErrPendingCapExceeded) {
-			return errResult(ErrPendingCapExceeded, err.Error(),
+			return mcpkit.ErrResult(mcpkit.ErrPendingCapExceeded, err.Error(),
 				"Too many pending guidance requests for this scope — wait for an existing one to be answered, or re-ask the identical question text to dedup onto it instead of creating a new one."), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("create guidance request: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create guidance request: %v", err), ""), nil
 	}
-	return okResult(guidanceRequestToResult(data)), nil
+	return mcpkit.OkResult(guidanceRequestToResult(data)), nil
 }
 
 // createStructuredGuidanceRequest stores in with its validated payload through
@@ -212,26 +213,26 @@ func (h *backlogHandlers) createStructuredGuidanceRequest(ctx context.Context, i
 // (mirrors get_backlog_item/wait_for_backlog_event, which likewise don't
 // re-verify the caller's link on every read).
 func (h *backlogHandlers) getGuidanceRequest(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	args := req.GetArguments()
 	idStr, _ := args["question_id"].(string)
 	if idStr == "" {
-		return errResult(ErrInvalidArgument, "question_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_id is required", ""), nil
 	}
 	id, err := uuid.Parse(idStr)
 	if err != nil {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid question_id: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid question_id: %v", err), ""), nil
 	}
 	data, err := h.guidance.GetGuidanceRequest(ctx, id)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return errResult(ErrItemNotFound, fmt.Sprintf("guidance request %q not found", idStr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("guidance request %q not found", idStr), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get guidance request: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get guidance request: %v", err), ""), nil
 	}
-	return okResult(guidanceRequestToResult(data)), nil
+	return mcpkit.OkResult(guidanceRequestToResult(data)), nil
 }
 
 // registerGuidanceTools registers create_guidance_request/get_guidance_request

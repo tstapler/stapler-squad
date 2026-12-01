@@ -20,6 +20,7 @@ import (
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -37,7 +38,7 @@ import (
 // Delegates to findInstanceByIDInStore (tools_goal.go), the body shared with
 // goalHandlers.findInstanceByID rather than duplicated per handler struct.
 func (h *backlogHandlers) findInstanceByID(sessionID string) (*instance.Instance, *mcpgo.CallToolResult) {
-	return findInstanceByIDInStore(h.store, sessionID)
+	return mcpkit.FindInstanceByIDInStore(h.store, sessionID)
 }
 
 // findInstanceByUUID finds an instance by its UUID. Returns nil, nil if not
@@ -46,7 +47,7 @@ func (h *backlogHandlers) findInstanceByID(sessionID string) (*instance.Instance
 // findInstanceByUUIDInStore (tools_goal.go), shared with
 // goalHandlers.findInstanceByUUID.
 func (h *backlogHandlers) findInstanceByUUID(uuid string) (*instance.Instance, *mcpgo.CallToolResult) {
-	return findInstanceByUUIDInStore(h.store, uuid)
+	return mcpkit.FindInstanceByUUIDInStore(h.store, uuid)
 }
 
 // enterpriseHosts returns the configured GitHub Enterprise hostnames via
@@ -200,13 +201,13 @@ func validateSelfResolveSource(item *backlogdto.BacklogItemData, toolName string
 
 type backlogHandlers struct {
 	storage       *session.Storage
-	guidance      GuidanceStore // same storage; the guidance tools read only this slice
+	guidance      mcpkit.GuidanceStore // same storage; the guidance tools read only this slice
 	store         session.InstanceStore
-	gate          *callerIdentityGate      // shared identity gate (one wake-metrics instance); nil builds a metrics-less one
-	eventBus      *events.EventBus         // optional; nil means notifications are disabled
-	reviewStopper ReviewCompletionSignaler // optional; nil means no driver stop on review verdict
-	enabledCheck  func() bool              // optional; nil means always-enabled (tests)
-	reviewTrigger ReviewTrigger            // optional; nil means review gate waits for the next reconcile tick
+	gate          *mcpkit.CallerIdentityGate // shared identity gate (one wake-metrics instance); nil builds a metrics-less one
+	eventBus      *events.EventBus           // optional; nil means notifications are disabled
+	reviewStopper ReviewCompletionSignaler   // optional; nil means no driver stop on review verdict
+	enabledCheck  func() bool                // optional; nil means always-enabled (tests)
+	reviewTrigger ReviewTrigger              // optional; nil means review gate waits for the next reconcile tick
 	// waitTimeouts counts consecutive wait_for_backlog_event timeouts per
 	// session+item so a session that keeps re-waiting is parked; see waitCapKey.
 	waitMu       sync.Mutex
@@ -239,7 +240,7 @@ type backlogHandlers struct {
 	// verifyPRMatchesBranch backs report_pr_created's GitHub cross-check.
 	// Defaults to VerifyPRMatchesBranch (tools_github.go) when nil;
 	// overridable in tests to avoid making real GitHub API calls.
-	verifyPRMatchesBranch func(ctx context.Context, ref githubpkg.RepoRef, prNumber int, expectedBranch string) (PRVerification, error)
+	verifyPRMatchesBranch func(ctx context.Context, ref githubpkg.RepoRef, prNumber int, expectedBranch string) (mcpkit.PRVerification, error)
 	// postPRComment backs report_pr_created's best-effort provenance stamp.
 	// Defaults to githubpkg.PostPRCommentREST when nil; overridable in tests.
 	postPRComment func(ctx context.Context, ref githubpkg.RepoRef, prNumber int, body string) error
@@ -288,7 +289,7 @@ type backlogHandlers struct {
 
 	// github backs the issue import, duplicate-ref check, PR cross-check and
 	// caller-login lookup; nil fails them with ErrGitHubUnavailable.
-	github GitHub
+	github mcpkit.GitHub
 
 	// resolveCallerGitHubLogin resolves the GitHub login of the identity this
 	// server is authenticated as, used by report_pr_created's override path
@@ -327,16 +328,16 @@ func requireItemIDArg(req mcpgo.CallToolRequest) (itemID string, errRes *mcpgo.C
 	args := req.GetArguments()
 	raw, has := args["item_id"].(string)
 	if !has || raw == "" {
-		return "", errResult(ErrInvalidArgument, "item_id is required", ""), false
+		return "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), false
 	}
-	if err := validateUUID(raw); err != nil {
-		return "", errResult(ErrInvalidArgument, err.Error(), "Provide a valid UUID (e.g. from list_backlog_items or get_backlog_item)."), false
+	if err := mcpkit.ValidateUUID(raw); err != nil {
+		return "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "Provide a valid UUID (e.g. from list_backlog_items or get_backlog_item)."), false
 	}
 	return raw, nil, true
 }
 
 func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	itemID, errRes, ok := requireItemIDArg(req)
@@ -347,9 +348,9 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return errResult(ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), itemNotFoundRemediation), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), itemNotFoundRemediation), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get backlog item: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get backlog item: %v", err), ""), nil
 	}
 
 	// Build human-readable text output.
@@ -447,7 +448,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 				author = n.AuthorSessionUUID
 			}
 			if author == "" {
-				author = manualCallerSentinel
+				author = mcpkit.ManualCallerSentinel
 			}
 			fmt.Fprintf(&sb, "- note from %s at %s: %s\n", author, n.CreatedAt.Format(time.RFC3339), pipeline.SanitizeForAgentContext(n.Message, 500))
 		}
@@ -456,7 +457,7 @@ func (h *backlogHandlers) getBacklogItem(ctx context.Context, req mcpgo.CallTool
 
 	// Role-aware workflow guidance: look up the caller's role if a session UUID is present.
 	role := ""
-	if callerUUID, ok := sessionUUIDFromContext(ctx); ok {
+	if callerUUID, ok := mcpkit.SessionUUIDFromContext(ctx); ok {
 		if is, linkErr := h.storage.GetItemSessionBySessionAndItem(ctx, callerUUID, itemID); linkErr == nil {
 			role = is.Role
 		}
@@ -585,11 +586,11 @@ func (h *backlogHandlers) resolveItemLink(ctx context.Context, callerUUID, itemI
 	}
 	switch linkErr.Code {
 	case itemlink.ItemLinkNotFound:
-		return backlogdto.ItemSessionSummary{}, errResult(ErrItemNotFound, linkErr.Message, linkErr.Remediation)
+		return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrItemNotFound, linkErr.Message, linkErr.Remediation)
 	case itemlink.ItemLinkPermissionDenied:
-		return backlogdto.ItemSessionSummary{}, errResult(ErrPermissionDenied, linkErr.Message, linkErr.Remediation)
+		return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrPermissionDenied, linkErr.Message, linkErr.Remediation)
 	default:
-		return backlogdto.ItemSessionSummary{}, errResult(ErrInternalError, linkErr.Message, "")
+		return backlogdto.ItemSessionSummary{}, mcpkit.ErrResult(mcpkit.ErrInternalError, linkErr.Message, "")
 	}
 }
 
@@ -611,7 +612,7 @@ const (
 
 // WaitForBacklogEventResult is the response for wait_for_backlog_event.
 type WaitForBacklogEventResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	EventReceived    bool     `json:"event_received"`
 	FromCurrentState bool     `json:"from_current_state,omitempty"`
 	EventKind        string   `json:"event_kind,omitempty"`
@@ -651,7 +652,7 @@ func backlogEventKindFilterValue(kind events.BacklogChangeKind) string {
 // off the EventBus subscription channel.
 func buildMatchedWaitResult(itemID string, payload *events.BacklogItemEventPayload) WaitForBacklogEventResult {
 	res := WaitForBacklogEventResult{
-		MCPResult:     MCPResult{Success: true},
+		MCPResult:     mcpkit.MCPResult{Success: true},
 		EventReceived: true,
 		EventKind:     backlogEventKindFilterValue(payload.Kind),
 		ItemID:        itemID,
@@ -696,7 +697,7 @@ func currentStateWaitResult(item *backlogdto.BacklogItemData, verdict *backlogdt
 
 	if (eventTypeFilter == eventTypeAny || eventTypeFilter == eventTypeVerdictRecorded) && verdict != nil {
 		return &WaitForBacklogEventResult{
-			MCPResult:        MCPResult{Success: true},
+			MCPResult:        mcpkit.MCPResult{Success: true},
 			EventReceived:    true,
 			FromCurrentState: true,
 			EventKind:        eventTypeVerdictRecorded,
@@ -714,7 +715,7 @@ func currentStateWaitResult(item *backlogdto.BacklogItemData, verdict *backlogdt
 	// benign).
 	if (eventTypeFilter == eventTypeAny || eventTypeFilter == eventTypeItemArchived) && status == domain.BacklogStatusArchived {
 		return &WaitForBacklogEventResult{
-			MCPResult:        MCPResult{Success: true},
+			MCPResult:        mcpkit.MCPResult{Success: true},
 			EventReceived:    true,
 			FromCurrentState: true,
 			EventKind:        eventTypeItemArchived,
@@ -755,7 +756,7 @@ const maxWaitTimeoutsPerSession = 3
 const maxWaitCapEntries = 4096
 
 func waitCapKey(ctx context.Context, itemID string) string {
-	sessionUUID, _ := sessionUUIDFromContext(ctx)
+	sessionUUID, _ := mcpkit.SessionUUIDFromContext(ctx)
 	return sessionUUID + "|" + itemID
 }
 
@@ -787,7 +788,7 @@ func (h *backlogHandlers) waitTimeoutResult(ctx context.Context, itemID, eventTy
 		return h.waitCapResult(itemID)
 	}
 	return WaitForBacklogEventResult{
-		MCPResult: MCPResult{Success: true, Error: &MCPError{
+		MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 			Code:    "WAIT_TIMEOUT",
 			Message: fmt.Sprintf("no new %s event on item %s within %d seconds — end your turn and stay idle; the app messages this session when the event arrives. Do not poll, and do not use ScheduleWakeup or /loop to wait", eventTypeFilter, itemID, timeoutSecs),
 		}},
@@ -799,7 +800,7 @@ func (h *backlogHandlers) waitTimeoutResult(ctx context.Context, itemID, eventTy
 // reviewWaitRefusedResult reuses WAIT_CAP_REACHED so existing clients already treat it as "stop waiting".
 func (h *backlogHandlers) reviewWaitRefusedResult(itemID string) WaitForBacklogEventResult {
 	return WaitForBacklogEventResult{
-		MCPResult: MCPResult{Success: true, Error: &MCPError{
+		MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 			Code:    "WAIT_CAP_REACHED",
 			Message: fmt.Sprintf("item %s is in review; waiting is refused — end your turn and stay idle, the app messages this session when the verdict lands. Do not poll, and do not use ScheduleWakeup or /loop", itemID),
 		}},
@@ -810,7 +811,7 @@ func (h *backlogHandlers) reviewWaitRefusedResult(itemID string) WaitForBacklogE
 
 func (h *backlogHandlers) waitCapResult(itemID string) WaitForBacklogEventResult {
 	return WaitForBacklogEventResult{
-		MCPResult: MCPResult{Success: true, Error: &MCPError{
+		MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 			Code:    "WAIT_CAP_REACHED",
 			Message: fmt.Sprintf("this session has waited on item %s %d times without an event; further waits are refused — end your turn and stay idle, the app messages this session when the verdict lands. Do not poll, and do not use ScheduleWakeup or /loop", itemID, maxWaitTimeoutsPerSession),
 		}},
@@ -823,7 +824,7 @@ func (h *backlogHandlers) notifyWaitCapReached(ctx context.Context, itemID strin
 	if h.eventBus == nil {
 		return
 	}
-	sessionUUID, _ := sessionUUIDFromContext(ctx)
+	sessionUUID, _ := mcpkit.SessionUUIDFromContext(ctx)
 	h.eventBus.Publish(events.NewNotificationEvent(
 		sessionUUID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
@@ -839,7 +840,7 @@ func (h *backlogHandlers) notifyWaitCapReached(ctx context.Context, itemID strin
 // elapses). Short, bounded wait; post-request_review sessions should end their
 // turn and be steered by the app instead (BacklogService.StartVerdictSteering).
 func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	itemID, errRes, ok := requireItemIDArg(req)
@@ -863,7 +864,7 @@ func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.Cal
 
 	if h.eventBus == nil {
 		log.WarningLog().Printf("[mcp:wait_for_backlog_event] eventBus is nil (stdio fallback path) item=%s", itemID)
-		return errResult(ErrEventStreamUnavailable, "backlog event stream is not available on this connection", "This session's MCP call is on the stdio fallback path (daemon unreachable). Fall back to get_backlog_item polling until the daemon is reachable again."), nil
+		return mcpkit.ErrResult(mcpkit.ErrEventStreamUnavailable, "backlog event stream is not available on this connection", "This session's MCP call is on the stdio fallback path (daemon unreachable). Fall back to get_backlog_item polling until the daemon is reachable again."), nil
 	}
 
 	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSecs)*time.Second)
@@ -879,9 +880,9 @@ func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.Cal
 	item, err := h.storage.GetBacklogItem(waitCtx, itemID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return errResult(ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get backlog item: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get backlog item: %v", err), ""), nil
 	}
 	verdict := latestReviewVerdict(waitCtx, h.storage, itemID)
 	if isStaleVerdict(item, verdict) {
@@ -889,27 +890,27 @@ func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.Cal
 	}
 	if res := currentStateWaitResult(item, verdict, eventTypeFilter); res != nil {
 		h.resetWaitTimeouts(ctx, itemID)
-		return okResult(*res), nil
+		return mcpkit.OkResult(*res), nil
 	}
 	// A verdict wait on a review-status item never needs polling: the app steers the work session when
 	// the verdict lands. After the current-state check so an existing verdict is still returned; skips
 	// the cap counter on purpose. Other filters (archived, status_changed, ...) get no steer, so they still wait.
 	if item.Status == string(domain.BacklogStatusReview) && (eventTypeFilter == eventTypeAny || eventTypeFilter == eventTypeVerdictRecorded) {
-		return okResult(h.reviewWaitRefusedResult(itemID)), nil
+		return mcpkit.OkResult(h.reviewWaitRefusedResult(itemID)), nil
 	}
 	// After the current-state check so a capped session still sees a verdict that already exists.
 	if h.waitCapReached(ctx, itemID) {
-		return okResult(h.waitCapResult(itemID)), nil
+		return mcpkit.OkResult(h.waitCapResult(itemID)), nil
 	}
 
 	for {
 		select {
 		case <-waitCtx.Done():
-			return okResult(h.waitTimeoutResult(ctx, itemID, eventTypeFilter, timeoutSecs)), nil
+			return mcpkit.OkResult(h.waitTimeoutResult(ctx, itemID, eventTypeFilter, timeoutSecs)), nil
 		case evt, ok := <-eventCh:
 			if !ok {
-				return okResult(WaitForBacklogEventResult{
-					MCPResult: MCPResult{Success: true, Error: &MCPError{
+				return mcpkit.OkResult(WaitForBacklogEventResult{
+					MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 						Code:    "WAIT_TIMEOUT",
 						Message: "backlog event stream closed while waiting",
 					}},
@@ -938,7 +939,7 @@ func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.Cal
 				continue
 			}
 			h.resetWaitTimeouts(ctx, itemID)
-			return okResult(buildMatchedWaitResult(itemID, payload)), nil
+			return mcpkit.OkResult(buildMatchedWaitResult(itemID, payload)), nil
 		}
 	}
 }
@@ -950,7 +951,7 @@ func (h *backlogHandlers) waitForBacklogEvent(ctx context.Context, req mcpgo.Cal
 // handler, don't reimplement its filter logic). The RPC has no server-side
 // pagination, so limit/offset are applied here by slicing the full result.
 func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	args := req.GetArguments()
@@ -960,13 +961,13 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 		for _, v := range raw {
 			s, ok := v.(string)
 			if !ok {
-				return errResult(ErrInvalidArgument, fmt.Sprintf("status entries must be strings, got %T", v), ""), nil
+				return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("status entries must be strings, got %T", v), ""), nil
 			}
 			statuses = append(statuses, s)
 		}
 	}
 	if err := h.validateBacklogStatus(statuses); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	var priorities []int32
@@ -974,13 +975,13 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 		for _, v := range raw {
 			f, ok := v.(float64)
 			if !ok {
-				return errResult(ErrInvalidArgument, fmt.Sprintf("priority entries must be numbers, got %T", v), ""), nil
+				return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("priority entries must be numbers, got %T", v), ""), nil
 			}
 			priorities = append(priorities, int32(f))
 		}
 	}
 	if err := validateBacklogPriority(priorities); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	sortBy, _ := args["sort_by"].(string)
@@ -1000,7 +1001,7 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 	}
 
 	if h.backlogSvc == nil {
-		return errResult(ErrInternalError, "backlog service unavailable on this server configuration", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "backlog service unavailable on this server configuration", ""), nil
 	}
 
 	resp, err := h.backlogSvc.ListBacklogItems(ctx, connect.NewRequest(&sessionv1.ListBacklogItemsRequest{
@@ -1011,19 +1012,19 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 		IncludeArchived: includeArchived,
 	}))
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("failed to list backlog items: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to list backlog items: %v", err), ""), nil
 	}
 
 	totalCount := len(resp.Msg.Items)
 	items, hasMore := paginateBacklogItems(resp.Msg.Items, limit, offset)
 
-	summaries := make([]BacklogItemSummaryResult, len(items))
+	summaries := make([]mcpkit.BacklogItemSummaryResult, len(items))
 	for i, item := range items {
 		var createdAt time.Time
 		if item.CreatedAt != nil {
 			createdAt = item.CreatedAt.AsTime()
 		}
-		summaries[i] = BacklogItemSummaryResult{
+		summaries[i] = mcpkit.BacklogItemSummaryResult{
 			ID:        item.Id,
 			Title:     item.Title,
 			Status:    item.Status,
@@ -1032,8 +1033,8 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 		}
 	}
 
-	return okResult(ListBacklogItemsResult{
-		MCPResult:  MCPResult{Success: true},
+	return mcpkit.OkResult(mcpkit.ListBacklogItemsResult{
+		MCPResult:  mcpkit.MCPResult{Success: true},
 		Items:      summaries,
 		TotalCount: totalCount,
 		HasMore:    hasMore,
@@ -1048,47 +1049,47 @@ func (h *backlogHandlers) listBacklogItems(ctx context.Context, req mcpgo.CallTo
 const acProgressNotMet = "not_met"
 
 func (h *backlogHandlers) reportProgress(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment before calling this tool."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment before calling this tool."), nil
 	}
 
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	indexF, ok := args["criteria_index"].(float64)
 	if !ok {
-		return errResult(ErrInvalidArgument, "criteria_index is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "criteria_index is required", ""), nil
 	}
 	criteriaIndex := int(indexF)
 	if criteriaIndex < 0 {
-		return errResult(ErrInvalidArgument, "criteria_index must be >= 0", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "criteria_index must be >= 0", ""), nil
 	}
 
 	status, ok := args["status"].(string)
 	if !ok || status == "" {
-		return errResult(ErrInvalidArgument, "status is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "status is required", ""), nil
 	}
 	switch status {
 	case "pass", "fail", "in_progress", acProgressNotMet:
 		// valid
 	default:
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid status %q — must be one of: pass, fail, in_progress, %s", status, acProgressNotMet), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid status %q — must be one of: pass, fail, in_progress, %s", status, acProgressNotMet), ""), nil
 	}
 
 	note, _ := args["note"].(string)
 	if status == acProgressNotMet && strings.TrimSpace(note) == "" {
-		return errResult(ErrInvalidArgument, "status not_met requires a note with the measured result, so the owner can decide whether to relax the criterion", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "status not_met requires a note with the measured result, so the owner can decide whether to relax the criterion", ""), nil
 	}
 
 	// Verify session is linked to item (disambiguates ITEM_NOT_FOUND vs PERMISSION_DENIED).
@@ -1107,15 +1108,15 @@ func (h *backlogHandlers) reportProgress(ctx context.Context, req mcpgo.CallTool
 		acStatus = string(domain.AcStatusFail)
 	}
 
-	_, verified := verifiedCallerSessionUUID(ctx)
+	_, verified := mcpkit.VerifiedCallerSessionUUID(ctx)
 	auditCtx := domain.WithAcActor(ctx, domain.AcActor{
 		Class: domain.AcActorMCPSession, SessionUUID: callerUUID, SessionVerified: verified, Source: "mcp",
 	})
 	if err := h.storage.UpdateAcCriterionStatus(auditCtx, itemID, criteriaIndex, acStatus, note); err != nil {
 		if errors.Is(err, backlogdto.ErrAcCriterionWaived) {
-			return errResult(ErrInvalidArgument, fmt.Sprintf("criterion %d was waived and needs no further work", criteriaIndex), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("criterion %d was waived and needs no further work", criteriaIndex), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("update criterion status: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("update criterion status: %v", err), ""), nil
 	}
 
 	// Append to the full-history log in addition to the current-note-per-criterion
@@ -1153,30 +1154,30 @@ func activeWorkSessionOwner(sessions []backlogdto.ItemSessionSummary, callerUUID
 // AttachSessionToItem with an idempotency short-circuit and an exclusivity precheck so
 // two live work sessions can never both hold the same item.
 func (h *backlogHandlers) linkSessionToItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 	if h.backlogSvc == nil {
-		return errResult(ErrUnavailable, "link_session_to_item is not available over this transport", "Retry once the Stapler Squad HTTP daemon is reachable — this tool requires the HTTP-connected MCP server."), nil
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, "link_session_to_item is not available over this transport", "Retry once the Stapler Squad HTTP daemon is reachable — this tool requires the HTTP-connected MCP server."), nil
 	}
 
 	args := req.GetArguments()
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	// Idempotency short-circuit: already linked to this exact item is a no-op success.
 	if existing, linkErr := h.storage.GetItemSessionBySessionAndItem(ctx, callerUUID, itemID); linkErr == nil {
-		return okResult(LinkSessionToItemResult{
-			MCPResult: MCPResult{Success: true},
+		return mcpkit.OkResult(mcpkit.LinkSessionToItemResult{
+			MCPResult: mcpkit.MCPResult{Success: true},
 			ItemID:    itemID, SessionUUID: callerUUID, ItemSessionID: existing.ID,
 			AlreadyLinked: true, SlashCommandsRegenerated: false, ItemStatus: h.lookupItemStatus(ctx, itemID),
 		}), nil
@@ -1191,13 +1192,13 @@ func (h *backlogHandlers) linkSessionToItem(ctx context.Context, req mcpgo.CallT
 	// both pass this and both attach. Accepted, documented gap (rare in practice); see plan.md.
 	itemSessions, listErr := h.storage.ListItemSessions(ctx, itemID)
 	if listErr != nil && !errors.Is(listErr, domain.ErrNotFound) {
-		return errResult(ErrInternalError, fmt.Sprintf("list item sessions: %v", listErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("list item sessions: %v", listErr), ""), nil
 	}
 	if owner, conflict := activeWorkSessionOwner(itemSessions, callerUUID, h.liveCheck); conflict {
 		// Omits the owning session's UUID from the response: it doubles as this MCP
 		// layer's bearer credential, so leaking it here would let a caller impersonate it.
 		log.InfoLog().Printf("[mcp:link_session_to_item] session=%s item=%s conflict owner=%s", callerUUID, itemID, owner)
-		return errResult(ErrConflict,
+		return mcpkit.ErrResult(mcpkit.ErrConflict,
 			fmt.Sprintf("item %s already has a live work session", itemID),
 			"get_linked_item only reports your own session's linkage, not other sessions' — it cannot resolve this. If you believe this is stale (the other session crashed or was force-restarted), wait for the backlog reconciler to clear it, or escalate to a human rather than retrying — this tool has no force-relink override by design."), nil
 	}
@@ -1214,19 +1215,19 @@ func (h *backlogHandlers) linkSessionToItem(ctx context.Context, req mcpgo.CallT
 	if attachErr != nil {
 		switch connect.CodeOf(attachErr) {
 		case connect.CodeNotFound:
-			return errResult(ErrItemNotFound, attachErr.Error(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, attachErr.Error(), ""), nil
 		case connect.CodeFailedPrecondition:
-			return errResult(ErrFailedPrecondition, attachErr.Error(), "The item's status doesn't currently allow attaching a session."), nil
+			return mcpkit.ErrResult(mcpkit.ErrFailedPrecondition, attachErr.Error(), "The item's status doesn't currently allow attaching a session."), nil
 		case connect.CodeInvalidArgument:
-			return errResult(ErrInvalidArgument, attachErr.Error(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, attachErr.Error(), ""), nil
 		default:
-			return errResult(ErrInternalError, fmt.Sprintf("attach session to item: %v", attachErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("attach session to item: %v", attachErr), ""), nil
 		}
 	}
 	is := resp.Msg.GetItemSession()
 	log.InfoLog().Printf("[mcp:link_session_to_item] session=%s item=%s already_linked=false slash_commands_regenerated=%v", callerUUID, itemID, slashCommandsRegenerated)
-	return okResult(LinkSessionToItemResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(mcpkit.LinkSessionToItemResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		ItemID:    itemID, SessionUUID: callerUUID, ItemSessionID: is.GetId(),
 		AlreadyLinked: false, PreviouslyLinkedItemID: previousItemID,
 		SlashCommandsRegenerated: slashCommandsRegenerated, ItemStatus: h.lookupItemStatus(ctx, itemID),
@@ -1265,19 +1266,19 @@ func sessionHasWritableInstance(store session.InstanceStore, sessionUUID string)
 // getLinkedItem is a read-only lookup of which backlog item(s) the calling session is
 // linked to, so an agent can discover its own linkage without SQLite access.
 func (h *backlogHandlers) getLinkedItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	args := req.GetArguments()
 	itemID, _ := args["item_id"].(string)
 	if itemID != "" {
-		if err := validateUUID(itemID); err != nil {
-			return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		if err := mcpkit.ValidateUUID(itemID); err != nil {
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 		}
 	}
 
@@ -1290,17 +1291,17 @@ func (h *backlogHandlers) getLinkedItem(ctx context.Context, req mcpgo.CallToolR
 	}
 	if lookupErr != nil {
 		if errors.Is(lookupErr, domain.ErrNotFound) {
-			return okResult(GetLinkedItemResult{MCPResult: MCPResult{Success: true}, Linked: false, ItemID: itemID}), nil
+			return mcpkit.OkResult(mcpkit.GetLinkedItemResult{MCPResult: mcpkit.MCPResult{Success: true}, Linked: false, ItemID: itemID}), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("lookup item session: %v", lookupErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("lookup item session: %v", lookupErr), ""), nil
 	}
 
 	title, status := "", ""
 	if item, itemErr := h.storage.GetBacklogItem(ctx, is.BacklogItemID); itemErr == nil {
 		title, status = item.Title, item.Status
 	}
-	res := GetLinkedItemResult{
-		MCPResult: MCPResult{Success: true},
+	res := mcpkit.GetLinkedItemResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Linked:    true, ItemID: is.BacklogItemID, ItemTitle: title, ItemStatus: status,
 		Role: is.Role, StartedAt: is.StartedAt, LastProgressAt: is.LastProgressAt,
 	}
@@ -1311,38 +1312,38 @@ func (h *backlogHandlers) getLinkedItem(ctx context.Context, req mcpgo.CallToolR
 		}
 		res.HeartbeatAgeSeconds = &age
 	}
-	return okResult(res), nil
+	return mcpkit.OkResult(res), nil
 }
 
 // --- request_review ---
 
 func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	// A new review cycle starts a fresh wait budget.
 	h.resetWaitTimeouts(ctx, itemID)
 
 	message, ok := args["message"].(string)
 	if !ok || message == "" {
-		return errResult(ErrInvalidArgument, "message is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "message is required", ""), nil
 	}
 	if len(message) > 2000 {
-		return errResult(ErrInvalidArgument, "message must be <= 2000 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "message must be <= 2000 characters", ""), nil
 	}
 
 	// verification_notes is optional but strongly encouraged: it is the reviewer's
@@ -1350,7 +1351,7 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 	// UI checks). See tool description for what makes a claim credible.
 	verificationNotes, _ := args["verification_notes"].(string)
 	if len(verificationNotes) > 4000 {
-		return errResult(ErrInvalidArgument, "verification_notes must be <= 4000 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "verification_notes must be <= 4000 characters", ""), nil
 	}
 
 	// Verify session is linked to item (disambiguates ITEM_NOT_FOUND vs PERMISSION_DENIED).
@@ -1374,7 +1375,7 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 		}
 		if pathsErr == nil && len(paths) > 0 {
 			log.InfoLog().Printf("[mcp:request_review] rejected: uncommitted changes in worktree for session=%s item=%s paths=%v", callerUUID, itemID, paths)
-			return errResult(ErrInvalidArgument, formatDirtyPathsRejectionMessage(paths), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, formatDirtyPathsRejectionMessage(paths), ""), nil
 		}
 	}
 
@@ -1390,7 +1391,7 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 	// nothing left to move it forward.
 	item, itemErr := h.getBacklogItemFor(ctx, itemID)
 	if itemErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("failed to load item: %v", itemErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to load item: %v", itemErr), ""), nil
 	}
 
 	// Reject calls from a disallowed source status before constructing any
@@ -1404,10 +1405,10 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 		itemSessions, lsErr := h.itemSessionsFor(ctx, itemID)
 		if lsErr != nil {
 			log.WarningLog().Printf("request_review: failed to list item sessions for %s: %v", itemID, lsErr)
-			return errResult(ErrInternalError, "could not verify active-reviewer state for this item — retry", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "could not verify active-reviewer state for this item — retry", ""), nil
 		}
 		if backlogdto.HasActiveReviewSession(itemSessions) {
-			return errResult(ErrInvalidArgument, "an active review session already exists for this item — wait for it to finish, or check get_backlog_item if this persists", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "an active review session already exists for this item — wait for it to finish, or check get_backlog_item if this persists", ""), nil
 		}
 		if canRecoverFromReview(item, itemSessions, latestVerdictFromSessions(itemSessions)) {
 			recoverFromReview = true
@@ -1415,7 +1416,7 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 		}
 	}
 	if valErr != nil {
-		return errResult(ErrInvalidArgument, valErr.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, valErr.Error(), ""), nil
 	}
 
 	// FR2: refuse re-routing a pr_pending item out from under a running
@@ -1427,10 +1428,10 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 		itemSessions, lsErr := h.itemSessionsFor(ctx, itemID)
 		if lsErr != nil {
 			log.WarningLog().Printf("request_review: failed to list item sessions for %s: %v", itemID, lsErr)
-			return errResult(ErrInternalError, "could not verify active-reviewer state for this item — retry", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "could not verify active-reviewer state for this item — retry", ""), nil
 		}
 		if backlogdto.HasActiveReviewSession(itemSessions) {
-			return errResult(ErrInvalidArgument, "an active review session already exists for this item — wait for it to finish, or check get_backlog_item if this persists", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "an active review session already exists for this item — wait for it to finish, or check get_backlog_item if this persists", ""), nil
 		}
 	}
 
@@ -1443,7 +1444,7 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 	if err := unmetAcCriteriaError(item); err != nil {
 		log.InfoLog().Printf("[mcp:request_review] rejected: %v session=%s item=%s", err, callerUUID, itemID)
 		h.recordRejectedRequestReview(ctx, item, err)
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	// Scope boundary (Story 2.1.4): review/done are hardcoded built-in
@@ -1470,7 +1471,7 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 			if isTransitionDenied(reopenErr) {
 				return transitionDeniedResult(reopenErr, domain.BacklogStatusReview, domain.BacklogStatusInProgress), nil
 			}
-			return errResult(ErrInternalError, "item state changed since your last read — call get_backlog_item to see its current status", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "item state changed since your last read — call get_backlog_item to see its current status", ""), nil
 		}
 	}
 
@@ -1495,9 +1496,9 @@ func (h *backlogHandlers) requestReview(ctx context.Context, req mcpgo.CallToolR
 			return transitionDeniedResult(transErr, validStatus, targetStatus), nil
 		}
 		if errors.Is(transErr, domain.ErrPreconditionFailed) {
-			return errResult(ErrInternalError, "item state changed since your last read (another action already transitioned it) — call get_backlog_item to see its current status", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "item state changed since your last read (another action already transitioned it) — call get_backlog_item to see its current status", ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("transition to %s failed: %v", targetStatus, transErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("transition to %s failed: %v", targetStatus, transErr), ""), nil
 	}
 
 	// Persist verification evidence on the work ItemSession so the review gate can
@@ -1601,27 +1602,27 @@ func countBlockedCycles(notes string) int {
 // external blocking. Escalation here is driven purely by
 // blockedNoteMarker-prefixed lines in this item's own Notes.
 func (h *backlogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 	args := req.GetArguments()
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 	rationale, ok := args["rationale"].(string)
 	if !ok || rationale == "" {
-		return errResult(ErrInvalidArgument, "rationale is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "rationale is required", ""), nil
 	}
 	if len(rationale) > 2000 {
-		return errResult(ErrInvalidArgument, "rationale must be <= 2000 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "rationale must be <= 2000 characters", ""), nil
 	}
 
 	// Verify session is linked to item (disambiguates ITEM_NOT_FOUND vs PERMISSION_DENIED).
@@ -1630,12 +1631,12 @@ func (h *backlogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolR
 		return errRes, nil
 	}
 	if itemSession.Role != instance.SessionRoleWork {
-		return errResult(ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'work' role may report a blocked item", itemSession.Role), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'work' role may report a blocked item", itemSession.Role), ""), nil
 	}
 
 	item, itemErr := h.getBacklogItemFor(ctx, itemID)
 	if itemErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("failed to load item: %v", itemErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to load item: %v", itemErr), ""), nil
 	}
 	// Scope boundary (Story 2.1.4): this source-status check is its own
 	// hardcoded switch, separate from validateSelfResolveSource/
@@ -1648,7 +1649,7 @@ func (h *backlogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolR
 	case domain.BacklogStatusInProgress, domain.BacklogStatusReview:
 		// allowed
 	default:
-		return errResult(ErrInvalidArgument, fmt.Sprintf("item is at status %q — report_blocked only allowed from in_progress or review", item.Status), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("item is at status %q — report_blocked only allowed from in_progress or review", item.Status), ""), nil
 	}
 
 	// Scope boundary (Story 2.1.4): ready/review are hardcoded built-in
@@ -1674,9 +1675,9 @@ func (h *backlogHandlers) reportBlocked(ctx context.Context, req mcpgo.CallToolR
 				return transitionDeniedResult(transErr, currentStatus, targetStatus), nil
 			}
 			if errors.Is(transErr, domain.ErrPreconditionFailed) {
-				return errResult(ErrInternalError, "item state changed since your last read (another action already transitioned it) — call get_backlog_item to see its current status", ""), nil
+				return mcpkit.ErrResult(mcpkit.ErrInternalError, "item state changed since your last read (another action already transitioned it) — call get_backlog_item to see its current status", ""), nil
 			}
-			return errResult(ErrInternalError, fmt.Sprintf("transition to %s failed: %v", targetStatus, transErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("transition to %s failed: %v", targetStatus, transErr), ""), nil
 		}
 	}
 
@@ -1841,20 +1842,20 @@ const resumeNoteMarker = "[resume_work]"
 // no way to record finished work — both of those tools reject 'ready' as a
 // source status. See this tool's originating bug report for the repro.
 func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 	args := req.GetArguments()
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	// Verify session is linked to item (disambiguates ITEM_NOT_FOUND vs PERMISSION_DENIED).
@@ -1863,18 +1864,18 @@ func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequ
 		return errRes, nil
 	}
 	if itemSession.Role != instance.SessionRoleWork {
-		return errResult(ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'work' role may resume work on an item", itemSession.Role), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'work' role may resume work on an item", itemSession.Role), ""), nil
 	}
 
 	item, itemErr := h.getBacklogItemFor(ctx, itemID)
 	if itemErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("failed to load item: %v", itemErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to load item: %v", itemErr), ""), nil
 	}
 	// Scope boundary (Story 2.1.4 precedent): hardcoded built-in-only source
 	// status, same rationale as report_blocked's switch above — resume_work
 	// only ever bridges ready -> in_progress.
 	if domain.BacklogStatus(item.Status) != domain.BacklogStatusReady {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("item is at status %q — resume_work only allowed from ready", item.Status), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("item is at status %q — resume_work only allowed from ready", item.Status), ""), nil
 	}
 
 	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady), Note: "resume_work"}
@@ -1887,9 +1888,9 @@ func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequ
 			return transitionDeniedResult(transErr, domain.BacklogStatusReady, domain.BacklogStatusInProgress), nil
 		}
 		if errors.Is(transErr, domain.ErrPreconditionFailed) {
-			return errResult(ErrInternalError, "item state changed since your last read (another action already transitioned it) — call get_backlog_item to see its current status", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "item state changed since your last read (another action already transitioned it) — call get_backlog_item to see its current status", ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("transition to in_progress failed: %v", transErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("transition to in_progress failed: %v", transErr), ""), nil
 	}
 
 	// Best-effort: persists a resume marker that also resets the blocked-cycle
@@ -2033,44 +2034,44 @@ type verdictInput struct {
 }
 
 func (h *backlogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	summary, ok := args["summary"].(string)
 	if !ok || summary == "" {
-		return errResult(ErrInvalidArgument, "summary is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "summary is required", ""), nil
 	}
 
 	// Parse verdicts array.
 	rawVerdicts, ok := args["verdicts"].([]interface{})
 	if !ok || len(rawVerdicts) == 0 {
-		return errResult(ErrInvalidArgument, "verdicts array is required and must not be empty", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "verdicts array is required and must not be empty", ""), nil
 	}
 
 	var inputs []verdictInput
 	for i, rv := range rawVerdicts {
 		b, marshalErr := json.Marshal(rv)
 		if marshalErr != nil {
-			return errResult(ErrInvalidArgument, fmt.Sprintf("verdict[%d]: cannot marshal: %v", i, marshalErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("verdict[%d]: cannot marshal: %v", i, marshalErr), ""), nil
 		}
 		var vi verdictInput
 		if err := json.Unmarshal(b, &vi); err != nil {
-			return errResult(ErrInvalidArgument, fmt.Sprintf("verdict[%d]: invalid shape: %v", i, err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("verdict[%d]: invalid shape: %v", i, err), ""), nil
 		}
 		inputs = append(inputs, vi)
 	}
@@ -2081,7 +2082,7 @@ func (h *backlogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.Cal
 		return errRes, nil
 	}
 	if itemSession.Role != "review" {
-		return errResult(ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'review' role may submit verdicts", itemSession.Role), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'review' role may submit verdicts", itemSession.Role), ""), nil
 	}
 
 	// Build CriterionVerdicts, auto-downgrading to PARTIAL if evidence is empty.
@@ -2089,7 +2090,7 @@ func (h *backlogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.Cal
 	for i, vi := range inputs {
 		class := domain.FailureClass(strings.ToUpper(strings.TrimSpace(vi.FailureClass)))
 		if !class.IsValid() {
-			return errResult(ErrInvalidArgument, fmt.Sprintf("verdict[%d]: unknown failure_class %q", i, vi.FailureClass), "Use NOT_DONE, CANNOT_VERIFY, UNRELATED_FAILURE, ENVIRONMENTAL, WRONG_BRANCH or UNATTAINABLE."), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("verdict[%d]: unknown failure_class %q", i, vi.FailureClass), "Use NOT_DONE, CANNOT_VERIFY, UNRELATED_FAILURE, ENVIRONMENTAL, WRONG_BRANCH or UNATTAINABLE."), nil
 		}
 		outcome := domain.ReviewOutcome(strings.ToUpper(vi.Outcome))
 		evidence := vi.Evidence
@@ -2111,7 +2112,7 @@ func (h *backlogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.Cal
 	// Serialize per-criterion verdicts to JSON.
 	perCriterionJSON, jsonErr := json.Marshal(cvs)
 	if jsonErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("serialize verdicts: %v", jsonErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("serialize verdicts: %v", jsonErr), ""), nil
 	}
 
 	verdictData := backlogdto.ReviewVerdictData{
@@ -2125,7 +2126,7 @@ func (h *backlogHandlers) submitReviewVerdict(ctx context.Context, req mcpgo.Cal
 	}
 
 	if saveErr := h.storage.SaveReviewVerdict(ctx, itemSession.ID, verdictData); saveErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("save review verdict: %v", saveErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save review verdict: %v", saveErr), ""), nil
 	}
 
 	// PASS: no status transition here. BacklogLifecycleListener.
@@ -2218,26 +2219,26 @@ const maxPostBacklogUpdateMessageLen = 2000
 // entry, not an official verdict or progress mark; it never changes item
 // status, AC-criterion state, or review verdicts.
 func (h *backlogHandlers) postBacklogUpdate(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), "Provide a valid UUID (e.g. from list_backlog_items or get_backlog_item)."), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "Provide a valid UUID (e.g. from list_backlog_items or get_backlog_item)."), nil
 	}
 
 	rawMessage, ok := args["message"].(string)
 	message := strings.TrimSpace(rawMessage)
 	if !ok || message == "" {
-		return errResult(ErrInvalidArgument, "message is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "message is required", ""), nil
 	}
 	if len(message) > maxPostBacklogUpdateMessageLen {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("message must be <= %d characters", maxPostBacklogUpdateMessageLen), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("message must be <= %d characters", maxPostBacklogUpdateMessageLen), ""), nil
 	}
 	// Persist-time sanitization (strips HTML tags) — separate from and in addition to
 	// get_backlog_item's render-time truncation-to-500-chars for this same field. maxLen
@@ -2257,8 +2258,8 @@ func (h *backlogHandlers) postBacklogUpdate(ctx context.Context, req mcpgo.CallT
 		authorUUID = inst.UUID
 		authorTitle = inst.Title
 	} else {
-		authorUUID = callerSessionUUIDForAudit(ctx)
-		if authorUUID != manualCallerSentinel {
+		authorUUID = mcpkit.CallerSessionUUIDForAudit(ctx)
+		if authorUUID != mcpkit.ManualCallerSentinel {
 			if inst, _ := h.findInstanceByUUID(authorUUID); inst != nil {
 				authorTitle = inst.Title
 			}
@@ -2267,9 +2268,9 @@ func (h *backlogHandlers) postBacklogUpdate(ctx context.Context, req mcpgo.CallT
 
 	if err := h.storage.AppendActivityNote(ctx, itemID, authorUUID, authorTitle, sanitizedMessage); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return errResult(ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("post backlog update: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("post backlog update: %v", err), ""), nil
 	}
 
 	log.InfoLog().Printf("[mcp:post_backlog_update] session=%s item=%s message=%q", authorUUID, itemID, sanitizedMessage)
@@ -2306,16 +2307,16 @@ func acCriteriaFromStrings(lines []string) (domain.AcCriteriaJSON, error) {
 // required — there is no item yet — only a valid caller session, for the
 // audit-trail log line.
 func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID := callerSessionUUIDForAudit(ctx)
+	callerUUID := mcpkit.CallerSessionUUIDForAudit(ctx)
 
 	args := req.GetArguments()
 
 	title, ok := args["title"].(string)
 	if !ok || title == "" {
-		return errResult(ErrInvalidArgument, "title is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "title is required", ""), nil
 	}
 
 	description, _ := args["description"].(string)
@@ -2324,14 +2325,14 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 	notes, _ := args["notes"].(string)
 	category, _ := args["category"].(string)
 	if category != "" && !instance.IsValidBacklogCategory(category) {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid category %q", category), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid category %q", category), ""), nil
 	}
 
 	priority := domain.DefaultBacklogPriority
 	if pf, ok := args["priority"].(float64); ok && pf != 0 {
 		priority = int(pf)
 		if priority < 1 || priority > 5 {
-			return errResult(ErrInvalidArgument, "priority must be between 1 and 5", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "priority must be between 1 and 5", ""), nil
 		}
 	}
 	skipTriage, _ := args["skip_triage"].(bool)
@@ -2346,7 +2347,7 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 	}
 	acJSON, err := acCriteriaFromStrings(acLines)
 	if err != nil {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("invalid acceptance_criteria: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("invalid acceptance_criteria: %v", err), ""), nil
 	}
 
 	dependsOn, bad := h.parseDependsOn(ctx, args)
@@ -2365,7 +2366,7 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 		Notes:              notes,
 	})
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("create backlog item: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create backlog item: %v", err), ""), nil
 	}
 
 	log.InfoLog().Printf("[mcp:create_backlog_item] session=%s item=%s title=%q", callerUUID, created.ID, created.Title)
@@ -2381,7 +2382,7 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 	if depFailures != "" {
 		// Item exists but is not fully gated: surface as an error naming it so the
 		// caller can fix the edges or delete it instead of assuming it is blocked.
-		return errResult(ErrInternalError,
+		return mcpkit.ErrResult(mcpkit.ErrInternalError,
 			fmt.Sprintf("Created backlog item %s but dependency setup failed.%s%s", created.ID, depNote, depFailures),
 			"Use add_backlog_item_dependency to retry the failed edges."), nil
 	}
@@ -2409,35 +2410,35 @@ func (h *backlogHandlers) createBacklogItem(ctx context.Context, req mcpgo.CallT
 // config lives on BacklogService, which this package-level handler has no
 // access to; use the web UI's importer for a GHES issue.
 func (h *backlogHandlers) importGitHubIssue(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID := callerSessionUUIDForAudit(ctx)
+	callerUUID := mcpkit.CallerSessionUUIDForAudit(ctx)
 
 	args := req.GetArguments()
 	issueURL, ok := args["issue_url"].(string)
 	if !ok || issueURL == "" {
-		return errResult(ErrInvalidArgument, "issue_url is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "issue_url is required", ""), nil
 	}
 	repoPath, _ := args["repo_path"].(string)
 	skipTriage, _ := args["skip_triage"].(bool)
 
 	ref, parseErr := githubpkg.ParseGitHubRefWithHosts(issueURL, h.enterpriseHosts())
 	if parseErr != nil || ref.Type != githubpkg.RefTypeIssue {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("issue_url is not a recognizable GitHub issue URL: %v", parseErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("issue_url is not a recognizable GitHub issue URL: %v", parseErr), ""), nil
 	}
 
 	repo, repoErr := githubpkg.NewRepoRef(ref.Owner, ref.Repo)
 	if repoErr != nil {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("issue_url is not a recognizable GitHub issue URL: %v", repoErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("issue_url is not a recognizable GitHub issue URL: %v", repoErr), ""), nil
 	}
 
-	issue, fetchErr := githubOrUnavailable(h.github).GetIssue(ctx, githubpkg.AccountRef{Host: ref.Host}, repo, ref.IssueNumber)
-	if errors.Is(fetchErr, ErrGitHubUnavailable) {
-		return errResult(ErrUnavailable, fetchErr.Error(), ""), nil
+	issue, fetchErr := mcpkit.GithubOrUnavailable(h.github).GetIssue(ctx, githubpkg.AccountRef{Host: ref.Host}, repo, ref.IssueNumber)
+	if errors.Is(fetchErr, mcpkit.ErrGitHubUnavailable) {
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, fetchErr.Error(), ""), nil
 	}
 	if fetchErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("fetch GitHub issue: %v", fetchErr), "Retry — this is usually transient. If it names missing credentials, that is not transient; configure GitHub access for this session instead."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("fetch GitHub issue: %v", fetchErr), "Retry — this is usually transient. If it names missing credentials, that is not transient; configure GitHub access for this session instead."), nil
 	}
 
 	if h.backlogSvc != nil {
@@ -2445,7 +2446,7 @@ func (h *backlogHandlers) importGitHubIssue(ctx context.Context, req mcpgo.CallT
 		// indeterminate result never blocks (LookupCrossHostClaim reports those
 		// as unclaimed or an error we ignore).
 		if verdict, claimErr := h.backlogSvc.LookupCrossHostClaim(ctx, issue.URL); claimErr == nil && verdict.Kind == hostclaim.ClaimHeldByOther {
-			return errResult(ErrInvalidArgument,
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument,
 				fmt.Sprintf("issue %s is already claimed by host %s (see %s)", issue.URL, verdict.Record.ClaimingHostID.String(), verdict.Record.ItemDeepLink),
 				"Open that link to see the owning item, or import from the web UI with an override reason."), nil
 		}
@@ -2462,7 +2463,7 @@ func (h *backlogHandlers) importGitHubIssue(ctx context.Context, req mcpgo.CallT
 		ExternalURL: issue.URL, // lets Storage.CreateBacklogItem record the cross-host claim
 	})
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("create backlog item: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create backlog item: %v", err), ""), nil
 	}
 
 	log.InfoLog().Printf("[mcp:import_github_issue] session=%s item=%s issue=%s", callerUUID, created.ID, issue.URL)
@@ -2507,13 +2508,13 @@ func (h *backlogHandlers) verifyGitHubRefExists(ctx context.Context, ref *github
 	}
 	switch ref.Type {
 	case githubpkg.RefTypePR:
-		_, err := githubOrUnavailable(h.github).GetPR(ctx, account, repo, ref.PRNumber)
+		_, err := mcpkit.GithubOrUnavailable(h.github).GetPR(ctx, account, repo, ref.PRNumber)
 		return err
 	case githubpkg.RefTypeIssue:
-		_, err := githubOrUnavailable(h.github).GetIssue(ctx, account, repo, ref.IssueNumber)
+		_, err := mcpkit.GithubOrUnavailable(h.github).GetIssue(ctx, account, repo, ref.IssueNumber)
 		return err
 	case githubpkg.RefTypeCommit:
-		_, err := githubOrUnavailable(h.github).GetCommit(ctx, account, repo, ref.CommitSHA)
+		_, err := mcpkit.GithubOrUnavailable(h.github).GetCommit(ctx, account, repo, ref.CommitSHA)
 		return err
 	default:
 		return fmt.Errorf("unsupported ref type %s", ref.Type)
@@ -2561,38 +2562,38 @@ func recordedDuplicateClosure(item *backlogdto.BacklogItemData, duplicateRef str
 // Idempotency is keyed on the archive's status-event note (ADR-004: a
 // differing second ref is rejected, not merged).
 func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	duplicateRef, ok := args["duplicate_ref"].(string)
 	if !ok || duplicateRef == "" {
-		return errResult(ErrInvalidArgument, "duplicate_ref is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "duplicate_ref is required", ""), nil
 	}
 	if len(duplicateRef) > 500 {
-		return errResult(ErrInvalidArgument, "duplicate_ref must be <= 500 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "duplicate_ref must be <= 500 characters", ""), nil
 	}
 
 	reason, ok := args["reason"].(string)
 	if !ok || reason == "" {
-		return errResult(ErrInvalidArgument, "reason is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "reason is required", ""), nil
 	}
 	if len(reason) > 1000 {
-		return errResult(ErrInvalidArgument, "reason must be <= 1000 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "reason must be <= 1000 characters", ""), nil
 	}
 
 	// Lowercase a backlog: ref so idempotency matches the recorded note
@@ -2611,9 +2612,9 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 			if _, errRes := h.resolveItemLink(ctx, callerUUID, itemID); errRes != nil {
 				return errRes, nil
 			}
-			return errResult(ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get backlog item: %v", getErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get backlog item: %v", getErr), ""), nil
 	}
 
 	status := domain.BacklogStatus(item.Status)
@@ -2623,7 +2624,7 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 				"item %s is already archived as a duplicate of %s — no changes made.", itemID, duplicateRef,
 			)), nil
 		}
-		return errResult(ErrInvalidArgument, fmt.Sprintf(
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 			"item is already %s and was not closed as a duplicate of %s — report_duplicate only acts on non-terminal items (call get_backlog_item to see how it was closed)",
 			item.Status, duplicateRef,
 		), ""), nil
@@ -2633,7 +2634,7 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 	// lookup error. The caller's own links are collected to end after archive.
 	itemSessions, lsErr := h.itemSessionsFor(ctx, itemID)
 	if lsErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("could not verify no other session is active on this item — retry: %v", lsErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("could not verify no other session is active on this item — retry: %v", lsErr), ""), nil
 	}
 	var ownOpenLinks []backlogdto.ItemSessionSummary
 	for _, is := range itemSessions {
@@ -2648,7 +2649,7 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 		if !h.linkedSessionLive(itemID, is) {
 			continue
 		}
-		return errResult(ErrInvalidArgument, fmt.Sprintf(
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 			"item %s still has an open %s session %s — that session owns work on it; report_duplicate will not archive the item out from under it. Ask it to finish or end it first.",
 			itemID, is.Role, is.SessionUUID,
 		), ""), nil
@@ -2673,9 +2674,9 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 			return transitionDeniedResult(archErr, status, domain.BacklogStatusArchived), nil
 		}
 		if errors.Is(archErr, domain.ErrPreconditionFailed) {
-			return errResult(ErrInternalError, "item state changed since your last read (another action already resolved it) — call get_backlog_item to see its current status", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "item state changed since your last read (another action already resolved it) — call get_backlog_item to see its current status", ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("archive failed: %v", archErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("archive failed: %v", archErr), ""), nil
 	}
 
 	// Best-effort: the item is already archived, so a failed bookkeeping write
@@ -2726,21 +2727,21 @@ func (h *backlogHandlers) headlessLive(role domain.HeadlessRole, itemID string) 
 // backlog duplicate, in place of GitHub existence. It does not move the
 // duplicate's dependencies, notes, or tags to the survivor.
 func (h *backlogHandlers) verifyBacklogDuplicateTarget(ctx context.Context, item *backlogdto.BacklogItemData, targetID string) *mcpgo.CallToolResult {
-	if err := validateUUID(targetID); err != nil {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("duplicate_ref %q: %v", backlogDuplicateRefPrefix+targetID, err), "")
+	if err := mcpkit.ValidateUUID(targetID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref %q: %v", backlogDuplicateRefPrefix+targetID, err), "")
 	}
 	if strings.EqualFold(targetID, item.ID) {
-		return errResult(ErrInvalidArgument, "an item cannot be a duplicate of itself", "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "an item cannot be a duplicate of itself", "")
 	}
 	target, err := h.getBacklogItemFor(ctx, targetID)
 	if err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
-			return errResult(ErrInvalidArgument, fmt.Sprintf("duplicate_ref target backlog item %q not found", targetID), "")
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref target backlog item %q not found", targetID), "")
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get duplicate_ref target: %v", err), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get duplicate_ref target: %v", err), "")
 	}
 	if domain.BacklogStatus(target.Status) == domain.BacklogStatusArchived {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("duplicate_ref target %q is archived — point at the surviving item instead", targetID), "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref target %q is archived — point at the surviving item instead", targetID), "")
 	}
 	return nil
 }
@@ -2753,10 +2754,10 @@ func (h *backlogHandlers) verifyBacklogDuplicateTarget(ctx context.Context, item
 func (h *backlogHandlers) resolveDuplicateRef(ctx context.Context, duplicateRef string) (*githubpkg.ParsedGitHubRef, *mcpgo.CallToolResult) {
 	ref, parseErr := githubpkg.ParseGitHubRefWithHosts(duplicateRef, h.enterpriseHosts())
 	if parseErr != nil {
-		return nil, errResult(ErrInvalidArgument, fmt.Sprintf("duplicate_ref is not a recognizable GitHub PR/issue/commit URL: %v", parseErr), "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref is not a recognizable GitHub PR/issue/commit URL: %v", parseErr), "")
 	}
 	if ref.Type != githubpkg.RefTypePR && ref.Type != githubpkg.RefTypeIssue && ref.Type != githubpkg.RefTypeCommit {
-		return nil, errResult(ErrInvalidArgument, fmt.Sprintf("duplicate_ref must be a GitHub PR, issue, or commit URL — got a %s reference", ref.Type), "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("duplicate_ref must be a GitHub PR, issue, or commit URL — got a %s reference", ref.Type), "")
 	}
 
 	// Three-channel split (FR4, ADR-002): no-credentials (non-retryable,
@@ -2764,18 +2765,18 @@ func (h *backlogHandlers) resolveDuplicateRef(ctx context.Context, duplicateRef 
 	// access-denied (non-retryable), or a plain transient error (retryable).
 	if verifyErr := h.verifyRef(ctx, ref); verifyErr != nil {
 		if errors.Is(verifyErr, githubpkg.ErrNotAuthenticated) {
-			return nil, errResult(ErrInternalError, fmt.Sprintf("this session has no configured GitHub credentials (no GITHUB_TOKEN/GH_TOKEN and no connected account) — report_duplicate cannot verify %s. This is not a transient failure: retrying will not help until credentials are configured. Leave the item as-is and note this in your summary for an operator to configure GitHub access for this session.", duplicateRef), "")
+			return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("this session has no configured GitHub credentials (no GITHUB_TOKEN/GH_TOKEN and no connected account) — report_duplicate cannot verify %s. This is not a transient failure: retrying will not help until credentials are configured. Leave the item as-is and note this in your summary for an operator to configure GitHub access for this session.", duplicateRef), "")
 		}
-		if errors.Is(verifyErr, ErrGitHubUnavailable) {
-			return nil, errResult(ErrUnavailable, fmt.Sprintf("report_duplicate cannot verify %s: %v. This is not transient; do not retry.", duplicateRef, verifyErr), "")
+		if errors.Is(verifyErr, mcpkit.ErrGitHubUnavailable) {
+			return nil, mcpkit.ErrResult(mcpkit.ErrUnavailable, fmt.Sprintf("report_duplicate cannot verify %s: %v. This is not transient; do not retry.", duplicateRef, verifyErr), "")
 		}
 		if errors.Is(verifyErr, githubpkg.ErrGitHubRefNotFound) {
-			return nil, errResult(ErrInvalidArgument, fmt.Sprintf("%s does not exist on GitHub (404) — double-check the URL. Note: a private/inaccessible repo also returns 404.", duplicateRef), "")
+			return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("%s does not exist on GitHub (404) — double-check the URL. Note: a private/inaccessible repo also returns 404.", duplicateRef), "")
 		}
 		if errors.Is(verifyErr, githubpkg.ErrGitHubAccessDenied) {
-			return nil, errResult(ErrInvalidArgument, fmt.Sprintf("GitHub denied access verifying %s — this session's GitHub credentials may not have access to that repo; retrying will not help unless credentials change.", duplicateRef), "")
+			return nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("GitHub denied access verifying %s — this session's GitHub credentials may not have access to that repo; retrying will not help unless credentials change.", duplicateRef), "")
 		}
-		return nil, errResult(ErrInternalError, fmt.Sprintf("could not verify %s against GitHub — retry: %v", duplicateRef, verifyErr), "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("could not verify %s against GitHub — retry: %v", duplicateRef, verifyErr), "")
 	}
 	return ref, nil
 }
@@ -2783,27 +2784,27 @@ func (h *backlogHandlers) resolveDuplicateRef(ctx context.Context, duplicateRef 
 // --- submit_triage_result ---
 
 func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
-	callerUUID, err := callerSessionUUID(ctx)
+	callerUUID, err := mcpkit.CallerSessionUUID(ctx)
 	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment."), nil
 	}
 
 	args := req.GetArguments()
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	summary, ok := args["summary"].(string)
 	if !ok || summary == "" {
-		return errResult(ErrInvalidArgument, "summary is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "summary is required", ""), nil
 	}
 
 	// Verify session is linked to item (disambiguates ITEM_NOT_FOUND vs PERMISSION_DENIED).
@@ -2812,7 +2813,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 		return errRes, nil
 	}
 	if itemSession.Role != "triage" {
-		return errResult(ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'triage' role may submit triage results", itemSession.Role), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'triage' role may submit triage results", itemSession.Role), ""), nil
 	}
 
 	// Parse suggestions.
@@ -2822,11 +2823,11 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 			for i, rs := range arr {
 				b, marshalErr := json.Marshal(rs)
 				if marshalErr != nil {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("suggestion[%d]: cannot marshal: %v", i, marshalErr), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("suggestion[%d]: cannot marshal: %v", i, marshalErr), ""), nil
 				}
 				var ts pipeline.TriageSuggestion
 				if err := json.Unmarshal(b, &ts); err != nil {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("suggestion[%d]: invalid shape: %v", i, err), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("suggestion[%d]: invalid shape: %v", i, err), ""), nil
 				}
 				suggestions = append(suggestions, ts)
 			}
@@ -2840,11 +2841,11 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 			for i, rt := range arr {
 				b, marshalErr := json.Marshal(rt)
 				if marshalErr != nil {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("task[%d]: cannot marshal: %v", i, marshalErr), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("task[%d]: cannot marshal: %v", i, marshalErr), ""), nil
 				}
 				var tt pipeline.TriageTask
 				if err := json.Unmarshal(b, &tt); err != nil {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("task[%d]: invalid shape: %v", i, err), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("task[%d]: invalid shape: %v", i, err), ""), nil
 				}
 				tasks = append(tasks, tt)
 			}
@@ -2868,7 +2869,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 	}
 	payloadJSON, jsonErr := json.Marshal(triagePayload)
 	if jsonErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("serialize triage result: %v", jsonErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("serialize triage result: %v", jsonErr), ""), nil
 	}
 
 	// Persist triage result on ItemSession via an update.
@@ -2904,7 +2905,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 			// Load existing criteria so we can merge.
 			existingItem, loadErr := h.storage.GetBacklogItem(ctx, itemID)
 			if loadErr != nil {
-				return errResult(ErrInternalError, fmt.Sprintf("load item for AC merge: %v", loadErr), ""), nil
+				return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item for AC merge: %v", loadErr), ""), nil
 			}
 			existing, _ := domain.ParseAcCriteria(existingItem.AcceptanceCriteria)
 
@@ -2913,7 +2914,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 			for i, raw := range arr {
 				b, marshalErr := json.Marshal(raw)
 				if marshalErr != nil {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("acceptance_criteria[%d]: cannot marshal: %v", i, marshalErr), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("acceptance_criteria[%d]: cannot marshal: %v", i, marshalErr), ""), nil
 				}
 				var ac struct {
 					Index  int    `json:"index"`
@@ -2921,7 +2922,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 					Status string `json:"status"`
 				}
 				if err := json.Unmarshal(b, &ac); err != nil {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("acceptance_criteria[%d]: invalid shape: %v", i, err), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("acceptance_criteria[%d]: invalid shape: %v", i, err), ""), nil
 				}
 				idx := ac.Index
 				if idx == 0 && i > 0 {
@@ -2933,7 +2934,7 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 				}
 				// Waivers are recorded only through the audited WaiveAcCriterion path.
 				if domain.AcStatus(status) == domain.AcStatusWaived {
-					return errResult(ErrInvalidArgument, fmt.Sprintf("acceptance_criteria[%d]: status %q cannot be set from an agent tool", i, status), ""), nil
+					return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("acceptance_criteria[%d]: status %q cannot be set from an agent tool", i, status), ""), nil
 				}
 				if slices.ContainsFunc(existing, func(c domain.AcCriterion) bool { return c.Index == idx && c.Status == domain.AcStatusWaived }) {
 					continue // keep the recorded waiver; an agent edit cannot overwrite it
@@ -2943,24 +2944,24 @@ func (h *backlogHandlers) submitTriageResult(ctx context.Context, req mcpgo.Call
 
 			acJSON, mergeErr := instance.MergeAcCriteria(existing, incomingCriteria)
 			if mergeErr != nil {
-				return errResult(ErrInvalidArgument, fmt.Sprintf("merge acceptance_criteria: %v", mergeErr), ""), nil
+				return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("merge acceptance_criteria: %v", mergeErr), ""), nil
 			}
 			itemUpdate.AcceptanceCriteria = &acJSON
 		}
 	}
 
 	if itemUpdate.PlanArtifactsPath != nil || itemUpdate.AcceptanceCriteria != nil || itemUpdate.Priority != nil || itemUpdate.Category != nil {
-		_, triageVerified := verifiedCallerSessionUUID(ctx)
+		_, triageVerified := mcpkit.VerifiedCallerSessionUUID(ctx)
 		triageCtx := domain.WithAcActor(ctx, domain.AcActor{Class: domain.AcActorMCPSession, SessionUUID: callerUUID, SessionVerified: triageVerified, Source: "mcp"})
 		if _, updateErr := h.storage.UpdateBacklogItem(triageCtx, itemID, itemUpdate, nil); updateErr != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("update backlog item: %v", updateErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("update backlog item: %v", updateErr), ""), nil
 		}
 	}
 
 	// Persist triage result JSON on the ItemSession.
 	if updateErr := h.storage.UpdateItemSessionTriageResult(ctx, itemSession.ID, string(payloadJSON)); updateErr != nil {
 		log.ErrorLog().Printf("[mcp:submit_triage_result] failed to save triage result: %v", updateErr)
-		return errResult(ErrInternalError, fmt.Sprintf("save triage result: %v", updateErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save triage result: %v", updateErr), ""), nil
 	}
 	log.InfoLog().Printf("[mcp:submit_triage_result] session=%s item=%s triage_result=%s", callerUUID, itemID, string(payloadJSON))
 

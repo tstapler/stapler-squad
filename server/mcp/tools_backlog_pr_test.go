@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	githubpkg "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -35,17 +37,17 @@ func reportPRArgs(itemID string, extra map[string]interface{}) map[string]interf
 
 func TestReportPRCreated_ShouldReject_WhenCallerSessionNotLinkedToItem(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, linkedUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	handler := &backlogHandlers{storage: storage}
 
 	t.Run("unlinked caller is rejected", func(t *testing.T) {
-		ctx := WithSessionUUID(context.Background(), uuid.New().String())
-		result, err := callReportPR(handler, ctx, makeToolReq(reportPRArgs(item.ID, nil)))
+		ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
+		result, err := callReportPR(handler, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, nil)))
 		require.NoError(t, err)
-		m := parseResult(t, result)
+		m := mcptest.ParseResult(t, result)
 		require.False(t, m["success"].(bool))
-		assert.Equal(t, ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
+		assert.Equal(t, mcpkit.ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
 		fetched, gerr := storage.GetBacklogItem(context.Background(), item.ID)
 		require.NoError(t, gerr)
 		assert.Equal(t, string(domain.BacklogStatusReview), fetched.Status, "nothing was written")
@@ -53,33 +55,33 @@ func TestReportPRCreated_ShouldReject_WhenCallerSessionNotLinkedToItem(t *testin
 	})
 
 	t.Run("a request field cannot name the linked session", func(t *testing.T) {
-		ctx := WithSessionUUID(context.Background(), uuid.New().String())
+		ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 		args := reportPRArgs(item.ID, map[string]interface{}{"session_uuid": linkedUUID, "session_id": linkedUUID, "caller_session_uuid": linkedUUID})
-		result, err := callReportPR(handler, ctx, makeToolReq(args))
+		result, err := callReportPR(handler, ctx, mcptest.MakeToolReq(args))
 		require.NoError(t, err)
-		m := parseResult(t, result)
+		m := mcptest.ParseResult(t, result)
 		require.False(t, m["success"].(bool))
-		assert.Equal(t, ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
+		assert.Equal(t, mcpkit.ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
 	})
 
 	t.Run("no credential in context is rejected", func(t *testing.T) {
-		result, err := callReportPR(handler, context.Background(), makeToolReq(reportPRArgs(item.ID, nil)))
+		result, err := callReportPR(handler, context.Background(), mcptest.MakeToolReq(reportPRArgs(item.ID, nil)))
 		require.NoError(t, err)
-		m := parseResult(t, result)
+		m := mcptest.ParseResult(t, result)
 		require.False(t, m["success"].(bool))
-		assert.Equal(t, ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
+		assert.Equal(t, mcpkit.ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
 	})
 
 	t.Run("linked caller is accepted", func(t *testing.T) {
 		h := &backlogHandlers{
 			storage:            storage,
 			resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
-			verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (PRVerification, error) {
-				return NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
+			verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
+				return mcpkit.NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
 			},
 		}
-		ctx := WithSessionUUID(context.Background(), linkedUUID)
-		_, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, nil)))
+		ctx := mcpkit.WithSessionUUID(context.Background(), linkedUUID)
+		_, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, nil)))
 		require.NoError(t, err)
 		fetched, gerr := storage.GetBacklogItem(context.Background(), item.ID)
 		require.NoError(t, gerr)
@@ -90,7 +92,7 @@ func TestReportPRCreated_ShouldReject_WhenCallerSessionNotLinkedToItem(t *testin
 
 func TestReportPRCreated_ShouldRejectMismatchedReplacesNumber_AndAcceptTrackedNumber(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	n := 21
 	url := "https://github.com/tstapler/stapler-squad/pull/21"
@@ -100,21 +102,21 @@ func TestReportPRCreated_ShouldRejectMismatchedReplacesNumber_AndAcceptTrackedNu
 	require.NoError(t, err)
 
 	h := &backlogHandlers{storage: storage}
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	args := reportPRArgs(item.ID, map[string]interface{}{"replaces_pr_number": float64(99), "override_reason": "bad PR"})
-	result, err := callReportPR(h, ctx, makeToolReq(args))
+	result, err := callReportPR(h, ctx, mcptest.MakeToolReq(args))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool))
-	assert.Equal(t, ErrInvalidArgument, m["error"].(map[string]interface{})["code"])
+	assert.Equal(t, mcpkit.ErrInvalidArgument, m["error"].(map[string]interface{})["code"])
 
 	// The tracked number passes the replaces check and reaches the old reassignment
 	// guard, which still demands override_reason.
 	args = reportPRArgs(item.ID, map[string]interface{}{"replaces_pr_number": float64(21)})
-	result, err = callReportPR(h, ctx, makeToolReq(args))
+	result, err = callReportPR(h, ctx, mcptest.MakeToolReq(args))
 	require.NoError(t, err)
-	m = parseResult(t, result)
+	m = mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool))
 	assert.Contains(t, m["error"].(map[string]interface{})["message"], "requires override_reason")
 }
@@ -133,21 +135,21 @@ func additiveHandler(storage *session.Storage, scopeOn bool) *backlogHandlers {
 		storage:               storage,
 		backlogReaderOverride: func() bool { return scopeOn },
 		resolveSessionRepo:    testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
-		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (PRVerification, error) {
-			return NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
+		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
+			return mcpkit.NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
 		},
 	}
 }
 
 func TestReportPRCreated_ShouldAttachAdditionalPR_WhenScopeOnAndNoReplacesNumber(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	pendingItemWithPR21(t, storage, item.ID)
 	h := additiveHandler(storage, true)
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
-	result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, nil)))
+	result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, nil)))
 	require.NoError(t, err)
 
 	require.False(t, result.IsError, "no override_reason is required: %v", result.Content)
@@ -169,10 +171,10 @@ func TestReportPRCreated_ShouldAttachAdditionalPR_WhenScopeOnAndNoReplacesNumber
 
 func TestReportPRCreated_ShouldKeepReassignmentRules_WhenScopeOffOrReplacesNumberGiven(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	pendingItemWithPR21(t, storage, item.ID)
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
 	for name, tc := range map[string]struct {
 		scope bool
@@ -181,27 +183,27 @@ func TestReportPRCreated_ShouldKeepReassignmentRules_WhenScopeOffOrReplacesNumbe
 		"scope off":                     {false, nil},
 		"scope on, explicit correction": {true, map[string]interface{}{"replaces_pr_number": float64(21)}},
 	} {
-		result, err := callReportPR(additiveHandler(storage, tc.scope), ctx, makeToolReq(reportPRArgs(item.ID, tc.extra)))
+		result, err := callReportPR(additiveHandler(storage, tc.scope), ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, tc.extra)))
 		require.NoError(t, err, name)
-		m := parseResult(t, result)
+		m := mcptest.ParseResult(t, result)
 		require.False(t, m["success"].(bool), name)
 		assert.Contains(t, m["error"].(map[string]interface{})["message"], "requires override_reason", name)
 	}
 }
 
 func TestReportPRCreated_ShouldStoreCanonicalURL_AndRejectNonHTTPScheme(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	h := additiveHandler(storage, true)
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
-	result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{
+	result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{
 		"pr_url": "javascript://github.com/tstapler/stapler-squad/pull/42",
 	})))
 	require.NoError(t, err)
-	assert.False(t, parseResult(t, result)["success"].(bool))
+	assert.False(t, mcptest.ParseResult(t, result)["success"].(bool))
 
-	result, err = callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{
+	result, err = callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{
 		"pr_url": "https://github.com/tstapler/stapler-squad/pull/42/files",
 	})))
 	require.NoError(t, err)
@@ -212,19 +214,19 @@ func TestReportPRCreated_ShouldStoreCanonicalURL_AndRejectNonHTTPScheme(t *testi
 }
 
 func TestReportPRCreated_ShouldRejectAdditivePR_WhenInForeignRepo(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	pendingItemWithPR21(t, storage, item.ID)
 	var posted int
 	h := additiveHandler(storage, true)
 	h.postPRComment = func(context.Context, githubpkg.RepoRef, int, string) error { posted++; return nil }
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
-	result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{
+	result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{
 		"pr_url": "https://github.com/victim/other/pull/42",
 	})))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool))
 	assert.Contains(t, m["error"].(map[string]interface{})["message"], "same repository")
 	assert.Zero(t, posted, "no provenance comment on a foreign repo")
@@ -236,7 +238,7 @@ func TestReportPRCreated_ShouldRejectAdditivePR_WhenInForeignRepo(t *testing.T) 
 }
 
 func TestReportPRCreated_ShouldNotStampProvenance_WhenReassignedToForeignRepo(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	pendingItemWithPR21(t, storage, item.ID)
 	host, err := hostclaim.LoadOrCreateHostIdentity(t.TempDir())
@@ -246,9 +248,9 @@ func TestReportPRCreated_ShouldNotStampProvenance_WhenReassignedToForeignRepo(t 
 	h := additiveHandler(storage, true)
 	h.resolveCallerGitHubLogin = func(context.Context) (string, error) { return "tstapler", nil }
 	h.postPRComment = func(context.Context, githubpkg.RepoRef, int, string) error { posted++; return nil }
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
-	result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{
+	result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{
 		"pr_url": "https://github.com/other/repo/pull/42", "replaces_pr_number": float64(21), "override_reason": "moved the work",
 	})))
 	require.NoError(t, err)
@@ -259,7 +261,7 @@ func TestReportPRCreated_ShouldNotStampProvenance_WhenReassignedToForeignRepo(t 
 // callReportPR drives the inner handler with the UUID carried on ctx, standing in
 // for the identity gate that reportPRCreatedTool applies in production.
 func callReportPR(h *backlogHandlers, ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	uuid, _ := sessionUUIDFromContext(ctx)
+	uuid, _ := mcpkit.SessionUUIDFromContext(ctx)
 	return h.reportPRCreated(ctx, uuid, req)
 }
 
@@ -278,7 +280,7 @@ func TestReportPRCreated_ShouldRequireOverride_WhenFirstPRIsInForeignOrUnresolve
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			storage := newTestBacklogStorage(t)
+			storage := mcptest.NewTestBacklogStorage(t)
 			item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 			host, err := hostclaim.LoadOrCreateHostIdentity(t.TempDir())
 			require.NoError(t, err)
@@ -287,11 +289,11 @@ func TestReportPRCreated_ShouldRequireOverride_WhenFirstPRIsInForeignOrUnresolve
 			h := additiveHandler(storage, true)
 			h.resolveSessionRepo = repoFn
 			h.postPRComment = func(context.Context, githubpkg.RepoRef, int, string) error { posted++; return nil }
-			ctx := WithSessionUUID(context.Background(), sessionUUID)
+			ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 
-			result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, nil)))
+			result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, nil)))
 			require.NoError(t, err)
-			m := parseResult(t, result)
+			m := mcptest.ParseResult(t, result)
 			require.False(t, m["success"].(bool))
 			assert.Contains(t, m["error"].(map[string]interface{})["message"], "override_reason")
 			assert.Zero(t, posted, "no provenance comment")
@@ -300,13 +302,13 @@ func TestReportPRCreated_ShouldRequireOverride_WhenFirstPRIsInForeignOrUnresolve
 			assert.Zero(t, fetched.PrNumber, "the foreign PR did not become the item's anchor")
 
 			h.resolveCallerGitHubLogin = func(context.Context) (string, error) { return "someone-else", nil }
-			result, err = callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{"override_reason": "fork work"})))
+			result, err = callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{"override_reason": "fork work"})))
 			require.NoError(t, err)
-			require.False(t, parseResult(t, result)["success"].(bool), "a PR the operator did not author is refused even with a reason")
+			require.False(t, mcptest.ParseResult(t, result)["success"].(bool), "a PR the operator did not author is refused even with a reason")
 			assert.Zero(t, posted)
 
 			h.resolveCallerGitHubLogin = func(context.Context) (string, error) { return "tstapler", nil }
-			result, err = callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{"override_reason": "fork work"})))
+			result, err = callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{"override_reason": "fork work"})))
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 			assert.Zero(t, posted, "an accepted off-repo PR is still never stamped")
@@ -315,11 +317,11 @@ func TestReportPRCreated_ShouldRequireOverride_WhenFirstPRIsInForeignOrUnresolve
 }
 
 func TestReportPRCreated_ShouldAcceptSchemelessURL_AndNormalizeRepoIdentity(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	h := additiveHandler(storage, true)
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
-	result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
+	result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, map[string]interface{}{
 		"pr_url": "github.com/tstapler/stapler-squad/pull/42",
 	})))
 	require.NoError(t, err)
@@ -333,16 +335,16 @@ func TestReportPRCreated_ShouldAcceptSchemelessURL_AndNormalizeRepoIdentity(t *t
 }
 
 func TestReportPRCreated_ShouldNameUnparseableTrackedURL_WhenAdditive(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	pendingItemWithPR21(t, storage, item.ID)
 	n, bad := 21, "not a url"
 	_, err := storage.UpdateBacklogItem(context.Background(), item.ID, backlogdto.BacklogItemUpdate{PrNumber: &n, PrURL: &bad}, nil)
 	require.NoError(t, err)
 	h := additiveHandler(storage, true)
-	result, err := callReportPR(h, WithSessionUUID(context.Background(), sessionUUID), makeToolReq(reportPRArgs(item.ID, nil)))
+	result, err := callReportPR(h, mcpkit.WithSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(reportPRArgs(item.ID, nil)))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool))
 	assert.Contains(t, m["error"].(map[string]interface{})["message"], "could not determine the repository")
 }
@@ -361,20 +363,20 @@ func TestReportPRCreated_ShouldRecordHeadBranchAsOwnership_OnlyWhenOverrideAccep
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			storage := newTestBacklogStorage(t)
+			storage := mcptest.NewTestBacklogStorage(t)
 			item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 			h := additiveHandler(storage, true)
-			h.verifyPRMatchesBranch = func(context.Context, githubpkg.RepoRef, int, string) (PRVerification, error) {
-				return NewPRVerification(true, tc.matched, tc.headBranch, githubpkg.PRStateOpen, "tstapler"), nil
+			h.verifyPRMatchesBranch = func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
+				return mcpkit.NewPRVerification(true, tc.matched, tc.headBranch, githubpkg.PRStateOpen, "tstapler"), nil
 			}
 			h.resolveCallerGitHubLogin = func(context.Context) (string, error) { return "tstapler", nil }
-			ctx := WithSessionUUID(context.Background(), sessionUUID)
+			ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 			extra := map[string]interface{}{}
 			if !tc.matched {
 				extra["override_reason"] = "tracked branch was polluted; opened from a clean branch"
 			}
 
-			result, err := callReportPR(h, ctx, makeToolReq(reportPRArgs(item.ID, extra)))
+			result, err := callReportPR(h, ctx, mcptest.MakeToolReq(reportPRArgs(item.ID, extra)))
 			require.NoError(t, err)
 			require.False(t, result.IsError, "%v", result.Content)
 

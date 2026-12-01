@@ -12,6 +12,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	githubpkg "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 )
@@ -30,9 +31,9 @@ func (fixedPrograms) ListProgramsConfig(context.Context, *connect.Request[sessio
 // packages cannot change what an agent sees. A deliberate change updates the hash in the failure.
 func TestNewCore_should_RegisterByteIdenticalToolDefinitions(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, nil)
-	core := NewCore(&stubStore{}, fixedPrograms{realSession{svc}}, nil, storage, nil,
+	core := NewCore(&mcptest.StubStore{}, fixedPrograms{realSession{svc}}, nil, storage, nil,
 		nil, nil, &backlogsvc.BacklogService{}, nil, WithUserPRCache(githubpkg.NewUserPRCache()))
 
 	got := map[string]string{}

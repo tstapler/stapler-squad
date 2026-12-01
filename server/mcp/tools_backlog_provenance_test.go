@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -31,7 +33,7 @@ type postedComment struct {
 
 func reportPRWithProvenance(t *testing.T, post func(context.Context, githubpkg.RepoRef, int, string) error) (*backlogdto.BacklogItemData, hostclaim.HostIdentity, string, string) {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	host, err := hostclaim.LoadOrCreateHostIdentity(t.TempDir())
 	require.NoError(t, err)
 	storage.SetPRProvenanceSource(fakeProvenanceSource{host: host})
@@ -39,12 +41,12 @@ func reportPRWithProvenance(t *testing.T, post func(context.Context, githubpkg.R
 	handler := &backlogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
-		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (PRVerification, error) {
-			return NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
+		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
+			return mcpkit.NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
 		},
 		postPRComment: post,
 	}
-	result, err := handler.reportPRCreatedTool()(WithVerifiedSessionUUID(context.Background(), sessionUUID), makeToolReq(map[string]interface{}{
+	result, err := handler.reportPRCreatedTool()(mcpkit.WithVerifiedSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID, "pr_url": "https://github.com/tstapler/stapler-squad/pull/42",
 		"pr_number": float64(42), "summary": "Shipped.",
 	}))
@@ -90,19 +92,19 @@ func TestReportPRCreated_should_StillSucceed_When_ProvenanceCommentFails(t *test
 }
 
 func TestReportPRCreated_should_NotPostComment_When_NoProvenanceSourceWired(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	item, sessionUUID := setupReportPRCreatedFixture(t, storage, domain.BacklogStatusReview)
 	calls := 0
 	handler := &backlogHandlers{
 		storage:            storage,
 		resolveSessionRepo: testSessionRepo, resolveSessionBranch: func(context.Context, string) (string, error) { return "backlog/ship-it", nil },
-		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (PRVerification, error) {
-			return NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
+		verifyPRMatchesBranch: func(context.Context, githubpkg.RepoRef, int, string) (mcpkit.PRVerification, error) {
+			return mcpkit.NewPRVerification(true, true, "backlog/ship-it", githubpkg.PRStateOpen, "tstapler"), nil
 		},
 		postPRComment: func(context.Context, githubpkg.RepoRef, int, string) error { calls++; return nil },
 	}
 
-	_, err := handler.reportPRCreatedTool()(WithVerifiedSessionUUID(context.Background(), sessionUUID), makeToolReq(map[string]interface{}{
+	_, err := handler.reportPRCreatedTool()(mcpkit.WithVerifiedSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": item.ID, "pr_url": "https://github.com/tstapler/stapler-squad/pull/42",
 		"pr_number": float64(42), "summary": "Shipped.",
 	}))

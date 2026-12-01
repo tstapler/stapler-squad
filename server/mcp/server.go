@@ -10,6 +10,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
 )
@@ -29,7 +30,7 @@ type coreConfig struct {
 	// openWorktree builds worktrees for the VCS and stuck-report tools; nil reports them unavailable.
 	openWorktree WorktreeOpener
 	// github is the GitHub client for the issue/PR/commit tools; nil reports GitHub unavailable.
-	github GitHub
+	github mcpkit.GitHub
 	// nudgeGate guards diagnose_nudge_session's write; nil makes the nudge refuse (fail closed).
 	nudgeGate NudgeGate
 	// extraModules register after the built-in set (see WithToolModules).
@@ -229,7 +230,7 @@ func RunServer(
 	// Inject session UUID from environment into the root context so that
 	// backlog tools can identify the calling session.
 	if uuid := os.Getenv("STAPLER_SESSION_UUID"); uuid != "" {
-		ctx = WithSessionUUID(ctx, uuid)
+		ctx = mcpkit.WithSessionUUID(ctx, uuid)
 		log.InfoLog().Printf("[mcp] session UUID injected from environment: %s", uuid)
 	}
 
@@ -294,12 +295,12 @@ func registerDiscoveryTools(s *mcpserver.MCPServer, d *discoveryHandlers) {
 // report_duplicate, report_pr_created and its PR cross-check. Without it those
 // calls fail with ErrGitHubUnavailable. Pass an untyped nil or a non-nil value:
 // a typed-nil pointer defeats the absent-port guard.
-func WithGitHub(g GitHub) CoreOption {
+func WithGitHub(g mcpkit.GitHub) CoreOption {
 	return func(c *coreConfig) { c.github = g }
 }
 
 // GitHubFromOptions returns the GitHub port the options carry, or nil.
 // It lets wiring tests prove each transport injects one.
-func GitHubFromOptions(opts ...CoreOption) GitHub {
+func GitHubFromOptions(opts ...CoreOption) mcpkit.GitHub {
 	return newCoreConfig(opts).github
 }

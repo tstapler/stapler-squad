@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -24,8 +24,8 @@ type identityProbe struct {
 }
 
 func (p *identityProbe) ServeHTTP(_ http.ResponseWriter, r *http.Request) {
-	p.claimed, p.claimedOK = sessionUUIDFromContext(r.Context())
-	p.verified, p.verifiedOK = verifiedCallerSessionUUID(r.Context())
+	p.claimed, p.claimedOK = SessionUUIDFromContext(r.Context())
+	p.verified, p.verifiedOK = VerifiedCallerSessionUUID(r.Context())
 }
 
 func newTestProofs(t *testing.T) *approvals.McpProofs {
@@ -102,10 +102,10 @@ func TestIdentityMiddleware_should_VerifyNothing_When_NoVerifierOrLookup(t *test
 func TestVerifiedCallerSessionUUID_should_BeAbsent_When_OnlyUnverifiedClaimInContext(t *testing.T) {
 	t.Parallel()
 	ctx := WithSessionUUID(context.Background(), "A")
-	_, ok := verifiedCallerSessionUUID(ctx)
+	_, ok := VerifiedCallerSessionUUID(ctx)
 	assert.False(t, ok, "in-process RunStdio sets only the unverified UUID")
 
-	id, ok := verifiedCallerSessionUUID(WithVerifiedSessionUUID(ctx, "A"))
+	id, ok := VerifiedCallerSessionUUID(WithVerifiedSessionUUID(ctx, "A"))
 	assert.True(t, ok)
 	assert.Equal(t, "A", id)
 }
@@ -118,10 +118,10 @@ func TestIdentityUnverifiedMessage_should_NotMentionEnvironmentVariable(t *testi
 
 func TestSessionHasMCPProof_should_ReportFilePresenceNeverValue(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
-	assert.False(t, sessionHasMCPProof("s1"))
+	assert.False(t, SessionHasMCPProof("s1"))
 
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, instance.MCPProofsDirName), 0o700))
 	require.NoError(t, os.WriteFile(instance.MCPProofFilePath(dir, "s1"), []byte("x"), 0o600))
-	assert.True(t, sessionHasMCPProof("s1"))
-	assert.False(t, sessionHasMCPProof("../s1"))
+	assert.True(t, SessionHasMCPProof("s1"))
+	assert.False(t, SessionHasMCPProof("../s1"))
 }

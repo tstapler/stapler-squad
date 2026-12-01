@@ -14,6 +14,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -54,7 +55,7 @@ type GitHubPRSummary struct {
 
 // ListGitHubPRsResult is returned by list_github_prs.
 type ListGitHubPRsResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	PRs        []GitHubPRSummary `json:"prs"`
 	TotalCount int               `json:"total_count"`
 	Accounts   []string          `json:"accounts"`
@@ -62,8 +63,8 @@ type ListGitHubPRsResult struct {
 
 // CreateSessionForPRResult is returned by create_session_for_pr.
 type CreateSessionForPRResult struct {
-	MCPResult
-	Session *SessionDetail `json:"session,omitempty"`
+	mcpkit.MCPResult
+	Session *mcpkit.SessionDetail `json:"session,omitempty"`
 	// StillCreating is true when mcpAwaitTerminalTimeout elapsed before the
 	// Background Resolution Pipeline reached a terminal status — see
 	// CreateSessionResult.StillCreating's doc comment in tools_lifecycle.go.
@@ -143,8 +144,8 @@ func (gh *githubHandlers) listGitHubPRs(_ context.Context, _ mcpgo.CallToolReque
 		summaries = append(summaries, s)
 	}
 
-	return okResult(ListGitHubPRsResult{
-		MCPResult:  MCPResult{Success: true},
+	return mcpkit.OkResult(ListGitHubPRsResult{
+		MCPResult:  mcpkit.MCPResult{Success: true},
 		PRs:        summaries,
 		TotalCount: len(summaries),
 		Accounts:   accounts,
@@ -163,7 +164,7 @@ func (gh *githubHandlers) createSessionForPR(ctx context.Context, req mcpgo.Call
 // tools_lifecycle.go for why this seam exists.
 func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context, req mcpgo.CallToolRequest, awaitTimeout time.Duration) (*mcpgo.CallToolResult, error) {
 	if !gh.createLimiter.allow("global") {
-		return errResult(ErrRateLimitExceeded, "create_session rate limit exceeded (max 3 per minute)", "Wait before creating another session."), nil
+		return mcpkit.ErrResult(mcpkit.ErrRateLimitExceeded, "create_session rate limit exceeded (max 3 per minute)", "Wait before creating another session."), nil
 	}
 
 	args := req.GetArguments()
@@ -179,7 +180,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 	program, _ := args["program"].(string)
 
 	if owner == "" || repo == "" || branch == "" || prNumber == 0 {
-		return errResult(ErrInvalidArgument, "owner, repo, branch, and pr_number are required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "owner, repo, branch, and pr_number are required", ""), nil
 	}
 
 	// Check for an existing session for this PR.
@@ -190,8 +191,8 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 				for _, inst := range instances {
 					if inst.Title == pr.SessionIDs[0] {
 						detail := instanceToDetail(inst)
-						return okResult(CreateSessionForPRResult{
-							MCPResult: MCPResult{Success: true},
+						return mcpkit.OkResult(CreateSessionForPRResult{
+							MCPResult: mcpkit.MCPResult{Success: true},
 							Session:   &detail,
 							UIURL:     sessionUIURL(gh.publicURL, inst.GetStableID()),
 						}), nil
@@ -206,16 +207,16 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 		repoPath = detectRepoPath(gh.store, owner, repo)
 	}
 	if repoPath == "" {
-		return errResult(ErrInvalidArgument,
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument,
 			fmt.Sprintf("could not auto-detect local path for %s/%s; provide the 'path' argument", owner, repo),
 			"Pass the absolute path to the local repository clone."), nil
 	}
 
 	if !filepath.IsAbs(repoPath) || strings.Contains(repoPath, "..") {
-		return errResult(ErrInvalidPath, "path must be absolute and must not contain '..' components", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidPath, "path must be absolute and must not contain '..' components", ""), nil
 	}
 	if _, err := os.Stat(repoPath); err != nil {
-		return errResult(ErrInvalidPath, fmt.Sprintf("path does not exist: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidPath, fmt.Sprintf("path does not exist: %v", err), ""), nil
 	}
 
 	if title == "" {
@@ -235,7 +236,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 	}
 
 	if gh.svc == nil {
-		return errResult(ErrInternalError, "create_session_for_pr is unavailable: no SessionService wired", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "create_session_for_pr is unavailable: no SessionService wired", ""), nil
 	}
 
 	createResp, createErr := gh.svc.CreateSession(ctx, connect.NewRequest(&sessionv1.CreateSessionRequest{
@@ -259,9 +260,9 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 
 	outcome, awaitErr := gh.svc.AwaitCreationTerminal(ctx, sessionID, awaitTimeout)
 	if errors.Is(awaitErr, domain.ErrCreationAwaitTimeout) {
-		return okResult(CreateSessionForPRResult{
-			MCPResult: MCPResult{Success: true},
-			Session: &SessionDetail{SessionSummary: SessionSummary{
+		return mcpkit.OkResult(CreateSessionForPRResult{
+			MCPResult: mcpkit.MCPResult{Success: true},
+			Session: &mcpkit.SessionDetail{SessionSummary: mcpkit.SessionSummary{
 				ID:     sessionID,
 				Title:  title,
 				Status: domain.Creating.String(),
@@ -277,7 +278,7 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 
 	inst := gh.svc.FindLiveInstance(sessionID)
 	if inst == nil {
-		return errResult(ErrInternalError,
+		return mcpkit.ErrResult(mcpkit.ErrInternalError,
 			fmt.Sprintf("session %q reached Active but is no longer findable", sessionID), ""), nil
 	}
 
@@ -286,12 +287,12 @@ func (gh *githubHandlers) createSessionForPRWithAwaitTimeout(ctx context.Context
 	}
 
 	if err := gh.store.SaveInstances([]*instance.Instance{inst}); err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("save session: %v", err), ""), nil
 	}
 
 	detail := instanceToDetail(inst)
-	return okResult(CreateSessionForPRResult{
-		MCPResult:      MCPResult{Success: true},
+	return mcpkit.OkResult(CreateSessionForPRResult{
+		MCPResult:      mcpkit.MCPResult{Success: true},
 		Session:        &detail,
 		ProgramWarning: programWarning,
 		UIURL:          uiURL,

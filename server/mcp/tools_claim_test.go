@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
@@ -26,9 +27,9 @@ func (f fakeClaimCheckService) LookupCrossHostClaim(context.Context, string) (ho
 func callCheckClaim(t *testing.T, svc claimCheckService, args map[string]interface{}) map[string]interface{} {
 	t.Helper()
 	h := &claimHandlers{svc: svc}
-	res, err := h.checkCrossHostClaim(context.Background(), makeToolReq(args))
+	res, err := h.checkCrossHostClaim(context.Background(), mcptest.MakeToolReq(args))
 	require.NoError(t, err)
-	return parseResult(t, res)
+	return mcptest.ParseResult(t, res)
 }
 
 func TestCheckCrossHostClaimTool_should_ReturnClaimedTrueWithHostAndDeepLink_When_VerdictHeldByOther(t *testing.T) {
@@ -88,4 +89,10 @@ func TestCheckCrossHostClaimTool_should_ReturnUnclaimedResult_When_RegisteredAnd
 
 	assert.Equal(t, true, m["success"])
 	assert.Equal(t, false, m["claimed"])
+}
+
+func TestNewClaimModule_should_RegisterOnlyWhenBacklogRPCWired(t *testing.T) {
+	t.Parallel()
+	assert.Nil(t, newClaimModule(nil, nil), "a nil interface leaves the claim tool unregistered")
+	assert.NotNil(t, newClaimModule(&recordingBacklogRPC{}, nil))
 }

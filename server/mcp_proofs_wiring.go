@@ -7,7 +7,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	servermcp "github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -29,7 +29,7 @@ func newMCPIdentityMiddleware(next http.Handler, sessions liveInstanceFinder) ht
 		return p != nil && p.Verify(sessionUUID, proof)
 	}
 	exists := func(sessionUUID string) bool { return sessions.FindLiveInstance(sessionUUID) != nil }
-	return servermcp.NewIdentityMiddleware(next, verify, exists)
+	return mcpkit.NewIdentityMiddleware(next, verify, exists)
 }
 
 // wireMCPProofs installs the per-session MCP credential (ADR-007 rule 0): a

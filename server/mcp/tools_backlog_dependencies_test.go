@@ -4,10 +4,11 @@ import (
 	"context"
 	"testing"
 
-	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -18,18 +19,9 @@ const missingItemUUID = "00000000-0000-0000-0000-000000000000"
 
 func newDepHandlers(t *testing.T) (*backlogHandlers, *session.Storage) {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := backlogsvc.NewBacklogService(storage, nil, nil, nil, nil, nil)
 	return &backlogHandlers{storage: storage, backlogSvc: svc}, storage
-}
-
-func toolText(t *testing.T, res *mcpgo.CallToolResult) string {
-	t.Helper()
-	require.NotNil(t, res)
-	require.NotEmpty(t, res.Content)
-	tc, ok := res.Content[0].(mcpgo.TextContent)
-	require.True(t, ok)
-	return tc.Text
 }
 
 func newDepItems(t *testing.T, storage *session.Storage, titles ...string) []backlogdto.BacklogItemData {
@@ -57,9 +49,9 @@ func TestMCPAddBacklogItemDependency_should_PersistEdge_When_Valid(t *testing.T)
 	h, storage := newDepHandlers(t)
 	items := newDepItems(t, storage, "A", "B")
 
-	res, err := h.addBacklogItemDependency(context.Background(), makeToolReq(edgeArgs(items[0].ID, items[1].ID)))
+	res, err := h.addBacklogItemDependency(context.Background(), mcptest.MakeToolReq(edgeArgs(items[0].ID, items[1].ID)))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), "Added dependency")
+	assert.Contains(t, mcptest.ToolText(t, res), "Added dependency")
 
 	blockedBy, _, err := storage.ListBacklogItemDependencies(context.Background(), items[1].ID)
 	require.NoError(t, err)
@@ -72,15 +64,15 @@ func TestMCPAddBacklogItemDependency_should_Reject_When_SelfEdgeOrCycle(t *testi
 	items := newDepItems(t, storage, "A", "B")
 	ctx := context.Background()
 
-	res, err := h.addBacklogItemDependency(ctx, makeToolReq(edgeArgs(items[0].ID, items[0].ID)))
+	res, err := h.addBacklogItemDependency(ctx, mcptest.MakeToolReq(edgeArgs(items[0].ID, items[0].ID)))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), ErrInvalidArgument)
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrInvalidArgument)
 
-	_, err = h.addBacklogItemDependency(ctx, makeToolReq(edgeArgs(items[0].ID, items[1].ID)))
+	_, err = h.addBacklogItemDependency(ctx, mcptest.MakeToolReq(edgeArgs(items[0].ID, items[1].ID)))
 	require.NoError(t, err)
-	res, err = h.addBacklogItemDependency(ctx, makeToolReq(edgeArgs(items[1].ID, items[0].ID)))
+	res, err = h.addBacklogItemDependency(ctx, mcptest.MakeToolReq(edgeArgs(items[1].ID, items[0].ID)))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), ErrInvalidArgument, "reverse edge closes a cycle")
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrInvalidArgument, "reverse edge closes a cycle")
 }
 
 func TestMCPAddBacklogItemDependency_should_ReportInvalidArgument_When_IDMalformedOrMissing(t *testing.T) {
@@ -88,13 +80,13 @@ func TestMCPAddBacklogItemDependency_should_ReportInvalidArgument_When_IDMalform
 	items := newDepItems(t, storage, "A")
 	ctx := context.Background()
 
-	res, err := h.addBacklogItemDependency(ctx, makeToolReq(edgeArgs("not-a-uuid", items[0].ID)))
+	res, err := h.addBacklogItemDependency(ctx, mcptest.MakeToolReq(edgeArgs("not-a-uuid", items[0].ID)))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), ErrInvalidArgument)
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrInvalidArgument)
 
-	res, err = h.addBacklogItemDependency(ctx, makeToolReq(edgeArgs(missingItemUUID, items[0].ID)))
+	res, err = h.addBacklogItemDependency(ctx, mcptest.MakeToolReq(edgeArgs(missingItemUUID, items[0].ID)))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), ErrItemNotFound)
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrItemNotFound)
 }
 
 func TestMCPRemoveBacklogItemDependency_should_RemoveEdgeAndBeIdempotent(t *testing.T) {
@@ -104,9 +96,9 @@ func TestMCPRemoveBacklogItemDependency_should_RemoveEdgeAndBeIdempotent(t *test
 	require.NoError(t, storage.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: items[0].ID, BlockedID: items[1].ID}))
 
 	for i := 0; i < 2; i++ { // second pass: edge already gone
-		res, err := h.removeBacklogItemDependency(ctx, makeToolReq(edgeArgs(items[0].ID, items[1].ID)))
+		res, err := h.removeBacklogItemDependency(ctx, mcptest.MakeToolReq(edgeArgs(items[0].ID, items[1].ID)))
 		require.NoError(t, err)
-		assert.Contains(t, toolText(t, res), "Removed")
+		assert.Contains(t, mcptest.ToolText(t, res), "Removed")
 	}
 	blockedBy, _, err := storage.ListBacklogItemDependencies(ctx, items[1].ID)
 	require.NoError(t, err)
@@ -116,30 +108,30 @@ func TestMCPRemoveBacklogItemDependency_should_RemoveEdgeAndBeIdempotent(t *test
 func TestMCPTriggerTriage_should_ReportNotFound_When_ItemMissing(t *testing.T) {
 	h, _ := newDepHandlers(t)
 
-	res, err := h.triggerTriage(context.Background(), makeToolReq(map[string]any{"item_id": missingItemUUID}))
+	res, err := h.triggerTriage(context.Background(), mcptest.MakeToolReq(map[string]any{"item_id": missingItemUUID}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), ErrItemNotFound)
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrItemNotFound)
 }
 
 func TestMCPTriggerTriage_should_Reject_When_ItemHasNoRepoPath(t *testing.T) {
 	h, storage := newDepHandlers(t)
 	items := newDepItems(t, storage, "no repo")
 
-	res, err := h.triggerTriage(context.Background(), makeToolReq(map[string]any{"item_id": items[0].ID}))
+	res, err := h.triggerTriage(context.Background(), mcptest.MakeToolReq(map[string]any{"item_id": items[0].ID}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), `"success":false`, "triage needs an absolute repo_path")
+	assert.Contains(t, mcptest.ToolText(t, res), `"success":false`, "triage needs an absolute repo_path")
 }
 
 func TestMCPTransitionBacklogItemStatus_should_RequireExpectedStatus(t *testing.T) {
 	h, storage := newDepHandlers(t)
 	items := newDepItems(t, storage, "A")
 
-	res, err := h.transitionBacklogItemStatus(context.Background(), makeToolReq(map[string]any{
+	res, err := h.transitionBacklogItemStatus(context.Background(), mcptest.MakeToolReq(map[string]any{
 		"item_id": items[0].ID, "target_status": "ready",
 	}))
 	require.NoError(t, err)
-	text := toolText(t, res)
-	assert.Contains(t, text, ErrInvalidArgument)
+	text := mcptest.ToolText(t, res)
+	assert.Contains(t, text, mcpkit.ErrInvalidArgument)
 	assert.Contains(t, text, "expected_status")
 }
 
@@ -147,11 +139,11 @@ func TestMCPTransitionBacklogItemStatus_should_Reject_When_ExpectedStatusStale(t
 	h, storage := newDepHandlers(t)
 	items := newDepItems(t, storage, "A") // status idea
 
-	res, err := h.transitionBacklogItemStatus(context.Background(), makeToolReq(map[string]any{
+	res, err := h.transitionBacklogItemStatus(context.Background(), mcptest.MakeToolReq(map[string]any{
 		"item_id": items[0].ID, "target_status": "ready", "expected_status": "queued",
 	}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), `"success":false`)
+	assert.Contains(t, mcptest.ToolText(t, res), `"success":false`)
 
 	got, err := storage.GetBacklogItem(context.Background(), items[0].ID)
 	require.NoError(t, err)
@@ -162,11 +154,11 @@ func TestMCPTransitionBacklogItemStatus_should_Succeed_When_GuardMatches(t *test
 	h, storage := newDepHandlers(t)
 	items := newDepItems(t, storage, "A")
 
-	res, err := h.transitionBacklogItemStatus(context.Background(), makeToolReq(map[string]any{
+	res, err := h.transitionBacklogItemStatus(context.Background(), mcptest.MakeToolReq(map[string]any{
 		"item_id": items[0].ID, "target_status": "ready", "expected_status": "idea",
 	}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), "Transitioned")
+	assert.Contains(t, mcptest.ToolText(t, res), "Transitioned")
 
 	got, err := storage.GetBacklogItem(context.Background(), items[0].ID)
 	require.NoError(t, err)
@@ -179,19 +171,19 @@ func TestMCPTransitionBacklogItemStatus_should_RefuseStart_When_BlockerUnresolve
 	items := newDepItems(t, storage, "blocker", "dependent")
 	require.NoError(t, storage.AddBacklogItemDependency(ctx, backlogdto.BacklogItemDependencyEdge{BlockerID: items[0].ID, BlockedID: items[1].ID}))
 	for _, to := range []string{"ready", "queued"} {
-		res, err := h.transitionBacklogItemStatus(ctx, makeToolReq(map[string]any{
+		res, err := h.transitionBacklogItemStatus(ctx, mcptest.MakeToolReq(map[string]any{
 			"item_id": items[1].ID, "target_status": to, "expected_status": statusBefore(to),
 		}))
 		require.NoError(t, err)
-		require.Contains(t, toolText(t, res), "Transitioned")
+		require.Contains(t, mcptest.ToolText(t, res), "Transitioned")
 	}
 
-	res, err := h.transitionBacklogItemStatus(ctx, makeToolReq(map[string]any{
+	res, err := h.transitionBacklogItemStatus(ctx, mcptest.MakeToolReq(map[string]any{
 		"item_id": items[1].ID, "target_status": "in_progress", "expected_status": "queued",
 	}))
 	require.NoError(t, err)
-	text := toolText(t, res)
-	assert.Contains(t, text, ErrFailedPrecondition)
+	text := mcptest.ToolText(t, res)
+	assert.Contains(t, text, mcpkit.ErrFailedPrecondition)
 
 	got, err := storage.GetBacklogItem(ctx, items[1].ID)
 	require.NoError(t, err)
@@ -211,13 +203,13 @@ func TestMCPCreateBacklogItem_should_LinkBlockers_When_DependsOnGiven(t *testing
 	items := newDepItems(t, storage, "blocker")
 	ctx := context.Background()
 
-	res, err := h.createBacklogItem(ctx, makeToolReq(map[string]any{
+	res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{
 		"title":       "dependent",
 		"depends_on":  []any{items[0].ID, items[0].ID}, // duplicate is collapsed
 		"skip_triage": true,
 	}))
 	require.NoError(t, err)
-	text := toolText(t, res)
+	text := mcptest.ToolText(t, res)
 	require.Contains(t, text, "Created backlog item")
 	assert.Contains(t, text, "Blocked by "+items[0].ID)
 
@@ -231,11 +223,11 @@ func TestMCPCreateBacklogItem_should_CreateNothing_When_DependsOnBlockerMissing(
 	h.backlogSvc = nil
 	ctx := context.Background()
 
-	res, err := h.createBacklogItem(ctx, makeToolReq(map[string]any{
+	res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{
 		"title": "dependent", "depends_on": []any{missingItemUUID}, "skip_triage": true,
 	}))
 	require.NoError(t, err)
-	assert.Contains(t, toolText(t, res), ErrItemNotFound)
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrItemNotFound)
 
 	list, err := storage.ListBacklogItems(context.Background(), backlogdto.BacklogItemFilter{})
 	require.NoError(t, err)
@@ -252,11 +244,11 @@ func TestMCPCreateBacklogItem_should_RejectBadDependsOnShape(t *testing.T) {
 		tooMany[i] = missingItemUUID
 	}
 	for name, dependsOn := range map[string]any{"not an array": "abc", "too many": tooMany} {
-		res, err := h.createBacklogItem(ctx, makeToolReq(map[string]any{
+		res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{
 			"title": "dependent", "depends_on": dependsOn, "skip_triage": true,
 		}))
 		require.NoError(t, err, name)
-		assert.Contains(t, toolText(t, res), ErrInvalidArgument, name)
+		assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrInvalidArgument, name)
 	}
 	list, err := storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{})
 	require.NoError(t, err)

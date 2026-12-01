@@ -8,38 +8,29 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
-
-// newTestGuidanceStorage creates a temporary Storage for guidance tool tests,
-// mirroring newTestGoalStorage/newTestBacklogStorage's established pattern.
-func newTestGuidanceStorage(t *testing.T) *session.Storage {
-	t.Helper()
-	repo := session.NewTestEntRepository(t)
-	storage, err := session.NewStorageWithRepository(repo)
-	require.NoError(t, err)
-	return storage
-}
 
 // --- create_guidance_request: one happy path per question kind ---
 
 func TestCreateGuidanceRequest_should_CreatePendingRequest_When_QuestionTypeYesNo(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	callerUUID := uuid.New().String()
-	ctx := WithSessionUUID(context.Background(), callerUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 
-	result, err := h.createGuidanceRequest(ctx, makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "standalone",
 		"question_text": "Deploy to prod now?",
 		"question_type": "yes-no",
 	}))
 	require.NoError(t, err)
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.True(t, m["success"].(bool), "expected success, got: %v", m)
 	assert.Equal(t, "standalone", m["scope"])
 	assert.Equal(t, "yes-no", m["question_type"])
@@ -49,12 +40,12 @@ func TestCreateGuidanceRequest_should_CreatePendingRequest_When_QuestionTypeYesN
 
 func TestCreateGuidanceRequest_should_CreatePendingRequest_When_QuestionTypeMultipleChoice(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	callerUUID := uuid.New().String()
-	ctx := WithSessionUUID(context.Background(), callerUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 
-	result, err := h.createGuidanceRequest(ctx, makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "standalone",
 		"question_text": "Which approach?",
 		"question_type": "multiple-choice",
@@ -62,7 +53,7 @@ func TestCreateGuidanceRequest_should_CreatePendingRequest_When_QuestionTypeMult
 	}))
 	require.NoError(t, err)
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.True(t, m["success"].(bool), "expected success, got: %v", m)
 	assert.Equal(t, "multiple-choice", m["question_type"])
 	opts, ok := m["options"].([]interface{})
@@ -72,19 +63,19 @@ func TestCreateGuidanceRequest_should_CreatePendingRequest_When_QuestionTypeMult
 
 func TestCreateGuidanceRequest_should_CreatePendingRequest_When_QuestionTypeShortAnswer(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	callerUUID := uuid.New().String()
-	ctx := WithSessionUUID(context.Background(), callerUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 
-	result, err := h.createGuidanceRequest(ctx, makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "session",
 		"question_text": "What should the migration name be?",
 		"question_type": "short-answer",
 	}))
 	require.NoError(t, err)
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.True(t, m["success"].(bool), "expected success, got: %v", m)
 	assert.Equal(t, "session", m["scope"])
 	assert.Equal(t, "short-answer", m["question_type"])
@@ -124,12 +115,12 @@ func TestParseGuidanceOptionsArg_should_ReturnEmpty_When_OptionsArgIsNotAnArray(
 // the expected array-of-strings shape.
 func TestCreateGuidanceRequest_should_SucceedWithNoOptions_When_OptionsArgIsUnparseable(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	callerUUID := uuid.New().String()
-	ctx := WithSessionUUID(context.Background(), callerUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 
-	result, err := h.createGuidanceRequest(ctx, makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "standalone",
 		"question_text": "Which approach?",
 		"question_type": "multiple-choice",
@@ -137,7 +128,7 @@ func TestCreateGuidanceRequest_should_SucceedWithNoOptions_When_OptionsArgIsUnpa
 	}))
 	require.NoError(t, err)
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.True(t, m["success"].(bool), "expected success even with an unparseable options arg, got: %v", m)
 	_, hasOptions := m["options"]
 	assert.False(t, hasOptions, "options must be omitted (empty), not error, for an unparseable options arg")
@@ -147,32 +138,32 @@ func TestCreateGuidanceRequest_should_SucceedWithNoOptions_When_OptionsArgIsUnpa
 
 func TestCreateGuidanceRequest_should_ReturnError_When_ScopeInvalid(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
-	ctx := WithSessionUUID(context.Background(), uuid.New().String())
+	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
-	result, err := h.createGuidanceRequest(ctx, makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "not-a-real-scope",
 		"question_text": "Deploy?",
 		"question_type": "yes-no",
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
 func TestCreateGuidanceRequest_should_ReturnError_When_NoCallerSessionUUID(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 
-	result, err := h.createGuidanceRequest(context.Background(), makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "standalone",
 		"question_text": "Deploy?",
 		"question_type": "yes-no",
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
@@ -180,7 +171,7 @@ func TestCreateGuidanceRequest_should_ReturnError_When_NoCallerSessionUUID(t *te
 
 func TestCreateGuidanceRequest_should_Succeed_When_BacklogItemScopeCallerIsLinked(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	ctx := context.Background()
 
@@ -194,21 +185,21 @@ func TestCreateGuidanceRequest_should_Succeed_When_BacklogItemScopeCallerIsLinke
 	})
 	require.NoError(t, err)
 
-	result, err := h.createGuidanceRequest(WithSessionUUID(ctx, callerUUID), makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(mcpkit.WithSessionUUID(ctx, callerUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "backlog-item",
 		"item_id":       item.ID,
 		"question_text": "Merge now?",
 		"question_type": "yes-no",
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.True(t, m["success"].(bool), "expected success, got: %v", m)
 	assert.Equal(t, item.ID, m["item_id"])
 }
 
 func TestCreateGuidanceRequest_should_ReturnPermissionDenied_When_BacklogItemScopeCallerNotLinked(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	ctx := context.Background()
 
@@ -216,45 +207,45 @@ func TestCreateGuidanceRequest_should_ReturnPermissionDenied_When_BacklogItemSco
 	require.NoError(t, err)
 	callerUUID := uuid.New().String()
 
-	result, err := h.createGuidanceRequest(WithSessionUUID(ctx, callerUUID), makeToolReq(map[string]interface{}{
+	result, err := h.createGuidanceRequest(mcpkit.WithSessionUUID(ctx, callerUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "backlog-item",
 		"item_id":       item.ID,
 		"question_text": "Merge now?",
 		"question_type": "yes-no",
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool))
 	errMap, ok := m["error"].(map[string]interface{})
 	require.True(t, ok)
-	assert.Equal(t, ErrPermissionDenied, errMap["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errMap["code"])
 }
 
 // --- get_guidance_request: round trip through create/get ---
 
 func TestGetGuidanceRequest_should_RoundTrip_When_RequestWasJustCreated(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
-	ctx := WithSessionUUID(context.Background(), uuid.New().String())
+	ctx := mcpkit.WithSessionUUID(context.Background(), uuid.New().String())
 
-	created, err := h.createGuidanceRequest(ctx, makeToolReq(map[string]interface{}{
+	created, err := h.createGuidanceRequest(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"scope":         "standalone",
 		"question_text": "Round trip question?",
 		"question_type": "yes-no",
 	}))
 	require.NoError(t, err)
-	createdM := parseResult(t, created)
+	createdM := mcptest.ParseResult(t, created)
 	require.True(t, createdM["success"].(bool))
 	id, ok := createdM["id"].(string)
 	require.True(t, ok)
 	require.NotEmpty(t, id)
 
-	fetched, err := h.getGuidanceRequest(context.Background(), makeToolReq(map[string]interface{}{
+	fetched, err := h.getGuidanceRequest(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"question_id": id,
 	}))
 	require.NoError(t, err)
-	fetchedM := parseResult(t, fetched)
+	fetchedM := mcptest.ParseResult(t, fetched)
 	require.True(t, fetchedM["success"].(bool), "expected success, got: %v", fetchedM)
 	assert.Equal(t, id, fetchedM["id"])
 	assert.Equal(t, "Round trip question?", fetchedM["question_text"])
@@ -263,25 +254,25 @@ func TestGetGuidanceRequest_should_RoundTrip_When_RequestWasJustCreated(t *testi
 
 func TestGetGuidanceRequest_should_ReturnError_When_IdNotFound(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 
-	result, err := h.getGuidanceRequest(context.Background(), makeToolReq(map[string]interface{}{
+	result, err := h.getGuidanceRequest(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"question_id": uuid.New().String(),
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
 func TestGetGuidanceRequest_should_ReturnError_When_QuestionIdMissing(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 
-	result, err := h.getGuidanceRequest(context.Background(), makeToolReq(map[string]interface{}{}))
+	result, err := h.getGuidanceRequest(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
@@ -289,15 +280,15 @@ func TestGetGuidanceRequest_should_ReturnError_When_QuestionIdMissing(t *testing
 // route); the agent reads it back after the operator resumes the session.
 func TestGetGuidanceRequest_should_ReturnTheStoredAnswer_When_AnswerWasSavedForALaterResume(t *testing.T) {
 	t.Parallel()
-	storage := newTestGuidanceStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	h := &backlogHandlers{storage: storage, guidance: storage}
 	sessionUUID := uuid.New().String()
-	created, err := h.createGuidanceRequest(WithSessionUUID(context.Background(), sessionUUID), makeToolReq(map[string]interface{}{
+	created, err := h.createGuidanceRequest(mcpkit.WithSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(map[string]interface{}{
 		"scope": "session", "question_text": "Which cache?", "question_type": "multiple-choice",
 		"options": []interface{}{"Redis", "Memcached"},
 	}))
 	require.NoError(t, err)
-	id := parseResult(t, created)["id"].(string)
+	id := mcptest.ParseResult(t, created)["id"].(string)
 	rowID := uuid.MustParse(id)
 
 	applied, err := storage.AnswerGuidanceRequest(context.Background(), rowID, "Redis")
@@ -306,10 +297,10 @@ func TestGetGuidanceRequest_should_ReturnTheStoredAnswer_When_AnswerWasSavedForA
 	_, err = storage.SetGuidanceDelivery(context.Background(), rowID, domain.DeliveryRouteResume, domain.DeliveryStateSavedForLater, 0)
 	require.NoError(t, err)
 
-	fetched, err := h.getGuidanceRequest(WithSessionUUID(context.Background(), sessionUUID), makeToolReq(map[string]interface{}{"question_id": id}))
+	fetched, err := h.getGuidanceRequest(mcpkit.WithSessionUUID(context.Background(), sessionUUID), mcptest.MakeToolReq(map[string]interface{}{"question_id": id}))
 
 	require.NoError(t, err)
-	m := parseResult(t, fetched)
+	m := mcptest.ParseResult(t, fetched)
 	require.True(t, m["success"].(bool), "got: %v", m)
 	assert.Equal(t, "answered", m["status"])
 	assert.Equal(t, "Redis", m["answer"])

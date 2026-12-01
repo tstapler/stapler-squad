@@ -9,6 +9,8 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -44,22 +46,22 @@ func TestDiffContainsClass(t *testing.T) {
 }
 
 func TestGetBacklogStuckReport_ReturnsNotFoundError(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	handler := &backlogHandlers{storage: storage}
 
-	req := makeToolReq(map[string]interface{}{
-		// kibitzer:ignore replace-magic-literal -- "item_id" is the MCP tool's real argument name, matching every sibling test's makeToolReq call in this package
+	req := mcptest.MakeToolReq(map[string]interface{}{
+		// kibitzer:ignore replace-magic-literal -- "item_id" is the MCP tool's real argument name, matching every sibling test's mcptest.MakeToolReq call in this package
 		"item_id": "00000000-0000-0000-0000-000000000999",
 	})
 
 	result, err := handler.getBacklogStuckReport(context.Background(), req)
 	require.NoError(t, err)
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool))
 	errObj, ok := m["error"].(map[string]interface{})
 	require.True(t, ok)
-	require.Equal(t, ErrItemNotFound, errObj["code"].(string))
+	require.Equal(t, mcpkit.ErrItemNotFound, errObj["code"].(string))
 }
 
 // TestGetBacklogStuckReport_RendersAcceptanceCriteriaTimelineSessionsAndNotes
@@ -70,7 +72,7 @@ func TestGetBacklogStuckReport_ReturnsNotFoundError(t *testing.T) {
 // cross-table archaeology get_backlog_item alone requires.
 // kibitzer:ignore long-function -- table-setup-then-assert shape matches this file's sibling tests (e.g. TestGetBacklogItem_ReturnsItemWithEnvelope); splitting it would just move the setup into an unshared helper
 func TestGetBacklogStuckReport_RendersAcceptanceCriteriaTimelineSessionsAndNotes(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	ctx := context.Background()
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
@@ -100,11 +102,11 @@ func TestGetBacklogStuckReport_RendersAcceptanceCriteriaTimelineSessionsAndNotes
 	require.NoError(t, storage.AppendActivityNote(ctx, item.ID, "", "diagnose", "Diagnostic: not an infra/product defect"))
 
 	handler := &backlogHandlers{storage: storage}
-	req := makeToolReq(map[string]interface{}{"item_id": item.ID})
+	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID})
 	result, callErr := handler.getBacklogStuckReport(ctx, req)
 	require.NoError(t, callErr)
 
-	text := toolResultText(t, result)
+	text := mcptest.ToolResultText(t, result)
 	require.Contains(t, text, "--- STUCK ITEM REPORT")
 	require.Contains(t, text, "## Acceptance Criteria")
 	require.Contains(t, text, "History cap boundary covered")
@@ -121,27 +123,6 @@ func TestGetBacklogStuckReport_RendersAcceptanceCriteriaTimelineSessionsAndNotes
 	require.NotContains(t, text, "Live CI cross-check")
 }
 
-// fakeStuckReportPRChecker is a test double for stuckReportPRChecker so
-// TestGetBacklogStuckReport_CICrossCheck_* never shells out to the real gh
-// CLI or makes a real GitHub API call.
-type fakeStuckReportPRChecker struct {
-	status    *git.PRStatus
-	diffFiles []string
-	checkLogs map[git.CheckRunRef]string
-}
-
-func (f *fakeStuckReportPRChecker) GetPRStatus(ctx context.Context, prNumber int) (*git.PRStatus, error) {
-	return f.status, nil
-}
-
-func (f *fakeStuckReportPRChecker) GetPRDiffFiles(ctx context.Context, prNumber int) ([]string, error) {
-	return f.diffFiles, nil
-}
-
-func (f *fakeStuckReportPRChecker) GetCheckRunLog(ctx context.Context, ref git.CheckRunRef) (string, error) {
-	return f.checkLogs[ref], nil
-}
-
 // TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsRerun
 // is the live finding from PR tstapler/stelekit#425 turned into a regression:
 // a failing check whose test file is outside the PR's diff must be flagged
@@ -149,7 +130,7 @@ func (f *fakeStuckReportPRChecker) GetCheckRunLog(ctx context.Context, ref git.C
 // the same as a real in-diff failure.
 // kibitzer:ignore long-function -- same setup-then-assert shape as this file's other tests
 func TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsRerun(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	ctx := context.Background()
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
@@ -159,7 +140,7 @@ func TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsReru
 		RepoPath: "/repo",
 	})
 	require.NoError(t, err)
-	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrNumber: intPtr(425), PrURL: strPtr("https://github.com/tstapler/stelekit/pull/425")}, nil)
+	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrNumber: mcptest.IntPtr(425), PrURL: mcptest.StrPtr("https://github.com/tstapler/stelekit/pull/425")}, nil)
 	require.NoError(t, err)
 
 	ref := git.CheckRunRef{RunID: "38730353308", JobID: "116420909053"}
@@ -174,12 +155,12 @@ func TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsReru
 	}`))
 	require.NoError(t, parseErr)
 
-	checker := &fakeStuckReportPRChecker{
-		status: status,
-		diffFiles: []string{
+	checker := &mcptest.FakeStuckReportPRChecker{
+		Status: status,
+		DiffFiles: []string{
 			"kmp/src/androidUnitTest/kotlin/dev/stapler/stelekit/ui/WikiSubdirFixDialogTest.kt",
 		},
-		checkLogs: map[git.CheckRunRef]string{
+		CheckLogs: map[git.CheckRunRef]string{
 			ref: "OutlinerRegressionTest[jvm] > testBasicOutlinerFlow[jvm] FAILED\n",
 		},
 	}
@@ -188,26 +169,15 @@ func TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsReru
 		storage:          storage,
 		prCheckerFactory: func(string) stuckReportPRChecker { return checker },
 	}
-	req := makeToolReq(map[string]interface{}{"item_id": item.ID})
+	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID})
 	result, callErr := handler.getBacklogStuckReport(ctx, req)
 	require.NoError(t, callErr)
 
-	text := toolResultText(t, result)
+	text := mcptest.ToolResultText(t, result)
 	require.Contains(t, text, "## Live CI cross-check against this PR's own diff")
 	require.Contains(t, text, "OutlinerRegressionTest: NOT in this PR's diff — likely pre-existing/flaky")
 	require.Contains(t, text, "suggestion: `gh run rerun 38730353308 --failed`")
 }
-
-func toolResultText(t *testing.T, result *mcpgo.CallToolResult) string {
-	t.Helper()
-	require.Len(t, result.Content, 1)
-	tc, ok := result.Content[0].(mcpgo.TextContent)
-	require.True(t, ok)
-	return tc.Text
-}
-
-func intPtr(v int) *int       { return &v }
-func strPtr(v string) *string { return &v }
 
 func TestStuckReport_ShouldNameBlockingPRAndBothDetaches_WhenUnknownHoldsItem(t *testing.T) {
 	repo := session.NewTestEntRepository(t)
@@ -239,7 +209,7 @@ func TestStuckReport_ShouldNameBlockingPRAndBothDetaches_WhenUnknownHoldsItem(t 
 
 	run := func(on bool) string {
 		h := &backlogHandlers{storage: storage, backlogReaderOverride: func() bool { return on }}
-		res, callErr := h.getBacklogStuckReport(ctx, makeToolReq(map[string]interface{}{"item_id": item.ID}))
+		res, callErr := h.getBacklogStuckReport(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 		require.NoError(t, callErr)
 		return res.Content[0].(mcpgo.TextContent).Text
 	}
@@ -255,7 +225,7 @@ func TestStuckReport_ShouldNameBlockingPRAndBothDetaches_WhenUnknownHoldsItem(t 
 }
 
 func TestStuckReport_ShouldListBlockedCleanupWithHolder_WhenGateWithholdsWorktree(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := backlogsvc.NewBacklogService(storage, nil, nil, nil, nil, nil)
 	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{Title: "blocked cleanup", Status: string(domain.BacklogStatusDone)})
 	require.NoError(t, err)
@@ -268,7 +238,7 @@ func TestStuckReport_ShouldListBlockedCleanupWithHolder_WhenGateWithholdsWorktre
 	require.Equal(t, session.CleanupBlocked, outcome.Status, "pr_number=5 with no link fails closed")
 
 	h := &backlogHandlers{storage: storage, backlogSvc: svc}
-	res, err := h.getBacklogStuckReport(t.Context(), makeToolReq(map[string]interface{}{"item_id": item.ID}))
+	res, err := h.getBacklogStuckReport(t.Context(), mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
 	require.NoError(t, err)
 
 	text := res.Content[0].(mcpgo.TextContent).Text

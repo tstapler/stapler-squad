@@ -13,6 +13,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -50,11 +51,11 @@ func (h *backlogHandlers) sessionBranch(ctx context.Context, sessionUUID string)
 
 // verifyPR runs the GitHub cross-check via the overridable verifyPRMatchesBranch
 // seam when set, otherwise the real VerifyPRMatchesBranch (tools_github.go).
-func (h *backlogHandlers) verifyPR(ctx context.Context, ref githubpkg.RepoRef, prNumber int, expectedBranch string) (PRVerification, error) {
+func (h *backlogHandlers) verifyPR(ctx context.Context, ref githubpkg.RepoRef, prNumber int, expectedBranch string) (mcpkit.PRVerification, error) {
 	if h.verifyPRMatchesBranch != nil {
 		return h.verifyPRMatchesBranch(ctx, ref, prNumber, expectedBranch)
 	}
-	return VerifyPRMatchesBranch(ctx, githubOrUnavailable(h.github), ref, prNumber, expectedBranch)
+	return mcpkit.VerifyPRMatchesBranch(ctx, mcpkit.GithubOrUnavailable(h.github), ref, prNumber, expectedBranch)
 }
 
 // callerGitHubLogin resolves the GitHub login this server is authenticated
@@ -65,7 +66,7 @@ func (h *backlogHandlers) callerGitHubLogin(ctx context.Context, host string) (s
 	if h.resolveCallerGitHubLogin != nil {
 		return h.resolveCallerGitHubLogin(ctx)
 	}
-	return githubOrUnavailable(h.github).GetCurrentUserLogin(ctx, host)
+	return mcpkit.GithubOrUnavailable(h.github).GetCurrentUserLogin(ctx, host)
 }
 
 // decideOverridePolicy is the pure decision function behind
@@ -99,7 +100,7 @@ func (h *backlogHandlers) callerGitHubLogin(ctx context.Context, host string) (s
 // PR to a different number), where a matching branch alone is not enough:
 // AC1/AC9 require override_reason and self-authorship on every reassignment,
 // not just ones whose head branch happens to differ from the tracked branch.
-func decideOverridePolicy(v PRVerification, overrideReason, callerLogin string, forceOverride bool) (accept bool, code connect.Code, msg string) {
+func decideOverridePolicy(v mcpkit.PRVerification, overrideReason, callerLogin string, forceOverride bool) (accept bool, code connect.Code, msg string) {
 	if !v.Exists {
 		return false, connect.CodeNotFound, "PR does not exist"
 	}
@@ -168,9 +169,9 @@ func (h *backlogHandlers) recordOverrideBranch(ctx context.Context, callerUUID, 
 func (h *backlogHandlers) reportPRCreatedTool() mcpserver.ToolHandlerFunc {
 	gate := h.gate
 	if gate == nil { // only hand-built handlers (tests); NewCore always sets h.gate when storage is present
-		gate = &callerIdentityGate{roleOf: roleLookupFrom(h.storage.GetItemSessionBySessionUUID)}
+		gate = &mcpkit.CallerIdentityGate{RoleOf: mcpkit.RoleLookupFrom(h.storage.GetItemSessionBySessionUUID)}
 	}
-	return withCallerIdentityGate(gate, toolReportPRCreated, h.reportPRCreated)
+	return mcpkit.WithCallerIdentityGate(gate, mcpkit.ToolReportPRCreated, h.reportPRCreated)
 }
 
 // reportPRCreated records a PR the calling work session created itself
@@ -187,7 +188,7 @@ func (h *backlogHandlers) reportPRCreatedTool() mcpserver.ToolHandlerFunc {
 //
 //nolint:gocognit,gocyclo,funlen // pre-existing complexity relocated verbatim by the tools_backlog.go split (sdd:fix-hotspot, 2026-09-12); reducing it is a separate follow-up, not a file move
 func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r, nil
 	}
 
@@ -195,29 +196,29 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 
 	itemID, ok := args["item_id"].(string)
 	if !ok || itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", ""), nil
 	}
-	if err := validateUUID(itemID); err != nil {
-		return errResult(ErrInvalidArgument, err.Error(), ""), nil
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 	}
 
 	prURL, ok := args["pr_url"].(string)
 	if !ok || prURL == "" {
-		return errResult(ErrInvalidArgument, "pr_url is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "pr_url is required", ""), nil
 	}
 
 	prNumberF, ok := args["pr_number"].(float64)
 	if !ok || prNumberF <= 0 {
-		return errResult(ErrInvalidArgument, "pr_number is required and must be > 0", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "pr_number is required and must be > 0", ""), nil
 	}
 	prNumber := int(prNumberF)
 
 	summary, ok := args["summary"].(string)
 	if !ok || summary == "" {
-		return errResult(ErrInvalidArgument, "summary is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "summary is required", ""), nil
 	}
 	if len(summary) > 1000 {
-		return errResult(ErrInvalidArgument, "summary must be <= 1000 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "summary must be <= 1000 characters", ""), nil
 	}
 
 	// override_reason is optional — only required when GitHub's view of the
@@ -226,7 +227,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	overrideReason, _ := args["override_reason"].(string)
 	overrideReason = strings.TrimSpace(overrideReason)
 	if len(overrideReason) > 500 {
-		return errResult(ErrInvalidArgument, "override_reason must be <= 500 characters", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "override_reason must be <= 500 characters", ""), nil
 	}
 
 	// Verify session is linked to item (disambiguates ITEM_NOT_FOUND vs PERMISSION_DENIED).
@@ -235,15 +236,15 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 		return errRes, nil
 	}
 	if itemSession.Role != instance.SessionRoleWork {
-		return errResult(ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'work' role may report a created PR", itemSession.Role), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, fmt.Sprintf("session role is %q — only 'work' role may report a created PR", itemSession.Role), ""), nil
 	}
 
 	item, getErr := h.getBacklogItemFor(ctx, itemID)
 	if getErr != nil {
 		if errors.Is(getErr, domain.ErrNotFound) {
-			return errResult(ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, fmt.Sprintf("backlog item %q not found", itemID), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("get backlog item: %v", getErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("get backlog item: %v", getErr), ""), nil
 	}
 
 	// AC6: reject a structurally ineligible status with a message naming the
@@ -254,7 +255,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	// CAS-race message below, indistinguishable from a genuine concurrent
 	// write race (AC7's message, which this check must not alter).
 	if !reportPRCreatedAllowedSourceStatuses[domain.BacklogStatus(item.Status)] {
-		return errResult(ErrInvalidArgument, fmt.Sprintf(
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 			"item %s is at status %q — report_pr_created is only allowed from status 'review' or 'pr_pending'", itemID, item.Status), ""), nil
 	}
 
@@ -264,7 +265,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	if raw, present := args["replaces_pr_number"]; present {
 		rp, isNum := raw.(float64)
 		if !isNum || rp <= 0 || int(rp) != item.PrNumber {
-			return errResult(ErrInvalidArgument, fmt.Sprintf(
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 				"replaces_pr_number=%v is not this item's tracked PR (#%d) — omit it to report an additional PR, or pass the tracked number to replace it",
 				raw, item.PrNumber), ""), nil
 		}
@@ -293,7 +294,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	additive := item.Status == string(domain.BacklogStatusPRPending) && !replacesPresent && h.backlogReaderEnabled()
 	isReassignment := item.Status == string(domain.BacklogStatusPRPending) && !additive
 	if isReassignment && overrideReason == "" {
-		return errResult(ErrInvalidArgument, fmt.Sprintf(
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 			"item %s already has PR #%d tracked (status pr_pending) — reassigning it to PR #%d requires override_reason explaining why, even if the new PR's branch matches this item's tracked branch. "+
 				"Retry with override_reason set, e.g. override_reason=\"tracked branch was polluted by another session; opened a clean PR instead and closed the original\".",
 			itemID, item.PrNumber, prNumber), ""), nil
@@ -305,21 +306,21 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 		// never silently skip it and let the reassignment through.
 		curRef, curParseErr := instance.ParseGitHubURLWithHosts(item.PrURL, h.enterpriseHosts())
 		if curParseErr != nil {
-			return errResult(ErrInternalError, fmt.Sprintf(
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf(
 				"could not parse the currently tracked PR URL (%q) to verify it isn't merged before reassigning — retry, or contact an operator if this persists: %v",
 				item.PrURL, curParseErr), ""), nil
 		}
 		curRepoRef, curRefErr := githubpkg.NewRepoRefWithHost(curRef.Owner, curRef.Repo, curRef.Host)
 		if curRefErr != nil {
-			return errResult(ErrInternalError, fmt.Sprintf(
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf(
 				"could not build a GitHub repo reference for the currently tracked PR (%q): %v", item.PrURL, curRefErr), ""), nil
 		}
 		curVerification, curErr := h.verifyPR(ctx, curRepoRef, item.PrNumber, "")
 		if curErr != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("could not verify the currently tracked PR #%d against GitHub — retry: %v", item.PrNumber, curErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("could not verify the currently tracked PR #%d against GitHub — retry: %v", item.PrNumber, curErr), ""), nil
 		}
 		if curVerification.State == githubpkg.PRStateMerged {
-			return errResult(ErrInvalidArgument, fmt.Sprintf(
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 				"item %s's currently tracked PR #%d is already merged — refusing to reassign it to PR #%d, even with override_reason. "+
 					"A merged PR's association with this item cannot be changed; open a new backlog item if further work is needed.",
 				itemID, item.PrNumber, prNumber), ""), nil
@@ -332,15 +333,15 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	prURL = normalizeReportedPRURL(prURL)
 	if strings.Contains(prURL, "://") {
 		if u, uErr := url.Parse(prURL); uErr != nil || (u.Scheme != "http" && u.Scheme != "https") {
-			return errResult(ErrInvalidArgument, "pr_url must be an http(s) GitHub PR URL", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "pr_url must be an http(s) GitHub PR URL", ""), nil
 		}
 	}
 	ref, parseErr := instance.ParseGitHubURLWithHosts(prURL, h.enterpriseHosts())
 	if parseErr != nil || ref.Owner == "" || ref.Repo == "" {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("pr_url is not a recognizable GitHub PR URL: %v", parseErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("pr_url is not a recognizable GitHub PR URL: %v", parseErr), ""), nil
 	}
 	if ref.PRNumber != 0 && ref.PRNumber != prNumber {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("pr_url references PR #%d but pr_number=%d was given — these must match", ref.PRNumber, prNumber), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("pr_url references PR #%d but pr_number=%d was given — these must match", ref.PRNumber, prNumber), ""), nil
 	}
 
 	// Store the canonical URL, not the agent's raw one (e.g. .../pull/5/files).
@@ -352,12 +353,12 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	// for a branch that isn't even this item's own.
 	branch, branchErr := h.sessionBranch(ctx, callerUUID)
 	if branchErr != nil || branch == "" {
-		return errResult(ErrInternalError, "could not resolve this session's git branch to verify the reported PR", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "could not resolve this session's git branch to verify the reported PR", ""), nil
 	}
 
 	repoRef, repoRefErr := githubpkg.NewRepoRefWithHost(ref.Owner, ref.Repo, ref.Host)
 	if repoRefErr != nil {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("pr_url is not a recognizable GitHub PR URL: %v", repoRefErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("pr_url is not a recognizable GitHub PR URL: %v", repoRefErr), ""), nil
 	}
 	// VerifyPRMatchesBranch matches on head-branch name alone, so any repo with a
 	// same-named branch would pass. Anchor on the repo of the PR the item already
@@ -369,23 +370,23 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	foreignRepo := !inItemRepo && !additive
 	if additive && !inItemRepo {
 		if anchorErr != nil {
-			return errResult(ErrInternalError, fmt.Sprintf(
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf(
 				"could not determine the repository of the PR this item already tracks, so PR #%d cannot be added as an additional PR: %v", prNumber, anchorErr), ""), nil
 		}
-		return errResult(ErrInvalidArgument, fmt.Sprintf(
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 			"PR #%d is in %s/%s, not the repository of the PR this item already tracks (%s) — an additional PR must be in the same repository. "+
 				"To move the item to a PR in another repository, use replaces_pr_number with override_reason.",
 			prNumber, ref.Owner, ref.Repo, anchor), ""), nil
 	}
 	if foreignRepo && !isReassignment && overrideReason == "" {
-		return errResult(ErrInvalidArgument, fmt.Sprintf(
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf(
 			"PR #%d is in %s/%s, which is not this item's repository (%s) — refusing to record it without override_reason. "+
 				"Retry with override_reason explaining why; the PR must also be authored by your own GitHub identity.",
 			prNumber, ref.Owner, ref.Repo, anchorLabel(anchor, anchorErr)), ""), nil
 	}
 	verification, verifyErr := h.verifyPR(ctx, repoRef, prNumber, branch)
 	if verifyErr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("could not verify PR #%d against GitHub — retry: %v", prNumber, verifyErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("could not verify PR #%d against GitHub — retry: %v", prNumber, verifyErr), ""), nil
 	}
 
 	// Only resolve the caller's own GitHub identity when we're actually on a
@@ -402,7 +403,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 	if verification.Exists && overrideReason != "" && (isReassignment || foreignRepo || !verification.Matched) {
 		login, loginErr := h.callerGitHubLogin(ctx, repoRef.Host())
 		if loginErr != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("could not resolve your GitHub identity to verify the override — retry: %v", loginErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("could not resolve your GitHub identity to verify the override — retry: %v", loginErr), ""), nil
 		}
 		callerLogin = login
 	}
@@ -431,7 +432,7 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 					"If PR #%d is unrelated to this item, do not retry — find and report the correct PR instead.",
 				prNumber, verification.ActualHeadBranch, branch, branch, prNumber, prNumber)
 		}
-		return errResult(ErrInvalidArgument, msg, ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, msg, ""), nil
 	}
 
 	// Build the reassignment guard from what was already verified above:
@@ -462,16 +463,16 @@ func (h *backlogHandlers) reportPRCreated(ctx context.Context, callerUUID string
 			// or a racing report_pr_created call won first) — a friendly,
 			// actionable message, not a raw internal error (mirrors
 			// report_duplicate's identical CAS-failure message).
-			return errResult(ErrInternalError, "item state changed since your last read (another action already resolved it, or a concurrent report_pr_created call won first) — call get_backlog_item to see its current status", ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, "item state changed since your last read (another action already resolved it, or a concurrent report_pr_created call won first) — call get_backlog_item to see its current status", ""), nil
 		}
 		if errors.Is(setErr, backlogdto.ErrPRReassignmentNotAllowed) {
 			// Should be unreachable — this handler always constructs a valid
 			// guard whenever isReassignment is true — but surfaces distinctly
 			// rather than as a generic internal error if storage's own
 			// contract check ever disagrees with the handler's.
-			return errResult(ErrInternalError, fmt.Sprintf("reassignment rejected by storage layer: %v", setErr), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("reassignment rejected by storage layer: %v", setErr), ""), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("record PR: %v", setErr), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("record PR: %v", setErr), ""), nil
 	}
 
 	log.InfoLog().Printf("[mcp:report_pr_created] session=%s item=%s PR #%d %s", callerUUID, itemID, prNumber, prURL)

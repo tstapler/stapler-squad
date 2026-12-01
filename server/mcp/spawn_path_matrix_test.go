@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -22,6 +24,26 @@ import (
 // when the client really presents a proof that verifies for its own UUID.
 
 const matrixMCPURL = "http://localhost:8543/mcp"
+
+// identityProbe records the identity the middleware put in the request context.
+type identityProbe struct {
+	claimed, verified     string
+	claimedOK, verifiedOK bool
+}
+
+func (p *identityProbe) ServeHTTP(_ http.ResponseWriter, r *http.Request) {
+	p.claimed, p.claimedOK = mcpkit.SessionUUIDFromContext(r.Context())
+	p.verified, p.verifiedOK = mcpkit.VerifiedCallerSessionUUID(r.Context())
+}
+
+func probeRequest(t *testing.T, mw http.Handler, headers map[string]string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	mw.ServeHTTP(httptest.NewRecorder(), req)
+}
 
 type matrixEnv struct {
 	dir    string
@@ -44,7 +66,7 @@ func newMatrixEnv(t *testing.T) *matrixEnv {
 	probe := &identityProbe{}
 	return &matrixEnv{
 		dir: dir, proofs: proofs, probe: probe,
-		mw: NewIdentityMiddleware(probe, proofs.Verify, func(string) bool { return true }),
+		mw: mcpkit.NewIdentityMiddleware(probe, proofs.Verify, func(string) bool { return true }),
 	}
 }
 
@@ -210,7 +232,7 @@ func TestSpawnPathMatrix_ProofOfDeletedSession_should_NotVerify(t *testing.T) {
 	require.Equal(t, "claude-del", e.send(t, headers))
 
 	live := map[string]bool{}
-	mw := NewIdentityMiddleware(e.probe, e.proofs.Verify, func(id string) bool { return live[id] })
+	mw := mcpkit.NewIdentityMiddleware(e.probe, e.proofs.Verify, func(id string) bool { return live[id] })
 	*e.probe = identityProbe{}
 	probeRequest(t, mw, headers)
 	assert.False(t, e.probe.verifiedOK, "the still-HMAC-valid proof of a deleted session is refused")
@@ -223,6 +245,6 @@ func TestSpawnPathMatrix_ProofOfDeletedSession_should_NotVerify(t *testing.T) {
 func TestSpawnPathMatrix_RunStdioInProcess_should_HaveNoVerifiedIdentity(t *testing.T) {
 	t.Parallel()
 	// In-process RunStdio has no HTTP middleware: only the unverified claim is set.
-	_, ok := verifiedCallerSessionUUID(WithSessionUUID(t.Context(), "stdio-1"))
+	_, ok := mcpkit.VerifiedCallerSessionUUID(mcpkit.WithSessionUUID(t.Context(), "stdio-1"))
 	assert.False(t, ok)
 }

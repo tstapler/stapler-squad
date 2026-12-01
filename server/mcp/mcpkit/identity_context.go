@@ -1,4 +1,4 @@
-package mcp
+package mcpkit
 
 import (
 	"context"
@@ -26,10 +26,10 @@ func WithVerifiedSessionUUID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, verifiedSessionUUIDKey{}, id)
 }
 
-// verifiedCallerSessionUUID returns the caller's session UUID only when its
+// VerifiedCallerSessionUUID returns the caller's session UUID only when its
 // proof verified. Tools that grant authority by identity use this, never the
 // unverified callerSessionUUID, which is a client claim.
-func verifiedCallerSessionUUID(ctx context.Context) (string, bool) {
+func VerifiedCallerSessionUUID(ctx context.Context) (string, bool) {
 	v, ok := ctx.Value(verifiedSessionUUIDKey{}).(string)
 	return v, ok && v != ""
 }
@@ -57,9 +57,9 @@ func NewIdentityMiddleware(next http.Handler, verify ProofVerifier, sessionExist
 	})
 }
 
-// sessionHasMCPProof reports whether the session has a proof file; the value
+// SessionHasMCPProof reports whether the session has a proof file; the value
 // is never read or returned.
-func sessionHasMCPProof(sessionUUID string) bool {
+func SessionHasMCPProof(sessionUUID string) bool {
 	dir, err := config.GetConfigDir()
 	return err == nil && instance.MCPProofFilePresent(dir, sessionUUID)
 }
@@ -71,21 +71,21 @@ func WithSessionUUID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, sessionUUIDKey{}, id)
 }
 
-// sessionUUIDFromContext extracts the session UUID from the context.
-func sessionUUIDFromContext(ctx context.Context) (string, bool) {
+// SessionUUIDFromContext extracts the session UUID from the context.
+func SessionUUIDFromContext(ctx context.Context) (string, bool) {
 	v, ok := ctx.Value(sessionUUIDKey{}).(string)
 	return v, ok && v != ""
 }
 
-// callerSessionUUID returns the session UUID from context, or an MCP error if
+// CallerSessionUUID returns the session UUID from context, or an MCP error if
 // absent. Use this for tools whose write actually depends on the caller's
 // session identity — e.g. verifying the calling session is linked to a
 // backlog item with a specific role (report_duplicate, request_review,
 // submit_review_verdict, report_progress, report_pr_created,
 // submit_triage_result). Hard-failing here is correct: those tools have no
 // meaningful behavior without a real session to check against.
-func callerSessionUUID(ctx context.Context) (string, error) {
-	uuid, ok := sessionUUIDFromContext(ctx)
+func CallerSessionUUID(ctx context.Context) (string, error) {
+	uuid, ok := SessionUUIDFromContext(ctx)
 	if !ok {
 		return "", fmt.Errorf("STAPLER_SESSION_UUID not set — this tool must be called from a session spawned by Stapler Squad")
 	}
@@ -101,19 +101,19 @@ func callerSessionUUID(ctx context.Context) (string, error) {
 // MCP client (e.g. `claude mcp add` from a plain terminal, with no
 // STAPLER_SESSION_UUID set) is a legitimate caller for these tools and must
 // not be rejected just because there's no session identity to log.
-const manualCallerSentinel = "manual"
+const ManualCallerSentinel = "manual"
 
-func callerSessionUUIDForAudit(ctx context.Context) string {
-	if uuid, ok := sessionUUIDFromContext(ctx); ok {
+func CallerSessionUUIDForAudit(ctx context.Context) string {
+	if uuid, ok := SessionUUIDFromContext(ctx); ok {
 		return uuid
 	}
-	return manualCallerSentinel
+	return ManualCallerSentinel
 }
 
 // uuidRe validates UUID format (8-4-4-4-12 hex with dashes).
 var uuidRe = regexp.MustCompile(`^[0-9a-f-]{36}$`)
 
-func validateUUID(id string) error {
+func ValidateUUID(id string) error {
 	if !uuidRe.MatchString(strings.ToLower(id)) {
 		return fmt.Errorf("invalid UUID format: %q", id)
 	}

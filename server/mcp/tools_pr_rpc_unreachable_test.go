@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 )
 
@@ -25,9 +26,9 @@ var uiOnlyPRRPCs = map[string]string{
 
 func TestMCPTools_ShouldNotRouteToPRMutatingRPCs(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, nil)
-	core := NewCore(&stubStore{}, realSession{svc}, nil, storage, nil, nil, nil, nil, nil)
+	core := NewCore(&mcptest.StubStore{}, realSession{svc}, nil, storage, nil, nil, nil, nil, nil)
 
 	for name := range core.ListTools() {
 		for rpc, snake := range uiOnlyPRRPCs {

@@ -14,6 +14,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/itemlink"
 )
@@ -29,7 +30,7 @@ func mustJSONStrings(v []string) string {
 }
 
 func registerOwnerActionTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
-	s.AddTool(mcpgo.NewTool(toolRequestOwnerAction,
+	s.AddTool(mcpgo.NewTool(mcpkit.ToolRequestOwnerAction,
 		mcpgo.WithDescription("Ask the OWNER to take a decision or action only they can take on a backlog item you are linked to — "+
 			"e.g. waive an acceptance criterion you cannot satisfy, supply evidence you cannot produce, approve or reject a direction. "+
 			"The request is pinned as a banner on the item and in the owner's notifications and review queue until answered; you are woken "+
@@ -48,18 +49,18 @@ func registerOwnerActionTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
 			"(e.g. it depends on an unrelated flaky test, or on a failure that will not reproduce). The \""+domain.OwnerActionWaiveResponse+"\" "+
 			"response is added for you; when the owner picks it the criterion is waived automatically (audited) and you are woken with the answer. "+
 			"Put the evidence in question, since the owner decides from it.")),
-	), withCallerIdentityGate(h.gate, toolRequestOwnerAction, h.requestOwnerAction))
+	), mcpkit.WithCallerIdentityGate(h.gate, mcpkit.ToolRequestOwnerAction, h.requestOwnerAction))
 }
 
 // RequestOwnerActionResult is request_owner_action's success shape.
 type RequestOwnerActionResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	RequestID string `json:"request_id"`
 	ItemID    string `json:"item_id"`
 }
 
 func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if scope := h.flags.toolOff(toolRequestOwnerAction); scope != "" {
+	if scope := h.flags.toolOff(mcpkit.ToolRequestOwnerAction); scope != "" {
 		return flagOff(scope), nil
 	}
 	if scope := h.flags.triggerOff(domain.WakeTriggerGuidanceAnswered); scope != "" {
@@ -67,7 +68,7 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	}
 	deps := h.deps()
 	if deps == nil || deps.Backend == nil {
-		return typedErrorResult(CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later."), nil
+		return mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later."), nil
 	}
 	args := req.GetArguments()
 	itemID, question, responses, errRes := parseOwnerActionArgs(args)
@@ -94,26 +95,26 @@ func (h *peerHelpHandlers) requestOwnerAction(ctx context.Context, caller string
 	})
 	if err != nil {
 		if errors.Is(err, domain.ErrPendingCapExceeded) {
-			return errResult(ErrPendingCapExceeded, err.Error(),
+			return mcpkit.ErrResult(mcpkit.ErrPendingCapExceeded, err.Error(),
 				"Wait for an existing request on this item to be answered; you will be woken when it is."), nil
 		}
-		return errResult(ErrInternalError, fmt.Sprintf("create owner-action request: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create owner-action request: %v", err), ""), nil
 	}
 	if err := h.scheduleAnswerWake(ctx, deps, caller, row.ID); err != nil {
 		h.abort(ctx, row.ID)
 		return scheduleErrorResult(err), nil
 	}
 	h.notifyOwnerAction(itemID, row.ID, question)
-	return okResult(RequestOwnerActionResult{MCPResult: MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID}), nil
+	return mcpkit.OkResult(RequestOwnerActionResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, ItemID: itemID}), nil
 }
 
 func parseOwnerActionArgs(args map[string]any) (itemID, question string, responses []string, errRes *mcpgo.CallToolResult) {
 	itemID, question = stringArg(args, "item_id"), strings.TrimSpace(stringArg(args, "question"))
-	if err := validateUUID(itemID); err != nil {
-		return "", "", nil, errResult(ErrInvalidArgument, err.Error(), "")
+	if err := mcpkit.ValidateUUID(itemID); err != nil {
+		return "", "", nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), "")
 	}
 	if question == "" || len([]rune(question)) > maxOwnerActionQuestion {
-		return "", "", nil, errResult(ErrInvalidArgument, fmt.Sprintf("question is required and at most %d characters", maxOwnerActionQuestion), "")
+		return "", "", nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question is required and at most %d characters", maxOwnerActionQuestion), "")
 	}
 	raw, _ := args["allowed_responses"].([]any)
 	seen := map[string]bool{}
@@ -124,7 +125,7 @@ func parseOwnerActionArgs(args map[string]any) (itemID, question string, respons
 		}
 	}
 	if len(responses) == 0 || len(responses) > maxOwnerActionResponses {
-		return "", "", nil, errResult(ErrInvalidArgument, fmt.Sprintf("allowed_responses needs 1-%d distinct non-empty strings", maxOwnerActionResponses), "")
+		return "", "", nil, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("allowed_responses needs 1-%d distinct non-empty strings", maxOwnerActionResponses), "")
 	}
 	return itemID, question, responses, nil
 }
@@ -134,19 +135,19 @@ func (h *peerHelpHandlers) checkOwnerActionItem(ctx context.Context, caller, ite
 	if _, linkErr := itemlink.ResolveItemLink(ctx, h.storage, caller, itemID); linkErr != nil {
 		switch linkErr.Code {
 		case itemlink.ItemLinkNotFound:
-			return errResult(ErrItemNotFound, linkErr.Message, linkErr.Remediation)
+			return mcpkit.ErrResult(mcpkit.ErrItemNotFound, linkErr.Message, linkErr.Remediation)
 		case itemlink.ItemLinkPermissionDenied:
-			return errResult(ErrPermissionDenied, linkErr.Message, linkErr.Remediation)
+			return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, linkErr.Message, linkErr.Remediation)
 		default:
-			return errResult(ErrInternalError, linkErr.Message, "")
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, linkErr.Message, "")
 		}
 	}
 	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("load item: %v", err), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item: %v", err), "")
 	}
 	if item.ArchivedAt != nil {
-		return errResult(ErrPermissionDenied, "item is archived; no owner action can be requested on it", "")
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "item is archived; no owner action can be requested on it", "")
 	}
 	return nil
 }
@@ -172,18 +173,18 @@ func (h *peerHelpHandlers) notifyOwnerAction(itemID, requestID, question string)
 func (h *peerHelpHandlers) prepareWaiverRequest(ctx context.Context, itemID string, idx int, question string, responses []string) ([]string, string, *mcpgo.CallToolResult) {
 	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
-		return nil, "", errResult(ErrInternalError, fmt.Sprintf("load item: %v", err), "")
+		return nil, "", mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item: %v", err), "")
 	}
 	criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
 	if err != nil || idx < 0 || idx >= len(criteria) {
-		return nil, "", errResult(ErrInvalidArgument, fmt.Sprintf("waive_criterion_index %d is not a criterion of this item (it has %d)", idx, len(criteria)), "")
+		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("waive_criterion_index %d is not a criterion of this item (it has %d)", idx, len(criteria)), "")
 	}
 	if st := criteria[idx].Status; st == domain.AcStatusDone || st == domain.AcStatusWaived {
-		return nil, "", errResult(ErrInvalidArgument, fmt.Sprintf("criterion %d is already %s; nothing to waive", idx, st), "")
+		return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("criterion %d is already %s; nothing to waive", idx, st), "")
 	}
 	if !slices.Contains(responses, domain.OwnerActionWaiveResponse) {
 		if len(responses) >= maxOwnerActionResponses {
-			return nil, "", errResult(ErrInvalidArgument, fmt.Sprintf("allowed_responses is full; leave room for %q", domain.OwnerActionWaiveResponse), "")
+			return nil, "", mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("allowed_responses is full; leave room for %q", domain.OwnerActionWaiveResponse), "")
 		}
 		responses = append(responses, domain.OwnerActionWaiveResponse)
 	}

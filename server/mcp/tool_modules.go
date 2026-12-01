@@ -4,6 +4,7 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 )
 
@@ -40,14 +41,14 @@ type coreDeps struct {
 	backlogSvc     BacklogRPC
 	liveCheck      func(sessionUUID string) bool
 	cfg            coreConfig
-	gate           *callerIdentityGate // built once in defaultToolModules from cfg.wakeMetrics
+	gate           *mcpkit.CallerIdentityGate // built once in defaultToolModules from cfg.wakeMetrics
 }
 
 // defaultToolModules lists the built-in families in registration order; the
 // order is pinned by tool_set_golden_test.go and TestDefaultToolModules_*.
 func defaultToolModules(d coreDeps) []ToolModule {
 	if d.storage != nil {
-		d.gate = &callerIdentityGate{metrics: d.cfg.wakeMetrics, roleOf: roleLookupFrom(d.storage.GetItemSessionBySessionUUID)}
+		d.gate = &mcpkit.CallerIdentityGate{Metrics: d.cfg.wakeMetrics, RoleOf: mcpkit.RoleLookupFrom(d.storage.GetItemSessionBySessionUUID)}
 	}
 	// A nil *session.Storage stored directly in an
 	// interface-typed field would be a non-nil interface around a nil pointer,
@@ -196,7 +197,7 @@ func newFlowModule(flowSvc FlowService, enabled func() bool) ToolModule {
 
 // newIdentityGatedModules returns the wake, peer-help and owner-action modules,
 // which share one identity gate and (peer-help, owner-action) one handler set.
-func newIdentityGatedModules(gate *callerIdentityGate, storage *session.Storage, bus *events.EventBus) []ToolModule {
+func newIdentityGatedModules(gate *mcpkit.CallerIdentityGate, storage *session.Storage, bus *events.EventBus) []ToolModule {
 	if storage == nil || gate == nil {
 		return nil
 	}

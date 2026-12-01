@@ -7,11 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 func submitHarnessInstance(th *terminalHandlers) *instance.Instance {
-	return th.store.(*stubStore).instances[0]
+	return th.store.(*mcptest.StubStore).Instances[0]
 }
 
 // T-WL-04 (MCP half): a held lease is a retryable WRITE_IN_PROGRESS with 0 writes,
@@ -25,20 +26,20 @@ func TestMCPWriteTools_ShouldReturnRetryableWriteInProgressWithZeroWrites_WhenTh
 
 	calls := map[string]func() (map[string]interface{}, error){
 		"write_to_session": func() (map[string]interface{}, error) {
-			res, err := th.writeToSession(context.Background(), makeToolReq(map[string]interface{}{"session_id": "submit-s1", "input": "x"}))
-			return parseResult(t, res), err
+			res, err := th.writeToSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "submit-s1", "input": "x"}))
+			return mcptest.ParseResult(t, res), err
 		},
 		"run_command": func() (map[string]interface{}, error) {
-			res, err := th.runCommand(context.Background(), makeToolReq(map[string]interface{}{"session_id": "submit-s1", "command": "ls", "timeout_seconds": float64(1)}))
-			return parseResult(t, res), err
+			res, err := th.runCommand(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "submit-s1", "command": "ls", "timeout_seconds": float64(1)}))
+			return mcptest.ParseResult(t, res), err
 		},
 		"steer_session": func() (map[string]interface{}, error) {
-			res, err := th.steerSession(context.Background(), makeToolReq(map[string]interface{}{"session_id": "submit-s1", "message": "m"}))
-			return parseResult(t, res), err
+			res, err := th.steerSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "submit-s1", "message": "m"}))
+			return mcptest.ParseResult(t, res), err
 		},
 		"send_control": func() (map[string]interface{}, error) {
-			res, err := th.sendControl(context.Background(), makeToolReq(map[string]interface{}{"session_id": "submit-s1", "key": "C"}))
-			return parseResult(t, res), err
+			res, err := th.sendControl(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "submit-s1", "key": "C"}))
+			return mcptest.ParseResult(t, res), err
 		},
 	}
 	for name, call := range calls {
@@ -58,7 +59,7 @@ func TestMCPWriteTools_ShouldReturnRetryableWriteInProgressWithZeroWrites_WhenTh
 
 // T-WL-04 (nudge half): a busy lease never consumes the dispatch's one nudge attempt.
 func TestWriteNudge_ShouldNotConsumeTheNudgeAttempt_WhenTheLeaseIsBusy(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	_, sessUUID := setupDiagnoseSession(t, storage)
 	dh := &diagnoseHandlers{storage: storage}
 	pm := &recordingPM{}
@@ -69,7 +70,7 @@ func TestWriteNudge_ShouldNotConsumeTheNudgeAttempt_WhenTheLeaseIsBusy(t *testin
 	require.True(t, ok)
 	res := dh.writeNudge(ctx, sessUUID, target, "please continue")
 	require.NotNil(t, res)
-	assert.Equal(t, errWriteInProgress, parseResult(t, res)["error"].(map[string]interface{})["code"])
+	assert.Equal(t, errWriteInProgress, mcptest.ParseResult(t, res)["error"].(map[string]interface{})["code"])
 	assert.Empty(t, pm.writes())
 
 	held.Release()
