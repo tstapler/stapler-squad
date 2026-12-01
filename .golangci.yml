@@ -970,6 +970,30 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
             - github.com/tstapler/stapler-squad/session/stagecfg$
+        # backlogsvc/workflowcfg holds the workflow-configuration handlers BacklogService embeds; it never imports backlogsvc.
+        isolate_workflowcfg:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/workflowcfg/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - connectrpc.com/connect
+            - github.com/google/uuid
+            - google.golang.org/protobuf/types/known/timestamppb
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel$
+            - github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/backlog/chains$
+            - github.com/tstapler/stapler-squad/session/backlog/liveness$
+            - github.com/tstapler/stapler-squad/session/backlog/pipeline$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/pipelinemode$
+            - github.com/tstapler/stapler-squad/session/stagecfg$
+            - github.com/tstapler/stapler-squad/session/workflowengine$
         # sessionports holds the session-control ports; it never imports the services hub.
         isolate_sessionports:
           list-mode: strict

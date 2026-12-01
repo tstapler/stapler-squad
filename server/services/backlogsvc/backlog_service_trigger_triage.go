@@ -548,8 +548,8 @@ func (s *BacklogService) TriggerTriage(
 		// an unwired/unresolvable engine falls back to the literal TriageCallBudget constant,
 		// byte-for-byte unchanged from before.
 		callBudget := backlogkernel.TriageCallBudget
-		if s.livenessEngine != nil {
-			if def, defErr := s.livenessEngine.LivenessFor(domain.BacklogStatusIdea, backlogdto.PipelineMode(item.PipelineMode)); defErr == nil && !def.IsNoTimeout() {
+		if livenessEngine := s.LivenessEngine(); livenessEngine != nil {
+			if def, defErr := livenessEngine.LivenessFor(domain.BacklogStatusIdea, backlogdto.PipelineMode(item.PipelineMode)); defErr == nil && !def.IsNoTimeout() {
 				callBudget = def.ExpectedDuration
 			}
 		}

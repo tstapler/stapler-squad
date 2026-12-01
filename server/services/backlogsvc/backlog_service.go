@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
@@ -35,7 +36,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -77,6 +77,10 @@ type itemSourceBackend interface {
 
 // BacklogService handles Backlog RPCs.
 type BacklogService struct {
+	// ConfigHandlers serves the workflow-configuration RPCs and owns their late-set
+	// repositories and engines; its methods are promoted.
+	*workflowcfg.ConfigHandlers
+
 	storage        *session.Storage
 	cleanup        *cleanupWiring
 	sourceBackend  itemSourceBackend
@@ -115,7 +119,6 @@ type BacklogService struct {
 	// without waiting on GitHub; refresh=true still uses repoSettings.
 	repoSettingsFast RepoSettingsLookup
 	engine           domain.WorkflowEngine
-	engineStatus     *WorkflowEngineStatusSource
 	// reviewGuard is the listener's process-wide review-spawn reservation, so
 	// headless re-review honors the same one-reviewer-per-item rule. nil-safe.
 	reviewGuard *session.ReviewSpawnGuard
@@ -333,112 +336,6 @@ type BacklogService struct {
 	// SpawnSessionFromItem/TriggerTriage's nil-guarded ContentHashFor reads
 	// in backlog_service_triage.go.
 	pipelineEngine pipeline.PipelineEngine
-
-	// pipelineModeRepo backs the PipelineMode CRUD RPCs (Epic 2.2):
-	// CreatePipelineMode/UpdatePipelineMode/DeletePipelineMode/
-	// GetPipelineMode/ListPipelineModes. Wired by NewBacklogService's
-	// constructor from the same repository instance server/dependencies.go
-	// uses to construct pipelineEngine (Epic 1.5.1a). May be nil in tests
-	// that don't pass one; handlers nil-check and return CodeUnavailable.
-	pipelineModeRepo stagecfg.PipelineModeRepository
-
-	// livenessRepo backs the LivenessDefinition CRUD RPCs (Epic 1.3 of
-	// backlog-custom-workflow-stages): CreateLivenessDefinition/
-	// UpdateLivenessDefinition/DeleteLivenessDefinition/GetLivenessDefinition/
-	// ListLivenessDefinitions. Wired post-construction via
-	// SetLivenessRepository — not a NewBacklogService constructor parameter,
-	// unlike pipelineModeRepo above, to avoid touching every one of this
-	// struct's existing test call sites for a dependency Epic 1.3 introduces;
-	// Epic 1.4 may fold this into the constructor once its own
-	// livenessEngine-in-sweeps wiring needs to. May be nil; handlers nil-check
-	// and return CodeUnavailable.
-	livenessRepo liveness.LivenessRepository
-	// livenessEngine is the LivenessEngine (session.CachingLivenessEngine in
-	// production) whose in-process cache the CRUD RPC write handlers
-	// invalidate on Create/Update/Delete. Wired post-construction via
-	// SetLivenessEngine, same rationale as livenessRepo above. May be nil;
-	// cache invalidation is then a no-op (matching invalidatePipelineCache's
-	// duck-typed no-op-if-unwired shape for pipelineEngine).
-	livenessEngine liveness.LivenessEngine
-
-	// stageCRUDRepo backs the Stage/StageTransition/TransitionGate CRUD RPCs
-	// (Epic 2.7 of backlog-custom-workflow-stages):
-	// CreateStage/UpdateStage/DeleteStage/GetStage/ListStages and their
-	// transition/gate siblings. Wired post-construction via
-	// SetStageCRUDRepository, same rationale as livenessRepo above. May be
-	// nil; handlers nil-check and return CodeUnavailable.
-	stageCRUDRepo stagecfg.StageCRUDRepository
-	// stageConfigEngine is the ConfiguredWorkflowEngine whose stageConfigCache
-	// the stage/transition/gate CRUD write handlers invalidate on success.
-	// Wired post-construction via SetStageConfigEngine. May be nil; cache
-	// invalidation is then a no-op, mirroring livenessEngine above.
-	stageConfigEngine CacheInvalidator
-	// gateSatisfactionRepo backs the RecordGateApproval RPC (Epic 2.4, Story
-	// 2.4.1). Wired post-construction via SetGateSatisfactionRepository, same
-	// rationale as stageCRUDRepo above. May be nil; the handler nil-checks and
-	// returns CodeUnavailable.
-	gateSatisfactionRepo stagecfg.GateSatisfactionRepository
-}
-
-// CacheInvalidator is the narrow, consumer-defined write-side hook the CRUD
-// handlers call after a successful write. Matched via duck typing: the read-side
-// engine interfaces deliberately do not declare it. Implemented by
-// pipeline.CachingPipelineEngine, liveness.CachingLivenessEngine and
-// *session.ConfiguredWorkflowEngine.
-type CacheInvalidator interface {
-	InvalidateCache(ctx context.Context) error
-}
-
-// engineLabel tags the Warn line of a failed invalidation.
-type engineLabel string
-
-const (
-	engineLabelPipeline engineLabel = "PipelineEngine"
-	engineLabelLiveness engineLabel = "LivenessEngine"
-	engineLabelWorkflow engineLabel = "ConfiguredWorkflowEngine"
-)
-
-// invalidateEngineCache re-fetches engine's cache after a successful write, if
-// engine supports it. name and id only label the Warn line. It returns nothing:
-// an invalidation failure after a successful DB write must never fail the RPC.
-func invalidateEngineCache(ctx context.Context, engine any, name engineLabel, id string) {
-	invalidator, ok := engine.(CacheInvalidator)
-	if !ok {
-		return
-	}
-	if err := invalidator.InvalidateCache(ctx); err != nil {
-		log.WarningLog().Printf("[%s] cache invalidation failed after successful write id=%s: %v — cache may be stale until next successful invalidation", name, id, err)
-	}
-}
-
-// SetStageCRUDRepository wires the repository backing the Stage/
-// StageTransition/TransitionGate CRUD RPCs. nil (the default) makes those
-// RPCs return CodeUnavailable, mirroring pipelineModeRepo's nil-guard shape.
-func (s *BacklogService) SetStageCRUDRepository(repo stagecfg.StageCRUDRepository) {
-	s.stageCRUDRepo = repo
-}
-
-// SetStageConfigEngine wires the engine whose stageConfigCache the stage/
-// transition/gate CRUD write handlers invalidate on success. nil (the
-// default) makes cache invalidation a no-op.
-func (s *BacklogService) SetStageConfigEngine(engine CacheInvalidator) {
-	s.stageConfigEngine = engine
-}
-
-// invalidateStageConfigCache refreshes the stage/transition graph cache after a
-// successful stage/transition/gate write. No-op if stageConfigEngine is unwired.
-func (s *BacklogService) invalidateStageConfigCache(ctx context.Context, id string) {
-	if s.stageConfigEngine == nil {
-		return
-	}
-	invalidateEngineCache(ctx, s.stageConfigEngine, engineLabelWorkflow, id)
-}
-
-// SetGateSatisfactionRepository wires the repository backing the
-// RecordGateApproval RPC. nil (the default) makes that RPC return
-// CodeUnavailable, mirroring stageCRUDRepo's nil-guard shape.
-func (s *BacklogService) SetGateSatisfactionRepository(repo stagecfg.GateSatisfactionRepository) {
-	s.gateSatisfactionRepo = repo
 }
 
 // SetRepoSettingsLookup wires the repo-settings lookup used to populate the
@@ -451,20 +348,6 @@ func (s *BacklogService) SetRepoSettingsLookup(l RepoSettingsLookup) {
 // stuck report is not force-refreshed, keeping GitHub off the handler path.
 func (s *BacklogService) SetRepoSettingsNonBlockingLookup(l RepoSettingsLookup) {
 	s.repoSettingsFast = l
-}
-
-// SetLivenessRepository wires the repository backing the LivenessDefinition
-// CRUD RPCs. nil (the default) makes those RPCs return CodeUnavailable,
-// mirroring pipelineModeRepo's nil-guard shape.
-func (s *BacklogService) SetLivenessRepository(repo liveness.LivenessRepository) {
-	s.livenessRepo = repo
-}
-
-// SetLivenessEngine wires the LivenessEngine whose cache the LivenessDefinition
-// CRUD RPC write handlers invalidate on success. nil (the default) makes
-// cache invalidation a no-op.
-func (s *BacklogService) SetLivenessEngine(engine liveness.LivenessEngine) {
-	s.livenessEngine = engine
 }
 
 // PipelineEngine returns the PipelineEngine injected at construction (nil if none was
@@ -582,7 +465,7 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		engine = workflowengine.NewDefaultWorkflowEngine()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &BacklogService{
+	s := &BacklogService{
 		storage:              storage,
 		sourceBackend:        storage,
 		sessionCreator:       creator,
@@ -590,7 +473,6 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		flags:                flagsvc.FlagRegistry(),
 		engine:               engine,
 		pipelineEngine:       pipelineEngine,
-		pipelineModeRepo:     pipelineModeRepo,
 		shutdownCtx:          ctx,
 		shutdownCancel:       cancel,
 		triageSem:            make(chan struct{}, cfg.MaxConcurrentTriageOrDefault()),
@@ -600,6 +482,15 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		modelFamilies:        workflows.DefaultModelFamilies(),
 		cleanup:              newCleanupWiring(storage),
 	}
+	s.ConfigHandlers = workflowcfg.New(workflowcfg.Deps{
+		Storage:               storage,
+		Engine:                engine,
+		PipelineEngine:        func() pipeline.PipelineEngine { return s.pipelineEngine },
+		PipelineModeRepo:      pipelineModeRepo,
+		HasUnresolvedBlockers: s.HasUnresolvedBlockers,
+		IsCodeShippedToMain:   s.isCodeShippedToMain,
+	})
+	return s
 }
 
 // SetModelFamilies replaces the family alias -> concrete model ID map used to
