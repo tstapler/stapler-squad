@@ -47,7 +47,7 @@ func TestCreateSession_CustomClaudeProgram_SettingsEnvReachesLaunchedProcess(t *
 	argvOut := filepath.Join(tmp, "argv.txt")
 	pwned := filepath.Join(tmp, "pwned")
 	// Must be named "claude": the --settings override is only appended when the
-	// program is recognised as Claude (session/instance_tmux.go buildClaudeCommand).
+	// program is recognised as Claude (session/launch buildClaudeCommand).
 	fakeClaude := filepath.Join(tmp, "claude")
 	script := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$@\" > '" + argvOut + ".tmp'\n" +
