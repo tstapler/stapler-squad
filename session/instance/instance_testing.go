@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -169,7 +170,7 @@ func (i *Instance) WithClaudeSessionForTest(s *domain.ClaudeSessionData) *Instan
 }
 
 // WithHistoryDetectorForTest sets the conversation-history detector and returns i, for seeding a struct literal inline.
-func (i *Instance) WithHistoryDetectorForTest(d *HistoryFileDetector) *Instance {
+func (i *Instance) WithHistoryDetectorForTest(d *claudeproc.HistoryFileDetector) *Instance {
 	i.historyDetector = d
 	return i
 }

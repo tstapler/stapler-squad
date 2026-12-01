@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -170,15 +171,15 @@ func TestJSONLStartTime(t *testing.T) {
 		{"empty file", "", false},
 		{"malformed json", "not json\n", false},
 		{"no timestamps", "{}\n{}\n", false},
-		{"timestamp past entry scan limit", strings.Repeat("{}\n", instance.JsonlStartScanEntries) + stamped, false},
-		{"first entry beyond read cap", `{"pad":"` + strings.Repeat("x", instance.JsonlStartScanBytes) + `"}` + "\n" + stamped, false},
+		{"timestamp past entry scan limit", strings.Repeat("{}\n", claudeproc.JsonlStartScanEntries) + stamped, false},
+		{"first entry beyond read cap", `{"pad":"` + strings.Repeat("x", claudeproc.JsonlStartScanBytes) + `"}` + "\n" + stamped, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			p := filepath.Join(t.TempDir(), "c.jsonl")
 			require.NoError(t, os.WriteFile(p, []byte(tt.content), 0644))
-			got, ok := instance.JsonlStartTime(p)
+			got, ok := claudeproc.JsonlStartTime(p)
 			require.Equal(t, tt.wantOK, ok)
 			if ok {
 				assert.True(t, got.Equal(want), "got %s", got)
@@ -186,7 +187,7 @@ func TestJSONLStartTime(t *testing.T) {
 		})
 	}
 
-	_, ok := instance.JsonlStartTime(filepath.Join(t.TempDir(), "missing.jsonl"))
+	_, ok := claudeproc.JsonlStartTime(filepath.Join(t.TempDir(), "missing.jsonl"))
 	assert.False(t, ok, "unreadable file fails open")
 }
 

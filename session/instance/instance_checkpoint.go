@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/canonical"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/scrollback"
@@ -196,7 +197,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 	// If we couldn't load canonical turns, fall back to legacy ForkClaudeConversation if applicable
 	if !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && i.HistoryFilePath != "" {
 		historyDir := filepath.Dir(i.HistoryFilePath)
-		uuidStr, err := ForkClaudeConversation(i.HistoryFilePath, cp.ConvLineCount, historyDir)
+		uuidStr, err := claudeproc.ForkClaudeConversation(i.HistoryFilePath, cp.ConvLineCount, historyDir)
 		if err != nil {
 			log.Warn("forkfromcheckpoint: skipping conversation fork", "err", err)
 		} else {
