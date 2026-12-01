@@ -391,14 +391,15 @@ func (c Shells) StopAll(ctx context.Context) {
 	inMemory := map[string]bool{}
 	for _, sh := range c.state.registry.List() {
 		inMemory[sh.ID] = true
-		var err error
 		if sh.Status == ShellStatusRunning {
-			err = c.StopShell(ctx, sh.ID)
+			if err := c.StopShell(ctx, sh.ID); err != nil {
+				log.Warn("StopAll: failed to stop shell", "session", c.host.Title(), "shell", sh.ID, "err", err)
+			}
 		} else if handle, ok := c.state.registry.GetHandle(sh.ID); ok && handle != nil {
-			err = handle.Close() // an exited shell can leave its tmux session behind
-		}
-		if err != nil {
-			log.Warn("StopAll: failed to stop shell", "session", c.host.Title(), "shell", sh.ID, "err", err)
+			// An exited shell can leave its tmux session behind; usually it is already gone.
+			if err := handle.Close(); err != nil {
+				log.Debug("StopAll: closing exited shell", "session", c.host.Title(), "shell", sh.ID, "err", err)
+			}
 		}
 	}
 	c.stopPersisted(ctx, inMemory)
