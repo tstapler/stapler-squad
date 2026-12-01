@@ -147,7 +147,7 @@ func (h *TriageHandlers) endItemSessionForCallError(ctx context.Context, itemSes
 
 // captureHeadlessFailure best-effort writes raw (the accumulated stdout of a
 // headless triage/review call that errored or failed to parse) to a durable
-// file under s.cfg.HeadlessFailureCaptureDirOrDefault() and returns its
+// file under h.cfg.HeadlessFailureCaptureDirOrDefault() and returns its
 // absolute path, or "" if there was nothing to capture or the write failed.
 // Deliberately swallow-and-log rather than propagate: a failure to persist
 // diagnostic data about a failure must never mask or block handling of the
@@ -434,7 +434,7 @@ Do not modify the code. Only write the review verdict.
 		// Story 2.2.6c: before the FIRST real codebase-read call in this process's
 		// lifetime, verify the claude CLI/config actually grants WorkDir+AllowedTools+
 		// PermissionMode read access — shares headless.DefaultCapabilitySelfCheck (via
-		// s.capabilityCheck) with ReviewGateRunner so a failure discovered via either
+		// h.capabilityCheck) with ReviewGateRunner so a failure discovered via either
 		// call site short-circuits the other. A failure here means every
 		// AllowedTools/PermissionMode-bearing call would silently produce zero real
 		// evidence, so skip the real call entirely and record UNVERIFIABLE directly —

@@ -59,7 +59,7 @@ func (h *TriageHandlers) CreateBacklogItemFromChat(
 			return nil, err
 		}
 
-		// s.storage is guaranteed non-nil here: TriggerTriage above already
+		// h.storage is guaranteed non-nil here: TriggerTriage above already
 		// returns CodeUnavailable as its first check when storage is nil.
 		updated, err := h.storage.GetBacklogItem(ctx, existingItemID)
 		if err != nil {

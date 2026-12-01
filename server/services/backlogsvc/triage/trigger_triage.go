@@ -290,7 +290,7 @@ func (h *TriageHandlers) TriggerTriage(
 	}
 
 	// 3a. Orphan-aware guard: if an open triage session exists, check whether it is
-	// genuinely still running — via s.triageInFlight for a headless call (this
+	// genuinely still running — via h.triageInFlight for a headless call (this
 	// process's own in-memory liveness record, see that field's doc comment) or via
 	// sessionStopper for a live tmux session — and tombstone it only if it is not.
 	existingSessions, listErr := h.storage.ListItemSessions(ctx, req.Msg.ItemId)
