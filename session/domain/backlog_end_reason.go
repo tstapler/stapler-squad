@@ -25,7 +25,7 @@ func ClassifyLifecycleExitReason(raw string) string {
 		return EndReasonKilled
 	case raw == "dead-pane-exited-normally":
 		return EndReasonClean
-	case strings.HasPrefix(raw, "dead-pane-crashed"), raw == "reconcile-session-missing":
+	case strings.HasPrefix(raw, "dead-pane-crashed"), raw == "reconcile-session-missing", raw == "pty-eof":
 		return EndReasonCrash
 	default:
 		return EndReasonUnknown

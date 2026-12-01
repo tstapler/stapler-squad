@@ -19,6 +19,7 @@ var knownEndReasonProducers = []string{
 	"parse_error", "dispatch_failed", "dispatch_incomplete", "jules_timed_out",
 	"jules_session_missing", "jules_failed", "jules_completed", "jules_completed_no_pr",
 	"cost_budget_exceeded", "idle_wait_loop_escalation",
+	"clean", "crash", "killed", "unknown",
 }
 
 func TestEndReasonClassification_ShouldCoverEveryKnownProducer(t *testing.T) {

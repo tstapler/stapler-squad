@@ -108,23 +108,27 @@ func (b *Backlog) updateItemSessionEnded(ctx context.Context, id string, endedAt
 		reason = domain.EndReasonUnknown
 	}
 
-	row, err := b.client.ItemSession.Get(ctx, parsedID)
-	if err != nil {
+	if _, err := b.client.ItemSession.Get(ctx, parsedID); err != nil {
 		return fmt.Errorf("failed to set ended_at on item session %s: %w", id, err)
 	}
 
-	upd := b.client.ItemSession.UpdateOneID(parsedID)
-	if row.EndedAt == nil {
-		upd.SetEndedAt(endedAt)
-	}
-	if row.EndReason == "" || row.EndReason == domain.EndReasonUnknown {
-		upd.SetEndReason(reason)
-		if detail != nil {
-			upd.SetErrorDetail(*detail)
-		}
-	}
-	if _, err := upd.Save(ctx); err != nil {
+	// Each guard lives in the UPDATE's WHERE so two concurrent exit writers
+	// cannot both pass a read-then-write check and clobber each other.
+	if _, err := b.client.ItemSession.Update().
+		Where(itemsession.ID(parsedID), itemsession.EndedAtIsNil()).
+		SetEndedAt(endedAt).
+		Save(ctx); err != nil {
 		return fmt.Errorf("failed to set ended_at on item session %s: %w", id, err)
+	}
+	reasonUpd := b.client.ItemSession.Update().
+		Where(itemsession.ID(parsedID), itemsession.Or(
+			itemsession.EndReasonEQ(""), itemsession.EndReasonEQ(domain.EndReasonUnknown))).
+		SetEndReason(reason)
+	if detail != nil {
+		reasonUpd.SetErrorDetail(*detail)
+	}
+	if _, err := reasonUpd.Save(ctx); err != nil {
+		return fmt.Errorf("failed to set end_reason on item session %s: %w", id, err)
 	}
 	return nil
 }
