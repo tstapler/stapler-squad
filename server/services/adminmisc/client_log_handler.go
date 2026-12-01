@@ -17,7 +17,7 @@ const (
 	maxClientLogBatch       = 100
 	maxClientLogFieldLen    = 4 << 10
 	clientLogBudgetPerMin   = 600  // per peer IP
-	clientLogTotalPerMin    = 3000 // all peers together
+	clientLogTotalPerMin    = 1200 // two full peers: one cannot spend it all, log growth at most doubles
 	clientLogBudgetInterval = time.Minute
 )
 

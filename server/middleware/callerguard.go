@@ -282,6 +282,32 @@ func isProxyHeader(name string) bool {
 	return false
 }
 
+// unreadClientHeaders also name a client address, which ForwardedClientIsThisHost
+// does not parse, so their presence leaves the client unproven.
+var unreadClientHeaders = []string{"Forwarded", "X-Original-Forwarded-For", "X-Client-Ip", "True-Client-Ip", "Cf-Connecting-Ip"}
+
+// ForwardedClientIsThisHost narrows a local-peer verdict for proxied requests. A request
+// with no proxy header passes. A proxied one passes only when every X-Real-IP and
+// X-Forwarded-For hop names this machine and no other client-address header is present.
+// A forwarder that adds no header cannot be told from a local caller.
+func ForwardedClientIsThisHost(h http.Header) bool {
+	if !HasProxyHeader(h) {
+		return true
+	}
+	if slices.ContainsFunc(unreadClientHeaders, func(name string) bool { return len(h.Values(name)) > 0 }) {
+		return false
+	}
+	hops := slices.Concat(h.Values("X-Real-IP"), h.Values("X-Forwarded-For"))
+	for _, value := range hops {
+		for hop := range strings.SplitSeq(value, ",") {
+			if !IPIsThisHost(strings.TrimSpace(hop)) {
+				return false
+			}
+		}
+	}
+	return len(hops) > 0
+}
+
 // IPIsThisHost reports whether address is a loopback IP or one of this machine's
 // interface addresses.
 func IPIsThisHost(address string) bool {

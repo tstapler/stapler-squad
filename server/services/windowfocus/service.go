@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"runtime"
-	"strings"
 
 	"connectrpc.com/connect"
 
@@ -105,32 +103,17 @@ func (s *Service) FocusWindow(
 	}), nil
 }
 
-// checkCallerIsThisHost allows a request whose socket peer is this machine. Forwarding
-// headers can only narrow that: a proxied request must name this machine in every hop.
+// checkCallerIsThisHost allows a request whose socket peer is this machine and whose
+// forwarding headers, if any, say the same (see middleware.ForwardedClientIsThisHost).
 func (s *Service) checkCallerIsThisHost(req *connect.Request[sessionv1.FocusWindowRequest]) error {
 	peer := req.Peer().Addr
 	if s.PeerAddr != nil {
 		peer = s.PeerAddr(req)
 	}
-	if middleware.PeerIsThisHost(peer) && forwardedClientIsThisHost(req.Header()) {
+	if middleware.PeerIsThisHost(peer) && middleware.ForwardedClientIsThisHost(req.Header()) {
 		return nil
 	}
 	return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("FocusWindow can only be called from localhost"))
-}
-
-func forwardedClientIsThisHost(h http.Header) bool {
-	if !middleware.HasProxyHeader(h) {
-		return true
-	}
-	hops := append(h.Values("X-Real-IP"), h.Values("X-Forwarded-For")...)
-	for _, value := range hops {
-		for hop := range strings.SplitSeq(value, ",") {
-			if !middleware.IPIsThisHost(strings.TrimSpace(hop)) {
-				return false
-			}
-		}
-	}
-	return len(hops) > 0
 }
 
 // detectPlatform returns the current operating system.

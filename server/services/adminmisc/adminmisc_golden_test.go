@@ -33,7 +33,7 @@ import (
 // with ADMINMISC_GOLDEN_RECORD=1; this file is identical there except for the package
 // clause. Any diff in status codes, headers, bodies, captured log records, global
 // log-level state, breaker output or rollout status is a behaviour change.
-// Re-recorded once since: overrides on a parent of an audit package share its ceiling.
+// Re-recorded once since, when the per-package ceiling was made consistent.
 const goldenPath = "testdata/adminmisc.golden"
 
 type goldenOut struct {

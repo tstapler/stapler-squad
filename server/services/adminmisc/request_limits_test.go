@@ -55,6 +55,31 @@ func TestHandleSet_ShouldRejectOversizedBody(t *testing.T) {
 	}
 }
 
+func TestLogLevelHandlers_ShouldRejectBody_When_PaddedPastTheLimit(t *testing.T) {
+	before := log.GetRuntimeLevel()
+	t.Cleanup(func() { log.SetRuntimeLevel(before); log.ClearAllPackageLevels() })
+	h := NewLogLevelHandler()
+	padding := strings.Repeat(" ", maxPackageLevelBodyBytes)
+
+	for name, call := range map[string]struct {
+		handle http.HandlerFunc
+		body   string
+	}{
+		"global":        {h.HandleSet, `{"level":"DEBUG"}`},
+		"set package":   {h.HandleSetPackage, `{"package":"session","level":"DEBUG"}`},
+		"clear package": {h.HandleClearPackage, `{"package":"session"}`},
+	} {
+		rec := httptest.NewRecorder()
+		call.handle(rec, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(call.body+padding)))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want %d", name, rec.Code, http.StatusBadRequest)
+		}
+	}
+	if log.GetRuntimeLevel() != before || len(log.GetPackageLevels()) != 0 {
+		t.Fatalf("rejected requests changed state: %v %v", log.GetRuntimeLevel(), log.GetPackageLevels())
+	}
+}
+
 func postFrom(h *ClientLogHandler, remoteAddr string, entries int) int {
 	body := `{"entries":[` + strings.TrimSuffix(strings.Repeat(`{"level":"warn","message":"m"},`, entries), ",") + `]}`
 	req := httptest.NewRequest(http.MethodPost, "/api/client-logs", strings.NewReader(body))
@@ -89,7 +114,7 @@ func TestClientLogHandler_ShouldCapAllPeersTogether(t *testing.T) {
 			}
 		}
 	}
-	if accepted != 3000 {
-		t.Fatalf("accepted %d entries in one window, want 3000", accepted)
+	if accepted != 1200 {
+		t.Fatalf("accepted %d entries in one window, want 1200", accepted)
 	}
 }

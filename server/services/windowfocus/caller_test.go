@@ -44,6 +44,11 @@ func TestFocusWindow_ShouldDecideByPeerAndForwardingHeaders(t *testing.T) {
 		{"proxied remote client, later hop", local, map[string]string{"X-Forwarded-For": "127.0.0.1, 203.0.113.9"}, true},
 		{"headers disagree", local, map[string]string{"X-Real-IP": "127.0.0.1", "X-Forwarded-For": "203.0.113.9"}, true},
 		{"proxy without a client address", local, map[string]string{"Forwarded": "for=203.0.113.9"}, true},
+		{"local hops plus Forwarded", local, map[string]string{"X-Real-IP": "127.0.0.1", "Forwarded": "for=203.0.113.9"}, true},
+		{"local hops plus Cf-Connecting-Ip", local, map[string]string{"X-Forwarded-For": "127.0.0.1", "Cf-Connecting-Ip": "203.0.113.9"}, true},
+		{"local hops plus True-Client-Ip", local, map[string]string{"X-Real-IP": "127.0.0.1", "True-Client-Ip": "203.0.113.9"}, true},
+		{"local hops plus X-Client-Ip", local, map[string]string{"X-Real-IP": "127.0.0.1", "X-Client-Ip": "203.0.113.9"}, true},
+		{"local hops plus X-Original-Forwarded-For", local, map[string]string{"X-Real-IP": "127.0.0.1", "X-Original-Forwarded-For": "203.0.113.9"}, true},
 	}
 	for _, c := range cases {
 		svc := NewService()

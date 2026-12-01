@@ -12,6 +12,7 @@ import (
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/notifications"
 	"github.com/tstapler/stapler-squad/server/services/auditkit"
 	"github.com/tstapler/stapler-squad/server/services/gatestats"
@@ -429,10 +430,16 @@ func recordToProto(r *notifications.NotificationRecord) *sessionv1.NotificationH
 	return record
 }
 
-// validateLocalhostOrigin ensures the request comes from localhost by checking
-// the actual network connection's remote address.
+// validateLocalhostOrigin ensures the request comes from localhost: a loopback socket
+// peer, and forwarding headers, if any, that name this machine.
 func validateLocalhostOrigin(_ context.Context, req *connect.Request[sessionv1.SendNotificationRequest]) error {
-	return validateLocalhostAddr(req.Peer().Addr)
+	if err := validateLocalhostAddr(req.Peer().Addr); err != nil {
+		return err
+	}
+	if !middleware.ForwardedClientIsThisHost(req.Header()) {
+		return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("notifications can only be sent from localhost"))
+	}
+	return nil
 }
 
 // validateLocalhostAddr checks that the given address (host:port or bare IP)

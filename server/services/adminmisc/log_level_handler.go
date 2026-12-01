@@ -2,6 +2,7 @@ package adminmisc
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -38,6 +39,15 @@ var validLogLevelNames = map[string]bool{ //nolint:gochecknoglobals
 	"DEBUG": true, "INFO": true, "WARNING": true, "WARN": true, "ERROR": true, "FATAL": true,
 }
 
+// decodeBounded reads the whole body before decoding, so the size limit covers all of it.
+func decodeBounded(w http.ResponseWriter, r *http.Request, v any) error {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes))
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
+}
+
 // LogLevelHandler exposes a simple REST endpoint for adjusting the server log level
 // at runtime without restart. Intended for the debug menu in the web UI.
 type LogLevelHandler struct{}
@@ -65,9 +75,8 @@ func (h *LogLevelHandler) HandleGet(w http.ResponseWriter, _ *http.Request) {
 
 // HandleSet sets the global runtime log level. Body: {"level":"DEBUG"|"INFO"|"WARNING"|"ERROR"}
 func (h *LogLevelHandler) HandleSet(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes)
 	var req logLevelResponse
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := decodeBounded(w, r, &req); err != nil {
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
@@ -102,9 +111,8 @@ func (h *LogLevelHandler) HandleGetPackages(w http.ResponseWriter, _ *http.Reque
 // HandleSetPackage sets (or replaces) one package's level override.
 // Body: {"package":"session/tmux","level":"DEBUG"}
 func (h *LogLevelHandler) HandleSetPackage(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes)
 	var req packageLevelEntry
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Package == "" {
+	if err := decodeBounded(w, r, &req); err != nil || req.Package == "" {
 		http.Error(w, "invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}", http.StatusBadRequest)
 		return
 	}
@@ -127,9 +135,8 @@ func (h *LogLevelHandler) HandleSetPackage(w http.ResponseWriter, r *http.Reques
 // HandleClearPackage removes one package's override, falling back to the
 // global level (or a less-specific ancestor override). Body: {"package":"session/tmux"}
 func (h *LogLevelHandler) HandleClearPackage(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxPackageLevelBodyBytes)
 	var req packageLevelEntry
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Package == "" {
+	if err := decodeBounded(w, r, &req); err != nil || req.Package == "" {
 		http.Error(w, "invalid JSON body — want {\"package\":\"...\"}", http.StatusBadRequest)
 		return
 	}
