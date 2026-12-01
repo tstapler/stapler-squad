@@ -192,7 +192,10 @@ go_test(
         "testmain_test.go",
         "workflow_bypass_strict_bsvc_test.go",
     ],
-    data = glob(["*.go"]),
+    data = glob(["*.go"]) + [
+        "//server/services/backlogsvc/backlogkernel:go_sources",
+        "//server/services/backlogsvc/backlogproto:go_sources",
+    ],
     embed = [":backlogsvc"],
     deps = [
         "//config",

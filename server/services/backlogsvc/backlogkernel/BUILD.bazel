@@ -57,5 +57,8 @@ go_test(
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
-    visibility = ["//tools/bzl/scandata:__pkg__"],
+    visibility = [
+        "//server/services/backlogsvc:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
 )

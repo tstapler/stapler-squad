@@ -12,6 +12,8 @@ import (
 // panicking. MarkStuck only ever writes validated compile-time constants, but
 // this mapping stays defensive against any row a future migration or direct
 // DB write could introduce.
+//
+//nolint:gocyclo // one case per enum value; moved unchanged from backlogsvc
 func ToProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
 	switch reason {
 	case domain.StuckReasonPRReadyUnmerged:

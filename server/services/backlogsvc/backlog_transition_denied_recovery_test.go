@@ -4,9 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,20 +62,15 @@ func TestEveryRemediationReasonIsClassified(t *testing.T) {
 }
 
 // denFuncsCalling lists the BacklogService methods (and plain functions) in this
-// package's non-test files whose body calls a method named one of names.
+// package's and its leaves' non-test files whose body calls a method named one of names.
 func denFuncsCalling(t *testing.T, names ...string) map[string]bool {
 	t.Helper()
 	want := map[string]bool{}
 	for _, n := range names {
 		want[n] = true
 	}
-	files, err := filepath.Glob("*.go")
-	require.NoError(t, err)
 	found := map[string]bool{}
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
+	for _, f := range treeSources(t) {
 		for _, decl := range denParse(t, f).Decls {
 			fn, ok := decl.(*ast.FuncDecl)
 			if !ok || fn.Body == nil {

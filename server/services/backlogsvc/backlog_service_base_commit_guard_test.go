@@ -4,7 +4,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
+	"io/fs"
+	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,23 +14,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// callsByFunc maps each top-level function of the package's non-test files to the
-// function and method names it calls.
+// treeSources lists the non-test Go files of this package and its leaves, so a
+// call that moves into a leaf stays visible to the source-scanning guards.
+func treeSources(t *testing.T) []string {
+	t.Helper()
+	var files []string
+	require.NoError(t, filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+			files = append(files, path)
+		}
+		return err
+	}))
+	for _, leaf := range []string{"backlogkernel", "backlogproto"} {
+		require.Contains(t, files, filepath.Join(leaf, "doc.go"), "leaf sources are missing from the scan")
+	}
+	return files
+}
+
+// callsByFunc maps each top-level function name in those files to the function
+// and method names that it, or a namesake in another package of the tree, calls.
 func callsByFunc(t *testing.T) map[string]map[string]bool {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err)
 	fset := token.NewFileSet()
 	out := map[string]map[string]bool{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		f, err := parser.ParseFile(fset, e.Name(), nil, 0)
+	for _, file := range treeSources(t) {
+		f, err := parser.ParseFile(fset, file, nil, 0)
 		require.NoError(t, err)
 		for _, decl := range f.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-				out[fn.Name.Name] = calledNames(fn.Body)
+				if out[fn.Name.Name] == nil {
+					out[fn.Name.Name] = map[string]bool{}
+				}
+				maps.Copy(out[fn.Name.Name], calledNames(fn.Body))
 			}
 		}
 	}

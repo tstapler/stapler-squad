@@ -38,13 +38,17 @@ alias(
 filegroup(
     name = "go_sources",
     srcs = glob(["*.go"]),
-    visibility = ["//tools/bzl/scandata:__pkg__"],
+    visibility = [
+        "//server/services/backlogsvc:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
 )
 
 go_test(
     name = "backlogproto_test",
     srcs = [
         "item_test.go",
+        "pipeline_mode_test.go",
         "stuck_test.go",
         "workflow_test.go",
     ],
