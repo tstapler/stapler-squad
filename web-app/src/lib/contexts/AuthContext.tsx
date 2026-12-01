@@ -25,7 +25,8 @@ import { lazyComponent } from "@/lib/lazy";
 import { assignLocation } from "@/lib/nav";
 import { closeAllClientSockets } from "@/lib/transport/socketRegistry";
 
-const ExpiryWatcher = lazyComponent(() => import("@/lib/auth/ExpiryWatcher"));
+const loadExpiryWatcher = () => import("@/lib/auth/ExpiryWatcher");
+const ExpiryWatcher = lazyComponent(loadExpiryWatcher);
 
 /** Floor between focus- or visibility-triggered status refreshes (REQ-12). */
 export const AUTH_REFRESH_INTERVAL_MS = REFRESH_FLOOR_MS;
@@ -161,8 +162,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [refreshIfDue]);
 
   // Armed on the first authenticated status so the lazy watcher is mounted before any expiry it must see.
-  const watcherArmed = useRef(false);
-  if (state.authenticated) watcherArmed.current = true;
+  const [watcherArmed, setWatcherArmed] = useState(false);
+  if (state.authenticated && !watcherArmed) setWatcherArmed(true);
+
+  // Warm the watcher chunk once auth is known to be on, so it is ready before a session can end.
+  useEffect(() => {
+    if (state.authEnabled) void loadExpiryWatcher().catch(() => undefined);
+  }, [state.authEnabled]);
 
   const confirm = useCallback(async () => (await fetchStatus()) !== false, [fetchStatus]);
 
@@ -180,7 +186,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       >
         {children}
       </SessionClockProvider>
-      {watcherArmed.current && <ExpiryWatcher authenticated={state.authenticated} settled={state.loadState === "ready"} />}
+      {watcherArmed && <ExpiryWatcher authenticated={state.authenticated} settled={state.loadState === "ready"} />}
     </AuthContext.Provider>
   );
 }
