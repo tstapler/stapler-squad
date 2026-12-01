@@ -57,6 +57,16 @@ func updateQuota(t testing.TB, s *sessionv1.QuotaSettings) (*sessionv1.UpdateQuo
 	return resp.Msg, nil
 }
 
+// newTestBacklogServiceWithBus is a service over a real SQLite storage and event bus.
+func newTestBacklogServiceWithBus(t *testing.T) (*BacklogService, *session.Storage, *events.EventBus) {
+	t.Helper()
+	storage := svctest.CreateTestStorage(t)
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	bus := events.NewEventBus(100)
+	svc.SetEventBus(bus)
+	return svc, storage, bus
+}
+
 type forkTestFixture struct {
 	svc     *services.SessionService
 	bus     *events.EventBus

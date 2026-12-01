@@ -344,7 +344,7 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 	// (deferred, above) only signals it to stop -- without waiting on
 	// streamDone too, the goroutine could still be running (and writing to
 	// recvCh/streamErrCh) after the test function exits, which is a leak
-	// `go test` won't otherwise catch. Mirrors backlog_service_events_test.go's
+	// `go test` won't otherwise catch. Mirrors backlogsvc/reads/events_test.go's
 	// requireCleanReturn and server_integration_test.go:172-179's join-with-
 	// bounded-timeout pattern.
 	defer func() {

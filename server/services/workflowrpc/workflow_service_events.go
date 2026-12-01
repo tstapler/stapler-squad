@@ -1,7 +1,7 @@
 package workflowrpc
 
 // workflow_service_events.go — WatchWorkflows streaming RPC for WorkflowService.
-// Mirrors backlog_service_events.go's WatchBacklogItems shape (subscribe before
+// Mirrors backlogsvc/reads/events.go's WatchBacklogItems shape (subscribe before
 // snapshotting, then either after_seq replay or a fresh per-workflow snapshot,
 // then live fan-out) at a scale appropriate to workflows: there is no
 // storage.ListBacklogItems-equivalent filtering/enrichment step, so this file is
@@ -220,7 +220,7 @@ func convertEventToWorkflowEvent(evt *events.Event) *sessionv1.WorkflowEvent {
 
 // forceWorkflowIsSnapshot sets is_snapshot: true on whichever oneof variant
 // evt has populated. Used only by the after_seq replay branch, mirroring
-// forceIsSnapshot's identical rationale (backlog_service_events.go): a live
+// forceIsSnapshot's identical rationale (backlogsvc/reads/events.go): a live
 // event published in the race window between Subscribe() and EventsSince()
 // can otherwise be delivered via both the replay branch and the live
 // fan-out loop, double-flashing the frontend.

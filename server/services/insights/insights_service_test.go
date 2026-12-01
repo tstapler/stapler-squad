@@ -631,7 +631,7 @@ func TestGetInsightsSummary_WhenCalledTwiceWithSameUnpricedFamily_ExpectLoggedOn
 var _ insightsEventSender = (*svctest.FakeInsightsEventSender)(nil)
 
 // runWatchInsights launches watchInsights in a goroutine, mirroring
-// runWatchBacklogItems (backlog_service_events_test.go). Cleanup/completion
+// runWatchBacklogItems (backlogsvc/reads/events_test.go). Cleanup/completion
 // is checked via the package's existing requireCleanReturn helper.
 func runWatchInsights(ctx context.Context, svc *InsightsService, sender insightsEventSender) <-chan error {
 	done := make(chan error, 1)

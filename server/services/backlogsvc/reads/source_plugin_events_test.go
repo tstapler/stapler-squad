@@ -1,4 +1,4 @@
-package backlogsvc
+package reads
 
 import (
 	"context"

@@ -58,7 +58,7 @@ test.describe('Backlog connection indicator', () => {
       localStorage.setItem('stapler-squad:backlog-onboarded', 'true');
     });
     // KNOWN GAP (uncovered by this sweep, 2026-07-22): WatchBacklogItems
-    // (server/services/backlog_service_events.go) only calls sender.Send at
+    // (server/services/backlogsvc/reads/events.go) only calls sender.Send at
     // all if there is at least one currently-visible item to snapshot or a
     // live event arrives — with zero items, no bytes are ever written and
     // the connect-web client's fetch() never resolves, so the indicator gets
