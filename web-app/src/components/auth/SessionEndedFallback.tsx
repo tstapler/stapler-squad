@@ -8,8 +8,8 @@ export function SessionEndedFallback() {
   const { pathname, search, hash } = window.location;
   return (
     <div className={styles.bar} role="status" data-testid="session-ended-fallback">
-      <span>Session ended.</span>
-      <a className={styles.barButton} href={loginUrl("expired", `${pathname}${search}${hash}`)}>
+      Session ended.
+      <a className={styles.barButton} href={loginUrl("expired", pathname + search + hash)}>
         {/* analytics-exempt */}
         Sign in
       </a>

@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { markSessionAuthenticated, runSessionExpired } from "@/lib/auth/authEvents";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import { SessionExpiredOverlay } from "./SessionExpiredOverlay";
@@ -32,9 +32,8 @@ describe("SessionExpiredOverlay dialog prefetch", () => {
     mockAuth = signedInAuth({ expiresInSeconds: 2520 });
 
     render(<Page />);
-    await act(async () => undefined);
 
-    expect(mockDialogLoaded).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mockDialogLoaded).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
