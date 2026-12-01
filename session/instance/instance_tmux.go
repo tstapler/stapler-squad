@@ -5,11 +5,8 @@ package instance
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	ptyPkg "github.com/creack/pty"
@@ -18,190 +15,15 @@ import (
 	"github.com/tstapler/stapler-squad/internal/qos"
 	"github.com/tstapler/stapler-squad/internal/termlat"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
-	"github.com/tstapler/stapler-squad/session/programkind"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
-
-// defaultPromptFileCleanupDelay is how long promptArg waits before removing a
-// temp-file-backed prompt (see promptArg), unless overridden per-instance via
-// promptFileCleanupDelayOverride. The file only needs to survive long enough
-// for the shell tmux spawns to evaluate the `$(cat ...)` command substitution,
-// which happens as part of exec'ing the claude command -- effectively
-// immediately after `tmux new-session` returns successfully. The delay is
-// generous purely to tolerate a slow/loaded box; it is not a correctness
-// requirement, so tests may shrink it (per-instance) to avoid a real sleep.
-const defaultPromptFileCleanupDelay = 30 * time.Second
-
-// launchCommandBuilder builds the tmux launch command for one recognized
-// coding-agent program. A new program gets a new implementation appended to
-// launchBuilders below, never a new case in buildLaunchCommand itself —
-// mirrors programExtension in instance_controller.go.
-type launchCommandBuilder interface {
-	// Matches reports whether program (whitespace-tokenized, basename-matched)
-	// is handled by this builder.
-	Matches(program string) bool
-	// Build returns the full launch command for i. resumeSessionID is
-	// buildLaunchCommand's claudeSessionID parameter passed through — only
-	// claudeLaunchBuilder uses it; piLaunchBuilder reads i.piSession instead.
-	Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand
-	// StderrLog returns the file this program's stderr is appended to so it
-	// doesn't reach the visible pane, or "" to leave stderr alone. Must be a
-	// real file, never /dev/null -- see piLaunchBuilder.StderrLog's doc comment.
-	StderrLog(i *Instance) string
-	// PromptChannel reports how this program accepts Instance.Prompt at launch.
-	PromptChannel() promptChannel
-}
-
-// launchBuilders is the ordered, stateless set of builders buildLaunchCommand
-// checks before falling back to the default (shell-quote-and-run-as-is) path.
-// A future program's builder is appended here, never a new case in
-// buildLaunchCommand itself.
-var launchBuilders = []launchCommandBuilder{
-	&claudeLaunchBuilder{},
-	&piLaunchBuilder{},
-	&opencodeLaunchBuilder{},
-	&agyLaunchBuilder{},
-	&geminiLaunchBuilder{},
-}
-
-// claudeLaunchBuilder implements launchCommandBuilder for the claude binary.
-type claudeLaunchBuilder struct{}
-
-func (b *claudeLaunchBuilder) Matches(program string) bool { return programkind.IsClaude(program) }
-
-func (b *claudeLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
-	// AutoApprove is injected inside buildClaudeCommand, before the trailing
-	// "--" prompt separator -- see that function's comment for why appending
-	// it here (after the separator) would be silently swallowed as inert
-	// positional text instead of a real flag.
-	return i.buildClaudeCommand(base, resumeSessionID)
-}
-
-func (b *claudeLaunchBuilder) StderrLog(i *Instance) string { return "" }
-
-func (b *claudeLaunchBuilder) PromptChannel() promptChannel { return promptChannelArgv }
-
-// piLaunchBuilder implements launchCommandBuilder for the pi binary.
-type piLaunchBuilder struct{}
-
-func (b *piLaunchBuilder) Matches(program string) bool { return programkind.IsPi(program) }
-
-func (b *piLaunchBuilder) Build(i *Instance, base, _ string) launchcmd.ExecCommand {
-	i.piSessionMu.Lock()
-	var piSessionID string
-	if i.piSession != nil {
-		piSessionID = i.piSession.SessionID
-	}
-	i.piSessionMu.Unlock()
-	return i.buildPiCommand(base, piSessionID)
-}
-
-// StderrLog keeps pi's stderr out of the visible pane -- pi writes a
-// harmless per-project trust-gate diagnostic there on every launch (confirmed
-// empirically: the session still reaches "Working..." right after) with
-// nothing else in this pipeline able to distinguish it from pi's real TUI
-// output. Redirects to a dedicated log file rather than /dev/null, so a
-// genuine crash or "command not found" remains discoverable instead of
-// silently vanishing. Returns "" (no redirect) if the log path can't be
-// resolved, since a resolution failure here means the whole app's logging is
-// already broken -- failing open to visibility, not silently to /dev/null.
-func (b *piLaunchBuilder) StderrLog(i *Instance) string {
-	path, err := piStderrLogPath(i)
-	if err != nil {
-		log.ForSession(i.Title).Warn("could not resolve pi stderr log path; leaving stderr unredirected", "err", err)
-		return ""
-	}
-	return path
-}
-
-func (b *piLaunchBuilder) PromptChannel() promptChannel { return promptChannelNone }
-
-// piStderrLogPath returns the path to a plain-text file (distinct from the
-// session_<id>.log the Logs tab reads, which is JSON-lines and would be
-// corrupted by pi's raw stderr text) that captures pi's launch-time stderr.
-func piStderrLogPath(i *Instance) (string, error) {
-	logDir, err := log.GetLogDir(log.ConfigToLogConfig(config.LoadConfig()))
-	if err != nil {
-		return "", fmt.Errorf("failed to resolve log dir: %w", err)
-	}
-	safeTitle := strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			return r
-		}
-		return '-'
-	}, i.Title)
-	return filepath.Join(logDir, fmt.Sprintf("pi-stderr_%s.log", safeTitle)), nil
-}
-
-// opencodeLaunchBuilder implements launchCommandBuilder for OpenCode.
-type opencodeLaunchBuilder struct{}
-
-func (b *opencodeLaunchBuilder) Matches(program string) bool { return programkind.IsOpencode(program) }
-
-func (b *opencodeLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
-	cmd := programCommand(base)
-	if env, ok := i.opencodeMCPEnv(); ok {
-		cmd.Env = append([]launchcmd.EnvVar{env}, cmd.Env...)
-	}
-	if resumeSessionID != "" {
-		cmd = cmd.With(launchcmd.MustFlag("--session"), launchcmd.Literal(resumeSessionID))
-	}
-	if i.AutoYes {
-		cmd = cmd.With(flagAuto)
-	}
-	return cmd
-}
-
-func (b *opencodeLaunchBuilder) StderrLog(i *Instance) string { return "" }
-
-func (b *opencodeLaunchBuilder) PromptChannel() promptChannel { return promptChannelNone }
-
-// agyLaunchBuilder implements launchCommandBuilder for Antigravity (agy).
-type agyLaunchBuilder struct{}
-
-func (b *agyLaunchBuilder) Matches(program string) bool { return programkind.IsAgy(program) }
-
-func (b *agyLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
-	cmd := programCommand(base)
-	if resumeSessionID != "" {
-		cmd = cmd.With(flagResume, launchcmd.Literal(resumeSessionID))
-	}
-	if i.AutoYes {
-		cmd = cmd.With(flagAuto)
-	}
-	return cmd
-}
-
-func (b *agyLaunchBuilder) StderrLog(i *Instance) string { return "" }
-
-func (b *agyLaunchBuilder) PromptChannel() promptChannel { return promptChannelNone }
-
-// geminiLaunchBuilder implements launchCommandBuilder for Gemini CLI.
-type geminiLaunchBuilder struct{}
-
-func (b *geminiLaunchBuilder) Matches(program string) bool { return programkind.IsGemini(program) }
-
-func (b *geminiLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
-	cmd := programCommand(base)
-	if resumeSessionID != "" {
-		cmd = cmd.With(flagResume, launchcmd.Literal(resumeSessionID))
-	}
-	if i.AutoYes {
-		cmd = cmd.With(flagAuto)
-	}
-	return cmd
-}
-
-func (b *geminiLaunchBuilder) StderrLog(i *Instance) string { return "" }
-
-func (b *geminiLaunchBuilder) PromptChannel() promptChannel { return promptChannelNone }
 
 // pm returns the process manager, lazy-initializing with the default TmuxBackend if nil.
 // This mirrors the old embedded-struct behaviour where a zero-value TmuxProcessManager
@@ -218,7 +40,7 @@ func (b *geminiLaunchBuilder) PromptChannel() promptChannel { return promptChann
 // DO have an error return (NewInstance, instanceFromData) propagate
 // NewProcessManager's error directly instead of going through this
 // fallback — see backend_factory.go's ErrUnrecognizedBackend.
-func (i *Instance) pm() ProcessManager {
+func (i *Instance) pm() proccontract.ProcessManager {
 	if !i.pmMu.TryLock() {
 		waitStart := time.Now()
 		i.pmMu.Lock()
@@ -226,10 +48,10 @@ func (i *Instance) pm() ProcessManager {
 	}
 	defer i.pmMu.Unlock()
 	if i.processManager == nil {
-		mgr, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{Backend: i.Backend, SessionName: i.Title})
+		mgr, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: i.Backend, SessionName: i.Title})
 		if err != nil {
 			log.Error("unrecognized process manager backend; falling back to BackendTmux", "session", i.Title, "backend", i.Backend, "err", err)
-			mgr, _ = newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{})
+			mgr, _ = proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{})
 		}
 		i.processManager = mgr
 	}
@@ -242,465 +64,20 @@ func (i *Instance) GetTmuxSessionName() string {
 	return i.pm().GetSessionIdentifier()
 }
 
-// currentLaunchCommand rebuilds the launch command from the CURRENT
-// conversation UUID, read fresh via the thread-safe GetConversationUUID
-// rather than whatever was current when this instance's *tmux.TmuxSession
-// was constructed. Passed as tmux.WithProgramProvider so RestoreWithWorkDir
-// uses this -- not the frozen command captured at construction time -- when
-// it must actually relaunch a confirmed-missing session (see that function's
-// doc comment; BUG matching #791, a different call site).
-func (i *Instance) currentLaunchCommand() launchcmd.LaunchCommand {
-	return i.launchCommand(i.GetConversationUUID())
-}
-
-// buildLaunchCommand constructs the final command string used to launch the program
-// in tmux. It checks each registered launchCommandBuilder in turn (see that
-// type's doc comment); a program none of them recognizes is shell-quoted and
-// run as-is, with AutoApprove's yolo-flag lookup as the only adjustment.
-func (i *Instance) buildLaunchCommand(claudeSessionID string) string {
-	return i.launchCommand(claudeSessionID).ShellString()
-}
-
-// launchCommand is buildLaunchCommand's typed form: the same command as data,
-// so a backend that can exec directly never has to re-parse a quoted string.
-func (i *Instance) launchCommand(claudeSessionID string) launchcmd.ExecCommand {
-	// One Snapshot() read: SetProgram mutates Program under i.mu, so two raw reads
-	// could observe different values (.claude/rules/instance-lock-free-reads.md).
-	snap := i.Snapshot()
-	program := snap.Program
-	cliFlags := snap.CLIFlags
-
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-		if res.CLIFlags != "" {
-			if cliFlags != "" {
-				cliFlags = res.CLIFlags + " " + cliFlags
-			} else {
-				cliFlags = res.CLIFlags
-			}
-		}
-	}
-
-	matched := matchLaunchBuilder(program)
-	cmd := i.buildBaseLaunchCommand(program, claudeSessionID, matched)
-	cmd = appendLaunchExtras(cmd, cliFlags, i.ExtraArgs)
-	if matched != nil {
-		cmd.StderrAppend = matched.StderrLog(i)
-	}
-	return cmd
-}
-
-// matchLaunchBuilder returns the first launchBuilders entry that recognizes
-// program, or nil if none does.
-func matchLaunchBuilder(program string) launchCommandBuilder {
-	for _, b := range launchBuilders {
-		if b.Matches(program) {
-			return b
-		}
-	}
-	return nil
-}
-
-// buildBaseLaunchCommand returns the program invocation before CLIFlags,
-// ExtraArgs, and StderrRedirect are appended: matched.Build's output, or --
-// when no builder recognizes program -- the default shell-quote-and-run-as-is
-// path with AutoApprove's yolo-flag lookup.
-func (i *Instance) buildBaseLaunchCommand(program, claudeSessionID string, matched launchCommandBuilder) launchcmd.ExecCommand {
-	if matched != nil {
-		return matched.Build(i, program, claudeSessionID)
-	}
-	// Each whitespace-separated token is one literal argument (not one whole-string
-	// Literal), preserving legitimate multi-word Program values like "sleep 300" while
-	// still preventing a metacharacter-bearing token -- e.g. a preset's argv[0] of
-	// "true; touch /tmp/pwned" -- from terminating the command and injecting a second one.
-	cmd := launchcmd.ExecCommand{Argv: literalFields(program)}
-	if i.AutoApprove {
-		if flag := programkind.YoloFlagFor(program); flag != "" {
-			cmd = cmd.With(launchcmd.Word(flag))
-			log.ForSession(i.Title).Debug("auto-approve flag injected", "program", program, "flag", flag)
-		}
-	}
-	return cmd
-}
-
-// appendLaunchExtras appends cliFlags and each extraArgs element to cmd.
-func appendLaunchExtras(cmd launchcmd.ExecCommand, cliFlags string, extraArgs []string) launchcmd.ExecCommand {
-	cmd = cmd.With(literalFields(cliFlags)...)
-	// ExtraArgs elements are each one argument -- never whitespace-split -- so a
-	// multi-word element (e.g. a remote-exec fragment like "cd ~/repo && exec claude")
-	// survives intact instead of being re-split into several argv positions.
-	for _, a := range extraArgs {
-		cmd = cmd.With(launchcmd.Literal(a))
-	}
-	return cmd
-}
-
-// literalFields splits s on whitespace into one Literal per token.
-func literalFields(s string) []launchcmd.Arg {
-	fields := strings.Fields(s)
-	args := make([]launchcmd.Arg, len(fields))
-	for k, f := range fields {
-		args[k] = launchcmd.Literal(f)
-	}
-	return args
-}
-
-// programCommand turns a configured program string into the command's program
-// and leading arguments. Text that is more than plain words (an expansion, a
-// glob) stays as one RawShell word so a shell still interprets it as before.
-func programCommand(program string) launchcmd.ExecCommand {
-	cmd, err := launchcmd.ParseProgram(program)
-	if err != nil {
-		return launchcmd.ExecCommand{Argv: []launchcmd.Arg{launchcmd.RawShell(program)}}
-	}
-	return cmd
-}
-
-var (
-	flagResume = launchcmd.MustFlag("--resume")
-	flagAuto   = launchcmd.MustFlag("--auto")
-)
-
-// shellQuote POSIX-single-quotes s for safe interpolation into a shell command
-// string. tmux launches the assembled command through a shell, and Go's %q
-// produces double quotes, which do NOT suppress backtick/$(...)/$VAR
-// expansion. Single quotes do: the only special case is a literal single
-// quote, escaped by closing the quoted string, emitting \', and reopening.
-func shellQuote(s string) string {
-	return launchcmd.Quote(s)
-}
-
-// buildClaudeCommand assembles the full claude invocation with all instance flags.
-// It is only called via claudeLaunchBuilder.Build, which already proved the
-// program is claude (Matches), so no isClaude guard is needed here.
-func (i *Instance) buildClaudeCommand(base, claudeSessionID string) launchcmd.ExecCommand {
-	cmd := programCommand(base)
-	if claudeSessionID != "" {
-		// claudeSessionID traces back to the client-supplied resume_id RPC field
-		// (CreateSessionRequest) with no format validation; as a Literal it is
-		// quoted (shell) or passed untouched (exec), never interpreted.
-		cmd = cmd.With(flagResume, launchcmd.Literal(claudeSessionID))
-	}
-	// Load the provider once and reuse it below -- calling resolveMCPServerURL()
-	// then separately re-Load()ing would race against a concurrent
-	// SetMCPServerURLProvider call (deliberately not actor-routed, see that
-	// setter's doc comment) and could log a misleading "provider is wired"
-	// message for a launch where it briefly wasn't.
-	provider := i.mcpServerURLProvider.Load()
-	mcpURL := i.resolveMCPServerURLFrom(provider)
-	if mcpURL != "" {
-		flag, val := i.claudeMCPConfigArgs(mcpURL)
-		cmd = cmd.With(flag, val)
-	} else if provider != nil {
-		// Provider is wired but resolved empty (and so did the Snapshot()
-		// fallback) -- every session-scoped MCP tool call will hard-fail
-		// until a later relaunch re-resolves a non-empty URL. A nil provider
-		// (not yet wired, e.g. the narrow server-boot window before
-		// WireInstanceCallbacks runs) is not logged: expected, not a failure.
-		log.Error("claude launch: MCP server URL unresolved, session will not be able to call session-scoped MCP tools", "session", i.Title, "program", i.Program)
-	}
-	if flag, val, ok := i.claudeSettingsEnvOverrideArgs(); ok {
-		cmd = cmd.With(flag, val)
-	}
-	if i.AppendSystemPrompt != "" {
-		cmd = cmd.With(launchcmd.MustFlag("--append-system-prompt"), launchcmd.Literal(i.AppendSystemPrompt))
-	}
-	if i.AllowedTools != "" {
-		cmd = cmd.With(launchcmd.MustFlag("--allowedTools"), launchcmd.Literal(i.AllowedTools))
-	}
-	cmd = i.appendClaudePermissionFlags(cmd, base)
-	return i.appendClaudeOutputAndPromptFlags(cmd, claudeSessionID)
-}
-
-// appendClaudePermissionFlags appends the PermissionMode/AutoYes/AutoApprove
-// permission-bypass flags to parts.
-func (i *Instance) appendClaudePermissionFlags(cmd launchcmd.ExecCommand, base string) launchcmd.ExecCommand {
-	flagPermissionMode := launchcmd.MustFlag("--permission-mode")
-	if i.PermissionMode != "" {
-		cmd = cmd.With(flagPermissionMode, launchcmd.Literal(i.PermissionMode))
-	}
-	if i.AutoYes {
-		cmd = cmd.With(flagPermissionMode, launchcmd.Word(PermissionModeBypassPermissions))
-	}
-	if i.AutoApprove {
-		// Must be appended here, before the "--" prompt separator emitted by
-		// appendClaudeOutputAndPromptFlags -- once "--" is emitted, claude
-		// treats every subsequent token as positional, so appending this
-		// after the separator (e.g. in buildLaunchCommand, post-switch) would
-		// be silently ignored as prompt text rather than parsed as a real
-		// flag. Verified empirically that Claude CLI accepts this alongside
-		// AutoYes's --permission-mode bypassPermissions on the same command
-		// line without error (both bypass in the same direction; harmless if
-		// both are set).
-		if flag := programkind.YoloFlagFor(base); flag != "" {
-			cmd = cmd.With(launchcmd.Word(flag))
-			log.ForSession(i.Title).Debug("auto-approve flag injected", "program", i.Program, "flag", flag)
-		}
-	}
-	return cmd
-}
-
-// appendClaudeOutputAndPromptFlags appends OneShot's output-format flags and,
-// when applicable, the trailing "-- <prompt>" positional argument.
-func (i *Instance) appendClaudeOutputAndPromptFlags(cmd launchcmd.ExecCommand, claudeSessionID string) launchcmd.ExecCommand {
-	if i.OneShot {
-		cmd = cmd.With(launchcmd.MustFlag("-p"), launchcmd.MustFlag("--output-format"), launchcmd.Word("json"))
-	}
-	if claudeSessionID == "" || i.OneShot {
-		mode := promptInteractive
-		if i.OneShot {
-			mode = promptNonInteractive
-		}
-		cmd = i.appendLaunchPrompt(cmd, (&claudeLaunchBuilder{}).PromptChannel(), mode)
-	}
-	return cmd
-}
-
-// buildPiCommand assembles the pi invocation, injecting the resume flag when a
-// prior pi session ID is known. Mirrors buildClaudeCommand's resume-flag
-// shape: --session <id> was confirmed against a real pi 0.84.4 install (see
-// plan.md's Phase 1 spike RESULTS) to resume a prior session's conversation
-// context. When piSessionID is empty this is a no-op — base is returned
-// unmodified, matching buildClaudeCommand's "no session data means no flag"
-// behavior — not an error.
-func (i *Instance) buildPiCommand(base, piSessionID string) launchcmd.ExecCommand {
-	cmd := programCommand(base)
-	if piSessionID != "" {
-		// piSessionID traces back to persisted PiSessionData with no format
-		// validation; as a Literal it is never interpreted, like claudeSessionID.
-		cmd = cmd.With(launchcmd.MustFlag("--session"), launchcmd.Literal(piSessionID))
-	}
-	return cmd
-}
-
-// promptArg returns the shell syntax used to supply i.Prompt as the trailing
-// positional argument to claude. Short prompts are shell-quoted inline;
-// prompts at or above maxInlinePromptBytes are written to a temp file and
-// referenced via `"$(cat '<path>')"` instead, because tmux's new-session
-// command-length limit applies to the literal command string before any
-// shell runs -- a large inline prompt blows that budget regardless of
-// quoting, while the substitution (and the real content) only expands later,
-// in the shell tmux spawns. Falls back to the inline form on temp-file
-// failure. Note: command substitution strips trailing newlines from the
-// prompt, which is semantically inert for an LLM prompt and accepted as-is.
-// promptFileDir resolves config.Config.PromptCacheDirOrDefault()
-// (~/.stapler-squad/prompt-cache) and ensures it exists. Falls back to "" (the
-// OS default temp dir, via os.CreateTemp's own behavior) if resolution or
-// creation fails, mirroring promptArg's existing degrade-to-inline pattern of
-// never letting a filesystem hiccup here block session launch.
-func promptFileDir() string {
-	dir, err := config.LoadConfig().PromptCacheDirOrDefault()
-	if err != nil {
-		log.Warn("promptFileDir: failed to resolve prompt cache dir, using OS temp dir", "err", err)
-		return ""
-	}
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		log.Warn("promptFileDir: failed to create prompt cache dir, using OS temp dir", "dir", dir, "err", err)
-		return ""
-	}
-	return dir
-}
-
-func (i *Instance) promptArg() launchcmd.Arg {
-	if len(i.Prompt) < writelease.MaxInlinePromptBytes {
-		return launchcmd.Literal(i.Prompt)
-	}
-	f, err := os.CreateTemp(promptFileDir(), "prompt-*.txt")
-	if err != nil {
-		log.Warn("promptArg: failed to create temp file for large prompt, embedding inline", "err", err, "promptBytes", len(i.Prompt))
-		return launchcmd.Literal(i.Prompt)
-	}
-	path := f.Name()
-	if _, writeErr := f.WriteString(i.Prompt); writeErr != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		log.Warn("promptArg: failed to write temp prompt file, embedding inline", "err", writeErr, "promptBytes", len(i.Prompt))
-		return launchcmd.Literal(i.Prompt)
-	}
-	if closeErr := f.Close(); closeErr != nil {
-		_ = os.Remove(path)
-		log.Warn("promptArg: failed to close temp prompt file, embedding inline", "err", closeErr, "promptBytes", len(i.Prompt))
-		return launchcmd.Literal(i.Prompt)
-	}
-	i.promptFilePath.Store(&path)
-	// This timer is a fallback safety net, not the primary cleanup path:
-	// Instance.Destroy() removes the file immediately via cleanupPromptFile.
-	// The timer still exists for cases Destroy never runs (process crash,
-	// or a session that's replaced by a later promptArg call before it is
-	// ever destroyed).
-	delay := defaultPromptFileCleanupDelay
-	if i.promptFileCleanupDelayOverride > 0 {
-		delay = i.promptFileCleanupDelayOverride
-	}
-	go func() {
-		time.Sleep(delay)
-		if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
-			log.Warn("promptArg: failed to clean up temp prompt file", "path", path, "err", rmErr)
-		}
-	}()
-	return launchcmd.FileContents(path)
-}
-
-// cleanupPromptFile removes the most recently created temp-file-backed prompt
-// for this instance, if any. Called from Instance.Destroy() so the file is
-// removed promptly at session teardown rather than relying solely on
-// promptFileCleanupDelay's background timer.
-func (i *Instance) cleanupPromptFile() {
-	pathPtr := i.promptFilePath.Swap(nil)
-	if pathPtr == nil {
-		return
-	}
-	if rmErr := os.Remove(*pathPtr); rmErr != nil && !os.IsNotExist(rmErr) {
-		log.Warn("cleanupPromptFile: failed to remove temp prompt file", "path", *pathPtr, "err", rmErr)
-	}
-}
-
-// claudeMCPConfigArgs returns the --mcp-config flag and its shell-quoted JSON value.
-// Uses the Streamable HTTP transport (type "http") pointing at mcpURL, with the
-// session UUID passed as a request header. The server middleware at /mcp extracts
-// X-Stapler-Session-UUID and injects it into the request context for tool handlers.
-// Both "http" and "streamable-http" are accepted by the Claude CLI for --mcp-config.
-//
-// When the local API token exists (require_local_auth), the config carries an
-// Authorization header and is written to a 0600 file whose path is passed instead
-// of the JSON, so the token never appears in the process's argv.
-func (i *Instance) claudeMCPConfigArgs(mcpURL string) (launchcmd.Flag, launchcmd.Literal) {
-	dir, err := config.GetConfigDir()
-	if err != nil {
-		dir = ""
-	}
-	token := ""
-	if dir != "" {
-		token = localtoken.FromConfigDir(dir)
-	}
-	return i.claudeMCPConfigArgsWithToken(mcpURL, dir, token)
-}
-
-// claudeMCPConfigArgsWithToken adds the session's MCP proof (when a provider is
-// wired) to the credentials; see claudeMCPConfigArgsWithCredentials.
-func (i *Instance) claudeMCPConfigArgsWithToken(mcpURL, configDir, token string) (launchcmd.Flag, launchcmd.Literal) {
-	return i.claudeMCPConfigArgsWithCredentials(mcpURL, configDir, mcpCredentials{Token: token, Proof: i.mcpProofHeaderValue()})
-}
-
-// resolveMCPServerURLFrom returns the MCP server URL to pass to claude for
-// this launch, given an already-Load()ed provider (so callers needing the
-// provider's presence for another decision don't race a second Load() --
-// see buildClaudeCommand). Falls back to GetMCPServerURL() when provider is
-// nil or resolves empty.
-func (i *Instance) resolveMCPServerURLFrom(provider *func() string) string {
-	if provider != nil {
-		if url := (*provider)(); url != "" {
-			return url
-		}
-	}
-	return i.GetMCPServerURL()
-}
-
-// GetMCPServerURL returns the instance's last known-good MCP server URL via
-// the lock-free published Snapshot() rather than the bare MCPServerURL
-// field. Used only as resolveMCPServerURL's fallback when no provider is
-// wired.
-func (i *Instance) GetMCPServerURL() string {
-	return i.Snapshot().MCPServerURL
-}
-
-// resolveExtraEnvVars returns the custom-program and instance-level env vars
-// that buildExtraEnv() injects via tmux -e flags, keyed by name (instance-level
-// EnvVars win over program-level defaults on key collision). Shared with
-// claudeSettingsEnvOverrideArgs() so both injection paths -- the tmux
-// environment and the claude --settings override -- always agree on the same
-// resolved set.
-func (i *Instance) resolveExtraEnvVars() map[string]string {
-	// Snapshot() also serves pre-publication callers (instanceFromData): it lazily builds one.
-	snap := i.Snapshot()
-	envVars := make(map[string]string)
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, snap.Program); res.IsCustom {
-		for k, v := range res.EnvVars {
-			envVars[k] = v
-		}
-	}
-	for k, v := range snap.EnvVars {
-		envVars[k] = v
-	}
-	return envVars
-}
-
-// buildExtraEnv returns the KEY=VALUE environment variable pairs to inject via
-// tmux new-session -e flags. Combines STAPLER_SESSION_UUID with
-// resolveExtraEnvVars()'s custom program env vars and instance-level EnvVars.
-func (i *Instance) buildExtraEnv() []string {
-	snap := i.Snapshot()
-	var extraEnv []string
-	if snap.UUID != "" {
-		extraEnv = append(extraEnv, "STAPLER_SESSION_UUID="+snap.UUID)
-	}
-	for k, v := range i.resolveExtraEnvVars() {
-		extraEnv = append(extraEnv, fmt.Sprintf("%s=%s", k, v))
-	}
-	return extraEnv
-}
-
-// claudeSettingsEnvOverrideArgs returns the --settings flag and its
-// shell-quoted JSON value carrying the same env vars buildExtraEnv() injects
-// via tmux -e, so they also win over a global ~/.claude/settings.json's own
-// `env` block. A plain inherited process env var does NOT do this: Claude
-// Code's settings-file `env` block takes precedence over an inherited
-// environment variable of the same name, so a custom program's registered
-// env (e.g. ANTHROPIC_BASE_URL, routing through a local proxy) was silently
-// discarded whenever the user's global settings.json set the same key --
-// e.g. via Netflix's wrapper-installed settings.json (GitHub issue #852).
-// The CLI --settings flag ranks above project/user settings files (though
-// still below org-managed settings), per
-// https://code.claude.com/docs/en/settings.md's precedence order, and merges
-// by key rather than replacing the file wholesale -- only the specific env
-// var keys set here are overridden, everything else in settings.json still
-// applies. Returns ("", "") when there is nothing to override.
-func (i *Instance) claudeSettingsEnvOverrideArgs() (launchcmd.Flag, launchcmd.Literal, bool) {
-	envVars := i.resolveExtraEnvVars()
-	if len(envVars) == 0 {
-		return launchcmd.Flag{}, "", false
-	}
-	payload, err := json.Marshal(map[string]map[string]string{"env": envVars})
-	if err != nil {
-		log.Warn("claudeSettingsEnvOverrideArgs: failed to marshal settings override, custom env vars won't override settings.json", "session", i.Title, "err", err)
-		return launchcmd.Flag{}, "", false
-	}
-	return launchcmd.MustFlag("--settings"), launchcmd.Literal(payload), true
-}
-
 // applyLaunchEnv forwards the VNC display and CDP env to the backend before Start.
 func (i *Instance) applyLaunchEnv() {
-	if displayEnv := i.VNCDisplayEnv(); displayEnv != "" {
+	if displayEnv := i.Display().VNCDisplayEnv(); displayEnv != "" {
 		i.pm().AppendLaunchEnv(displayEnv)
 	}
-	if cdpEnvs := i.CDPDisplayEnv(); len(cdpEnvs) > 0 {
+	if cdpEnvs := i.Display().CDPDisplayEnv(); len(cdpEnvs) > 0 {
 		i.pm().AppendLaunchEnv(cdpEnvs...)
 	}
-}
-
-// shellLaunch turns configured program text into a LaunchCommand; nil when the text is empty.
-func ShellLaunch(text string) launchcmd.LaunchCommand {
-	cmd, err := launchcmd.FromShell(text)
-	if err != nil {
-		return nil
-	}
-	return cmd
-}
-
-// shellString renders command for backends that run shell text; "" for nil.
-func ShellString(command launchcmd.LaunchCommand) string {
-	if command == nil {
-		return ""
-	}
-	return command.ShellString()
 }
 
 // wireTmuxSession constructs the tmux.TmuxSession object with full environment configuration
 // and sets it on the instance's process manager.
 func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
-	program := ShellString(command)
+	program := proccontract.ShellString(command)
 	snap := i.Snapshot()
 	tmuxPrefix := snap.TmuxPrefix
 	if tmuxPrefix == "" {
@@ -723,7 +100,7 @@ func (i *Instance) wireTmuxSession(command launchcmd.LaunchCommand) {
 		}
 		return session
 	}
-	i.processManager.WireLaunch(LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession})
+	i.processManager.WireLaunch(proccontract.LaunchSpec{Program: program, Command: command, NewTmuxSession: newTmuxSession})
 }
 
 // updateProcessManagerForRestart swaps i.processManager and persists
@@ -752,10 +129,10 @@ func (i *Instance) updateProcessManagerForRestart(migrating bool, backendOverrid
 	// A different backend means a different daemon entirely (tmux vs.
 	// tymuxd) -- no live hand-off is possible, so build a brand-new
 	// ProcessManager via the same factory CreateSession uses.
-	newPM, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{
+	newPM, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{
 		Backend:      backendOverride,
 		SessionName:  i.Snapshot().TmuxNameTitle(),
-		Program:      ShellString(command),
+		Program:      proccontract.ShellString(command),
 		Command:      command,
 		Prefix:       tmuxPrefix,
 		ServerSocket: i.TmuxServerSocket,
@@ -787,7 +164,7 @@ func validateBackendOverride(backendOverride domain.ProcessManagerBackend) error
 		return nil
 	}
 	if !domain.KnownBackend(backendOverride) {
-		return fmt.Errorf("%w: %q", ErrUnrecognizedBackend, backendOverride)
+		return fmt.Errorf("%w: %q", proccontract.ErrUnrecognizedBackend, backendOverride)
 	}
 	return nil
 }
@@ -807,7 +184,7 @@ func (i *Instance) initTmuxSession() {
 	command := i.launchCommand(claudeSessionID)
 	enrichedProgram := command.ShellString()
 	i.LaunchCommand = enrichedProgram
-	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(ProcessManagerBackendKey(i.processManager)))
+	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.processManager)))
 
 	// Single choke point: every Start path funnels through here.
 	i.markWorkingDirTrusted()
@@ -921,67 +298,6 @@ func (i *Instance) SetPreviewSize(width, height int) error {
 	return i.pm().SetDetachedSize(width, height, i.Title)
 }
 
-// restartStormWindow/restartStormThreshold bound how many restarts are
-// tolerated before checkRestartStorm starts refusing further Start() calls —
-// see its doc comment for why this must actually block, not just log.
-const restartStormWindow = 5 * time.Minute
-const restartStormThreshold = 5
-
-// restartStormCooldown is how long checkRestartStorm blocks Start() once a
-// storm is detected. Deliberately equal to restartStormWindow: by the time
-// the cooldown expires, every timestamp that tripped the breaker has also
-// aged out of recentRestartTimes, so the next Start() call sees a clean
-// slate instead of immediately re-tripping on stale entries.
-const restartStormCooldown = restartStormWindow
-
-// trackRestartRate records a restart timestamp and, when the session has
-// restarted restartStormThreshold+ times within restartStormWindow, arms a
-// cooldown that checkRestartStorm enforces. Previously this only logged a
-// warning ("restart storm detected") with nothing actually stopping the
-// loop -- a session whose Start() keeps failing (e.g. a wedged tmux server)
-// would retry forever, every retry forking real tmux subprocesses and
-// driving the exact fork/exec-under-memory-pressure failures that caused
-// the crash loop in the first place (see docs/bugs or the incident this
-// fixes: titus-soaktest-followup hit 89+ restarts in under 90 minutes).
-func (i *Instance) trackRestartRate() {
-	now := time.Now()
-	i.restartMu.Lock()
-	defer i.restartMu.Unlock()
-
-	i.restartCount++
-
-	// Drop timestamps outside the window.
-	cutoff := now.Add(-restartStormWindow)
-	kept := i.recentRestartTimes[:0]
-	for _, t := range i.recentRestartTimes {
-		if t.After(cutoff) {
-			kept = append(kept, t)
-		}
-	}
-	i.recentRestartTimes = append(kept, now)
-
-	if int64(len(i.recentRestartTimes)) >= restartStormThreshold {
-		i.restartStormUntil = now.Add(restartStormCooldown)
-		log.Warn("restart storm detected, possible crash loop -- blocking further restarts until cooldown expires",
-			"session", i.Title, "count", len(i.recentRestartTimes), "window", restartStormWindow.Seconds(),
-			"total", i.restartCount, "cooldownUntil", i.restartStormUntil)
-	}
-}
-
-// checkRestartStorm reports whether Start() should be refused right now
-// because trackRestartRate armed a cooldown. Must be called before any real
-// work in startLocked --the whole point is to short-circuit before
-// forking tmux subprocesses, not after.
-func (i *Instance) checkRestartStorm() error {
-	i.restartMu.Lock()
-	defer i.restartMu.Unlock()
-	if i.restartStormUntil.IsZero() || time.Now().After(i.restartStormUntil) {
-		return nil
-	}
-	return fmt.Errorf("refusing to start %q: %d+ restarts within %s (crash loop) -- cooldown until %s",
-		i.Title, restartStormThreshold, restartStormWindow, i.restartStormUntil.Format(time.RFC3339))
-}
-
 // TmuxSessionExists reports whether the underlying tmux session is currently alive.
 // Used at startup to reconcile stale Stopped status against live tmux sessions.
 func (i *Instance) TmuxSessionExists() bool {
@@ -1024,7 +340,7 @@ func (i *Instance) IsBackendProcessAlive() bool {
 	if i.pm().HasLiveSessionNoCache() {
 		return true
 	}
-	if p, ok := capabilityOf[OrphanProber](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.OrphanProber](i.processManager); ok {
 		return p.PanePIDStillAlive()
 	}
 	return false
@@ -1034,7 +350,7 @@ func (i *Instance) IsBackendProcessAlive() bool {
 // for the driver's stall check, which stays outside the Instance package.
 // SetProcessManager installs the pane backend on an Instance built from a struct
 // literal (external_discovery.go wraps a discovered tmux session this way).
-func (i *Instance) SetProcessManager(pm ProcessManager) {
+func (i *Instance) SetProcessManager(pm proccontract.ProcessManager) {
 	i.pmMu.Lock()
 	defer i.pmMu.Unlock()
 	i.processManager = pm
@@ -1058,7 +374,7 @@ func (i *Instance) IsLiveOrStoredSessionLive() bool {
 	if i.pm().HasSession() {
 		return false
 	}
-	if p, ok := capabilityOf[StoredSessionProber](i.pm()); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.StoredSessionProber](i.pm()); ok {
 		return p.StoredSessionLive()
 	}
 	return false
@@ -1143,7 +459,7 @@ func (i *Instance) PaneExitInfoIgnoringStatus() (dead bool, code int, signal str
 	if !i.started.Load() || !i.pm().HasSession() || !i.pm().IsAlive() {
 		return false, 0, ""
 	}
-	r, ok := capabilityOf[ExitStatusReporter](i.pm())
+	r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](i.pm())
 	if !ok {
 		return false, 0, ""
 	}
@@ -1203,7 +519,7 @@ func (i *Instance) GetPTYSession(ctx context.Context, cols, rows int) (tmux.PtyS
 		return &localPTYSession{File: ptyFile}, nil
 	}
 
-	remote, ok := i.executionTarget().(RemoteExecutionTarget)
+	remote, ok := i.executionTarget().(proccontract.RemoteExecutionTarget)
 	if !ok {
 		return nil, fmt.Errorf("session: IsRemote() true but ExecutionTarget is %T, not RemoteExecutionTarget", i.executionTarget())
 	}
@@ -1325,7 +641,7 @@ func (i *Instance) CapturePaneContentPriority() (string, error) {
 	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		return p.CapturePaneContentPriority()
 	}
 	i.logFastLaneAssertionFailure("CapturePaneContentPriority")
@@ -1348,7 +664,7 @@ func (i *Instance) CapturePaneContentRawPriority(ctx context.Context) (streamhub
 	if !i.terminalScreenReady() {
 		return "", streamhub.ErrSessionNotStarted
 	}
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		content, err := p.CapturePaneContentRawPriority(ctx)
 		return streamhub.RawPaneContent(content), err
 	}
@@ -1363,7 +679,7 @@ func (i *Instance) CapturePaneContentRawPriority(ctx context.Context) (streamhub
 // CapturePaneContentPriority's doc comment for the fallback rationale, and
 // CapturePaneContentRawPriority's for why ctx is caller-supplied.
 func (i *Instance) RefreshTmuxClientPriority(ctx context.Context) error {
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		return p.RefreshClientPriority(ctx)
 	}
 	i.logFastLaneAssertionFailure("RefreshTmuxClientPriority")
@@ -1376,7 +692,7 @@ func (i *Instance) RefreshTmuxClientPriority(ctx context.Context) error {
 // comment. ctx is caller-supplied, for the same shared-deadline reason as
 // CapturePaneContentRawPriority.
 func (i *Instance) GetPaneDimensionsPriority(ctx context.Context) (width, height int, err error) {
-	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
 		return p.GetPaneDimensionsPriority(ctx)
 	}
 	i.logFastLaneAssertionFailure("GetPaneDimensionsPriority")
@@ -1415,7 +731,7 @@ func (i *Instance) logFastLaneAssertionFailure(method string) {
 // (not an error) for a non-tmux backend or a failed query -- this is a
 // best-effort bootstrap, not a required capability.
 func (i *Instance) IsAlternateScreenActiveBootstrap() bool {
-	q, ok := capabilityOf[AltScreenQuerier](i.processManager)
+	q, ok := proccontract.CapabilityOf[proccontract.AltScreenQuerier](i.processManager)
 	if !ok {
 		return false
 	}
@@ -1456,7 +772,7 @@ func (i *Instance) CapturePaneContentRawContext(ctx context.Context) (streamhub.
 // legacy paint; the no-capability case never touches the pane.
 // Satisfies streamhub.FullStateSnapshotter.
 func (i *Instance) CapturePaneRedraw(ctx context.Context) (streamhub.FullStateSnapshot, bool, error) {
-	c, ok := capabilityOf[RedrawCapturer](i.pm())
+	c, ok := proccontract.CapabilityOf[proccontract.RedrawCapturer](i.pm())
 	if !ok {
 		return streamhub.FullStateSnapshot{}, false, nil
 	}
@@ -1478,7 +794,7 @@ func (i *Instance) CapturePaneRedraw(ctx context.Context) (streamhub.FullStateSn
 // SetPaneActivity forwards the hub's per-session priority class to the backend daemon when it
 // takes hints; otherwise it is a no-op. Satisfies streamhub.ActivityHinter.
 func (i *Instance) SetPaneActivity(ctx context.Context, activity qos.Activity) error {
-	h, ok := capabilityOf[PaneActivityHinter](i.pm())
+	h, ok := proccontract.CapabilityOf[proccontract.PaneActivityHinter](i.pm())
 	if !ok {
 		return nil
 	}
@@ -1488,14 +804,14 @@ func (i *Instance) SetPaneActivity(ctx context.Context, activity qos.Activity) e
 // SupportsInStreamResync reports whether ResyncInStream can splice by sequence number right now.
 // Satisfies streamhub.InStreamResyncer.
 func (i *Instance) SupportsInStreamResync() bool {
-	c, ok := capabilityOf[InStreamResyncer](i.pm())
+	c, ok := proccontract.CapabilityOf[proccontract.InStreamResyncer](i.pm())
 	return ok && i.terminalScreenReady() && c.SupportsInStreamResync()
 }
 
 // ResyncInStream captures the pane and splices a redraw plus all later output into every raw
 // output subscriber's stream, in order. Satisfies streamhub.InStreamResyncer.
 func (i *Instance) ResyncInStream(ctx context.Context) error {
-	c, ok := capabilityOf[InStreamResyncer](i.pm())
+	c, ok := proccontract.CapabilityOf[proccontract.InStreamResyncer](i.pm())
 	if !ok {
 		return streamhub.ErrSessionNotStarted
 	}
@@ -1546,7 +862,7 @@ func (i *Instance) SendPrompt(prompt string) error {
 // GetTmuxSession returns the underlying tmux session for direct access.
 // Returns nil if the session hasn't been started yet or if the backend is not tmux.
 func (i *Instance) GetTmuxSession() *tmux.TmuxSession {
-	if a, ok := capabilityOf[TmuxSessionAccessor](i.pm()); ok {
+	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.pm()); ok {
 		return a.TmuxSession()
 	}
 	return nil
@@ -1608,7 +924,7 @@ func (i *Instance) UnsubscribeControlModeUpdates(id string) {
 
 // SetTmuxSession sets the tmux session for testing purposes.
 func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
-	if a, ok := capabilityOf[TmuxSessionAccessor](i.processManager); ok {
+	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.processManager); ok {
 		a.SetTmuxSession(session)
 	}
 	i.started.Store(session != nil)
@@ -1714,7 +1030,7 @@ func (i *Instance) SendInputViaControlMode(ctx context.Context, data []byte) err
 // CanFallBackToTmuxSendKeys reports whether the pane is a real tmux session, so `tmux send-keys`
 // against a title-derived session name can reach it. False for tymux and native backends.
 func (i *Instance) CanFallBackToTmuxSendKeys() bool {
-	_, ok := capabilityOf[TmuxSessionAccessor](i.pm())
+	_, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.pm())
 	return ok
 }
 

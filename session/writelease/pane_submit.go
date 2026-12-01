@@ -26,7 +26,7 @@ const (
 // MaxInlinePromptBytes bounds how large an Instance's Prompt can be before it is
 // embedded directly (shell-quoted) into the tmux new-session command string,
 // versus written to a temp file and referenced via command substitution (see
-// promptArg in session/instance). It is also SendKeysChunked's chunk size. tmux's client/server protocol caps the entire new-session
+// promptArg in session/launch). It is also SendKeysChunked's chunk size. tmux's client/server protocol caps the entire new-session
 // command around 16KB -- measured empirically: `tmux new-session -d -s <name>
 // <command>` succeeds with a ~16KB command string and fails client-side with
 // "command too long" once the string crosses somewhere between 16000 and

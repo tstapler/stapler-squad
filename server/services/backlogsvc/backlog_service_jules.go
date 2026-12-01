@@ -2,7 +2,7 @@ package backlogsvc
 
 // backlog_service_jules.go — Epic 2.4.3: the DispatchToJules Connect
 // handler. A thin wrapper around JulesDispatchService (jules_dispatch_service.go,
-// Epic 2.2) — matching how TriggerShipPR (backlog_service_ship.go) sits
+// Epic 2.2) — matching how TriggerShipPR (steer/ship.go) sits
 // beside its own guard-clause logic rather than living inside it — so this
 // file adds no new guard logic of its own, only request validation and
 // sentinel-to-Connect-code classification. See

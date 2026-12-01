@@ -85,8 +85,8 @@ func TestStartController_RoutesToRegisteredExtensionWhenSupported(t *testing.T) 
 // that was still Running() but no longer Supported() (e.g. a live-settable
 // flag flipped mid-session) was silently dropped from the slice
 // StopController ranges over and never got StopController() called on it --
-// reintroducing "Bug 2" (see piExtension.Supported's doc comment) for the
-// generic registry, even though the built-in &i.piExtension was immune
+// reintroducing "Bug 2" (see pisession.State.Supported's doc comment) for the
+// generic registry, even though the built-in pi controller was immune
 // because it was always unconditionally included.
 //
 // This MUST fail against the pre-fix controllerExtensions() (which drops
@@ -144,7 +144,7 @@ func TestControllerExtensions_ConcurrentRegisterUnregisterRace(t *testing.T) {
 // TestControllerExtensions_MostRecentlyRegisteredWins pins the deliberate
 // precedence order controllerExtensions() documents: among extensions
 // simultaneously Supported() for the same instance, the most recently
-// registered one wins (LIFO), with the built-in &i.piExtension always last
+// registered one wins (LIFO), with the built-in pi controller always last
 // as the final fallback. Before this test existed, that ordering was an
 // accidental byproduct of the old prepend-on-match loop with nothing pinning
 // it -- a future refactor could silently flip it with no test failing.
@@ -161,8 +161,10 @@ func TestControllerExtensions_MostRecentlyRegisteredWins(t *testing.T) {
 
 	extensions := inst.controllerExtensions()
 
-	require.Len(t, extensions, 3, "both registered fakes plus the built-in piExtension fallback")
+	require.Len(t, extensions, 3, "both registered fakes plus the built-in pi fallback")
 	assert.Same(t, second, extensions[0], "most-recently-registered extension must win precedence")
 	assert.Same(t, first, extensions[1])
-	assert.Same(t, &inst.piExtension, extensions[2], "built-in piExtension must remain the final fallback")
+	builtin, ok := extensions[2].(piController)
+	require.True(t, ok, "the built-in pi controller must remain the final fallback")
+	assert.Same(t, &inst.piState, builtin.pi, "the fallback must drive this instance's pi state")
 }

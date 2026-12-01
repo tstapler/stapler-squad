@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 const archivedAsker = "uuid-archived-asker"
@@ -58,7 +59,7 @@ func newSourcesEnv(t *testing.T) *sourcesEnv {
 	require.NoError(t, err)
 	inst.UUID = archivedAsker
 	archiveNow(inst)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{inst})
 	e.svc.SetReviewQueuePoller(poller)
 	return e

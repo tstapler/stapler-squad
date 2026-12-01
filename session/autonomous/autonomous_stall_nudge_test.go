@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudectl/claudectltest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -32,7 +33,7 @@ type silentPaneProcessManager struct{ fakeSendKeysProcessManager }
 func (s *silentPaneProcessManager) HasUpdated() (bool, bool, string) { return false, false, "" }
 
 type nudgePane interface {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	recorded() []string
 }
 

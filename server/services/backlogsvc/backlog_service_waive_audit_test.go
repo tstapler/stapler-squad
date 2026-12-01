@@ -15,7 +15,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -242,34 +241,6 @@ func TestWaiveAcceptanceCriterion_should_RefuseRewaiveAndOversizedReason(t *test
 	err = f2.waive(t, t.Context(), 0, strings.Repeat("r", maxWaiverReason+1), nil)
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
-}
-
-func TestApplyTriageResultToUpdate_should_NeverStoreModelWaiver_And_RepoCarriesExistingWaiverByText(t *testing.T) {
-	t.Parallel()
-	f := newAuditFixture(t, domain.BacklogStatusInProgress)
-	require.NoError(t, f.waive(t, t.Context(), 0, "owner call", nil)) // "pending one"
-
-	// Re-triage: reorders, inserts, and the model emits a bogus waived status plus waiver metadata.
-	result := &pipeline.HeadlessTriageResult{AcceptanceCriteria: []domain.AcCriterion{
-		{Text: "brand new", Status: domain.AcStatusWaived, WaiverReason: "model says so", WaivedBy: "model"},
-		{Text: "done one", Status: domain.AcStatusDone},
-		{Text: "Pending One", Status: domain.AcStatusPending},
-	}}
-	var update backlogdto.BacklogItemUpdate
-	applyTriageResultToUpdate(result, &update)
-	_, err := f.storage.UpdateBacklogItem(domain.WithAcActor(t.Context(), domain.AcActor{Class: domain.AcActorSystem, Source: "api"}), f.itemID, update, nil)
-	require.NoError(t, err)
-
-	item, err := f.storage.GetBacklogItem(t.Context(), f.itemID)
-	require.NoError(t, err)
-	got, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-	require.NoError(t, err)
-	require.Len(t, got, 3)
-	assert.Equal(t, domain.AcStatusPending, got[0].Status, "model-emitted waiver is normalised away")
-	assert.Empty(t, got[0].WaivedBy)
-	assert.Equal(t, domain.AcStatusWaived, got[2].Status, "existing waiver follows its text to the new index")
-	assert.Equal(t, "owner call", got[2].WaiverReason)
-	assert.NotEmpty(t, got[2].WaivedBy)
 }
 
 func TestUpdateBacklogItem_should_ReturnClearedWaivers_When_CriterionTextChanges(t *testing.T) {

@@ -7,13 +7,14 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // stubDeterminer returns a fixed result so the post-Determine chain in checkSession can be
 // pinned independently of terminal detection.
 type stubDeterminer struct{ result DetectionResult }
 
-func (s stubDeterminer) Determine(*instance.Instance, string, instance.InstanceStatusInfo, detection.TerminalDetector, DeterminerOptions) DetectionResult {
+func (s stubDeterminer) Determine(*instance.Instance, string, statusmgr.InstanceStatusInfo, detection.TerminalDetector, DeterminerOptions) DetectionResult {
 	return s.result
 }
 
@@ -139,7 +140,7 @@ func TestCheckSession_Should_PreserveCharacterizedSuppressionChain_When_Refactor
 				}
 			})
 
-			poller := NewReviewQueuePoller(queue.NewReviewQueue(), newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+			poller := NewReviewQueuePoller(queue.NewReviewQueue(), newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 				"s": {IsControllerActive: tc.controllerActive},
 			}), nil)
 			poller.SetOptionsSource(func() (DeterminerOptions, RuleOptions) {

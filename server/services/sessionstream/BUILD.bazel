@@ -34,6 +34,7 @@ go_library(
         "//session/instance",
         "//session/markerstore",
         "//session/sshremote",
+        "//session/statusmgr",
         "//session/tmux",
         "//session/writelease",
         "@com_connectrpc_connect//:connect",

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/log"
@@ -171,7 +172,7 @@ func (i *Instance) PreviewBlocked() bool {
 // PreviewContext(ctx) with the loop's own cancellable ctx instead — an
 // in-flight Preview() call here previously blocked the driver goroutine from
 // ever reaching its `defer cancel()` on stop, leaking the capture-pane
-// subprocess across StopSessionDriver/Destroy().
+// subprocess across Driver().Stop/Destroy().
 func (i *Instance) Preview() (string, error) {
 	if i.PreviewBlocked() {
 		return "", nil
@@ -182,7 +183,7 @@ func (i *Instance) Preview() (string, error) {
 	// approximation reconstructed from a raw byte stream. CapturePaneContent has
 	// a 1s TTL cache (see TmuxProcessManager), so preferring it here does not add
 	// a subprocess spawn on every poll tick.
-	if _, ok := capabilityOf[CachedScreenCapturer](i.processManager); ok {
+	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](i.processManager); ok {
 		if content, err := i.processManager.CapturePaneContent(); err == nil {
 			return content, nil
 		}
@@ -224,7 +225,7 @@ func (i *Instance) CapturePaneContentFinal() (string, error) {
 // caller that cancels ctx can kill an already-running capture-pane process
 // rather than only giving up on waiting for it. Used by the SessionDriver
 // polling loop (session_driver.go), whose stop channel needs to interrupt a
-// capture already in flight so StopSessionDriver's bounded join can't stall
+// capture already in flight so Driver().Stop's bounded join can't stall
 // on a stuck subprocess — see runGatedWith's doc comment in
 // session/tmux/exec_gate.go for why the gate's own timeout doesn't cover
 // this. Falls back to the plain, non-cancellable Preview() for backends that
@@ -235,7 +236,7 @@ func (i *Instance) PreviewContext(ctx context.Context) (string, error) {
 		return "", nil
 	}
 
-	if c, ok := capabilityOf[ContextCapturer](i.processManager); ok {
+	if c, ok := proccontract.CapabilityOf[proccontract.ContextCapturer](i.processManager); ok {
 		content, err := c.CapturePaneContentContext(ctx)
 		if err == nil {
 			return content, nil
@@ -297,7 +298,7 @@ func (i *Instance) CaptureCurrentState() error {
 		return nil
 	}
 	path, err := func() (string, error) {
-		r, ok := capabilityOf[PaneCwdReporter](i.processManager)
+		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.processManager)
 		if !ok {
 			return "", nil
 		}
@@ -472,7 +473,7 @@ func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
 // syncProcessLabel tells the process manager the record's new title: tymux keys record identity
 // and daemon session names on it, so a stale label would leave the old one registered.
 func (i *Instance) syncProcessLabel(title string) {
-	if l, ok := capabilityOf[SessionLabeler](i.pm()); ok {
+	if l, ok := proccontract.CapabilityOf[proccontract.SessionLabeler](i.pm()); ok {
 		l.SetSessionLabel(title)
 	}
 }

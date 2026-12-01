@@ -202,6 +202,8 @@ func realCallerConfig() callerConfig {
 			"SessionService.steerUnderLease", "SessionService.steerInternal", "SessionService.steerAuthorized",
 			"SessionService.steerHiddenReviewViaBacklogLink", "SessionService.SteerActiveSession",
 			"SessionService.SteerInstanceGuarded", "SessionService.SteerSessionGuarded",
+			// Exported for BacklogService, so its callers are pinned too.
+			"DeliveryHandlers.SteerActiveSessionForPRFix",
 		),
 		leaseConstructors: set("Instance.TryTerminalWriteLease", "Instance.AcquireTerminalWriteLease",
 			"Slot.Try", "Slot.Acquire"),

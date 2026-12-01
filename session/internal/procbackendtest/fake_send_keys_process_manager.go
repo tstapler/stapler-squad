@@ -3,14 +3,14 @@ package procbackendtest
 import (
 	"sync"
 
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // FakeSendKeysProcessManager is a minimal live-pane ProcessManager: it reports the pane live and
 // simulates one pane change per SendKeys. It is a trimmed copy of the double in
 // session/autonomous's tests, which this package cannot import.
 type FakeSendKeysProcessManager struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	mu            sync.Mutex
 	pendingUpdate bool
 }

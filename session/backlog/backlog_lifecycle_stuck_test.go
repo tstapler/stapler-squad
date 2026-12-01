@@ -4395,7 +4395,7 @@ func TestSelfHealStuck_should_ResolveAutonomousStuck_When_ItemLeavesInProgressOr
 
 // TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview is
 // the backstop test for StuckReasonVerdictUndelivered's single-status {review}
-// anchor: resolveVerdictUndeliveredLogged (server/services/backlog_service_verdict_steer.go)
+// anchor: resolveVerdictUndeliveredLogged (server/services/backlogsvc/steer/verdict_steer.go)
 // is the point-of-success resolve, but any other way the item leaves review
 // (ships, is manually moved, etc.) must also clear the row via this sweep.
 func TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview(t *testing.T) {

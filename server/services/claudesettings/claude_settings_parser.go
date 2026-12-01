@@ -107,10 +107,15 @@ func settingsPaths(projectDir string) []settingsPath {
 // unexported there and not importable from this package.
 func resolveSettingsPathOrOriginal(path string) string {
 	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return path
+	if err == nil {
+		return resolved
 	}
-	return resolved
+	// A missing file must key the same as it did while it existed (e.g. macOS /var ->
+	// /private/var), or a deletion cannot find the rules it should revoke.
+	if dir, derr := filepath.EvalSymlinks(filepath.Dir(path)); derr == nil {
+		return filepath.Join(dir, filepath.Base(path))
+	}
+	return path
 }
 
 // ClaudeSettingsPathResult is one settings file's parse outcome: its resolved path, the

@@ -134,7 +134,7 @@ const fallbackPRBody = "## Summary\n\n_No diff description available._"
 // argument for a session, which (unlike a backlog item) has no fixed problem-statement
 // field (Post-Review Revision #1 / Task 1.3.1c).
 func sessionGoalText(inst *instance.Instance) string {
-	if goal := inst.GetSessionGoal(); goal != nil {
+	if goal := inst.Goal().Get(); goal != nil {
 		return goal.Goal
 	}
 	return ""

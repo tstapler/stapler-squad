@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/git/backend/cli"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -99,7 +100,7 @@ func TestCreateSession_RemoteTarget_GitRunsThroughBackendWithTheTargetsRunner(t 
 		}
 	}
 	require.NotNil(t, inst)
-	target, ok := inst.GetExecutionTarget().(instance.RemoteExecutionTarget)
+	target, ok := inst.GetExecutionTarget().(proccontract.RemoteExecutionTarget)
 	require.True(t, ok)
 
 	recorder.mu.Lock()

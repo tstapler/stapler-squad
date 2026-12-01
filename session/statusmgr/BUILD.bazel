@@ -1,0 +1,51 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "statusmgr",
+    srcs = [
+        "controller_manager.go",
+        "status.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/statusmgr",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//log",
+        "//session/claudectl",
+        "//session/detection",
+        "//session/domain",
+        "@com_github_puzpuzpuz_xsync_v4//:xsync",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":statusmgr",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "statusmgr_test",
+    srcs = [
+        "main_test.go",
+        "status_test.go",
+    ],
+    embed = [":statusmgr"],
+    deps = [
+        "//session/detection",
+        "//session/domain",
+        "//session/internal/sessiontest",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

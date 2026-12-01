@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/repopath"
 
@@ -178,7 +180,7 @@ func (h *Handler) dispatchForkSource(ctx context.Context, msg *sessionv1.CreateS
 			errors.New("fork_at_message must not be negative"))
 	}
 	lineCount := uint64(msg.ForkAtMessage) //#nosec G115 -- validated non-negative above
-	newUUID, forkErr := instancepkg.ForkClaudeConversation(srcPath, lineCount, filepath.Dir(srcPath))
+	newUUID, forkErr := claudeproc.ForkClaudeConversation(srcPath, lineCount, filepath.Dir(srcPath))
 	if forkErr != nil {
 		return connect.NewError(connect.CodeInternal,
 			fmt.Errorf("fork conversation failed: %w", forkErr))
@@ -474,7 +476,7 @@ func (h *Handler) CreateSession(
 		// req.Msg.Title — since that's what TymuxSessionOverrides/StreamHubSessionOverrides are
 		// keyed by (see config.Config.TymuxSessionOverrides's doc comment and
 		// tmuxSessionNameForStreamPath's identical derivation in connectrpc_websocket.go).
-		Backend: instancepkg.ResolveSessionBackendForTitle(cfg, req.Msg.Title, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, req.Msg.Title, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())),
 		// Tags is a direct passthrough of req.Msg.Tags (Task 2.3.1c) -- set once, synchronously,
 		// at construction time, like Title/Path. This exists so MCP's create_session/
 		// create_session_for_pr can apply "source:mcp"/PR-derived tags before the async

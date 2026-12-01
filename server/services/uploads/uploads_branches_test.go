@@ -165,7 +165,7 @@ func TestSanitizeFilename_Branches(t *testing.T) {
 		longExt:                         longExt[:100],
 		"dir/":                          "dir",
 		"/":                             "_",
-		strings.Repeat("é", 80) + ".go": (strings.Repeat("é", 80) + ".go")[:97] + ".go",
+		strings.Repeat("é", 80) + ".go": strings.Repeat("é", 48) + ".go",
 	}
 	for in, want := range cases {
 		if got := sanitizeFilename(in); got != want {

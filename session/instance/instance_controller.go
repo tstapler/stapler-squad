@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/analytics"
 	"github.com/tstapler/stapler-squad/session/claudectl"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -59,8 +60,8 @@ func (i *Instance) StartController() error {
 	i.mu.Unlock()
 
 	// Bail out if the instance was destroyed before we got here. This closes the
-	// same TOCTOU window driverMu/driverDestroyed closes for StartSessionDriver
-	// (see the doc comment on driverMu in instance.go): CreateSession's async
+	// same TOCTOU window the driver slot's destroyed mark closes for StartSessionDriver
+	// (see the doc comment on mu in driverrun.State): CreateSession's async
 	// init goroutine can call StartController well after the RPC returned, racing
 	// a fast-following DeleteSession's Destroy(). Destroy() sets i.destroyed
 	// before calling StopController, so if it's already set here Destroy() either
@@ -94,7 +95,7 @@ func (i *Instance) StartController() error {
 		})
 		i.FireLifecycleEvent(domain.EventExited, "pty-eof")
 
-		if IsStaleResumeExit(i.Program, exitContent) {
+		if claudeproc.IsStaleResumeExit(i.Program, exitContent) {
 			go i.recoverFromStaleResume()
 		}
 	})
@@ -214,10 +215,8 @@ func (i *Instance) SetControllerForTest(c *claudectl.ClaudeController) {
 // Supported() re-checks it live. If a user disables the flag while a pi
 // session's PiStatusSource is still running, re-checking the flag here
 // would route to the Claude-controller branch instead and never call
-// Stop() on the still-live PiStatusSource — a goroutine/subprocess leak, and
-// a violation of SetPiSessionID's documented invariant that Restart's
-// unlocked i.piSession access is safe because Stop() has already joined the
-// only writer goroutine. The flag should only gate whether a NEW
+// Stop() on the still-live PiStatusSource — a goroutine/subprocess leak that
+// keeps writing the pi session ID. The flag should only gate whether a NEW
 // PiStatusSource gets started (StartController); an already-running one must
 // always be stoppable regardless of the flag's current value.
 func (i *Instance) StopController() {

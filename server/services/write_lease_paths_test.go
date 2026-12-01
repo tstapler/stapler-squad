@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -71,7 +72,7 @@ func writeToSessionReq(id string) *connect.Request[sessionv1.WriteToSessionReque
 
 func newLeaseTerminalService(t *testing.T, insts ...*instance.Instance) *sessionstream.TerminalService {
 	t.Helper()
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances(insts)
 	ts := sessionstream.NewTerminalService()
 	ts.SetPoller(poller)
