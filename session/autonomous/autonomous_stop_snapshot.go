@@ -80,16 +80,16 @@ func (s instanceStopSource) Status() (detection.DetectedStatus, string) {
 	return s.controller.GetCurrentStatus()
 }
 func (s instanceStopSource) LastActivity() time.Time { return s.inst.LastMeaningfulOutputTime() }
-func (s instanceStopSource) TmuxAlive() bool         { return s.inst.TmuxAlive() }
+func (s instanceStopSource) TmuxAlive() bool         { return s.inst.Terminal().TmuxAlive() }
 func (s instanceStopSource) ControllerActive() bool {
 	return s.controller != nil && s.controller.IsStarted()
 }
 func (s instanceStopSource) PaneExit() (bool, int) {
-	dead, code, _ := s.inst.PaneExitInfo()
+	dead, code, _ := s.inst.Terminal().PaneExitInfo()
 	return dead, code
 }
 func (s instanceStopSource) Tail(ctx context.Context) (string, error) {
-	return s.inst.PreviewContext(ctx)
+	return s.inst.Terminal().PreviewContext(ctx)
 }
 
 // bucketFor folds a detector result into the few classes the classifier needs.

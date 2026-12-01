@@ -48,7 +48,7 @@ func (i *Instance) AcquireTerminalWriteLease(ctx context.Context, writer string,
 // this instance's name is still stamped with this instance's UUID
 // (ce71ad1a). A no-op for non-tmux backends.
 func (i *Instance) VerifyPaneOwner(ctx context.Context) error {
-	if i.GetTmuxSession() == nil {
+	if i.Terminal().GetTmuxSession() == nil {
 		return nil
 	}
 	return VerifyPaneOwnershipBeforeWrite(ctx, i)

@@ -40,7 +40,7 @@ func capturePaneParamsFor(inst *instance.Instance, writer access.TerminalWriter,
 		cpt: capturePaneTarget{
 			sessionID:        "ro-test",
 			tmuxSessionName:  "ro-test-tmux",
-			target:           inst,
+			target:           inst.Terminal(),
 			effectiveManaged: managed,
 		},
 	}
