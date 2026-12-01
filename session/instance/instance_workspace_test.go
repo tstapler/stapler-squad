@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 
 	"github.com/stretchr/testify/assert"
@@ -167,7 +168,7 @@ func TestTryExtractConversationUUID_PathFallbackRepopulatesAfterClear(t *testing
 	projectPath := "/fake/project/path"
 	const conversationUUID = "550e8400-e29b-41d4-a716-446655440000"
 
-	projectDir := filepath.Join(tempHome, ".claude", "projects", ClaudeProjectDirName(projectPath))
+	projectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(projectPath))
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
 	jsonlPath := filepath.Join(projectDir, conversationUUID+".jsonl")
 	require.NoError(t, os.WriteFile(jsonlPath, []byte(`{"type":"user"}`+"\n"), 0o644))
@@ -175,7 +176,7 @@ func TestTryExtractConversationUUID_PathFallbackRepopulatesAfterClear(t *testing
 	inst := &Instance{
 		Title:           "test-path-fallback-repopulate",
 		Path:            projectPath,
-		historyDetector: NewHistoryFileDetectorWithHomeDir(nil, tempHome),
+		historyDetector: claudeproc.NewHistoryFileDetectorWithHomeDir(nil, tempHome),
 		// Simulates the state right after a cold restore clears the old ID —
 		// no live tmux pane, so the fast path is skipped and DetectByPath runs.
 		claudeExtension: claudeExtension{claudeSession: &domain.ClaudeSessionData{ConversationUUID: ""}},

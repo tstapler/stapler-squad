@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
 
@@ -30,20 +31,20 @@ func enrichWaitUntil(t *testing.T, cond func() bool) {
 	require.Eventually(t, cond, 5*time.Second, time.Millisecond)
 }
 
-func okInfo() *instance.WorktreeInfo {
-	return &instance.WorktreeInfo{GitHubOwner: "o", GitHubRepo: "r"}
+func okInfo() *repopath.WorktreeInfo {
+	return &repopath.WorktreeInfo{GitHubOwner: "o", GitHubRepo: "r"}
 }
 
 // startEnricher builds and starts an enricher. When register is true it is also
 // the process-wide enricher until the test ends; callers must not use t.Parallel.
-func startEnricher(t *testing.T, cfg instance.WorktreeEnricherConfig, register bool) *instance.WorktreeEnricher {
+func startEnricher(t *testing.T, cfg repopath.WorktreeEnricherConfig, register bool) *repopath.WorktreeEnricher {
 	t.Helper()
-	e := instance.NewWorktreeEnricher(cfg)
+	e := repopath.NewWorktreeEnricher(cfg)
 	e.Start(context.Background())
 	t.Cleanup(e.Stop)
 	if register {
-		instance.SetWorktreeEnricher(e)
-		t.Cleanup(func() { instance.SetWorktreeEnricher(nil) })
+		repopath.SetWorktreeEnricher(e)
+		t.Cleanup(func() { repopath.SetWorktreeEnricher(nil) })
 	}
 	return e
 }
@@ -75,7 +76,7 @@ func ghOwner(i *instance.Instance) string { return i.Snapshot().GitHub.GitHubOwn
 func TestLoad_PausesMissingWorktreeOnAllPaths(t *testing.T) {
 	for _, withEnricher := range []bool{false, true} {
 		if withEnricher {
-			startEnricher(t, instance.WorktreeEnricherConfig{Probe: func(string) (*instance.WorktreeInfo, error) { select {} }}, true)
+			startEnricher(t, repopath.WorktreeEnricherConfig{Probe: func(string) (*repopath.WorktreeInfo, error) { select {} }}, true)
 		}
 		data := loadData("gone", "/repo", domain.Active, "/gone/worktree")
 
@@ -101,10 +102,10 @@ func TestLoad_PausesMissingWorktreeOnAllPaths(t *testing.T) {
 func TestLoadInstances_BlockedProbeDoesNotStallLoad(t *testing.T) {
 	release := make(chan struct{})
 	var stuckProbes atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Workers: 2, Deadline: 20 * time.Millisecond, BackoffMin: time.Hour,
 		AfterFunc: func(time.Duration, func()) {},
-		Probe: func(path string) (*instance.WorktreeInfo, error) {
+		Probe: func(path string) (*repopath.WorktreeInfo, error) {
 			if path == "/stuck" {
 				stuckProbes.Add(1)
 				<-release
@@ -165,10 +166,10 @@ func TestLoadInstances_BlockedProbeDoesNotStallLoad(t *testing.T) {
 // Stuck paths cannot exhaust the worker pool.
 func TestWorktreeEnricher_StuckPathsDoNotStarveHealthyOnes(t *testing.T) {
 	release := make(chan struct{})
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Workers: 2, Deadline: 20 * time.Millisecond, BackoffMin: time.Hour,
 		AfterFunc: func(time.Duration, func()) {},
-		Probe: func(path string) (*instance.WorktreeInfo, error) {
+		Probe: func(path string) (*repopath.WorktreeInfo, error) {
 			if path[1] == 's' {
 				<-release
 			}
@@ -193,10 +194,10 @@ func TestWorktreeEnricher_RetryJoinsBlockedProbe(t *testing.T) {
 	clock := &enrichClock{}
 	var probes, afterCalls atomic.Int32
 	var retry atomic.Pointer[func()]
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Deadline: 20 * time.Millisecond, BackoffMin: time.Second, Now: clock.Now,
 		AfterFunc: func(_ time.Duration, f func()) { afterCalls.Add(1); retry.Store(&f) },
-		Probe:     func(string) (*instance.WorktreeInfo, error) { probes.Add(1); <-release; return okInfo(), nil },
+		Probe:     func(string) (*repopath.WorktreeInfo, error) { probes.Add(1); <-release; return okInfo(), nil },
 	}, false)
 	t.Cleanup(func() { close(release) })
 
@@ -215,10 +216,10 @@ func TestWorktreeEnricher_NoDoubleRetryChain(t *testing.T) {
 	release := make(chan struct{})
 	clock := &enrichClock{}
 	var afterCalls atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Deadline: 20 * time.Millisecond, BackoffMin: time.Second, Now: clock.Now,
 		AfterFunc: func(time.Duration, func()) { afterCalls.Add(1) },
-		Probe:     func(string) (*instance.WorktreeInfo, error) { <-release; return okInfo(), nil },
+		Probe:     func(string) (*repopath.WorktreeInfo, error) { <-release; return okInfo(), nil },
 	}, false)
 	t.Cleanup(func() { close(release) })
 
@@ -234,10 +235,10 @@ func TestWorktreeEnricher_NoDoubleRetryChain(t *testing.T) {
 func TestWorktreeEnricher_BackoffSuppressesEarlyRetry(t *testing.T) {
 	release := make(chan struct{})
 	clock := &enrichClock{}
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Deadline: 20 * time.Millisecond, BackoffMin: time.Hour, Now: clock.Now,
 		AfterFunc: func(time.Duration, func()) {},
-		Probe:     func(string) (*instance.WorktreeInfo, error) { <-release; return okInfo(), nil },
+		Probe:     func(string) (*repopath.WorktreeInfo, error) { <-release; return okInfo(), nil },
 	}, false)
 	t.Cleanup(func() { close(release) })
 	e.Request("/p")
@@ -263,7 +264,7 @@ func TestWorktreeEnricher_SlowReadinessReleasesWorker(t *testing.T) {
 	blocked, release, fast := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	deadline := make(chan time.Time, 1)
 	var probes atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Workers: 1,
 		Ready: func(path string) bool {
 			if path == "/slow" {
@@ -275,7 +276,7 @@ func TestWorktreeEnricher_SlowReadinessReleasesWorker(t *testing.T) {
 		},
 		Timer:     func(time.Duration) (<-chan time.Time, func()) { return deadline, func() {} },
 		AfterFunc: func(time.Duration, func()) {},
-		Probe:     func(string) (*instance.WorktreeInfo, error) { probes.Add(1); close(fast); return okInfo(), nil },
+		Probe:     func(string) (*repopath.WorktreeInfo, error) { probes.Add(1); close(fast); return okInfo(), nil },
 	}, false)
 	t.Cleanup(func() { close(release) })
 	e.Request("/slow")
@@ -291,7 +292,7 @@ func TestWorktreeEnricher_StopWhileReadyPreventsProbe(t *testing.T) {
 	t.Parallel()
 	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var probes atomic.Int32
-	e := instance.NewWorktreeEnricher(instance.WorktreeEnricherConfig{Ready: func(string) bool { close(entered); <-release; return true }, Probe: func(string) (*instance.WorktreeInfo, error) { probes.Add(1); return okInfo(), nil }})
+	e := repopath.NewWorktreeEnricher(repopath.WorktreeEnricherConfig{Ready: func(string) bool { close(entered); <-release; return true }, Probe: func(string) (*repopath.WorktreeInfo, error) { probes.Add(1); return okInfo(), nil }})
 	go func() { defer close(returned); _, _ = e.ProbeForTest("/protected") }()
 	waitEnrichmentSignal(t, entered)
 	e.Stop()
@@ -305,7 +306,7 @@ func TestWorktreeEnricher_UnparkDuringReadiness(t *testing.T) {
 	checked, release := make(chan struct{}), make(chan struct{})
 	var ready atomic.Bool
 	var calls atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Ready: func(string) bool {
 			allowed := ready.Load()
 			if calls.Add(1) == 1 {
@@ -314,7 +315,7 @@ func TestWorktreeEnricher_UnparkDuringReadiness(t *testing.T) {
 			}
 			return allowed
 		},
-		Probe: func(string) (*instance.WorktreeInfo, error) { return okInfo(), nil },
+		Probe: func(string) (*repopath.WorktreeInfo, error) { return okInfo(), nil },
 	}, false)
 	e.Request("/protected/repo")
 	waitEnrichmentSignal(t, checked)
@@ -329,9 +330,9 @@ func TestWorktreeEnricher_ConsentGateIntegration(t *testing.T) {
 	saved := false
 	gate := tcc.NewConsentGate(func(string) tcc.Result { return tcc.Result{Protected: true, Root: "/protected"} }, nil, func(string) error { saved = true; return nil })
 	var probes atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Ready: gate.Ready,
-		Probe: func(string) (*instance.WorktreeInfo, error) {
+		Probe: func(string) (*repopath.WorktreeInfo, error) {
 			require.True(t, saved)
 			probes.Add(1)
 			return okInfo(), nil
@@ -352,9 +353,9 @@ func TestWorktreeEnricher_ConsentGateIntegration(t *testing.T) {
 func TestWorktreeEnricher_ParkedPathWaitsForUnpark(t *testing.T) {
 	var ready atomic.Bool
 	var probes, readyChecks atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Ready: func(string) bool { readyChecks.Add(1); return ready.Load() },
-		Probe: func(string) (*instance.WorktreeInfo, error) { probes.Add(1); return okInfo(), nil },
+		Probe: func(string) (*repopath.WorktreeInfo, error) { probes.Add(1); return okInfo(), nil },
 	}, false)
 	e.Request("/parked")
 	e.Request("/parked2")
@@ -371,17 +372,17 @@ func TestWorktreeEnricher_StopCancelsRetriesAndDeregisters(t *testing.T) {
 	release := make(chan struct{})
 	var probes atomic.Int32
 	var retry atomic.Pointer[func()]
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Deadline: 20 * time.Millisecond, BackoffMin: time.Second,
 		AfterFunc: func(_ time.Duration, f func()) { retry.Store(&f) },
-		Probe:     func(string) (*instance.WorktreeInfo, error) { probes.Add(1); <-release; return okInfo(), nil },
+		Probe:     func(string) (*repopath.WorktreeInfo, error) { probes.Add(1); <-release; return okInfo(), nil },
 	}, true)
 	t.Cleanup(func() { close(release) })
 	e.Request("/p")
 	enrichWaitUntil(t, func() bool { return e.Stats().TimedOut == 1 })
 
-	instance.StopWorktreeEnricher()
-	require.Nil(t, instance.ActiveWorktreeEnricher())
+	repopath.StopWorktreeEnricher()
+	require.Nil(t, repopath.ActiveWorktreeEnricher())
 	(*retry.Load())()
 	e.Request("/new")
 	require.Equal(t, 0, e.QueuePendingForTest(), "stopped enricher accepts no work")
@@ -390,9 +391,9 @@ func TestWorktreeEnricher_StopCancelsRetriesAndDeregisters(t *testing.T) {
 
 func TestWorktreeEnricher_CountsProbeErrorsAndExpiresResults(t *testing.T) {
 	clock := &enrichClock{}
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Now: clock.Now, ResultTTL: time.Minute,
-		Probe: func(string) (*instance.WorktreeInfo, error) { return nil, errors.New("boom") },
+		Probe: func(string) (*repopath.WorktreeInfo, error) { return nil, errors.New("boom") },
 	}, false)
 	e.Request("/e")
 	enrichWaitUntil(t, func() bool { return e.Stats().Completed == 1 })
@@ -407,9 +408,9 @@ func TestWorktreeEnricher_CountsProbeErrorsAndExpiresResults(t *testing.T) {
 
 // A cached probe error is never applied to the instance.
 func TestLoad_CachedErrorResultLeavesInstanceUntouched(t *testing.T) {
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
-		Probe: func(string) (*instance.WorktreeInfo, error) {
-			return &instance.WorktreeInfo{GitHubOwner: "x", GitHubRepo: "y"}, errors.New("boom")
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
+		Probe: func(string) (*repopath.WorktreeInfo, error) {
+			return &repopath.WorktreeInfo{GitHubOwner: "x", GitHubRepo: "y"}, errors.New("boom")
 		},
 	}, true)
 	e.Request("/err")
@@ -422,8 +423,8 @@ func TestLoad_CachedErrorResultLeavesInstanceUntouched(t *testing.T) {
 // A cached "no .git" result must not be applied: a recreated worktree within the
 // TTL would otherwise flip a persisted IsWorktree to false.
 func TestLoad_CachedEmptyDetectionIsNotApplied(t *testing.T) {
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
-		Probe: func(string) (*instance.WorktreeInfo, error) { return &instance.WorktreeInfo{}, nil },
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
+		Probe: func(string) (*repopath.WorktreeInfo, error) { return &repopath.WorktreeInfo{}, nil },
 	}, true)
 	e.Request("/gone")
 	enrichWaitUntil(t, func() bool { _, ok := e.Result("/gone"); return ok })
@@ -436,9 +437,9 @@ func TestLoad_CachedEmptyDetectionIsNotApplied(t *testing.T) {
 
 func TestWorktreeEnricher_EvictsOldestBeyondCap(t *testing.T) {
 	clock := &enrichClock{}
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Workers: 1, MaxResults: 2, Now: clock.Now,
-		Probe: func(string) (*instance.WorktreeInfo, error) { return okInfo(), nil },
+		Probe: func(string) (*repopath.WorktreeInfo, error) { return okInfo(), nil },
 	}, false)
 	for _, p := range []string{"/1", "/2", "/3"} {
 		e.Request(p)
@@ -454,8 +455,8 @@ func TestWorktreeEnricher_EvictsOldestBeyondCap(t *testing.T) {
 
 func TestWorktreeEnricher_PanickingProbeBecomesErrorResult(t *testing.T) {
 	var calls atomic.Int32
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
-		Probe: func(path string) (*instance.WorktreeInfo, error) {
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
+		Probe: func(path string) (*repopath.WorktreeInfo, error) {
 			if path == "/boom" {
 				panic("bad probe")
 			}
@@ -479,7 +480,7 @@ func TestWorktreeEnricher_RetriesOfStuckPathsAreCapped(t *testing.T) {
 	clock := &enrichClock{}
 	var mu sync.Mutex
 	var fire []chan time.Time
-	e := startEnricher(t, instance.WorktreeEnricherConfig{
+	e := startEnricher(t, repopath.WorktreeEnricherConfig{
 		Workers: 2, BackoffMin: time.Second, Now: clock.Now,
 		AfterFunc: func(time.Duration, func()) {},
 		Timer: func(time.Duration) (<-chan time.Time, func()) {
@@ -489,7 +490,7 @@ func TestWorktreeEnricher_RetriesOfStuckPathsAreCapped(t *testing.T) {
 			mu.Unlock()
 			return c, func() {}
 		},
-		Probe: func(string) (*instance.WorktreeInfo, error) { <-release; return okInfo(), nil },
+		Probe: func(string) (*repopath.WorktreeInfo, error) { <-release; return okInfo(), nil },
 	}, false)
 	t.Cleanup(func() { close(release) })
 	timers := func() []chan time.Time { mu.Lock(); defer mu.Unlock(); return append([]chan time.Time(nil), fire...) }

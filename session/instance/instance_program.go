@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -111,10 +112,10 @@ type HistoryAdapter interface {
 	CanHandle(program string) bool
 
 	// Import reads this CLI's native format and returns canonical turns.
-	Import(ctx context.Context, inst *Instance) ([]CanonicalTurn, error)
+	Import(ctx context.Context, inst *Instance) ([]canonical.CanonicalTurn, error)
 
 	// Export writes canonical turns into this CLI's native format so it can resume.
-	Export(ctx context.Context, turns []CanonicalTurn, inst *Instance) error
+	Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *Instance) error
 }
 
 // HistoryAdapterRegistry resolves a program string to the first adapter whose CanHandle

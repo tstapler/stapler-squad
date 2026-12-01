@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -75,10 +76,12 @@ type noopHistoryAdapter struct{}
 
 func (noopHistoryAdapter) Name() string          { return "noop" }
 func (noopHistoryAdapter) CanHandle(string) bool { return false }
-func (noopHistoryAdapter) Import(context.Context, *Instance) ([]CanonicalTurn, error) {
+func (noopHistoryAdapter) Import(context.Context, *Instance) ([]canonical.CanonicalTurn, error) {
 	return nil, nil
 }
-func (noopHistoryAdapter) Export(context.Context, []CanonicalTurn, *Instance) error { return nil }
+func (noopHistoryAdapter) Export(context.Context, []canonical.CanonicalTurn, *Instance) error {
+	return nil
+}
 
 type noopDriverControl struct{}
 

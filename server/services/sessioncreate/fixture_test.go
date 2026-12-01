@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/summaries"
@@ -91,7 +92,7 @@ func newFixture(t *testing.T) *fixture {
 		Autonomy:          func() *autonomysvc.AutonomousOrchestrationService { return nil },
 		SSHClientPool:     sshtransport.NewSSHClientPool,
 		GitBackend:        func() backend.Backend { return nil },
-		GitHubResolver:    func() GitHubResolver { return instance.ResolveGitHubInputCtxWithHosts },
+		GitHubResolver:    func() GitHubResolver { return repopath.ResolveGitHubInputCtxWithHosts },
 		ResolutionTimeout: func() time.Duration { return time.Minute },
 		MCPServerURL:      func() string { return "" },
 		WorkflowNames:     func() map[string]string { return nil },

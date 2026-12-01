@@ -12,8 +12,11 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"connectrpc.com/connect"
 	"github.com/tstapler/stapler-squad/config"
@@ -176,7 +179,7 @@ func (h *Handler) dispatchForkSource(ctx context.Context, msg *sessionv1.CreateS
 			errors.New("fork_at_message must not be negative"))
 	}
 	lineCount := uint64(msg.ForkAtMessage) //#nosec G115 -- validated non-negative above
-	newUUID, forkErr := instancepkg.ForkClaudeConversation(srcPath, lineCount, filepath.Dir(srcPath))
+	newUUID, forkErr := claudeproc.ForkClaudeConversation(srcPath, lineCount, filepath.Dir(srcPath))
 	if forkErr != nil {
 		return connect.NewError(connect.CodeInternal,
 			fmt.Errorf("fork conversation failed: %w", forkErr))
@@ -288,7 +291,7 @@ func (h *Handler) CreateSession(
 		resolvedPath = restartSourcePath
 	}
 	branch := req.Msg.Branch
-	var gitHubRef *instancepkg.GitHubRef
+	var gitHubRef *repopath.GitHubRef
 	var clonedRepoPath string
 
 	// Union statically-configured hosts with hosts from dynamically-added
@@ -308,7 +311,7 @@ func (h *Handler) CreateSession(
 	// background goroutine patches them in via Instance.SetGitHubResolution
 	// once the clone completes, before Start() runs. Epic 2.2 will fold this
 	// into the full named Background Resolution Pipeline.
-	deferredGitHubURL := instancepkg.IsGitHubURLWithHosts(req.Msg.Path, enterpriseHosts)
+	deferredGitHubURL := repopath.IsGitHubURLWithHosts(req.Msg.Path, enterpriseHosts)
 	if deferredGitHubURL {
 		log.Info("[CreateSession] detected GitHub URL, deferring resolution to background", "path", req.Msg.Path)
 	}
@@ -363,11 +366,11 @@ func (h *Handler) CreateSession(
 		initialPrompt += h.d.WorkspacePeersBlock(ctx, resolvedPath)
 	}
 
-	// auto_approve is representable-but-invalid for an agent yoloFlagFor can't inject a
+	// auto_approve is representable-but-invalid for an agent programkind.YoloFlagFor can't inject a
 	// bypass flag for -- the Omnibar UI disables the checkbox client-side, but that's not
 	// a guarantee for other RPC callers (MCP tools, scripts, curl), so the invariant is
 	// enforced here too rather than left purely client-enforced.
-	if req.Msg.AutoApprove && !instancepkg.AutoApproveSupported(program) {
+	if req.Msg.AutoApprove && !programkind.AutoApproveSupported(program) {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
 			fmt.Errorf("auto_approve is not supported for program %q", program))
 	}

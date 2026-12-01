@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
@@ -245,7 +246,7 @@ func TestCreateCheckpoint_TitleEscapingConfigDir_RejectsContainment(t *testing.T
 
 	workspace := t.TempDir()
 	const convUUID = "conv-checkpoint-escape-test"
-	projectDir := filepath.Join(fakeHome, ".claude", "projects", ClaudeProjectDirName(workspace))
+	projectDir := filepath.Join(fakeHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
 	// An empty (but present) transcript file makes ClaudeAdapter.Import succeed
 	// with zero turns -- enough to drive execution into the cpDir/containment

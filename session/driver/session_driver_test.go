@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
@@ -713,7 +714,7 @@ func TestRunSessionDriver_persistedInitialPromptSentAt_skipsResend(t *testing.T)
 func TestParseClaudeSessionID_json(t *testing.T) {
 	t.Parallel()
 	output := `{"result":"ok","session_id":"abc-123","total_cost_usd":0.003}`
-	got := instance.ParseClaudeSessionID(output)
+	got := claudeproc.ParseClaudeSessionID(output)
 	if got != "abc-123" {
 		t.Errorf("parseClaudeSessionID() = %q, want %q", got, "abc-123")
 	}
@@ -723,7 +724,7 @@ func TestParseClaudeSessionID_json(t *testing.T) {
 func TestParseClaudeSessionID_streamJson(t *testing.T) {
 	t.Parallel()
 	output := `{"type":"system","subtype":"init","data":{"session_id":"xyz-789"}}`
-	got := instance.ParseClaudeSessionID(output)
+	got := claudeproc.ParseClaudeSessionID(output)
 	if got != "xyz-789" {
 		t.Errorf("parseClaudeSessionID() = %q, want %q", got, "xyz-789")
 	}
@@ -732,7 +733,7 @@ func TestParseClaudeSessionID_streamJson(t *testing.T) {
 // TestParseClaudeSessionID_empty verifies empty string returns "".
 func TestParseClaudeSessionID_empty(t *testing.T) {
 	t.Parallel()
-	got := instance.ParseClaudeSessionID("")
+	got := claudeproc.ParseClaudeSessionID("")
 	if got != "" {
 		t.Errorf("parseClaudeSessionID(\"\") = %q, want empty string", got)
 	}
@@ -742,7 +743,7 @@ func TestParseClaudeSessionID_empty(t *testing.T) {
 func TestParseClaudeSessionID_noSessionId(t *testing.T) {
 	t.Parallel()
 	output := `{"result":"ok","cost":0.003}`
-	got := instance.ParseClaudeSessionID(output)
+	got := claudeproc.ParseClaudeSessionID(output)
 	if got != "" {
 		t.Errorf("parseClaudeSessionID(%q) = %q, want empty string", output, got)
 	}

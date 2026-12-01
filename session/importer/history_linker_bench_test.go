@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -36,7 +37,7 @@ func (p slowPanePM) GetPanePID() (int32, error) {
 func BenchmarkHistoryLinker_CorrelateParallel(b *testing.B) {
 	const n = 64
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, b.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, b.TempDir()), nil)
 	insts := make([]*instance.Instance, 0, n)
 	for i := 0; i < n; i++ {
 		title := "bench-" + string(rune('a'+i%26)) + string(rune('a'+i/26))

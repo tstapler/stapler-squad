@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	_ "modernc.org/sqlite" // Pure Go SQLite driver
@@ -70,7 +71,7 @@ func TestPortSessionHistory_ClaudeToAgy(t *testing.T) {
 	workspace := "/home/test/myproject"
 
 	// Create Claude projects directory and mock transcript using ClaudeProjectDirName
-	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(workspace))
+	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	err := os.MkdirAll(claudeProjectDir, 0700)
 	if err != nil {
 		t.Fatalf("failed to create claude projects dir: %v", err)
@@ -246,7 +247,7 @@ func TestPortSessionHistory_ClaudeToOpencode(t *testing.T) {
 	uuid := "550e8400-e29b-41d4-a716-446655440001"
 	workspace := "/home/test/opencode_project"
 
-	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(workspace))
+	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	err := os.MkdirAll(claudeProjectDir, 0700)
 	if err != nil {
 		t.Fatalf("failed to create claude projects dir: %v", err)
@@ -422,7 +423,7 @@ func TestPortSessionHistory_AgyToClaude(t *testing.T) {
 
 	// Assertions
 	// 1. Check Claude transcript file
-	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(workspace))
+	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	claudeLogPath := filepath.Join(claudeProjectDir, uuid+".jsonl")
 	if _, err := os.Stat(claudeLogPath); os.IsNotExist(err) {
 		t.Fatalf("claude log file does not exist at %s", claudeLogPath)
@@ -484,7 +485,7 @@ func TestPortSessionHistory_LiveClaude(t *testing.T) {
 	// inst.Path determines the Claude project dir via ClaudeProjectDirName.
 	// Copy the live file into the path the adapter will compute so it can be found.
 	instWorkspacePath := "/home/tstapler/Programming/stapler-squad"
-	tempProjectsDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(instWorkspacePath))
+	tempProjectsDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(instWorkspacePath))
 	if err := os.MkdirAll(tempProjectsDir, 0700); err != nil {
 		t.Fatalf("failed to create temp projects dir: %v", err)
 	}
@@ -624,7 +625,7 @@ func TestPortSessionHistory_LiveAgy(t *testing.T) {
 	}
 
 	// Assert Claude transcript is written using ClaudeProjectDirName
-	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(workspace))
+	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	claudeLogPath := filepath.Join(claudeProjectDir, liveSessionUUID+".jsonl")
 
 	if _, err := os.Stat(claudeLogPath); os.IsNotExist(err) {
@@ -670,7 +671,7 @@ func TestPortClaudeToAgy_SchemaMatchesRealDB(t *testing.T) {
 	workspace := "/home/test/schemaproject"
 
 	// Write a minimal Claude JSONL fixture.
-	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(workspace))
+	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	if err := os.MkdirAll(claudeProjectDir, 0700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -762,7 +763,7 @@ func TestPortSessionHistory_WithInhibitionEngineRedaction(t *testing.T) {
 	uuid := "770e8400-e29b-41d4-a716-446655440000"
 	workspace := "/home/test/secretproject"
 
-	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", instance.ClaudeProjectDirName(workspace))
+	claudeProjectDir := filepath.Join(tempHome, ".claude", "projects", claudeproc.ClaudeProjectDirName(workspace))
 	if err := os.MkdirAll(claudeProjectDir, 0700); err != nil {
 		t.Fatalf("failed to create claude projects dir: %v", err)
 	}

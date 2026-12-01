@@ -30,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
 
@@ -440,8 +441,8 @@ func (s *BacklogService) UpdateBacklogItem(
 		// local repo-name cross-check would close part of this without a
 		// network call, but is new capability (resolving the item's git
 		// remote), not a quick fix — tracked as a follow-up.
-		ref, parseErr := instance.ParseGitHubURL(prURL)
-		if parseErr != nil || ref.Type != instance.GitHubRefTypePR {
+		ref, parseErr := repopath.ParseGitHubURL(prURL)
+		if parseErr != nil || ref.Type != repopath.GitHubRefTypePR {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("pr_url is not a recognizable GitHub PR URL: %v", parseErr))
 		}
@@ -1001,9 +1002,9 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
 	// Gather the guard inputs (review verdict, unshipped code, unresolved
 	// blockers) so TransitionGuard can evaluate its business rules. A PrURL alone
-	// is not proof the code shipped, so buildGuardInput verifies the most recent
+	// is not proof the code shipped, so BuildGuardInput verifies the most recent
 	// work session's commit is an ancestor of main when moving to done.
-	guardInput, blockersErr := s.buildGuardInput(ctx, item, to, "TransitionBacklogItemStatus")
+	guardInput, blockersErr := s.BuildGuardInput(ctx, item, to, "TransitionBacklogItemStatus")
 	if blockersErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check unresolved blockers: %w", blockersErr))
 	}

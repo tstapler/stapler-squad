@@ -27,10 +27,12 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -928,7 +930,7 @@ func scanAndLinkPRURL(inst *instance.Instance, sentInitial bool, seen scannedPRU
 // attachScannedPRURL attaches prURL only when its host, owner and repo equal the
 // session's resolved ones; a session without a resolved repo attaches nothing.
 func attachScannedPRURL(inst *instance.Instance, prURL string) {
-	parsed, err := instance.ParseGitHubURL(prURL)
+	parsed, err := repopath.ParseGitHubURL(prURL)
 	if err != nil {
 		return
 	}
@@ -1208,7 +1210,7 @@ func scanTerminalForPushedPRURLs(output string) []string {
 		if strings.ContainsAny(word, " \t") || !strings.Contains(word, "github.com/") || !strings.Contains(word, "/pull/") {
 			continue
 		}
-		if ref, err := instance.ParseGitHubURL(word); err == nil && ref.PRNumber > 0 {
+		if ref, err := repopath.ParseGitHubURL(word); err == nil && ref.PRNumber > 0 {
 			urls = append(urls, word)
 		}
 	}
@@ -1232,7 +1234,7 @@ func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 	if err != nil || output == "" {
 		return
 	}
-	uuid := instance.ParseClaudeSessionID(output)
+	uuid := claudeproc.ParseClaudeSessionID(output)
 	if uuid == "" {
 		return
 	}

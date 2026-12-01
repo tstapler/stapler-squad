@@ -18,6 +18,7 @@ go_library(
         "//log",
         "//session/domain",
         "//session/instance",
+        "//session/repopath",
         "//tools/bzl/ent",
         "//tools/bzl/ent:backlogitem",
         "//tools/bzl/ent:itemsession",
