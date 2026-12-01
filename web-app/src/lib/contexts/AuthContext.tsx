@@ -18,6 +18,7 @@ import {
   AuthStatusError,
   type LoginMethod,
 } from "@/lib/auth/passkey";
+import { openAuthChannel, type AuthChannel } from "@/lib/auth/authChannel";
 import { markSessionAuthenticated, setSigningOut } from "@/lib/auth/authEvents";
 import { SessionClockProvider } from "@/lib/auth/SessionClockContext";
 import { useExpiryWatcher } from "@/lib/auth/useExpiryWatcher";
@@ -100,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(INITIAL_STATE);
   const [fetchCount, setFetchCount] = useState(0);
   const lastFetchAt = useRef<number | null>(null);
+  const channel = useRef<AuthChannel | null>(null);
 
   /** Fetches status and resolves to its `authenticated`, or undefined when the fetch failed. */
   const fetchStatus = useCallback(async (): Promise<boolean | undefined> => {
@@ -136,12 +138,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setSigningOut(false);
       return { ok: false, error };
     }
+    channel.current?.notifySignedOut();
     assignLocation("/login?reason=signed_out");
     return { ok: true };
   }, []);
 
   useEffect(() => {
     void fetchStatus();
+  }, [fetchStatus]);
+
+  // Another tab signing out is only a hint to refetch; the focus refresh stays the fallback.
+  useEffect(() => {
+    const opened = openAuthChannel(() => void fetchStatus());
+    channel.current = opened;
+    return () => {
+      opened.close();
+      channel.current = null;
+    };
   }, [fetchStatus]);
 
   useEffect(() => {
