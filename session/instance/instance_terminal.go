@@ -89,7 +89,10 @@ func (i *Instance) SetTitle(title string) error {
 	if i.started.Load() {
 		return fmt.Errorf("cannot change title of a started instance")
 	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	i.Title = title
+	i.snapshot.Store(BuildSnapshot(i))
 	return nil
 }
 
@@ -463,8 +466,8 @@ func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
 		inst.LastPRStatusCheck = time.Now()
 		applyLegacyUpdateToActivePR(inst, update)
 		snap := BuildSnapshot(inst)
-		inst.mu.Unlock()
 		inst.snapshot.Store(snap)
+		inst.mu.Unlock()
 		return result, nil
 	})
 	return result

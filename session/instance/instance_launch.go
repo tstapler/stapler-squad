@@ -83,7 +83,16 @@ func (i *Instance) buildExtraEnv() []string {
 	return launch.ExtraEnv(snap.UUID, snap.Program, snap.EnvVars)
 }
 
+// recordLaunchCommand stores and publishes the command the session was last launched with.
+func (i *Instance) recordLaunchCommand(command string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.LaunchCommand = command
+	i.snapshot.Store(BuildSnapshot(i))
+}
+
 // markWorkingDirTrusted pre-trusts the effective working directory for claude sessions.
 func (i *Instance) markWorkingDirTrusted() {
-	i.launchState.MarkWorkingDirTrusted(i.Title, i.Program, i.GetEffectiveRootDir)
+	snap := i.Snapshot()
+	i.launchState.MarkWorkingDirTrusted(snap.Title, snap.Program, i.GetEffectiveRootDir)
 }

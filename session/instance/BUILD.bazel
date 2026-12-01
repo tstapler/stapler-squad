@@ -172,6 +172,7 @@ go_test(
         "instance_scroll_forward_test.go",
         "instance_serialization_test.go",
         "instance_shells_test.go",
+        "instance_snapshot_publish_test.go",
         "instance_start_path_test.go",
         "instance_state_test.go",
         "instance_status_gate_test.go",

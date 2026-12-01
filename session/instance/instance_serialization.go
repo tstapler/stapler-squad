@@ -71,7 +71,6 @@ func worktreeMissingLevel(alreadyLogged bool) slog.Level {
 // actor command's ordering; with no live actor (tests, pre-NewLiveInstance)
 // it runs synchronously on the calling goroutine, same as before.
 // Do not call from within a sendSyncErr/send/sendCtx closure — see actor.go.
-// LaunchCommand is not in the snapshot (set once during Start) and is read directly.
 // gitManager and claudeSession sub-objects have their own synchronisation.
 // tymuxSessionID returns the daemon session id to persist, or "" for a
 // non-tymux backend or a not-yet-started session.
@@ -188,8 +187,8 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 		Pinned: snap.Pinned,
 		// Project association
 		ProjectID: snap.ProjectID,
-		// Full launch command for diagnostics (not in snapshot — set once during Start)
-		LaunchCommand: i.LaunchCommand,
+		// Full launch command for diagnostics
+		LaunchCommand: snap.LaunchCommand,
 		// MCP server URL for re-injection on restart
 		MCPServerURL: snap.MCPServerURL,
 		// Pause reason — persisted so it survives restarts
@@ -223,8 +222,8 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	}
 
 	// Include Claude session data if it exists
-	if i.claudeSession != nil {
-		data.ClaudeSession = *i.claudeSession
+	if claudeData := i.GetClaudeSession(); claudeData != nil {
+		data.ClaudeSession = *claudeData
 	}
 	// Always wire the squad session ID from Instance.UUID so the API response
 	// always carries both identifiers in the ClaudeSession sub-object.

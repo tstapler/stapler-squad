@@ -142,8 +142,8 @@ func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status)
 	}
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 	// Trigger side-effects inline instead of via def.After so the actor goroutine
 	// doesn't block waiting for the hook to complete.
 	switch (transitionKey{from, to}) {
@@ -724,7 +724,7 @@ func (i *Instance) ForceStatus(s domain.Status) {
 		i.loadStatus(s)
 		i.touchUpdatedAt()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 	})
 }

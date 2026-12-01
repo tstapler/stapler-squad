@@ -78,7 +78,7 @@ func (i *Instance) SwitchWorkspace(req WorkspaceSwitchRequest) (*WorkspaceSwitch
 	// Extract conversation UUID before the actor command to avoid holding the mailbox
 	// slot during expensive syscalls (tmux PID lookup, CGo) and I/O (JSONL reads).
 	// False negatives are safe — switchWorkspaceLocked re-checks under the actor.
-	if i.claudeSession == nil || i.claudeSession.ConversationUUID == "" {
+	if !i.HasClaudeSession() {
 		i.TryExtractConversationUUID()
 	}
 
@@ -128,8 +128,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		result.ChangesHandled = "none (directory change only)"
 		i.mu.Lock()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 		return result, nil
 	}
 
@@ -165,8 +165,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 			log.Info("restarting session in new directory", "path", repoPath)
 			i.mu.Lock()
 			snap := BuildSnapshot(i)
-			i.mu.Unlock()
 			i.snapshot.Store(snap)
+			i.mu.Unlock()
 			if err := startLocked(s, false); err != nil {
 				result.Error = fmt.Errorf("failed to restart session: %w", err)
 				return result, result.Error
@@ -185,8 +185,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		result.PreviousRevision = currentRev.ShortID
 	}
 
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
-		log.Info("captured conversation id for resume", "uuid", i.claudeSession.ConversationUUID)
+	if uuid := i.GetConversationUUID(); uuid != "" {
+		log.Info("captured conversation id for resume", "uuid", uuid)
 	} else {
 		log.Info("no conversation id found, restart will begin fresh conversation")
 	}
@@ -209,8 +209,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		log.Warn("switch failed, attempting recovery", "err", switchErr)
 		i.mu.Lock()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 		if err := startLocked(s, false); err != nil {
 			log.Error("recovery failed", "err", err)
 		}
@@ -221,8 +221,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	log.Info("restarting session with claude --resume")
 	i.mu.Lock()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 	if err := startLocked(s, false); err != nil {
 		result.Error = fmt.Errorf("failed to restart session: %w", err)
 		return result, result.Error

@@ -105,17 +105,14 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 	gitSHA, _ := i.gitManager.GetCurrentCommitSHA()
 
 	// Conversation UUID — empty if not yet linked.
-	convUUID := ""
-	if i.claudeSession != nil {
-		convUUID = i.claudeSession.ConversationUUID
-	}
+	convUUID := i.GetConversationUUID()
 
 	// Count non-empty lines in history file for accurate fork truncation later.
 	// Uses bufio.NewReader instead of bufio.Scanner to avoid the 64 KB
 	// MaxScanTokenSize limit — Claude tool results and image blocks can exceed it.
 	var convLineCount uint64
-	if i.HistoryFilePath != "" {
-		if f, err := os.Open(i.HistoryFilePath); err == nil {
+	if historyPath := i.historyFile(); historyPath != "" {
+		if f, err := os.Open(historyPath); err == nil {
 			defer f.Close()
 			reader := bufio.NewReader(f)
 			for {
@@ -153,8 +150,8 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 	i.Checkpoints = append(i.Checkpoints, cp)
 	i.ActiveCheckpoint = cp.ID
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 
 	return &cp, nil
 }
@@ -196,9 +193,9 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 	}
 
 	// If we couldn't load canonical turns, fall back to legacy ForkClaudeConversation if applicable
-	if !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && i.HistoryFilePath != "" {
-		historyDir := filepath.Dir(i.HistoryFilePath)
-		uuidStr, err := claudeproc.ForkClaudeConversation(i.HistoryFilePath, cp.ConvLineCount, historyDir)
+	if historyPath := i.historyFile(); !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && historyPath != "" {
+		historyDir := filepath.Dir(historyPath)
+		uuidStr, err := claudeproc.ForkClaudeConversation(historyPath, cp.ConvLineCount, historyDir)
 		if err != nil {
 			log.Warn("forkfromcheckpoint: skipping conversation fork", "err", err)
 		} else {
@@ -246,13 +243,10 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 
 	// Export canonical turns if successfully parsed
 	if hasCanonicalForked {
-		newInst.mu.Lock()
-		if newInst.claudeSession == nil {
-			newInst.claudeSession = &domain.ClaudeSessionData{}
-		}
-		newInst.claudeSession.ConversationUUID = newConvUUID
-		newInst.claudeSession.ProjectName = newInst.Title
-		newInst.mu.Unlock()
+		newInst.WithClaudeSession(func(d *domain.ClaudeSessionData) {
+			d.ConversationUUID = newConvUUID
+			d.ProjectName = newInst.Title
+		})
 
 		adapter := newInst.HistoryRegistry().Resolve(newInst.Program)
 

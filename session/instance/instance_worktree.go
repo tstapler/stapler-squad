@@ -114,8 +114,8 @@ func (i *Instance) setupFirstTimeWorktree() error {
 		// newWorktreeFromResolvedBase -- the initial snapshot published at
 		// construction predates this and is never otherwise refreshed.
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 		log.Info("git worktree created", "session", i.Title, "branch", branchName)
 	case domain.SessionTypeExistingWorktree:
 		if i.ExistingWorktree == "" {
@@ -267,8 +267,8 @@ func (i *Instance) setupFirstTimeWorktree() error {
 	// second store for that case is a harmless, idempotent extra atomic write).
 	i.mu.Lock()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 	return nil
 }
 

@@ -105,8 +105,8 @@ func resumeFromCrashLocked(s *instanceState, _ context.Context) {
 				s.inst.mu.Lock()
 				s.inst.loadStatus(domain.Crashed)
 				snap := BuildSnapshot(s.inst)
-				s.inst.mu.Unlock()
 				s.inst.snapshot.Store(snap)
+				s.inst.mu.Unlock()
 			})
 			return
 		}

@@ -29,8 +29,8 @@ import (
 // ---- MCPServerURL ----------------------------------------------------------------
 //
 // Every xxxLocked function below takes i.mu.Lock() around its field write(s)
-// AND the buildSnapshot() call, in one critical section (Store happens after
-// Unlock, since it targets a separate atomic.Pointer and doesn't need mu).
+// AND the buildSnapshot() call AND the snapshot Store, in one critical section: storing
+// after Unlock lets an older snapshot overwrite a newer writer's.
 //
 // buildSnapshot reads every mutable Instance field in one pass. These actor
 // commands otherwise mutate fields relying purely on actor-goroutine
@@ -49,8 +49,8 @@ func setMCPServerURLLocked(s *instanceState, url string) {
 	s.inst.mu.Lock()
 	s.inst.MCPServerURL = url
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // setContextHealthLocked writes the verdict and republishes the snapshot itself,
@@ -60,8 +60,8 @@ func setContextHealthLocked(s *instanceState, v domain.ContextHealthVerdict) {
 	s.inst.mu.Lock()
 	s.inst.ContextHealth = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetMCPServerURL sets the MCP server URL on this instance.
@@ -121,8 +121,8 @@ func setAutonomousTurnLocked(s *instanceState, turn, maxTurns int32) {
 	s.inst.AutonomousTurn = turn
 	s.inst.AutonomousMaxTurns = maxTurns
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousTurn atomically updates the current turn counter and max-turns
@@ -144,8 +144,8 @@ func setAutonomousModeLocked(s *instanceState, mode bool, outcome string) {
 		s.inst.AutonomousStopReason = "" // a new run starts with no stop reason
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousMode sets the autonomous mode flag and outcome string atomically.
@@ -171,8 +171,8 @@ func setAutonomousCompleteLocked(s *instanceState, done bool) {
 		s.inst.AutonomousOutcome = "stuck"
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousComplete clears the autonomous-mode flag and turn counters,
@@ -205,8 +205,8 @@ func setAutonomousStoppedLocked(s *instanceState, reason domain.StopReason, outc
 	s.inst.AutonomousOutcome = outcome
 	s.inst.AutonomousStopReason = reason
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousStopped ends autonomy: clears mode and turn counters and records
@@ -239,8 +239,8 @@ func (i *Instance) SetAutonomousStopObserved(reason domain.StopReason) error {
 		s.inst.AutonomousMaxTurns = 0
 		s.inst.AutonomousStopReason = reason
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return nil
 	})
 }
@@ -252,8 +252,8 @@ func (i *Instance) ClearAutonomousStopReason() error {
 		s.inst.mu.Lock()
 		s.inst.AutonomousStopReason = ""
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return nil
 	})
 }
@@ -265,8 +265,8 @@ func setGitHubPRURLLocked(s *instanceState, prURL string, prNumber int) {
 	s.inst.GitHubPRURL = prURL
 	s.inst.GitHubPRNumber = prNumber
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetGitHubPR atomically sets the GitHub PR URL and PR number discovered after a
@@ -296,8 +296,8 @@ func setGitHubPRNumberLocked(s *instanceState, n int) {
 	s.inst.mu.Lock()
 	s.inst.GitHubPRNumber = n
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetGitHubPRNumber atomically updates the in-memory GitHubPRNumber field.
@@ -322,8 +322,8 @@ func setLastPRStatusCheckLocked(s *instanceState, t time.Time) {
 	s.inst.mu.Lock()
 	s.inst.LastPRStatusCheck = t
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetLastPRStatusCheck records the time of the most recent PR-status fetch.
@@ -344,8 +344,8 @@ func setArchivedAtLocked(s *instanceState, t *time.Time) {
 		s.inst.Pinned = false
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetArchivedAt sets or clears the ArchivedAt timestamp atomically.
@@ -368,8 +368,8 @@ func archiveAtIfNilLocked(s *instanceState, t time.Time) bool {
 	}
 	s.inst.ArchivedAt = &t
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 	return true
 }
 
@@ -439,8 +439,8 @@ func setProgramLocked(s *instanceState, program string) {
 	s.inst.Program = program
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetProgram atomically updates the Program field during program-switch.
@@ -462,8 +462,8 @@ func setAltScreenActiveLocked(s *instanceState, active bool) {
 	s.inst.AltScreenActive = active
 	s.inst.AltScreenBootstrapped = true
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // ---- LastAddedToQueue -----------------------------------------------------------
@@ -499,8 +499,8 @@ func setPinnedLocked(s *instanceState, v bool) error {
 	}
 	s.inst.Pinned = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 	return nil
 }
 
@@ -517,8 +517,8 @@ func setInitialPromptSentAtLocked(s *instanceState, t time.Time) {
 	s.inst.mu.Lock()
 	s.inst.InitialPromptSentAt = t
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetInitialPromptSentAt records when InitialPrompt was actually typed into the
@@ -550,8 +550,8 @@ func setAutoYesLocked(s *instanceState, v bool) {
 	s.inst.mu.Lock()
 	s.inst.AutoYes = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutoYes sets the AutoYes flag. Used by daemon.go to opt in automated
@@ -571,8 +571,8 @@ func setTitleDirectLocked(s *instanceState, title string) {
 	s.inst.Title = title
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 	s.inst.syncProcessLabel(title)
 }
 
@@ -592,8 +592,8 @@ func setCategoryLocked(s *instanceState, category string) {
 	s.inst.mu.Lock()
 	s.inst.Category = category
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetCategory sets the session category.
@@ -616,8 +616,8 @@ func setNoteLocked(s *instanceState, note string) {
 	// never appear in the UI until some other field bumped UpdatedAt first.
 	s.inst.UpdatedAt = time.Now()
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetNote sets the session's free-form markdown note.
@@ -634,8 +634,8 @@ func setWorkingDirLocked(s *instanceState, dir string) {
 	s.inst.mu.Lock()
 	s.inst.WorkingDir = dir
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetWorkingDir sets the working directory for this session.
@@ -652,8 +652,8 @@ func setPauseReasonLocked(s *instanceState, reason string) {
 	s.inst.mu.Lock()
 	s.inst.PauseReason = reason
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetPauseReason sets the reason this session was paused.
@@ -670,8 +670,8 @@ func setExitReasonLocked(s *instanceState, reason string) {
 	s.inst.mu.Lock()
 	s.inst.ExitReason = reason
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetExitReason sets (or, passed "", clears) the reason this session's pane crashed.
@@ -688,8 +688,8 @@ func setAutoApproveLocked(s *instanceState, v bool) {
 	s.inst.mu.Lock()
 	s.inst.AutoApprove = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutoApprove sets the AutoApprove flag and, if the session is currently Active,
@@ -842,8 +842,8 @@ func (i *Instance) TryForceStatusIfEpoch(capturedEpoch uint64, status domain.Sta
 		s.inst.loadStatus(status)
 		s.inst.touchUpdatedAt()
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return true, nil
 	})
 	return applied
@@ -878,8 +878,8 @@ func (i *Instance) TryStartRetry() (newEpoch uint64, started bool) {
 		s.inst.loadStatus(domain.Creating)
 		s.inst.touchUpdatedAt()
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		setCreationProgressLocked(s, "")
 		return retry{newEpoch, true}, nil
 	})
@@ -935,8 +935,8 @@ func setGitHubResolutionLocked(s *instanceState, r domain.GitHubResolution) {
 	s.inst.touchUpdatedAt()
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetGitHubResolution patches Path/Branch/GitHub* metadata onto an instance
@@ -973,8 +973,8 @@ func applyWorktreeDetectionLocked(s *instanceState, info *repopath.WorktreeInfo)
 		s.inst.GitHubHost = info.GitHubHost
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // ---- Session tagging fixpoint hook (session-classifier-pipeline Epic 3.3) --------

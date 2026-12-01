@@ -1118,7 +1118,10 @@ func (i *Instance) Snapshot() *domain.InstanceSnapshot {
 func FinishInstanceConstruction(i *Instance) {
 	// Only if nothing wrote Status yet: a concurrent transition's value must not be overwritten.
 	i.statusMirror.CompareAndSwap(0, int32(i.Status)+1)
+	// Locked: a restore may already have started goroutines that publish.
+	i.mu.RLock()
 	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.RUnlock()
 	i.kickOffClaudeVersionMismatchCheck()
 }
 
@@ -1185,8 +1188,8 @@ func (i *Instance) ReclassifyTagsAfterCreate() {
 	s := &instanceState{inst: i}
 	reclassifyTagsLocked(s, i.taggingEngine)
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 }
 
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
@@ -1385,7 +1388,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			startPath := i.resolveStartPath(i.GetEffectiveRootDir())
 			hasClaudeSession := i.HasClaudeSession()
 			if hasClaudeSession {
-				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.claudeSession.ConversationUUID, "path", startPath)
+				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.GetConversationUUID(), "path", startPath)
 			} else {
 				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
 			}
@@ -1404,10 +1407,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
 				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
 			}
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
+			i.forgetResumeConversation()
 			// Re-detect immediately from the freshly-started process's open files rather
 			// than leaving these blank until some unrelated caller happens to trigger
 			// detection later (ClaudeAdapter.Import, SwitchWorkspace, ...). Left blank, a
@@ -1555,9 +1555,9 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i.mu.Lock()
 	i.LastReviveOutcome = reviveOutcome
 	snap := BuildSnapshot(i)
+	i.snapshot.Store(snap)
 	i.mu.Unlock()
 	i.claudeSessionMu.Unlock()
-	i.snapshot.Store(snap)
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
 
 	i.Display().StartVNCServer(context.Background())
@@ -1954,12 +1954,9 @@ func (i *Instance) Resume() error {
 		// Tmux session is dead (killed on pause to free memory).
 		// Rebuild the TmuxSession object with the current Claude UUID so the program
 		// is launched with the correct --resume flag, then start a fresh tmux session.
-		var claudeSessionID string
-		if i.claudeSession != nil {
-			claudeSessionID = i.claudeSession.ConversationUUID
-		}
+		claudeSessionID := i.GetConversationUUID()
 		command := i.launchCommand(claudeSessionID)
-		i.LaunchCommand = command.ShellString()
+		i.recordLaunchCommand(command.ShellString())
 		i.wireTmuxSession(command)
 		if claudeSessionID != "" {
 			log.Info("resume: reinitializing session with --resume", "session", i.Title, "uuid", claudeSessionID)
@@ -2112,10 +2109,7 @@ func (i *Instance) resolveRestartWorktreePath(waspaused bool, claudeSessionID *s
 				return "", fmt.Errorf("failed to recreate worktree for paused session: %w", err)
 			}
 			*claudeSessionID = ""
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
+			i.forgetResumeConversation()
 		}
 		worktreePath = i.gitManager.GetWorktreePath()
 	} else if i.SessionType == domain.SessionTypeExistingWorktree && i.ExistingWorktree != "" {
@@ -2188,10 +2182,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	}
 
 	// Capture Claude session ID if available for resuming
-	var claudeSessionID string
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
-		claudeSessionID = i.claudeSession.ConversationUUID
-	}
+	claudeSessionID := i.GetConversationUUID()
 
 	// Stop the controller
 	i.StopController()
@@ -2215,7 +2206,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	command := i.launchCommand(claudeSessionID)
 	restorePiSession()
 
-	i.LaunchCommand = command.ShellString()
+	i.recordLaunchCommand(command.ShellString())
 
 	if err := i.updateProcessManagerForRestart(migrating, backendOverride, command); err != nil {
 		return err
