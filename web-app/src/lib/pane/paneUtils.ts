@@ -104,6 +104,18 @@ export function containsPaneId(node: PaneNode, id: PaneId): boolean {
   return containsPaneId(node.first, id) || containsPaneId(node.second, id);
 }
 
+/** The one side of a split that is rendered on a narrow viewport. */
+export function narrowVisibleChild(split: SplitPane, focusedPaneId: PaneId): PaneNode {
+  return containsPaneId(split.first, focusedPaneId) ? split.first : split.second;
+}
+
+/** The leaves that are actually mounted: every leaf when wide, only the visible one when narrow. */
+export function getMountedLeaves(root: PaneNode, focusedPaneId: PaneId, isNarrow: boolean): LeafPane[] {
+  if (!isNarrow) return getAllLeaves(root);
+  if (root.type === "leaf") return [root];
+  return getMountedLeaves(narrowVisibleChild(root, focusedPaneId), focusedPaneId, isNarrow);
+}
+
 /** Get the current depth of nesting for a given pane id */
 function getDepthOf(root: PaneNode, targetId: PaneId, depth = 0): number {
   if (root.type === "leaf") return root.id === targetId ? depth : -1;

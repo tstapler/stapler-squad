@@ -10,8 +10,8 @@ Owner decision (2026-11-30): decompose `session/instance` architecturally so tha
   2. **A record layer**, embedded by `Instance`: a public data-only package `session/instance/fields` and an internal package `session/instance/internal/record` with the lock, the actor, the snapshot and the writers. This ends at about **8,550** (9,600 pessimistic).
 - Margin: about 1,450 lines, 400 pessimistic. No comment trimming is counted.
 - `record` is about 2,700 lines and `fields` about 440; no other new package exceeds about 1,300.
-- Apart from the pilot, this is a simulation: nothing else was moved or compiled.
-- The record split is gated on a compile spike (PR 3) and needs the owner's approval (see the last section).
+- The numbers in this section and in [Ordered PRs](#ordered-prs) are the original simulation.
+- The compile spike (PR 3) has run: **GO WITH CHANGES** ([results](#pr-3-spike-results)). The record layer still needs the owner's approval (see the last section).
 
 ```
 cd session/instance && ls *.go | grep -v _test.go | xargs cat | wc -l   # 23543
@@ -62,7 +62,7 @@ internal/record + fields                   component leaves (session/<leaf>)
 5. **A port reached from inside an actor command never reaches an actor-routed method.**
 6. **Inputs are built from the same live fields, at the same moment, as today**, not from `Snapshot()`: inside a command the snapshot is one command old, and its slow path takes `i.mu.RLock`, which is not reentrant.
 7. **No component or record method starts, restarts or revives a session.** `startLocked`, `transitionToLocked`, `HotRestoreIfLive`, `recoverFromStaleResume`, `switchWorkspaceLocked`, `SwitchProgram` and `RetryNow` stay in the runtime. A scan of the declarations assigned to components and to `record` found no such call.
-8. **No type aliases to preserve old paths.** Outside users import the leaf that now owns a symbol. The only aliases are the two unexported embedding aliases under the record layer.
+8. **No type aliases to preserve old paths.** Outside users import the package that now owns a symbol, including the record vocabulary in [Changes 2](#changes-the-plan-needs). The only aliases are the two unexported embedding aliases under the record layer.
 9. **Leaves are siblings (`session/<leaf>`), except `fields` and `internal/record`,** which are nested on purpose: `make pr-field-guard`'s `session/instance/*` exclusion and the [instance-lock-free-reads](../../.claude/rules/instance-lock-free-reads.md) glob (`session/instance/**`) then cover them without editing either.
 
 ## The record layer
@@ -72,7 +72,7 @@ internal/record + fields                   component leaves (session/<leaf>)
 **Shape that keeps the lock private to the compiler.**
 
 ```go
-// session/instance/fields: exported data fields only, no methods.
+// session/instance/fields: exported data fields, plus the public vocabulary (Changes 2).
 type Data struct{ Title string /* ... */ }
 
 // session/instance/internal/record
@@ -101,18 +101,18 @@ With exported embedded names, `a.Record = b.Record` compiled (only `vet` objecte
 
 **Measured surface between `instance` and `record`** (an upper bound; some symbols belong in the runtime instead):
 
-- 31 runtime declarations take `i.mu` (41 sites); 50 use an actor send or store the snapshot (57 sites). With the wrappers these call sites keep their text.
-- 11 unexported record fields and 31 unexported record symbols are used by the runtime. The symbols become exported functions of the internal package, each behind a thin unexported wrapper.
+- The simulation counted 31 runtime declarations taking `i.mu` and 50 using an actor send or storing the snapshot. Actor-send sites keep their text behind the wrappers; **field sites do not** ([Changes 1](#changes-the-plan-needs)).
+- The spike found 12 core fields used by non-test runtime code and 28 unexported record functions and methods needing a package function plus a wrapper.
 
 **The actor does not move as is.** `command` is `func(i *Instance)` ([`actor.go:20`](../../session/instance/actor.go)) and `instanceState` holds `*Instance` ([`actor.go:27`](../../session/instance/actor.go)); `record` can name neither. Design:
 
 - `record` owns the mailbox: `command` becomes `func()`; `StartMailbox(r)` publishes the first snapshot and starts the goroutine, which after each command rebuilds the snapshot under `RLock` as `runActor` does now. `record.Call[T](ctx, r, func(*record.Tx) (T, error))` runs inline when there is no mailbox, as `callActor` does now.
 - `instance` keeps `instanceState{inst *Instance}` and wrappers (`sendSyncValue`, `sendCtxValue`, `sendSyncErr`, `send`, `sendCtx`) whose closures capture `i`, so command bodies do not change.
-- `LiveInstance` embeds `*Instance` and holds the record's mailbox handle. The `liveInstance` back-pointer stays in `instance`. Today it is stored before the goroutine starts ([`live_instance.go:49`](../../session/instance/live_instance.go)); the spike must show what ordering the two pointers need.
+- `LiveInstance` embeds `*Instance` and holds the record's mailbox handle. The `liveInstance` back-pointer stays in `instance`. The spike replaced `StartMailbox(r)` with two steps: `record.NewMailbox()` (not yet visible), then set `li.mb`, then `inst.liveInstance.Store(li)`, then `record.Attach(&inst.rec, mb)`, which publishes the mailbox pointer, the first snapshot and the goroutine. A command on the actor therefore always sees `LiveInstance()`.
 
 **Struct literals.** Outside packages cannot set promoted fields in a literal, and cannot name the embedded types. They build with `instance.NewWithData(fields.Data{...})`, which like a bare literal publishes no snapshot and starts no actor; runtime fields are assigned afterwards. In-package literals cannot set `record`'s unexported field either, so they use the same helper.
 
-- 1,027 keyed `instance.Instance{...}` literals in 278 files (9 non-test) need a codemod. One outside literal sets a runtime field (`ExecutionTarget`, `server/adapters/instance_adapter_test.go:156`).
+- The spike's codemod rewrote 1,036 keyed `Instance{...}` literals in 281 files (6 non-test); empty literals need no change. 32 of them set a runtime or core field (31 in-package, one outside: `ExecutionTarget`, `server/adapters/instance_adapter_test.go`), which became a function literal that assigns after `NewWithData`. None was a by-value literal.
 - The plan stays on Go 1.26 and upgrades no toolchain. Go 1.27's promoted-field keys in composite literals are an alternative to revisit later (not verified here, including how they treat unexported embedded names).
 
 **In-package tests that reach private state** move with it or go through `record.Core` and the wrappers: 86 code lines (111 with comments) in 20 files touch `mu`, `snapshot`, `statusMirror` or `claudeSession`; another 95 lines in 30 files use other record-private names (actor helpers, `loadStatus`, `started`); `Instance{` appears 286 times in 54 in-package test files.
@@ -186,6 +186,67 @@ Residual is `session/instance` after the PR merges. "Outside" counts non-test an
 - **PR 3 exit criteria**, all compiled: the two-alias embedding with an outside package that fails to reach `mu`; the mailbox, `Tx`, wrappers and `LiveInstance` (including pointer publication order and the bare-instance inline path); the Claude commit functions; `NewWithData` with one codemodded test file; a clean `go vet` (copylocks); `-race` on a concurrency test. PRs 19-21 start only after it passes. No-go means they are dropped and the target is missed, so decide before spending the L-class PRs.
 - **PR 14.** The 7 forwarders are `CapturePaneContent`, `GetPTYReader`, `HasUpdated`, `Preview`, `SendKeys`, `SendKeysN`, `WriteToPTY`, because `claudectl.InstanceContext` and the lease-carrying submit interfaces mix pane and other methods.
 
+PRs 19-21 start after PRs 16 and 17, not only after the spike ([Changes 3](#changes-the-plan-needs)).
+
+## PR 3 spike results
+
+**Verdict: GO WITH CHANGES.** The split compiles against the real code. The spike was a throwaway on `origin/refactor/instance-moves-1` at `ef951dbf9` ([#1913](https://github.com/tstapler/stapler-squad/pull/1913), PRs 4 and 5, open at the time), go1.26.6. It is not committed, so the numbers below cannot be re-run from this repository.
+
+It moved a closure of 246 declarations plus the struct's data and core fields, using `go/types`-driven rewriting and hand fixes. The components of PRs 6-18 were not extracted first, so their pure parts that `record` needs went into `record` or `fields`. The private surface used one package function per core field (`record.MuRef(r)`), not `record.Core(r).Mu`, which was not compiled.
+
+### Exit criteria
+
+| Criterion | Result |
+|---|---|
+| Two-alias embedding; outside package cannot reach the lock | Met. Importing `internal/record` fails; `a.rec`, `a.core`, `a.data`, `a.mu`, `a.muRef()`, `a.Record`, `a.Data` and `var _ sync.Locker = a` fail to compile |
+| Mailbox, `Tx`, wrappers, `LiveInstance`, publication order, bare inline path | Met |
+| Claude commit functions | Met: `CommitConversation`, `CommitReviveOutcome` |
+| `NewWithData` with codemodded tests | Met, on every literal |
+| Clean `go vet` | Met: `go vet ./session/instance/...` and `go vet -copylocks ./...` exit 0 |
+| `-race` on a concurrency test | Met: 11 actor and spike tests, `-count=20`, 220 of 220 passed |
+
+### Build and cycles
+
+- All 1,204 packages and test variants type-check with no errors for: linux with `integration,gitoracle,sinkguard,harness,live_github,e2e_ghsignal`; darwin/arm64 with the same tags (cgo off, so `darwin && cgo` files were excluded). With `race,otelcauto,s14_failing` on linux, 1,203 packages, no errors.
+- windows/amd64 with `integration` reports 24 errors, none naming `session/instance` (not compared with the base).
+- No import cycle. `record` imports `fields`, `session/domain`, `programkind`, `repopath`, `sessionevents`, `pkg/classifier` and `log`. The `prset`, `tagging` and `shells` edges in [Components](#components) do not exist yet, so they are **not verified**.
+- `go test -race ./session/instance/...`: no data race; the only two failures are source-scanning guards (below). Tests in other packages were type-checked but, apart from guard subsets, not run.
+
+### Size
+
+Non-test lines, `wc -l`:
+
+| Package | Before | After |
+|---|---|---|
+| `session/instance` | 20,942 | **17,443** (81 files) |
+| `internal/record` | 0 | **3,295** (plan: about 2,700) |
+| `fields` | 0 | 645 (311 data, the rest vocabulary; plan: about 440) |
+
+The wrappers in `instance` are 167 lines (plan allowance 175, 245 pessimistic).
+
+`instance` lost 3,499 lines. Some of that belongs to component rows already in the table: tag manager, PR rules and PR metrics (207) certainly, and PR writers, retry setters, turn-end and review-state code (438) possibly. Taking 2,850 to 3,290 as the record layer's own share, and adding the 55 lines PRs 4-5 landed above their row, the projected end state is **8,100 to 8,550 nominal and 8,800 to 9,250 pessimistic**, against the plan's 8,550 and 9,600. This projection is inferred.
+
+### Churn
+
+- 342 tracked files modified: 95 under `session/instance` (58 tests) and 247 outside it (230 tests, 17 non-test), plus about 40 new files.
+- 384 core-field sites in 48 files (29 tests) were rewritten to accessors. Afterwards non-test runtime code had 264 accessor calls, 114 of them for the lock.
+- Outside files naming a moved vocabulary symbol: 14 non-test, 21 tests.
+- Tests that reached `LiveInstance`'s `mailbox`, `ctx` or `cancel` use mailbox methods (`Pending`, `Err`, `Cancel`).
+
+### Actor ordering
+
+Preserved. Both send paths, the runtime wrappers and `record`'s own setters, load one mailbox pointer and use one buffered channel of capacity 32; the loop still runs one command, then republishes the snapshot under `RLock`; the inline and stopped-actor paths are unchanged. `send` stays unordered, as today (one goroutine per call).
+
+Checked by: the existing `TestActor*` and `TestSend*` tests; 30 commands alternating between the two paths, queued one at a time behind a blocked actor, ran in enqueue order; 8 concurrent senders of 200 commands each kept per-sender order; a command on the actor saw `LiveInstance()`; a stopped actor returned `context.Canceled`. All under `-race`. One difference not covered by a test: a sender racing `NewLiveInstance` between the back-pointer store and `Attach` runs inline.
+
+### Changes the plan needs
+
+1. **Field sites change text.** An accessor is a method, so `i.mu.Lock()` becomes `i.muRef().Lock()` (any name), and a value field becomes `*i.failureReasonRef()`. PR 20 carries a codemod of about 380 sites as well as the mailbox.
+2. **Public vocabulary needs a public home.** Outsiders cannot name anything in `internal/record`, and rule 8 forbids aliases. 17 symbols are used outside the package: `PRMirror`, `PRStatusUpdate`, `MirrorInSync`, `MirrorCorrected`, `MirrorUnrepresentedSkipped`, `FindPR`, `PRsAllTerminal`, `ProjectLegacyPRMirror`, `InitialPromptRepository`, `ErrCannotPinArchivedSession`, `LlmSentinelRuleID`, `UnclassifiedTag`, `TagBacklogWork`, `CounterByLabel`, `NewCounterByLabel`, `ComputeContentSignature`, `TransitionDef`. Put each in `prset`, `tagging` or `fields`. `ErrDuplicateTag`, `ErrTagTooLong`, `ErrTooManyTags` and `MaxTagLength` need one too (the spike aliased them). `TransitionDef.Guard` and `After` take `*Instance`, which `record` cannot name: drop the parameter (nothing sets either hook) and move `TransitionDefs` with the type.
+3. **Order after the component PRs.** `record` calls PR rules, PR metrics and the tag manager. PRs 16 and 17 must expose them with exported APIs first (`record` cannot call the unexported `prMetrics.observeSessionPRCount`). The tagging value-in, value-out reducer was **not** tried.
+4. **Keep a `Tx` constructor.** In-package code and tests build `&instanceState{inst: i}` directly, so the wrappers need `record.TxFor(r)`. The capability token stays a convention, as today.
+5. **Guards.** See the updated rows for 19-21 below.
+
 **Checkpoints.** Re-measure after PR 11 (projected 17,013) and PR 18 (11,345). If `instance` is more than 300 over, take reserves.
 
 **Reserves** (not counted): checkpoint and fork service (244), Claude reattach decisions into `claudeproc` (153), `session/backlogrole` (130), finishing the comment ceiling (about 500 lines after the record split).
@@ -204,11 +265,16 @@ Every PR: lower the `session/instance` budget row; add `scoping-budget-raise:` l
 | 15 | `testdata/BUILD.bazel` (`hand-build-files.txt:18`), the e2e scroll fixture script, `buf-lint-baseline.txt`; `ForwardScroll` is a write primitive | move together; extend the write guards |
 | 17 | `instance_actor_setters_internal_test.go:24` | match the new call name; a stale name can pass |
 | 19-21 | `//session/instance:go_sources` does not glob subdirectories, and `session`, `server/services` and `guardpaths` tests read it | add the `fields` and `record` sources to their data, or the scans miss them |
-| 19-21 | `actor_cancel_test.go`, `instance_status_gate_test.go`, `TestAllTagRelevantSetters` | move to `record` and also scan `instance` |
+| 19-21 | `instance_status_gate_test.go`, `TestAllTagRelevantSetters` (both failed in the spike) | move to `record` and also scan `instance` |
+| 19-21 | `actor_cancel_test.go` `TestActorCommandsDoNotWriteCapturedVariables` (**passed silently** in the spike; it globs only `session/instance/*.go`) | scan `record` too; mutation-check |
+| 19-21 | `session/legacy_pr_readers_test.go` (failed: `fields/data.go` and five `record` files name the PR scalars) | add rows |
+| 19-21 | scoping budget: 18 lines over in 12 packages (an import row each, +1; `instance` +2 imports and 2 files; 5 small LOC overruns) | raise rows, add `fields` and `record` rows |
 | 19-21 | `server/deliverygate/sink_guard_test.go:254-263` (matches selections whose receiver type is `Instance`) | no change expected: a promoted `inst.Hidden` still has receiver `Instance`; only a read through a bare `fields.Data` value would not match |
 | 19 | `make actor-field-guard` and `pr-field-guard` regexes (`inst.<Field> =`) | they would miss a two-level write such as `inst.Record.Path =`; the unexported embedded names make that uncompilable outside `instance`. Extend the regexes if a name is ever exported |
 | 16, 18 | `make pr-field-guard`, `session/pr_state_writer_guard_test.go` | leaves must not assign `inst.<field>` |
 | 6, 21 | `noarchivedrevival` file list | listed files lose declarations but must not be emptied |
+
+Passed unchanged on the spike tree: `make actor-field-guard`, `pr-field-guard`, `ptmx-field-guard`, `lint-custom`, depguard over `./session/...` and `./server/...`, `tools/ci/guardpaths`, and the `sinkguard` tests in `server/deliverygate` and `server/services` (filtered by name). Not run: Bazel, gazelle, `scandata`, the complexity gate, whole-tree lint and `registry-generate`.
 
 Assume this list is incomplete; grep for every moved symbol and file name before each PR.
 
@@ -227,7 +293,8 @@ The package has 76 test files (15,316 lines).
 
 | Risk | Mitigation |
 |---|---|
-| The record split does not compile as drawn, or the wrapper surface is too wide | PR 3 spike before the component work; it gates PRs 19-21 |
+| The record split does not compile as drawn, or the wrapper surface is too wide | retired by the spike for compilation; apply [Changes 1-5](#changes-the-plan-needs) |
+| The component packages `record` imports form a cycle or need a wider API | not tried by the spike; check in PRs 16 and 17 |
 | A later change exports an embedded name and reopens wholesale replacement | a compile-failure check from an outside package, added in PR 19 |
 | A write and its snapshot store end up in different commands or locks | rules 6 and 7; one reviewer checklist item per L step |
 | `pane`'s port stays as wide as the type it came from | review in PR 14; it holds no state, so folding it back is cheap |
@@ -238,8 +305,8 @@ The package has 76 test files (15,316 lines).
 
 **Verified:** totals, declaration spans, outside-user counts, interface conversion sites, the field and symbol references behind each port and the record closure, the literal count, leaf edges other than the broken `statusmgr` cycle, and no revival call in component or record declarations.
 
-**Inferred:** every residual and allowance; that any split of the real package compiles (only the embedding shape was probed); that `scandata` handles a nested package; windows and build-tagged code (the passes used default linux tags).
+**Inferred:** every simulated residual and allowance, and the spike's end-state projection; that the component packages compose with `record`; that `scandata` handles a nested package. The simulation passes used default linux tags; the spike covered the tags listed in [Build and cycles](#build-and-cycles).
 
 ## Open question for the owner
 
-**Approve the record layer?** It is the only measured route under 10,000: components alone end at 11,350-12,050, and adding every reserve and the whole comment ceiling (724 lines) still leaves about 10,100-10,800. Its price is two extra packages, two unexported embedding aliases, a layer of thin wrappers, a mailbox rewrite in the most sensitive code, and a mechanical rewrite of about 1,000 literals. The lock stays private to the compiler. The alternative is to stop after PR 18 with a standing cap exception.
+**Approve the record layer?** It is the only measured route under 10,000: components alone end at 11,350-12,050, and adding every reserve and the whole comment ceiling (724 lines) still leaves about 10,100-10,800. Its price is two extra packages, two unexported embedding aliases, a layer of thin wrappers, a mailbox rewrite in the most sensitive code, and mechanical rewrites of about 1,000 literals and 380 field sites. The lock stays private to the compiler. The alternative is to stop after PR 18 with a standing cap exception.

@@ -29,7 +29,7 @@ import { MobilePaneTabStrip } from "./MobilePaneTabStrip";
 import { SessionPickerDialog } from "./SessionPickerDialog";
 import { emptyPaneButton } from "@/styles/pane/sessionPickerDialog.css";
 import { useViewport } from "@/components/providers/ViewportProvider";
-import { containsPaneId, hasVerticalSplit, planLeafMove } from "@/lib/pane/paneUtils";
+import { hasVerticalSplit, narrowVisibleChild, planLeafMove } from "@/lib/pane/paneUtils";
 import { useScrollRestore } from "@/lib/hooks/useScrollRestore";
 import {
   splitContainer,
@@ -159,8 +159,7 @@ function PaneSplitComponent({ pane, state, dispatch, sessions, isMobile, hasSpli
   // full-screen "page" that MobilePaneTabStrip switches between — a stacked 50/50
   // split leaves two cramped terminals and there is no way to get one full-screen.
   if (isMobile) {
-    const focusedInFirst = containsPaneId(pane.first, state.focusedPaneId);
-    const visibleNode = focusedInFirst ? pane.first : pane.second;
+    const visibleNode = narrowVisibleChild(pane, state.focusedPaneId);
     return (
       <PaneNodeComponent
         node={visibleNode}
