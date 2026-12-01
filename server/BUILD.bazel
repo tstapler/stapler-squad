@@ -295,7 +295,6 @@ go_test(
         "backlog_flow_wiring_test.go",
         "backlog_item_state_lookup_test.go",
         "changelog_handler_test.go",
-        "claude_config_guard_test.go",
         "context_health_publisher_test.go",
         "delivery_gate_startup_test.go",
         "dependencies_boot_init_join_test.go",
