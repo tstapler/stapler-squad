@@ -341,3 +341,41 @@ func TestResolveSessionTitle_LiveInstanceSkipsStorage(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "live-only", byUUID)
 }
+
+// A delete after a restart finds the session only in storage; its persisted shells must still be
+// closed (the session's own tmux kill does not reach its sibling shell sessions).
+func TestStopShellsBeforeDelete_should_CloseThePersistedShells_When_TheSessionIsNotLive(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := &instance.Instance{
+		Title: "shells-not-live", UUID: "uuid-shells-not-live", Path: "/tmp/test", Status: domain.Paused,
+		Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		TmuxServerSocket: "ssq-test-no-such-server", // an isolated socket, so tmux touches no live server
+	}
+	require.NoError(t, fix.storage.AddInstance(inst))
+	repo := fix.storage.ShellRepository()
+	require.NoError(t, repo.CreateShell(context.Background(), "shells-not-live", domain.ShellData{
+		ID: "sh-1", Name: "sh", Command: "sh", TmuxSessionName: "shells-not-live_shell_sh-1",
+	}))
+	data := inst.ToInstanceData()
+
+	fix.svc.stopShellsBeforeDelete(nil, data)
+
+	require.Eventually(t, func() bool {
+		rows, err := repo.ListShells(context.Background(), "shells-not-live")
+		return err == nil && len(rows) == 1 && rows[0].Status == string(shells.ShellStatusStopped)
+	}, 10*time.Second, 10*time.Millisecond, "the persisted shell was never marked stopped")
+}
+
+func TestStopShellsBeforeDelete_should_StopALiveSessionsShells(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := fix.addLiveSession(t, "shells-live")
+	inst.Shells().AddShellInMemory(makeRunningShell("a", "a"))
+
+	fix.svc.stopShellsBeforeDelete(inst, domain.InstanceData{})
+
+	got := inst.Shells().ListShellsInMemory()
+	require.Len(t, got, 1)
+	assert.Equal(t, shells.ShellStatusStopped, got[0].Status)
+}

@@ -80,6 +80,10 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	if sess.InitialPromptSentAt != nil {
 		data.InitialPromptSentAt = *sess.InitialPromptSentAt
 	}
+	data.PiSession.SessionID = sess.PiSessionID
+	if sess.PiLastAttached != nil {
+		data.PiSession.LastAttached = *sess.PiLastAttached
+	}
 	data.LastPromptSignature = sess.LastPromptSignature
 	data.PauseReason = sess.PauseReason
 	data.ExitReason = sess.ExitReason

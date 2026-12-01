@@ -490,7 +490,9 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 	}
 
 	inst.PauseReason = ""
+	undoReopen := inst.ReopenAfterKill()
 	if err := inst.Resume(); err != nil {
+		undoReopen()
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("resume session: %v", err), ""), nil
 	}
 	lh.svc.RefreshInstanceHookProof(inst)

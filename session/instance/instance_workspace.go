@@ -156,6 +156,7 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 			log.Info("no vcs detected, falling back to simple directory change", "path", repoPath)
 			i.mu.Lock()
 			i.Path = repoPath
+			i.snapshot.Store(BuildSnapshot(i))
 			i.mu.Unlock()
 
 			log.Info("stopping tmux session for directory change")

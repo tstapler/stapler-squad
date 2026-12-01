@@ -58,6 +58,14 @@ func (i *Instance) pm() proccontract.ProcessManager {
 	return i.processManager
 }
 
+// currentPM reads the process manager under pmMu, without pm()'s lazy creation, for capability
+// probes that must not create one. A Restart migrating backends swaps the field under pmMu.
+func (i *Instance) currentPM() proccontract.ProcessManager {
+	i.pmMu.Lock()
+	defer i.pmMu.Unlock()
+	return i.processManager
+}
+
 // GetTmuxSessionName returns the sanitized tmux session name for reconciliation.
 // Returns empty string for external or uninitialized sessions.
 func (i *Instance) GetTmuxSessionName() string {
@@ -180,7 +188,7 @@ func (i *Instance) initTmuxSession() {
 	command := i.launchCommand(i.GetConversationUUID())
 	enrichedProgram := command.ShellString()
 	i.recordLaunchCommand(enrichedProgram)
-	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.processManager)))
+	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.currentPM())))
 
 	// Single choke point: every Start path funnels through here.
 	i.markWorkingDirTrusted()
@@ -336,7 +344,7 @@ func (i *Instance) IsBackendProcessAlive() bool {
 	if i.pm().HasLiveSessionNoCache() {
 		return true
 	}
-	if p, ok := proccontract.CapabilityOf[proccontract.OrphanProber](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.OrphanProber](i.currentPM()); ok {
 		return p.PanePIDStillAlive()
 	}
 	return false
@@ -637,7 +645,7 @@ func (i *Instance) CapturePaneContentPriority() (string, error) {
 	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
-	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.currentPM()); ok {
 		return p.CapturePaneContentPriority()
 	}
 	i.logFastLaneAssertionFailure("CapturePaneContentPriority")
@@ -660,7 +668,7 @@ func (i *Instance) CapturePaneContentRawPriority(ctx context.Context) (streamhub
 	if !i.terminalScreenReady() {
 		return "", streamhub.ErrSessionNotStarted
 	}
-	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.currentPM()); ok {
 		content, err := p.CapturePaneContentRawPriority(ctx)
 		return streamhub.RawPaneContent(content), err
 	}
@@ -675,7 +683,7 @@ func (i *Instance) CapturePaneContentRawPriority(ctx context.Context) (streamhub
 // CapturePaneContentPriority's doc comment for the fallback rationale, and
 // CapturePaneContentRawPriority's for why ctx is caller-supplied.
 func (i *Instance) RefreshTmuxClientPriority(ctx context.Context) error {
-	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.currentPM()); ok {
 		return p.RefreshClientPriority(ctx)
 	}
 	i.logFastLaneAssertionFailure("RefreshTmuxClientPriority")
@@ -688,7 +696,7 @@ func (i *Instance) RefreshTmuxClientPriority(ctx context.Context) error {
 // comment. ctx is caller-supplied, for the same shared-deadline reason as
 // CapturePaneContentRawPriority.
 func (i *Instance) GetPaneDimensionsPriority(ctx context.Context) (width, height int, err error) {
-	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.processManager); ok {
+	if p, ok := proccontract.CapabilityOf[proccontract.PriorityCapturer](i.currentPM()); ok {
 		return p.GetPaneDimensionsPriority(ctx)
 	}
 	i.logFastLaneAssertionFailure("GetPaneDimensionsPriority")
@@ -727,7 +735,7 @@ func (i *Instance) logFastLaneAssertionFailure(method string) {
 // (not an error) for a non-tmux backend or a failed query -- this is a
 // best-effort bootstrap, not a required capability.
 func (i *Instance) IsAlternateScreenActiveBootstrap() bool {
-	q, ok := proccontract.CapabilityOf[proccontract.AltScreenQuerier](i.processManager)
+	q, ok := proccontract.CapabilityOf[proccontract.AltScreenQuerier](i.currentPM())
 	if !ok {
 		return false
 	}
@@ -920,7 +928,7 @@ func (i *Instance) UnsubscribeControlModeUpdates(id string) {
 
 // SetTmuxSession sets the tmux session for testing purposes.
 func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
-	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.processManager); ok {
+	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.currentPM()); ok {
 		a.SetTmuxSession(session)
 	}
 	i.started.Store(session != nil)

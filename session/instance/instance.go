@@ -645,6 +645,17 @@ type Instance struct {
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
 
+	// lifecycleMu orders Destroy's mark against ReopenAfterKill; destroying is true while a
+	// Destroy is running.
+	lifecycleMu sync.Mutex
+	destroying  bool
+	// shellStopTimeout bounds how long destroying waits for shells; zero means the default.
+	shellStopTimeout time.Duration
+	// piSaved persists a resumable pi session; piSaves tracks its in-flight calls so Destroy
+	// can join them.
+	piSaved atomic.Pointer[func(domain.PiSessionData)]
+	piSaves piSaveTracker
+
 	// goalState is the cached goal; use Goal().
 	goalState sessiongoal.State
 
@@ -1512,7 +1523,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.processManager)
+			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.currentPM())
 			if !ok {
 				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
 				return setupErr
@@ -1641,6 +1652,29 @@ func (i *Instance) Destroy() error {
 	return i.destroy(false)
 }
 
+// ReopenAfterKill undoes Destroy's refusals (controller, pi status source, new shells) for a
+// record that was killed but kept, just before the user restarts or resumes it on purpose. It
+// returns a function that puts the refusals back, for the caller to run if the restart or
+// resume then fails. Nothing is reopened for an archived session (deliberately retired) or while
+// a Destroy is still running; the returned function is then a no-op.
+func (i *Instance) ReopenAfterKill() (undo func()) {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	if !i.destroyed.Load() || i.destroying || i.IsArchived() {
+		return func() {}
+	}
+	i.destroyed.Store(false)
+	i.Shells().Reopen()
+	i.piSaves.reopen()
+	return func() {
+		i.lifecycleMu.Lock()
+		defer i.lifecycleMu.Unlock()
+		i.destroyed.Store(true)
+		i.Shells().Close()
+		i.piSaves.closeAndWait(0)
+	}
+}
+
 // ForceDestroy is Destroy that removes the worktree even if it holds uncommitted changes.
 // Only an explicit user request to discard the session's work should reach it.
 func (i *Instance) ForceDestroy() error {
@@ -1651,7 +1685,15 @@ func (i *Instance) destroy(force bool) error {
 	// Set first, before anything else: a leftover SessionDriver goroutine
 	// (session_driver.go) polls this every driverPollInterval and exits on
 	// seeing it, rather than continuing until its own 25-minute deadline.
+	i.lifecycleMu.Lock()
 	i.destroyed.Store(true)
+	i.destroying = true
+	i.lifecycleMu.Unlock()
+	defer func() {
+		i.lifecycleMu.Lock()
+		i.destroying = false
+		i.lifecycleMu.Unlock()
+	}()
 
 	// Evict this session's entry from PiExtensionHealthTracker (pi-support
 	// Epic 4.2 MAJOR 1 fix) so the tracker's map doesn't grow unboundedly for
@@ -1681,13 +1723,15 @@ func (i *Instance) destroy(force bool) error {
 	// re-resolving config via the tmux exec gate) after Destroy() returns.
 	i.Driver().Stop()
 
+	// Stop the controller first, started or not: a status source can outlive a start.
+	i.StopController()
+	i.joinPiSaves()
+
 	if !i.started.Load() {
-		// If instance was never started, just return success
+		// If instance was never started, only shells can be left to stop
+		i.StopShells()
 		return nil
 	}
-
-	// Stop the controller first
-	i.StopController()
 
 	done := make(chan error, 1)
 	go func() {
@@ -1740,6 +1784,9 @@ func (i *Instance) destroyChain(force bool) error {
 			return errors.Join(i.combineErrors(errs), err)
 		}
 	}
+	// Shells run in sibling tmux sessions that may sit in the worktree removed here. They stop
+	// after the agent's kill and the dirty check, so a kept record keeps its shells.
+	i.StopShells()
 	if err := i.CleanupWorktree(); err != nil {
 		errs = append(errs, err)
 	}
@@ -2201,13 +2248,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	// Suppress pi's --session resume injection (the launch builder reads the pi
-	// session ID itself, unlike claude's explicit claudeSessionID param) unless
-	// pi is supported for this program, mirroring the claudeSessionID capture
-	// above's gating intent.
-	restorePiSession := i.piState.Suppress(!i.piState.Supported(i.Program))
 	command := i.launchCommand(claudeSessionID)
-	restorePiSession()
 
 	i.recordLaunchCommand(command.ShellString())
 
@@ -2235,6 +2276,11 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		if err := i.pm().TapEnter(); err != nil {
 			log.Warn("failed to send enter after marker", "err", err)
 		}
+	}
+
+	// The new process is live; a controller refuses to start for an unstarted instance.
+	if recovered {
+		i.started.Store(true)
 	}
 
 	// Restart the controller

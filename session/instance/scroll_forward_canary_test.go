@@ -13,7 +13,7 @@ import (
 // false-redraw signature -- fires exactly once per session, mirroring
 // shellMonitorCanaryLogged's once-per-session guard.
 func TestScrollForwardKeybindingCanary_should_FireOnce_When_RedrawChangeMatchesKnownFalseRedrawSignature(t *testing.T) {
-	sessionKey := t.Name()
+	sessionKey := uniqueTestKey(t)
 	before := []byte("some earlier line\nsome later line\n✻ Cogitated for 29s · done 11:49 AM\n")
 	after := []byte("some earlier line\nsome later line\n✻ Cogitated for 31s · done 11:49 AM\n")
 

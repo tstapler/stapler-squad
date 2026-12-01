@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,14 @@ import (
 
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
+
+var testKeySeq atomic.Int64
+
+// uniqueTestKey is t.Name() made unique per run: the once-per-key memos these tests exercise
+// are package-level, so a repeated name (go test -count=N) would hit the previous run's entry.
+func uniqueTestKey(t *testing.T) string {
+	return t.Name() + "-" + strconv.FormatInt(testKeySeq.Add(1), 10)
+}
 
 // fakeVersionCommandRunner is a CommandRunner test double for
 // scrollForwardVersionMismatchCheck's `<binaryPath> --version` shell-out, so
@@ -45,7 +55,7 @@ func (f *fakeVersionCommandRunner) callCount() int {
 func TestScrollForwardVersionMismatchCheck_should_LogErrorOnceForPath_When_InstalledVersionDiffersFromVerified(t *testing.T) {
 	h := fixturetest.InstallRecordingHandler(t)
 	runner := &fakeVersionCommandRunner{out: []byte("2.2.0\n")}
-	binaryPath := "/usr/local/bin/claude-mismatch-" + t.Name()
+	binaryPath := "/usr/local/bin/claude-mismatch-" + uniqueTestKey(t)
 
 	scrollForwardVersionMismatchCheck(context.Background(), binaryPath, "2.1.270", runner)
 	scrollForwardVersionMismatchCheck(context.Background(), binaryPath, "2.1.270", runner)
@@ -77,7 +87,7 @@ func TestScrollForwardVersionMismatchCheck_should_LogErrorOnceForPath_When_Insta
 func TestScrollForwardVersionMismatchCheck_should_LogNothing_When_InstalledVersionMatchesVerified(t *testing.T) {
 	h := fixturetest.InstallRecordingHandler(t)
 	runner := &fakeVersionCommandRunner{out: []byte("2.1.270 (Claude Code)\n")}
-	binaryPath := "/usr/local/bin/claude-match-" + t.Name()
+	binaryPath := "/usr/local/bin/claude-match-" + uniqueTestKey(t)
 
 	scrollForwardVersionMismatchCheck(context.Background(), binaryPath, "2.1.270", runner)
 
@@ -94,7 +104,7 @@ func TestScrollForwardVersionMismatchCheck_should_LogNothing_When_InstalledVersi
 func TestScrollForwardVersionMismatchCheck_should_LogWarnNotError_When_VersionLookupFails(t *testing.T) {
 	h := fixturetest.InstallRecordingHandler(t)
 	runner := &fakeVersionCommandRunner{err: errors.New(`fake: exec: "claude": executable file not found in $PATH`)}
-	binaryPath := "/usr/local/bin/claude-lookup-fail-" + t.Name()
+	binaryPath := "/usr/local/bin/claude-lookup-fail-" + uniqueTestKey(t)
 
 	scrollForwardVersionMismatchCheck(context.Background(), binaryPath, "2.1.270", runner)
 
@@ -114,8 +124,8 @@ func TestScrollForwardVersionMismatchCheck_should_FireIndependentlyPerDistinctBi
 	h := fixturetest.InstallRecordingHandler(t)
 	runnerA := &fakeVersionCommandRunner{out: []byte("2.2.0\n")}
 	runnerB := &fakeVersionCommandRunner{out: []byte("2.2.0\n")}
-	pathA := "/usr/local/bin/claude-a-" + t.Name()
-	pathB := "/opt/claude/bin/claude-b-" + t.Name()
+	pathA := "/usr/local/bin/claude-a-" + uniqueTestKey(t)
+	pathB := "/opt/claude/bin/claude-b-" + uniqueTestKey(t)
 
 	scrollForwardVersionMismatchCheck(context.Background(), pathA, "2.1.270", runnerA)
 	scrollForwardVersionMismatchCheck(context.Background(), pathB, "2.1.270", runnerB)

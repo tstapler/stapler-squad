@@ -1,0 +1,161 @@
+package instance
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/shells"
+)
+
+func TestDestroy_should_StopTheSessionsShells(t *testing.T) {
+	t.Parallel()
+	for name, started := range map[string]bool{"started": true, "never started": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := &Instance{Title: "destroy-shells"}
+			inst.started.Store(started)
+			inst.Shells().AddShellInMemory(&shells.Shell{ID: "a", Status: shells.ShellStatusRunning})
+			// AddShellInMemory stores the shell as given, with no tmux handle to close.
+
+			require.NoError(t, inst.Destroy())
+
+			got := inst.Shells().ListShellsInMemory()
+			require.Len(t, got, 1)
+			assert.Equal(t, shells.ShellStatusStopped, got[0].Status)
+		})
+	}
+}
+
+// recordingShellRepo records when the persisted shells are listed, and can hold the call.
+type recordingShellRepo struct {
+	shells.ShellRepository
+	log  *callLog
+	hold chan struct{}
+}
+
+func (r recordingShellRepo) ListShellsForSession(ctx context.Context, _, _ string) ([]domain.ShellData, error) {
+	r.log.add("shells.list")
+	if r.hold != nil {
+		select {
+		case <-r.hold:
+		case <-ctx.Done():
+		}
+	}
+	return nil, nil
+}
+
+// closeRecordingPM is a process manager with a live pane that records the agent's kill.
+type closeRecordingPM struct {
+	proccontract.ProcessManager
+	log *callLog
+}
+
+func (p closeRecordingPM) HasSession() bool { return true }
+func (p closeRecordingPM) Close() error     { p.log.add("pm.Close"); return nil }
+
+// Shells sit in the worktree that Destroy removes, but a record kept for a dirty worktree keeps
+// them: they stop after the agent's kill, not before it.
+func TestDestroy_should_StopShellsAfterKillingTheAgent(t *testing.T) {
+	t.Parallel()
+	log := &callLog{}
+	inst := &Instance{Title: "destroy-order", processManager: closeRecordingPM{log: log}}
+	inst.started.Store(true)
+	inst.Shells().SetShellRepository(recordingShellRepo{log: log})
+
+	require.NoError(t, inst.Destroy())
+
+	assert.Equal(t, []string{"pm.Close", "shells.list"}, log.all())
+}
+
+// A shell that will not stop must not eat the whole destroy budget, on either path.
+func TestDestroy_should_NotWaitForeverOnShells(t *testing.T) {
+	t.Parallel()
+	for name, started := range map[string]bool{"started": true, "never started": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			hold := make(chan struct{})
+			t.Cleanup(func() { close(hold) })
+			inst := &Instance{Title: "destroy-bounded", shellStopTimeout: 50 * time.Millisecond, processManager: closeRecordingPM{log: &callLog{}}}
+			inst.started.Store(started)
+			inst.Shells().SetShellRepository(recordingShellRepo{log: &callLog{}, hold: hold})
+
+			done := make(chan error, 1)
+			go func() { done <- inst.Destroy() }()
+
+			select {
+			case err := <-done:
+				assert.NoError(t, err)
+			case <-time.After(3 * time.Second):
+				t.Fatal("Destroy waited on a shell that never stopped")
+			}
+		})
+	}
+}
+
+// Kill keeps the record, and an explicit restart must work again.
+func TestReopenAfterKill_should_UndoDestroysRefusals(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "reopen"}
+	inst.started.Store(true)
+	require.NoError(t, inst.Destroy())
+	require.False(t, piHost{inst}.MayRun(), "a destroyed session may not run")
+
+	inst.ReopenAfterKill()
+
+	assert.True(t, piHost{inst}.MayRun())
+}
+
+// The refusals come back when the restart or resume that reopened them fails.
+func TestReopenAfterKill_should_PutTheRefusalsBack_When_TheRestartFails(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "reopen-undo"}
+	inst.started.Store(true)
+	require.NoError(t, inst.Destroy())
+
+	undo := inst.ReopenAfterKill()
+	require.True(t, piHost{inst}.MayRun())
+	undo()
+
+	assert.False(t, piHost{inst}.MayRun())
+	assert.False(t, inst.piSaves.begin(), "no pi save may start for a destroyed session")
+}
+
+// An archived session is deliberately retired; reopening is for a record that was only killed.
+func TestReopenAfterKill_should_RefuseAnArchivedSession(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "reopen-archived"}
+	inst.started.Store(true)
+	require.NoError(t, inst.Destroy())
+	inst.SetArchivedAt(ptrTime(time.Now()))
+
+	undo := inst.ReopenAfterKill()
+	undo()
+
+	assert.False(t, piHost{inst}.MayRun())
+	assert.True(t, inst.IsDestroyed())
+}
+
+// A Destroy that is still running must not be undone by a concurrent reopen.
+func TestReopenAfterKill_should_RefuseWhileADestroyIsRunning(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
+	inst := &Instance{Title: "reopen-racing", shellStopTimeout: 5 * time.Second}
+	inst.Shells().SetShellRepository(recordingShellRepo{log: &callLog{}, hold: hold})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = inst.Destroy()
+	}()
+	require.Eventually(t, inst.IsDestroyed, 5*time.Second, time.Millisecond)
+
+	inst.ReopenAfterKill()
+
+	assert.True(t, inst.IsDestroyed(), "the destroy is still in flight")
+}

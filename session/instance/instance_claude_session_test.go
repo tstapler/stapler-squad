@@ -174,6 +174,23 @@ func TestResolveRestartWorktreePath_should_ForgetTheConversation_When_Recreating
 	assert.Empty(t, inst.Snapshot().HistoryFilePath)
 }
 
+// One restart drops every stored resume handle: a session whose program changed still must not
+// resume the pi session of the old worktree next to a Claude UUID it just cleared.
+func TestResolveRestartWorktreePath_should_ForgetBothThePiSessionAndTheClaudeUUID(t *testing.T) {
+	t.Parallel()
+	inst := startedWorktreeInstance(t, "restart-forget-both")
+	require.NoError(t, inst.gitManager.Remove())
+	inst.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: "stale"})
+	require.True(t, inst.piState.SetSessionID("old-pi-session"))
+	conv := "stale"
+
+	_, err := inst.resolveRestartWorktreePath(true, &conv)
+
+	require.NoError(t, err)
+	assert.Empty(t, inst.GetConversationUUID())
+	assert.Empty(t, inst.piState.SessionID(), "the pi session of the old worktree is gone too")
+}
+
 func TestRecordLaunchCommand_should_PublishTheCommandInTheSnapshot(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Title: "launch-record"}
@@ -183,6 +200,24 @@ func TestRecordLaunchCommand_should_PublishTheCommandInTheSnapshot(t *testing.T)
 
 	assert.Equal(t, "claude --resume x", inst.Snapshot().LaunchCommand)
 	assert.Equal(t, "claude --resume x", inst.ToInstanceData().LaunchCommand)
+}
+
+// Run under -race: recordLaunchCommand writes LaunchCommand, which ToInstanceData and snapshot
+// builders read under i.mu.
+func TestRecordLaunchCommand_should_HoldTheInstanceLockWhileReadersRun(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "launch-record-race"}
+	FinishInstanceConstruction(inst)
+	stop := make(chan struct{})
+	wg := readersWhile(inst, stop)
+
+	for range 50 {
+		inst.recordLaunchCommand("claude --resume x")
+	}
+	close(stop)
+	wg.Wait()
+
+	assert.Equal(t, "claude --resume x", inst.Snapshot().LaunchCommand)
 }
 
 // fakeVCS answers only what switching a revision or a worktree asks.

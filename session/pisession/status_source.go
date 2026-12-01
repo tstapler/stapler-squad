@@ -239,10 +239,14 @@ func (p *PiStatusSource) handleEvent(event any) {
 	// relaunch counter -- this is what "a successful relaunch that emits at
 	// least one event resumes normal inference and resets the retry
 	// counter" (Story 5.2.3 AC) reduces to.
-	if p.unavailable.CompareAndSwap(true, false) {
-		log.Info("pi status subprocess recovered", "session", p.sessionTitle)
+	// The session header is printed before anything runs, so a subprocess that prints it and
+	// exits on every launch must not count as recovered, or relaunches never stop.
+	if _, header := event.(PiSessionEvent); !header {
+		if p.unavailable.CompareAndSwap(true, false) {
+			log.Info("pi status subprocess recovered", "session", p.sessionTitle)
+		}
+		p.retryCount.Store(0)
 	}
-	p.retryCount.Store(0)
 
 	// Every event cancels any pending idle transition (Story 5.2.1 AC).
 	p.cancelIdleTimer()

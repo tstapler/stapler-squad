@@ -228,7 +228,7 @@ func TestPiStatusSource_SessionEventPropagatesToState(t *testing.T) {
 	var state State
 
 	src := NewPiStatusSource("pi-session-propagation-test", nil)
-	src.SetOnSessionIDCallback(state.SetSessionID)
+	src.SetOnSessionIDCallback(func(id string) { state.SetSessionID(id) })
 
 	src.handleEvent(PiSessionEvent{Type: "session", ID: "real-pi-uuid-1", Version: 1})
 
@@ -320,6 +320,30 @@ func TestPiStatusSource_ExhaustedRetriesReportUnavailable(t *testing.T) {
 	}
 	if src.StatusContext() == "" {
 		t.Errorf("StatusContext() empty once unavailable, want a non-empty message")
+	}
+}
+
+// A subprocess that prints its session header and exits on every launch must hit the retry cap:
+// the header is printed before anything runs, so it does not prove the run is healthy.
+func TestPiStatusSource_HeaderOnlyRunsStopRelaunchingAtTheCap(t *testing.T) {
+	// Serial: asserts real-time relaunch backoff.
+	var launches atomic.Int32
+	factory := func() *exec.Cmd {
+		launches.Add(1)
+		return safeexec.CommandContext(context.Background(), "/bin/sh", "-c", `echo '{"type":"session","id":"throwaway"}'`)
+	}
+	src := NewPiStatusSource("test-session", factory)
+	if err := src.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	defer src.Stop()
+
+	wait.RequireEventually(t, func() bool { return src.unavailable.Load() }, 8*time.Second, 10*time.Millisecond,
+		"header-only relaunches never reached the retry cap")
+	// Unavailable is set when the attempts are exhausted and nothing is scheduled after it, so
+	// the count is final here: the first launch plus piMaxRelaunchAttempts relaunches.
+	if got := launches.Load(); got != piMaxRelaunchAttempts+1 {
+		t.Errorf("launches = %d at the cap, want exactly %d", got, piMaxRelaunchAttempts+1)
 	}
 }
 

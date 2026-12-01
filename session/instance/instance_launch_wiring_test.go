@@ -18,24 +18,25 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{
 		Title: "in-title", UUID: "in-uuid", Prompt: "in-prompt",
-		Program: "snap-program", CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"},
+		Program: "/snap/pi", CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"},
 		MCPServerURL: "http://snap/mcp", ExtraArgs: []string{"extra"},
 		PermissionMode: "in-mode", AppendSystemPrompt: "in-system", AllowedTools: "in-tools",
 		AutoYes: true, AutoApprove: true, OneShot: true,
 	}
 	inst.snapshot.Store(BuildSnapshot(inst))
 	inst.Title, inst.UUID, inst.Prompt = "raw-title", "raw-uuid", "raw-prompt"
-	inst.Program, inst.CLIFlags, inst.MCPServerURL = "raw-program", "--raw-flag", "http://raw/mcp"
+	inst.Program, inst.CLIFlags, inst.MCPServerURL = "/raw/program", "--raw-flag", "http://raw/mcp"
 	inst.EnvVars, inst.ExtraArgs = map[string]string{"RAW": "1"}, []string{"raw-extra"}
 	inst.PermissionMode, inst.AppendSystemPrompt, inst.AllowedTools = "raw-mode", "raw-system", "raw-tools"
 	inst.AutoYes, inst.AutoApprove, inst.OneShot = false, false, false
+	inst.piState.SetSupportedForTest(true)
 	inst.piState.SetSessionID("in-pi")
 	inst.SetMCPServerURLProvider(func() string { return "http://provider/mcp" })
 
 	got := inst.launchInput("in-resume")
 
 	assert.Equal(t, launch.Input{
-		Title: "in-title", ConfiguredProgram: "snap-program",
+		Title: "in-title", ConfiguredProgram: "/snap/pi",
 		CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"}, ExtraArgs: []string{"extra"},
 		SessionUUID: "in-uuid", PromptKey: "in-uuid", Prompt: "in-prompt",
 		ResumeSessionID: "in-resume", PiSessionID: "in-pi",

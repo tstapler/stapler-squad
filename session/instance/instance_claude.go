@@ -265,6 +265,7 @@ func (i *Instance) historyFile() string {
 // starts without --resume. Unlike ClearConversationState it keeps
 // EverHadConversationHistory and allows the history file to be adopted again.
 func (i *Instance) forgetResumeConversation() {
+	i.piState.Forget() // pi's history is keyed to the old worktree too
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()
 	if i.claudeSession == nil {
@@ -529,9 +530,9 @@ func (i *Instance) RecordPortedClaudeSession(uuidStr, workspace string) {
 	}
 }
 
-// SetClaudeSessionIDSavedCallback registers a callback that fires when
-// SetClaudeConversationUUID is called. Used by the service layer to trigger
-// a storage save when the session_id is discovered.
+// SetClaudeSessionIDSavedCallback registers a callback that fires when a
+// claude conversation UUID is discovered. Used by the service layer to trigger
+// a storage save.
 func (i *Instance) SetClaudeSessionIDSavedCallback(fn func()) {
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()
