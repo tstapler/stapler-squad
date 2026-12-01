@@ -612,3 +612,16 @@ func TestEpicPlannerPipelineMode_should_PassContentValidation(t *testing.T) {
 	assert.Contains(t, in.DoneCommandTemplate, "contract")
 	assert.Contains(t, in.TriagePromptTemplate, "{{item_id}}")
 }
+
+func TestAfterEpicPlannerRan_should_StartFirstWave_When_PlanAccepted(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	contract, tracer, slice := f.validPlan(t)
+
+	f.svc.afterEpicPlannerRan(context.Background(), f.epic.ID)
+
+	assert.Equal(t, "in_progress", f.status(t, contract.ID), "the contract child starts as soon as the plan is accepted")
+	assert.Equal(t, "in_progress", f.status(t, tracer.ID))
+	assert.Equal(t, "ready", f.status(t, slice.ID), "the slice waits for its contract")
+	assert.NotEmpty(t, f.reload(t, f.epic.ID).IntegrationChildID)
+}

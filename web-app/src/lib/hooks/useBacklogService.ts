@@ -484,6 +484,8 @@ export interface BacklogItemInput {
   pipelineMode?: string;
   /** Coarse classification (bugfix/feature/chore/refactor), or "" for uncategorized. See BacklogItem.category. */
   category?: string;
+  /** "epic" creates a parent a planner decomposes into child items; omit for a plain task. */
+  itemType?: string;
   /** Per-item rework-cap override. 0 = unlimited for this item, >0 = this item's own cap. See BacklogItem.reworkCapOverride. */
   reworkCapOverride?: number;
   /** Per-item soft-budget-warning threshold in USD. Undefined = not configured. See BacklogItem.costBudgetThresholdUsd. */
@@ -1093,6 +1095,7 @@ export function useBacklogService(): UseBacklogServiceReturn {
           skipTriage: data.skipTriage ?? false,
           pipelineMode: data.pipelineMode ?? "",
           category: data.category ?? "",
+          itemType: data.itemType ?? "",
         });
         return resp.item
           ? { item: mapBacklogItem(resp.item), triageTriggered: resp.triageTriggered }

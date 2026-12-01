@@ -62,6 +62,10 @@ func (s *BacklogService) afterEpicPlannerRan(ctx context.Context, epicID string)
 	outcome, err := s.CompleteEpicPlanning(ctx, epicID)
 	if err == nil {
 		log.Info("[Epic] plan accepted", "epic", epicID, "children", outcome.ChildCount, "integration_child", outcome.IntegrationChildID)
+		// Children were held while the planner ran: start the first wave now, not at the next sweep.
+		if dequeueErr := s.DequeueNextQueuedItems(ctx); dequeueErr != nil {
+			log.Warn("[Epic] dequeue after planning failed", "epic", epicID, "error", dequeueErr)
+		}
 		return
 	}
 	if !errors.Is(err, ErrEpicPlanInvalid) {

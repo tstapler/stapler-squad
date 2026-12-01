@@ -1025,3 +1025,34 @@ describe("BacklogItemForm — category selector", () => {
     );
   });
 });
+
+describe("BacklogItemForm — epic toggle", () => {
+  it("defaults to unchecked and submits no itemType", async () => {
+    const onSubmit = jest.fn(() => Promise.resolve());
+    render(<BacklogItemForm onSubmit={onSubmit} onCancel={jest.fn()} />);
+    await screen.findByTestId("backlog-pipeline-mode-default");
+
+    expect(screen.getByTestId("backlog-epic-checkbox")).not.toBeChecked();
+    fillMinimalRequiredFormFields();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect((onSubmit.mock.calls[0] as unknown[])[0]).toEqual(expect.objectContaining({ itemType: undefined }));
+  });
+
+  it("submits itemType: epic once the checkbox is checked", async () => {
+    const onSubmit = jest.fn(() => Promise.resolve());
+    render(<BacklogItemForm onSubmit={onSubmit} onCancel={jest.fn()} />);
+    await screen.findByTestId("backlog-pipeline-mode-default");
+
+    fireEvent.click(screen.getByTestId("backlog-epic-checkbox"));
+    fillMinimalRequiredFormFields();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ itemType: "epic" })));
+  });
+
+  it("is not offered when editing an existing item", async () => {
+    render(<BacklogItemForm onSubmit={jest.fn()} onCancel={jest.fn()} initialValues={{ id: "item-1", title: "t" } as never} />);
+    await screen.findByTestId("backlog-pipeline-mode-default");
+    expect(screen.queryByTestId("backlog-epic-checkbox")).not.toBeInTheDocument();
+  });
+});

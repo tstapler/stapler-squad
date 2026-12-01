@@ -39,6 +39,9 @@ export const STUCK_REASON_LABELS: Record<StuckReason, string> = {
   [StuckReason.MERGED_PR_UNVERIFIED]: "Merged PR not tied to item",
   [StuckReason.VERDICT_UNDELIVERED]: "Review verdict not delivered to session",
   [StuckReason.TRANSITION_DENIED]: "Automatic transition denied",
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: "Waiting on epic concurrency cap",
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "Waiting on a sibling touching the same files",
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "Epic paused for an owner decision",
 };
 
 /** Decorative icon glyph for every StuckReason (never the sole signal — text label always accompanies it). */
@@ -69,6 +72,9 @@ export const STUCK_REASON_ICONS: Record<StuckReason, string> = {
   [StuckReason.MERGED_PR_UNVERIFIED]: "⛔",
   [StuckReason.VERDICT_UNDELIVERED]: "🟡",
   [StuckReason.TRANSITION_DENIED]: "⛔",
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: "🟠",
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: "🟠",
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: "🟠",
 };
 
 /** vanilla-extract class per StuckReason (design/ux.md Surface 7 chip legend). */
@@ -99,6 +105,9 @@ export const STUCK_REASON_CLASS: Record<StuckReason, string> = {
   [StuckReason.MERGED_PR_UNVERIFIED]: styles.chipPrPendingNoPR,
   [StuckReason.VERDICT_UNDELIVERED]: styles.chipAbandonedReview,
   [StuckReason.TRANSITION_DENIED]: styles.chipPrPendingNoPR,
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: styles.chipBlockedByDependency,
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: styles.chipBlockedByDependency,
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: styles.chipBlockedByDependency,
 };
 
 /**
@@ -152,6 +161,11 @@ export const STUCK_REASON_PRIORITY: Record<StuckReason, number> = {
   [StuckReason.ORPHANED_TRIAGE]: 12,
   [StuckReason.AUTONOMOUS_STUCK]: 13,
   [StuckReason.BLOCKED_BY_DEPENDENCY]: 14,
+  // By-design epic dispatch holds, like BLOCKED_BY_DEPENDENCY: they clear on their own, except the
+  // escalation, which waits for the owner and so sorts ahead of the two automatic ones.
+  [StuckReason.BLOCKED_BY_EPIC_ESCALATION]: 13.8,
+  [StuckReason.BLOCKED_BY_EPIC_CAP]: 14.2,
+  [StuckReason.BLOCKED_BY_FILE_OVERLAP]: 14.3,
   // Sorts just after BLOCKED_BY_DEPENDENCY: both are by-design dequeue skips.
   [StuckReason.BLOCKED_BY_CLAIM]: 14.5,
   [StuckReason.PLAN_NOT_APPROVED]: 15,
