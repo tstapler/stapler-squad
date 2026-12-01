@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Clock } from "lucide-react";
 import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
-import { clockTime, expiryDate, focusAuthChipOrMain, hasCountdown } from "@/lib/auth/sessionDisplay";
+import { focusAuthChipOrMain } from "@/lib/auth/focusAuthChip";
+import { clockTime, expiryDate, hasCountdown } from "@/lib/auth/sessionDisplay";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { visuallyHidden } from "@/styles/a11y.css";
 import { SignInCommand } from "./SignInCommandLazy";
