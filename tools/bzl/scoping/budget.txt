@@ -1,7 +1,7 @@
 # Per-package caps (ADR-010 Story 13.6): non-test files, non-test LOC, direct imports of other module packages.
 # A row is either the exact measured value or the initial value rounded up by 3% (`scoping budget --init <pkgs>`). A cap may only be lowered
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
-session files=47 loc=9457 imports=56
+session files=47 loc=9503 imports=56
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
 session/instance files=61 loc=14025 imports=50
 session/sshtransport files=3 loc=1153 imports=1
@@ -19,7 +19,7 @@ session/shellstore files=2 loc=111 imports=5
 session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
-session/instancestore files=8 loc=1690 imports=11
+session/instancestore files=8 loc=1701 imports=11
 session/domain files=52 loc=6209 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6358 imports=21
@@ -68,7 +68,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2080 imports=9
-server/services files=35 loc=8812 imports=104
+server/services files=35 loc=8821 imports=104
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -76,9 +76,9 @@ server/services/wsconn files=23 loc=9810 imports=32
 server/services/backlogsvc files=18 loc=8439 imports=48
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1014 imports=12
-server/services/backlogsvc/reads files=5 loc=1184 imports=15
+server/services/backlogsvc/reads files=5 loc=1225 imports=15
 server/services/backlogsvc/steer files=8 loc=1424 imports=17
-server/services/backlogsvc/triage files=9 loc=2565 imports=26
+server/services/backlogsvc/triage files=9 loc=2569 imports=26
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
 server/services/sessionbundle files=4 loc=862 imports=9
@@ -122,7 +122,7 @@ server/services/fsops/fsopstest files=1 loc=90 imports=1
 server/services/access files=10 loc=1281 imports=8
 server/services/fsops/memfs files=1 loc=208 imports=1
 server/services/auditkit files=1 loc=468 imports=2
-server/services/questionkit files=13 loc=1830 imports=9
+server/services/questionkit files=13 loc=1855 imports=9
 server/services/flagsvc files=8 loc=1726 imports=15
 server/services/remote files=1 loc=561 imports=5
 server/services/uploads files=3 loc=628 imports=3
@@ -144,11 +144,11 @@ server/services/taggingrules files=3 loc=746 imports=8
 server/services/healthnotify files=2 loc=382 imports=7
 server/services/streamhubrollout files=1 loc=170 imports=4
 server/services/domainage files=1 loc=229 imports=1
-server/services/guidance files=6 loc=1269 imports=10
+server/services/guidance files=6 loc=1290 imports=10
 server/services/notify files=13 loc=2529 imports=20
 server/services/approvals files=11 loc=3489 imports=27
 server/services/notifyactions files=7 loc=1259 imports=17
-server/services/qareply files=8 loc=1599 imports=16
+server/services/qareply files=9 loc=1734 imports=16
 server/services/rules files=6 loc=3264 imports=10
 server/services/prs files=9 loc=894 imports=14
 server/services/contentsearch files=5 loc=1329 imports=3
@@ -175,7 +175,7 @@ server/services/hookinstall files=1 loc=236 imports=4
 server/services/artifactrpc files=3 loc=653 imports=9
 server/services/vcsstatus files=4 loc=853 imports=6
 server/services/sessionstream files=10 loc=1557 imports=20
-server/services/sessioncreate files=16 loc=3276 imports=39
+server/services/sessioncreate files=16 loc=3303 imports=39
 server/services/workspacerpc files=1 loc=569 imports=14
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=392 imports=10
@@ -185,7 +185,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=115 imports=3
-server files=55 loc=8991 imports=152
+server files=55 loc=9005 imports=152
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=378 imports=2

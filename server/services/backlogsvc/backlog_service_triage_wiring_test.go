@@ -45,7 +45,6 @@ func TestNewBacklogService_should_StopTriageSessions_When_TheStopperIsInstalledL
 func TestNewBacklogService_should_DriveStampAndPriceReReview_When_DependenciesAreInstalledLater(t *testing.T) {
 	t.Parallel()
 	storage, repo := createTestStorageWithRepo(t)
-	loadClaudeSessionsOnEveryQuery(storage)
 	creator := &mockSessionCreator{}
 	svc := NewBacklogService(storage, creator, nil, nil, nil, nil)
 	repoPath := t.TempDir()

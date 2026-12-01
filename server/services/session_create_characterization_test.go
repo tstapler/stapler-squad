@@ -346,8 +346,6 @@ func (c *createChar) resolutionFailure() {
 	retry, err := c.svc.RetrySessionCreation(context.Background(), connect.NewRequest(&sessionv1.RetrySessionCreationRequest{Id: "ghfail"}))
 	require.NoError(c.t, err)
 	c.line("ghfail retry: %s", svctest.CanonicalProto(c.t, retry.Msg))
-	// A failed retry stays Creating: the epoch TryStartRetry bumps is never
-	// persisted, so UpdateInstanceIfEpoch rejects the terminal write.
 	var phases []string
 	wait.RequireEventually(c.t, func() bool {
 		phases = append(phases, c.takePhases()...)

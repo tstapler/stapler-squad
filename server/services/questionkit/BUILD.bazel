@@ -50,6 +50,7 @@ go_test(
         "parity_golden_test.go",
         "parity_shim_test.go",
         "pending_question_store_test.go",
+        "question_delivery_redaction_test.go",
     ],
     data = glob(["testdata/**"]) + ["//session/testdata:all"],
     embed = [":questionkit"],
