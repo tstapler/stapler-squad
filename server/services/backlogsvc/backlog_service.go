@@ -302,6 +302,11 @@ type BacklogService struct {
 
 	// epicLocks serializes re-plans per epic (epic ID -> *sync.Mutex).
 	epicLocks sync.Map
+	// epicValidating holds an epic's children back from the moment its planner stops until the plan
+	// has been validated (epic ID -> struct{}).
+	epicValidating sync.Map
+	// epicSweepQueued coalesces the sweeps child-done events request.
+	epicSweepQueued atomic.Bool
 	// epicTokensFn replaces the token-store lookup behind an epic's token budget (tests only).
 	epicTokensFn func(ctx context.Context, epicID string) int64
 	// tokenStore and pricing power per-session cost estimates surfaced in the UI.

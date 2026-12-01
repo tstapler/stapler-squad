@@ -159,3 +159,15 @@ func (b *Backlog) SetEpicTokenUsage(ctx context.Context, epicID string, total in
 	}
 	return nil
 }
+
+// SetEpicBudget replaces the epic's token budget.
+func (b *Backlog) SetEpicBudget(ctx context.Context, epicID string, budget int64) error {
+	id, err := uuid.Parse(epicID)
+	if err != nil {
+		return fmt.Errorf("parse epic id: %w", err)
+	}
+	if _, err := b.client.BacklogItem.Update().Where(backlogitem.ID(id)).SetEpicBudgetTokens(budget).Save(ctx); err != nil {
+		return fmt.Errorf("set epic budget: %w", err)
+	}
+	return nil
+}

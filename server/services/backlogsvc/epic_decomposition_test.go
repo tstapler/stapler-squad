@@ -171,7 +171,7 @@ func TestListBacklogItems_should_FilterByParent(t *testing.T) {
 	require.NoError(t, err)
 	resp, err := f.svc.ListBacklogItems(context.Background(), connect.NewRequest(&sessionv1.ListBacklogItemsRequest{ParentId: f.epic.ID}))
 	require.NoError(t, err)
-	var ids []string
+	ids := make([]string, 0, len(resp.Msg.Items))
 	for _, it := range resp.Msg.Items {
 		ids = append(ids, it.Id)
 		assert.Equal(t, f.epic.ID, it.ParentId)
@@ -198,7 +198,7 @@ func TestCompleteEpicPlanning_should_CreateIntegrationChild_When_PlanValid(t *te
 	assert.Equal(t, integration.ID, f.reload(t, f.epic.ID).IntegrationChildID)
 	blockedBy, _, err := f.svc.storage.ListBacklogItemDependencies(context.Background(), integration.ID)
 	require.NoError(t, err)
-	var blockers []string
+	blockers := make([]string, 0, len(blockedBy))
 	for _, b := range blockedBy {
 		blockers = append(blockers, b.ItemID)
 	}
@@ -234,7 +234,7 @@ func TestCompleteEpicPlanning_should_LinkLateChildren_When_ReplanAddsSiblings(t 
 	require.NoError(t, err)
 	blockedBy, _, err := f.svc.storage.ListBacklogItemDependencies(context.Background(), out.IntegrationChildID)
 	require.NoError(t, err)
-	var blockers []string
+	blockers := make([]string, 0, len(blockedBy))
 	for _, b := range blockedBy {
 		blockers = append(blockers, b.ItemID)
 	}
@@ -287,13 +287,13 @@ func TestAfterEpicPlannerRan_should_ReplanOnce_Then_Escalate_When_PlanStaysInval
 	f := newEpicDecompFixture(t)
 	ctx := context.Background()
 
-	f.svc.afterEpicPlannerRan(ctx, f.epic.ID)
+	f.svc.afterEpicPlannerRan(ctx, f.epic.ID, 1)
 	epic := f.reload(t, f.epic.ID)
 	assert.Equal(t, 2, epic.PlanVersion, "first violation sends the plan back through a re-plan")
 	assert.Empty(t, f.pendingEscalations(t))
 	assert.True(t, lastReplanWasInvalid(epic.PlanLog))
 
-	f.svc.afterEpicPlannerRan(ctx, f.epic.ID)
+	f.svc.afterEpicPlannerRan(ctx, f.epic.ID, 1)
 	assert.Equal(t, 2, f.reload(t, f.epic.ID).PlanVersion, "second violation escalates instead of looping")
 	require.Len(t, f.pendingEscalations(t), 1)
 }
@@ -576,6 +576,7 @@ func TestEpicBudget_should_EscalateAndHold_When_TokensExceedBudget(t *testing.T)
 	assert.Equal(t, "ready", f.status(t, b.ID))
 	require.Len(t, f.pendingEscalations(t), 1)
 	assert.Contains(t, f.pendingEscalations(t)[0].QuestionText, "budget exceeded")
+	assert.Equal(t, int64(1500), f.reload(t, f.epic.ID).EpicBudgetTokens, "the escalation raises the budget so answering it can resume the epic")
 }
 
 func TestEscalateEpicDependencyCycle_should_Escalate_When_SiblingEdgeWouldCycle(t *testing.T) {
@@ -618,10 +619,53 @@ func TestAfterEpicPlannerRan_should_StartFirstWave_When_PlanAccepted(t *testing.
 	f := newEpicDecompFixture(t)
 	contract, tracer, slice := f.validPlan(t)
 
-	f.svc.afterEpicPlannerRan(context.Background(), f.epic.ID)
+	f.svc.afterEpicPlannerRan(context.Background(), f.epic.ID, 1)
 
 	assert.Equal(t, "in_progress", f.status(t, contract.ID), "the contract child starts as soon as the plan is accepted")
 	assert.Equal(t, "in_progress", f.status(t, tracer.ID))
 	assert.Equal(t, "ready", f.status(t, slice.ID), "the slice waits for its contract")
 	assert.NotEmpty(t, f.reload(t, f.epic.ID).IntegrationChildID)
+}
+
+func TestEpicDispatchHold_should_HoldChildren_While_PlanIsBeingValidated(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	a := f.child(t, "a", epicplan.SubtypeContract, []string{"a"})
+	f.svc.epicValidating.Store(f.epic.ID, struct{}{})
+
+	require.NoError(t, f.svc.DequeueNextQueuedItems(context.Background()))
+	assert.Equal(t, "ready", f.status(t, a.ID), "children wait until the plan has been validated")
+
+	f.svc.epicValidating.Delete(f.epic.ID)
+	require.NoError(t, f.svc.DequeueNextQueuedItems(context.Background()))
+	assert.Equal(t, "in_progress", f.status(t, a.ID))
+}
+
+func TestNormalizeEpicItem_should_ForceEpicRepoPath(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	data := backlogdto.BacklogItemData{Title: "c", ParentID: f.epic.ID, ItemSubtype: epicplan.SubtypeSlice, RepoPath: "/somewhere/else"}
+	require.NoError(t, f.svc.NormalizeEpicItem(context.Background(), &data))
+	assert.Equal(t, f.repo, data.RepoPath, "a child must not run in a different repository than its epic")
+}
+
+func TestAfterEpicPlannerRan_should_NotLoseReplanRequestedMidRun(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	f.validPlan(t)
+	require.NoError(t, f.svc.TriggerReplan(context.Background(), f.epic.ID, "child exploded mid-run", nil))
+	require.Equal(t, 2, f.reload(t, f.epic.ID).PlanVersion)
+
+	// The planner that was running started at version 1; the re-plan landed while it ran.
+	f.svc.afterEpicPlannerRan(context.Background(), f.epic.ID, 1)
+	assert.NotEmpty(t, f.reload(t, f.epic.ID).IntegrationChildID, "the plan itself is still accepted")
+}
+
+func TestTriggerReplan_should_IgnoreFinishedEpic(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	_, err := f.svc.ArchiveBacklogItem(context.Background(), connect.NewRequest(&sessionv1.ArchiveBacklogItemRequest{ItemId: f.epic.ID}))
+	require.NoError(t, err)
+	require.NoError(t, f.svc.TriggerReplan(context.Background(), f.epic.ID, "late", nil))
+	assert.Equal(t, 1, f.reload(t, f.epic.ID).PlanVersion)
 }

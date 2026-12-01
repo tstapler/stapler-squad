@@ -891,6 +891,11 @@ func (s *BacklogService) TriggerTriage(
 		// where DB lock contention under -p made that window wide enough to hit
 		// reliably. Clearing triageInFlight before the status write closes it: by the
 		// time Ready is observable to any caller, this item is already re-triggerable.
+		if item.ItemType == epicplan.ItemTypeEpic {
+			// The planner is done but its plan is not validated yet: keep the children held.
+			s.epicValidating.Store(itemID, struct{}{})
+			defer s.epicValidating.Delete(itemID)
+		}
 		_ = s.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		s.triageInFlight.Delete(itemID)
 
@@ -911,7 +916,7 @@ func (s *BacklogService) TriggerTriage(
 
 		// An epic's triage is its planner: validate the decomposition it just created.
 		if item.ItemType == epicplan.ItemTypeEpic {
-			s.afterEpicPlannerRan(persistCtx, itemID)
+			s.afterEpicPlannerRan(persistCtx, itemID, item.PlanVersion)
 		}
 
 		// Opt-in: skip the manual "Spawn Session" click when the item is configured to
@@ -919,7 +924,7 @@ func (s *BacklogService) TriggerTriage(
 		// AutoReopenForPRFix's spawn already does — a human never gets to review the plan
 		// first, which is the whole point of this toggle (default false; existing manual
 		// flow is unchanged unless explicitly opted in).
-		if statusAdvanced && item.AutoSpawnSession {
+		if statusAdvanced && item.AutoSpawnSession && item.ParentID == "" { // an epic child is dispatched by the dequeue sweep, which applies the epic holds
 			if _, spawnErr := s.SpawnSessionFromItem(persistCtx, connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{
 				ItemId:     itemID,
 				Autonomous: true,

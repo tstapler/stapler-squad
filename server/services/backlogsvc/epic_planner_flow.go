@@ -58,10 +58,12 @@ func (s *BacklogService) epicPromptSuffix(item *backlogdto.BacklogItemData) stri
 // afterEpicPlannerRan runs when an epic's planner session has finished: it validates the plan and
 // creates the integration child. A plan that breaks a rule is sent back to the planner through a
 // re-plan; a second consecutive violation escalates to the owner instead of looping.
-func (s *BacklogService) afterEpicPlannerRan(ctx context.Context, epicID string) {
+func (s *BacklogService) afterEpicPlannerRan(ctx context.Context, epicID string, startedAtVersion int) {
 	outcome, err := s.CompleteEpicPlanning(ctx, epicID)
+	s.epicValidating.Delete(epicID)
 	if err == nil {
 		log.Info("[Epic] plan accepted", "epic", epicID, "children", outcome.ChildCount, "integration_child", outcome.IntegrationChildID)
+		s.respawnIfReplanned(ctx, epicID, startedAtVersion)
 		// Children were held while the planner ran: start the first wave now, not at the next sweep.
 		if dequeueErr := s.DequeueNextQueuedItems(ctx); dequeueErr != nil {
 			log.Warn("[Epic] dequeue after planning failed", "epic", epicID, "error", dequeueErr)
@@ -82,6 +84,18 @@ func (s *BacklogService) afterEpicPlannerRan(ctx context.Context, epicID string)
 	}
 	if replanErr := s.TriggerReplan(ctx, epicID, planInvalidReasonPrefix+err.Error(), nil); replanErr != nil {
 		log.Warn("[Epic] re-plan after invalid plan failed", "epic", epicID, "error", replanErr)
+	}
+}
+
+// respawnIfReplanned starts another planner when the epic was re-planned while this one was running:
+// TriggerReplan could not respawn then (one planner per epic), so the new trigger would be lost.
+func (s *BacklogService) respawnIfReplanned(ctx context.Context, epicID string, startedAtVersion int) {
+	epic, err := s.storage.GetBacklogItem(ctx, epicID)
+	if err != nil || epic.PlanVersion <= startedAtVersion || s.epicEscalationPending(ctx, epicID) {
+		return
+	}
+	if err := s.respawnEpicPlanner(ctx, epic); err != nil {
+		log.Warn("[Epic] could not start the planner for a re-plan requested mid-run", "epic", epicID, "error", err)
 	}
 }
 
@@ -130,7 +144,26 @@ func (s *BacklogService) handleEpicEvent(ctx context.Context, ev *events.Event) 
 		p.Kind != events.BacklogChangeStatusTransition || p.NewStatus != string(domain.BacklogStatusDone) {
 		return
 	}
-	go s.OnEpicChildDone(ctx, p.Item)
+	if p.Item.IsIntegrationChild {
+		go s.safeEpicChildDone(ctx, p.Item)
+		return
+	}
+	// A burst of done events needs one sweep, not one each.
+	if s.epicSweepQueued.CompareAndSwap(false, true) {
+		go func() {
+			s.epicSweepQueued.Store(false)
+			s.safeEpicChildDone(ctx, p.Item)
+		}()
+	}
+}
+
+func (s *BacklogService) safeEpicChildDone(ctx context.Context, child *backlogdto.BacklogItemData) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Warn("[Epic] child-done handler panic recovered", "child", child.ID, "panic", fmt.Sprint(rec))
+		}
+	}()
+	s.OnEpicChildDone(ctx, child)
 }
 
 // reviewRoundsWithVerdict counts the review rounds that recorded a verdict. The caller runs it on

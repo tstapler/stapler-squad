@@ -582,6 +582,9 @@ const HiddenSessionGateFeatureFlag = "hidden_session_gate"
 // and the gate's FlagCache so flipping it cannot leave them disagreeing.
 const HiddenSessionGateDefault = true
 
+// EpicIntegrationChildDefault is the registry default of epic_integration_child_enabled.
+const EpicIntegrationChildDefault = true
+
 // DriverPaneActivityGateDefault is the registry default of the session driver's
 // pane-activity gate (paneactivity.FeatureFlagDriverPaneActivityGate), shared by the
 // flag service and the driver's reader so they cannot disagree.

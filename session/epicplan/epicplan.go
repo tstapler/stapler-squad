@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Item types and subtypes. An empty ItemType is a plain task.
@@ -279,9 +280,7 @@ func AppendLog(raw string, entry LogEntry) (string, error) {
 			entries = nil
 		}
 	}
-	if len(entry.Reason) > maxLogReasonLen {
-		entry.Reason = entry.Reason[:maxLogReasonLen]
-	}
+	entry.Reason = SanitizeText(entry.Reason, maxLogReasonLen)
 	if entry.ChangedChildren == nil {
 		entry.ChangedChildren = []string{}
 	}
@@ -328,4 +327,22 @@ func dedupe(in []string) []string {
 		}
 	}
 	return out
+}
+
+// SanitizeText makes agent-written text safe to quote into a prompt or an owner question: control
+// characters and line breaks become spaces and the result is cut to max runes (never mid-rune).
+func SanitizeText(in string, max int) string {
+	var b strings.Builder
+	n := 0
+	for _, r := range in {
+		if n >= max {
+			break
+		}
+		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) {
+			r = ' '
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
 }

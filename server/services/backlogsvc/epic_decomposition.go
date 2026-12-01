@@ -115,9 +115,7 @@ func (s *BacklogService) normalizeEpicChild(ctx context.Context, data *backlogdt
 		return errors.New("integration children are created automatically after planning")
 	}
 	data.FileBoundaries = epicplan.NormalizeBoundaries(data.FileBoundaries)
-	if data.RepoPath == "" {
-		data.RepoPath = parent.RepoPath
-	}
+	data.RepoPath = parent.RepoPath // a child always runs in its epic's repository
 	if data.BaseBranch == "" {
 		data.BaseBranch = parent.BaseBranch
 	}
@@ -175,7 +173,7 @@ func (s *BacklogService) epicDispatchHold(ctx context.Context, item *backlogdto.
 	if s.epicEscalationPending(ctx, epic.ID) {
 		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic has an open escalation; answer it to resume dispatch"}
 	}
-	if s.IsTriageLive(epic.ID) {
+	if _, validating := s.epicValidating.Load(epic.ID); validating || s.IsTriageLive(epic.ID) {
 		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic planner is still decomposing the epic"}
 	}
 	if s.epicBudgetExceeded(ctx, epic) {
@@ -211,6 +209,13 @@ func (s *BacklogService) epicLimitHold(ctx context.Context, item, epic *backlogd
 
 // holdEpicChild records the hold as a durable stuck row so the item detail view explains it.
 func (s *BacklogService) holdEpicChild(ctx context.Context, item *backlogdto.BacklogItemData, hold *epicHold) {
+	for _, other := range []domain.StuckReason{domain.StuckReasonBlockedByEpicCap, domain.StuckReasonBlockedByFileOverlap, domain.StuckReasonBlockedByEpicEscalation} {
+		if other != hold.reason {
+			if _, err := s.storage.ResolveStuck(ctx, item.ID, other); err != nil {
+				log.Warn("[Epic] ResolveStuck failed", "item", item.ID, "reason", other, "error", err)
+			}
+		}
+	}
 	if _, err := s.storage.MarkStuck(ctx, item.ID, hold.reason, domain.BacklogStatus(item.Status), hold.message); err != nil {
 		log.Warn("[Epic] MarkStuck failed", "item", item.ID, "reason", hold.reason, "error", err)
 	}
@@ -321,6 +326,9 @@ func (s *BacklogService) TriggerReplan(ctx context.Context, epicID, reason strin
 	}
 	if epic.ItemType != epicplan.ItemTypeEpic {
 		return ErrNotEpic
+	}
+	if st := domain.BacklogStatus(epic.Status); st == domain.BacklogStatusDone || st == domain.BacklogStatusArchived {
+		return nil // a finished epic is not re-planned
 	}
 	if epic.PlanVersion >= epicplan.MaxPlanVersion {
 		s.escalateEpic(ctx, epic, "re-plan limit", fmt.Sprintf("The plan has been revised %d times (latest trigger: %s). Continue, or stop and rethink the epic?", epic.PlanVersion, reason))
@@ -465,10 +473,11 @@ func (s *BacklogService) OnChildCriteriaAmbiguous(ctx context.Context, child *ba
 	if err != nil {
 		return
 	}
+	detail = epicplan.SanitizeText(detail, 300)
 	marker := "criteria ambiguity in child " + child.ID
 	for _, e := range epicplan.ParseLog(epic.PlanLog) {
 		if strings.HasPrefix(e.Reason, marker) {
-			s.escalateEpic(ctx, epic, "criteria ambiguity", fmt.Sprintf("Child %q still cannot determine done after a clarification: %s. Please clarify.", child.Title, detail))
+			s.escalateEpic(ctx, epic, "criteria ambiguity", fmt.Sprintf("Child %q still cannot determine done after a clarification: %q. Please clarify.", child.Title, detail))
 			return
 		}
 	}
@@ -494,7 +503,16 @@ func (s *BacklogService) epicBudgetExceeded(ctx context.Context, epic *backlogdt
 	if !epicplan.BudgetExceeded(used, epic.EpicBudgetTokens) {
 		return false
 	}
-	s.escalateEpic(ctx, epic, "budget exceeded", fmt.Sprintf("The epic has consumed %d tokens (budget: %d). Continue, increase the budget, or stop?", used, epic.EpicBudgetTokens))
+	if s.epicEscalationPending(ctx, epic.ID) {
+		return true
+	}
+	// Answering the escalation must be able to resume the epic: the budget is raised by half for the
+	// continuation (an owner who wants to stop archives the epic), so the next sweep does not re-ask.
+	raised := epic.EpicBudgetTokens + epic.EpicBudgetTokens/2
+	s.escalateEpic(ctx, epic, "budget exceeded", fmt.Sprintf("The epic has consumed %d tokens (budget: %d, raised to %d for the continuation). Answer to continue, or archive the epic to stop.", used, epic.EpicBudgetTokens, raised))
+	if err := s.storage.Repo.SetEpicBudget(ctx, epic.ID, raised); err != nil {
+		log.Warn("[Epic] could not raise the epic budget", "epic", epic.ID, "error", err)
+	}
 	return true
 }
 

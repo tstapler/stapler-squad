@@ -23,7 +23,8 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        featureflags.EpicIntegrationChildFlagName,
-		Description: "Epic integration child: when an epic's planning completes, auto-create a last child that depends on every sibling, runs the epic's end-to-end check, and gates the epic's done transition. Flip on once the Epic items parent-child edge is live. Default: off.",
+		Description: "Epic integration child: when an epic's planning completes, auto-create a last child that depends on every sibling, runs the epic's end-to-end check, and gates the epic's done transition. Turn off to stop creating it. Default: on.",
+		Default:     true,
 	},
 	{
 		Name:        featureflags.ChangelogFlagName,

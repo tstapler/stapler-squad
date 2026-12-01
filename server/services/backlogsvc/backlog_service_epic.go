@@ -65,7 +65,7 @@ func (s *BacklogService) epicIntegrationEnabled() bool {
 	if s.epicIntegrationFlag != nil {
 		return s.epicIntegrationFlag()
 	}
-	return config.LoadConfig().GetFeatureFlag(featureflags.EpicIntegrationChildFlagName)
+	return config.LoadConfig().GetFeatureFlagWithDefault(featureflags.EpicIntegrationChildFlagName, config.EpicIntegrationChildDefault)
 }
 
 func (s *BacklogService) doneCommandTemplate(ctx context.Context, slug string) string {

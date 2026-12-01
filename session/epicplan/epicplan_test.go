@@ -174,3 +174,35 @@ func TestAppendLog_should_RecoverFromCorruptLogAndFillDefaults(t *testing.T) {
 		t.Fatalf("changed_children must serialize as [], got %s", raw)
 	}
 }
+
+func TestNormalizeBoundary_should_RejectUnsafeEntries(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                       "",
+		"   ":                    "",
+		".":                      "",
+		"..":                     "",
+		"../etc":                 "",
+		"a\\b/c.go":              "a/b/c.go",
+		"./a//b/":                "a/b",
+		"/abs/path":              "abs/path",
+		"a\x00b":                 "",
+		"a\nb":                   "",
+		strings.Repeat("x", 301): "",
+		"a/../../b":              "",
+	} {
+		if got := NormalizeBoundary(in); got != want {
+			t.Errorf("NormalizeBoundary(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSanitizeText_should_StripControlsAndCutOnRuneBoundary(t *testing.T) {
+	t.Parallel()
+	if got := SanitizeText("a\nb\x00c\u2028d", 50); got != "a b c d" {
+		t.Errorf("got %q", got)
+	}
+	if got := SanitizeText("héllo wörld", 4); got != "héll" {
+		t.Errorf("rune cut: got %q", got)
+	}
+}

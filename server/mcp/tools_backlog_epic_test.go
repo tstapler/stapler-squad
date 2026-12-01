@@ -8,17 +8,28 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
+
+// linkedCtx returns a context for a session linked (as role) to item.
+func linkedCtx(t *testing.T, storage *session.Storage, itemID, role string) context.Context {
+	t.Helper()
+	caller := uuid.New().String()
+	_, err := storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: caller, SessionRole: role})
+	require.NoError(t, err)
+	return WithSessionUUID(context.Background(), caller)
+}
 
 func TestMCPCreateBacklogItem_should_PassEpicArgsToNormalizeAndStoreResult(t *testing.T) {
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
-	ctx := context.Background()
-	parent, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "epic"})
+	parent, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
 	require.NoError(t, err)
+	ctx := linkedCtx(t, storage, parent.ID, instance.SessionRoleTriage)
 
 	res, err := h.createBacklogItem(ctx, makeToolReq(map[string]any{
 		"title":           "child",
@@ -113,4 +124,27 @@ func TestRouteEpicChildQuestion_should_NotifyEpicOnlyForEpicChildren(t *testing.
 	}
 	h.routeEpicChildQuestion(ctx, &domain.GuidanceRequestData{}, "no item")
 	assert.Len(t, rpc.ambiguous, 1)
+}
+
+func TestMCPCreateBacklogItem_should_RefuseAttachingToAnEpicTheCallerIsNotLinkedTo(t *testing.T) {
+	h, storage := newDepHandlers(t)
+	rpc := &recordingBacklogRPC{}
+	h.backlogSvc = rpc
+	victim, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "victim epic"})
+	require.NoError(t, err)
+	other, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "unrelated"})
+	require.NoError(t, err)
+	args := map[string]any{"title": "injected", "parent_id": victim.ID, "item_subtype": "slice", "skip_triage": true}
+
+	for name, ctx := range map[string]context.Context{
+		"no session":              context.Background(),
+		"session of another item": linkedCtx(t, storage, other.ID, instance.SessionRoleWork),
+	} {
+		res, err := h.createBacklogItem(ctx, makeToolReq(args))
+		require.NoError(t, err, name)
+		assert.Contains(t, toolText(t, res), ErrPermissionDenied, name)
+	}
+	list, err := storage.ListBacklogItems(context.Background(), backlogdto.BacklogItemFilter{})
+	require.NoError(t, err)
+	assert.Len(t, list, 2, "no child may be created for an unauthorized caller")
 }

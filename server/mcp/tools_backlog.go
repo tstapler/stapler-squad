@@ -2556,7 +2556,33 @@ func (h *backlogHandlers) applyEpicCreateArgs(ctx context.Context, args map[stri
 	if err := h.backlogSvc.NormalizeEpicItem(ctx, data); err != nil {
 		return false, errResult(ErrInvalidArgument, err.Error(), "An epic child needs a valid parent_id (an epic), and item_subtype must be contract, tracer_bullet or slice.")
 	}
+	if data.ParentID != "" {
+		if errRes := h.requireEpicLink(ctx, data); errRes != nil {
+			return false, errRes
+		}
+	}
 	return true, nil
+}
+
+// requireEpicLink lets only the epic's own planner (a session linked to the epic) or a session linked
+// to the child the new item was discovered from attach an item to an epic: any other session could
+// otherwise inject auto-dispatched work, with no triage, into someone else's epic.
+func (h *backlogHandlers) requireEpicLink(ctx context.Context, data *backlogdto.BacklogItemData) *mcpgo.CallToolResult {
+	caller, err := callerSessionUUID(ctx)
+	if err != nil {
+		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment.")
+	}
+	linkedTo := []string{data.ParentID}
+	if data.DiscoveredFromItemID != "" {
+		linkedTo = []string{data.DiscoveredFromItemID}
+	}
+	for _, target := range linkedTo {
+		if _, linkErr := itemlink.ResolveItemLink(ctx, h.storage, caller, target); linkErr == nil {
+			return nil
+		}
+	}
+	return errResult(ErrPermissionDenied, "this session is not linked to the epic (or to the child the new item was discovered from)",
+		"Only the epic's planner session may add children, and a child's work session may add items it discovered_from itself.")
 }
 
 // importGitHubIssue creates a backlog item pre-populated from a GitHub issue,
