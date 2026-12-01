@@ -26,6 +26,7 @@ func linkedCtx(t *testing.T, storage *session.Storage, itemID, role string) cont
 }
 
 func TestMCPCreateBacklogItem_should_PassEpicArgsToNormalizeAndStoreResult(t *testing.T) {
+	t.Parallel()
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
@@ -52,6 +53,7 @@ func TestMCPCreateBacklogItem_should_PassEpicArgsToNormalizeAndStoreResult(t *te
 }
 
 func TestMCPCreateBacklogItem_should_NormalizeEpicItemType(t *testing.T) {
+	t.Parallel()
 	h, _ := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
@@ -68,6 +70,7 @@ func TestMCPCreateBacklogItem_should_NormalizeEpicItemType(t *testing.T) {
 }
 
 func TestMCPCreateBacklogItem_should_RejectEpicArgs_When_ServiceRefuses(t *testing.T) {
+	t.Parallel()
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{normalizeErr: assert.AnError}
 	h.backlogSvc = rpc
@@ -84,6 +87,7 @@ func TestMCPCreateBacklogItem_should_RejectEpicArgs_When_ServiceRefuses(t *testi
 }
 
 func TestMCPCreateBacklogItem_should_RejectMalformedEpicIDs(t *testing.T) {
+	t.Parallel()
 	h, _ := newDepHandlers(t)
 	h.backlogSvc = &recordingBacklogRPC{}
 	for _, key := range []string{"parent_id", "discovered_from_item_id"} {
@@ -94,6 +98,7 @@ func TestMCPCreateBacklogItem_should_RejectMalformedEpicIDs(t *testing.T) {
 }
 
 func TestMCPCreateBacklogItem_should_NotTouchEpicRules_ForPlainItem(t *testing.T) {
+	t.Parallel()
 	h, _ := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
@@ -105,6 +110,7 @@ func TestMCPCreateBacklogItem_should_NotTouchEpicRules_ForPlainItem(t *testing.T
 }
 
 func TestRouteEpicChildQuestion_should_NotifyEpicOnlyForEpicChildren(t *testing.T) {
+	t.Parallel()
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
@@ -129,6 +135,7 @@ func TestRouteEpicChildQuestion_should_NotifyEpicOnlyForEpicChildren(t *testing.
 }
 
 func TestMCPCreateBacklogItem_should_RefuseAttachingToAnEpicTheCallerIsNotLinkedTo(t *testing.T) {
+	t.Parallel()
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
@@ -151,6 +158,7 @@ func TestMCPCreateBacklogItem_should_RefuseAttachingToAnEpicTheCallerIsNotLinked
 }
 
 func TestMCPCreateBacklogItem_should_AllowEpicChild_When_CallerHasNoSessionIdentity(t *testing.T) {
+	t.Parallel()
 	h, storage := newDepHandlers(t)
 	h.backlogSvc = &recordingBacklogRPC{}
 	epic, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
@@ -161,4 +169,32 @@ func TestMCPCreateBacklogItem_should_AllowEpicChild_When_CallerHasNoSessionIdent
 	}))
 	require.NoError(t, err)
 	assert.NotContains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, "the headless planner has no session identity")
+}
+
+func TestMCPCreateBacklogItem_should_AllowEpicChild_When_CallerIsLinkedToEpicOrDiscoveredFromChild(t *testing.T) {
+	t.Parallel()
+	h, storage := newDepHandlers(t)
+	h.backlogSvc = &recordingBacklogRPC{}
+	epic, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
+	require.NoError(t, err)
+	source, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "source child"})
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		args map[string]any
+	}{
+		"planner linked to the epic": {
+			linkedCtx(t, storage, epic.ID, instance.SessionRoleTriage),
+			map[string]any{"title": "a", "parent_id": epic.ID, "item_subtype": "slice", "skip_triage": true},
+		},
+		"session linked to the discovered_from child": {
+			linkedCtx(t, storage, source.ID, instance.SessionRoleWork),
+			map[string]any{"title": "b", "parent_id": epic.ID, "discovered_from_item_id": source.ID, "item_subtype": "slice", "skip_triage": true},
+		},
+	} {
+		res, err := h.createBacklogItem(tc.ctx, mcptest.MakeToolReq(tc.args))
+		require.NoError(t, err, name)
+		assert.NotContains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, name)
+	}
 }

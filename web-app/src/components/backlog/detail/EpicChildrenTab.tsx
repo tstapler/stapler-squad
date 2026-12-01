@@ -25,9 +25,13 @@ function EpicChildrenBody({ epic, onItemClick }: { epic: EpicFields; onItemClick
   const [open, setOpen] = useState(true);
   useEffect(() => {
     let cancelled = false;
-    void listBacklogItems({ parentId: epic.id, includeTerminal: true, includeArchived: true }).then((rows) => {
-      if (!cancelled) setChildren(rows);
-    });
+    void listBacklogItems({ parentId: epic.id, includeTerminal: true, includeArchived: true })
+      .then((rows) => {
+        if (!cancelled) setChildren(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setChildren([]);
+      });
     return () => {
       cancelled = true;
     };

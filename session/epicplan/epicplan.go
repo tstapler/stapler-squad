@@ -34,6 +34,7 @@ const (
 	DefaultSplitThreshold  = 2
 	MaxPlanVersion         = 10
 	MaxPlanLogEntries      = 50
+	MaxChildren            = 30 // non-integration children per epic: bounds auto-dispatched work a planner can add
 	maxFileBoundaryPathLen = 300
 )
 
@@ -45,6 +46,8 @@ var (
 	ErrSliceWithoutContract = errors.New("every slice child must depend on every contract child")
 	ErrDependencyCycle      = errors.New("epic plan has a dependency cycle")
 	ErrUnknownSubtype       = errors.New("unknown item_subtype")
+	ErrDuplicateChild       = errors.New("epic plan lists the same child twice")
+	ErrTooManyChildren      = errors.New("epic has too many children")
 )
 
 // Child is the planner-visible shape of one epic child.
@@ -129,12 +132,18 @@ func ValidatePlan(children []Child) error {
 	if len(children) == 0 {
 		return ErrNoChildren
 	}
+	if len(children) > MaxChildren {
+		return fmt.Errorf("%w: %d (max %d)", ErrTooManyChildren, len(children), MaxChildren)
+	}
 	ids := make(map[string]bool, len(children))
 	var contracts []string
 	haveTracer := false
 	for _, c := range children {
 		if err := ValidateSubtype(c.Subtype); err != nil {
 			return fmt.Errorf("child %s: %w", c.ID, err)
+		}
+		if ids[c.ID] {
+			return fmt.Errorf("%w: %s", ErrDuplicateChild, c.ID)
 		}
 		ids[c.ID] = true
 		haveTracer = haveTracer || c.Subtype == SubtypeTracerBullet
@@ -173,18 +182,6 @@ func checkEdgesFor(c Child, deps map[string]bool, contracts []string) error {
 		}
 	}
 	return nil
-}
-
-// WouldCycle reports whether adding blocker -> blocked to children's edges creates a cycle.
-func WouldCycle(children []Child, blockerID, blockedID string) []string {
-	next := make([]Child, len(children))
-	copy(next, children)
-	for i := range next {
-		if next[i].ID == blockedID {
-			next[i].DependsOn = append(append([]string(nil), next[i].DependsOn...), blockerID)
-		}
-	}
-	return DetectCycle(next)
 }
 
 // NormalizeBoundary cleans one file boundary (a file or directory path, repo-relative). It
@@ -236,14 +233,14 @@ func boundariesCollide(x, y string) bool {
 
 // CapOrDefault returns the effective per-epic concurrency cap: 0 or negative means the default,
 // and the result never exceeds MaxConcurrencyCap.
-func CapOrDefault(cap int) int {
-	if cap <= 0 {
+func CapOrDefault(capacity int) int {
+	if capacity <= 0 {
 		return DefaultConcurrencyCap
 	}
-	if cap > MaxConcurrencyCap {
+	if capacity > MaxConcurrencyCap {
 		return MaxConcurrencyCap
 	}
-	return cap
+	return capacity
 }
 
 // ShouldSplit reports whether a child's rework count calls for a re-plan.
@@ -330,12 +327,12 @@ func dedupe(in []string) []string {
 }
 
 // SanitizeText makes agent-written text safe to quote into a prompt or an owner question: control
-// characters and line breaks become spaces and the result is cut to max runes (never mid-rune).
-func SanitizeText(in string, max int) string {
+// characters and line breaks become spaces and the result is cut to maxRunes runes (never mid-rune).
+func SanitizeText(in string, maxRunes int) string {
 	var b strings.Builder
 	n := 0
 	for _, r := range in {
-		if n >= max {
+		if n >= maxRunes {
 			break
 		}
 		if unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp, unicode.Cf) {

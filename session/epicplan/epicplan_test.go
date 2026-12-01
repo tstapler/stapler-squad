@@ -82,14 +82,18 @@ func TestDetectCycle_should_IgnoreExternalEdges(t *testing.T) {
 	}
 }
 
-func TestWouldCycle_should_DetectReplanEdgeThatClosesLoop(t *testing.T) {
+func TestValidatePlan_should_RejectDuplicateIDsAndOversizedPlans(t *testing.T) {
 	t.Parallel()
-	plan := goodPlan()
-	if got := WouldCycle(plan, "s2", "s1"); len(got) == 0 {
-		t.Fatal("s1 depending on s2 must close a loop")
+	dup := append(goodPlan(), Child{ID: "t", Subtype: SubtypeSlice})
+	if err := ValidatePlan(dup); !errors.Is(err, ErrDuplicateChild) {
+		t.Fatalf("duplicate id: got %v, want ErrDuplicateChild", err)
 	}
-	if got := WouldCycle(plan, "t", "s1"); got != nil {
-		t.Fatalf("t -> s1 is acyclic, got %v", got)
+	big := goodPlan()
+	for i := len(big); i <= MaxChildren; i++ {
+		big = append(big, Child{ID: fmt.Sprintf("extra-%d", i)})
+	}
+	if err := ValidatePlan(big); !errors.Is(err, ErrTooManyChildren) {
+		t.Fatalf("oversized plan: got %v, want ErrTooManyChildren", err)
 	}
 }
 
@@ -126,13 +130,46 @@ func TestCapOrDefault_should_ClampToRange(t *testing.T) {
 	}
 }
 
-func TestShouldSplit_and_BudgetExceeded(t *testing.T) {
+func TestShouldSplit_should_FollowThreshold(t *testing.T) {
 	t.Parallel()
-	if ShouldSplit(1, 0) || !ShouldSplit(2, 0) || !ShouldSplit(3, 3) || ShouldSplit(2, 3) {
-		t.Fatal("ShouldSplit thresholds wrong")
+	cases := []struct {
+		name              string
+		rework, threshold int
+		want              bool
+	}{
+		{"below default", 1, 0, false},
+		{"at default", 2, 0, true},
+		{"at explicit", 3, 3, true},
+		{"below explicit", 2, 3, false},
 	}
-	if BudgetExceeded(100, 0) || BudgetExceeded(100, 100) || !BudgetExceeded(101, 100) {
-		t.Fatal("BudgetExceeded thresholds wrong")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ShouldSplit(tc.rework, tc.threshold); got != tc.want {
+				t.Fatalf("ShouldSplit(%d, %d) = %v, want %v", tc.rework, tc.threshold, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestBudgetExceeded_should_TreatNonPositiveBudgetAsUnlimited(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		used, budget int64
+		want         bool
+	}{
+		{"unlimited", 100, 0, false},
+		{"at budget", 100, 100, false},
+		{"over budget", 101, 100, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := BudgetExceeded(tc.used, tc.budget); got != tc.want {
+				t.Fatalf("BudgetExceeded(%d, %d) = %v, want %v", tc.used, tc.budget, got, tc.want)
+			}
+		})
 	}
 }
 

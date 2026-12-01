@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/tokens"
 )
 
 // epicEscalationPrefix starts every escalation question so a pending one is recognizable: it
@@ -75,11 +76,11 @@ func (s *BacklogService) NormalizeEpicItem(ctx context.Context, data *backlogdto
 	return s.normalizeEpicChild(ctx, data)
 }
 
-func clampEpicCap(cap int) int {
-	if cap <= 0 {
+func clampEpicCap(capacity int) int {
+	if capacity <= 0 {
 		return 0
 	}
-	return epicplan.CapOrDefault(cap)
+	return epicplan.CapOrDefault(capacity)
 }
 
 // inheritParentFromDiscovery puts a discovered-from item under the same epic as its source.
@@ -117,6 +118,13 @@ func (s *BacklogService) normalizeEpicChild(ctx context.Context, data *backlogdt
 	if data.ItemSubtype == epicplan.SubtypeIntegration {
 		return errors.New("integration children are created automatically after planning")
 	}
+	siblings, err := s.storage.Repo.ListEpicChildren(ctx, parent.ID)
+	if err != nil {
+		return fmt.Errorf("count children of epic %s: %w", parent.ID, err)
+	}
+	if n := countPlanChildren(siblings); n >= epicplan.MaxChildren {
+		return fmt.Errorf("%w: epic %s already has %d (max %d)", epicplan.ErrTooManyChildren, parent.ID, n, epicplan.MaxChildren)
+	}
 	data.FileBoundaries = epicplan.NormalizeBoundaries(data.FileBoundaries)
 	data.RepoPath = parent.RepoPath // a child always runs in its epic's repository
 	if data.BaseBranch == "" {
@@ -128,6 +136,16 @@ func (s *BacklogService) normalizeEpicChild(ctx context.Context, data *backlogdt
 	data.SkipPlanning = true
 	data.AutoSpawnSession = true
 	return nil
+}
+
+func countPlanChildren(children []backlogdto.BacklogItemData) int {
+	n := 0
+	for _, c := range children {
+		if !c.IsIntegrationChild {
+			n++
+		}
+	}
+	return n
 }
 
 // AfterEpicItemCreated runs the epic hooks once an item exists: a child that discovered new work
@@ -150,8 +168,16 @@ type epicHold struct {
 	message string
 }
 
+// epicSweepEntry is what one dequeue sweep learned about an epic: the epic itself (nil when it
+// could not be loaded) and the epic-wide hold, so the escalation, planner and token-budget
+// lookups run once per epic rather than once per candidate child.
+type epicSweepEntry struct {
+	epic *backlogdto.BacklogItemData
+	hold *epicHold
+}
+
 // epicSweepCache memoizes epic lookups within one dequeue sweep.
-type epicSweepCache map[string]*backlogdto.BacklogItemData
+type epicSweepCache map[string]*epicSweepEntry
 
 // epicDispatchHold decides whether a dequeue candidate must wait on its epic. It returns nil when
 // the item is not an epic child or may dispatch.
@@ -159,20 +185,29 @@ func (s *BacklogService) epicDispatchHold(ctx context.Context, item *backlogdto.
 	if item.ParentID == "" {
 		return nil
 	}
-	epic, ok := cache[item.ParentID]
+	entry, ok := cache[item.ParentID]
 	if !ok {
+		entry = &epicSweepEntry{}
+		cache[item.ParentID] = entry
 		loaded, err := s.storage.GetBacklogItem(ctx, item.ParentID)
 		if err != nil {
 			log.Warn("[Epic] cannot load epic for dispatch hold; dispatching without epic limits", "item", item.ID, "epic", item.ParentID, "error", err)
-			cache[item.ParentID] = nil
-			return nil
+		} else {
+			entry.epic = loaded
+			entry.hold = s.epicWideHold(ctx, loaded)
 		}
-		epic = loaded
-		cache[item.ParentID] = epic
 	}
-	if epic == nil {
+	if entry.epic == nil {
 		return nil
 	}
+	if entry.hold != nil {
+		return entry.hold
+	}
+	return s.epicLimitHold(ctx, item, entry.epic)
+}
+
+// epicWideHold is the hold that applies to every child of the epic.
+func (s *BacklogService) epicWideHold(ctx context.Context, epic *backlogdto.BacklogItemData) *epicHold {
 	if s.epicEscalationPending(ctx, epic.ID) {
 		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic has an open escalation; answer it to resume dispatch"}
 	}
@@ -182,7 +217,7 @@ func (s *BacklogService) epicDispatchHold(ctx context.Context, item *backlogdto.
 	if s.epicBudgetExceeded(ctx, epic) {
 		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic exceeded its token budget"}
 	}
-	return s.epicLimitHold(ctx, item, epic)
+	return nil
 }
 
 func (s *BacklogService) epicLimitHold(ctx context.Context, item, epic *backlogdto.BacklogItemData) *epicHold {
@@ -307,7 +342,7 @@ func (s *BacklogService) ensureEpicIntegrationChild(ctx context.Context, epic *b
 	for _, sib := range siblingIDs {
 		edge := backlogdto.BacklogItemDependencyEdge{BlockerID: sib, BlockedID: child.ID}
 		if err := s.storage.AddBacklogItemDependency(ctx, edge); err != nil {
-			log.Debug("[Epic] integration child link not added (usually already linked)", "child", sib, "integration", child.ID, "error", err)
+			return nil, fmt.Errorf("link integration child %s to sibling %s: %w", child.ID, sib, err)
 		}
 	}
 	return child, nil
@@ -319,38 +354,55 @@ func (s *BacklogService) ensureEpicIntegrationChild(ctx context.Context, epic *b
 // session. Re-plans of one epic are serialized; past epicplan.MaxPlanVersion it escalates to the
 // owner instead.
 func (s *BacklogService) TriggerReplan(ctx context.Context, epicID, reason string, changedChildren []string) error {
+	epic, err := s.recordEpicReplan(ctx, epicID, reason, changedChildren)
+	if err != nil || epic == nil {
+		return err
+	}
+	// Outside the epic lock: respawning a planner is slow, and RecordReplan's compare-and-swap
+	// already made this re-plan the single winner of its version.
+	return s.respawnEpicPlanner(ctx, epic)
+}
+
+// recordEpicReplan books a re-plan under the epic lock. It returns the epic to respawn a planner
+// for, or nil when nothing needs respawning (finished epic, limit escalation, lost the race).
+func (s *BacklogService) recordEpicReplan(ctx context.Context, epicID, reason string, changedChildren []string) (*backlogdto.BacklogItemData, error) {
 	mu := s.epicLock(epicID)
 	mu.Lock()
 	defer mu.Unlock()
 
 	epic, err := s.storage.GetBacklogItem(ctx, epicID)
 	if err != nil {
-		return fmt.Errorf("load epic: %w", err)
+		return nil, fmt.Errorf("load epic: %w", err)
 	}
 	if epic.ItemType != epicplan.ItemTypeEpic {
-		return ErrNotEpic
+		return nil, ErrNotEpic
 	}
 	if st := domain.BacklogStatus(epic.Status); st == domain.BacklogStatusDone || st == domain.BacklogStatusArchived {
-		return nil // a finished epic is not re-planned
+		s.evictEpicLock(epicID)
+		return nil, nil // a finished epic is not re-planned
 	}
 	if epic.PlanVersion >= epicplan.MaxPlanVersion {
-		s.escalateEpic(ctx, epic, "re-plan limit", fmt.Sprintf("The plan has been revised %d times (latest trigger: %s). Continue, or stop and rethink the epic?", epic.PlanVersion, reason))
-		return nil
+		s.escalateEpicLocked(ctx, epic, "re-plan limit", fmt.Sprintf("The plan has been revised %d times (latest trigger: %s). Continue, or stop and rethink the epic?", epic.PlanVersion, reason))
+		return nil, nil
 	}
 	logJSON, err := epicplan.AppendLog(epic.PlanLog, epicplan.LogEntry{
 		Version: epic.PlanVersion + 1, Reason: reason, ChangedChildren: changedChildren, Timestamp: time.Now().UTC(),
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, won, err := s.storage.Repo.RecordReplan(ctx, epic.ID, epic.PlanVersion, logJSON)
-	if err != nil {
-		return err
+	if err != nil || !won {
+		return nil, err // !won: a concurrent re-plan already took this version
 	}
-	if !won {
-		return nil // a concurrent re-plan already took this version
-	}
-	return s.respawnEpicPlanner(ctx, epic)
+	return epic, nil
+}
+
+// evictEpicLock drops the lock of an epic that can no longer be re-planned or escalated, so
+// epicLocks does not grow for the life of the process. A holder keeps its pointer; a later caller
+// simply gets a fresh mutex, and RecordReplan's compare-and-swap still serializes the write.
+func (s *BacklogService) evictEpicLock(epicID string) {
+	s.epicLocks.Delete(epicID)
 }
 
 func (s *BacklogService) epicLock(epicID string) *sync.Mutex {
@@ -419,6 +471,15 @@ func (s *BacklogService) epicEscalationPending(ctx context.Context, epicID strin
 // pause the epic's child dispatch. At most one escalation per epic is open at a time. It returns
 // the guidance request ID ("" on failure).
 func (s *BacklogService) escalateEpic(ctx context.Context, epic *backlogdto.BacklogItemData, kind, question string) string {
+	mu := s.epicLock(epic.ID)
+	mu.Lock()
+	defer mu.Unlock()
+	return s.escalateEpicLocked(ctx, epic, kind, question)
+}
+
+// escalateEpicLocked is escalateEpic for a caller already holding the epic lock; the
+// check-then-create must be atomic or two racing callers open two escalations.
+func (s *BacklogService) escalateEpicLocked(ctx context.Context, epic *backlogdto.BacklogItemData, kind, question string) string {
 	id, err := uuid.Parse(epic.ID)
 	if err != nil {
 		return ""
@@ -512,7 +573,9 @@ func (s *BacklogService) epicBudgetExceeded(ctx context.Context, epic *backlogdt
 	// Answering the escalation must be able to resume the epic: the budget is raised by half for the
 	// continuation (an owner who wants to stop archives the epic), so the next sweep does not re-ask.
 	raised := epic.EpicBudgetTokens + epic.EpicBudgetTokens/2
-	s.escalateEpic(ctx, epic, "budget exceeded", fmt.Sprintf("The epic has consumed %d tokens (budget: %d, raised to %d for the continuation). Answer to continue, or archive the epic to stop.", used, epic.EpicBudgetTokens, raised))
+	if s.escalateEpic(ctx, epic, "budget exceeded", fmt.Sprintf("The epic has consumed %d tokens (budget: %d, raised to %d for the continuation). Answer to continue, or archive the epic to stop.", used, epic.EpicBudgetTokens, raised)) == "" {
+		return true // no question reached the owner: keep the budget so the next sweep retries
+	}
 	if err := s.storage.Repo.SetEpicBudget(ctx, epic.ID, raised); err != nil {
 		log.Warn("[Epic] could not raise the epic budget", "epic", epic.ID, "error", err)
 	}
@@ -544,10 +607,18 @@ func (s *BacklogService) epicTokensUsed(ctx context.Context, epicID string) int6
 		if err != nil {
 			continue
 		}
-		for _, is := range sessions {
-			if r := s.tokenStore.GetByUUID(convByTmux[is.SessionUUID]); r != nil {
-				total += r.TotalInput + r.TotalOutput + r.CacheCreation
-			}
+		total += sumSessionTokens(s.tokenStore, convByTmux, sessions)
+	}
+	return total
+}
+
+// sumSessionTokens totals the billed tokens of sessions, resolving each tmux session UUID to the
+// conversation UUID the token store is keyed by. Sessions with no parsed transcript count as zero.
+func sumSessionTokens(store tokens.TokenStoreReader, convByTmux map[string]string, sessions []backlogdto.ItemSessionSummary) int64 {
+	var total int64
+	for _, is := range sessions {
+		if r := store.GetByUUID(convByTmux[is.SessionUUID]); r != nil {
+			total += r.TotalInput + r.TotalOutput + r.CacheCreation
 		}
 	}
 	return total

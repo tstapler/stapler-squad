@@ -35,13 +35,21 @@ func (s *BacklogService) epicPromptSuffix(item *backlogdto.BacklogItemData) stri
 		fmt.Fprintf(&b, "This is a re-plan. Reason: %q\nChanged children: %s\n", last.Reason, strings.Join(last.ChangedChildren, ", "))
 	}
 	children, err := s.storage.Repo.ListEpicChildren(ctx, item.ID)
-	if err != nil || len(children) == 0 {
+	if err != nil {
+		log.Warn("[Epic] could not list children for the planner prompt", "epic", item.ID, "error", err)
+		b.WriteString("The current children could not be loaded: call list_backlog_items with parent_id before creating any child.\n")
+		return b.String()
+	}
+	if len(children) == 0 {
 		b.WriteString("No children exist yet.\n")
 		return b.String()
 	}
 	b.WriteString("Children so far:\n")
 	for _, c := range children {
-		blockedBy, _, _ := s.storage.ListBacklogItemDependencies(ctx, c.ID)
+		blockedBy, _, depErr := s.storage.ListBacklogItemDependencies(ctx, c.ID)
+		if depErr != nil {
+			log.Warn("[Epic] could not list dependencies for the planner prompt", "child", c.ID, "error", depErr)
+		}
 		deps := make([]string, len(blockedBy))
 		for i, d := range blockedBy {
 			deps[i] = d.ItemID

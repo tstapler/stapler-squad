@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -497,7 +498,11 @@ func TestTriggerReplan_should_SerializeConcurrentReplans(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 4; i++ {
-		<-done
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatal("concurrent re-plans did not finish: lock or CAS deadlock")
+		}
 	}
 	epic := f.reload(t, f.epic.ID)
 	entries := epicplan.ParseLog(epic.PlanLog)

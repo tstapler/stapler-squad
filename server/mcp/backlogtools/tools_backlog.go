@@ -2471,12 +2471,8 @@ func (h *backlogHandlers) applyEpicCreateArgs(ctx context.Context, args map[stri
 	return true, nil
 }
 
-// requireEpicLink stops a session from attaching an item to an epic it is not linked to (the epic's
-// planner, or the child the new item was discovered from): any other session could otherwise inject
-// auto-dispatched work, with no triage, into someone else's epic. A caller with no session identity
-// passes: the headless epic planner runs with a filtered environment that drops STAPLER_SESSION_UUID,
-// and create_backlog_item accepts manual callers (callerSessionUUIDForAudit). Known gap: such a caller
-// is unauthenticated here; closing it needs the headless planner to carry a verified session identity.
+// requireEpicLink lets only a session linked to the epic (its planner) or to the discovered-from child
+// attach an item to an epic. No session identity passes: the headless planner has none (known gap).
 func (h *backlogHandlers) requireEpicLink(ctx context.Context, data *backlogdto.BacklogItemData) *mcpgo.CallToolResult {
 	caller, ok := mcpkit.SessionUUIDFromContext(ctx)
 	if !ok {
