@@ -380,6 +380,18 @@ func (s *BacklogService) TriggerTriage(
 		}
 	}()
 
+	// 3a-ii. Size gate: an item over the diff budget is split into siblings instead of
+	// triaged. Skipped for feedback refines (the item already passed triage) and for
+	// siblings of an earlier split. Runs under the in-flight guard so two concurrent
+	// triggers cannot both split.
+	if req.Msg.Feedback == "" {
+		if split, splitErr := s.maybeSplitOversized(ctx, item, existingSessions); splitErr != nil {
+			return nil, splitErr
+		} else if split {
+			return connect.NewResponse(&sessionv1.TriggerTriageResponse{}), nil
+		}
+	}
+
 	// 3b. If re-triggering on a "ready" item, move it back to "idea".
 	// Use a precondition so a concurrent work-session spawn (ready→in_progress) that
 	// races with this re-triage doesn't drag the item backwards to idea.
@@ -1034,4 +1046,31 @@ func triageCallOptions(cfg *config.Config, pipelineMode, workDir, model string, 
 		opts.MaxSubagents = cfg.HeadlessTriageMaxSubagentsOrDefault()
 	}
 	return opts
+}
+
+// maybeSplitOversized runs the size gate. It reports true when it split the item (the
+// caller must not start a triage session), and returns FailedPrecondition when the
+// item was already split so AutoRespawnTriage and repeat triggers do not loop.
+func (s *BacklogService) maybeSplitOversized(ctx context.Context, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) (bool, error) {
+	if isSplitSibling(item) {
+		return false, nil
+	}
+	already, err := s.alreadySplit(ctx, item.ID)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("check split state: %w", err))
+	}
+	if already {
+		return false, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("item %s was already split into sibling items; triage the siblings instead", item.ID))
+	}
+	maxLines, maxFiles := s.triageSplitBudget()
+	est := estimateItemScope(item, sessions, git.FileStatsBetween)
+	n := siblingCount(est, maxLines, maxFiles)
+	if n < 2 {
+		return false, nil
+	}
+	if _, err := s.splitOversizedItem(ctx, item, est, n); err != nil {
+		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("split oversized item: %w", err))
+	}
+	return true, nil
 }

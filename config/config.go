@@ -345,6 +345,12 @@ type Config struct {
 	// BacklogItemData.ReworkCapOverride (0 = unlimited for that item, >0 = that item's own
 	// cap) — see effectiveReworkCap in server/services/backlog_service_triage.go.
 	MaxAutoReworkIterations int `json:"max_auto_rework_iterations,omitempty"`
+	// TriageSplitMaxLines / TriageSplitMaxFiles are the per-item diff budget TriggerTriage
+	// enforces: an item whose estimated scope exceeds either is split into sibling items
+	// instead of triaged (see backlogsvc.splitOversizedItem). nil = default (300 lines, 8
+	// files); a set value must be > 0 (ValidateTriageSplit), else load resets it to nil.
+	TriageSplitMaxLines *int `json:"triage_split_max_lines,omitempty"`
+	TriageSplitMaxFiles *int `json:"triage_split_max_files,omitempty"`
 	// IntegrationAttributionThreshold is the minimum file-overlap confidence (0-1] for attributing an
 	// epic integration failure to one sibling; below it the failure escalates. 0 = default (0.6).
 	IntegrationAttributionThreshold float64 `json:"integration_attribution_threshold,omitempty"`
@@ -1268,6 +1274,58 @@ func (c *Config) MaxAutoReworkIterationsOrDefault() int {
 	return c.MaxAutoReworkIterations
 }
 
+// Starting heuristic, not measured: tune from the review-verdict data.
+const (
+	DefaultTriageSplitMaxLines = 300
+	DefaultTriageSplitMaxFiles = 8
+)
+
+// TriageSplitMaxLinesOrDefault returns the line budget, or the default when unset, <= 0, or c is nil.
+func (c *Config) TriageSplitMaxLinesOrDefault() int {
+	if c == nil || c.TriageSplitMaxLines == nil || *c.TriageSplitMaxLines <= 0 {
+		return DefaultTriageSplitMaxLines
+	}
+	return *c.TriageSplitMaxLines
+}
+
+// TriageSplitMaxFilesOrDefault returns the file budget, or the default when unset, <= 0, or c is nil.
+func (c *Config) TriageSplitMaxFilesOrDefault() int {
+	if c == nil || c.TriageSplitMaxFiles == nil || *c.TriageSplitMaxFiles <= 0 {
+		return DefaultTriageSplitMaxFiles
+	}
+	return *c.TriageSplitMaxFiles
+}
+
+// ValidateTriageSplit rejects an explicitly configured zero or negative split budget.
+func (c *Config) ValidateTriageSplit() error {
+	if c == nil {
+		return nil
+	}
+	if c.TriageSplitMaxLines != nil && *c.TriageSplitMaxLines <= 0 {
+		return fmt.Errorf("triage_split_max_lines must be > 0, got %d", *c.TriageSplitMaxLines)
+	}
+	if c.TriageSplitMaxFiles != nil && *c.TriageSplitMaxFiles <= 0 {
+		return fmt.Errorf("triage_split_max_files must be > 0, got %d", *c.TriageSplitMaxFiles)
+	}
+	return nil
+}
+
+// sanitizeTriageSplit drops a non-positive split budget so the default applies instead of
+// failing startup.
+func (c *Config) sanitizeTriageSplit() {
+	err := c.ValidateTriageSplit()
+	if err == nil {
+		return
+	}
+	log.Warn("invalid triage split budget in config; using defaults", "err", err)
+	if c.TriageSplitMaxLines != nil && *c.TriageSplitMaxLines <= 0 {
+		c.TriageSplitMaxLines = nil
+	}
+	if c.TriageSplitMaxFiles != nil && *c.TriageSplitMaxFiles <= 0 {
+		c.TriageSplitMaxFiles = nil
+	}
+}
+
 // DefaultIntegrationAttributionThreshold is the file-overlap confidence at or above which an
 // epic integration failure is attributed to one sibling (see backlogstore.AttributeByFileOverlap).
 const DefaultIntegrationAttributionThreshold = 0.6
@@ -1886,6 +1944,8 @@ func LoadConfigFromPath(path string) (*Config, error) {
 		one := 1.0
 		cfg.EscapeAnalyticsSamplingRate = &one
 	}
+
+	cfg.sanitizeTriageSplit()
 
 	// Normalize RetryPolicy.Backoff at load time: an illegal/typo'd value would
 	// otherwise silently behave identically to "exponential" forever with no
