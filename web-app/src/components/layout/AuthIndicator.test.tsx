@@ -275,3 +275,63 @@ describe("AuthIndicator menu", () => {
     expect(await axeViolations(container)).toEqual([]);
   });
 });
+
+describe("AuthIndicator drawer variant", () => {
+  function DrawerHarness({ compact = false }: { compact?: boolean }) {
+    return (
+      <SessionClockProvider expiresInSeconds={mockAuth.expiresInSeconds} anchorKey={1} confirm={async () => true}>
+        <nav data-testid="drawer" style={{ overflow: "hidden" }}>
+          <AuthIndicator variant="drawer" compact={compact} />
+        </nav>
+        <button type="button">elsewhere</button>
+      </SessionClockProvider>
+    );
+  }
+
+  it("AuthIndicator_should_PortalPanelToBody_When_DrawerVariant", () => {
+    render(<DrawerHarness />);
+    fireEvent.click(chip());
+    const panel = screen.getByRole("group", { name: "Session" });
+    expect(panel.parentElement).toBe(document.body);
+    expect(panel).toBeVisible();
+  });
+
+  it("AuthIndicator_should_CloseAndReturnFocusToChip_When_EscapePressedWithFocusOnBody", () => {
+    render(<DrawerHarness />);
+    fireEvent.click(chip());
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.body).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(chip()).toHaveAttribute("aria-expanded", "false");
+    expect(chip()).toHaveFocus();
+  });
+
+  it("AuthIndicator_should_Close_When_MouseDownOutside", () => {
+    render(<DrawerHarness />);
+    fireEvent.click(chip());
+    expect(chip()).toHaveAttribute("aria-expanded", "true");
+    fireEvent.mouseDown(screen.getByRole("button", { name: "elsewhere" }));
+    expect(chip()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("AuthIndicator_should_StayOpen_When_MouseDownInsidePortaledPanel", () => {
+    render(<DrawerHarness />);
+    fireEvent.click(chip());
+    fireEvent.mouseDown(screen.getByRole("group", { name: "Session" }));
+    expect(chip()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("AuthIndicator_should_KeepAccessibleName_When_CompactIconOnly", () => {
+    render(<DrawerHarness compact />);
+    expect(screen.getByRole("button", { name: NAME_42 })).toBeInTheDocument();
+  });
+
+  it("AuthIndicator_should_ShowExpiresSoonInTooltip_When_CompactSoonChipFocused", async () => {
+    mockAuth = signedIn({ expiresInSeconds: 540 });
+    render(<DrawerHarness compact />);
+    act(() => chip().focus());
+    const tip = await screen.findByRole("tooltip");
+    expect(tip).toHaveTextContent("Expires soon");
+    expect(tip).toHaveTextContent("Open account menu");
+  });
+});

@@ -14,14 +14,25 @@ const surfaceVar = createVar();
 const fg = fallbackVar(fgVar, vars.color.headerTextPrimary);
 const fgMuted = fallbackVar(fgMutedVar, vars.color.headerTextSecondary);
 const surface = fallbackVar(surfaceVar, "rgba(20, 20, 20, 0.98)");
+const hoverVar = createVar();
+const hover = fallbackVar(hoverVar, "rgba(255, 255, 255, 0.1)");
+
+/** Themed surface vars; the drawer footer and the body-portaled panel (outside the footer) both carry them. */
+export const drawerVars = style({
+  vars: {
+    [fgVar]: vars.color.textPrimary,
+    [fgMutedVar]: vars.color.textMuted,
+    [surfaceVar]: vars.color.cardBackground,
+    [hoverVar]: vars.color.hoverBackground,
+  },
+});
 
 /** Drawer footer row holding the chip, on a themed card surface rather than the dark header. */
-export const drawerFooter = style({
-  vars: { [fgVar]: vars.color.textPrimary, [fgMutedVar]: vars.color.textMuted, [surfaceVar]: vars.color.cardBackground },
+export const drawerFooter = style([drawerVars, {
   padding: "0.25rem 0.5rem",
   display: "flex",
   justifyContent: "flex-start",
-});
+}]);
 
 export const wrapper = style({
   position: "relative",
@@ -92,8 +103,13 @@ export const panel = style({
   selectors: { "&[hidden]": { display: "none" } },
 });
 
-/** The panel escapes the drawer's overflow clipping by being fixed; AuthIndicator sets left/bottom inline. */
-export const panelFixed = style({ position: "fixed", top: "auto", right: "auto" });
+/** Body-portaled panel: fixed, clamped to the viewport; AuthIndicator sets top/left inline. */
+export const panelFixed = style({
+  position: "fixed",
+  right: "auto",
+  maxHeight: "calc(100dvh - 1rem)",
+  overflowY: "auto",
+});
 
 export const panelTitle = style({ margin: 0, fontWeight: 700 });
 
@@ -126,7 +142,7 @@ export const menuItem = style({
   textDecoration: "none",
   cursor: "pointer",
   selectors: {
-    "&:hover:not([aria-disabled=true])": { background: "rgba(255, 255, 255, 0.1)" },
+    "&:hover:not([aria-disabled=true])": { background: hover },
     "&[aria-disabled=true]": { cursor: "default" },
     "&:focus-visible": focusRing,
   },

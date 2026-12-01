@@ -1,8 +1,6 @@
 import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import React from "react";
-import * as fs from "fs";
-import * as path from "path";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { Header } from "../Header";
 
@@ -167,7 +165,7 @@ describe("Header auth chip", () => {
     mockAuth = undefined;
   });
 
-  // jsdom has no media queries: the 768px/900px/1100px rules are asserted on the style sources.
+  // jsdom has no media queries; the breakpoint rules are covered by the Playwright specs.
   it("Header_should_ShowChipAbove768AndKeepAccountEntry_When_Widths768To900", () => {
     mockAuth = signedIn();
     render(<Header />);
@@ -177,11 +175,6 @@ describe("Header auth chip", () => {
     expect(within(screen.getByRole("group", { name: "Session" })).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
     const navAccount = within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Account" });
     expect(navAccount.className).toContain("accountNavLink");
-
-    const authCss = fs.readFileSync(path.join(__dirname, "..", "AuthIndicator.css.ts"), "utf8");
-    const headerCss = fs.readFileSync(path.join(__dirname, "..", "Header.css.ts"), "utf8");
-    expect(authCss).toMatch(/HIDE_BELOW = "\(max-width: 768px\)"/);
-    expect(headerCss).toMatch(/accountNavLink = style\(\{\s*"@media": \{\s*"\(min-width: 1100px\)"/);
   });
 
   it("Header_should_RenderNoChip_When_AuthDisabled", () => {
