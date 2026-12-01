@@ -29,6 +29,11 @@ import { closeAllClientSockets } from "@/lib/transport/socketRegistry";
 /** Floor between focus- or visibility-triggered status refreshes (REQ-12). */
 export const AUTH_REFRESH_INTERVAL_MS = REFRESH_FLOOR_MS;
 
+/** `fresh` waits for any in-flight fetch, then runs one more, so the result cannot predate the caller (e.g. a just-set cookie). */
+export interface RefreshOptions {
+  fresh?: boolean;
+}
+
 export type AuthLoadState = "loading" | "ready" | "error";
 
 interface AuthState {
@@ -60,7 +65,7 @@ interface AuthState {
 
 export interface AuthContextValue extends AuthState {
   /** Re-check auth status (call after login/register). Resolves to the fresh `authenticated`, or undefined when the fetch failed. */
-  refresh: () => Promise<boolean | undefined>;
+  refresh: (options?: RefreshOptions) => Promise<boolean | undefined>;
   /**
    * Close this tab's sockets, revoke the session, then go to the login page. `ok:false` leaves the page
    * as it is, with its streams already closed: the caller must offer a retry (no reload).
@@ -109,8 +114,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * Fetches status and resolves to its `authenticated`, or undefined when the fetch failed. Callers that
    * overlap (focus refresh, expiry banner, clock confirm on wake) share one request.
    */
-  const fetchStatus = useCallback((): Promise<boolean | undefined> => {
-    if (inFlightFetch.current) return inFlightFetch.current;
+  const fetchStatus = useCallback((fresh = false): Promise<boolean | undefined> => {
+    const pending = inFlightFetch.current;
+    if (pending && fresh) return pending.then(() => fetchStatus(false));
+    if (pending) return pending;
     lastFetchAt.current = performance.now();
     const run = (async (): Promise<boolean | undefined> => {
       try {
@@ -132,7 +139,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return run;
   }, []);
 
-  const refresh = useCallback(() => fetchStatus(), [fetchStatus]);
+  const refresh = useCallback((options?: RefreshOptions) => fetchStatus(options?.fresh === true), [fetchStatus]);
 
   const refreshIfDue = useCallback(() => {
     const last = lastFetchAt.current;

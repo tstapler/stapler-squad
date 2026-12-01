@@ -32,4 +32,24 @@ describe("AuthProvider status fetches", () => {
     });
     expect(mockedStatus).toHaveBeenCalledTimes(2);
   });
+
+  it("authProvider_should_ReturnNewerResult_When_FreshRefreshFollowsStaleInFlightFetch", async () => {
+    const resolvers: Array<(v: typeof STATUS) => void> = [];
+    mockedStatus.mockReset().mockImplementation(() => new Promise((resolve) => { resolvers.push(resolve); }));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    // The mount fetch started before the cookie was set and will answer "signed out".
+    let fresh: Promise<boolean | undefined> = Promise.resolve(undefined);
+    await act(async () => {
+      fresh = result.current.refresh({ fresh: true });
+      resolvers[0]({ ...STATUS, authenticated: false });
+      await Promise.resolve();
+    });
+    await act(async () => {
+      resolvers[1]({ ...STATUS, authenticated: true });
+      await fresh;
+    });
+
+    expect(mockedStatus).toHaveBeenCalledTimes(2);
+    expect(await fresh).toBe(true);
+  });
 });

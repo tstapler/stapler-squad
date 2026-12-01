@@ -39,7 +39,7 @@ export function TokenModeLogin({ reason, error }: TokenModeLoginProps) {
       inFlight.current = true;
       if (manual) setChecking(true);
       try {
-        await refresh();
+        await refresh({ fresh: true });
         if (manual) setCheckedManually(true);
       } finally {
         inFlight.current = false;

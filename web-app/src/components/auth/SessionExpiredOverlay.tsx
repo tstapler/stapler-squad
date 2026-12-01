@@ -82,7 +82,7 @@ export function SessionExpiredOverlay() {
       if (inFlight.current) return;
       inFlight.current = true;
       if (manual) setChecking(true);
-      const result = await refresh();
+      const result = await refresh({ fresh: true });
       inFlight.current = false;
       setChecking(false);
       if (result === true) {

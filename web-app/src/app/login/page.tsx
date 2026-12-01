@@ -39,7 +39,7 @@ function LoginContent() {
     setErrorMsg("");
     try {
       await loginWithPasskey();
-      await refresh();
+      await refresh({ fresh: true });
       router.replace("/");
     } catch (e) {
       setStatus("error");
@@ -52,7 +52,7 @@ function LoginContent() {
     setErrorMsg("");
     try {
       await registerPasskey(setupToken);
-      await refresh();
+      await refresh({ fresh: true });
       router.replace("/");
     } catch (e) {
       setStatus("error");
@@ -61,7 +61,7 @@ function LoginContent() {
   };
 
   if (loading) return <LoginFrame><CheckingStatus /></LoginFrame>;
-  if (loadState === "error") return <LoginFrame><ServerErrorPanel errorKind={errorKind} onRetry={refresh} /></LoginFrame>;
+  if (loadState === "error") return <LoginFrame><ServerErrorPanel errorKind={errorKind} onRetry={() => refresh({ fresh: true })} /></LoginFrame>;
   if (loginMethods?.includes("local_code")) {
     return <LoginFrame wide><TokenModeLogin reason={searchParams.get("reason")} error={searchParams.get("error")} /></LoginFrame>;
   }
