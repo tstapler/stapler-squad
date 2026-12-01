@@ -1035,6 +1035,20 @@ describe("Quiet mode (Story 4.5)", () => {
     expect(result.current.notifications[0].sessionId).toBe("s-err");
   });
 
+  it("quiet_mode_should_still_toast_a_direct_reply_to_the_operators_click", () => {
+    const { result } = renderHook(() => useNotifications(), { wrapper });
+    act(() => result.current.setQuietMode(true));
+
+    act(() => {
+      result.current.addNotification(
+        makeNotification({ sessionId: "", notificationType: "warning", title: "Focus Window", directReply: true }),
+      );
+    });
+
+    expect(result.current.notifications).toHaveLength(1);
+    expect(result.current.notifications[0].title).toBe("Focus Window");
+  });
+
   it("quiet_mode_should_persist_and_survive_a_reload", () => {
     const first = renderHook(() => useNotifications(), { wrapper });
     act(() => first.result.current.setQuietMode(true));

@@ -31,6 +31,7 @@ import {
 import type { ActivityRow } from "@/lib/utils/backgroundActivity";
 import { readQuietMode, readTrayPinned, readWhatChangedSeen, writeTrayPinned, writeWhatChangedSeen } from "@/lib/utils/deckSettings";
 import type { NotificationHistoryItem } from "@/lib/types/notification";
+import { targetKeyOf } from "@/lib/utils/notificationTarget";
 import { AutoHandledSection } from "./NotificationItem";
 import { SavedForLaterSection } from "./SavedForLaterSection";
 import { useSavedAnswers } from "@/lib/hooks/useSavedAnswers";
@@ -155,6 +156,7 @@ export function NotificationPanel() {
   const scrollSettle = useScrollSettle();
   const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
   const operatorResolved = useRef<Set<string>>(new Set());
+  const [appliedHere, setAppliedHere] = useState<Record<string, string>>({});
   const trayRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -307,14 +309,23 @@ export function NotificationPanel() {
   useEffect(() => {
     if (!isPanelOpen) tracker.reset();
   }, [isPanelOpen, tracker]);
-  // A held row whose live record is no longer pending was resolved elsewhere: it stops being
-  // engaged by focus or a draft, and stays in place until the list unfreezes.
+  // A held row whose live record is no longer pending, or now stands for another approval or decision,
+  // was resolved elsewhere: it stops being engaged by focus or a draft, sends nothing it was holding,
+  // and stays in place until the list unfreezes.
   const retiredIds = useMemo(() => {
     const live = new Map(visibleHistory.map((n) => [n.id, n]));
-    return new Set(frozenList.items.filter((n) => isNeedsYou(n) && !isNeedsYou(live.get(n.id))).map((n) => n.id));
+    const retired = (held: NotificationHistoryItem) => {
+      const now = live.get(held.id);
+      return !isNeedsYou(now) || targetKeyOf(now as NotificationHistoryItem) !== targetKeyOf(held);
+    };
+    return new Set(frozenList.items.filter((n) => isNeedsYou(n) && retired(n)).map((n) => n.id));
   }, [visibleHistory, frozenList.items]);
+  const previouslyRetired = useRef<Set<string>>(new Set());
   useEffect(() => {
     for (const id of retiredIds) tracker.setResolved(id, true);
+    // A card pinned again must be engageable again: nothing else clears the flag on a mounted card.
+    for (const id of previouslyRetired.current) if (!retiredIds.has(id)) tracker.setResolved(id, false);
+    previouslyRetired.current = retiredIds;
   }, [retiredIds, tracker]);
 
   const stable = useStableRowOrder(frozenList.items, isPanelOpen, scrolled);
@@ -600,8 +611,10 @@ export function NotificationPanel() {
             lookupHidden: isPanelOpen,
             onRefreshActions: () => void refreshHistory(),
             answeredElsewhere,
-            onActionApplied: (ids, summary) => {
+            appliedHere,
+            onActionApplied: (ids, summary, targetKey) => {
               ids.forEach((id) => operatorResolved.current.add(id));
+              setAppliedHere((prev) => ({ ...prev, [targetKey]: summary }));
               acknowledgeNotification(ids);
               broadcastActionResolved?.(ids, summary);
             },

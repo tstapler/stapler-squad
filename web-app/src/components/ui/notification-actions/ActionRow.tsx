@@ -74,6 +74,8 @@ export interface ActionRowProps extends QuestionCardRowProps {
   onApplied?: (kind: ActionKind, summary: string) => void;
   /** Another tab resolved this record: show its result, in place, without moving focus. */
   elsewhere?: string;
+  /** This tab already applied the action, then remounted the row (it moved to Recent): show the result, never the action again. */
+  settledHere?: string;
   /** False once the record no longer waits on the operator, even while the row is held in Needs you. */
   needsYou?: boolean;
   /** Overrides the shared connectivity reason (Offline, Reconnecting, Updating...). */
@@ -412,6 +414,13 @@ export function ActionRow(props: ActionRowProps) {
     body = (
       <>
         {statusLine(answeredElsewhere(elsewhere))}
+        <div className={buttons}>{openButton}</div>
+      </>
+    );
+  } else if (props.settledHere !== undefined && !view && !pending && !failed) {
+    body = (
+      <>
+        {statusLine(props.settledHere)}
         <div className={buttons}>{openButton}</div>
       </>
     );

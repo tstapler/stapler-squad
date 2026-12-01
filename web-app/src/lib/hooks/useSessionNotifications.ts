@@ -193,7 +193,7 @@ export function useSessionNotifications(options: UseSessionNotificationsOptions 
         ? async () => {
             const problem = await focusWindow(sourceBundleId, sourceApp);
             if (problem) {
-              addNotification({ sessionId: "", sessionName: "", title: "Focus Window", message: problem, notificationType: "warning" });
+              addNotification({ sessionId: "", sessionName: "", title: "Focus Window", message: problem, notificationType: "warning", directReply: true });
             }
           }
         : undefined,
