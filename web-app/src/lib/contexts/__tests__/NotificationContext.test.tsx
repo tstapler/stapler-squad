@@ -1,4 +1,6 @@
 import React from "react";
+import type * as FsModule from "fs";
+import type * as PathModule from "path";
 import { renderHook, act } from "@testing-library/react";
 import { NotificationProvider, useNotifications } from "@/lib/contexts/NotificationContext";
 import { TOAST_STALE_MS, ACTIONABLE_TOAST_STALE_MS } from "@/lib/notification-policy";
@@ -901,9 +903,9 @@ describe("NotificationContext", () => {
 
     it("notification_context_should_pass_all_existing_tests_unmodified_and_shrink_below_532_lines", () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const fs = require("fs") as typeof import("fs");
+      const fs = require("fs") as typeof FsModule;
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const path = require("path") as typeof import("path");
+      const path = require("path") as typeof PathModule;
       const source = fs.readFileSync(path.join(process.cwd(), "src/lib/contexts/NotificationContext.tsx"), "utf8");
       expect(source.split("\n").length).toBeLessThan(532);
     });

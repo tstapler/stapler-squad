@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ToastStack } from "@/components/ui/ToastStack";
 import { AnnouncerProvider } from "@/components/ui/Announcer";
-import { NotificationData, NotificationHistoryItem } from "@/lib/types/notification";
+import type { NotificationData, NotificationHistoryItem } from "@/lib/types/notification";
 import {
   NotificationStateContext,
   NotificationCommandsContext,

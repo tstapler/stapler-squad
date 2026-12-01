@@ -464,6 +464,7 @@ export function NotificationItem({
           key={targetKey}
           needsYou={notification.isPendingDecision === true && !retiredIds?.has(notification.id)}
           rowId={notification.id}
+          targetKey={targetKey}
           descriptors={descriptors}
           approval={approval}
           prNumber={notification.metadata?.["pr_number"]}

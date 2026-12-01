@@ -157,6 +157,14 @@ export function NotificationPanel() {
   const [slotEl, setSlotEl] = useState<HTMLDivElement | null>(null);
   const operatorResolved = useRef<Set<string>>(new Set());
   const [appliedHere, setAppliedHere] = useState<Record<string, string>>({});
+  // Results for targets that left the history are dead weight (and could match a later key).
+  useEffect(() => {
+    const live = new Set(notificationHistory.map(targetKeyOf));
+    setAppliedHere((prev) => {
+      const keep = Object.entries(prev).filter(([key]) => live.has(key));
+      return keep.length === Object.keys(prev).length ? prev : Object.fromEntries(keep);
+    });
+  }, [notificationHistory]);
   const trayRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
