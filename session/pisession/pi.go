@@ -5,6 +5,8 @@ package pisession
 
 import (
 	"context"
+	"crypto/rand"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
@@ -233,9 +234,21 @@ func (s *State) EnsureSessionID() (id string, created bool) {
 	if s.session == nil {
 		s.session = &domain.PiSessionData{}
 	}
-	s.session.SessionID = uuid.NewString()
+	s.session.SessionID = newSessionID()
 	s.session.LastAttached = time.Now()
 	return s.session.SessionID, true
+}
+
+// newSessionID is a random UUID (version 4) in the dashed form pi's own IDs take, which
+// validSessionID accepts.
+func newSessionID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		panic("pisession: no randomness for a session ID: " + err.Error()) // crypto/rand does not fail on supported platforms
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // piSessionDirs lists where pi keeps session files. pi (config.js, session-manager.js,

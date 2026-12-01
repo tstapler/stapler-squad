@@ -120,6 +120,19 @@ func TestEnsureSessionID_should_ChooseOnceAndKeepIt(t *testing.T) {
 	assert.Equal(t, first, state.Data().SessionID)
 }
 
+// pi rejects an ID it would not accept (assertValidSessionId), and a UUID shape keeps IDs distinct.
+func TestNewSessionID_should_BeAValidUniqueUUIDShapedID(t *testing.T) {
+	t.Parallel()
+	seen := map[string]bool{}
+	for range 50 {
+		id := newSessionID()
+		assert.True(t, validSessionID(id), id)
+		assert.Regexp(t, `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`, id)
+		assert.False(t, seen[id])
+		seen[id] = true
+	}
+}
+
 func TestEnsureSessionID_should_KeepARestoredID(t *testing.T) {
 	t.Parallel()
 	var state State

@@ -239,14 +239,14 @@ func (c Shells) watchShellExit(ctx context.Context, shellID string, handle *tmux
 	// Attach the PTY so we can detect EOF.
 	if err := handle.Attach(); err != nil {
 		log.Warn("watchShellExit: attach failed", "session", c.host.Title(), "shell", shellID, "err", err)
-		c.setShellStatus(ctx, shellID, ShellStatusError, nil)
+		c.markErrorUnlessStopped(ctx, shellID)
 		return
 	}
 
 	pty, err := handle.GetPTY()
 	if err != nil {
 		log.Warn("watchShellExit: GetPTY failed", "session", c.host.Title(), "shell", shellID, "err", err)
-		c.setShellStatus(ctx, shellID, ShellStatusError, nil)
+		c.markErrorUnlessStopped(ctx, shellID)
 		return
 	}
 
@@ -289,6 +289,15 @@ func (c Shells) watchShellExit(ctx context.Context, shellID string, handle *tmux
 		exitCodePtr = &code
 	}
 	c.setShellStatus(ctx, shellID, finalStatus, exitCodePtr)
+}
+
+// markErrorUnlessStopped records a failed attach as an error, except for a shell that was
+// stopped on purpose: closing the handle first is what makes the attach fail.
+func (c Shells) markErrorUnlessStopped(ctx context.Context, shellID string) {
+	if sh, ok := c.state.registry.Get(shellID); ok && sh.Status == ShellStatusStopped {
+		return
+	}
+	c.setShellStatus(ctx, shellID, ShellStatusError, nil)
 }
 
 // setShellStatus updates in-memory Shell.Status and persists to ent.
