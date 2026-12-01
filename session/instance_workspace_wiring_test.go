@@ -11,13 +11,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // fakeSwitchWorkspaceProcessManager is a ProcessManager double that records the
 // kill/restart calls SwitchWorkspace makes, so the test needs no real tmux.
 // Embeds a nil ProcessManager so any unanticipated call panics loudly.
 type fakeSwitchWorkspaceProcessManager struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	mu     sync.Mutex
 	closes int
 	starts int
@@ -30,7 +31,7 @@ func (f *fakeSwitchWorkspaceProcessManager) counts() (closes, starts int) {
 	return f.closes, f.starts
 }
 
-func (f *fakeSwitchWorkspaceProcessManager) WireLaunch(instance.LaunchSpec) {}
+func (f *fakeSwitchWorkspaceProcessManager) WireLaunch(proccontract.LaunchSpec) {}
 
 func (f *fakeSwitchWorkspaceProcessManager) AppendLaunchEnv(...string) {}
 

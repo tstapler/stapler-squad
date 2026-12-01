@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 )
 
@@ -40,7 +41,7 @@ const charWait = 10 * time.Second
 // charPM is a pane backend whose output is the read end of a pipe. Methods not
 // listed here are unused by the stream paths and panic through the nil embed.
 type charPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 
 	mu         sync.Mutex
 	pty        *os.File

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -37,7 +38,7 @@ func (c *activityClock) Advance(d time.Duration) {
 // stubNamedPM gives the test instance a tmux session name; the other
 // ProcessManager methods the started-instance helper reads answer "alive, no pane".
 type stubNamedPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	name string
 }
 

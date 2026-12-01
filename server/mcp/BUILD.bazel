@@ -193,6 +193,7 @@ go_test(
         "//session/hostclaim",
         "//session/instance",
         "//session/nudgeoutcomes",
+        "//session/proccontract",
         "//session/queue",
         "//session/scrollback",
         "//session/sendkeysguard",

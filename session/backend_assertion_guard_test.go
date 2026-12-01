@@ -11,7 +11,7 @@ import (
 )
 
 // Backends are reached through ProcessManager methods or the capabilities in
-// process_capabilities.go. Asserting a concrete backend type outside
+// session/proccontract/process_capabilities.go. Asserting a concrete backend type outside
 // session/procbackend is how tymux was silently skipped (BUG-113). The pattern
 // allows a package qualifier because the backends live in procbackend.
 var concreteBackendAssertion = regexp.MustCompile(`\.\(\*(\w+\.)?(TmuxBackend|TymuxBackend)\)`)

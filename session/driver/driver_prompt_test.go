@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/stretchr/testify/assert"
@@ -104,7 +105,7 @@ func TestDriverPrompt_RealPTYReceivesLargePromptIntact(t *testing.T) {
 	checkPTYAvailable(t)
 
 	out := filepath.Join(t.TempDir(), "received")
-	mgr := procbackend.NewNativeProcessManager(instance.ProcessManagerOptions{
+	mgr := procbackend.NewNativeProcessManager(proccontract.ProcessManagerOptions{
 		SessionName: "driver-prompt-pty",
 		Program:     "sh",
 		Args:        []string{"-c", "stty raw -echo; exec cat > " + out},

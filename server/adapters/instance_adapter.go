@@ -6,6 +6,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -222,7 +223,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 	// Epic 6.2). Derived live from ExecutionTarget rather than a persisted field --
 	// see the proto field's doc comment for why (ExecutionTarget is `json:"-"`, not
 	// reconstructed across a restart). Empty (the zero value) for a LocalTarget.
-	if remoteTarget, ok := inst.GetExecutionTarget().(instance.RemoteExecutionTarget); ok {
+	if remoteTarget, ok := inst.GetExecutionTarget().(proccontract.RemoteExecutionTarget); ok {
 		protoSession.RemoteName = remoteTarget.Target().Name
 	}
 

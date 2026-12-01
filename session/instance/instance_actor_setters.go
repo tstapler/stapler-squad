@@ -536,7 +536,7 @@ func setInitialPromptSentAtLocked(s *instanceState, t time.Time) {
 
 // SetInitialPromptSentAt records when InitialPrompt was actually typed into the
 // tmux pane, updates the in-memory field/snapshot, and persists it (best-effort,
-// non-fatal on error, same convention as shellRepo -- see instance_shells.go) via
+// non-fatal on error, same convention as the shell repository -- see session/shells) via
 // the injected initialPromptRepo so a later service restart's driver goroutine
 // can trust it instead of re-deriving via fragile output/JSONL heuristics.
 func (i *Instance) SetInitialPromptSentAt(t time.Time) {

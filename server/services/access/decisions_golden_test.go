@@ -25,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -84,7 +85,7 @@ func dumpDecisions(t *testing.T) string {
 }
 
 type dimsPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	cols, rows int
 	err        error
 }
@@ -422,7 +423,7 @@ func (d *dumper) nudgeGuard() {
 }
 
 type goldenPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	name string
 }
 

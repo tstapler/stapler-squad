@@ -17,6 +17,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
@@ -34,7 +35,7 @@ func relayLoops() int {
 
 // loopbackRemote is an execution target whose SSH server runs in this process
 // and answers every command with handler. It never leaves loopback.
-func loopbackRemote(t *testing.T, handler gliderssh.Handler) (instance.RemoteExecutionTarget, *sshtransport.SSHClientPool) {
+func loopbackRemote(t *testing.T, handler gliderssh.Handler) (proccontract.RemoteExecutionTarget, *sshtransport.SSHClientPool) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -52,7 +53,7 @@ func loopbackRemote(t *testing.T, handler gliderssh.Handler) (instance.RemoteExe
 		ssh.ClientConfig{User: "u", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)}, HostKeyCallback: ssh.FixedHostKey(signer.PublicKey())},
 		sshtransport.WithSSHClientPool(pool))
 	require.NoError(t, runner.Dial(context.Background()))
-	return instance.NewRemoteExecutionTarget(instance.RemoteTarget{Name: t.Name()}, runner), pool
+	return proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: t.Name()}, runner), pool
 }
 
 func TestSetupRemoteApprovalHooks_ShouldStopTheRelay_When_HookInjectionFails(t *testing.T) {
