@@ -33,14 +33,14 @@ session/sessionevents files=1 loc=85 imports=2
 session/repopath files=5 loc=1271 imports=9
 session/claudeproc files=6 loc=1204 imports=3
 session/proccontract files=5 loc=612 imports=9
-session/shells files=3 loc=948 imports=4
+session/shells files=3 loc=957 imports=4
 session/sessiongoal files=1 loc=183 imports=1
 session/display files=3 loc=294 imports=4
 session/retrypolicy files=2 loc=284 imports=4
 session/driverrun files=1 loc=200 imports=2
 session/restartguard files=1 loc=85 imports=1
 session/statusmgr files=2 loc=460 imports=4
-session/pisession files=6 loc=1286 imports=8
+session/pisession files=6 loc=1299 imports=8
 session/launch files=7 loc=1177 imports=6
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10
