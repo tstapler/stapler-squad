@@ -61,8 +61,8 @@ func TestEveryRemediationReasonIsClassified(t *testing.T) {
 	assert.Equal(t, want, got)
 }
 
-// denFuncsCalling lists the BacklogService methods (and plain functions) in this
-// package's and its leaves' non-test files whose body calls a method named one of names.
+// denFuncsCalling lists "funcKey->callee" for each function in this package's and
+// its leaves' non-test files whose body calls a method named one of names.
 func denFuncsCalling(t *testing.T, names ...string) map[string]bool {
 	t.Helper()
 	want := map[string]bool{}
@@ -79,7 +79,7 @@ func denFuncsCalling(t *testing.T, names ...string) map[string]bool {
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				if call, ok := n.(*ast.CallExpr); ok {
 					if sel, ok := call.Fun.(*ast.SelectorExpr); ok && want[sel.Sel.Name] {
-						found[fn.Name.Name+"->"+sel.Sel.Name] = true
+						found[funcKey(f, fn)+"->"+sel.Sel.Name] = true
 					}
 				}
 				return true
@@ -92,13 +92,13 @@ func denFuncsCalling(t *testing.T, names ...string) map[string]bool {
 func TestSpawnPointGuards_should_ShareOnePredicateAndCoverEveryRemediationAction(t *testing.T) {
 	predicate := denFuncsCalling(t, "HasOpenTransitionDenied", "OpenTransitionDenial", "TransitionDenialHolds")
 	assert.Equal(t, map[string]bool{
-		"heldByTransitionDenial->TransitionDenialHolds":    true,
-		"transitionDenialHoldError->OpenTransitionDenial":  true,
-		"transitionDenialHoldError->TransitionDenialHolds": true,
+		"BacklogService.heldByTransitionDenial->TransitionDenialHolds":    true,
+		"BacklogService.transitionDenialHoldError->OpenTransitionDenial":  true,
+		"BacklogService.transitionDenialHoldError->TransitionDenialHolds": true,
 	}, predicate, "the predicate is reached only through the two guard helpers")
 
 	guarded := denFuncsCalling(t, "heldByTransitionDenial", "triageHeldByDenial", "transitionDenialHoldError")
-	spawnPoints := map[string]string{ // function -> the helper it must call
+	spawnPoints := map[string]string{ // BacklogService method -> the helper it must call
 		"AutoReopenAfterFailedReview": "heldByTransitionDenial",
 		"AutoRespawnReview":           "heldByTransitionDenial",
 		"AutoRespawnAutonomousWork":   "heldByTransitionDenial",
@@ -111,7 +111,7 @@ func TestSpawnPointGuards_should_ShareOnePredicateAndCoverEveryRemediationAction
 		"TriggerRemediationNow":       "transitionDenialHoldError",
 	}
 	for fn, helper := range spawnPoints {
-		assert.Truef(t, guarded[fn+"->"+helper], "%s must call %s", fn, helper)
+		assert.Truef(t, guarded["BacklogService."+fn+"->"+helper], "%s must call %s", fn, helper)
 	}
 }
 

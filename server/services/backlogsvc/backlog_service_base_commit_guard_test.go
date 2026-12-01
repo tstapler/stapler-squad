@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"maps"
 	"path/filepath"
@@ -31,8 +32,26 @@ func treeSources(t *testing.T) []string {
 	return files
 }
 
-// callsByFunc maps each top-level function name in those files to the function
-// and method names that it, or a namesake in another package of the tree, calls.
+// funcKey identifies a declaration by leaf directory, receiver and name, so that
+// a namesake in a leaf cannot stand in for (or share the exemption of) another:
+// "BacklogService.Name" here, "backlogkernel/Name" in a leaf.
+func funcKey(file string, fn *ast.FuncDecl) string {
+	key := fn.Name.Name
+	if fn.Recv != nil {
+		recv := fn.Recv.List[0].Type
+		if star, ok := recv.(*ast.StarExpr); ok {
+			recv = star.X
+		}
+		key = types.ExprString(recv) + "." + key
+	}
+	if dir := filepath.ToSlash(filepath.Dir(file)); dir != "." {
+		key = dir + "/" + key
+	}
+	return key
+}
+
+// callsByFunc maps each funcKey in those files to the function and method names
+// its body calls.
 func callsByFunc(t *testing.T) map[string]map[string]bool {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -42,10 +61,11 @@ func callsByFunc(t *testing.T) map[string]map[string]bool {
 		require.NoError(t, err)
 		for _, decl := range f.Decls {
 			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
-				if out[fn.Name.Name] == nil {
-					out[fn.Name.Name] = map[string]bool{}
+				key := funcKey(file, fn)
+				if out[key] == nil { // a package may declare init more than once
+					out[key] = map[string]bool{}
 				}
-				maps.Copy(out[fn.Name.Name], calledNames(fn.Body))
+				maps.Copy(out[key], calledNames(fn.Body))
 			}
 		}
 	}
@@ -80,11 +100,11 @@ func TestBaseCommitStamping_should_GoThroughStampBaseCommit_OnEverySpawnPath(t *
 	calls := callsByFunc(t)
 
 	for fn, c := range calls {
-		if fn != "stampBaseCommit" {
+		if fn != "BacklogService.stampBaseCommit" {
 			assert.Falsef(t, c["SetItemSessionBaseCommit"], "%s writes the base commit directly; use stampBaseCommit so failures are reported", fn)
 		}
 	}
-	for _, fn := range []string{"spawnSessionAfterGates", "AttachSessionToItem", "TriggerReReview"} {
+	for _, fn := range []string{"BacklogService.spawnSessionAfterGates", "BacklogService.AttachSessionToItem", "BacklogService.TriggerReReview"} {
 		require.Truef(t, calls[fn]["CreateItemSession"], "%s no longer creates an ItemSession; update this guard", fn)
 		assert.Truef(t, calls[fn]["stampBaseCommit"], "%s creates an ItemSession but never stamps its base commit", fn)
 	}
