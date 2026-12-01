@@ -42,6 +42,7 @@ type SessionManager struct {
 	stopCleanup  chan struct{}           // closed by Close to stop the cleanup goroutine
 	closeOnce    sync.Once
 	now          func() time.Time // injected clock; defaults to the wall clock
+	metrics      *authMetrics     // nil = no counters
 }
 
 // SessionManagerOption customizes NewSessionManager.
@@ -280,7 +281,7 @@ func (sm *SessionManager) ValidateAuthSession(token string) bool {
 		return false
 	}
 	if sm.now().After(s.ExpiresAt) {
-		delete(sm.authSessions, token)
+		sm.expireLocked(token, s)
 		return false
 	}
 	return true
@@ -297,10 +298,18 @@ func (sm *SessionManager) SessionInfo(token string) (SessionInfo, bool) {
 		return SessionInfo{}, false
 	}
 	if sm.now().After(s.ExpiresAt) {
-		delete(sm.authSessions, token)
+		sm.expireLocked(token, s)
 		return SessionInfo{}, false
 	}
 	return SessionInfo{Method: s.Method, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt}, true
+}
+
+// expireLocked removes an expired session and counts it; the caller holds sm.mu. It is the only
+// expiry removal point, so each session is counted once however it is found.
+func (sm *SessionManager) expireLocked(token string, s *authSession) {
+	delete(sm.authSessions, token)
+	sm.metrics.recordExpired(s.Method)
+	log.Info("auth_session_expired", "method", methodLabel(s.Method))
 }
 
 // RevokeAuthSession invalidates a specific session token (logout).
@@ -350,7 +359,7 @@ func (sm *SessionManager) removeExpired() {
 	}
 	for k, s := range sm.authSessions {
 		if now.After(s.ExpiresAt) {
-			delete(sm.authSessions, k)
+			sm.expireLocked(k, s)
 		}
 	}
 	sm.saveToDisk()
