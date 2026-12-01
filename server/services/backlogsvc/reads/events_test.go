@@ -329,6 +329,38 @@ func TestWatchBacklogItems_should_forwardLiveEvent_When_PublishedWhileStreamIsLi
 	assert.False(t, sc.GetIsSnapshot(), "a genuinely live event must not be marked as a snapshot")
 }
 
+// The price of a session is looked up when its event is sent, not when the stream opened.
+func TestWatchBacklogItems_should_priceASession_When_ItAppearedAfterTheStreamOpened(t *testing.T) {
+	t.Parallel()
+	svc, storage, bus := newTestReadHandlersWithBus(t)
+	var priced atomic.Bool
+	svc.buildCostLookup = func() func(string) float64 {
+		known := priced.Load() // a lookup knows only the sessions that existed when it was built
+		return func(uuid string) float64 {
+			if known && uuid == "later-session" {
+				return 2.5
+			}
+			return 0
+		}
+	}
+	item, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "Priced later", Status: string(domain.BacklogStatusInProgress)})
+	require.NoError(t, err)
+	sender := &fakeBacklogItemEventSender{}
+	runCtx, cancel := context.WithCancel(context.Background())
+	done := runWatchBacklogItems(runCtx, svc, &sessionv1.WatchBacklogItemsRequest{}, sender)
+	wait.RequireEventually(t, func() bool { return len(sender.Sent()) >= 1 }, 2*time.Second, 10*time.Millisecond)
+
+	priced.Store(true)
+	item.ItemSessions = []backlogdto.ItemSessionSummary{{ID: "is-later", BacklogItemID: item.ID, SessionUUID: "later-session", Role: "work"}}
+	bus.Publish(events.NewBacklogItemChangedEvent(&events.BacklogItemEventPayload{Kind: events.BacklogChangeSessionAttached, Item: item, SessionID: "later-session"}))
+	wait.RequireEventually(t, func() bool { return len(sender.Sent()) >= 2 }, 2*time.Second, 10*time.Millisecond)
+	svctest.RequireCleanReturn(t, cancel, done)
+
+	got := sender.Sent()[1].GetSessionAttached()
+	require.NotNil(t, got)
+	assert.InDelta(t, 2.5, got.GetItem().GetTotalEstimatedCostUsd(), 1e-9)
+}
+
 // ─── Filters (status_filter / category_filter) ────────────────────────────
 
 func TestWatchBacklogItems_should_excludeNonMatchingItems_When_StatusFilterAppliedToSnapshot(t *testing.T) {

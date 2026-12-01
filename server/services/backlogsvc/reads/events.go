@@ -116,8 +116,6 @@ func (s *ReadHandlers) watchBacklogItems(
 
 	callTestAfterSubscribeHook(ctx)
 
-	costFor := s.buildCostLookup()
-
 	// Counts events actually sent during the initial phase below (replay or
 	// fresh snapshot) so we can tell whether it sent nothing at all — see the
 	// unconditional-marker send after this switch.
@@ -125,9 +123,9 @@ func (s *ReadHandlers) watchBacklogItems(
 	var err error
 	switch {
 	case msg.GetAfterSeq() > 0:
-		initialPhaseSent, err = s.replayMissedEvents(ctx, bus, msg, sender, costFor)
+		initialPhaseSent, err = s.replayMissedEvents(ctx, bus, msg, sender, s.buildCostLookup())
 	case s.storage != nil:
-		initialPhaseSent, err = s.sendItemSnapshot(ctx, msg, sender, costFor)
+		initialPhaseSent, err = s.sendItemSnapshot(ctx, msg, sender, s.buildCostLookup())
 	}
 	if err != nil {
 		return err
@@ -173,11 +171,21 @@ func (s *ReadHandlers) watchBacklogItems(
 			if !backlogItemMatchesFilters(evt.BacklogItemPayload.Item, msg) {
 				continue
 			}
-			if err := sender.Send(convertEventToBacklogItemEvent(ctx, s.storage, s.engine, evt, costFor, s.checkWorkStageBudget)); err != nil {
+			if err := sender.Send(convertEventToBacklogItemEvent(ctx, s.storage, s.engine, evt, s.liveCostLookup(evt), s.checkWorkStageBudget)); err != nil {
 				return fmt.Errorf("failed to send backlog event: %w", err)
 			}
 		}
 	}
+}
+
+// liveCostLookup builds the price lookup when the event is sent: one taken when
+// the stream opened prices later sessions at 0, which lowers an item's total and
+// re-arms its budget warning. Nil for an event with no session to price.
+func (s *ReadHandlers) liveCostLookup(evt *events.Event) func(tmuxUUID string) float64 {
+	if item := evt.BacklogItemPayload.Item; item == nil || len(item.ItemSessions) == 0 {
+		return nil
+	}
+	return s.buildCostLookup()
 }
 
 // replayMissedEvents resends the events a reconnecting client missed since its
