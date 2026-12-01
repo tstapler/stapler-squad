@@ -1001,10 +1001,12 @@ func TestDeleteWorkflowFailedSessions_should_PublishSnapshotSoIsArchivedIsTrue_W
 	poller.SetInstances([]*instance.Instance{failed, productive, active})
 	svc.SetPoller(poller)
 
-	_, err := svc.DeleteWorkflowFailedSessions(ctx, connect.NewRequest(&sessionv1.DeleteWorkflowFailedSessionsRequest{
+	resp, err := svc.DeleteWorkflowFailedSessions(ctx, connect.NewRequest(&sessionv1.DeleteWorkflowFailedSessionsRequest{
 		WorkflowId: workflowID,
 	}))
 	require.NoError(t, err)
+	// These instances have no DB rows, so the in-memory archive stands on the live state alone.
+	assert.Equal(t, int32(0), resp.Msg.DeletedCount)
 
 	assert.True(t, failed.IsArchived(), "a Stopped session with no meaningful output must be archived in memory too")
 	assert.False(t, productive.IsArchived(), "control: a Stopped session with output is not a failed session")

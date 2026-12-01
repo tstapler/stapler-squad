@@ -651,12 +651,8 @@ const archiveInstanceTimeout = 2 * time.Second
 // archiveMatchingInstances marks the eligible in-memory instances of workflowID archived;
 // eligible mirrors the calling RPC's DB predicate.
 //
-// The CAS in SetArchivedAtIfNilCtx makes the ArchivedAt write idempotent — it
-// does not make the whole check atomic: the status predicates below run on the
-// caller's goroutine, so an instance that turns Active mid-round-trip is still
-// archived while Active. That residual is by design, and is repaired by the
-// load-time self-heal in fromInstanceData (see ADR-001,
-// superseded-rework-session-retirement).
+// eligible runs twice: a cheap pre-check here, then inside the actor command, so an instance
+// revived in between is not archived while Active.
 func archiveMatchingInstances(ctx context.Context, instances []*instance.Instance, workflowID string, now time.Time, eligible func(*instance.Instance) bool) {
 	for _, inst := range instances {
 		if inst == nil {
@@ -671,7 +667,7 @@ func archiveMatchingInstances(ctx context.Context, instances []*instance.Instanc
 		// guard (ADR-001). Bounded per instance so one busy actor cannot stall
 		// this RPC.
 		archiveCtx, cancel := context.WithTimeout(ctx, archiveInstanceTimeout)
-		_, err := inst.SetArchivedAtIfNilCtx(archiveCtx, now)
+		_, err := inst.SetArchivedAtIfNilWhenCtx(archiveCtx, now, eligible)
 		cancel()
 		if err != nil {
 			log.Warn("[WorkflowService] in-memory archive timed out; DB row is already archived",
