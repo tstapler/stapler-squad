@@ -21,7 +21,7 @@ func TestShellHost_should_ReadLiveInstanceFields_When_Asked(t *testing.T) {
 	inst.Title = "renamed"
 
 	assert.Equal(t, "renamed", host.Title())
-	assert.Equal(t, "/p", host.Path())
+	assert.Equal(t, "/p", host.ActiveDir(), "without a worktree, the repository root")
 	assert.Equal(t, "/w", host.WorkingDir())
 	assert.Equal(t, "sock", host.TmuxServerSocket())
 	assert.Equal(t, "tmux-name", host.TmuxSessionName())

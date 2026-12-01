@@ -4,6 +4,7 @@ package workspacedb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -150,7 +151,7 @@ func (ds *DatabaseService) SwitchDatabase(
 
 	// Security: target must be under baseDir
 	targetDir = filepath.Clean(targetDir)
-	if targetDir != baseDir && !strings.HasPrefix(targetDir, baseDir+string(filepath.Separator)) {
+	if _, ok := resolveUnder(baseDir, targetDir); !ok {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be under %s", baseDir))
 	}
 
@@ -195,11 +196,14 @@ func (ds *DatabaseService) MergeDatabase(
 
 	// Security: source must be under baseDir
 	sourceDir = filepath.Clean(sourceDir)
-	if sourceDir != baseDir && !strings.HasPrefix(sourceDir, baseDir+string(filepath.Separator)) {
+	if _, ok := resolveUnder(baseDir, sourceDir); !ok {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source config_dir must be under %s", baseDir))
 	}
-
-	sourceDB := filepath.Join(sourceDir, "sessions.db")
+	// The database file is judged too, and its resolved path is what gets attached.
+	sourceDB, ok := resolveUnder(baseDir, filepath.Join(sourceDir, "sessions.db"))
+	if !ok {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database must be under %s", baseDir))
+	}
 	if _, err := os.Stat(sourceDB); err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("source database not found: %s", sourceDB))
 	}
@@ -209,7 +213,7 @@ func (ds *DatabaseService) MergeDatabase(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get current config dir: %w", err))
 	}
 
-	if sourceDir == currentDir {
+	if sameDir(sourceDir, currentDir) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source and current workspace are the same"))
 	}
 
@@ -233,6 +237,38 @@ func (ds *DatabaseService) MergeDatabase(
 		// #nosec G115 -- see above; skipped is the same bounded row count.
 		SessionsSkipped: int32(skipped),
 	}), nil
+}
+
+// resolveUnder requires the cleaned path to be baseDir or below it, both as written
+// and with symlinks resolved, and returns the resolved form. A path that does not
+// exist is returned as is, for the caller's NotFound; a dangling link is refused.
+func resolveUnder(baseDir, path string) (string, bool) {
+	if !within(baseDir, path) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, lerr := os.Lstat(path)
+		return path, errors.Is(lerr, os.ErrNotExist)
+	}
+	if err != nil {
+		return "", false
+	}
+	realBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil || !within(realBase, resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+func within(dir, path string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+func sameDir(a, b string) bool {
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return a == b || (aerr == nil && berr == nil && os.SameFile(ai, bi))
 }
 
 // mergeSessions copies sessions from sourceDB into destDB.
@@ -273,7 +309,7 @@ func mergeSessions(ctx context.Context, destDB, sourceDB string) (int, int, erro
 	defer conn.Close()
 
 	// ATTACH takes sourceDB (a client-controlled path from MergeDatabaseRequest.ConfigDir,
-	// only prefix-checked against baseDir above) as a bound parameter in its own statement,
+	// checked by resolveUnder above) as a bound parameter in its own statement,
 	// never interpolated into SQL text — sqlite's ATTACH DATABASE fully supports parameter
 	// binding for the filename argument, so this isn't a functionality trade-off, just the
 	// injection-safe way to pass it.

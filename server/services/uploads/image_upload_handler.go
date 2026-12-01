@@ -30,8 +30,19 @@ func NewFileUploadHandler(dir string) *FileUploadHandler {
 	if err := os.MkdirAll(dir, pasteDirMode); err != nil {
 		log.Error("[FileUpload] cannot create paste dir", "dir", dir, "err", err)
 	}
-	cleanOldPasteFiles(dir)
+	if isRealDir(dir) {
+		cleanOldPasteFiles(dir)
+	} else {
+		log.Error("[FileUpload] paste dir is not a plain directory", "dir", dir)
+	}
 	return &FileUploadHandler{dir: dir}
+}
+
+// isRealDir reports whether dir itself is a directory, not a link to one: it sits in
+// the shared temp directory.
+func isRealDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir()
 }
 
 // cleanOldPasteFiles removes paste files older than maxPasteFileAge to prevent tmpfs bloat.
@@ -105,6 +116,12 @@ func (h *FileUploadHandler) HandleUpload(w http.ResponseWriter, r *http.Request)
 	}
 	if len(data) > maxUploadBytes {
 		http.Error(w, "file exceeds 20 MB limit", http.StatusRequestEntityTooLarge)
+		return
+	}
+
+	if !isRealDir(h.dir) {
+		log.Error("[FileUpload] paste dir is not a plain directory", "dir", h.dir)
+		http.Error(w, "failed to save file", http.StatusInternalServerError)
 		return
 	}
 

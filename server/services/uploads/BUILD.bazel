@@ -31,6 +31,7 @@ go_test(
         "session_image_upload_handler_test.go",
         "upload_golden_test.go",
         "upload_limits_test.go",
+        "upload_targets_test.go",
         "uploads_branches_test.go",
         "uploads_hardening_test.go",
     ],

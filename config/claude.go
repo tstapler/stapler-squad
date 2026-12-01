@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,16 +55,30 @@ type ConfigFile struct {
 type ClaudeConfigManager struct {
 	// claudeDir is the path to the ~/.claude directory
 	claudeDir string
+	// locker replaces the package lock in tests.
+	locker readWriteLocker
 }
 
 // claudeConfigMu is package-wide because a manager is built per request.
 var claudeConfigMu sync.RWMutex //nolint:gochecknoglobals
 
-func (m *ClaudeConfigManager) lock() *sync.RWMutex { return &claudeConfigMu }
+type readWriteLocker interface {
+	sync.Locker
+	RLock()
+	RUnlock()
+}
+
+func (m *ClaudeConfigManager) lock() readWriteLocker {
+	if m.locker != nil {
+		return m.locker
+	}
+	return &claudeConfigMu
+}
 
 // editablePath resolves filename to one of the files ListConfigs offers: a non-hidden
-// regular file directly in claudeDir. A link may be followed (dotfile managers), but
-// not to a hidden file such as .credentials.json.
+// regular file directly in claudeDir. A link may lead elsewhere (dotfile managers),
+// but not to a file with a hidden name nor to any of claudeDir's hidden files.
+// writeTarget further limits where a save through a link may go.
 func editablePath(claudeDir, filename string) (string, error) {
 	if filename != filepath.Base(filename) || strings.HasPrefix(filename, ".") {
 		return "", fmt.Errorf("%w: %q is not an editable config file", ErrInvalidConfig, filename)
@@ -75,8 +90,15 @@ func editablePath(claudeDir, filename string) (string, error) {
 	if target, err := filepath.EvalSymlinks(path); err == nil && strings.HasPrefix(filepath.Base(target), ".") {
 		return "", fmt.Errorf("%w: %q links to a hidden file", ErrInvalidConfig, filename)
 	}
-	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+	info, err := os.Stat(path)
+	if err != nil {
+		return path, nil // missing or unreadable: the caller's own access reports it
+	}
+	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: %q is not a regular file", ErrInvalidConfig, filename)
+	}
+	if isHiddenFile(claudeDir, info) {
+		return "", fmt.Errorf("%w: %q is another name for a hidden file", ErrInvalidConfig, filename)
 	}
 	return path, nil
 }
@@ -275,45 +297,110 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		return fmt.Errorf("failed to create Claude directory: %w", err)
 	}
 
-	// If file exists, create a backup
-	if _, err := os.Stat(filePath); err == nil {
-		backupPath := filePath + ".bak"
-		if err := copyFile(filePath, backupPath); err != nil {
+	target, mode, err := writeTarget(m.claudeDir, filePath)
+	if err != nil {
+		return err
+	}
+
+	// The backup sits beside the name in claudeDir, also when the file is a link.
+	// #nosec G304 -- target passed editablePath and writeTarget.
+	previous, err := os.ReadFile(target)
+	switch {
+	case err == nil:
+		if err := replaceFile(filePath+".bak", previous, 0600); err != nil {
 			return fmt.Errorf("failed to create backup: %w", err)
 		}
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	// Write to temporary file first for atomicity
-	tmpPath := filePath + ".tmp"
-	if err := os.WriteFile(tmpPath, []byte(content), 0600); err != nil {
-		return fmt.Errorf("failed to write temporary file: %w", err)
-	}
-
-	// Atomically rename temp file to actual file
-	if err := os.Rename(tmpPath, filePath); err != nil {
-		// Clean up temp file on failure; the rename error below is what matters to
-		// the caller, and a leftover .tmp file is harmless best-effort cleanup.
-		_ = os.Remove(tmpPath)
+	if err := replaceFile(target, []byte(content), mode); err != nil {
 		return fmt.Errorf("failed to atomically update file: %w", err)
 	}
-
 	return nil
 }
 
-// copyFile copies a file from src to dst
-func copyFile(src, dst string) error {
-	// #nosec G304 -- copyFile's only caller (UpdateConfig) passes filePath, which was
-	// already validated by editablePath.
-	data, err := os.ReadFile(src)
+// unwritableHomeDirs are never written through a link.
+var unwritableHomeDirs = []string{".ssh", ".gnupg", ".aws", ".kube", ".stapler-squad"} //nolint:gochecknoglobals
+
+// writeTarget says where saving path writes and with which mode. A plain or new file
+// is replaced in place (0600). A link (dotfile managers) is kept and its target
+// written, keeping the target's mode, when the target is under the home directory or
+// claudeDir and outside unwritableHomeDirs.
+func writeTarget(claudeDir, path string) (string, os.FileMode, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
+		return path, 0600, nil
+	}
 	if err != nil {
-		return fmt.Errorf("failed to read source file: %w", err)
+		return "", 0, fmt.Errorf("failed to stat config file: %w", err)
 	}
-
-	if err := os.WriteFile(dst, data, 0600); err != nil {
-		return fmt.Errorf("failed to write destination file: %w", err)
+	refused := fmt.Errorf("%w: %q links to a place the editor does not write", ErrInvalidConfig, filepath.Base(path))
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", 0, refused
 	}
+	targetInfo, err := os.Stat(target)
+	if err != nil {
+		return "", 0, refused
+	}
+	home := filepath.Dir(claudeDir)
+	if !resolvesWithin(home, target) && !resolvesWithin(claudeDir, target) {
+		return "", 0, refused
+	}
+	for _, dir := range unwritableHomeDirs {
+		if resolvesWithin(filepath.Join(home, dir), target) {
+			return "", 0, refused
+		}
+	}
+	return target, targetInfo.Mode().Perm(), nil
+}
 
-	return nil
+// resolvesWithin reports whether the already resolved path is dir, resolved, or below it.
+func resolvesWithin(dir, path string) bool {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realDir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// replaceFile writes data to a fresh temporary file and renames it onto path, so
+// whatever was at path (a link included) is replaced, never written into.
+func replaceFile(path string, data []byte, mode os.FileMode) (err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary file: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tmp.Name())
+		}
+	}()
+	_, writeErr := tmp.Write(data)
+	if err := errors.Join(writeErr, tmp.Chmod(mode), tmp.Close()); err != nil {
+		return fmt.Errorf("failed to write temporary file: %w", err)
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
+// isHiddenFile reports whether info is one of claudeDir's hidden files under another
+// name (a symlink or hard link).
+func isHiddenFile(claudeDir string, info os.FileInfo) bool {
+	entries, err := os.ReadDir(claudeDir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		if hidden, err := os.Stat(filepath.Join(claudeDir, entry.Name())); err == nil && os.SameFile(info, hidden) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateJSON validates a JSON configuration file against a schema

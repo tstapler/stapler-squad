@@ -167,6 +167,7 @@ go_test(
         "socket_owner_darwin_test.go",
         "socket_path_len_test.go",
         "socket_querier_test.go",
+        "start_dir_test.go",
         "testmain_test.go",
         "tmux_ownership_test.go",
         "tmux_remote_test.go",
