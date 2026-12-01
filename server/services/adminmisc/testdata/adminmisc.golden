@@ -123,27 +123,27 @@ pkg set 9 {"package":"server/auth/passkey","level":"debug"} -> 200 headers[Conte
 state[after pkg set 9] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 10 {"package":"server/authx","level":"ERROR"} -> 200 headers[Content-Type=application/json] body="{\"package\":\"server/authx\",\"level\":\"ERROR\"}\n"
 state[after pkg set 10] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
-pkg set 11 {"package":"server","level":"ERROR"} -> 200 headers[Content-Type=application/json] body="{\"package\":\"server\",\"level\":\"ERROR\"}\n"
-state[after pkg set 11] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+pkg set 11 {"package":"server","level":"ERROR"} -> 403 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="cannot raise server above WARNING via the per-package API — it carries a security-relevant audit trail; use the global log level instead\n"
+state[after pkg set 11] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 12 {"package":"","level":"INFO"} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}\n"
-state[after pkg set 12] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 12] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 13 {"level":"INFO"} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}\n"
-state[after pkg set 13] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 13] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 14 {"package":"x","level":"bogus"} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid level — want one of DEBUG, INFO, WARNING, ERROR, FATAL\n"
-state[after pkg set 14] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 14] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 15 {"package":"x"} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid level — want one of DEBUG, INFO, WARNING, ERROR, FATAL\n"
-state[after pkg set 15] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 15] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 16 {"package":"x","level":""} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid level — want one of DEBUG, INFO, WARNING, ERROR, FATAL\n"
-state[after pkg set 16] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 16] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 17 { -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}\n"
-state[after pkg set 17] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 17] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 18  -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}\n"
-state[after pkg set 18] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 18] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 19 [] -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}\n"
-state[after pkg set 19] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg set 19] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg set 20 {"package":"pppppppppppppppppppppppppppppppppppppppppppppppp... -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\",\"level\":\"...\"}\n"
-state[after pkg set 20] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
-packages sorted -> 200 headers[Content-Type=application/json] body="[{\"package\":\"a\",\"level\":\"INFO\"},{\"package\":\"server\",\"level\":\"ERROR\"},{\"package\":\"server/auth\",\"level\":\"INFO\"},{\"package\":\"server/auth/passkey\",\"level\":\"DEBUG\"},{\"package\":\"server/authx\",\"level\":\"ERROR\"},{\"package\":\"session/tmux\",\"level\":\"ERROR\"},{\"package\":\"session/tmux/sub\",\"level\":\"WARNING\"}]\n"
+state[after pkg set 20] runtime=INFO packages=[a=INFO server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+packages sorted -> 200 headers[Content-Type=application/json] body="[{\"package\":\"a\",\"level\":\"INFO\"},{\"package\":\"server/auth\",\"level\":\"INFO\"},{\"package\":\"server/auth/passkey\",\"level\":\"DEBUG\"},{\"package\":\"server/authx\",\"level\":\"ERROR\"},{\"package\":\"session/tmux\",\"level\":\"ERROR\"},{\"package\":\"session/tmux/sub\",\"level\":\"WARNING\"}]\n"
 package set logs:
   level=INFO msg="per-package log level changed via debug API" package=session/tmux level=DEBUG remote_addr=192.0.2.1:1234
   level=INFO msg="per-package log level changed via debug API" package=session/tmux level=ERROR remote_addr=192.0.2.1:1234
@@ -153,26 +153,25 @@ package set logs:
   level=INFO msg="per-package log level changed via debug API" package=server/auth level=INFO remote_addr=192.0.2.1:1234
   level=INFO msg="per-package log level changed via debug API" package=server/auth/passkey level=DEBUG remote_addr=192.0.2.1:1234
   level=INFO msg="per-package log level changed via debug API" package=server/authx level=ERROR remote_addr=192.0.2.1:1234
-  level=INFO msg="per-package log level changed via debug API" package=server level=ERROR remote_addr=192.0.2.1:1234
 pkg clear 0 {"package":"a"} -> 204 headers[] body=""
-state[after pkg clear 0] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 0] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 1 {"package":"a"} -> 204 headers[] body=""
-state[after pkg clear 1] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 1] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 2 {"package":"nope"} -> 204 headers[] body=""
-state[after pkg clear 2] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 2] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 3 {"package":""} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\"}\n"
-state[after pkg clear 3] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 3] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 4 {} -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\"}\n"
-state[after pkg clear 4] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 4] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 5 { -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\"}\n"
-state[after pkg clear 5] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 5] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 6  -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\"}\n"
-state[after pkg clear 6] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 6] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 7 {"package":"pppppppppppppppppppppppppppppppppppppppppppppppp... -> 400 headers[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff] body="invalid JSON body — want {\"package\":\"...\"}\n"
-state[after pkg clear 7] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
+state[after pkg clear 7] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING session/tmux=ERROR]
 pkg clear 8 {"package":"session/tmux","level":"ignored"} -> 204 headers[] body=""
-state[after pkg clear 8] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR server=ERROR session/tmux/sub=WARNING]
-packages after clear -> 200 headers[Content-Type=application/json] body="[{\"package\":\"server\",\"level\":\"ERROR\"},{\"package\":\"server/auth\",\"level\":\"INFO\"},{\"package\":\"server/auth/passkey\",\"level\":\"DEBUG\"},{\"package\":\"server/authx\",\"level\":\"ERROR\"},{\"package\":\"session/tmux/sub\",\"level\":\"WARNING\"}]\n"
+state[after pkg clear 8] runtime=INFO packages=[server/auth/passkey=DEBUG server/auth=INFO server/authx=ERROR session/tmux/sub=WARNING]
+packages after clear -> 200 headers[Content-Type=application/json] body="[{\"package\":\"server/auth\",\"level\":\"INFO\"},{\"package\":\"server/auth/passkey\",\"level\":\"DEBUG\"},{\"package\":\"server/authx\",\"level\":\"ERROR\"},{\"package\":\"session/tmux/sub\",\"level\":\"WARNING\"}]\n"
 package clear logs:
   level=INFO msg="per-package log level override cleared via debug API" package=a remote_addr=192.0.2.1:1234
   level=INFO msg="per-package log level override cleared via debug API" package=a remote_addr=192.0.2.1:1234
@@ -182,7 +181,7 @@ constants: bodycap=4096 audit=[server/auth] levels=6
 isAuditSensitive("server/auth")=true
 isAuditSensitive("server/auth/x")=true
 isAuditSensitive("server/authx")=false
-isAuditSensitive("server")=false
+isAuditSensitive("server")=true
 isAuditSensitive("")=false
 isAuditSensitive("x/server/auth")=false
 # tymux rollout

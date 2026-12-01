@@ -160,6 +160,7 @@ func goldenFocus(g *adminGolden, svc *SessionService) {
 		{"real-ip-local", "linux", "127.0.0.1", "", &sessionv1.FocusWindowRequest{AppName: str("Code")}},
 		{"forwarded", "linux", "", "203.0.113.9, 127.0.0.1", &sessionv1.FocusWindowRequest{AppName: str("Code")}},
 	}
+	svc.windowFocus.PeerAddr = func(connect.AnyRequest) string { return "127.0.0.1:4000" }
 	for _, c := range cases {
 		g.t.Setenv("GOOS", c.goos)
 		req := connect.NewRequest(c.req)

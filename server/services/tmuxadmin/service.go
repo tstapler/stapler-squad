@@ -51,6 +51,11 @@ func RestartTmuxServer(
 	req *connect.Request[sessionv1.RestartTmuxServerRequest],
 ) (*connect.Response[sessionv1.RestartTmuxServerResponse], error) {
 	socket := req.Msg.GetServerSocket()
+	if socket != "" { // "" is the default server
+		if err := tmux.ValidateSocketName(socket); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		}
+	}
 	affected := 0
 	if sessions, err := tmux.ListAllSessions(socket); err == nil {
 		// A non-nil err (e.g. ErrServerDown) means the server is already gone

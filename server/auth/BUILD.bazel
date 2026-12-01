@@ -27,6 +27,7 @@ go_library(
     deps = [
         "//config",
         "//log",
+        "//server/middleware",
         "//session/hostclaim",
         "@com_github_fsnotify_fsnotify//:fsnotify",
         "@com_github_go_webauthn_webauthn//webauthn",
@@ -53,6 +54,7 @@ go_test(
         "handlers_test.go",
         "host_advertisement_test.go",
         "listener_test.go",
+        "localhost_request_test.go",
         "localtoken_test.go",
         "metrics_test.go",
         "safenext_test.go",

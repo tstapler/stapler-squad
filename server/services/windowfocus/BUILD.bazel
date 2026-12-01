@@ -13,7 +13,7 @@ go_library(
         "//executor/safeexec",
         "//log",
         "//proto/session/v1:sessionv1_go",
-        "//server/services/notify",
+        "//server/middleware",
         "@com_connectrpc_connect//:connect",
     ],
 )
@@ -27,6 +27,7 @@ alias(
 go_test(
     name = "windowfocus_test",
     srcs = [
+        "caller_test.go",
         "service_test.go",
         "testmain_test.go",
         "window_activator_test.go",

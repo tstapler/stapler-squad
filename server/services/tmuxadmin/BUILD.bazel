@@ -24,6 +24,7 @@ go_test(
     name = "tmuxadmin_test",
     srcs = [
         "service_test.go",
+        "socket_name_test.go",
         "testmain_test.go",
     ],
     embed = [":tmuxadmin"],
@@ -31,6 +32,7 @@ go_test(
         "//proto/session/v1:sessionv1_go",
         "//server/services/internal/svctest",
         "@com_connectrpc_connect//:connect",
+        "@com_github_stretchr_testify//assert",
     ],
 )
 
