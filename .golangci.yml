@@ -343,6 +343,42 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/procinfo$
+        # session/proccontract is the contract between Instance and the process backends; it never
+        # imports session, session/instance, session/procbackend or server.
+        isolate_proccontract:
+          list-mode: strict
+          files:
+            - "**/session/proccontract/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/qos$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/git/backend$
+            - github.com/tstapler/stapler-squad/session/launchcmd$
+            - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/telemetry$
+        # session/shells runs a session's custom shells behind its Host port; it never imports
+        # session, session/instance or server.
+        isolate_shells:
+          list-mode: strict
+          files:
+            - "**/session/shells/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid$
+            - github.com/linkdata/deadlock$
+            - github.com/puzpuzpuz/xsync/v4$
+            - github.com/tstapler/stapler-squad/executor$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/tmux$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -592,7 +628,7 @@ linters:
             - github.com/tstapler/stapler-squad/log
             - github.com/tstapler/stapler-squad/telemetry
             - github.com/tstapler/stapler-squad/session/domain
-            - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/proccontract
             - github.com/tstapler/stapler-squad/session/procinfo
             - github.com/tstapler/stapler-squad/session/slowops
             - github.com/tstapler/stapler-squad/session/tmux
@@ -1410,6 +1446,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/headless$
             - github.com/tstapler/stapler-squad/session/importer$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/proccontract$
             - github.com/tstapler/stapler-squad/session/programkind$
             - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/session/namegen$

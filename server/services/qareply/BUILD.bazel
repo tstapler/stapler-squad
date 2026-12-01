@@ -83,6 +83,7 @@ go_test(
         "//session/domain",
         "//session/instance",
         "//session/panereply",
+        "//session/proccontract",
         "//session/queue",
         "//session/tmux",
         "//session/writelease",

@@ -75,6 +75,12 @@ session/repopath !session/instance
 session/claudeproc !server
 session/claudeproc !github
 session/claudeproc !session/instance
+session/proccontract !server
+session/proccontract !github
+session/proccontract !session/instance
+session/shells !server
+session/shells !github
+session/shells !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

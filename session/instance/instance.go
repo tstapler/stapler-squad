@@ -23,11 +23,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/vnc"
@@ -417,17 +419,12 @@ type Instance struct {
 	// production inspector is used. Set in tests to inject a fake home dir.
 	historyDetector *claudeproc.HistoryFileDetector
 
-	// shellRepo is the persistence backend for shell operations. Injected by Storage
-	// after instance creation/loading; nil disables persistence (tests, external instances).
-	shellRepo ShellRepository
-
 	// initialPromptRepo persists InitialPromptSentAt. Injected by Storage after
-	// instance creation/loading, same as shellRepo; nil disables persistence.
+	// instance creation/loading, same as the shell repository; nil disables persistence.
 	initialPromptRepo InitialPromptRepository
 
-	// shellRegistryEmbed holds in-memory shell state via a concurrent ShellRegistry.
-	// Initialized by initShellRegistry(); shell operations go through instance_shells.go.
-	shellRegistryEmbed
+	// shellState holds the custom shells; operations go through Shells().
+	shellState shells.State
 
 	// hibernateReason records why this session was hibernated.
 	// Values: "manual", "idle", "resource_pressure". Read by hibernateProcess.
@@ -528,7 +525,7 @@ type Instance struct {
 	// processManager abstracts the terminal process lifecycle and I/O.
 	// Initialized to a TmuxBackend by default; future backends implement the ProcessManager interface.
 	pmMu           sync.Mutex
-	processManager ProcessManager
+	processManager proccontract.ProcessManager
 	// claudeTrustStoreImpl backs trustStore()'s lazy default (real disk-backed
 	// store in production, in-memory in tests) -- see that method's doc
 	// comment. A test may set this directly (e.g. to a *memoryClaudeTrustStore
@@ -763,7 +760,7 @@ type Instance struct {
 	// &Instance{} struct literals across this codebase (tests, legacy construction
 	// sites) that bypass NewInstance are unaffected. Read via executionTarget(), never
 	// this field directly, outside of construction/serialization code.
-	ExecutionTarget ExecutionTarget `json:"-"`
+	ExecutionTarget proccontract.ExecutionTarget `json:"-"`
 
 	// GitBackend runs this session's git operations that have migrated to the backend seam.
 	// Set once at construction from InstanceOptions.GitBackend; nil means the default CLI
@@ -831,9 +828,9 @@ func (i *Instance) SetAltScreenActiveBootstrap(active bool) {
 // Every read site in this package uses this helper rather than i.ExecutionTarget
 // directly, since &Instance{} struct literals (tests, legacy construction sites)
 // bypass NewInstance's default-assignment below.
-func (i *Instance) executionTarget() ExecutionTarget {
+func (i *Instance) executionTarget() proccontract.ExecutionTarget {
 	if i.ExecutionTarget == nil {
-		return LocalTarget{}
+		return proccontract.LocalTarget{}
 	}
 	return i.ExecutionTarget
 }
@@ -846,7 +843,7 @@ func (i *Instance) executionTarget() ExecutionTarget {
 // for a newly created remote session (ssh-remote-workspaces Phase 5).
 // Mirrors IsRemote()'s existing precedent for exposing executionTarget()
 // state across the package boundary without a type switch.
-func (i *Instance) GetExecutionTarget() ExecutionTarget {
+func (i *Instance) GetExecutionTarget() proccontract.ExecutionTarget {
 	return i.executionTarget()
 }
 
@@ -1017,7 +1014,7 @@ type InstanceOptions struct {
 	// LocalTarget{} -- every existing caller that doesn't set this field is unaffected.
 	// Set by server/services/session_service.go's CreateSession mode-specific block when
 	// req.Msg.Remote names a configured remote.
-	ExecutionTarget ExecutionTarget
+	ExecutionTarget proccontract.ExecutionTarget
 
 	// GitBackend is the backend git operations route through (production: the gitwiring
 	// router). nil means the default CLI backend.
@@ -1106,7 +1103,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 		RestartedFromSessionID: opts.RestartedFromSessionID,
 	}
 	if instance.ExecutionTarget == nil {
-		instance.ExecutionTarget = LocalTarget{}
+		instance.ExecutionTarget = proccontract.LocalTarget{}
 	}
 
 	// Initialize TagManager backed by the Instance.Tags slice
@@ -1117,7 +1114,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 
 	// Initialize the process manager via the factory so selectedBackend is honored.
 	// The session itself is wired later by initTmuxSession() at Start() time.
-	pm, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{Backend: instance.Backend, SessionName: instance.Title})
+	pm, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: instance.Backend, SessionName: instance.Title})
 	if err != nil {
 		return nil, fmt.Errorf("session: construct process manager for instance %q: %w", instance.Title, err)
 	}
@@ -1125,7 +1122,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 	instance.pinResolvedBackend()
 
 	// Initialize shell registry maps.
-	instance.initShellRegistry()
+	instance.shellState.Init()
 
 	// Auto-detect worktree info if GitHub owner/repo not explicitly set
 	// This extracts repository information from the git remote URL
@@ -1197,12 +1194,6 @@ func FinishInstanceConstruction(i *Instance) {
 	i.kickOffClaudeVersionMismatchCheck()
 }
 
-// SetShellRepository injects the shell persistence backend. Called by Storage after
-// loading or creating an instance. Pass nil to disable persistence (e.g., in tests).
-func (i *Instance) SetShellRepository(repo ShellRepository) {
-	i.shellRepo = repo
-}
-
 // SetInitialPromptRepository injects the InitialPromptSentAt persistence backend.
 // Called by Storage after instance creation/loading; pass nil to disable
 // persistence (e.g., tests).
@@ -1219,7 +1210,7 @@ func (i *Instance) SetTagFireRecorder(recorder TagFireRecorder) {
 // SetTaggingEngine injects the sync tagging engine that reclassifyTagsLocked evaluates on
 // every tag-relevant mutation (session-classifier-pipeline Epic 3.3). Pass nil to disable
 // automatic tagging for this Instance (the default) — see the taggingEngine field's doc
-// comment. Not actor-routed: like SetTagFireRecorder/SetShellRepository, this is
+// comment. Not actor-routed: like SetTagFireRecorder/SetInitialPromptRepository, this is
 // construction-time wiring, not a runtime mutation that needs mailbox serialization.
 func (i *Instance) SetTaggingEngine(engine *classifier.TaggingEngine) {
 	i.taggingEngine = engine
@@ -1342,7 +1333,7 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		// under us. Without this, "the process exited" was previously a dead end --
 		// remain-on-exit keeps tmux showing "[exited]" in the pane, but nothing ever
 		// read *why*.
-		if r, ok := capabilityOf[ExitStatusReporter](i.pm()); ok {
+		if r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](i.pm()); ok {
 			if code, signal, exited := r.PaneExitStatus(); exited {
 				log.Warn("session exited", "session", i.Title, "reason", reason, "exitCode", code, "signal", signal)
 			}
@@ -1610,7 +1601,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := capabilityOf[RemoteSessionEnsurer](i.processManager)
+			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.processManager)
 			if !ok {
 				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
 				return setupErr
@@ -1680,7 +1671,7 @@ func (i *Instance) cleanupAfterFailedStart(firstTimeSetup bool) error {
 	i.stopVNC()
 	i.stopCDP()
 	// A session that ran before this attempt is released, not killed.
-	if r, ok := capabilityOf[AdoptedSessionReleaser](i.pm()); ok && r.ReleaseAdoptedSession() {
+	if r, ok := proccontract.CapabilityOf[proccontract.AdoptedSessionReleaser](i.pm()); ok && r.ReleaseAdoptedSession() {
 		return nil
 	}
 	// A hot attach only ever adopts a live process (tmux included, which has no
@@ -2267,7 +2258,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 
 	migrating := backendOverride != "" && backendOverride != i.Backend
 	if migrating {
-		if old, ok := capabilityOf[DaemonReadiness](i.pm()); ok && i.tymuxSessionID() != "" {
+		if old, ok := proccontract.CapabilityOf[proccontract.DaemonReadiness](i.pm()); ok && i.tymuxSessionID() != "" {
 			// Confirm the old daemon is reachable before Close tears down its stream or ownership.
 			if err := old.EnsureDaemonReady(); err != nil {
 				return fmt.Errorf("cannot migrate until the old tymux daemon can confirm session termination; retry after daemon recovery: %w", err)
@@ -2415,4 +2406,24 @@ func (i *Instance) RecreateWorktreeIfMissing() error {
 	}
 	log.Info("recreated missing worktree", "session", i.Title, "path", workDir)
 	return nil
+}
+
+// pinResolvedBackend records the backend the process manager actually resolved
+// when no per-session pin exists, so a later change of the process-wide default
+// cannot silently move this Instance to another backend. Used for new Instances
+// only: restored unpinned records keep following the live default. Call before
+// the Instance is shared.
+func (i *Instance) pinResolvedBackend() {
+	if i.Backend != "" {
+		return
+	}
+	i.Backend = proccontract.ProcessManagerBackendKey(i.processManager)
+}
+
+// InitialPromptRepository is the minimal persistence interface for recording when
+// Instance.InitialPrompt was actually sent. It is implemented by EntRepository;
+// pass nil to disable persistence (e.g., tests).
+type InitialPromptRepository interface {
+	// UpdateInitialPromptSentAt sets the initial_prompt_sent_at field for a session.
+	UpdateInitialPromptSentAt(ctx context.Context, title string, t time.Time) error
 }

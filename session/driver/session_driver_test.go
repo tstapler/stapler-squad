@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"go.uber.org/goleak"
 
@@ -61,7 +62,7 @@ const trustDialogText = `Quick safety check: Is this a project you created or on
 ❯ 1. Yes, I trust this folder
   2. No, exit`
 
-func (m *stuckDialogProcessManager) WireLaunch(instance.LaunchSpec)      {}
+func (m *stuckDialogProcessManager) WireLaunch(proccontract.LaunchSpec)  {}
 func (m *stuckDialogProcessManager) AppendLaunchEnv(...string)           {}
 func (m *stuckDialogProcessManager) Start(dir string) error              { return nil }
 func (m *stuckDialogProcessManager) RestoreWithWorkDir(dir string) error { return nil }

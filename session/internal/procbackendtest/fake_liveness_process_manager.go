@@ -4,10 +4,10 @@ import (
 	"context"
 	"os"
 
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
-// FakeLivenessProcessManager is a full instance.ProcessManager whose IsAlive follows alive.
+// FakeLivenessProcessManager is a full proccontract.ProcessManager whose IsAlive follows alive.
 // restoreRelease, when set, blocks RestoreWithWorkDir until closed; onRestore runs inside it.
 type FakeLivenessProcessManager struct {
 	Alive          bool
@@ -15,9 +15,9 @@ type FakeLivenessProcessManager struct {
 	OnRestore      func()
 }
 
-func (m *FakeLivenessProcessManager) WireLaunch(instance.LaunchSpec) {}
-func (m *FakeLivenessProcessManager) AppendLaunchEnv(...string)      {}
-func (m *FakeLivenessProcessManager) Start(dir string) error         { return nil }
+func (m *FakeLivenessProcessManager) WireLaunch(proccontract.LaunchSpec) {}
+func (m *FakeLivenessProcessManager) AppendLaunchEnv(...string)          {}
+func (m *FakeLivenessProcessManager) Start(dir string) error             { return nil }
 func (m *FakeLivenessProcessManager) RestoreWithWorkDir(dir string) error {
 	if m.RestoreRelease != nil {
 		<-m.RestoreRelease

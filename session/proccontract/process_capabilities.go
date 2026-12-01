@@ -1,4 +1,4 @@
-package instance
+package proccontract
 
 import (
 	"context"
@@ -15,7 +15,7 @@ import (
 //     one via capabilityOf and degrades when absent; it never names a concrete backend.
 
 // capabilityOf returns pm as capability T when its backend provides it.
-func capabilityOf[T any](pm ProcessManager) (T, bool) {
+func CapabilityOf[T any](pm ProcessManager) (T, bool) {
 	c, ok := pm.(T)
 	return c, ok
 }
