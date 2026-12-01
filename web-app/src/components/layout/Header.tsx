@@ -22,6 +22,7 @@ import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { UpdateBadge } from "@/components/changelog/UpdateBadge";
 import { ConnectionIndicator } from "@/components/layout/ConnectionIndicator";
+import { AuthIndicator } from "@/components/layout/AuthIndicator";
 import { ApprovalDrawer } from "@/components/sessions/ApprovalDrawer";
 import * as styles from "./Header.css";
 
@@ -107,7 +108,7 @@ export function Header() {
             {authEnabled && authenticated && (
               <AppLink
                 href={routes.account}
-                className={`${styles.navLink} ${pathname === routes.account ? styles.active : ""}`}
+                className={`${styles.navLink} ${styles.accountNavLink} ${pathname === routes.account ? styles.active : ""}`}
                 aria-current={pathname === routes.account ? "page" : undefined}
               >
                 Account
@@ -119,6 +120,7 @@ export function Header() {
             <UpdateBadge />
             <MemoryNavBadge />
             <ConnectionIndicator />
+            <AuthIndicator />
             <WorkspaceSwitcher />
             <Tooltip label="Create new session (⌘K)" side="bottom" helpSlug="omnibar">
               <button
