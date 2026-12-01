@@ -524,6 +524,8 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// creationProgressUpdatedAt (Epic 1.1.4/4.1) — restored directly since it
 		// has no exported setter; see ToInstanceData's mirror-write.
 		creationProgressUpdatedAt: data.CreationProgressUpdatedAt,
+		// Restored so terminal writes after a restart still match the row's fence.
+		creationEpoch: data.CreationEpoch,
 	}
 
 	// MIGRATION: Assign UUID to existing sessions that pre-date UUID assignment

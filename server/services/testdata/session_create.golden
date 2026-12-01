@@ -44,7 +44,7 @@ ghfail events=["session.created" "session.updated creation_progress" "session.up
 ghfail poller=true tagPoller=true stored=Failed
 ghfail status=Failed reason="GitHubResolutionError" progress="Failed to resolve GitHub URL: clone refused"
 ghfail retry: {"message":"session creation 'ghfail' retrying","success":true}
-ghfail after-retry status=Creating reason="GitHubResolutionError" phases=4 first="Resolving defaults..."
+ghfail after-retry status=Failed reason="StartupError" phases=4 first="Resolving defaults..."
 cancelme: {"message":"session creation 'cancelme' cancelled","success":true}
 cancelme poller=false tagPoller=false stored=
 spawn-dir title="spawn-dir" program="<dir>/agent" type=directory status=Active hidden=true oneshot=true autoyes=false autoapprove=false category="" tags=[t]
