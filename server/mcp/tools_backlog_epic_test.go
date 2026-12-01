@@ -137,7 +137,6 @@ func TestMCPCreateBacklogItem_should_RefuseAttachingToAnEpicTheCallerIsNotLinked
 	args := map[string]any{"title": "injected", "parent_id": victim.ID, "item_subtype": "slice", "skip_triage": true}
 
 	for name, ctx := range map[string]context.Context{
-		"no session":              context.Background(),
 		"session of another item": linkedCtx(t, storage, other.ID, instance.SessionRoleWork),
 	} {
 		res, err := h.createBacklogItem(ctx, makeToolReq(args))
@@ -147,4 +146,17 @@ func TestMCPCreateBacklogItem_should_RefuseAttachingToAnEpicTheCallerIsNotLinked
 	list, err := storage.ListBacklogItems(context.Background(), backlogdto.BacklogItemFilter{})
 	require.NoError(t, err)
 	assert.Len(t, list, 2, "no child may be created for an unauthorized caller")
+}
+
+func TestMCPCreateBacklogItem_should_AllowEpicChild_When_CallerHasNoSessionIdentity(t *testing.T) {
+	h, storage := newDepHandlers(t)
+	h.backlogSvc = &recordingBacklogRPC{}
+	epic, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
+	require.NoError(t, err)
+
+	res, err := h.createBacklogItem(context.Background(), makeToolReq(map[string]any{
+		"title": "child", "parent_id": epic.ID, "item_subtype": "slice", "skip_triage": true,
+	}))
+	require.NoError(t, err)
+	assert.NotContains(t, toolText(t, res), ErrPermissionDenied, "the headless planner has no session identity")
 }

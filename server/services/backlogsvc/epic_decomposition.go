@@ -97,6 +97,9 @@ func (s *BacklogService) inheritParentFromDiscovery(ctx context.Context, data *b
 	if data.ParentID == "" {
 		data.ParentID = source.ParentID
 	}
+	if data.ParentID != source.ParentID {
+		return fmt.Errorf("discovered_from_item_id %s belongs to a different epic than parent_id %s", data.DiscoveredFromItemID, data.ParentID)
+	}
 	return nil
 }
 

@@ -60,10 +60,10 @@ func (s *BacklogService) epicPromptSuffix(item *backlogdto.BacklogItemData) stri
 // re-plan; a second consecutive violation escalates to the owner instead of looping.
 func (s *BacklogService) afterEpicPlannerRan(ctx context.Context, epicID string, startedAtVersion int) {
 	outcome, err := s.CompleteEpicPlanning(ctx, epicID)
-	s.epicValidating.Delete(epicID)
 	if err == nil {
 		log.Info("[Epic] plan accepted", "epic", epicID, "children", outcome.ChildCount, "integration_child", outcome.IntegrationChildID)
 		s.respawnIfReplanned(ctx, epicID, startedAtVersion)
+		s.epicValidating.Delete(epicID) // failure paths keep the hold until TriggerTriage returns
 		// Children were held while the planner ran: start the first wave now, not at the next sweep.
 		if dequeueErr := s.DequeueNextQueuedItems(ctx); dequeueErr != nil {
 			log.Warn("[Epic] dequeue after planning failed", "epic", epicID, "error", dequeueErr)

@@ -669,3 +669,14 @@ func TestTriggerReplan_should_IgnoreFinishedEpic(t *testing.T) {
 	require.NoError(t, f.svc.TriggerReplan(context.Background(), f.epic.ID, "late", nil))
 	assert.Equal(t, 1, f.reload(t, f.epic.ID).PlanVersion)
 }
+
+func TestNormalizeEpicItem_should_Reject_When_DiscoveredFromChildOfAnotherEpic(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	contract := f.child(t, "a", epicplan.SubtypeContract, []string{"a"})
+	other := newEpicDecompFixture(t)
+	data := backlogdto.BacklogItemData{Title: "inject", ParentID: other.epic.ID, DiscoveredFromItemID: contract.ID, ItemSubtype: epicplan.SubtypeSlice}
+	err := f.svc.NormalizeEpicItem(context.Background(), &data)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "different epic")
+}

@@ -2564,21 +2564,28 @@ func (h *backlogHandlers) applyEpicCreateArgs(ctx context.Context, args map[stri
 	return true, nil
 }
 
-// requireEpicLink lets only the epic's own planner (a session linked to the epic) or a session linked
-// to the child the new item was discovered from attach an item to an epic: any other session could
-// otherwise inject auto-dispatched work, with no triage, into someone else's epic.
+// requireEpicLink stops a session from attaching an item to an epic it is not linked to (the epic's
+// planner, or the child the new item was discovered from): any other session could otherwise inject
+// auto-dispatched work, with no triage, into someone else's epic. A caller with no session identity
+// passes: the headless epic planner runs with a filtered environment that drops STAPLER_SESSION_UUID,
+// and create_backlog_item accepts manual callers (callerSessionUUIDForAudit). Known gap: such a caller
+// is unauthenticated here; closing it needs the headless planner to carry a verified session identity.
 func (h *backlogHandlers) requireEpicLink(ctx context.Context, data *backlogdto.BacklogItemData) *mcpgo.CallToolResult {
-	caller, err := callerSessionUUID(ctx)
-	if err != nil {
-		return errResult(ErrPermissionDenied, err.Error(), "Set STAPLER_SESSION_UUID in your environment.")
+	caller, ok := sessionUUIDFromContext(ctx)
+	if !ok {
+		return nil
 	}
 	linkedTo := []string{data.ParentID}
 	if data.DiscoveredFromItemID != "" {
-		linkedTo = []string{data.DiscoveredFromItemID}
+		linkedTo = append(linkedTo, data.DiscoveredFromItemID)
 	}
 	for _, target := range linkedTo {
-		if _, linkErr := itemlink.ResolveItemLink(ctx, h.storage, caller, target); linkErr == nil {
+		_, linkErr := itemlink.ResolveItemLink(ctx, h.storage, caller, target)
+		if linkErr == nil {
 			return nil
+		}
+		if linkErr.Code == itemlink.ItemLinkInternalError {
+			return errResult(ErrInternalError, linkErr.Message, "Retry the call.")
 		}
 	}
 	return errResult(ErrPermissionDenied, "this session is not linked to the epic (or to the child the new item was discovered from)",
