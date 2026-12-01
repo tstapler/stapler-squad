@@ -89,3 +89,47 @@ test.describe('window keep-alive: hidden windows stay mounted but inert', () => 
     await expect(strip.tabs).toHaveCount(2);
   });
 });
+
+test.describe('window keep-alive: connecting overlay on a phone', () => {
+  test('overlay_should_NotWaitOnUnmountedPanes_When_NarrowViewport', async ({ page, request }) => {
+    // Narrow screens mount only the focused pane (the list here), so the two session panes never connect.
+    // Real ids: the app clears pane session ids it does not know.
+    const res = await request.post(rpc('ListSessions'), { headers: json, data: {} });
+    const ids = ((await res.json()).sessions as { id: string }[]).map((s) => s.id);
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    const leaf = (id: string, sessionId: string | null, viewKind = 'session-detail') =>
+      ({ type: 'leaf', id, sessionId, viewKind, activeTab: 'terminal' });
+    const split = (id: string, first: object, second: object) =>
+      ({ type: 'split', id, direction: 'horizontal', ratio: 0.5, first, second });
+    const layout = {
+      version: 2,
+      revision: 0,
+      windows: [{
+        id: 'w1',
+        name: 'Window 1',
+        paneState: {
+          root: split('s1', leaf('list', null, 'session-list'), split('s2', leaf('a', ids[0]), leaf('b', ids[1]))),
+          focusedPaneId: 'list',
+          zoomedPaneId: null,
+        },
+      }, {
+        id: 'w2',
+        name: 'Window 2',
+        paneState: { root: leaf('other', null, 'session-list'), focusedPaneId: 'other', zoomedPaneId: null },
+      }],
+    };
+    await page.addInitScript((value) => localStorage.setItem('cockpit.windowLayout', value), JSON.stringify(layout));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/');
+
+    const strip = new WindowTabStripPage(page);
+    await strip.waitForLoaded();
+    await strip.switchToTab('Window 2');
+    await expect(page.getByTestId('pane-leaf-other')).toBeVisible();
+    await strip.switchToTab('Window 1');
+    // Two retained panels prove keep-alive, and so the overlay, is active before asserting it is empty.
+    await expect(page.getByTestId('window-panel')).toHaveCount(2);
+    await expect(page.getByTestId('pane-leaf-list')).toBeVisible();
+    await expect(page.getByTestId('connecting-placeholder-item')).toHaveCount(0);
+  });
+});
