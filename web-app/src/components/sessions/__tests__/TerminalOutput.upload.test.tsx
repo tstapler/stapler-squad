@@ -341,9 +341,9 @@ describe("FT2-09: same file can be selected twice (input value reset)", () => {
 // ── Keyboard paste (Cmd+V / soft-keyboard) of an image ───────────────────────
 
 describe("keyboard image paste", () => {
-  const imageItem = (blob: Blob | null) => ({
+  const imageItem = (blob: Blob | null, type = "image/png") => ({
     kind: "file",
-    type: "image/png",
+    type,
     getAsFile: () => blob,
   });
   const textItem = { kind: "string", type: "text/plain", getAsFile: () => null };
@@ -387,10 +387,39 @@ describe("keyboard image paste", () => {
     });
     renderTerminal();
 
-    const evt = firePaste([textItem, imageItem(new Blob(["x"], { type: "image/png" }))]);
+    const evt = firePaste([textItem, imageItem(new Blob(["x"], { type: "image/jpeg" }), "image/jpeg")]);
 
     expect(evt.defaultPrevented).toBe(true);
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+    const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(JSON.parse(init.body).contentType).toBe("image/jpeg");
+  });
+
+  it("does not intercept non-image file items", () => {
+    renderTerminal();
+    const pdf = { kind: "file", type: "application/pdf", getAsFile: () => new Blob(["x"]) };
+    const html = { kind: "file", type: "text/html", getAsFile: () => new Blob(["x"]) };
+    expect(firePaste([pdf]).defaultPrevented).toBe(false);
+    expect(firePaste([html]).defaultPrevented).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("stops propagation so xterm never sees the intercepted paste", () => {
+    renderTerminal();
+    const zone = screen.getByTestId("terminal-drop-zone");
+    const inner = document.createElement("textarea");
+    zone.appendChild(inner);
+    const innerSpy = jest.fn();
+    inner.addEventListener("paste", innerSpy);
+    const evt = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, "clipboardData", {
+      value: { items: [imageItem(new Blob(["x"], { type: "image/png" }))] },
+    });
+    act(() => {
+      inner.dispatchEvent(evt);
+    });
+    expect(innerSpy).not.toHaveBeenCalled();
+    expect(evt.defaultPrevented).toBe(true);
   });
 
   it("leaves text-only paste alone", () => {
@@ -410,16 +439,21 @@ describe("keyboard image paste", () => {
   it("injects nothing and warns when the upload fails", async () => {
     const sendInput = jest.fn();
     (useTerminalStream as jest.Mock).mockReturnValue(makeStreamMock({ sendInput }));
-    (global.fetch as jest.Mock).mockResolvedValueOnce({
-      ok: false,
-      status: 500,
-      text: async () => "boom",
-    });
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      String(url).endsWith("/upload/file")
+        ? { ok: false, status: 500, text: async () => "boom" }
+        : { ok: true, json: async () => ({}), text: async () => "" }
+    );
     renderTerminal();
 
     firePaste([imageItem(new Blob(["x"], { type: "image/png" }))]);
 
-    await waitFor(() => expect(console.warn).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(console.warn).toHaveBeenCalledWith(
+        "[TerminalOutput] Image upload failed:",
+        "boom"
+      )
+    );
     expect(sendInput).not.toHaveBeenCalled();
   });
 
