@@ -8,12 +8,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 func TestMigrationToTmux_WiresInstanceEnvironment(t *testing.T) {
 	t.Parallel()
 	inst := &instance.Instance{Title: "migration-env", UUID: "migration-proof", Backend: domain.BackendTymux, EnvVars: map[string]string{"MIGRATION_CUSTOM": "present"}}
-	require.NoError(t, inst.UpdateProcessManagerForRestartForTest(true, domain.BackendTmux, instance.ShellLaunch("bash")))
+	require.NoError(t, inst.UpdateProcessManagerForRestartForTest(true, domain.BackendTmux, proccontract.ShellLaunch("bash")))
 	sess := inst.GetTmuxSession()
 	require.NotNil(t, sess)
 	field := reflect.ValueOf(sess).Elem().FieldByName("extraEnv")

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // fakePauseResumeProcessManager is a minimal ProcessManager test double for
@@ -15,7 +16,7 @@ import (
 // tmux. Embeds a nil ProcessManager so unused methods panic loudly if a code
 // path we didn't anticipate starts calling them.
 type fakePauseResumeProcessManager struct {
-	ProcessManager
+	proccontract.ProcessManager
 	alive     bool
 	startErr  error
 	startCall int
@@ -55,7 +56,7 @@ func (f *fakePauseResumeProcessManager) SendKeys(string) (int, error) {
 
 func (f *fakePauseResumeProcessManager) IsAlive() bool { return f.alive }
 
-func (f *fakePauseResumeProcessManager) WireLaunch(LaunchSpec) {}
+func (f *fakePauseResumeProcessManager) WireLaunch(proccontract.LaunchSpec) {}
 
 func (f *fakePauseResumeProcessManager) Start(dir string) error {
 	f.startCall++

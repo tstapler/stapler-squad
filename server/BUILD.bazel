@@ -423,6 +423,7 @@ go_test(
         "//session/headless",
         "//session/instance",
         "//session/itemsources",
+        "//session/proccontract",
         "//session/prpoller",
         "//session/queue",
         "//session/repopath",

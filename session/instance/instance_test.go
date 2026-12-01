@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 
@@ -805,17 +806,13 @@ func (r forceWorktreeAddFailureRunner) Start(ctx context.Context, dir, name stri
 func (r forceWorktreeAddFailureRunner) IsRemote() bool { return false }
 
 // forceWorktreeAddFailureTarget is a local ExecutionTarget whose Runner()
-// returns forceWorktreeAddFailureRunner. ExecutionTarget's executionTarget()
-// method is unexported (a sealed interface, see execution_target.go), so this
-// type can only be defined from within package session -- exactly why it
-// lives in a _test.go file here rather than a shared test-util package.
-type forceWorktreeAddFailureTarget struct{}
+// returns forceWorktreeAddFailureRunner. ExecutionTarget is sealed in
+// session/proccontract, so it embeds LocalTarget and overrides only Runner().
+type forceWorktreeAddFailureTarget struct{ proccontract.LocalTarget }
 
-func (forceWorktreeAddFailureTarget) IsRemote() bool { return false }
 func (forceWorktreeAddFailureTarget) Runner() tmux.CommandRunner {
 	return forceWorktreeAddFailureRunner{real: tmux.LocalRunner{}}
 }
-func (forceWorktreeAddFailureTarget) executionTarget() {}
 
 // TestInstance_Start_should_FailBeforeSpawn_When_NewWorktreeResolvesToRepoRoot
 // exercises Story 3.3.1's structural guard: session/instance.go:1710's

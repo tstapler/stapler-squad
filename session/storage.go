@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
@@ -148,7 +149,7 @@ func (s *Storage) SetCallbackDispatcher(d backlogdto.CallbackDispatcher) {
 func (s *Storage) Repository() *EntRepository { return s.Repo }
 
 // ShellRepository and InitialPromptRepository expose the backing repository to registry.Store.
-func (s *Storage) ShellRepository() instance.ShellRepository { return s.Repo }
+func (s *Storage) ShellRepository() shells.ShellRepository { return s.Repo }
 
 func (s *Storage) InitialPromptRepository() instance.InitialPromptRepository { return s.Repo }
 
@@ -218,7 +219,7 @@ func (s *Storage) LoadInstances() ([]*instance.Instance, error) {
 			continue
 		}
 		// Inject shell repository so shell operations can persist to the DB.
-		inst.SetShellRepository(s.Repo)
+		inst.Shells().SetShellRepository(s.Repo)
 		inst.SetInitialPromptRepository(s.Repo)
 		inst.SetPRPersister(s)
 		instances = append(instances, inst)
@@ -527,7 +528,7 @@ func (s *Storage) AddInstance(instance *instance.Instance) error {
 		}
 	}
 	// Inject shell repository so shell operations can persist to the DB.
-	instance.SetShellRepository(s.Repo)
+	instance.Shells().SetShellRepository(s.Repo)
 	instance.SetInitialPromptRepository(s.Repo)
 	instance.SetPRPersister(s)
 	return nil

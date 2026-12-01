@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 )
 
@@ -235,7 +236,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.3) so a canary override applies through this restore-from-state
 		// path too; there's no per-request override concept here.
-		Backend: ResolveSessionBackendForTitle(cfg, newTitle, ""),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, newTitle, ""),
 	}
 
 	newInst, err := NewInstance(opts)

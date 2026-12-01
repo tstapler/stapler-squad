@@ -9,6 +9,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 )
 
@@ -18,7 +19,7 @@ import (
 // fakeSendKeysProcessManager's precedent (autonomous_driver_test.go), so any
 // unexpected method call panics loudly.
 type fakeScrollForwardProcessManager struct {
-	ProcessManager
+	proccontract.ProcessManager
 
 	mu sync.Mutex
 

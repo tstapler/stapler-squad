@@ -12,13 +12,14 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 const concurrencyTestGuard = 10 * time.Second // failure guard only; never reached when passing
 
 // blockingPanePM blocks GetPanePID until release is closed, signalling entered.
 type blockingPanePM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	enter   *sync.Once
 	calls   *atomic.Int64
 	entered chan struct{}

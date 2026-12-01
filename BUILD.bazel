@@ -117,7 +117,7 @@ go_library(
         "//session/domain",
         "//session/git",
         "//session/hostclaim",
-        "//session/instance",
+        "//session/proccontract",
         "//session/ptydiscovery",
         "//session/tmux",
         "//session/tymux",

@@ -29,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -81,26 +82,20 @@ type BacklogService struct {
 	// ConfigHandlers serves the workflow-configuration RPCs and owns their late-set
 	// repositories and engines; its methods are promoted.
 	*workflowcfg.ConfigHandlers
+	// DeliveryHandlers serves the ship RPCs and owns PR-fix/verdict steering state
+	// and the late-set steerer and one-shot runner; its methods are promoted.
+	*steer.DeliveryHandlers
 
-	storage        *session.Storage
-	cleanup        *cleanupWiring
-	sourceBackend  itemSourceBackend
-	sessionCreator SessionCreator
-	sessionStopper sessionports.SessionStopper
-	sessionSteerer sessionports.SessionSteerer
-	// verdictSteer* override the verdict-delivery readiness poll (zero = defaults); tests only.
-	verdictSteerPollInterval, verdictSteerReadyTimeout time.Duration
-	// verdictSteerLatest maps itemID -> latest verdict key (see dispatchVerdictSteer).
-	verdictSteerLatest sync.Map
-	autonomousStarter  sessionports.AutonomousDriverStarter
+	storage           *session.Storage
+	cleanup           *cleanupWiring
+	sourceBackend     itemSourceBackend
+	sessionCreator    SessionCreator
+	sessionStopper    sessionports.SessionStopper
+	autonomousStarter sessionports.AutonomousDriverStarter
 	// repoWatchRemover tells the unfinished-changes scanner to stop watching a
 	// worktree path once it's removed from disk (BUG-034). nil-safe — wired via
 	// SetRepoWatchRemover.
 	repoWatchRemover RepoWatchRemover
-	// oneShotRunner drives TriggerShipPR (backlog_service_ship.go) — the
-	// self-service "Ship PR" action on the item detail page. nil (the default)
-	// makes TriggerShipPR return CodeUnimplemented; wired via SetOneShotRunner.
-	oneShotRunner PRRunner
 	// staleWorkInspector snapshots and nudges a stale work session before
 	// RemediateStaleWorkSession restarts it. nil keeps the plain restart.
 	staleWorkInspector autonomysvc.StaleWorkInspector
@@ -189,24 +184,6 @@ type BacklogService struct {
 	// constraint was not needed. See SpawnSessionFromItem for the guarded
 	// section.
 	spawnInFlight sync.Map
-
-	// steerDedup maps itemID -> lastSteerReason, the most recently delivered
-	// PR-fix steer reason signature, when, and which session received it —
-	// suppresses an exact-repeat steer within steerCooldown, but only for the
-	// same session (a changed active work session is always treated as never
-	// delivered — architecture review concern). In-memory only (see plan.md's
-	// Pattern Decisions: bounded blast radius, no DB durability needed).
-	steerDedup sync.Map
-	// steerConflictDebounce maps itemID -> conflictDebounceState — the
-	// two-consecutive-tick confirmation gate for a newly-appearing merge
-	// conflict signal (pitfalls research §6, cli/cli#9583), also keyed by
-	// session identity via conflictDebounceState's own pendingConflict.sessionUUID.
-	steerConflictDebounce sync.Map
-	// steerInFlight maps itemID -> struct{}, guarding steerActiveSessionForPRFix
-	// against two overlapping reconcile ticks racing to steer the same item
-	// before steerDedup is updated. Mirrors spawnInFlight's self-cleaning
-	// LoadOrStore/defer-Delete idiom.
-	steerInFlight sync.Map
 
 	// headless triage pool and concurrency controls.
 	headlessPool   headless.PoolClient
@@ -500,6 +477,17 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		HasUnresolvedBlockers: s.HasUnresolvedBlockers,
 		IsCodeShippedToMain:   s.isCodeShippedToMain,
 	})
+	s.DeliveryHandlers = steer.New(steer.Deps{
+		Storage:                             storage,
+		ShutdownCtx:                         ctx,
+		EventBus:                            func() *events.EventBus { return s.eventBus },
+		ScopeOn:                             s.cleanup.scopeOn,
+		RuleLProbe:                          s.cleanup.ruleLProbe,
+		AutoReopenAfterFailedReview:         s.AutoReopenAfterFailedReview,
+		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
+		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
+		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+	})
 	return s
 }
 
@@ -609,23 +597,6 @@ func (s *BacklogService) SetStaleWorkInspector(i autonomysvc.StaleWorkInspector)
 // SetSessionStopper wires the optional session stopper used to kill orphaned sessions on re-triage.
 func (s *BacklogService) SetSessionStopper(stopper sessionports.SessionStopper) {
 	s.sessionStopper = stopper
-}
-
-// SetSessionSteerer wires the optional session steerer used to inject a
-// PR-fix problem description into an already-active session instead of
-// skipping the respawn outright.
-func (s *BacklogService) SetSessionSteerer(steerer sessionports.SessionSteerer) {
-	s.sessionSteerer = steerer
-}
-
-// GetSessionSteerer returns the wired SessionSteerer, or nil if
-// SetSessionSteerer was never called. Exists so server-package tests can
-// assert real bootstrap wiring (dependencies.go) without exposing the
-// field directly — mirrors SessionService.GetBacklogLifecycleListener's
-// wiring-test-support role (pre-mortem.md P2 #5: this is the first such
-// getter for this pattern on BacklogService).
-func (s *BacklogService) GetSessionSteerer() sessionports.SessionSteerer {
-	return s.sessionSteerer
 }
 
 // GetSessionStopper returns the wired SessionStopper, or nil. Added

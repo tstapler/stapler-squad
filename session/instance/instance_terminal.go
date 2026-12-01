@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/log"
@@ -182,7 +183,7 @@ func (i *Instance) Preview() (string, error) {
 	// approximation reconstructed from a raw byte stream. CapturePaneContent has
 	// a 1s TTL cache (see TmuxProcessManager), so preferring it here does not add
 	// a subprocess spawn on every poll tick.
-	if _, ok := capabilityOf[CachedScreenCapturer](i.processManager); ok {
+	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](i.processManager); ok {
 		if content, err := i.processManager.CapturePaneContent(); err == nil {
 			return content, nil
 		}
@@ -235,7 +236,7 @@ func (i *Instance) PreviewContext(ctx context.Context) (string, error) {
 		return "", nil
 	}
 
-	if c, ok := capabilityOf[ContextCapturer](i.processManager); ok {
+	if c, ok := proccontract.CapabilityOf[proccontract.ContextCapturer](i.processManager); ok {
 		content, err := c.CapturePaneContentContext(ctx)
 		if err == nil {
 			return content, nil
@@ -297,7 +298,7 @@ func (i *Instance) CaptureCurrentState() error {
 		return nil
 	}
 	path, err := func() (string, error) {
-		r, ok := capabilityOf[PaneCwdReporter](i.processManager)
+		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.processManager)
 		if !ok {
 			return "", nil
 		}
@@ -472,7 +473,7 @@ func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
 // syncProcessLabel tells the process manager the record's new title: tymux keys record identity
 // and daemon session names on it, so a stale label would leave the old one registered.
 func (i *Instance) syncProcessLabel(title string) {
-	if l, ok := capabilityOf[SessionLabeler](i.pm()); ok {
+	if l, ok := proccontract.CapabilityOf[proccontract.SessionLabeler](i.pm()); ok {
 		l.SetSessionLabel(title)
 	}
 }

@@ -1,4 +1,4 @@
-package instance
+package proccontract
 
 import (
 	"testing"
@@ -8,7 +8,7 @@ import (
 )
 
 // setGlobalTymuxForTest forces the live "tymux" feature flag (the actual
-// config getSelectedBackend reads via config.LoadConfig(), independent of
+// config GetSelectedBackend reads via config.LoadConfig(), independent of
 // whatever *config.Config literal a test passes as ResolveSessionBackend's
 // cfg argument) and restores it via t.Cleanup.
 func setGlobalTymuxForTest(t *testing.T, enabled bool) {

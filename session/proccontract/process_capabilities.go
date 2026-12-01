@@ -1,4 +1,4 @@
-package instance
+package proccontract
 
 import (
 	"context"
@@ -12,10 +12,10 @@ import (
 //     AppendLaunchEnv) is a required ProcessManager method, so a new backend
 //     cannot compile without choosing.
 //   - Optional, backend-specific behaviour is a capability below. Instance asks for
-//     one via capabilityOf and degrades when absent; it never names a concrete backend.
+//     one via CapabilityOf and degrades when absent; it never names a concrete backend.
 
-// capabilityOf returns pm as capability T when its backend provides it.
-func capabilityOf[T any](pm ProcessManager) (T, bool) {
+// CapabilityOf returns pm as capability T when its backend provides it.
+func CapabilityOf[T any](pm ProcessManager) (T, bool) {
 	c, ok := pm.(T)
 	return c, ok
 }

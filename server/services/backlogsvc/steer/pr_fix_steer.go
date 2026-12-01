@@ -1,6 +1,6 @@
-package backlogsvc
+package steer
 
-// backlog_service_pr_fix_steer.go — pure helpers for steering an already-active
+// pr_fix_steer.go — pure helpers for steering an already-active
 // work session on a pr_pending backlog item instead of silently skipping the
 // respawn (see project_plans/pr-fix-steering). This file is organized by
 // implementation-plan epic; later work (Phase 4 integration) appends more
@@ -270,16 +270,16 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 }
 
 // ---------------------------------------------------------------------------
-// Epic 4.2: steerActiveSessionForPRFix — AutoReopenForPRFix's active-session
+// Epic 4.2: SteerActiveSessionForPRFix — AutoReopenForPRFix's active-session
 // branch, integrating Phase 1's SessionSteerer with Phase 2/3's dedup/
 // debounce/message-construction helpers above.
 // ---------------------------------------------------------------------------
 
-// steerActiveSessionForPRFix is AutoReopenForPRFix's active-session branch:
+// SteerActiveSessionForPRFix is AutoReopenForPRFix's active-session branch:
 // steer the already-running session with fixContext instead of skipping the
 // respawn outright, falling back to the existing notify-only behavior
 // whenever it can't safely do so. Never calls TransitionBacklogItemStatus.
-func (s *BacklogService) steerActiveSessionForPRFix(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, active *backlogdto.ItemSessionSummary, fixContext string) {
+func (s *DeliveryHandlers) SteerActiveSessionForPRFix(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, active *backlogdto.ItemSessionSummary, fixContext string) {
 	// Defense-in-depth, not an expected path (see Story 2.1.3's design note): a
 	// jules_work session has no tmux pane, so steering it would silently
 	// misbehave. By construction this can't happen today — JulesSessionPoller
@@ -374,7 +374,7 @@ func (s *BacklogService) steerActiveSessionForPRFix(ctx context.Context, itemID,
 // prLinkKeyForItem is the item's PR in the key form the manual nudge uses, or ""
 // when the item has no parseable PR URL (then the cross-path dedupe is skipped,
 // never wrongly merged).
-func (s *BacklogService) prLinkKeyForItem(ctx context.Context, itemID string) githubpkg.LinkKey {
+func (s *DeliveryHandlers) prLinkKeyForItem(ctx context.Context, itemID string) githubpkg.LinkKey {
 	if s.storage == nil {
 		return ""
 	}
@@ -409,18 +409,18 @@ func linkKeyFromPRURL(raw string) githubpkg.LinkKey {
 // recordPRFixOutcome writes a pr_fix_outcome flow marker, best-effort. The
 // respawned outcome is not written here (it lives in backlog_service_triage.go,
 // which this feature must not diff); readers derive it from status events.
-func (s *BacklogService) recordPRFixOutcome(ctx context.Context, itemID, outcome string) {
+func (s *DeliveryHandlers) recordPRFixOutcome(ctx context.Context, itemID, outcome string) {
 	if s == nil || s.storage == nil {
 		return
 	}
 	s.storage.RecordFlowMarkerForItemPR(ctx, itemID, markerstore.FlowMarkerPRFixOutcome, outcome)
 }
 
-// degradeToRespawnBlocked is steerActiveSessionForPRFix's shared exit for
+// degradeToRespawnBlocked is SteerActiveSessionForPRFix's shared exit for
 // every branch that falls back to the existing notify-only behavior instead
 // of delivering a steer. "Blocked by active session" is never simultaneously
 // a failed-steer condition, so resolve any stale SteerFailed row first.
-func (s *BacklogService) degradeToRespawnBlocked(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string) {
+func (s *DeliveryHandlers) degradeToRespawnBlocked(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID string) {
 	s.recordPRFixOutcome(ctx, itemID, markerstore.PRFixOutcomeSkippedActive)
 	s.resolveSteerFailedLogged(ctx, "AutoReopenForPRFix", itemID)
 	s.notifyRespawnBlockedByActiveSession(ctx, "AutoReopenForPRFix", itemID, itemTitle, currentStatus, activeSessionUUID)
@@ -471,17 +471,17 @@ func humanReadableReasonSet(sig reasonSignature) string {
 // never both open at once (BlockerChip shows only one). The failure branch
 // names a remediation path for a Claude Code session since a failed steer
 // otherwise leaves zero terminal signal for the operator to act on.
-func (s *BacklogService) notifyActiveSessionSteered(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID, message, program string, reason reasonSignature, deliverErr error) {
+func (s *DeliveryHandlers) notifyActiveSessionSteered(ctx context.Context, itemID, itemTitle string, currentStatus domain.BacklogStatus, activeSessionUUID, message, program string, reason reasonSignature, deliverErr error) {
 	reasonPhrase := humanReadableReasonSet(reason)
 	if deliverErr == nil {
 		log.InfoLog().Printf("[AutoReopenForPRFix] steered active session %s for item %s", activeSessionUUID, itemID)
 		s.recordPRFixOutcome(ctx, itemID, markerstore.PRFixOutcomeSteered)
 		s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)
 		s.resolveSteerFailedLogged(ctx, "AutoReopenForPRFix", itemID)
-		if s.eventBus == nil {
+		if s.eventBus() == nil {
 			return
 		}
-		s.eventBus.Publish(events.NewNotificationEvent(
+		s.eventBus().Publish(events.NewNotificationEvent(
 			itemID, "", uuid.New().String(),
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO),
 			notify.DerivePriority(false, false), // urgent, important — success path, purely informational
@@ -502,7 +502,7 @@ func (s *BacklogService) notifyActiveSessionSteered(ctx context.Context, itemID,
 	// A failed steer is strictly more specific/severe than a stale
 	// respawn_blocked_active row from an earlier degrade-path tick.
 	s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)
-	if s.eventBus == nil {
+	if s.eventBus() == nil {
 		return
 	}
 	body := fmt.Sprintf("%s — steering session %s failed (%s): %v", itemTitle, activeSessionUUID, reasonPhrase, deliverErr)
@@ -510,7 +510,7 @@ func (s *BacklogService) notifyActiveSessionSteered(ctx context.Context, itemID,
 	if isClaudeCodeProgram(program) {
 		body += " — try /github:pr-ship manually"
 	}
-	s.eventBus.Publish(events.NewNotificationEvent(
+	s.eventBus().Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
 		notify.DerivePriority(false, true), // urgent, important — the only terminal signal the operator gets for this failure, but not time-critical

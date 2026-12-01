@@ -1,6 +1,6 @@
-package instance
+package shells
 
-// shell_registry.go — Concurrent shell+handle map that enforces lock-scope discipline.
+// registry.go — Concurrent shell+handle map that enforces lock-scope discipline.
 //
 // ShellRegistry wraps xsync.Map[string, shellEntry] so callers cannot hold the map
 // lock across I/O. The only mutations are via Compute callbacks that run atomically

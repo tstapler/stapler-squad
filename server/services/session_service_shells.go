@@ -7,7 +7,7 @@ package services
 //  1. Validate required fields.
 //  2. Resolve the session title (FindLiveInstance accepts a title).
 //  3. Look up the live Instance via FindLiveInstance.
-//  4. Delegate to the Instance method (instance_shells.go).
+//  4. Delegate to the instance's shells component (session/shells).
 //  5. Convert Go types to proto types and return the response.
 
 import (
@@ -20,17 +20,17 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/access"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 // goShellStatusToProto maps the Go-side ShellStatus string constant to the proto enum.
-func goShellStatusToProto(s instance.ShellStatus) sessionv1.ShellStatus {
+func goShellStatusToProto(s shells.ShellStatus) sessionv1.ShellStatus {
 	switch s {
-	case instance.ShellStatusRunning:
+	case shells.ShellStatusRunning:
 		return sessionv1.ShellStatus_SHELL_STATUS_RUNNING
-	case instance.ShellStatusStopped:
+	case shells.ShellStatusStopped:
 		return sessionv1.ShellStatus_SHELL_STATUS_STOPPED
-	case instance.ShellStatusError:
+	case shells.ShellStatusError:
 		return sessionv1.ShellStatus_SHELL_STATUS_ERROR
 	default:
 		return sessionv1.ShellStatus_SHELL_STATUS_UNSPECIFIED
@@ -38,7 +38,7 @@ func goShellStatusToProto(s instance.ShellStatus) sessionv1.ShellStatus {
 }
 
 // shellToProto converts an in-memory session.Shell to the proto Shell message.
-func shellToProto(sh *instance.Shell) *sessionv1.Shell {
+func shellToProto(sh *shells.Shell) *sessionv1.Shell {
 	if sh == nil {
 		return nil
 	}
@@ -109,7 +109,7 @@ func (s *SessionService) SpawnShell(
 			fmt.Errorf("session %q is a background session and is read-only: %w", req.Msg.SessionId, err))
 	}
 
-	shell, spawnErr := inst.SpawnShell(ctx, instance.SpawnShellRequest{
+	shell, spawnErr := inst.Shells().SpawnShell(ctx, shells.SpawnShellRequest{
 		Name:       req.Msg.Name,
 		Command:    req.Msg.Command,
 		WorkingDir: req.Msg.WorkingDir,
@@ -153,9 +153,9 @@ func (s *SessionService) StopShell(
 
 	// Capture the shell's tmux session name before stopping so a stale streamer
 	// for it can be evicted below; StopShell doesn't return this itself.
-	tmuxSessionName, hasTmuxName := inst.GetShellTmuxSessionName(req.Msg.ShellId)
+	tmuxSessionName, hasTmuxName := inst.Shells().GetShellTmuxSessionName(req.Msg.ShellId)
 
-	if stopErr := inst.StopShell(ctx, req.Msg.ShellId); stopErr != nil {
+	if stopErr := inst.Shells().StopShell(ctx, req.Msg.ShellId); stopErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("StopShell failed: %w", stopErr))
 	}
 
@@ -202,12 +202,12 @@ func (s *SessionService) RestartShell(
 	// shellTmuxSessionName is deterministic per shell ID, so RestartShell reuses the
 	// same tmux session name — evict any existing streamer first so the new session
 	// gets a fresh one rather than a streamer still caching content from before the restart.
-	tmuxSessionName, hasTmuxName := inst.GetShellTmuxSessionName(req.Msg.ShellId)
+	tmuxSessionName, hasTmuxName := inst.Shells().GetShellTmuxSessionName(req.Msg.ShellId)
 	if hasTmuxName && s.tmuxStreamerManager != nil {
 		s.tmuxStreamerManager.Remove(tmuxSessionName)
 	}
 
-	if restartErr := inst.RestartShell(ctx, req.Msg.ShellId); restartErr != nil {
+	if restartErr := inst.Shells().RestartShell(ctx, req.Msg.ShellId); restartErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("RestartShell failed: %w", restartErr))
 	}
 
@@ -240,7 +240,7 @@ func (s *SessionService) ListShells(
 		}), nil
 	}
 
-	goShells := inst.ListShellsInMemory()
+	goShells := inst.Shells().ListShellsInMemory()
 	protoShells := make([]*sessionv1.Shell, 0, len(goShells))
 	for _, sh := range goShells {
 		protoShells = append(protoShells, shellToProto(sh))
@@ -274,9 +274,9 @@ func (s *SessionService) DeleteShell(
 			fmt.Errorf("session %q is not running", req.Msg.SessionId))
 	}
 
-	tmuxSessionName, hasTmuxName := inst.GetShellTmuxSessionName(req.Msg.ShellId)
+	tmuxSessionName, hasTmuxName := inst.Shells().GetShellTmuxSessionName(req.Msg.ShellId)
 
-	if delErr := inst.DeleteShell(ctx, req.Msg.ShellId); delErr != nil {
+	if delErr := inst.Shells().DeleteShell(ctx, req.Msg.ShellId); delErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("DeleteShell failed: %w", delErr))
 	}
 

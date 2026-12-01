@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
@@ -129,7 +130,7 @@ func (f *fixture) storedInstance(t *testing.T, title string) *instance.Instance 
 // closingPM is a process manager with a session that is not alive, which counts
 // Close calls. Any other method panics.
 type closingPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	closed *atomic.Int32
 }
 

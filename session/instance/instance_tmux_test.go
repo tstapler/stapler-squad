@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/stretchr/testify/assert"
@@ -842,7 +843,7 @@ func TestBuildLaunchCommand_PiProgramSkipsMCPResolution(t *testing.T) {
 // SetWindowSize calls, without a real PTY behind it -- used to prove
 // Instance.SetWindowSize gates on i.started rather than on HasSession() alone.
 type fakeHasSessionProcessManager struct {
-	ProcessManager
+	proccontract.ProcessManager
 	resized bool
 }
 
