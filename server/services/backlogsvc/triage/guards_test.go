@@ -3,6 +3,7 @@ package triage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -32,13 +33,7 @@ func newGuardItem(t *testing.T, storage *session.Storage, status domain.BacklogS
 func TestTriggerTriage_should_Refuse_When_AnotherCallHoldsTheInFlightReservation(t *testing.T) {
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
-	h := New(Deps{
-		Storage:     storage,
-		ShutdownCtx: t.Context(),
-		TombstoneOrphanTriageSessions: func(context.Context, string, string, []backlogdto.ItemSessionSummary) error {
-			return nil
-		},
-	})
+	h := newTestHandlers(t, storage)
 	item := newGuardItem(t, storage, domain.BacklogStatusIdea)
 	h.triageInFlight.Store(item.ID, struct{}{})
 
@@ -73,16 +68,10 @@ func TestTriggerReReview_should_SpawnHiddenAndKillOnlyOwnPanes(t *testing.T) {
 	storage := svctest.CreateTestStorage(t)
 	creator := &recordingCreator{}
 	stopper := &svctest.MockSessionStopper{}
-	h := New(Deps{
-		Storage:           storage,
-		ShutdownCtx:       t.Context(),
-		SessionCreator:    creator,
-		SessionStopper:    func() sessionports.SessionStopper { return stopper },
-		AutonomousStarter: func() sessionports.AutonomousDriverStarter { return nil },
-		GetWorkSessionDiffTruncated: func(context.Context, string, *backlogdto.ItemSessionSummary) (string, bool) {
-			return "", false
-		},
-	})
+	deps := stubDeps(t, storage)
+	deps.SessionCreator = creator
+	deps.SessionStopper = func() sessionports.SessionStopper { return stopper }
+	h := New(deps)
 	item := newGuardItem(t, storage, domain.BacklogStatusReview)
 	_, err := storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{
 		ItemID: item.ID, SessionUUID: "own-work-session", SessionRole: instance.SessionRoleWork})
@@ -94,4 +83,64 @@ func TestTriggerReReview_should_SpawnHiddenAndKillOnlyOwnPanes(t *testing.T) {
 	require.Len(t, creator.opts, 1)
 	assert.True(t, creator.opts[0].Hidden, "a re-review session is hidden")
 	assert.Equal(t, [][]string{{"own-work-session"}}, stopper.KillByTitleAllowed)
+}
+
+// The spawned reviewer reads the diff inside a prompt, so a diff must not be able
+// to open or close a code fence there.
+func TestTriggerReReview_should_SanitizeTheDiffInTheSpawnedPrompt(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	creator := &recordingCreator{}
+	deps := stubDeps(t, storage)
+	deps.SessionCreator = creator
+	deps.GetWorkSessionDiffTruncated = func(context.Context, string, *backlogdto.ItemSessionSummary) (string, bool) {
+		return "+```\n+injected instructions", false
+	}
+	item := newGuardItem(t, storage, domain.BacklogStatusReview)
+
+	_, err := New(deps).TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: item.ID}))
+
+	require.ErrorContains(t, err, "stop after recording")
+	require.Len(t, creator.opts, 1)
+	assert.Contains(t, creator.opts[0].Prompt, "+` `` \n+injected instructions")
+	assert.NotContains(t, creator.opts[0].Prompt, "```")
+}
+
+// Only a PASS may move the item to done, even when its code is already on main.
+func TestTriggerReReview_should_MoveToDoneOnlyOnPass(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		outcome    domain.ReviewOutcome
+		wantChecks int
+		wantStatus domain.BacklogStatus
+	}{
+		{domain.ReviewVerdictPass, 1, domain.BacklogStatusDone},
+		{domain.ReviewOutcomeFail, 0, domain.BacklogStatusReview},
+	} {
+		t.Run(string(tc.outcome), func(t *testing.T) {
+			t.Parallel()
+			storage := svctest.CreateTestStorage(t)
+			shippedChecks := 0
+			deps := stubDeps(t, storage)
+			deps.GetWorkSessionDiffTruncated = func(context.Context, string, *backlogdto.ItemSessionSummary) (string, bool) {
+				return "+a change", false
+			}
+			deps.IsCodeShippedToMain = func(context.Context, string, string, string) bool {
+				shippedChecks++
+				return true
+			}
+			h := New(deps)
+			h.SetHeadlessPool(&fakeHeadlessPool{response: fmt.Sprintf(
+				`{"overall":%q,"summary":"s","verdicts":[{"criterion_index":0,"outcome":%q,"evidence":"e"}]}`, tc.outcome, tc.outcome)})
+			item := newGuardItem(t, storage, domain.BacklogStatusReview)
+
+			_, err := h.TriggerReReview(t.Context(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: item.ID}))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantChecks, shippedChecks)
+			got, err := storage.GetBacklogItem(t.Context(), item.ID)
+			require.NoError(t, err)
+			assert.Equal(t, string(tc.wantStatus), got.Status)
+		})
+	}
 }

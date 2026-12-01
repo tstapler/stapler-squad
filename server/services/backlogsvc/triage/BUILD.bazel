@@ -74,6 +74,7 @@ go_test(
     embed = [":triage"],
     deps = [
         "//config",
+        "//pkg/events",
         "//proto/session/v1:sessionv1_go",
         "//server/services/backlogsvc/backlogkernel",
         "//server/services/internal/svctest",
@@ -81,6 +82,7 @@ go_test(
         "//server/workflows",
         "//session",
         "//session/backlog",
+        "//session/backlog/liveness",
         "//session/backlog/pipeline",
         "//session/domain",
         "//session/domain/backlogdto",
