@@ -25,6 +25,11 @@ const advance = (seconds: number) =>
   });
 const announcer = () => screen.getByTestId("expiry-announcer");
 
+// Warm the lazy command chunk so no test depends on a cold import.
+beforeAll(async () => {
+  await import("./SignInCommand");
+});
+
 beforeEach(() => {
   jest.useFakeTimers();
   mockAuth = signedInAuth({ expiresInSeconds: 700 });
@@ -92,7 +97,15 @@ describe("ExpiryBanner", () => {
     expect(screen.getByTestId("expiry-banner")).toHaveTextContent("Session ends in 2 minutes");
   });
 
+  // jsdom has no layout, so a test says which chips have a box (the header chip is display:none below 900px).
+  function layoutBoxFor(...rendered: string[]) {
+    return jest.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(function (this: HTMLElement) {
+      return (rendered.includes(this.textContent ?? "") ? [{}] : []) as unknown as DOMRectList;
+    });
+  }
+
   it("ux40_should_MoveFocusToChip_When_DismissHadFocus", () => {
+    const rects = layoutBoxFor("chip");
     render(
       <>
         <button type="button" data-auth-chip>chip</button>
@@ -106,6 +119,47 @@ describe("ExpiryBanner", () => {
     fireEvent.click(dismiss);
 
     expect(screen.getByRole("button", { name: "chip" })).toHaveFocus();
+    rects.mockRestore();
+  });
+
+  it("ux40_should_FocusTheVisibleChip_When_FirstChipIsNotRendered", () => {
+    const rects = layoutBoxFor("drawer chip");
+    render(
+      <>
+        <button type="button" data-auth-chip>header chip</button>
+        <button type="button" data-auth-chip>drawer chip</button>
+        <Banner />
+      </>,
+    );
+    advance(100);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+
+    fireEvent.click(dismiss);
+
+    expect(screen.getByRole("button", { name: "drawer chip" })).toHaveFocus();
+    rects.mockRestore();
+  });
+
+  it("ux40_should_MoveFocusToMain_When_VisibleChipRefusesFocus", () => {
+    const rects = layoutBoxFor("chip");
+    render(
+      <>
+        <main id="main-content" tabIndex={-1} />
+        <button type="button" data-auth-chip>chip</button>
+        <Banner />
+      </>,
+    );
+    advance(100);
+    const chip = screen.getByRole("button", { name: "chip" });
+    jest.spyOn(chip, "focus").mockImplementation(() => undefined);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    dismiss.focus();
+
+    fireEvent.click(dismiss);
+
+    expect(document.getElementById("main-content")).toHaveFocus();
+    rects.mockRestore();
   });
 
   it("ux40_should_MoveFocusToMain_When_DismissHadFocusAndChipIsNotRendered", () => {

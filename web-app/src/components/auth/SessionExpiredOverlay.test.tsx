@@ -36,6 +36,11 @@ function expire() {
 }
 const dialog = () => screen.getByRole("alertdialog");
 
+// Warm the lazy chunks so no test depends on a cold import finishing inside a findBy timeout.
+beforeAll(async () => {
+  await Promise.all([import("./SessionExpiredDialog"), import("./SignInCommand")]);
+});
+
 beforeEach(() => {
   markSessionAuthenticated();
   fallback.mockClear();
@@ -55,11 +60,11 @@ describe("SessionExpiredOverlay", () => {
 
     expire();
 
-    expect(await screen.findByRole("alertdialog", {}, { timeout: 5000 })).toHaveAccessibleName(/^Your session ended at \d/);
+    expect(await screen.findByRole("alertdialog")).toHaveAccessibleName(/^Your session ended at \d/);
     expect(dialog()).toHaveAttribute("aria-modal", "true");
     expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
     expect(screen.getByLabelText("Omnibar")).toHaveValue("fix login bug");
-    expect(await screen.findByTestId("overlay-command", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByTestId("overlay-command")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
     expect(fallback).not.toHaveBeenCalled();
     expect(assignedLocations).toEqual([]);
