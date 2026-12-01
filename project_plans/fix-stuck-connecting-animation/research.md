@@ -1,111 +1,60 @@
-# Research: fix-stuck-connecting-animation
+# Research: Fix Stuck "Connecting..." Animation
 
-## Codebase Investigation
+## Key Files
 
-### Root cause confirmed (two related paths)
+| File | Role |
+|---|---|
+| `web-app/src/components/window/ConnectingPlaceholder.tsx:46` | Renders "Connecting {title}..." overlay for every session whose status ≠ "connected" |
+| `web-app/src/lib/terminal/terminalConnectionStatus.ts:45` | Module-level `Map<sessionId, {status, retry}>` — **fallback is `"connecting"`** |
+| `web-app/src/components/sessions/TerminalOutput.tsx:895–899` | Computes `connectionStatus` from `connectionAttempts` + `isLoadingInitialContent` |
+| `web-app/src/components/sessions/TerminalOutput.tsx:178` | `isLoadingInitialContent` starts as `!warmRef.current` (true for cold pool entries) |
+| `web-app/src/components/sessions/TerminalOutput.tsx:1311–1316` | Disconnect path — only clears `isLoadingInitialContent` if `isInitialScrollbackDoneRef.current` |
 
-**Path A — `connectingSessionsFor` does not filter by activeTab**
+## Root Causes (Confirmed)
 
-`web-app/src/app/page.tsx` (line 246-253):
-```typescript
-const connectingSessionsFor = useCallback(
-  ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
-    getMountedLeaves(root, focusedPaneId, isNarrow).flatMap((leaf) =>
-      leaf.viewKind === "session-detail" && leaf.sessionId
-        ? [{ id: leaf.sessionId, title: ... }]
-        : [],
-    ),
-  [getSessionTitle, isNarrow]
-);
+### RC-1: "connecting" fallback for sessions with no status entry
+`terminalConnectionStatus.ts:45`:
+```ts
+return sessionIds.map((id) => entries.get(id)?.status ?? "connecting");
 ```
+Any session that has never had a `TerminalOutput` mounted — common because the
+keep-alive layout may enumerate sessions that the user has not visited — returns
+`"connecting"` permanently. This is the most common cause of the bug in the
+screenshot (many sessions stuck).
 
-This passes ALL session-detail leaves to `ConnectingPlaceholder`, including those whose
-`activeTab` is not `"terminal"`. When the active tab is anything other than `"terminal"`
-(info, logs, backlog, files, diff, vcs, browser, artifacts, summary), no `TerminalOutput` is
-mounted for that pane, so no connection status is ever published.
+### RC-2: `isLoadingInitialContent` not cleared on clean disconnect before scrollback
+`TerminalOutput.tsx:1311–1316`: when the WebSocket stream disconnects cleanly
+before `isInitialScrollbackDoneRef.current` is set, the flag remains `true`.
+The comment at L836 acknowledges a prior fix for stream *errors* but the
+clean-disconnect path is unprotected. Result: session stays at "connecting"
+indefinitely.
 
-**Path B — missing status defaults to "connecting"**
+### RC-3: Pool eviction resets warm state
+When the WebSocket pool evicts a session entry and it re-mounts, `warmRef.current`
+resets to `false`, so `isLoadingInitialContent` starts `true` again. If the
+reconnection stream receives no terminal bytes (e.g. stopped session), it stays
+stuck.
 
-`web-app/src/lib/terminal/terminalConnectionStatus.ts` (line 43-46):
-```typescript
-/** A session with no published status has no terminal mounted yet, which reads as `connecting`. */
-export function useTerminalConnectionStatuses(sessionIds: readonly string[]): TerminalConnectionStatus[] {
-  useSyncExternalStore(subscribe, () => version, () => version);
-  return sessionIds.map((id) => entries.get(id)?.status ?? "connecting");
-}
-```
+## Proto Status Values (Backend)
+`SESSION_STATUS_ACTIVE=1`, `SESSION_STATUS_PAUSED=4`, `SESSION_STATUS_CREATING=6`,
+`SESSION_STATUS_STOPPED=7`, `SESSION_STATUS_HIBERNATED=8`,
+`SESSION_STATUS_RESTORING=9`, `SESSION_STATUS_CRASHED=10`,
+`SESSION_STATUS_PERMANENTLY_FAILED=11`.
 
-Sessions with no published status return `"connecting"` as the default. Combined with Path A,
-this creates the stuck animation.
+There is no "Connecting" in the backend enum. The backend never sends a
+"connecting" event over the terminal stream.
 
-**Path C — `clearTerminalConnectionStatus` on `TerminalOutput` unmount re-triggers Path B**
+## `isLoadingInitialContent` clearing paths
+Cleared only by:
+1. First terminal byte received (L601, `setOnFirstOutput` callback)
+2. Scrollback write completes (L730)
+3. Stream error (L840 — explicit prior fix)
+4. Disconnect *after* prior first-output (L1315, guarded by `isInitialScrollbackDoneRef.current`)
+5. Five failed connection attempts (L1372)
 
-`web-app/src/components/sessions/TerminalOutput.tsx` (lines 900-903):
-```typescript
-useEffect(() => {
-  if (shellId || isExternal) return;
-  return () => clearTerminalConnectionStatus(effectiveSessionId);
-}, [effectiveSessionId, shellId, isExternal]);
-```
+Path 4 is the gap: disconnect *without* prior first-output leaves the flag set.
 
-When a user switches from the terminal tab to another tab, `TerminalOutput` unmounts and
-calls `clearTerminalConnectionStatus`, which removes the entry. The placeholder then picks up
-the "connecting" default and shows the animation again — permanently, since no `TerminalOutput`
-is mounted to publish "connected".
-
-### Key data structures
-
-- `LeafPane.activeTab: SessionDetailTab` — already in pane state, returned by `getMountedLeaves`
-- `SessionDetailTab` = `"terminal" | "diff" | "vcs" | "logs" | "info" | "files" | "browser" | "artifacts" | "summary"`
-- `ConnectingPlaceholder` only renders when at least one session's status is not `"connected"`
-- The `"connected"` status is set when `TerminalOutput` receives its first byte of output
-  (`setIsLoadingInitialContent(false)` → `connectionStatus` derived → `setTerminalConnectionStatus`)
-
-### Minimal fix surface
-
-The smallest fix is filtering in `connectingSessionsFor`:
-
-```typescript
-const connectingSessionsFor = useCallback(
-  ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
-    getMountedLeaves(root, focusedPaneId, isNarrow).flatMap((leaf) =>
-      leaf.viewKind === "session-detail" && leaf.sessionId && leaf.activeTab === "terminal"
-        ? [{ id: leaf.sessionId, title: ... }]
-        : [],
-    ),
-  [getSessionTitle, isNarrow]
-);
-```
-
-This fixes Path A and Path C simultaneously (sessions on non-terminal tabs are simply excluded
-from the placeholder's input, so clearing/defaulting their status is irrelevant).
-
-### Secondary consideration: sticky status
-
-An alternative or complementary fix is to change the semantics of
-`clearTerminalConnectionStatus` to publish `"connected"` instead of removing the entry, so
-the placeholder doesn't regress when `TerminalOutput` unmounts. This is more defensive but
-changes existing semantics. The primary filter fix is safer.
-
-### Existing test coverage
-
-`web-app/src/components/window/__tests__/ConnectingPlaceholder.test.tsx` covers the
-placeholder's rendering states. Tests for `connectingSessionsFor` behavior are inside
-`page.tsx` and would need new coverage.
-
-`web-app/src/app/page.test.tsx` and `page.test.tsx` contain page-level tests but do not
-currently cover the tab-based filtering of the connecting placeholder.
-
-### No backend changes required
-
-This is a pure frontend UX bug. The terminal connection itself is unaffected.
-
-## Related code paths
-
-| File | Relevance |
-|------|-----------|
-| `web-app/src/app/page.tsx:246-253` | Primary fix location |
-| `web-app/src/lib/terminal/terminalConnectionStatus.ts:43-46` | Default "connecting" fallback |
-| `web-app/src/components/window/ConnectingPlaceholder.tsx` | Consumer of connection statuses |
-| `web-app/src/components/sessions/TerminalOutput.tsx:896-903` | Publisher + cleanup path |
-| `web-app/src/lib/pane/paneTypes.ts:6,13` | `SessionDetailTab`, `LeafPane.activeTab` |
+## Related: `TerminalOutput` in `TerminalOutput.tsx:2028`
+Separate "Connecting..." label in the terminal's own toolbar — driven by
+`terminalState === "CONNECTING" || terminalState === "LOADING"`. Secondary issue;
+same underlying cause (WebSocket hasn't established yet or no bytes received).

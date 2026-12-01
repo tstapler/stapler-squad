@@ -1,55 +1,43 @@
-# Requirements: fix-stuck-connecting-animation
+# Requirements: Fix Stuck "Connecting..." Animation
+
+## Item
+fix-stuck-connecting-animation
 
 ## Problem Statement
-
-The "Connecting \<session-title\>..." loading animation in `ConnectingPlaceholder` persists
-indefinitely for sessions that are not displaying the terminal tab. The animation is intended
-to show that a live terminal connection is being established, but it appears (and stays) even
-when:
-
-1. A session pane is on a non-terminal tab (Info, Logs, Backlog, Files, etc.)
-2. A `TerminalOutput` component is therefore never mounted for that pane
-3. `terminalConnectionStatus.ts`'s store has no entry for that session ID → the default
-   fallback is `"connecting"` → `ConnectingPlaceholder` shows the animation forever
-
-The screenshot (`1796095654752-3554479980-11095.png`) shows Window 3 in a multi-pane grid
-where ALL visible sessions show "Connecting…", consistent with a cold-window scenario where
-most or all panes are not on the terminal tab.
+Sessions in the sessions list (and their window panes) display a persistent
+"Connecting..." loading animation/overlay even when they are not actively
+connecting. The screenshot shows many sessions stuck in this state simultaneously
+on mobile. This creates UI confusion — the user cannot distinguish which sessions
+are genuinely connecting vs. already running, stopped, or crashed.
 
 ## Scope
-
-- **In scope**: Fixing `ConnectingPlaceholder` so it only shows the animation when the
-  terminal tab is active for a given pane, and clearing stale "connecting" state when a
-  user switches away from the terminal tab.
-- **In scope**: Fixing `connectingSessionsFor` in `page.tsx` to filter sessions by active tab.
-- **In scope**: Ensuring `terminalConnectionStatus` store state is set to "connected" (or
-  removed in a non-defaulting way) when a session's terminal unmounts cleanly.
-- **Out of scope**: Changing the terminal stream connection logic or timing.
-- **Out of scope**: Changes to how `TerminalOutput` itself loads.
+Frontend-only bug. The backend has no "connecting" concept in `SessionStatus`;
+the label is derived entirely from a UI-side connection-status map.
 
 ## Acceptance Criteria
 
-1. Sessions whose pane is showing a non-terminal tab (info, logs, backlog, files, diff, vcs,
-   browser, artifacts, summary) must NOT show the "Connecting…" overlay.
-2. When a user switches a pane from the terminal tab to another tab, the "Connecting…"
-   overlay disappears immediately (not after a timeout).
-3. When a user switches a pane back to the terminal tab, the "Connecting…" overlay reappears
-   only if the terminal is still establishing its connection (not yet received first output for
-   a cold mount, or after a disconnect).
-4. The fix does not break existing behavior: sessions on the terminal tab that are genuinely
-   connecting still show "Connecting…" until the terminal receives first output.
-5. The fix does not break existing behavior: sessions on the terminal tab that fail to connect
-   after 5 attempts still transition to the "failed" / Retry state.
-6. The overlay never appears for `shellId` or `isExternal` sessions (they already skip
-   `setTerminalConnectionStatus` by guard; this must remain the case).
-7. Unit tests cover the corrected filter logic in `connectingSessionsFor` or equivalent.
+1. Sessions that are `SESSION_STATUS_ACTIVE`, `SESSION_STATUS_STOPPED`,
+   `SESSION_STATUS_CRASHED`, or any other non-startup status must not display
+   "Connecting..." in the sessions list or window pane overlay after the
+   terminal stream has settled (or failed to deliver output).
 
-## Notes
+2. A session that disconnects (stream closes cleanly) before initial scrollback
+   completes must transition to a non-"connecting" state rather than staying
+   stuck.
 
-- `LeafPane.activeTab: SessionDetailTab` is already in the pane state tree; `getMountedLeaves`
-  returns `LeafPane[]` which includes `activeTab`. The filter only needs to check
-  `leaf.activeTab === "terminal"`.
-- The secondary cleanup path (when `TerminalOutput` unmounts it calls
-  `clearTerminalConnectionStatus`, which removes the entry and causes it to default back to
-  `"connecting"`) contributes to the bug when the user switches tabs. A "connected-by-default
-  for unmounted" or sticky status approach would also address this secondary path.
+3. A session whose `TerminalOutput` has never been mounted in the current page
+   lifecycle must not default to "connecting" in `ConnectingPlaceholder` —
+   either by using the session's backend `SessionStatus` as a fallback, or by
+   treating the absence of a status entry as "unknown/idle" rather than
+   "connecting".
+
+4. The fix must not regress the genuine connecting animation shown immediately
+   after a new session is created (while the tmux pane is actually starting up).
+
+5. No new always-loading spinners are introduced for sessions that the terminal
+   WebSocket pool has not yet connected to.
+
+## Out of Scope
+- Backend session-status changes
+- Changes to the `SessionStatus` proto enum
+- Redesigning the `ConnectingPlaceholder` component structure
