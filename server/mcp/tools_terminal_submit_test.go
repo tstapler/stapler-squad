@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -56,7 +57,7 @@ func newSubmitHarness(t *testing.T) (*terminalHandlers, *recordingPM) {
 	pm := &recordingPM{}
 	inst := instance.NewStartedInstanceForTest(t, "submit-s1", pm)
 	th := &terminalHandlers{
-		store:       &stubStore{instances: []*instance.Instance{inst}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{inst}},
 		scrollback:  makeScrollbackMgr(t),
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: func(*instance.Instance) (string, error) { return "", nil },
@@ -71,44 +72,44 @@ var longInput = strings.Repeat("a long paragraph of pasted text. ", 100)
 func TestWriteToSession_PressEnter_SendsContentThenBareEnter(t *testing.T) {
 	t.Parallel()
 	th, pm := newSubmitHarness(t)
-	res, err := th.writeToSession(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := th.writeToSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "submit-s1", "input": longInput,
 	}))
 	require.NoError(t, err)
-	assert.Equal(t, true, parseResult(t, res)["success"])
+	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
 	assert.Equal(t, []string{longInput, writelease.EnterKeySequence}, pm.writes())
 }
 
 func TestWriteToSession_PressEnterFalse_SendsSingleWriteWithoutEnter(t *testing.T) {
 	t.Parallel()
 	th, pm := newSubmitHarness(t)
-	res, err := th.writeToSession(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := th.writeToSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "submit-s1", "input": longInput, "press_enter": false,
 	}))
 	require.NoError(t, err)
-	assert.Equal(t, true, parseResult(t, res)["success"])
+	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
 	assert.Equal(t, []string{longInput}, pm.writes())
 }
 
 func TestRunCommand_SendsCommandThenBareEnter(t *testing.T) {
 	t.Parallel()
 	th, pm := newSubmitHarness(t)
-	res, err := th.runCommand(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := th.runCommand(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "submit-s1", "command": "echo " + longInput[:200], "timeout_seconds": float64(1),
 	}))
 	require.NoError(t, err)
-	assert.Equal(t, true, parseResult(t, res)["success"])
+	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
 	assert.Equal(t, []string{"echo " + longInput[:200], writelease.EnterKeySequence}, pm.writes())
 }
 
 func TestSteerSession_PTYFallback_SendsMessageThenBareEnter(t *testing.T) {
 	t.Parallel()
 	th, pm := newSubmitHarness(t)
-	res, err := th.steerSession(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := th.steerSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "submit-s1", "message": longInput,
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.Equal(t, true, m["success"])
 	assert.Equal(t, "send_keys", m["method"])
 	assert.Equal(t, []string{longInput, writelease.EnterKeySequence}, pm.writes())

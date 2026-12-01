@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -57,14 +59,14 @@ func makeTestInstance(title, uuid string) *instance.Instance {
 func TestSetSessionGoalMCP_validCallSetsGoalAndPublishesEvent(t *testing.T) {
 	sessionUUID := "test-uuid-set-goal-19"
 	inst := makeTestInstance("test-session", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 
 	storage := newTestGoalStorage(t)
 	bus := events.NewEventBus(10)
 	h := &goalHandlers{storage: storage, store: store, eventBus: bus}
 
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"goal":   "implement the feature",
 		"status": "working",
 	})
@@ -76,7 +78,7 @@ func TestSetSessionGoalMCP_validCallSetsGoalAndPublishesEvent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.True(t, m["success"].(bool))
 
 	// Verify goal was persisted.
@@ -100,18 +102,18 @@ func TestSetSessionGoalMCP_validCallSetsGoalAndPublishesEvent(t *testing.T) {
 func TestSetSessionGoalMCP_validatesGoalStatusEnum(t *testing.T) {
 	sessionUUID := "test-uuid-set-goal-20"
 	inst := makeTestInstance("test-session", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	h, _ := makeGoalHandlers(t, store)
 
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"goal":   "do something",
 		"status": "invalid_status",
 	})
 
 	result, err := h.setSessionGoal(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
@@ -120,13 +122,13 @@ func TestSetSessionGoalMCP_validatesGoalStatusEnum(t *testing.T) {
 func TestSetSessionGoalMCP_usesSessionIDParamWhenProvided(t *testing.T) {
 	sessionUUID := "test-uuid-set-goal-21"
 	inst := makeTestInstance("target-session", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	storage := newTestGoalStorage(t)
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
 	// session_id is provided, so caller UUID from context should not be needed.
 	ctx := context.Background() // no caller UUID
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "target-session",
 		"goal":       "goal via session_id param",
 		"status":     "idle",
@@ -134,7 +136,7 @@ func TestSetSessionGoalMCP_usesSessionIDParamWhenProvided(t *testing.T) {
 
 	result, err := h.setSessionGoal(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.True(t, m["success"].(bool), "should succeed when session_id is provided")
 }
 
@@ -143,20 +145,20 @@ func TestSetSessionGoalMCP_usesSessionIDParamWhenProvided(t *testing.T) {
 func TestSetSessionGoalMCP_fallsBackToCallerUUIDWhenNoSessionIDParam(t *testing.T) {
 	sessionUUID := "test-uuid-set-goal-22"
 	inst := makeTestInstance("test-session-22", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	storage := newTestGoalStorage(t)
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
 	// No session_id param, but caller UUID is in context.
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"goal":   "fallback goal",
 		"status": "idle",
 	})
 
 	result, err := h.setSessionGoal(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.True(t, m["success"].(bool))
 
 	// Goal should be stored under the caller UUID.
@@ -168,18 +170,18 @@ func TestSetSessionGoalMCP_fallsBackToCallerUUIDWhenNoSessionIDParam(t *testing.
 // ─── U-GO-23: TestSetSessionGoalMCP_returnsErrorWhenBothSourcesAbsent ─────────
 
 func TestSetSessionGoalMCP_returnsErrorWhenBothSourcesAbsent(t *testing.T) {
-	store := &stubStore{}
+	store := &mcptest.StubStore{}
 	h, _ := makeGoalHandlers(t, store)
 
 	// Neither session_id param nor caller UUID.
 	ctx := context.Background()
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"goal": "a goal",
 	})
 
 	result, err := h.setSessionGoal(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
@@ -188,7 +190,7 @@ func TestSetSessionGoalMCP_returnsErrorWhenBothSourcesAbsent(t *testing.T) {
 func TestGetSessionGoalMCP_returnsGoalForNamedSession(t *testing.T) {
 	sessionUUID := "test-uuid-get-goal-24"
 	inst := makeTestInstance("named-session-24", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	storage := newTestGoalStorage(t)
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
@@ -196,7 +198,7 @@ func TestGetSessionGoalMCP_returnsGoalForNamedSession(t *testing.T) {
 	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "get goal test", instance.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "named-session-24",
 	})
 	result, err := h.getSessionGoal(context.Background(), req)
@@ -219,15 +221,15 @@ func TestGetSessionGoalMCP_returnsGoalForNamedSession(t *testing.T) {
 func TestGetSessionGoalMCP_returnsErrNotFoundWhenAbsent(t *testing.T) {
 	sessionUUID := "test-uuid-get-goal-25"
 	inst := makeTestInstance("session-no-goal", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	h, _ := makeGoalHandlers(t, store)
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "session-no-goal",
 	})
 	result, err := h.getSessionGoal(context.Background(), req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
@@ -236,7 +238,7 @@ func TestGetSessionGoalMCP_returnsErrNotFoundWhenAbsent(t *testing.T) {
 func TestUpdateSessionTaskMCP_updatesStatusAndPublishesEvent(t *testing.T) {
 	sessionUUID := "test-uuid-update-task-26"
 	inst := makeTestInstance("session-update-task", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	storage := newTestGoalStorage(t)
 	bus := events.NewEventBus(10)
 	h := &goalHandlers{storage: storage, store: store, eventBus: bus}
@@ -248,17 +250,17 @@ func TestUpdateSessionTaskMCP_updatesStatusAndPublishesEvent(t *testing.T) {
 	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "task update goal", instance.GoalStatusWorking, tasks, "", "")
 	require.NoError(t, err)
 
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
 	eventsCh, _ := bus.Subscribe(ctx)
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"task_id": "task-a",
 		"status":  "done",
 	})
 
 	result, err := h.updateSessionTask(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.True(t, m["success"].(bool))
 
 	// Verify updated in DB.
@@ -282,7 +284,7 @@ func TestUpdateSessionTaskMCP_callerUUIDMismatchReturnsError(t *testing.T) {
 	sessionUUID := "test-uuid-mismatch-27"
 	differentUUID := "test-uuid-different-27"
 	inst := makeTestInstance("session-mismatch", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	storage := newTestGoalStorage(t)
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
@@ -291,15 +293,15 @@ func TestUpdateSessionTaskMCP_callerUUIDMismatchReturnsError(t *testing.T) {
 	require.NoError(t, err)
 
 	// Call with differentUUID as caller.
-	ctx := WithSessionUUID(context.Background(), differentUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), differentUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"task_id": "any-task",
 		"status":  "done",
 	})
 
 	result, err := h.updateSessionTask(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	// Should fail because differentUUID has no goal (ErrNotFound → error result).
 	assert.False(t, m["success"].(bool))
 }
@@ -309,22 +311,22 @@ func TestUpdateSessionTaskMCP_callerUUIDMismatchReturnsError(t *testing.T) {
 func TestUpdateSessionTaskMCP_missingTaskIDReturnsError(t *testing.T) {
 	sessionUUID := "test-uuid-missing-task-28"
 	inst := makeTestInstance("session-missing-task", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	storage := newTestGoalStorage(t)
 	h := &goalHandlers{storage: storage, store: store, eventBus: events.NewEventBus(5)}
 
 	_, err := storage.SetSessionGoal(context.Background(), sessionUUID, "a goal", instance.GoalStatusIdle, nil, "", "")
 	require.NoError(t, err)
 
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"task_id": "nonexistent-task-id",
 		"status":  "done",
 	})
 
 	result, err := h.updateSessionTask(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }
 
@@ -333,17 +335,17 @@ func TestUpdateSessionTaskMCP_missingTaskIDReturnsError(t *testing.T) {
 func TestUpdateSessionTaskMCP_invalidStatusReturnsError(t *testing.T) {
 	sessionUUID := "test-uuid-invalid-status-29"
 	inst := makeTestInstance("session-invalid-status", sessionUUID)
-	store := &stubStore{instances: []*instance.Instance{inst}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	h, _ := makeGoalHandlers(t, store)
 
-	ctx := WithSessionUUID(context.Background(), sessionUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessionUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"task_id": "any",
 		"status":  "not_a_valid_status",
 	})
 
 	result, err := h.updateSessionTask(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	assert.False(t, m["success"].(bool))
 }

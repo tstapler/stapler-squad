@@ -11,6 +11,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 )
 
@@ -86,7 +87,7 @@ func (h *notificationHandlers) getNotificationHistory(ctx context.Context, req m
 	if tf, ok := args["type_filter"].(string); ok && tf != "" {
 		parsed, err := parseNotificationTypeFilter(tf)
 		if err != nil {
-			return errResult(ErrInvalidArgument, err.Error(), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, err.Error(), ""), nil
 		}
 		typeFilter = &parsed
 	}
@@ -102,7 +103,7 @@ func (h *notificationHandlers) getNotificationHistory(ctx context.Context, req m
 	}
 
 	if h.svc == nil {
-		return errResult(ErrInternalError, "session service unavailable on this server configuration", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "session service unavailable on this server configuration", ""), nil
 	}
 
 	resp, err := h.svc.GetNotificationHistory(ctx, connect.NewRequest(&sessionv1.GetNotificationHistoryRequest{
@@ -113,16 +114,16 @@ func (h *notificationHandlers) getNotificationHistory(ctx context.Context, req m
 		UnreadOnly: unreadOnly,
 	}))
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("failed to get notification history: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("failed to get notification history: %v", err), ""), nil
 	}
 
-	records := make([]NotificationRecordResult, len(resp.Msg.Notifications))
+	records := make([]mcpkit.NotificationRecordResult, len(resp.Msg.Notifications))
 	for i, n := range resp.Msg.Notifications {
 		var createdAt time.Time
 		if n.CreatedAt != nil {
 			createdAt = n.CreatedAt.AsTime()
 		}
-		records[i] = NotificationRecordResult{
+		records[i] = mcpkit.NotificationRecordResult{
 			ID:        n.Id,
 			SessionID: n.SessionId,
 			Type:      strings.TrimPrefix(n.NotificationType.String(), notificationTypePrefix),
@@ -134,8 +135,8 @@ func (h *notificationHandlers) getNotificationHistory(ctx context.Context, req m
 		}
 	}
 
-	return okResult(GetNotificationHistoryResult{
-		MCPResult:     MCPResult{Success: true},
+	return mcpkit.OkResult(mcpkit.GetNotificationHistoryResult{
+		MCPResult:     mcpkit.MCPResult{Success: true},
 		Notifications: records,
 		TotalCount:    int(resp.Msg.TotalCount),
 		UnreadCount:   int(resp.Msg.UnreadCount),

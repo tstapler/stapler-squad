@@ -39,6 +39,7 @@ go_library(
         "//session/hostclaim",
         "//session/instance",
         "//session/markerstore",
+        "//session/repopath",
         "//session/sessionpr",
         "//session/stagecfg",
         "//session/terminalstate",

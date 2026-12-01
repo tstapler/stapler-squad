@@ -1028,3 +1028,30 @@ func TestDeleteProgramConfig_SuccessAndErrors(t *testing.T) {
 		assert.NotEqual(t, "temp-agent", p.ID)
 	}
 }
+
+func TestUpdateGlobalDefaults_ScrollMode(t *testing.T) {
+	svc := newIsolatedDefaultsService(t)
+	update := func(mode string) string {
+		t.Helper()
+		_, err := svc.UpdateGlobalDefaults(context.Background(), connect.NewRequest(&sessionv1.UpdateGlobalDefaultsRequest{ScrollMode: &mode}))
+		require.NoError(t, err)
+		got, err := svc.GetSessionDefaults(context.Background(), connect.NewRequest(&sessionv1.GetSessionDefaultsRequest{}))
+		require.NoError(t, err)
+		return got.Msg.Defaults.ScrollMode
+	}
+	assert.Equal(t, "local", update("local"))
+	assert.Equal(t, "", update(""), "empty clears the override")
+
+	// A request that omits scroll_mode (e.g. the global-defaults form) must not clear it.
+	assert.Equal(t, "tui", update("tui"))
+	_, err := svc.UpdateGlobalDefaults(context.Background(), connect.NewRequest(&sessionv1.UpdateGlobalDefaultsRequest{Program: "claude"}))
+	require.NoError(t, err)
+	got, err := svc.GetSessionDefaults(context.Background(), connect.NewRequest(&sessionv1.GetSessionDefaultsRequest{}))
+	require.NoError(t, err)
+	assert.Equal(t, "tui", got.Msg.Defaults.ScrollMode)
+
+	bad := "sideways"
+	_, err = svc.UpdateGlobalDefaults(context.Background(), connect.NewRequest(&sessionv1.UpdateGlobalDefaultsRequest{ScrollMode: &bad}))
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+}

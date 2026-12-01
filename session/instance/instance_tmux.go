@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -73,7 +74,7 @@ var launchBuilders = []launchCommandBuilder{
 // claudeLaunchBuilder implements launchCommandBuilder for the claude binary.
 type claudeLaunchBuilder struct{}
 
-func (b *claudeLaunchBuilder) Matches(program string) bool { return IsClaude(program) }
+func (b *claudeLaunchBuilder) Matches(program string) bool { return programkind.IsClaude(program) }
 
 func (b *claudeLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
 	// AutoApprove is injected inside buildClaudeCommand, before the trailing
@@ -90,7 +91,7 @@ func (b *claudeLaunchBuilder) PromptChannel() promptChannel { return promptChann
 // piLaunchBuilder implements launchCommandBuilder for the pi binary.
 type piLaunchBuilder struct{}
 
-func (b *piLaunchBuilder) Matches(program string) bool { return IsPi(program) }
+func (b *piLaunchBuilder) Matches(program string) bool { return programkind.IsPi(program) }
 
 func (b *piLaunchBuilder) Build(i *Instance, base, _ string) launchcmd.ExecCommand {
 	i.piSessionMu.Lock()
@@ -142,7 +143,7 @@ func piStderrLogPath(i *Instance) (string, error) {
 // opencodeLaunchBuilder implements launchCommandBuilder for OpenCode.
 type opencodeLaunchBuilder struct{}
 
-func (b *opencodeLaunchBuilder) Matches(program string) bool { return isOpencode(program) }
+func (b *opencodeLaunchBuilder) Matches(program string) bool { return programkind.IsOpencode(program) }
 
 func (b *opencodeLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
 	cmd := programCommand(base)
@@ -165,7 +166,7 @@ func (b *opencodeLaunchBuilder) PromptChannel() promptChannel { return promptCha
 // agyLaunchBuilder implements launchCommandBuilder for Antigravity (agy).
 type agyLaunchBuilder struct{}
 
-func (b *agyLaunchBuilder) Matches(program string) bool { return isAgy(program) }
+func (b *agyLaunchBuilder) Matches(program string) bool { return programkind.IsAgy(program) }
 
 func (b *agyLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
 	cmd := programCommand(base)
@@ -185,7 +186,7 @@ func (b *agyLaunchBuilder) PromptChannel() promptChannel { return promptChannelN
 // geminiLaunchBuilder implements launchCommandBuilder for Gemini CLI.
 type geminiLaunchBuilder struct{}
 
-func (b *geminiLaunchBuilder) Matches(program string) bool { return isGemini(program) }
+func (b *geminiLaunchBuilder) Matches(program string) bool { return programkind.IsGemini(program) }
 
 func (b *geminiLaunchBuilder) Build(i *Instance, base, resumeSessionID string) launchcmd.ExecCommand {
 	cmd := programCommand(base)
@@ -201,102 +202,6 @@ func (b *geminiLaunchBuilder) Build(i *Instance, base, resumeSessionID string) l
 func (b *geminiLaunchBuilder) StderrLog(i *Instance) string { return "" }
 
 func (b *geminiLaunchBuilder) PromptChannel() promptChannel { return promptChannelNone }
-
-// isOpencode reports whether the program command invokes the opencode binary.
-func isOpencode(program string) bool {
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-	}
-	return strings.Contains(strings.ToLower(program), "opencode")
-}
-
-// isAgy reports whether the program command invokes the agy / antigravity binary.
-func isAgy(program string) bool {
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-	}
-	p := strings.ToLower(program)
-	return strings.Contains(p, "agy") || strings.Contains(p, "antigravity")
-}
-
-// isGemini reports whether the program command invokes the gemini binary (excluding agy/antigravity).
-func isGemini(program string) bool {
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-	}
-	p := strings.ToLower(program)
-	return strings.Contains(p, "gemini") && !strings.Contains(p, "agy") && !strings.Contains(p, "antigravity")
-}
-
-// isClaude reports whether the program command invokes the claude binary.
-// It checks each whitespace-delimited token's basename to avoid false positives
-// from env wrappers (e.g. "env -u VAR claude") and to reject similar names
-// like "claude-squad" or "myclaudeapp". Custom program IDs are resolved first.
-func IsClaude(program string) bool {
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-	}
-	for _, token := range strings.Fields(program) {
-		if filepath.Base(token) == "claude" {
-			return true
-		}
-	}
-	return false
-}
-
-// IsPi reports whether the program command invokes the pi binary. Mirrors
-// isClaude: it checks each whitespace-delimited token's basename, so it
-// matches bare ("pi") and path-qualified ("/usr/local/bin/pi") invocations
-// while rejecting lookalikes like "pipenv" or "mypi" whose basename isn't
-// exactly "pi". Custom program IDs are resolved first.
-func IsPi(program string) bool {
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-	}
-	for _, token := range strings.Fields(program) {
-		if filepath.Base(token) == "pi" {
-			return true
-		}
-	}
-	return false
-}
-
-// yoloFlagByAgent maps a supported agent's basename to the CLI flag that
-// bypasses its tool/permission-approval prompts entirely. This is a separate
-// mechanism from AutoYes's --permission-mode injection in buildClaudeCommand
-// -- see Instance.AutoApprove's doc comment.
-var yoloFlagByAgent = map[string]string{
-	"claude": "--dangerously-skip-permissions",
-	"aider":  "--yes-always", // NOT "--yes" -- verified against the installed
-	// aider binary's --help (v0.78.0): --yes-always is the current flag.
-}
-
-// yoloFlagFor returns the yolo/auto-approve flag for the agent detected in
-// program's whitespace-delimited tokens (basename match, mirroring isClaude),
-// or "" if the agent has no known flag. Custom program IDs are resolved first.
-func yoloFlagFor(program string) string {
-	cfg := config.LoadConfig()
-	if res := config.ResolveProgramConfig(cfg, program); res.IsCustom {
-		program = res.Command
-	}
-	for _, token := range strings.Fields(program) {
-		if flag, ok := yoloFlagByAgent[filepath.Base(token)]; ok {
-			return flag
-		}
-	}
-	return ""
-}
-
-// AutoApproveSupported reports whether program is a recognized agent that
-// AutoApprove can inject a bypass flag for.
-func AutoApproveSupported(program string) bool {
-	return yoloFlagFor(program) != ""
-}
 
 // pm returns the process manager, lazy-initializing with the default TmuxBackend if nil.
 // This mirrors the old embedded-struct behaviour where a zero-value TmuxProcessManager
@@ -411,7 +316,7 @@ func (i *Instance) buildBaseLaunchCommand(program, claudeSessionID string, match
 	// "true; touch /tmp/pwned" -- from terminating the command and injecting a second one.
 	cmd := launchcmd.ExecCommand{Argv: literalFields(program)}
 	if i.AutoApprove {
-		if flag := yoloFlagFor(program); flag != "" {
+		if flag := programkind.YoloFlagFor(program); flag != "" {
 			cmd = cmd.With(launchcmd.Word(flag))
 			log.ForSession(i.Title).Debug("auto-approve flag injected", "program", program, "flag", flag)
 		}
@@ -528,7 +433,7 @@ func (i *Instance) appendClaudePermissionFlags(cmd launchcmd.ExecCommand, base s
 		// AutoYes's --permission-mode bypassPermissions on the same command
 		// line without error (both bypass in the same direction; harmless if
 		// both are set).
-		if flag := yoloFlagFor(base); flag != "" {
+		if flag := programkind.YoloFlagFor(base); flag != "" {
 			cmd = cmd.With(launchcmd.Word(flag))
 			log.ForSession(i.Title).Debug("auto-approve flag injected", "program", i.Program, "flag", flag)
 		}

@@ -26,6 +26,28 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm ProcessManager) *
 	return inst
 }
 
+// NewScrollGateInstanceForTest returns an Instance whose AppScrollGate inputs are
+// fixed: program, alt-screen state, and a registered status controller reporting status.
+func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
+	tb.Helper()
+	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
+	src := NewPiStatusSource(inst.Title, nil)
+	src.status.Store(int32(status))
+	mgr := NewInstanceStatusManager()
+	mgr.RegisterPiStatusSource(inst.Title, src)
+	inst.SetStatusManager(mgr)
+	return inst
+}
+
+// NewScrollGateInstanceWithoutControllerForTest is an alt-screen Instance with no
+// status controller, so AppScrollGate reports ScrollGateNoActiveController.
+func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
+	tb.Helper()
+	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
+	inst.SetStatusManager(NewInstanceStatusManager())
+	return inst
+}
+
 // NewUnstartedActiveInstanceForTest is NewStartedInstanceForTest for an Active Instance whose
 // Start() has not run (a boot-loaded record awaiting its first lazy restore).
 func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm ProcessManager) *Instance {
@@ -254,22 +276,6 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { r
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.cancel() }
-
-// ProbeForTest runs safeProbe, the panic-recovering probe wrapper.
-func (e *WorktreeEnricher) ProbeForTest(path string) (*WorktreeInfo, error) { return e.safeProbe(path) }
-
-// QueueProcessedForTest returns how many probe tasks the worker pool finished.
-func (e *WorktreeEnricher) QueueProcessedForTest() int64 { return int64(e.queue.Stats().Processed) }
-
-// QueuePendingForTest returns how many probe tasks are waiting.
-func (e *WorktreeEnricher) QueuePendingForTest() int { return e.queue.Pending() }
-
-// ResultCountForTest returns the number of cached results.
-func (e *WorktreeEnricher) ResultCountForTest() int {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return len(e.results)
-}
 
 // DriverGoroutinesForTest returns the live driver goroutine count.
 func (i *Instance) DriverGoroutinesForTest() int {

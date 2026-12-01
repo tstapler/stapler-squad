@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/tmuxadmin"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
 
@@ -30,7 +31,7 @@ func (s *SessionService) GetCaptureTap(ctx context.Context, req *connect.Request
 }
 
 // SetTCCEnrichment wires the startup-owned gate before serving requests.
-func (s *SessionService) SetTCCEnrichment(gate *tcc.ConsentGate, enricher *instance.WorktreeEnricher, enabled bool) {
+func (s *SessionService) SetTCCEnrichment(gate *tcc.ConsentGate, enricher *repopath.WorktreeEnricher, enabled bool) {
 	s.tccEnrichment = tccrpc.NewState(gate, enricher, enabled)
 }
 

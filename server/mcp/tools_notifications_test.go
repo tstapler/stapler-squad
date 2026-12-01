@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/notifications"
 	"github.com/tstapler/stapler-squad/server/services"
 )
@@ -19,7 +21,7 @@ import (
 // attached, mirroring newTestWorkflowHandlers' shape.
 func newTestNotificationHandlers(t *testing.T) *notificationHandlers {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, events.NewEventBus(100))
 
 	store, err := notifications.NewNotificationHistoryStore(filepath.Join(t.TempDir(), "notifications.json"))
@@ -57,11 +59,11 @@ func TestGetNotificationHistory_ReturnsFilteredRecords_When_TypeFilterApplied(t 
 	appendNotification(t, store, "sess-1", int32(sessionv1.NotificationType_NOTIFICATION_TYPE_TASK_COMPLETE), false)
 	appendNotification(t, store, "sess-2", int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR), false)
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"type_filter": "TASK_COMPLETE",
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	notifs := out["notifications"].([]interface{})
 	require.Len(t, notifs, 1)
@@ -71,13 +73,13 @@ func TestGetNotificationHistory_ReturnsFilteredRecords_When_TypeFilterApplied(t 
 func TestGetNotificationHistory_ReturnsInvalidArgument_When_TypeFilterUnknown(t *testing.T) {
 	h := newTestNotificationHandlers(t)
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"type_filter": "NOT_A_REAL_TYPE",
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.False(t, out["success"].(bool))
-	require.Equal(t, ErrInvalidArgument, out["error"].(map[string]interface{})["code"])
+	require.Equal(t, mcpkit.ErrInvalidArgument, out["error"].(map[string]interface{})["code"])
 }
 
 func TestGetNotificationHistory_ReturnsAndedResults_When_UnreadOnlyAndTypeFilterCombined(t *testing.T) {
@@ -91,13 +93,13 @@ func TestGetNotificationHistory_ReturnsAndedResults_When_UnreadOnlyAndTypeFilter
 		appendNotification(t, store, uuid.New().String(), int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR), true)
 	}
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"type_filter": "TASK_COMPLETE",
 		"unread_only": true,
 		"limit":       float64(50),
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	notifs := out["notifications"].([]interface{})
 	require.Len(t, notifs, 5)
@@ -111,9 +113,9 @@ func TestGetNotificationHistory_ReturnsDefaultLimitOf10_When_NoLimitArgGiven(t *
 		appendNotification(t, store, uuid.New().String(), int32(sessionv1.NotificationType_NOTIFICATION_TYPE_TASK_COMPLETE), false)
 	}
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	notifs := out["notifications"].([]interface{})
 	require.Len(t, notifs, 10)
@@ -127,11 +129,11 @@ func TestGetNotificationHistory_ReturnsFilteredRecords_When_SessionIDFilterAppli
 	appendNotification(t, store, "sess-a", int32(sessionv1.NotificationType_NOTIFICATION_TYPE_TASK_COMPLETE), false)
 	appendNotification(t, store, "sess-b", int32(sessionv1.NotificationType_NOTIFICATION_TYPE_TASK_COMPLETE), false)
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "sess-a",
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	notifs := out["notifications"].([]interface{})
 	require.Len(t, notifs, 1)
@@ -145,23 +147,23 @@ func TestGetNotificationHistory_ClampsLimitAboveMax(t *testing.T) {
 		appendNotification(t, store, uuid.New().String(), int32(sessionv1.NotificationType_NOTIFICATION_TYPE_TASK_COMPLETE), false)
 	}
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"limit": float64(1000),
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	notifs := out["notifications"].([]interface{})
 	require.Len(t, notifs, 50, "limit must be clamped to the tool's max of 50")
 }
 
 func TestGetNotificationHistory_ReturnsEmptySuccess_When_NotificationStoreNil(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, events.NewEventBus(100))
 	h := &notificationHandlers{svc: svc} // no notification store wired
 
-	res, err := h.getNotificationHistory(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.getNotificationHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	require.Empty(t, out["notifications"])
 }

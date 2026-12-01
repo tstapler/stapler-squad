@@ -3,10 +3,8 @@
  * Uses @simplewebauthn/browser to handle the browser WebAuthn ceremony.
  */
 
-import {
-  startRegistration,
-  startAuthentication,
-} from "@simplewebauthn/browser";
+// Loaded on use: the WebAuthn ceremony code is only needed at sign-in or passkey registration, not first paint.
+const webauthn = () => import("@simplewebauthn/browser");
 
 /** How the current session was established (server `method`; absent for a Bearer token or when signed out). */
 export type AuthMethod = "local_code" | "passkey" | "token" | "unknown";
@@ -104,7 +102,7 @@ export async function registerPasskey(setupToken?: string): Promise<void> {
 
   // go-webauthn wraps options as { publicKey: {...} } per the W3C spec.
   // @simplewebauthn/browser expects the flat inner PublicKeyCredentialCreationOptionsJSON.
-  const credential = await startRegistration({ optionsJSON: options.publicKey });
+  const credential = await (await webauthn()).startRegistration({ optionsJSON: options.publicKey });
 
   // 3. Finish registration – send credential back to server
   const finishResp = await fetch(
@@ -139,7 +137,7 @@ export async function loginWithPasskey(): Promise<void> {
 
   // go-webauthn wraps options as { publicKey: {...} } per the W3C spec.
   // @simplewebauthn/browser expects the flat inner PublicKeyCredentialRequestOptionsJSON.
-  const credential = await startAuthentication({ optionsJSON: options.publicKey });
+  const credential = await (await webauthn()).startAuthentication({ optionsJSON: options.publicKey });
 
   // 3. Finish login
   const finishResp = await fetch(

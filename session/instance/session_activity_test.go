@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 func TestSessionActivity_Should_AdvanceWithEventLogFlagOff_When_OutputArrives(t *testing.T) {
@@ -13,9 +14,9 @@ func TestSessionActivity_Should_AdvanceWithEventLogFlagOff_When_OutputArrives(t 
 	inst := &Instance{Title: "activity", Status: domain.Active}
 	at := time.Date(2026, 10, 24, 14, 2, 11, 0, time.UTC)
 
-	inst.Touch(SessionEventOutput, at)
+	inst.Touch(sessionevents.SessionEventOutput, at)
 	assert.Equal(t, at, inst.Snapshot().LastMeaningfulChangeAt)
 
-	inst.Touch(SessionEventOutput, at.Add(-time.Minute))
+	inst.Touch(sessionevents.SessionEventOutput, at.Add(-time.Minute))
 	assert.Equal(t, at, inst.Snapshot().LastMeaningfulChangeAt, "never moves backwards")
 }

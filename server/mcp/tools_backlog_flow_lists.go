@@ -6,6 +6,7 @@ import (
 	"connectrpc.com/connect"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 func (h *flowHandlers) listFlowDeadlockCandidates(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -47,7 +48,7 @@ func (h *flowHandlers) getItemFlowTimeline(ctx context.Context, req mcpgo.CallTo
 	args := req.GetArguments()
 	itemID := flowStringArg(args, "item_id")
 	if itemID == "" {
-		return errResult(ErrInvalidArgument, "item_id is required", "Take an item_id from list_flow_thrash_episodes or list_flow_drilldown."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "item_id is required", "Take an item_id from list_flow_thrash_episodes or list_flow_drilldown."), nil
 	}
 	days, allTime, bad := flowWindowArgs(args)
 	if bad != nil {

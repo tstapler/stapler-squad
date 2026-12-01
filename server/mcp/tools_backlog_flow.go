@@ -14,6 +14,7 @@ import (
 	"connectrpc.com/connect"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -37,11 +38,11 @@ type flowHandlers struct {
 
 // guard returns an error result when the tools cannot run, nil when they can.
 func (h *flowHandlers) guard() *mcpgo.CallToolResult {
-	if r := featureDisabledResult(h.enabledCheck); r != nil {
+	if r := mcpkit.FeatureDisabledResult(h.enabledCheck); r != nil {
 		return r
 	}
 	if h.svc == nil {
-		return errResult(ErrUnavailable, "the flow service is not available on this server configuration", "")
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, "the flow service is not available on this server configuration", "")
 	}
 	return nil
 }
@@ -93,7 +94,7 @@ func flowWindowArgs(args map[string]any) (days int32, allTime bool, errRes *mcpg
 	case !present:
 		return flowDefaultWindowDays, false, nil
 	case n < 1:
-		return 0, false, errResult(ErrInvalidArgument, fmt.Sprintf("window_days must be 1..%d; %s", flowMaxWindowDays, flowAllTimeHint), "")
+		return 0, false, mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("window_days must be 1..%d; %s", flowMaxWindowDays, flowAllTimeHint), "")
 	}
 	return int32(min(n, flowMaxWindowDays)), false, nil
 }
@@ -109,26 +110,26 @@ func flowErrorResult(err error) *mcpgo.CallToolResult {
 	}
 	switch connect.CodeOf(err) {
 	case connect.CodeFailedPrecondition:
-		return errResult(ErrUnavailable, sanitizeFlowLeaf(msg), "")
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, sanitizeFlowLeaf(msg), "")
 	case connect.CodeInvalidArgument:
-		return errResult(ErrInvalidArgument, sanitizeFlowError(msg), "")
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, sanitizeFlowError(msg), "")
 	case connect.CodeResourceExhausted:
 		return resourceExhaustedResult(msg)
 	case connect.CodeDeadlineExceeded, connect.CodeCanceled:
-		return errResult(ErrInternalError, "flow query timed out or was cancelled; retry with a shorter window", "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "flow query timed out or was cancelled; retry with a shorter window", "")
 	}
-	return errResult(ErrInternalError, sanitizeFlowLeaf(msg), "")
+	return mcpkit.ErrResult(mcpkit.ErrInternalError, sanitizeFlowLeaf(msg), "")
 }
 
 func resourceExhaustedResult(msg string) *mcpgo.CallToolResult {
 	if !strings.Contains(msg, "window too large") {
-		return errResult(ErrUnavailable, "flow aggregator busy: "+sanitizeFlowLeaf(msg)+"; retry shortly", "")
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, "flow aggregator busy: "+sanitizeFlowLeaf(msg)+"; retry shortly", "")
 	}
 	text := fmt.Sprintf("window too large, use window_days <= %d", flowBoundedWindowDays)
 	if m := windowTooLargeCounts.FindStringSubmatch(msg); m != nil {
 		text += fmt.Sprintf(" (%s rows, limit %s)", m[1], m[2])
 	}
-	return errResult(ErrInvalidArgument, text, "")
+	return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, text, "")
 }
 
 const (
@@ -201,11 +202,11 @@ func flowResult(msg proto.Message) *mcpgo.CallToolResult {
 	sanitizeFlowMessage(msg)
 	raw, merr := flowJSONOptions().Marshal(msg)
 	if merr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("marshal flow response: %v", merr), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("marshal flow response: %v", merr), "")
 	}
 	var compact bytes.Buffer
 	if cerr := json.Compact(&compact, raw); cerr != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("compact flow response: %v", cerr), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("compact flow response: %v", cerr), "")
 	}
 	return mcpgo.NewToolResultText(withUntrustedMarker(compact.String(), flowUntrustedFields(msg)))
 }
@@ -249,7 +250,7 @@ func (h *flowHandlers) listFlowDrilldown(ctx context.Context, req mcpgo.CallTool
 	args := req.GetArguments()
 	key := flowStringArg(args, "key")
 	if key == "" {
-		return errResult(ErrInvalidArgument, "key is required", "Take a drill_key from get_flow_summary."), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "key is required", "Take a drill_key from get_flow_summary."), nil
 	}
 	days, allTime, bad := flowWindowArgs(args)
 	if bad != nil {
@@ -269,7 +270,7 @@ const (
 )
 
 func compareFormError(detail string) *mcpgo.CallToolResult {
-	return errResult(ErrInvalidArgument,
+	return mcpkit.ErrResult(mcpkit.ErrInvalidArgument,
 		fmt.Sprintf("compare_flow_windows takes either %s or %s, not both and not all_time: %s", compareOffsetForm, compareDateForm, detail), "")
 }
 

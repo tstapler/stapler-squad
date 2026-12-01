@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 // loadStatus is the only writer of Status; it applies no state machine validation, so
@@ -65,7 +66,7 @@ func (i *Instance) transitionTo(ctx context.Context, to domain.Status) error {
 		i.creationProgressUpdatedAt = time.Now() // see transitionToLocked
 	}
 	i.touchUpdatedAt()
-	i.touchLocked(SessionEventStatusChanged, i.UpdatedAt)
+	i.touchLocked(sessionevents.SessionEventStatusChanged, i.UpdatedAt)
 	// Store before calling After: After hooks may spawn goroutines that race with
 	// a post-After snapshot read of the same fields.
 	// Caller already holds i.mu (see doc comment above), so buildSnapshot's

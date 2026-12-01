@@ -1,7 +1,7 @@
-import type { ReactNode, RefObject } from "react";
+import { useEffect, type ReactNode, type RefObject } from "react";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { AuthProvider } from "@/lib/contexts/AuthContext";
-import { ExpiryBanner } from "@/components/auth/ExpiryBanner";
+import { ExpiryBanner } from "@/components/auth/LazyExpiryBanner";
 import { SessionExpiredOverlay } from "@/components/auth/SessionExpiredOverlay";
 import { Providers } from "./Providers";
 import { NotificationPanel } from "@/components/ui/NotificationPanel";
@@ -19,6 +19,9 @@ import { mainContent } from "./layout.css";
  * `mainRef` is the router build's focus target after navigation (see `useFocusOnNavigate`).
  */
 export function RootShell({ children, mainRef }: { children: ReactNode; mainRef?: RefObject<HTMLElement | null> }) {
+  useEffect(() => {
+    void import("@/lib/terminal/seedServerScrollDefault").then((m) => m.seedServerScrollDefault());
+  }, []);
   return (
     <ViewportProvider>
       <ErrorBoundary>

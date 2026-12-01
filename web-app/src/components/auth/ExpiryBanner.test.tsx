@@ -124,7 +124,7 @@ describe("ExpiryBanner", () => {
     expect(document.getElementById("main-content")).toHaveFocus();
   });
 
-  it("ux41_should_ExpandCommandEqualToSignInCommand_When_ShowCommandPressed", () => {
+  it("ux41_should_ExpandCommandEqualToSignInCommand_When_ShowCommandPressed", async () => {
     render(<Banner />);
     advance(100);
     const toggle = screen.getByRole("button", { name: "Show sign-in command" });
@@ -133,7 +133,7 @@ describe("ExpiryBanner", () => {
     fireEvent.click(toggle);
 
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("expiry-command").textContent).toBe(signInCommand(window.location.origin, undefined, undefined));
+    expect((await screen.findByTestId("expiry-command", {}, { timeout: 5000 })).textContent).toBe(signInCommand(window.location.origin, undefined, undefined));
   });
 
   it("ux42_should_RefetchBeforeDecidingAndAnnounceExtendedOnce_When_VisibilityAfterSuspend", async () => {

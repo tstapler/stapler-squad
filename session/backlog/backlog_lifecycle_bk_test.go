@@ -3684,7 +3684,7 @@ func TestShipViaAgentOrFallback_OneShotReturnsUnparseablePRURL_StaysInReview_Doe
 // mechanical pushAndCreatePR path must NOT fire. The live agent is expected to
 // discover the PASS verdict on its next poll and run /backlog/ship itself,
 // which drives /github:pr-ship — see session/backlog_context.go and
-// server/mcp/tools_backlog.go for the instruction text a live session reads.
+// server/mcp/backlogtools/tools_backlog.go for the instruction text a live session reads.
 // The item must stay in "review" (not pr_pending) so the agent-driven path has
 // something to act on.
 func TestHandleReviewSessionExited_Pass_LiveWorkSession_DoesNotInvokePushAndCreatePR(t *testing.T) {

@@ -7,7 +7,7 @@ import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
 import { AUTH_CHIP_SELECTOR, clockTime, expiryDate, hasCountdown } from "@/lib/auth/sessionDisplay";
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { visuallyHidden } from "@/styles/a11y.css";
-import { SignInCommand } from "./SignInCommand";
+import { SignInCommand } from "./SignInCommandLazy";
 import * as styles from "./ExpiryBanner.css";
 
 /** A tab hidden at least this long may have slept through the expiry: re-check status before warning. */
@@ -20,13 +20,14 @@ const SPOKEN: Record<Threshold, string> = { soon: "Session ends in 10 minutes", 
  * Non-modal warning at 10 and 2 minutes before expiry. The screen reader hears the two thresholds (and a
  * one-time "extended" message) through one persistent live region; the visible countdown is never live.
  */
-export function ExpiryBanner() {
+export function ExpiryBanner({ onAnnounce }: { onAnnounce?: (text: string) => void } = {}) {
   const { authenticated, method, expiresInSeconds, refresh } = useAuth();
   const { remainingSeconds, warning } = useSessionClockValue();
   const [dismissed, setDismissed] = useState<ReadonlySet<Threshold>>(new Set());
   const [showCommand, setShowCommand] = useState(false);
   const [verifying, setVerifying] = useState(false);
-  const [announcement, setAnnouncement] = useState("");
+  const [ownAnnouncement, setAnnouncement] = useState("");
+  const announce = onAnnounce ?? setAnnouncement;
   const lastAnnounced = useRef<Threshold | null>(null);
   const hiddenAt = useRef<number | null>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
@@ -56,12 +57,12 @@ export function ExpiryBanner() {
     if (verifying) return;
     if (threshold !== null && threshold !== lastAnnounced.current) {
       lastAnnounced.current = threshold;
-      setAnnouncement(SPOKEN[threshold]);
+      announce(SPOKEN[threshold]);
     } else if (threshold === null && warning === "none" && lastAnnounced.current !== null && authenticated && live !== undefined) {
       lastAnnounced.current = null;
-      setAnnouncement(`Session extended until ${clockTime(expiryDate(live))}`);
+      announce(`Session extended until ${clockTime(expiryDate(live))}`);
     }
-  }, [threshold, warning, verifying, authenticated, live]);
+  }, [threshold, warning, verifying, authenticated, live, announce]);
 
   const visible = threshold !== null && !verifying && !dismissed.has(threshold);
 
@@ -86,9 +87,11 @@ export function ExpiryBanner() {
 
   return (
     <>
-      <div className={visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-testid="expiry-announcer">
-        {announcement}
-      </div>
+      {!onAnnounce && (
+        <div className={visuallyHidden} role="status" aria-live="polite" aria-atomic="true" data-testid="expiry-announcer">
+          {ownAnnouncement}
+        </div>
+      )}
       {visible && threshold !== null && live !== undefined && (
         <div ref={bannerRef} className={styles.banner} data-testid="expiry-banner">
           <div className={styles.headline}>

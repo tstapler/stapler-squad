@@ -22,7 +22,7 @@ import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { UpdateBadge } from "@/components/changelog/UpdateBadge";
 import { ConnectionIndicator } from "@/components/layout/ConnectionIndicator";
-import { AuthIndicator } from "@/components/layout/AuthIndicator";
+import { AuthIndicator } from "@/components/layout/LazyAuthIndicator";
 import { ApprovalDrawer } from "@/components/sessions/ApprovalDrawer";
 import * as styles from "./Header.css";
 

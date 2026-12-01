@@ -112,6 +112,9 @@ filegroup(
         "//server/integrations/contractarchive:go_sources",
         "//server/interceptors:go_sources",
         "//server/mcp:go_sources",
+        "//server/mcp/backlogtools:go_sources",
+        "//server/mcp/internal/mcptest:go_sources",
+        "//server/mcp/mcpkit:go_sources",
         "//server/middleware:go_sources",
         "//server/notifications:go_sources",
         "//server/protocol:go_sources",
@@ -326,8 +329,11 @@ filegroup(
     ],
     visibility = [
         "//server/deliverygate:__pkg__",
+        "//server/mcp:__pkg__",
         "//server/services:__pkg__",
+        "//server/services/notify:__pkg__",
         "//session:__pkg__",
+        "//session/markerstore:__pkg__",
         "//tools/ci/guardpaths:__pkg__",
     ],
 )

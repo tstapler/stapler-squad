@@ -58,7 +58,7 @@ describe("RootShell", () => {
     expect(main).not.toContainElement(screen.getByTestId("notification-panel"));
   });
 
-  it("RootShell_should_MountBannerAndOverlayOnce_When_SharedAuthMockProvided", () => {
+  it("RootShell_should_MountBannerAndOverlayOnce_When_SharedAuthMockProvided", async () => {
     markSessionAuthenticated();
     const { unmount } = render(<RootShell><span>child</span></RootShell>);
     expect(screen.getByTestId("expiry-announcer")).toBeInTheDocument();
@@ -68,7 +68,7 @@ describe("RootShell", () => {
       runSessionExpired("expired", "/", jest.fn());
     });
 
-    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    expect(await screen.findAllByRole("alertdialog", {}, { timeout: 5000 })).toHaveLength(1);
     unmount();
     markSessionAuthenticated();
     const fallback = jest.fn();

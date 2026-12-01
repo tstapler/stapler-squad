@@ -9,7 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/git"
-	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // PreviewDestinationPath computes where a session's checkout/worktree would land
@@ -24,13 +24,13 @@ func (h *Handler) PreviewDestinationPath(
 
 	switch req.Msg.Mode {
 	case "github_url":
-		ref, err := instancepkg.ParseGitHubURLWithHosts(req.Msg.Input, h.EnterpriseHosts(cfg))
+		ref, err := repopath.ParseGitHubURLWithHosts(req.Msg.Input, h.EnterpriseHosts(cfg))
 		if err != nil {
 			return connect.NewResponse(&sessionv1.PreviewDestinationPathResponse{
 				UnresolvedReason: "not a recognized GitHub URL",
 			}), nil
 		}
-		path := instancepkg.DefaultRepoPathManager.GetRepoPath(ref)
+		path := repopath.DefaultRepoPathManager.GetRepoPath(ref)
 		return connect.NewResponse(&sessionv1.PreviewDestinationPathResponse{
 			Path:    path,
 			IsExact: true,

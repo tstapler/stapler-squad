@@ -1,6 +1,7 @@
 package markerstore
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,19 +15,21 @@ import (
 func TestFlowMarkerWriter_should_NotBeReachableFromMCP_When_ServerMcpScanned(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join("..", "..", "server", "mcp")
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	scanned := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
+	scanned := map[string]bool{}
+	require.NoError(t, filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := os.ReadFile(path)
 		require.NoError(t, err)
-		scanned++
-		require.NotContains(t, string(b), "RecordFlowMarker", e.Name())
-		require.NotContains(t, string(b), "FlowMarker", e.Name())
-		require.NotContains(t, string(b), "ManualNudge", e.Name())
+		scanned[filepath.Base(filepath.Dir(path))] = true
+		require.NotContains(t, string(b), "RecordFlowMarker", path)
+		require.NotContains(t, string(b), "FlowMarker", path)
+		require.NotContains(t, string(b), "ManualNudge", path)
+		return nil
+	}))
+	// A leaf missing here is missing from this test's Bazel data, which would pass vacuously.
+	for _, pkg := range []string{"mcp", "backlogtools", "mcpkit"} {
+		require.True(t, scanned[pkg], "no source scanned in %s", pkg)
 	}
-	require.Positive(t, scanned)
 }

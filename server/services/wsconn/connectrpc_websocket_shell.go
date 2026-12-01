@@ -382,6 +382,7 @@ func handleShellScrollbackRequest(p shellStreamParams, req *sessionv1.Scrollback
 	startLine := fmt.Sprintf("-%d", offset+uint64(limit))
 	endLine := fmt.Sprintf("-%d", offset+1)
 	result, sbErr := scrollbackResultForRequest(scrollbackRequestParams{
+		flags:           p.flags,
 		writer:          p.writer,
 		instance:        p.instance,
 		subscriberCount: -1,
@@ -402,6 +403,7 @@ func handleShellScrollbackRequest(p shellStreamParams, req *sessionv1.Scrollback
 	}
 
 	sbResp := buildScrollbackResponse(p.sessionID, p.shellID, result.Content, offset, limit)
+	sbResp.GetScrollbackResponse().TooManyViewers = result.TooManyViewers
 	if respBytes, merr := proto.Marshal(sbResp); merr != nil {
 		log.Error("[streamShellViaControlMode] failed to marshal scrollback response", "session", p.sessionID, "shell", p.shellID, "err", merr)
 	} else {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -363,9 +364,9 @@ func (i *Instance) GetStatusIconForType() string {
 // Reads through Snapshot() rather than the raw fields: setGitHubResolutionLocked
 // writes these under i.mu from the actor goroutine, so an unguarded read here
 // races it exactly like the pre-fix GetEffectiveRootDir did (backlog 10fc3913).
-func (i *Instance) GitHub() GitHubMetadataView {
+func (i *Instance) GitHub() repopath.GitHubMetadataView {
 	gh := i.Snapshot().GitHub
-	return GitHubMetadataView{
+	return repopath.GitHubMetadataView{
 		PRNumber:       gh.GitHubPRNumber,
 		PRURL:          gh.GitHubPRURL,
 		Owner:          gh.GitHubOwner,

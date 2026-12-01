@@ -166,11 +166,11 @@ describe("Header auth chip", () => {
   });
 
   // jsdom has no media queries; the breakpoint rules are covered by the Playwright specs.
-  it("Header_should_ShowChipAbove768AndKeepAccountEntry_When_Widths768To900", () => {
+  it("Header_should_ShowChipAbove768AndKeepAccountEntry_When_Widths768To900", async () => {
     mockAuth = signedIn();
     render(<Header />);
 
-    expect(screen.getByRole("button", { name: /Open account menu/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Open account menu/ }, { timeout: 5000 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Open account menu/ }));
     expect(within(screen.getByRole("group", { name: "Session" })).getByRole("link", { name: "Account" })).toHaveAttribute("href", "/account");
     const navAccount = within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Account" });

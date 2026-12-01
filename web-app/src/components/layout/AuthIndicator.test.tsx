@@ -217,7 +217,7 @@ describe("AuthIndicator menu", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Session ends soon. Show sign-in command" }));
 
-    expect(screen.getByTestId("chip-command")).toBeInTheDocument();
+    expect(await screen.findByTestId("chip-command", {}, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it("AuthIndicator_should_CallLogoutOnce_When_SignOutChosen", async () => {

@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 describe("live region inventory (UX-67, Jest half)", () => {
-  it("ux67_should_HaveOnlyListedLiveRegionsAndNoTickingText_When_12MinutePass", () => {
+  it("ux67_should_HaveOnlyListedLiveRegionsAndNoTickingText_When_12MinutePass", async () => {
     jest.useFakeTimers();
     try {
       mockAuth = signedInAuth({ expiresInSeconds: 700 });
@@ -51,6 +51,7 @@ describe("live region inventory (UX-67, Jest half)", () => {
 
       expect(announcements).toEqual(["Session ends in 10 minutes", "Session ends in 2 minutes"]);
       fireEvent.click(screen.getByRole("button", { name: "Show sign-in command" }));
+      await screen.findByTestId("copy-status", {}, { timeout: 5000 });
       expect(regionIds()).toEqual(["copy-status", "expiry-announcer"]);
       expect(screen.getByTestId("copy-status")).toBeEmptyDOMElement();
     } finally {
@@ -58,7 +59,7 @@ describe("live region inventory (UX-67, Jest half)", () => {
     }
   });
 
-  it("ux67_should_ListLoginAndOverlayRegions_When_EachSurfaceRenders", () => {
+  it("ux67_should_ListLoginAndOverlayRegions_When_EachSurfaceRenders", async () => {
     mockAuth = tokenModeAuth();
     const login = renderWithNav(<LoginPage />);
     expect(regionIds()).toEqual(["check-status", "copy-status"]);
@@ -69,6 +70,7 @@ describe("live region inventory (UX-67, Jest half)", () => {
     act(() => {
       runSessionExpired("expired", "/x", jest.fn());
     });
+    await screen.findByTestId("overlay-command", {}, { timeout: 5000 });
     expect(regionIds()).toEqual(["copy-status", "overlay-check-status"]);
   });
 

@@ -48,18 +48,18 @@ beforeEach(() => {
 afterEach(() => reload.mockRestore());
 
 describe("SessionExpiredOverlay", () => {
-  it("SessionExpiredOverlay_should_OpenAndKeepDraft_When_401OnInteractivePage", () => {
+  it("SessionExpiredOverlay_should_OpenAndKeepDraft_When_401OnInteractivePage", async () => {
     render(<Page />);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(screen.getByTestId("page")).not.toHaveAttribute("inert");
 
     expire();
 
-    expect(dialog()).toHaveAccessibleName(/^Your session ended at \d/);
+    expect(await screen.findByRole("alertdialog", {}, { timeout: 5000 })).toHaveAccessibleName(/^Your session ended at \d/);
     expect(dialog()).toHaveAttribute("aria-modal", "true");
     expect(screen.getByRole("heading", { level: 2 })).toHaveFocus();
     expect(screen.getByLabelText("Omnibar")).toHaveValue("fix login bug");
-    expect(screen.getByTestId("overlay-command")).toBeInTheDocument();
+    expect(await screen.findByTestId("overlay-command", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
     expect(fallback).not.toHaveBeenCalled();
     expect(assignedLocations).toEqual([]);

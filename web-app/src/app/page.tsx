@@ -25,7 +25,8 @@ import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
 import { WindowTabStrip, type WindowTabStripHandle } from "@/components/window/WindowTabStrip";
 import { WindowKeepAliveHost, type WindowRenderContext } from "@/components/pane/WindowKeepAliveHost";
 import { ConnectingPlaceholder } from "@/components/window/ConnectingPlaceholder";
-import { getAllLeaves } from "@/lib/pane/paneUtils";
+import { getAllLeaves, getMountedLeaves } from "@/lib/pane/paneUtils";
+import { useViewport } from "@/components/providers/ViewportProvider";
 import { useWindowsController } from "@/lib/window/useWindowsController";
 import { WindowHostSlot, useWindowsContext, type WindowHostInputs } from "@/lib/window/WindowsProvider";
 import {
@@ -239,14 +240,17 @@ function HomeContent() {
     (sessionId: string) => paneSessionsRef.current.find((s) => s.id === sessionId)?.title,
     []
   );
+  const { isMobile, isFoldable } = useViewport();
+  const isNarrow = isMobile || isFoldable;
+  // Only mounted panes ever publish a connection status; waiting on the rest never ends.
   const connectingSessionsFor = useCallback(
-    (root: Parameters<typeof getAllLeaves>[0]) =>
-      getAllLeaves(root).flatMap((leaf) =>
+    ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
+      getMountedLeaves(root, focusedPaneId, isNarrow).flatMap((leaf) =>
         leaf.viewKind === "session-detail" && leaf.sessionId
           ? [{ id: leaf.sessionId, title: getSessionTitle(leaf.sessionId) ?? leaf.sessionId.slice(0, 8) }]
           : [],
       ),
-    [getSessionTitle]
+    [getSessionTitle, isNarrow]
   );
   useShortcut("window.overview", {
     key: "o",
@@ -655,7 +659,7 @@ function HomeContent() {
   ]);
 
   const renderConnecting = (w: NamedWindow, { active }: { active: boolean }) => (
-    <ConnectingPlaceholder sessions={connectingSessionsFor(w.paneState.root)} active={active} />
+    <ConnectingPlaceholder sessions={connectingSessionsFor(w.paneState)} active={active} />
   );
   const renderWindow = (w: NamedWindow, { active, externalAssign }: WindowRenderContext<typeof externalSessionAssign>) =>
     lookup && active ? (

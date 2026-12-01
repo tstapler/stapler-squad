@@ -6,6 +6,7 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // diagnoseCallerCheck resolves whether a caller session UUID is a dispatched
@@ -39,14 +40,14 @@ func denyIfDiagnoseCaller(ctx context.Context, check diagnoseCallerCheck, toolNa
 	if check == nil {
 		return nil
 	}
-	callerUUID, ok := sessionUUIDFromContext(ctx)
+	callerUUID, ok := mcpkit.SessionUUIDFromContext(ctx)
 	if !ok {
 		return nil
 	}
 	if !check(ctx, callerUUID) {
 		return nil
 	}
-	return errResult(ErrPermissionDenied,
+	return mcpkit.ErrResult(mcpkit.ErrPermissionDenied,
 		fmt.Sprintf("%s is not available to a Diagnose & Nudge session", toolName),
 		diagnoseRestrictedRemediation)
 }

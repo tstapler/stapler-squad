@@ -6,6 +6,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 // TurnEndSink persists a turn-end fact; it never writes the acked episode.
@@ -25,7 +26,7 @@ func (i *Instance) SetTurnEndSink(sink TurnEndSink) {
 }
 
 // SetEventRecorder sets the event recorder at registration; nil keeps the no-op default.
-func (i *Instance) SetEventRecorder(r SessionEventRecorder) {
+func (i *Instance) SetEventRecorder(r sessionevents.SessionEventRecorder) {
 	i.collabMu.Lock()
 	i.eventRecorder = r
 	i.collabMu.Unlock()
@@ -43,10 +44,10 @@ func isNilInterface(v any) bool {
 	return false
 }
 
-func (i *Instance) collaborators() (TurnEndSink, SessionEventRecorder) {
+func (i *Instance) collaborators() (TurnEndSink, sessionevents.SessionEventRecorder) {
 	i.collabMu.RLock()
 	defer i.collabMu.RUnlock()
-	return i.turnEndSink, OrNoopRecorder(i.eventRecorder)
+	return i.turnEndSink, sessionevents.OrNoopRecorder(i.eventRecorder)
 }
 
 // RecordTurnEnd stores the turn-end fact and touches activity under i.mu, then, after
@@ -56,7 +57,7 @@ func (i *Instance) RecordTurnEnd(text string, source domain.TurnEndSource) {
 	title, err := sendSyncValue(i, func(s *instanceState) (string, error) {
 		s.inst.mu.Lock()
 		s.inst.TurnEnded = turn
-		s.inst.touchLocked(SessionEventTurnEnded, turn.At)
+		s.inst.touchLocked(sessionevents.SessionEventTurnEnded, turn.At)
 		snap := BuildSnapshot(s.inst)
 		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)

@@ -119,9 +119,10 @@ describe("DrawerNav", () => {
   describe("auth chip (real AuthIndicator, only useAuth mocked)", () => {
     const chip = () => screen.queryByRole("button", { name: /Open account menu/ });
 
-    it("DrawerNav_should_ShowChipInFooter_When_SignedIn", () => {
+    it("DrawerNav_should_ShowChipInFooter_When_SignedIn", async () => {
       mockAuth = makeAuthContextValue({ authEnabled: true, authenticated: true, hasLoaded: true, method: "local_code", expiresInSeconds: 2520 });
       render(<DrawerNav />);
+      await screen.findByRole("button", { name: /Open account menu/ }, { timeout: 5000 });
       expect(screen.getByTestId("auth-chip-slot")).toContainElement(chip());
     });
 

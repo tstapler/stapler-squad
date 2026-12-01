@@ -7,7 +7,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AlertTriangle, Clock, Lock } from "lucide-react";
 import { AppLink } from "@/components/ui/AppLink";
 import { Tooltip } from "@/components/ui/Tooltip";
-import { SignInCommand } from "@/components/auth/SignInCommand";
+import { SignInCommand } from "@/components/auth/SignInCommandLazy";
 import { useSignOut } from "@/components/auth/useSignOut";
 import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
 import {

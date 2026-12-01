@@ -36,6 +36,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -318,7 +319,7 @@ func TestResolveSessionPath_should_FallBackToDirectory_When_RepoIsNotGitManaged(
 
 	require.NoError(t, err)
 	assert.False(t, useWorktree)
-	resolved, resolveErr := instance.ResolveSessionPath(repoPath)
+	resolved, resolveErr := repopath.ResolveSessionPath(repoPath)
 	require.NoError(t, resolveErr)
 	assert.Equal(t, resolved, path)
 }
@@ -1505,7 +1506,7 @@ func TestAutoReopenAfterFailedReview_RepeatedFailureThreeTimes_ParksAfterEscalat
 // session would "discover the verdict on its own next poll." That theory had
 // no implementation behind it: request_review is the only tool available to
 // a work session, and its own precondition hardcodes ExpectedStatus:
-// in_progress (server/mcp/tools_backlog.go) — so the live work session could
+// in_progress (server/mcp/backlogtools/tools_backlog.go) — so the live work session could
 // never make forward progress, no matter how many times it fixed the noted
 // gaps and called request_review again. It failed identically forever with
 // "concurrent modification detected: expected status \"in_progress\", got
@@ -1636,7 +1637,7 @@ func TestAutoReopenAfterFailedReview_MapMissButTmuxAlive_ReusesInsteadOfRespawni
 
 // TestAutoReopenAfterFailedReview_CalledTwiceForSameItem_SecondCallFailsHarmlessly
 // is the regression guard for BUG-047 acceptance criterion 1: submit_review_verdict's
-// eager review->in_progress transition (server/mcp/tools_backlog.go) and
+// eager review->in_progress transition (server/mcp/backlogtools/tools_backlog.go) and
 // BacklogLifecycleListener.handleReviewSessionExited both call into
 // AutoReopenAfterFailedReview for the same item — the eager path fires first, at
 // verdict-submission time, and if the review session goes on to exit normally
@@ -1775,7 +1776,7 @@ func TestNotifyLikelyFlaky_should_notMarkStuck_When_NeitherPredicateFires(t *tes
 
 // TestAutoReopenAfterFailedReview_NoActiveWorkSession_SpawnsNewOne is
 // acceptance criterion 2's core regression guard: when submit_review_verdict's
-// eager transition (server/mcp/tools_backlog.go) fires for a FAIL/PARTIAL/
+// eager transition (server/mcp/backlogtools/tools_backlog.go) fires for a FAIL/PARTIAL/
 // UNVERIFIABLE verdict and no work session is currently active for the item —
 // e.g. the original work session already exited after calling request_review —
 // AutoReopenAfterFailedReview must both transition the item back to

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -17,7 +18,7 @@ func newRedactionHandlers(t *testing.T, sessionID, output string) *terminalHandl
 	mgr := makeScrollbackMgr(t)
 	require.NoError(t, mgr.AppendOutput(sessionID, []byte(output)))
 	return &terminalHandlers{
-		store:      &stubStore{instances: []*instance.Instance{{Title: sessionID}}},
+		store:      &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
 		scrollback: mgr,
 		writeLim:   newTokenBucket(10, 10),
 	}
@@ -27,9 +28,9 @@ func TestReadSessionOutput_should_RedactProofValue(t *testing.T) {
 	t.Parallel()
 	th := newRedactionHandlers(t, "s1", "before\nX-Stapler-Session-Proof: "+redactionTestProof+"\nafter\n")
 
-	res, err := th.readSessionOutput(context.Background(), makeToolReq(map[string]interface{}{"session_id": "s1"}))
+	res, err := th.readSessionOutput(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "s1"}))
 	require.NoError(t, err)
-	out, _ := parseResult(t, res)["output"].(string)
+	out, _ := mcptest.ParseResult(t, res)["output"].(string)
 
 	assert.NotContains(t, out, redactionTestProof)
 	assert.Contains(t, out, "X-Stapler-Session-Proof: [redacted-proof]")
@@ -40,11 +41,11 @@ func TestWaitForOutput_should_RedactProofInMatchedLineAndOutput(t *testing.T) {
 	t.Parallel()
 	th := newRedactionHandlers(t, "s2", "noise\ncat result "+redactionTestProof+" end\n")
 
-	res, err := th.waitForOutput(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := th.waitForOutput(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "s2", "pattern": "cat result", "timeout_seconds": float64(5),
 	}))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 
 	assert.Equal(t, true, m["matched"])
 	line, _ := m["matched_line"].(string)

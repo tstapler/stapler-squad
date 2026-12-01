@@ -12,6 +12,8 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -40,12 +42,12 @@ func setupDiagnoseSession(t *testing.T, storage *session.Storage) (itemID, sessi
 }
 
 func TestSubmitDiagnosisResult_should_RecordActivityNote_When_CallerIsDiagnoseRole(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := setupDiagnoseSession(t, storage)
 	dh := &diagnoseHandlers{storage: storage}
-	ctx := WithSessionUUID(context.Background(), sessUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": itemID,
 		"outcome": "BUG_FILED",
 		"summary": "Found a tmux session collision, filed as X.",
@@ -70,15 +72,15 @@ func TestSubmitDiagnosisResult_should_RecordActivityNote_When_CallerIsDiagnoseRo
 // leaving the generic, uninformative "Session Completed" push as the only
 // signal a completed dispatch ever produces.
 func TestSubmitDiagnosisResult_should_PublishItemLinkedNotification_When_EventBusWired(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := setupDiagnoseSession(t, storage)
 	bus := events.NewEventBus(10)
 	dh := &diagnoseHandlers{storage: storage, eventBus: bus}
-	ctx := WithSessionUUID(context.Background(), sessUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
 	eventsCh, _ := bus.Subscribe(ctx)
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": itemID,
 		"outcome": "BUG_FILED",
 		"summary": "Found a tmux session collision, filed as X.",
@@ -101,12 +103,12 @@ func TestSubmitDiagnosisResult_should_PublishItemLinkedNotification_When_EventBu
 }
 
 func TestSubmitDiagnosisResult_should_RejectWrongRole_When_CallerIsWorkSession(t *testing.T) {
-	storage := newTestBacklogStorage(t)
-	itemID, sessUUID := setupReviewSession(t, storage) // review role, not diagnose
+	storage := mcptest.NewTestBacklogStorage(t)
+	itemID, sessUUID := mcptest.SetupReviewSession(t, storage) // review role, not diagnose
 	dh := &diagnoseHandlers{storage: storage}
-	ctx := WithSessionUUID(context.Background(), sessUUID)
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
 
-	req := makeToolReq(map[string]interface{}{
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id": itemID,
 		"outcome": "NOTE_ONLY",
 		"summary": "inconclusive",
@@ -114,10 +116,10 @@ func TestSubmitDiagnosisResult_should_RejectWrongRole_When_CallerIsWorkSession(t
 
 	result, err := dh.submitDiagnosisResult(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool), "a review-role session must not be able to submit a diagnosis result")
 	errObj := m["error"].(map[string]interface{})
-	assert.Equal(t, ErrPermissionDenied, errObj["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 }
 
 // TestNudgeSession_should_Refuse_When_NudgeCapAlreadyReached is AC4's direct
@@ -140,8 +142,8 @@ func TestNudgeSession_should_Refuse_When_NudgeCapAlreadyReached(t *testing.T) {
 	require.NoError(t, err)
 
 	dh := &diagnoseHandlers{storage: storage}
-	reqCtx := WithSessionUUID(ctx, sessUUID)
-	req := makeToolReq(map[string]interface{}{
+	reqCtx := mcpkit.WithSessionUUID(ctx, sessUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id":      itemID,
 		"session_id":   uuid.New().String(),
 		"stuck_reason": string(domain.StuckReasonBouncing),
@@ -150,10 +152,10 @@ func TestNudgeSession_should_Refuse_When_NudgeCapAlreadyReached(t *testing.T) {
 
 	result, err := dh.nudgeSession(reqCtx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool), "nudge must be refused once the cap is reached")
 	errObj := m["error"].(map[string]interface{})
-	assert.Equal(t, ErrPermissionDenied, errObj["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 }
 
 // TestNudgeSession_should_Refuse_When_FeatureFlagDisabled is AC3's direct
@@ -166,12 +168,12 @@ func TestNudgeSession_should_Refuse_When_NudgeCapAlreadyReached(t *testing.T) {
 // PERMISSION_DENIED code.
 func TestNudgeSession_should_Refuse_When_FeatureFlagDisabled(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := setupDiagnoseSession(t, storage)
 
 	dh := &diagnoseHandlers{storage: storage, live: nil}
-	ctx := WithSessionUUID(context.Background(), sessUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id":      itemID,
 		"session_id":   uuid.New().String(),
 		"stuck_reason": string(domain.StuckReasonBouncing),
@@ -180,10 +182,10 @@ func TestNudgeSession_should_Refuse_When_FeatureFlagDisabled(t *testing.T) {
 
 	result, err := dh.nudgeSession(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool), "nudge must be refused while diagnose_nudge_enabled is off")
 	errObj := m["error"].(map[string]interface{})
-	assert.Equal(t, ErrPermissionDenied, errObj["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 	assert.Equal(t, diagnoseNudgeDisabledMessage, errObj["message"], "must be refused specifically by the kill switch, not the (also-true) not-live path")
 }
 
@@ -193,7 +195,7 @@ func TestNudgeSession_should_Refuse_When_FeatureFlagDisabled(t *testing.T) {
 // item-level cap/cooldown (checkNudgeCapForWrite) — a single dispatch whose
 // LLM retries after an ambiguous MCP response must not get a second write.
 func TestClaimNudgeAttemptForWrite_RefusesSecondAttempt(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	_, sessUUID := setupDiagnoseSession(t, storage)
 	dh := &diagnoseHandlers{storage: storage}
 	ctx := context.Background()
@@ -203,22 +205,22 @@ func TestClaimNudgeAttemptForWrite_RefusesSecondAttempt(t *testing.T) {
 
 	secondRes := dh.claimNudgeAttemptForWrite(ctx, sessUUID)
 	require.NotNil(t, secondRes, "a second attempt from the same dispatched session must be refused")
-	m := parseResult(t, secondRes)
+	m := mcptest.ParseResult(t, secondRes)
 	assert.False(t, m["success"].(bool))
 	errObj := m["error"].(map[string]interface{})
-	assert.Equal(t, ErrPermissionDenied, errObj["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, errObj["code"])
 	assert.Equal(t, diagnoseNudgeAlreadyAttemptedMessage, errObj["message"])
 }
 
 func TestNudgeSession_should_Refuse_When_TargetSessionNotLive(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
 	require.NoError(t, config.LoadConfig().SetFeatureFlag(config.DiagnoseNudgeFeatureFlag, true))
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := setupDiagnoseSession(t, storage)
 
 	dh := &diagnoseHandlers{storage: storage, live: nil}
-	ctx := WithSessionUUID(context.Background(), sessUUID)
-	req := makeToolReq(map[string]interface{}{
+	ctx := mcpkit.WithSessionUUID(context.Background(), sessUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{
 		"item_id":      itemID,
 		"session_id":   uuid.New().String(),
 		"stuck_reason": string(domain.StuckReasonBouncing),
@@ -227,10 +229,10 @@ func TestNudgeSession_should_Refuse_When_TargetSessionNotLive(t *testing.T) {
 
 	result, err := dh.nudgeSession(ctx, req)
 	require.NoError(t, err)
-	m := parseResult(t, result)
+	m := mcptest.ParseResult(t, result)
 	require.False(t, m["success"].(bool), "nudge must be refused with no live-instance lookup available")
 	errObj := m["error"].(map[string]interface{})
-	assert.Equal(t, ErrSessionNotFound, errObj["code"])
+	assert.Equal(t, mcpkit.ErrSessionNotFound, errObj["code"])
 }
 
 // NDG-12: the gate now honours ctx, so a cancelled request ctx reaches
@@ -238,7 +240,7 @@ func TestNudgeSession_should_Refuse_When_TargetSessionNotLive(t *testing.T) {
 // internal error with no write, not as a "not idle" or permission refusal.
 func TestWriteNudge_CancelledRequestCtx_ClassifiedCleanly(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	pm := &recordingPM{}
 	target := instance.NewStartedInstanceForTest(t, "nudge-cancel-target", pm)
 	live := &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{"target-1": target}}
@@ -250,8 +252,8 @@ func TestWriteNudge_CancelledRequestCtx_ClassifiedCleanly(t *testing.T) {
 
 	require.NotNil(t, res)
 	assert.Nil(t, got)
-	errObj := parseResult(t, res)["error"].(map[string]interface{})
-	assert.Equal(t, ErrInternalError, errObj["code"])
+	errObj := mcptest.ParseResult(t, res)["error"].(map[string]interface{})
+	assert.Equal(t, mcpkit.ErrInternalError, errObj["code"])
 	assert.Contains(t, errObj["message"], "context canceled")
 	assert.NotContains(t, errObj["message"], "not idle")
 	assert.Empty(t, pm.writes())
@@ -274,8 +276,8 @@ func TestResetRemediation_should_ReArmParkedRow_ThenRefuseDuringCooldown(t *test
 	require.NoError(t, err)
 
 	dh := &diagnoseHandlers{storage: storage}
-	reqCtx := WithSessionUUID(ctx, sessUUID)
-	req := makeToolReq(map[string]interface{}{"item_id": itemID, "stuck_reason": string(reason)})
+	reqCtx := mcpkit.WithSessionUUID(ctx, sessUUID)
+	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "stuck_reason": string(reason)})
 
 	first := mustCall(t, dh.resetRemediation, reqCtx, req)
 	require.False(t, first.IsError, "first re-arm of a parked row must succeed: %+v", first.Content)
@@ -292,33 +294,33 @@ func TestResetRemediation_should_ReArmParkedRow_ThenRefuseDuringCooldown(t *test
 	require.True(t, found, "the stuck row must still be open after a reset")
 
 	// The re-arm is charged against the shared nudge cap, so it cannot loop.
-	m := parseResult(t, mustCall(t, dh.resetRemediation, reqCtx, req))
+	m := mcptest.ParseResult(t, mustCall(t, dh.resetRemediation, reqCtx, req))
 	require.False(t, m["success"].(bool), "an immediate second re-arm must hit the cooldown")
-	assert.Equal(t, ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
 }
 
 func TestResetRemediation_should_RefuseReasonsThatNeedAHuman(t *testing.T) {
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	itemID, sessUUID := setupDiagnoseSession(t, storage)
 	dh := &diagnoseHandlers{storage: storage}
 
 	for _, reason := range []domain.StuckReason{domain.StuckReasonReworkCap, domain.StuckReasonBounceCapExhausted, domain.StuckReasonPlanNotApproved} {
-		req := makeToolReq(map[string]interface{}{"item_id": itemID, "stuck_reason": string(reason)})
-		m := parseResult(t, mustCall(t, dh.resetRemediation, WithSessionUUID(context.Background(), sessUUID), req))
+		req := mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "stuck_reason": string(reason)})
+		m := mcptest.ParseResult(t, mustCall(t, dh.resetRemediation, mcpkit.WithSessionUUID(context.Background(), sessUUID), req))
 		require.False(t, m["success"].(bool), reason)
-		assert.Equal(t, ErrInvalidArgument, m["error"].(map[string]interface{})["code"], reason)
+		assert.Equal(t, mcpkit.ErrInvalidArgument, m["error"].(map[string]interface{})["code"], reason)
 	}
 }
 
 func TestResetRemediation_should_RejectWrongRole(t *testing.T) {
-	storage := newTestBacklogStorage(t)
-	itemID, sessUUID := setupReviewSession(t, storage)
+	storage := mcptest.NewTestBacklogStorage(t)
+	itemID, sessUUID := mcptest.SetupReviewSession(t, storage)
 	dh := &diagnoseHandlers{storage: storage}
-	req := makeToolReq(map[string]interface{}{"item_id": itemID, "stuck_reason": string(domain.StuckReasonBouncing)})
+	req := mcptest.MakeToolReq(map[string]interface{}{"item_id": itemID, "stuck_reason": string(domain.StuckReasonBouncing)})
 
-	m := parseResult(t, mustCall(t, dh.resetRemediation, WithSessionUUID(context.Background(), sessUUID), req))
+	m := mcptest.ParseResult(t, mustCall(t, dh.resetRemediation, mcpkit.WithSessionUUID(context.Background(), sessUUID), req))
 	require.False(t, m["success"].(bool))
-	assert.Equal(t, ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
+	assert.Equal(t, mcpkit.ErrPermissionDenied, m["error"].(map[string]interface{})["code"])
 }
 
 func mustCall(t *testing.T, h func(context.Context, mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error), ctx context.Context, req mcpgo.CallToolRequest) *mcpgo.CallToolResult {
