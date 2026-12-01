@@ -1,7 +1,8 @@
-// @feature auth:token-mode, auth:sign-in-steps, auth:header-indicator, auth:more-sheet-row
+// @feature auth:sign-in-steps, auth:header-indicator, auth:more-sheet-row
 /**
  * Viewport, axe, layout-shift and computed-style criteria for the token-mode surfaces (validation
- * amendment to plan Story 1.4.2): UX-02, 10, 24, 31, 33, 35, 51, 56, 64, 65, 66, 68. Shares the
+ * amendment to plan Story 1.4.2): UX-02, 10, 24, 31, 33, 35, 51, 56, 64, 65, 66, 68. The chip lives in the
+ * DrawerNav footer (above 768px); the specs also guard that it does not cover pane header actions. Shares the
  * opt-in require_local_auth server helper with auth-token-mode.spec.ts, one server per file.
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -11,6 +12,8 @@ import { dismissTours, signInThroughLink, startTokenModeServer } from './helpers
 
 const SERVER_BOOT_TIMEOUT_MS = 240_000;
 const TEST_TIMEOUT_MS = 120_000;
+const FIRST_PAINT_TIMEOUT_MS = 15_000;
+const MIN_NON_TEXT_CONTRAST = 3;
 const MIN_TEXT_CONTRAST = 4.5;
 const PHONE_TARGET_PX = 44;
 const CHIP_HEIGHT_PX = 32;
@@ -18,9 +21,9 @@ const MAX_CLS = 0.01;
 /** The global reduced-motion reset clamps durations to 0.00001s rather than 0. */
 const MOTION_EPSILON_S = 0.001;
 
-/** Effective text/background contrast of the first element matching `selector`, compositing translucent backgrounds. */
-async function textContrast(page: Page, selector: string): Promise<{ ratio: number; opacity: number }> {
-  return page.locator(selector).first().evaluate((el) => {
+/** Effective foreground (`color` or `outlineColor`) over background contrast of the first element matching `selector`, compositing translucent backgrounds. */
+async function textContrast(page: Page, selector: string, colorProp: 'color' | 'outlineColor' = 'color'): Promise<{ ratio: number; opacity: number }> {
+  return page.locator(selector).first().evaluate((el, prop) => {
     const parse = (c: string): [number, number, number, number] => {
       const m = c.match(/rgba?\(([^)]+)\)/);
       if (!m) return [0, 0, 0, 1];
@@ -39,11 +42,11 @@ async function textContrast(page: Page, selector: string): Promise<{ ratio: numb
       if (c[3] >= 1) break;
     }
     for (const [r, g, b, a] of stack.reverse()) bg = [r * a + bg[0] * (1 - a), g * a + bg[1] * (1 - a), b * a + bg[2] * (1 - a)];
-    const fg = parse(getComputedStyle(el).color);
+    const fg = parse(getComputedStyle(el)[prop]);
     const fgOver = [fg[0] * fg[3] + bg[0] * (1 - fg[3]), fg[1] * fg[3] + bg[1] * (1 - fg[3]), fg[2] * fg[3] + bg[2] * (1 - fg[3])];
     const [hi, lo] = [lum(fgOver), lum(bg)].sort((a, b) => b - a);
     return { ratio: (hi + 0.05) / (lo + 0.05), opacity: Number(getComputedStyle(el).opacity) };
-  });
+  }, colorProp);
 }
 
 async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
@@ -73,7 +76,7 @@ test.describe('token mode a11y and layout', () => {
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto(loginUrl());
     const command = page.getByTestId('signin-command');
-    await expect(command).toBeVisible();
+    await expect(command).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     await expect(command).toHaveAttribute('tabindex', '0');
     expect(await assertReflow(page)).toEqual([]);
     expect(await command.textContent()).not.toMatch(/Bearer|[0-9a-f]{32,}/i);
@@ -82,7 +85,7 @@ test.describe('token mode a11y and layout', () => {
   test('ux10_should_ShowPhoneLineAndMin44Buttons_When_Viewport375', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
     await page.goto(loginUrl());
-    await expect(page.getByTestId('phone-hint')).toContainText('On a phone?');
+    await expect(page.getByTestId('phone-hint')).toContainText('On a phone?', { timeout: FIRST_PAINT_TIMEOUT_MS });
     for (const name of ['Copy command', 'Check again', 'Open link']) {
       const box = await page.getByRole('button', { name }).boundingBox();
       expect(box?.height, `${name} height`).toBeGreaterThanOrEqual(PHONE_TARGET_PX);
@@ -100,19 +103,19 @@ test.describe('token mode a11y and layout', () => {
       }).observe({ type: 'layout-shift', buffered: true });
     });
     await signInThroughLink(page, server);
-    await expect(page.getByRole('button', { name: 'More navigation options' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'More navigation options' })).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     await page.getByRole('button', { name: 'More navigation options' }).click();
     await expect(page.getByTestId('more-auth-row')).toBeVisible();
     const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);
     expect(cls).toBeLessThan(MAX_CLS);
   });
 
-  test('ux31_should_ShowChipAbove768AndAlwaysHaveAccountEntry_When_ResizedAcrossWidths', async ({ page }) => {
+  test('ux31_should_ShowChipInDrawerAbove768AndAlwaysHaveAccountEntry_When_ResizedAcrossWidths', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInThroughLink(page, server);
-    const chip = page.getByRole('button', { name: /^Signed in with sign-in link/ });
-    await expect(chip).toBeVisible();
-    for (const [width, chipVisible] of [[768, false], [769, true], [899, true], [900, true]] as const) {
+    const chip = page.getByTestId('drawer-nav').getByRole('button', { name: /^Signed in with sign-in link/ });
+    await expect(chip).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+    for (const [width, chipVisible] of [[768, false], [769, true], [899, true], [900, true], [1280, true]] as const) {
       await page.setViewportSize({ width, height: 800 });
       if (chipVisible) {
         await expect(chip, `chip at ${width}`).toBeVisible();
@@ -134,6 +137,7 @@ test.describe('token mode a11y and layout', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signInThroughLink(page, server);
     const chip = page.getByRole('button', { name: /^Signed in with sign-in link/ });
+    await expect(chip).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     await chip.focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
@@ -147,10 +151,80 @@ test.describe('token mode a11y and layout', () => {
     expect(ring.height).toBeGreaterThanOrEqual(CHIP_HEIGHT_PX);
   });
 
+  for (const theme of ['light', 'dark'] as const) {
+    test(`ux33_should_HaveFocusRingContrast3to1AgainstChipBackground_When_TabbedOntoChipIn_${theme}`, async ({ page }) => {
+      await setTheme(page, theme);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await signInThroughLink(page, server);
+      const chip = page.getByRole('button', { name: /^Signed in with sign-in link/ });
+      await expect(chip).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+      await chip.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await expect(chip).toBeFocused();
+      const ring = await textContrast(page, '[data-testid="auth-chip-slot"] button[aria-controls="auth-menu"]', 'outlineColor');
+      expect(ring.ratio, `${theme} focus ring contrast`).toBeGreaterThanOrEqual(MIN_NON_TEXT_CONTRAST);
+    });
+
+    test(`ux64_should_ReportZeroAxeViolations_When_ChipAndOpenMenuAt1280In_${theme}`, async ({ page }) => {
+      await setTheme(page, theme);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await signInThroughLink(page, server);
+      const chip = page.getByRole('button', { name: /^Signed in with sign-in link/ });
+      await expect(chip).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+      expect(await axeAaViolations(page, '[data-testid="auth-chip-slot"]')).toEqual([]);
+      await chip.click();
+      await expect(page.getByRole('group', { name: 'Session', exact: true })).toBeVisible();
+      expect(await axeAaViolations(page, '[data-testid="auth-chip-slot"]')).toEqual([]);
+    });
+  }
+
+  test('ux31_should_KeepPaneHeaderActionsClickable_When_ChipShownAt1280', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInThroughLink(page, server);
+    await expect(page.getByRole('button', { name: /^Signed in with sign-in link/ })).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+    const header = page.locator('[data-testid^="pane-header-"]').first();
+    await expect(header).toBeVisible();
+    const covered = await header.evaluate((root) => {
+      const hits: string[] = [];
+      for (const button of root.querySelectorAll<HTMLElement>('button')) {
+        const r = button.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        if (!top || !button.contains(top)) hits.push(`${button.getAttribute('aria-label') ?? button.textContent}: covered by ${top?.tagName}`);
+      }
+      return hits;
+    });
+    expect(covered).toEqual([]);
+  });
+
+  test('ux33_should_PlaceChipAfterDrawerLinksAndBeforeMainContent_When_TabbingAt1280', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await signInThroughLink(page, server);
+    const chip = page.getByTestId('drawer-nav').getByRole('button', { name: /^Signed in with sign-in link/ });
+    await expect(chip).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+    const where = () =>
+      page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        return { inDrawer: !!el?.closest('[data-testid="drawer-nav"]'), tag: el?.tagName, label: el?.getAttribute('aria-label') ?? '' };
+      });
+    await chip.focus();
+    await page.keyboard.press('Shift+Tab');
+    const before = await where();
+    expect(before.inDrawer, 'previous tab stop is in the drawer').toBe(true);
+    expect(before.tag, 'previous tab stop is a nav link').toBe('A');
+    await page.keyboard.press('Tab');
+    await expect(chip).toBeFocused();
+    await page.keyboard.press('Tab');
+    expect((await where()).label).toBe('Toggle navigation');
+    await page.keyboard.press('Tab');
+    expect((await where()).inDrawer, 'next tab stop after the drawer is main content').toBe(false);
+  });
+
   test('ux65_should_DefineFocusVisibleAndMinTargets_When_LoginControlsTabbed', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(loginUrl());
-    await expect(page.getByTestId('signin-command')).toBeVisible();
+    await expect(page.getByTestId('signin-command')).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     for (const name of ['Copy command', 'Open link', 'Check again']) {
       const control = page.getByRole('button', { name });
       await control.focus();
@@ -173,6 +247,7 @@ test.describe('token mode a11y and layout', () => {
     await page.setViewportSize({ width: 375, height: 800 });
     await signInThroughLink(page, server);
     const more = page.getByRole('button', { name: 'More navigation options' });
+    await expect(more).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     await more.click();
     const signOut = page.getByTestId('more-signout');
     await expect(signOut).toBeVisible();
@@ -188,7 +263,9 @@ test.describe('token mode a11y and layout', () => {
     // Desktop half is tokenMode_should_ShowChipAndSignOut_When_DesktopSignedInByLink in auth-token-mode.spec.ts.
     await page.setViewportSize({ width: 375, height: 800 });
     await signInThroughLink(page, server);
-    await page.getByRole('button', { name: 'More navigation options' }).click();
+    const more = page.getByRole('button', { name: 'More navigation options' });
+    await expect(more).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+    await more.click();
     await page.getByTestId('more-signout').click();
     await expect(page).toHaveURL(/\/login\?reason=signed_out/);
   });
@@ -198,7 +275,7 @@ test.describe('token mode a11y and layout', () => {
       await setTheme(page, theme);
       await page.setViewportSize({ width: 1280, height: 800 });
       await page.goto(loginUrl());
-      await expect(page.getByTestId('signin-command')).toBeVisible();
+      await expect(page.getByTestId('signin-command')).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
       expect(await axeAaViolations(page, 'main')).toEqual([]);
 
       await page.setViewportSize({ width: 375, height: 800 });
@@ -219,7 +296,7 @@ test.describe('token mode a11y and layout', () => {
     });
     await page.goto(loginUrl());
     const check = page.getByRole('button', { name: /Check again|Checking/ });
-    await expect(check).toBeVisible();
+    await expect(check).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     await check.click();
     await expect(page.getByRole('button', { name: 'Checking...' })).toHaveAttribute('aria-busy', 'true');
     const busy = await textContrast(page, 'button[aria-busy="true"]');
@@ -234,7 +311,7 @@ test.describe('token mode a11y and layout', () => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.goto(loginUrl());
-    await expect(page.getByTestId('signin-command')).toBeVisible();
+    await expect(page.getByTestId('signin-command')).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
     await signInThroughLink(page, server);
     await page.getByRole('button', { name: 'More navigation options' }).click();
     await expect(page.getByTestId('more-auth-row')).toBeVisible();

@@ -18,7 +18,7 @@ Sign in to a stapler-squad UI that sits behind a reverse proxy, using a one-time
    https://<proxy-host>/auth/local-login?code=<code>
    ```
 
-4. Open the link in the browser that showed the login page. The server exchanges the code for a session cookie and sends you to the UI. The header chip (above 768px) and the More sheet's session row show how long the session lasts.
+4. Open the link in the browser that showed the login page. The server exchanges the code for a session cookie and sends you to the UI. The account chip in the navigation drawer footer (above 768px) and the More sheet's session row show how long the session lasts.
 
 The link works once and expires after 60 seconds. A used, expired or unknown code returns you to `/login` with a notice; run the command again for a new link.
 
@@ -28,7 +28,7 @@ A sign-in session lasts 12 hours. The session row counts down. A banner warns be
 
 ## Sign out
 
-Use "Sign out" in the header chip menu (above 768px wide) or in the More sheet (the bottom-nav layout, below 900px wide). Sign-out:
+Use "Sign out" in the account chip menu in the navigation drawer footer (above 768px wide) or in the More sheet (the bottom-nav layout, below 900px wide). Sign-out:
 
 - ends the stapler-squad session only. Your workspace sign-in and the proxy's own login are unchanged;
 - clears the session cookie on this browser and revokes the session on the server;
@@ -68,6 +68,8 @@ Phone sign-in with no other device is not supported yet. Passkeys are the planne
 | `login_methods` | `["local_code"]` | `["local_code"]` | `["local_code"]` |
 | `local_token_header_hint` | home-relative path of the token header file | same | same |
 
+`local_token_header_hint` is returned to anonymous callers on purpose: the login page needs it to print the sign-in command. It is a path to the header file, never the token.
+
 `POST /auth/logout` revokes every `cs_auth` session the request presents and clears the cookie. A request that carries an `Origin` header must come from an allowed origin, or it gets `403`.
 
 `passkey_proxy_enabled` does not exist yet. Phase 2 reserves it for passkeys on the proxy origin; today it has no effect.
@@ -76,11 +78,13 @@ Phone sign-in with no other device is not supported yet. Passkeys are the planne
 
 Owner checklist. Run it on a build of the B3 branch head (the PR A and PR B stacks) behind the real proxy. Paste pass or fail for each line into the B3 pull request description; the B stack does not merge without it.
 
+Paste only pass or fail and cookie attributes (`Secure`, `SameSite`, `HttpOnly`, `Path`). Never paste a cookie value, a sign-in link (the code is a credential until used), or HAR or trace files, which contain both.
+
 | # | Check | Expected observation | Result |
 |---|---|---|---|
 | 1 | `Host` preserved | The proxy host reaches the server unchanged. If the proxy rewrites it, Sign out must still work, because the `Origin` check uses the allowed-origin set. | |
 | 2 | Cookie `Secure` behind TLS | In devtools, `Set-Cookie` after the exchange shows `Secure` and `SameSite=Lax`, proving `X-Forwarded-Proto` arrives. | |
-| 3 | Sign-in | The page shows the command, the link opens, and the header chip (above 768px) or the More-sheet session row appears. | |
+| 3 | Sign-in | The page shows the command, the link opens, and the account chip in the drawer footer (above 768px) or the More-sheet session row appears. | |
 | 4 | Sign-out | The `POST /auth/logout` with the proxy `Origin` returns 200, the cookie is cleared, and a reload stays signed out. | |
 | 5 | Expiry | A pre-expiry banner shows, then the overlay after expiry. Use a short-TTL build, or record a partial check. | |
 | 6 | Screen reader | VoiceOver on the desktop browser, and VoiceOver or TalkBack on the phone, read the login page, the chip popover and the two expiry announcements. Fewer than three live-region messages in a 12-minute pass (UX-67). | |

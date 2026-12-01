@@ -1,6 +1,8 @@
 import * as fs from 'fs';
 import type { BrowserContext, Page } from '@playwright/test';
 import { TestServer } from './test-server';
+import { ONBOARDED_KEY } from '../../../web-app/src/components/onboarding/useOnboarding';
+import { BACKLOG_ONBOARDED_KEY } from '../../../web-app/src/components/backlog/useBacklogTour';
 
 /**
  * Sign-in for a token-mode (`requireLocalAuth`) e2e server, the same way a person does it: the local
@@ -13,9 +15,11 @@ import { TestServer } from './test-server';
 export async function mintSignInCode(server: TestServer): Promise<string> {
   const header = (await fs.promises.readFile(server.getLocalTokenHeaderPath(), 'utf8')).trim();
   const separator = header.indexOf(':');
+  const headerName = header.slice(0, separator).trim();
+  if (headerName !== 'Authorization') throw new Error(`local token header file names "${headerName}", expected "Authorization"`);
   const response = await fetch(`${server.getBaseUrl()}/auth/local-login/code`, {
     method: 'POST',
-    headers: { [header.slice(0, separator).trim()]: header.slice(separator + 1).trim() },
+    headers: { [headerName]: header.slice(separator + 1).trim() },
   });
   if (!response.ok) throw new Error(`mint sign-in code failed: ${response.status}`);
   const { code } = (await response.json()) as { code: string };
@@ -34,10 +38,13 @@ export async function signInThroughLink(page: Page, server: TestServer): Promise
 
 /** Pre-dismisses the first-visit tours for an opt-in server's origin (the config's storageState only covers the pool origin). */
 export async function dismissTours(context: BrowserContext): Promise<void> {
-  await context.addInitScript(() => {
-    localStorage.setItem('stapler-squad:onboarded', 'true');
-    localStorage.setItem('stapler-squad:backlog-onboarded', 'true');
-  });
+  await context.addInitScript(
+    ([onboarded, backlogOnboarded]) => {
+      localStorage.setItem(onboarded, 'true');
+      localStorage.setItem(backlogOnboarded, 'true');
+    },
+    [ONBOARDED_KEY, BACKLOG_ONBOARDED_KEY],
+  );
 }
 
 /** Boots one token-mode server; the caller stops it in afterAll. */
