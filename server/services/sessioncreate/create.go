@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/programkind"
@@ -178,7 +179,7 @@ func (h *Handler) dispatchForkSource(ctx context.Context, msg *sessionv1.CreateS
 			errors.New("fork_at_message must not be negative"))
 	}
 	lineCount := uint64(msg.ForkAtMessage) //#nosec G115 -- validated non-negative above
-	newUUID, forkErr := instancepkg.ForkClaudeConversation(srcPath, lineCount, filepath.Dir(srcPath))
+	newUUID, forkErr := claudeproc.ForkClaudeConversation(srcPath, lineCount, filepath.Dir(srcPath))
 	if forkErr != nil {
 		return connect.NewError(connect.CodeInternal,
 			fmt.Errorf("fork conversation failed: %w", forkErr))

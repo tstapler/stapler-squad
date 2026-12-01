@@ -1,4 +1,4 @@
-package backlogsvc
+package workflowcfg
 
 import (
 	"context"
@@ -29,7 +29,7 @@ type WorkflowEngineStatusSource struct {
 }
 
 // SetWorkflowEngineStatusSource wires GetWorkflowEngineStatus; nil leaves it Unavailable.
-func (s *BacklogService) SetWorkflowEngineStatusSource(src *WorkflowEngineStatusSource) {
+func (s *ConfigHandlers) SetWorkflowEngineStatusSource(src *WorkflowEngineStatusSource) {
 	s.engineStatus = src
 }
 
@@ -37,7 +37,7 @@ var engineStatusClasses = []domain.CallerClass{domain.ClassOperator, domain.Clas
 
 // GetWorkflowEngineStatus reports per-class engine modes and flip-readiness evidence.
 // +api: backlog:get-workflow-engine-status
-func (s *BacklogService) GetWorkflowEngineStatus(
+func (s *ConfigHandlers) GetWorkflowEngineStatus(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.GetWorkflowEngineStatusRequest],
 ) (*connect.Response[sessionv1.GetWorkflowEngineStatusResponse], error) {

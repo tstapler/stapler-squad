@@ -38,6 +38,7 @@ go_library(
         "//session/autonomous",
         "//session/backlog",
         "//session/claudehistory",
+        "//session/claudeproc",
         "//session/detection",
         "//session/domain",
         "//session/domain/backlogdto",

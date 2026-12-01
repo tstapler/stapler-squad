@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
@@ -128,7 +129,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 // ordering); otherwise the file keeps its natural write-time mtime.
 func writeJSONLFixture(t *testing.T, homeDir, projectPath, uuid string, modTime time.Time) string {
 	t.Helper()
-	dir := filepath.Join(homeDir, ".claude", "projects", instance.ClaudeProjectDirName(projectPath))
+	dir := filepath.Join(homeDir, ".claude", "projects", claudeproc.ClaudeProjectDirName(projectPath))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, uuid+".jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o644))
@@ -179,7 +180,7 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 	// PID fast path — a nil inspector would panic there. Same convention as
 	// history_linker_test.go's "no open files → always falls through to
 	// DetectByPath" mocks.
-	inst.WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	inst.WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	const fixtureUUID = "550e8400-e29b-41d4-a716-446655440000"
 	writeJSONLFixture(t, fakeHome, inst.Path, fixtureUUID, time.Time{})
 
@@ -410,7 +411,7 @@ func TestIsStaleResumeExit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, instance.IsStaleResumeExit("claude", tt.content))
+			assert.Equal(t, tt.want, claudeproc.IsStaleResumeExit("claude", tt.content))
 		})
 	}
 }
@@ -454,7 +455,7 @@ func TestTryExtractConversationUUID_ClearedAtGuard(t *testing.T) {
 				Title:       "test-clearedat-guard",
 				Path:        tmpDir,
 				SessionType: domain.SessionTypeDirectory,
-			}).WithConversationClearedAtForTest(clearedAt).WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+			}).WithConversationClearedAtForTest(clearedAt).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 			writeJSONLFixture(t, fakeHome, tmpDir, fixtureUUID, clearedAt.Add(tt.offset))
 
 			inst.TryExtractConversationUUID()
@@ -532,7 +533,7 @@ func TestTryExtractConversationUUID_should_NotAdoptUUID_When_OtherLiveSessionOwn
 		UUID:        "session-b-uuid",
 		Path:        sharedPath,
 		SessionType: domain.SessionTypeDirectory,
-	}).WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	}).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	instB.SetConversationOwnershipGuard(newSimulatedConversationOwnershipGuard(instB.UUID,
 		simulatedLiveInstance{uuid: sessionAUUID, conversationUUID: conversationUUID, path: sharedPath, alive: true},
 	))
@@ -564,7 +565,7 @@ func TestTryExtractConversationUUID_should_AdoptOwnUUID_When_ColdRestoreSelfReco
 		UUID:        "cold-restore-self-uuid",
 		Path:        tmpDir,
 		SessionType: domain.SessionTypeDirectory,
-	}).WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	}).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	inst.SetConversationOwnershipGuard(newSimulatedConversationOwnershipGuard(inst.UUID,
 		simulatedLiveInstance{uuid: inst.UUID, conversationUUID: fixtureUUID, path: tmpDir, alive: true},
 	))

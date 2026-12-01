@@ -1,4 +1,4 @@
-package backlogsvc
+package workflowcfg
 
 import (
 	"context"
@@ -83,7 +83,7 @@ func statSource(ledger func() (workflowengine.ShadowLedger, error), modes func(d
 
 func statCall(t *testing.T, src *WorkflowEngineStatusSource) (*sessionv1.GetWorkflowEngineStatusResponse, error) {
 	t.Helper()
-	svc := &BacklogService{}
+	svc := New(Deps{})
 	svc.SetWorkflowEngineStatusSource(src)
 	resp, err := svc.GetWorkflowEngineStatus(context.Background(), connect.NewRequest(&sessionv1.GetWorkflowEngineStatusRequest{}))
 	if err != nil {

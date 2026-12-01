@@ -3,7 +3,7 @@ package pipelinemode
 // pipeline_mode_validation.go — structural validation for PipelineMode's
 // slug and 9 content-template fields (Epic 2.3 of
 // project_plans/backlog-configurable-pipeline). Called from
-// server/services/backlog_service_pipeline_mode.go's CreatePipelineMode and
+// server/services/backlogsvc/workflowcfg/pipeline_mode.go's CreatePipelineMode and
 // UpdatePipelineMode handlers before any repository write, per Story 2.3.1's
 // acceptance criteria and the plan's now-resolved Unresolved Questions entry
 // on write-time placeholder allow-list rejection.

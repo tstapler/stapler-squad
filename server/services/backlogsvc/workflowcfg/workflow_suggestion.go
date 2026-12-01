@@ -1,4 +1,4 @@
-package backlogsvc
+package workflowcfg
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 
 // DismissWorkflowSuggestion marks a diagnose-session recommendation dismissed.
 // +api: backlog:dismiss-workflow-suggestion
-func (s *BacklogService) DismissWorkflowSuggestion(
+func (s *ConfigHandlers) DismissWorkflowSuggestion(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DismissWorkflowSuggestionRequest],
 ) (*connect.Response[sessionv1.DismissWorkflowSuggestionResponse], error) {

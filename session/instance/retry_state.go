@@ -18,6 +18,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
 )
@@ -474,7 +475,7 @@ func BuildContinuationPrompt(inst *Instance) string {
 		return "Your previous session exited unexpectedly. Please continue from where you left off."
 	}
 
-	msgs, err := ReadLastNMessagesFromFile(histPath, driverContinuationMaxMessages)
+	msgs, err := claudeproc.ReadLastNMessagesFromFile(histPath, driverContinuationMaxMessages)
 	if err != nil || len(msgs) == 0 {
 		log.Warn("SessionDriver: could not read conversation history for continuation prompt",
 			"session", inst.Title, "path", histPath, "err", err,

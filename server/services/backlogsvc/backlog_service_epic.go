@@ -69,10 +69,10 @@ func (s *BacklogService) epicIntegrationEnabled() bool {
 }
 
 func (s *BacklogService) doneCommandTemplate(ctx context.Context, slug string) string {
-	if slug == "" || s.pipelineModeRepo == nil {
+	if slug == "" || s.PipelineModeRepo() == nil {
 		return ""
 	}
-	pm, err := s.pipelineModeRepo.GetBySlug(ctx, slug)
+	pm, err := s.PipelineModeRepo().GetBySlug(ctx, slug)
 	if err != nil {
 		return ""
 	}

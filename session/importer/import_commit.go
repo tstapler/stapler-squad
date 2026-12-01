@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/registry"
@@ -55,7 +56,7 @@ var ErrAmbiguousWithoutChoice = errors.New("import commit: correlation is ambigu
 // persist a managed Instance for an external candidate, start it resumed,
 // and suspend the original process.
 type CommitImportParams struct {
-	Detector     *instance.HistoryFileDetector
+	Detector     *claudeproc.HistoryFileDetector
 	Storage      session.InstanceStore
 	Registry     *registry.Registry
 	Linker       *HistoryLinker

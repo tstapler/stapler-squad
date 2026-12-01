@@ -20,6 +20,7 @@ go_library(
         "//internal/sqlitedsn",
         "//log",
         "//session/canonical",
+        "//session/claudeproc",
         "//session/dbpool",
         "//session/domain",
         "//session/instance",
@@ -51,6 +52,7 @@ go_test(
     embed = [":historyadapters"],
     deps = [
         "//session/canonical",
+        "//session/claudeproc",
         "//session/domain",
         "//session/instance",
         "//session/internal/sessiontest",
