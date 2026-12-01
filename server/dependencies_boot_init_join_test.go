@@ -56,6 +56,8 @@ func TestStartInstanceBootInit_ShouldBlockStopUntilGoroutineExits_WhenHeldAtGate
 // Server.Shutdown must call StopBootInit exactly once and wait for it.
 func TestShutdown_ShouldJoinStopBootInit_WhenServerBuiltWithDeps(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
+	// Shutdown joins the search-index sync, which reads $HOME/.claude.
+	t.Setenv("HOME", t.TempDir())
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
 	orig := deps.StopBootInit

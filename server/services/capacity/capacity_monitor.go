@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tokens"
+	"github.com/tstapler/stapler-squad/session/writelease"
 	_ "modernc.org/sqlite" // Pure Go SQLite driver
 )
 
@@ -71,13 +72,13 @@ type SessionSwitcher interface {
 
 // SessionCompactor sends driver-generated content (here, always "/compact")
 // to a live session's pane. Injected as a function value, rather than calling
-// session.SubmitContentWithEnter directly, so tests can assert on invocations
+// writelease.SubmitContentWithEnter directly, so tests can assert on invocations
 // without needing a real tmux-backed *session.Instance. The production
-// default is session.SubmitContentWithEnter itself (wired at construction).
+// default is writelease.SubmitContentWithEnter itself (wired at construction).
 type SessionCompactor func(ctx context.Context, inst *instance.Instance, content string) error
 
 // CapacityMonitorParams bundles NewCapacityMonitor's dependencies. Compactor
-// may be left nil — it defaults to session.SubmitContentWithEnter.
+// may be left nil — it defaults to writelease.SubmitContentWithEnter.
 type CapacityMonitorParams struct {
 	Config          config.CapacityConfig
 	EventBus        *events.EventBus
@@ -92,20 +93,20 @@ type CapacityMonitorParams struct {
 func NewCapacityMonitor(p CapacityMonitorParams) *CapacityMonitor {
 	compactor := p.Compactor
 	if compactor == nil {
-		// session.SubmitContentWithEnter takes the unexported paneSubmitter
-		// interface, not *session.Instance, so it can't be assigned to
-		// SessionCompactor directly — wrap it. *session.Instance satisfies
-		// paneSubmitter, so this call resolves fine even though the two
+		// writelease.SubmitContentWithEnter takes the PaneSubmitter
+		// interface, not *instance.Instance, so it can't be assigned to
+		// SessionCompactor directly — wrap it. *instance.Instance satisfies
+		// PaneSubmitter, so this call resolves fine even though the two
 		// function *types* don't match for a direct assignment.
 		//
 		// The closure is the chain's acquirer (Story 5.0): a busy lease is an
 		// error the capacity monitor already logs and retries next cycle.
 		compactor = func(ctx context.Context, inst *instance.Instance, content string) error {
-			lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+			lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 			if !ok {
-				return instance.ErrLeaseBusy
+				return writelease.ErrLeaseBusy
 			}
-			return instance.SubmitContentWithEnter(ctx, inst, lease, content)
+			return writelease.SubmitContentWithEnter(ctx, inst, lease, content)
 		}
 	}
 	return &CapacityMonitor{

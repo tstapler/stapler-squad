@@ -14,7 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // guidance_ack_wiring.go binds the acknowledgement detector to this service's
@@ -60,7 +60,7 @@ func (s *SessionService) ackCapture(_ context.Context, sessionUUID string, under
 		return "", errAckSessionGone
 	}
 	if underLease {
-		lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+		lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 		if !ok {
 			return "", errAckLeaseBusy
 		}

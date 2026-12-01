@@ -30,7 +30,7 @@ func TestColdRestore_WithUUID(t *testing.T) {
 
 	title := fmt.Sprintf("test-cold-%d", time.Now().UnixNano())
 
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          "sleep 300",
@@ -58,7 +58,7 @@ func TestColdRestore_WithUUID(t *testing.T) {
 	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
 
 	// Cold restore: Start(false) must not error.
-	startCleanup, err := inst.StartWithCleanup(false)
+	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold restore with UUID should not error")
 	defer func() {
 		if startCleanup != nil {
@@ -87,7 +87,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 
 	title := fmt.Sprintf("test-cold-%d", time.Now().UnixNano())
 
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          "sleep 300",
@@ -106,7 +106,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 	// No claudeSession set — instance.claudeSession remains nil.
 	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold start")
 
-	startCleanup, err := inst.StartWithCleanup(false)
+	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold start without UUID should not error")
 	defer func() {
 		if startCleanup != nil {
@@ -156,7 +156,7 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 	title := fmt.Sprintf("test-cold-%d", time.Now().UnixNano())
 	fakeHome := t.TempDir()
 
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          fixturetest.StubClaudeBinary(t),
@@ -186,7 +186,7 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 	// No claudeSession set — instance.claudeSession remains nil, tmux dead.
 	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
 
-	startCleanup, err := inst.StartWithCleanup(false)
+	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold restore with recoverable JSONL should not error")
 	defer func() {
 		if startCleanup != nil {
@@ -236,7 +236,7 @@ func TestHotRestore_ExistingSession(t *testing.T) {
 	prefix := fmt.Sprintf("test_coldrestore_%d_", time.Now().UnixNano())
 
 	// First instance: create and start normally to put a live tmux session in place.
-	inst1, cleanup1, err := instance.NewInstanceWithCleanup(sleepInstanceOptions(title, tmpDir, prefix, socket))
+	inst1, cleanup1, err := newInstanceWithCleanup(sleepInstanceOptions(title, tmpDir, prefix, socket))
 	require.NoError(t, err)
 	defer func() {
 		if cleanupErr := cleanup1(); cleanupErr != nil {
@@ -244,7 +244,7 @@ func TestHotRestore_ExistingSession(t *testing.T) {
 		}
 	}()
 
-	startCleanup1, err := inst1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(inst1, true)
 	require.NoError(t, err, "first start should succeed")
 	defer func() {
 		if startCleanup1 != nil {
@@ -258,7 +258,7 @@ func TestHotRestore_ExistingSession(t *testing.T) {
 
 	// Second instance: same title/socket — simulates an instance reloaded from storage
 	// while the original tmux session is still alive.
-	inst2, cleanup2, err := instance.NewInstanceWithCleanup(sleepInstanceOptions(title, tmpDir, prefix, socket))
+	inst2, cleanup2, err := newInstanceWithCleanup(sleepInstanceOptions(title, tmpDir, prefix, socket))
 	require.NoError(t, err)
 	defer func() {
 		if cleanupErr := cleanup2(); cleanupErr != nil {
@@ -267,7 +267,7 @@ func TestHotRestore_ExistingSession(t *testing.T) {
 	}()
 
 	// Hot restore: tmux session exists, so Start(false) must reuse it.
-	startCleanup2, err := inst2.StartWithCleanup(false)
+	startCleanup2, err := startWithCleanup(inst2, false)
 	require.NoError(t, err, "hot restore should not error")
 	defer func() {
 		if startCleanup2 != nil {
@@ -351,11 +351,11 @@ func newLiveSleepInstance(t *testing.T) (inst *instance.Instance, title, tmpDir,
 	socket = fixturetest.ColdRestoreSocket(t)
 	prefix = fmt.Sprintf("test_coldrestore_%d_", time.Now().UnixNano())
 
-	inst, cleanup, err := instance.NewInstanceWithCleanup(sleepInstanceOptions(title, tmpDir, prefix, socket))
+	inst, cleanup, err := newInstanceWithCleanup(sleepInstanceOptions(title, tmpDir, prefix, socket))
 	require.NoError(t, err)
 	t.Cleanup(func() { logTeardownErr(t, "cleanup", cleanup()) })
 
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err)
 	if startCleanup != nil {
 		t.Cleanup(func() { logTeardownErr(t, "startCleanup", startCleanup()) })
