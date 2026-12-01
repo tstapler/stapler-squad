@@ -1451,10 +1451,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.mux.HandleFunc("/api/files/raw", fileSvc.ServeFileRaw)
 	log.Info("Registered raw file download handler at /api/files/raw")
 
-	// Local file browser — serves arbitrary local filesystem paths.
+	// Local file browser and path pickers, bounded by browsePolicy.
 	// Auth is provided by the existing middleware chain:
 	// local HTTP = no auth; remote HTTPS = WebAuthn required.
-	localFileSvc := searchrpc.NewLocalFileService()
+	browsePolicy := newBrowsePolicy(cfg, liveInstances(deps))
+	deps.SessionService.SetBrowsePolicy(browsePolicy)
+	localFileSvc := searchrpc.NewLocalFileService(browsePolicy)
 	srv.mux.HandleFunc("/api/local/files/list", localFileSvc.ListLocalDirectory)
 	srv.mux.Handle("/api/local/serve/", http.StripPrefix("/api/local/serve", http.HandlerFunc(localFileSvc.ServeLocalFile)))
 	log.Info("Registered local file browser at /api/local/files/list and /api/local/serve/")

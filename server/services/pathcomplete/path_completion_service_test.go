@@ -8,6 +8,7 @@ import (
 	"time"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 
 	"connectrpc.com/connect"
@@ -41,7 +42,7 @@ func TestListPathCompletions_BasicListing(t *testing.T) {
 	makeDir(t, filepath.Join(dir, "beta"))
 	makeFile(t, filepath.Join(dir, "file.txt"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -67,7 +68,7 @@ func TestListPathCompletions_FilterByPrefix(t *testing.T) {
 	makeDir(t, filepath.Join(dir, "apple"))
 	makeDir(t, filepath.Join(dir, "beta"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: filepath.Join(dir, "al"),
 	}))
@@ -86,7 +87,7 @@ func TestListPathCompletions_DirectoriesOnly(t *testing.T) {
 	makeDir(t, filepath.Join(dir, "subdir"))
 	makeFile(t, filepath.Join(dir, "afile.txt"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix:      dir + "/",
 		DirectoriesOnly: true,
@@ -106,7 +107,7 @@ func TestListPathCompletions_HiddenFilesHidden(t *testing.T) {
 	makeDir(t, filepath.Join(dir, ".hidden"))
 	makeDir(t, filepath.Join(dir, "visible"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -123,7 +124,7 @@ func TestListPathCompletions_HiddenFilesShownWhenPrefixStartsWithDot(t *testing.
 	makeDir(t, filepath.Join(dir, ".hidden"))
 	makeDir(t, filepath.Join(dir, "visible"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	// Use dir + "/." (not filepath.Join which would clean away the dot)
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/.",
@@ -144,7 +145,7 @@ func TestListPathCompletions_PathExists(t *testing.T) {
 	existingSubDir := filepath.Join(dir, "existing")
 	makeDir(t, existingSubDir)
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 
 	// Exact path that exists.
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
@@ -163,7 +164,7 @@ func TestListPathCompletions_PathExists(t *testing.T) {
 
 func TestListPathCompletions_NonexistentBaseDir(t *testing.T) {
 	t.Parallel()
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: "/nonexistent/path/that/does/not/exist/prefix",
 	}))
@@ -179,7 +180,7 @@ func TestListPathCompletions_Truncation(t *testing.T) {
 		makeDir(t, filepath.Join(dir, string(rune('a'+i))+"dir"))
 	}
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 		MaxResults: 5,
@@ -195,7 +196,7 @@ func TestListPathCompletions_NoTruncationUnderLimit(t *testing.T) {
 	makeDir(t, filepath.Join(dir, "adir"))
 	makeDir(t, filepath.Join(dir, "bdir"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 		MaxResults: 10,
@@ -212,7 +213,7 @@ func TestListPathCompletions_Symlink_ToDirectory(t *testing.T) {
 	makeDir(t, target)
 	require.NoError(t, os.Symlink(target, link))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -235,7 +236,7 @@ func TestListPathCompletions_BrokenSymlink_Skipped(t *testing.T) {
 	link := filepath.Join(dir, "brokenlink")
 	require.NoError(t, os.Symlink("/nonexistent/target", link))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -251,7 +252,7 @@ func TestListPathCompletions_TildeExpansion(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: "~/",
 	}))
@@ -265,7 +266,7 @@ func TestListPathCompletions_TildeAlone(t *testing.T) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: "~",
 	}))
@@ -281,7 +282,7 @@ func TestListPathCompletions_MaxResultsHardCap(t *testing.T) {
 		makeDir(t, filepath.Join(dir, string(rune('a'+i))+"dir"))
 	}
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	// Request more than the hard cap – should be silently clamped to 500.
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
@@ -301,7 +302,7 @@ func TestListPathCompletions_DefaultMaxResults(t *testing.T) {
 		makeDir(t, filepath.Join(dir, string(rune('a'+i))+"dir"))
 	}
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	// MaxResults=0 should default to 100.
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
@@ -320,7 +321,7 @@ func TestListPathCompletions_Symlink_ToFile(t *testing.T) {
 	makeFile(t, target)
 	require.NoError(t, os.Symlink(target, link))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -345,7 +346,7 @@ func TestListPathCompletions_Symlink_ToFile_ExcludedByDirOnly(t *testing.T) {
 	makeFile(t, target)
 	require.NoError(t, os.Symlink(target, link))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix:      dir + "/",
 		DirectoriesOnly: true,
@@ -363,7 +364,7 @@ func TestListPathCompletions_PathExists_FileIsNotDir(t *testing.T) {
 	fileInDir := filepath.Join(dir, "somefile.txt")
 	makeFile(t, fileInDir)
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	// A file at the exact path is NOT a directory → pathExists should be false.
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: fileInDir,
@@ -377,7 +378,7 @@ func TestListPathCompletions_EntryPathCorrectness(t *testing.T) {
 	dir := t.TempDir()
 	makeDir(t, filepath.Join(dir, "mydir"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -395,7 +396,7 @@ func TestListPathCompletions_BaseDirInResponse(t *testing.T) {
 	dir := t.TempDir()
 	makeDir(t, filepath.Join(dir, "sub"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -413,7 +414,7 @@ func TestListPathCompletions_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Already cancelled.
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	_, err := svc.ListPathCompletions(ctx, newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
 	}))
@@ -433,7 +434,7 @@ func TestListWorktrees_BasicListing(t *testing.T) {
 	svctest.RunGit(t, dir, "init", "-q")
 	svctest.RunGit(t, dir, "commit", "--allow-empty", "-q", "-m", "init")
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{
 		RepoPath: dir,
 	}))
@@ -446,7 +447,7 @@ func TestListWorktrees_NotAGitRepo(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 	resp, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{
 		RepoPath: dir,
 	}))
@@ -467,7 +468,7 @@ func TestListWorktrees_TimesOutOnHungGitCommand(t *testing.T) {
 	require.NoError(t, os.WriteFile(fakeGit, []byte("#!/bin/sh\nsleep 30\n"), 0755))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 
 	start := time.Now()
 	_, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{
@@ -531,7 +532,7 @@ func TestListPathCompletions_CacheHit(t *testing.T) {
 	makeDir(t, filepath.Join(dir, "alpha"))
 	makeFile(t, filepath.Join(dir, "beta.txt"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 
 	resp1, err := svc.ListPathCompletions(newReqCtx(t), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
@@ -564,7 +565,7 @@ func TestListPathCompletions_CacheMissAfterMtimeChange(t *testing.T) {
 	dir := t.TempDir()
 	makeDir(t, filepath.Join(dir, "alpha"))
 
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 
 	resp1, err := svc.ListPathCompletions(newReqCtx(t), newReq(&sessionv1.ListPathCompletionsRequest{
 		PathPrefix: dir + "/",
@@ -601,7 +602,7 @@ func TestListPathCompletions_CacheMissAfterMtimeChange(t *testing.T) {
 // both are valid; the important invariant is no error.
 func TestListWorktrees_EmptyPath(t *testing.T) {
 	t.Parallel()
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 
 	resp, err := svc.ListWorktrees(context.Background(), connect.NewRequest(&sessionv1.ListWorktreesRequest{
 		RepoPath: "",
@@ -616,7 +617,7 @@ func TestListWorktrees_EmptyPath(t *testing.T) {
 // list (not an error) when the given path is not a git repository.
 func TestListWorktrees_NonGitPath(t *testing.T) {
 	t.Parallel()
-	svc := NewPathCompletionService()
+	svc := newUnconfinedService()
 
 	resp, err := svc.ListWorktrees(context.Background(), connect.NewRequest(&sessionv1.ListWorktreesRequest{
 		RepoPath: t.TempDir(),
@@ -624,5 +625,43 @@ func TestListWorktrees_NonGitPath(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, resp)
+	assert.Empty(t, resp.Msg.Worktrees)
+}
+
+// newUnconfinedService lets behaviour tests use temp dirs; confinement has its own tests.
+func newUnconfinedService() *PathCompletionService {
+	svc := NewPathCompletionService()
+	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: "/"})
+	return svc
+}
+
+func TestPathPickers_ShouldWithholdEntries_When_OutsideBrowsableAreas(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "child"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewPathCompletionService()
+	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: t.TempDir()})
+
+	resp, err := svc.ListPathCompletions(context.Background(), newReq(&sessionv1.ListPathCompletionsRequest{PathPrefix: dir + "/"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(resp.Msg.Entries); n != 0 || !resp.Msg.PathExists || !resp.Msg.BaseDirExists {
+		t.Errorf("entries=%d pathExists=%v baseDirExists=%v, want 0 true true", n, resp.Msg.PathExists, resp.Msg.BaseDirExists)
+	}
+}
+
+func TestListWorktrees_ShouldReturnNothing_When_RepoIsOutsideBrowsableAreas(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	svctest.RunGit(t, dir, "init", "-q")
+	svctest.RunGit(t, dir, "commit", "--allow-empty", "-q", "-m", "init")
+	svc := NewPathCompletionService()
+	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: t.TempDir()})
+
+	resp, err := svc.ListWorktrees(context.Background(), newReq(&sessionv1.ListWorktreesRequest{RepoPath: dir}))
+	require.NoError(t, err)
 	assert.Empty(t, resp.Msg.Worktrees)
 }

@@ -9,7 +9,7 @@ const BASE_URL = baseUrl();
 const FILES_URL = `${BASE_URL}/files`;
 
 // ── Test data setup ──────────────────────────────────────────────────────────
-// A real temp directory covering every acceptance criterion in one fixture:
+// A real directory under home (the browser's reach), covering every acceptance criterion in one fixture:
 // a symlinked subdirectory, a broken symlink, a special-character filename,
 // and enough entries to exercise the truncation cap.
 
@@ -17,7 +17,7 @@ let rootDir: string;
 let subDir: string;
 
 test.beforeAll(() => {
-  rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sq-e2e-filebrowser-'));
+  rootDir = fs.mkdtempSync(path.join(os.homedir(), 'sq-e2e-filebrowser-'));
   subDir = path.join(rootDir, 'real-subdir');
   fs.mkdirSync(subDir);
   fs.writeFileSync(path.join(subDir, 'inside.txt'), 'hello from inside\n');
@@ -61,7 +61,7 @@ test.describe('local-file-browser', () => {
   });
 
   test('local-file-browser > path bar offers autocomplete suggestions while typing', async ({ page }) => {
-    await page.goto(`${FILES_URL}/?path=${encodeURIComponent(os.tmpdir())}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${FILES_URL}/?path=${encodeURIComponent(os.homedir())}`, { waitUntil: 'domcontentloaded' });
 
     const input = page.getByTestId('file-browser-path-input');
     await input.fill(rootDir.slice(0, -3));

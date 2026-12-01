@@ -2,23 +2,29 @@ package searchrpc
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 )
 
-// LocalFileService serves arbitrary local filesystem paths over HTTP.
+// LocalFileService serves the directories and files BrowsePolicy allows over HTTP.
 // Authentication is handled by the server middleware chain — local HTTP has
 // no auth, remote HTTPS requires WebAuthn.
-type LocalFileService struct{}
+type LocalFileService struct {
+	policy fsops.BrowsePolicy
+}
 
-// NewLocalFileService creates a LocalFileService.
-func NewLocalFileService() *LocalFileService {
-	return &LocalFileService{}
+// NewLocalFileService creates a LocalFileService; the zero policy allows the home directory only.
+func NewLocalFileService(policy fsops.BrowsePolicy) *LocalFileService {
+	return &LocalFileService{policy: policy}
 }
 
 type localFileEntry struct {
@@ -38,10 +44,6 @@ type listDirectoryResponse struct {
 }
 
 const maxLocalDirEntries = 2000
-
-// Auth is deliberately delegated to the server middleware chain: local HTTP callers
-// already have OS access; remote HTTPS callers are gated by WebAuthn. No path
-// restriction is applied — this is intentional for a personal developer tool.
 
 // ListLocalDirectory handles GET /api/local/files/list?path=/some/dir
 // Defaults to the user home directory when path is omitted.
@@ -67,23 +69,22 @@ func (s *LocalFileService) ListLocalDirectory(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	dirEntries, err := os.ReadDir(dir)
+	realDir, show, err := s.policy.Listing(dir)
 	if err != nil {
-		if os.IsNotExist(err) {
-			http.Error(w, "directory not found", http.StatusNotFound)
-			return
-		}
-		if os.IsPermission(err) {
-			http.Error(w, "permission denied", http.StatusForbidden)
-			return
-		}
-		log.Error("[LocalFileService] ReadDir failed", "path", dir, "err", err)
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeBrowseError(w, dir, "directory not found", err)
+		return
+	}
+	dirEntries, err := os.ReadDir(realDir)
+	if err != nil {
+		writeBrowseError(w, dir, "directory not found", err)
 		return
 	}
 
 	entries := make([]localFileEntry, 0, len(dirEntries))
 	for _, e := range dirEntries {
+		if !show(e.Name()) {
+			continue
+		}
 		info, err := e.Info()
 		if err != nil {
 			continue
@@ -93,7 +94,7 @@ func (s *LocalFileService) ListLocalDirectory(w http.ResponseWriter, r *http.Req
 			// DirEntry.IsDir() reflects the symlink itself, not its target — resolve
 			// it with Stat (follows symlinks) so symlinked directories are navigable.
 			// A dangling/broken symlink falls back to non-navigable rather than erroring.
-			if target, statErr := os.Stat(filepath.Join(dir, e.Name())); statErr == nil {
+			if target, statErr := os.Stat(filepath.Join(realDir, e.Name())); statErr == nil {
 				isDir = target.IsDir()
 			} else {
 				isDir = false
@@ -146,31 +147,65 @@ func (s *LocalFileService) ListLocalDirectory(w http.ResponseWriter, r *http.Req
 // the absolute filesystem path (double leading slash is normalised by
 // filepath.Clean on Unix).
 func (s *LocalFileService) ServeLocalFile(w http.ResponseWriter, r *http.Request) {
+	if slices.Contains(strings.Split(r.URL.Path, "/"), "..") {
+		http.Error(w, "invalid URL path", http.StatusBadRequest)
+		return
+	}
 	filePath := filepath.Clean(r.URL.Path)
 	if !filepath.IsAbs(filePath) {
 		http.Error(w, "path must be absolute", http.StatusBadRequest)
 		return
 	}
 
-	info, err := os.Stat(filePath)
+	browsed, err := s.policy.Resolve(filePath)
 	if err != nil {
-		if os.IsNotExist(err) {
-			http.Error(w, "not found", http.StatusNotFound)
-			return
-		}
-		if os.IsPermission(err) {
-			http.Error(w, "permission denied", http.StatusForbidden)
-			return
-		}
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		writeBrowseError(w, filePath, "not found", err)
+		return
+	}
+	// Opened through an os.Root so a link swapped in after Resolve cannot leave the allowed area.
+	root, err := os.OpenRoot(browsed.Root)
+	if err != nil {
+		writeBrowseError(w, filePath, "not found", err)
+		return
+	}
+	defer func() { _ = root.Close() }()
+
+	info, err := root.Stat(browsed.Rel)
+	if err != nil {
+		writeBrowseError(w, filePath, "not found", err)
 		return
 	}
 	if info.IsDir() {
 		http.Error(w, "path is a directory; use /api/local/files/list", http.StatusBadRequest)
 		return
 	}
+	// A FIFO or device would block the open or never end.
+	if !info.Mode().IsRegular() {
+		http.Error(w, "not a regular file", http.StatusForbidden)
+		return
+	}
+	f, err := root.Open(browsed.Rel)
+	if err != nil {
+		writeBrowseError(w, filePath, "not found", err)
+		return
+	}
+	defer func() { _ = f.Close() }()
 
 	log.Info("[LocalFileService] serve", "path", filePath)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeFile(w, r, filePath)
+	http.ServeContent(w, r, filepath.Base(filePath), info.ModTime(), f)
+}
+
+func writeBrowseError(w http.ResponseWriter, path, notFound string, err error) {
+	switch {
+	case errors.Is(err, fsops.ErrNotBrowsable):
+		http.Error(w, fsops.ErrNotBrowsable.Error(), http.StatusForbidden)
+	case errors.Is(err, os.ErrNotExist):
+		http.Error(w, notFound, http.StatusNotFound)
+	case errors.Is(err, os.ErrPermission):
+		http.Error(w, "permission denied", http.StatusForbidden)
+	default:
+		log.Error("[LocalFileService] file access failed", "path", path, "err", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	}
 }

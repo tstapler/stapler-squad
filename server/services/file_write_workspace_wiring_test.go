@@ -17,6 +17,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/workspacerpc"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
@@ -129,6 +130,7 @@ func TestSessionService_ShouldServePathCompletionsAndWorktrees_ThroughPathComple
 	svc := NewSessionService(svctest.CreateTestStorage(t), nil)
 	dir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "alpha"), 0o755))
+	svc.SetBrowsePolicy(fsops.BrowsePolicy{Home: dir})
 
 	resp, err := svc.ListPathCompletions(context.Background(), connect.NewRequest(&sessionv1.ListPathCompletionsRequest{PathPrefix: dir + "/"}))
 	require.NoError(t, err)

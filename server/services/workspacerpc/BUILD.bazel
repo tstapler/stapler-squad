@@ -13,6 +13,7 @@ go_library(
         "//server/events",
         "//server/services/access",
         "//server/services/fileops",
+        "//server/services/fsops",
         "//server/services/vcsstatus",
         "//session",
         "//session/domain",

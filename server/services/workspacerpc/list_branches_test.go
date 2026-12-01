@@ -84,3 +84,16 @@ func TestShortRefName_MatchesGitForTheKindsABranchPickerLists(t *testing.T) {
 		assert.Equal(t, want, shortRefName(full), full)
 	}
 }
+
+func TestWorkspaceService_ListBranches_RefusesALinkInHomeThatLeavesIt(t *testing.T) {
+	home, outside := t.TempDir(), t.TempDir()
+	svctest.WithFakeHomePath(t, home)
+	link := filepath.Join(home, "repo")
+	require.NoError(t, os.Symlink(outside, link))
+
+	_, err := NewWorkspaceService(nil, nil).ListBranches(context.Background(),
+		connect.NewRequest(&sessionv1.ListBranchesRequest{RepoPath: link}))
+
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/fileops"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/vcsstatus"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -72,6 +73,8 @@ type WorkspaceService struct {
 	storage    *session.Storage
 	eventBus   *events.EventBus
 	liveFinder LiveInstanceFinder
+	// browse bounds the host paths ListBranches accepts.
+	browse fsops.BrowsePolicy
 	// guards is the live hidden_session_readonly_guards value; nil means on.
 	guards access.GuardsFlag
 	// inFlightSwitches tracks session IDs currently undergoing a workspace switch.
@@ -96,6 +99,9 @@ func NewWorkspaceService(storage *session.Storage, eventBus *events.EventBus) *W
 func (ws *WorkspaceService) SetLiveFinder(f LiveInstanceFinder) {
 	ws.liveFinder = f
 }
+
+// SetBrowsePolicy widens ListBranches beyond the home directory; call before serving.
+func (ws *WorkspaceService) SetBrowsePolicy(policy fsops.BrowsePolicy) { ws.browse = policy }
 
 // SetGuardsFlag injects the live read-only guards flag.
 func (ws *WorkspaceService) SetGuardsFlag(f access.GuardsFlag) {
@@ -440,18 +446,16 @@ func (ws *WorkspaceService) ListBranches(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path is required"))
 	}
 
-	// Normalize and validate the path: must resolve within the user's home directory.
-	absPath, err := filepath.Abs(repoPath)
+	// Normalize and validate the path: symlinks resolved, then checked against the browsable areas.
+	requested, err := filepath.Abs(repoPath)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid repo_path: %w", err))
 	}
-	homeDir, err := os.UserHomeDir()
+	browsed, err := ws.browse.Resolve(requested)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("cannot determine home directory: %w", err))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path must be within the user home directory or a session workspace"))
 	}
-	if !strings.HasPrefix(absPath, homeDir+string(filepath.Separator)) && absPath != homeDir {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path must be within the user home directory"))
-	}
+	absPath := browsed.Abs()
 	if _, err := os.Stat(absPath); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path does not exist: %w", err))
 	}

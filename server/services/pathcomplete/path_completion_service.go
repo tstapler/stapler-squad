@@ -43,8 +43,12 @@ const (
 // PathCompletionService handles RPC methods for filesystem path completion.
 // It caches directory listings in a DirCache to avoid repeated os.ReadDir calls.
 type PathCompletionService struct {
-	cache *fsops.DirCache
+	cache  *fsops.DirCache
+	browse fsops.BrowsePolicy
 }
+
+// SetBrowsePolicy widens what may be listed beyond the home directory; call before serving.
+func (p *PathCompletionService) SetBrowsePolicy(policy fsops.BrowsePolicy) { p.browse = policy }
 
 // NewPathCompletionService creates a PathCompletionService with a DirCache.
 func NewPathCompletionService() *PathCompletionService {
@@ -98,12 +102,23 @@ func (p *PathCompletionService) ListPathCompletions(
 		}), nil
 	}
 
+	// Existence flags stay accurate outside the browsable areas, so the omnibar can
+	// still start a session there; only the entries are withheld.
+	realDir, show, err := p.browse.Listing(baseDir)
+	if err != nil {
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
+			BaseDir:       baseDir,
+			BaseDirExists: true,
+			PathExists:    pathExists,
+		}), nil
+	}
+
 	// Capture directory mtime from the already-computed baseDirInfo for cache keying.
 	dirMtime := baseDirInfo.ModTime()
 
 	// Check the cache before hitting the filesystem.
 	var dirEntries []os.DirEntry
-	if cached, ok := p.cache.Get(baseDir); ok {
+	if cached, ok := p.cache.Get(realDir); ok {
 		dirEntries = cached
 	} else {
 		// Cache miss: read the directory with a timeout to guard against slow/network filesystems.
@@ -117,7 +132,7 @@ func (p *PathCompletionService) ListPathCompletions(
 		defer cancel()
 
 		go func() {
-			entries, readErr := os.ReadDir(baseDir)
+			entries, readErr := os.ReadDir(realDir)
 			resultCh <- dirResult{entries: entries, err: readErr}
 		}()
 
@@ -137,7 +152,7 @@ func (p *PathCompletionService) ListPathCompletions(
 				return nil, connect.NewError(connect.CodeInternal, result.err)
 			}
 			dirEntries = result.entries
-			p.cache.Put(baseDir, dirEntries, dirMtime)
+			p.cache.Put(realDir, dirEntries, dirMtime)
 		case <-listCtx.Done():
 			return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf("directory listing timed out"))
 		}
@@ -152,7 +167,7 @@ func (p *PathCompletionService) ListPathCompletions(
 		name := entry.Name()
 
 		// Skip hidden files unless the filter itself starts with ".".
-		if !showHidden && strings.HasPrefix(name, ".") {
+		if !show(name) || (!showHidden && strings.HasPrefix(name, ".")) {
 			continue
 		}
 
@@ -210,6 +225,11 @@ func (p *PathCompletionService) ListWorktrees(
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	expanded = strings.TrimRight(expanded, "/")
+
+	// Same graceful empty answer as for a directory that is not a repository.
+	if _, err := p.browse.Resolve(expanded); err != nil {
+		return connect.NewResponse(&sessionv1.ListWorktreesResponse{}), nil
+	}
 
 	// Bound the git subprocess so a hung/slow filesystem can't block the
 	// omnibar's "existing worktree" dropdown forever.
