@@ -18,6 +18,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	ssqlog "github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/adapters"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/claimcheck"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -476,7 +477,7 @@ func TestRecordClaimOverride_should_ReturnInvalidArgument_When_URLEmptyOrReasonT
 
 func TestStuckReasonBlockedByClaim_should_RoundTripProtoEnum_When_Marshaled(t *testing.T) {
 	assert.True(t, domain.StuckReasonBlockedByClaim.IsValid())
-	assert.Equal(t, sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_CLAIM, toProtoStuckReason(domain.StuckReasonBlockedByClaim))
+	assert.Equal(t, sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_CLAIM, backlogproto.ToProtoStuckReason(domain.StuckReasonBlockedByClaim))
 	assert.Equal(t, domain.StuckReasonBlockedByClaim, adapters.FromProtoStuckReason(sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_CLAIM))
 }
 

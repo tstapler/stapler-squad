@@ -321,12 +321,12 @@ type BacklogItemData struct {
 // short scalar fields (a bool and two strings holding a path/short reason, not
 // file content), and board/list-view card actions gate on them directly (see
 // getAvailableActions in web-app/src/lib/backlog/itemActions.ts). Omitting
-// them here previously left backlogItemSummaryToProto silently zero-valuing
+// them here previously left BacklogItemSummaryToProto silently zero-valuing
 // all four — the same class of bug fixed once already for AllowedTransitions
 // (#585); see this type's ent_repository_backlog.go and
-// backlog_service.go:backlogItemSummaryToProto call sites, which must keep
+// backlogproto.BacklogItemSummaryToProto call sites, which must keep
 // setting every one of these fields to stay in parity with the full
-// BacklogItemData/backlogItemToProto path.
+// BacklogItemData/BacklogItemToProto path.
 type BacklogItemSummary struct {
 	ID                         string                `json:"id"`
 	PublicIDRaw                string                `json:"public_id"`

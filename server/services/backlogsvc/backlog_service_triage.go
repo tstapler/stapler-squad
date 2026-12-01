@@ -26,6 +26,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/itemsessions"
 	"github.com/tstapler/stapler-squad/server/services/notify"
@@ -407,15 +409,6 @@ func (s *BacklogService) notifyManualOverride(itemID, itemTitle, message string)
 	))
 }
 
-// triageCallBudget bounds a single headless triage LLM call — now a backstop
-// against a call that never stops producing output, since headless.idleTimeout
-// (session/headless/pool.go) is the primary, much faster defense against a
-// genuinely hung call. Must stay strictly less than
-// session.maxHeadlessTriageSessionStaleness (session/backlog_lifecycle_triage.go),
-// with margin, so the periodic staleness sweep never races a call that's
-// still legitimately running (see BUG-055).
-const triageCallBudget = 3 * time.Hour
-
 // The auto-rework iteration cap bounds how many automated work sessions can be
 // spawned for a single backlog item by the auto-reopen loop. When this ceiling
 // is hit, the item stays in review so a human can inspect it rather than
@@ -445,35 +438,6 @@ const triageCallBudget = 3 * time.Hour
 // for why this needed to become configurable rather than a global.
 const defaultTriageCleanupTimeout = 10 * time.Second
 
-// maxTriageSessionAge is the maximum age of an open triage ItemSession before it is
-// treated as orphaned in the re-trigger guard, preventing a hung or leaked session
-// from blocking re-trigger indefinitely. Derived from triageCallBudget (not a bare
-// literal) so it can't drift below the real call budget again — mirrors
-// maxHeadlessTriageSessionStaleness's identical invariant (session/backlog_lifecycle_triage.go).
-const maxTriageSessionAge = triageCallBudget + 15*time.Minute
-
-// prFixMainBranch is the branch AutoReopenForPRFix syncs a PR's branch against before
-// respawning a fix session. This repo's convention is "main" (see CLAUDE.md).
-//
-// Still the literal "main" on purpose: isCodeShippedToMain and syncPRBranchWithMain
-// gate transitions and push merges, which a master-default repo would newly activate.
-// The read-only ship-status display resolves the real default branch instead.
-const prFixMainBranch = "main"
-
-// slugify converts s to a lowercase hyphen-delimited slug safe for file paths.
-func slugify(s string) string {
-	s = strings.ToLower(s)
-	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-		} else {
-			b.WriteRune('-')
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
 // triageShortTitle extracts the triage-suggested short title from the most recent
 // completed triage ItemSession, falling back to a truncated slug of itemTitle.
 func triageShortTitle(sessions []backlogdto.ItemSessionSummary, itemTitle string) string {
@@ -488,32 +452,11 @@ func triageShortTitle(sessions []backlogdto.ItemSessionSummary, itemTitle string
 		}
 	}
 	// Fallback: first 4 words of the slug.
-	parts := strings.SplitN(slugify(itemTitle), "-", 5)
+	parts := strings.SplitN(backlogkernel.Slugify(itemTitle), "-", 5)
 	if len(parts) > 4 {
 		parts = parts[:4]
 	}
 	return strings.Join(parts, "-")
-}
-
-// backlogWorkBranchSlug is the single source of truth for the deterministic
-// worktree/branch slug a backlog item's work session uses, given its repo path
-// and a short title identifying it (the triage-suggested title, or
-// triageShortTitle's item.Title-derived fallback). session.CreateBacklogWorktree
-// (session/instance_worktree.go) prefixes this with "backlog/" to get the real
-// git branch.
-//
-// This function exists because the formula was previously duplicated —
-// spawnSessionAfterGates computed it inline for a real spawn, and
-// retitleTriageWorktreeToFinalBranch (below) independently recomputed it ahead
-// of time so the triage worktree could be renamed onto the same branch before
-// spawn ever runs. The two silently drifted once already (see
-// TestBacklogFullLifecycle_SDDTriageWorktreeIsReusedBySpawnedWorkSession,
-// which failed against that duplicated version — a fresh worktree was created
-// from main instead of reusing triage's). Every caller that needs this slug
-// MUST go through this function, not reimplement the formula.
-func backlogWorkBranchSlug(repoPath, title string) string {
-	repoName := slugify(filepath.Base(repoPath))
-	return slugify(repoName + "-" + title)
 }
 
 func (s *BacklogService) SpawnSessionFromItem(
@@ -661,24 +604,6 @@ func (s *BacklogService) HasUnresolvedBlockers(ctx context.Context, itemID strin
 	return unresolved[itemID], nil
 }
 
-// planArtifactsPathMissing reports whether item has a recorded
-// PlanArtifactsPath that no longer exists on disk — e.g. the triage worktree
-// that produced it was reaped by CleanupTerminalItem after the item went
-// terminal and was later reopened. domain.TransitionGuard itself does no I/O
-// (session/domain is a pure package by design — see its doc comment), so
-// every guardInput-building call site performs this os.Stat and sets
-// PlanArtifactsPathMissing, mirroring the existing caller-side
-// hasUnresolvedBlockers query above. Only checked for the ->in_progress
-// guard, so this is a no-op os.Stat for every other transition and for any
-// item without a plan path at all.
-func planArtifactsPathMissing(item *backlogdto.BacklogItemData, to domain.BacklogStatus) bool {
-	if to != domain.BacklogStatusInProgress || item.PlanArtifactsPath == "" {
-		return false
-	}
-	_, statErr := os.Stat(item.PlanArtifactsPath)
-	return statErr != nil
-}
-
 // Returns the same errors storage.TransitionBacklogItemStatus returns
 // (ErrPreconditionFailed, etc.) on success of the guard checks, or the raw
 // domain sentinel error (ErrPlanRequired, ErrACRequired, ...) if a guard
@@ -693,7 +618,7 @@ func (s *BacklogService) TransitionWithGuard(ctx context.Context, item *backlogd
 	from := domain.BacklogStatus(item.Status)
 	guardInput := backlogdto.NewBacklogItemTransitionInput(item, from)
 	guardInput.HasUnresolvedBlockers = hasUnresolvedBlockers
-	guardInput.PlanArtifactsPathMissing = planArtifactsPathMissing(item, to)
+	guardInput.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, to)
 	// Blocked dependencies and missing plans are expected steady-state refusals
 	// that callers surface with their own arms; return them before the gate so
 	// they do not also raise a transition_denied row. The gate re-runs the same
@@ -1018,11 +943,11 @@ func (s *BacklogService) spawnSessionAfterGates(
 	// short title collide on the exact same tmux session name (ce71ad1a: the
 	// "stapler-squad-backlog-devbug" incident had no such suffix).
 	shortTitle := triageShortTitle(priorSessions, item.Title)
-	baseTitle := slugify(filepath.Base(item.RepoPath)) + "-" + shortTitle + "-" + item.ID[:8]
+	baseTitle := backlogkernel.Slugify(filepath.Base(item.RepoPath)) + "-" + shortTitle + "-" + item.ID[:8]
 	title := buildRevisionTitle(baseTitle, isReopen, priorSessions)
 
 	// 10. Create a dedicated git worktree for this work session. The branch slug
-	// comes from backlogWorkBranchSlug(item.RepoPath, shortTitle) — the same
+	// comes from BacklogWorkBranchSlug(item.RepoPath, shortTitle) — the same
 	// single formula TriggerTriage's retitleTriageWorktreeToFinalBranch
 	// independently computes ahead of time (see its doc comment for why both
 	// sides must share it) — so rework/reopen iterations reuse the same
@@ -1037,12 +962,12 @@ func (s *BacklogService) spawnSessionAfterGates(
 	// worktreeMu guards concurrent spawns from interleaving writes to the same path. It
 	// also has to cover resolveSessionPath's check-then-create window: two concurrent
 	// spawns for the same backlog item compute the identical deterministic branch name
-	// (backlogWorkBranchSlug) and can otherwise both pass CreateBacklogWorktree's
+	// (BacklogWorkBranchSlug) and can otherwise both pass CreateBacklogWorktree's
 	// branch-existence check before either creates the branch, and the loser hits a
 	// "branch already exists" failure (session/git/worktree_ops.go's setupNewWorktree
 	// self-heals that specific error, but serializing here closes the race at the
 	// source instead of just recovering from it after the fact).
-	workBranchSlug := backlogWorkBranchSlug(item.RepoPath, shortTitle)
+	workBranchSlug := backlogkernel.BacklogWorkBranchSlug(item.RepoPath, shortTitle)
 	s.worktreeMu.Lock()
 	worktreePath, useWorktree, resolveErr := resolveSessionPath(item.RepoPath, workBranchSlug, item.BaseBranch)
 	if resolveErr != nil {
@@ -1069,7 +994,7 @@ func (s *BacklogService) spawnSessionAfterGates(
 	}
 	workExecutorHash := pipeline.ComputeExecutorHash(workExecProgram, workExecModel)
 	// Pin after hashing: the hash must stay the raw mode-side pair (see above).
-	workExecModel = pinnedWorkStageModel(item.RepoPath, workExecProgram, workExecModel)
+	workExecModel = backlogkernel.PinnedWorkStageModel(item.RepoPath, workExecProgram, workExecModel)
 	var programOverride, workResolvedModel string
 	if workExecProgram != "" || workExecModel != "" {
 		var resolveErr error
@@ -1193,7 +1118,7 @@ func (s *BacklogService) spawnSessionAfterGates(
 	// 12b. Capture the pre-work HEAD SHA so the review gate can diff base..HEAD across
 	// all commits the agent makes (not just HEAD~1..HEAD at review time). This goes in
 	// BaseCommitSha, never LastCommitSha — see SetItemSessionBaseCommit's doc comment.
-	if baseSHA := s.stampBaseCommit(ctx, baseCommitStamp{
+	if baseSHA := s.stampBaseCommit(ctx, backlogkernel.BaseCommitStamp{
 		Caller: "SpawnSessionFromItem", Item: item, Session: is, Dir: worktreePath, RaisesNotification: true,
 	}); baseSHA != "" {
 		inst.SetDirBaseSHA(baseSHA)
@@ -1244,7 +1169,7 @@ func (s *BacklogService) spawnSessionAfterGates(
 
 	return connect.NewResponse(&sessionv1.SpawnSessionFromItemResponse{
 		SessionUuid: inst.UUID,
-		ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 	}), nil
 }
 
@@ -2537,8 +2462,6 @@ func (s *BacklogService) rollbackFailedPRFixReopen(ctx context.Context, item *ba
 	}
 }
 
-var errReviewInFlight = errors.New("a review for this item is already in flight")
-
 // AutoRespawnReview implements session.ReviewRespawner. It re-triggers the review gate
 // for a backlog item abandoned in review with no active session — closing the gap where
 // StuckReasonAbandonedReview was previously only detected and notified, never acted on,
@@ -2730,7 +2653,7 @@ func (s *BacklogService) IsTriageLive(itemID string) bool {
 	return live
 }
 
-// syncPRBranchWithMain merges prFixMainBranch into the worktree of item's most recent
+// syncPRBranchWithMain merges PrFixMainBranch into the worktree of item's most recent
 // work session — the branch behind the currently open, failing PR — and pushes the
 // merge when it brings in new commits, so the live PR is resynced with main before the
 // fix session starts. It is best-effort: any failure (no worktree found, fetch/merge
@@ -2749,21 +2672,21 @@ func (s *BacklogService) syncPRBranchWithMain(ctx context.Context, itemID string
 		return ""
 	}
 
-	result, mergeErr := git.MergeMainIntoWorktree(wt.WorktreePath, prFixMainBranch)
+	result, mergeErr := git.MergeMainIntoWorktree(wt.WorktreePath, backlogkernel.PrFixMainBranch)
 	if mergeErr != nil {
-		log.Warn("[AutoReopenForPRFix] merge into branch failed", "from", prFixMainBranch, "item", itemID, "branch", wt.BranchName, "error", mergeErr)
+		log.Warn("[AutoReopenForPRFix] merge into branch failed", "from", backlogkernel.PrFixMainBranch, "item", itemID, "branch", wt.BranchName, "error", mergeErr)
 		return ""
 	}
 
 	switch {
 	case result.Conflicted:
-		log.Info("[AutoReopenForPRFix] merge produced conflicts", "item", itemID, "from", prFixMainBranch, "branch", wt.BranchName, "files", result.ConflictedFiles)
+		log.Info("[AutoReopenForPRFix] merge produced conflicts", "item", itemID, "from", backlogkernel.PrFixMainBranch, "branch", wt.BranchName, "files", result.ConflictedFiles)
 		return fmt.Sprintf("[Branch sync] Merging %q into this PR's branch (%s) produced conflicts in:\n- %s\n\nThe merge was aborted so the worktree is clean; resolving these conflicts against %s is part of this fix.",
-			prFixMainBranch, wt.BranchName, strings.Join(result.ConflictedFiles, "\n- "), prFixMainBranch)
+			backlogkernel.PrFixMainBranch, wt.BranchName, strings.Join(result.ConflictedFiles, "\n- "), backlogkernel.PrFixMainBranch)
 	case result.Merged:
 		g := git.NewGitWorktreeFromStorage(wt.RepoPath, wt.WorktreePath, wt.SessionName, wt.BranchName, wt.BaseCommitSHA)
 		if pushErr := g.PushBranch(); pushErr != nil {
-			log.Warn("[AutoReopenForPRFix] push merged branch failed", "from", prFixMainBranch, "item", itemID, "branch", wt.BranchName, "error", pushErr)
+			log.Warn("[AutoReopenForPRFix] push merged branch failed", "from", backlogkernel.PrFixMainBranch, "item", itemID, "branch", wt.BranchName, "error", pushErr)
 			// The fix session that reads this note gets its own fresh worktree
 			// (SpawnSessionFromItem always creates a new one on reopen), not this
 			// one — so the note must be actionable from anywhere, not just "push
@@ -2772,10 +2695,10 @@ func (s *BacklogService) syncPRBranchWithMain(ctx context.Context, itemID string
 			// still lives in (worktree cleanup never deletes branches).
 			return fmt.Sprintf("[Branch sync] Merged the latest %q into this PR's branch (%s) locally, but could not push it to origin (%v). "+
 				"The merge commit is not lost — push it from the shared repo checkout before continuing: `git -C %s push origin %s`.",
-				prFixMainBranch, wt.BranchName, pushErr, wt.RepoPath, wt.BranchName)
+				backlogkernel.PrFixMainBranch, wt.BranchName, pushErr, wt.RepoPath, wt.BranchName)
 		}
-		log.Info("[AutoReopenForPRFix] merged and pushed", "item", itemID, "from", prFixMainBranch, "branch", wt.BranchName)
-		return fmt.Sprintf("[Branch sync] Merged the latest %q into this PR's branch (%s) and pushed it — the branch is now up to date with %s.", prFixMainBranch, wt.BranchName, prFixMainBranch)
+		log.Info("[AutoReopenForPRFix] merged and pushed", "item", itemID, "from", backlogkernel.PrFixMainBranch, "branch", wt.BranchName)
+		return fmt.Sprintf("[Branch sync] Merged the latest %q into this PR's branch (%s) and pushed it — the branch is now up to date with %s.", backlogkernel.PrFixMainBranch, wt.BranchName, backlogkernel.PrFixMainBranch)
 	default: // UpToDate
 		return ""
 	}
@@ -2969,11 +2892,11 @@ func (s *BacklogService) tombstoneOrphanTriageSessions(ctx context.Context, item
 		// A headless triage session has no live tmux instance to query — check this
 		// process's own triageInFlight record instead (see that field's doc comment;
 		// BUG-054). A non-headless (tmux-backed) session falls back to sessionStopper
-		// as before. Sessions older than maxTriageSessionAge are treated as orphaned
+		// as before. Sessions older than MaxTriageSessionAge are treated as orphaned
 		// regardless, to prevent a genuinely hung or leaked call from blocking
 		// re-trigger indefinitely.
 		isHeadless := domain.IsHeadlessRole(is.SessionUUID, domain.HeadlessRoleTriage)
-		isStale := time.Since(is.CreatedAt) > maxTriageSessionAge
+		isStale := time.Since(is.CreatedAt) > backlogkernel.MaxTriageSessionAge
 		var live bool
 		if isHeadless {
 			live = s.IsTriageLive(itemID)
@@ -3023,7 +2946,7 @@ func (s *BacklogService) tombstoneOrphanTriageSessions(ctx context.Context, item
 // a leftover from a prior (now-dead) instance. Two conditions must ALSO hold
 // to avoid misattributing genuinely unrelated tombstones:
 //   - !isStale: an isStale row is independently explained by
-//     maxTriageSessionAge (genuinely old/hung), regardless of which process
+//     MaxTriageSessionAge (genuinely old/hung), regardless of which process
 //     created it — don't relabel that as "our restart's fault".
 //   - isHeadless: a non-headless (tmux-backed) session's liveness comes from
 //     sessionStopper, not triageInFlight, so createdAt-vs-bootTime carries no
@@ -3197,16 +3120,4 @@ func (s *BacklogService) getWorkSessionDiffTruncated(ctx context.Context, repoPa
 		}
 	}
 	return "", false
-}
-
-// resolveACSnapshot returns the acceptance criteria to use for a re-review. It prefers
-// the snapshot captured at work-session start; falls back to the item's current AC.
-func resolveACSnapshot(workSession *backlogdto.ItemSessionSummary, itemAC domain.AcCriteriaJSON) []domain.AcCriterion {
-	live, _ := domain.ParseAcCriteria(itemAC)
-	if workSession != nil && workSession.AcSnapshot != "" {
-		if ac, _ := domain.ParseAcCriteria(workSession.AcSnapshot); len(ac) > 0 {
-			return pipeline.MergeLiveCriterionNotes(ac, live)
-		}
-	}
-	return live
 }
