@@ -29,15 +29,15 @@ func isSplitSibling(item *backlogdto.BacklogItemData) bool {
 	return false
 }
 
-// alreadySplit reports whether item has ever had an oversized_scope row (open or
-// resolved); that row is the durable idempotency record.
+// alreadySplit reports whether item has an open oversized_scope row, the durable
+// idempotency record. An operator resolving the row is the escape hatch to re-triage.
 func (s *BacklogService) alreadySplit(ctx context.Context, itemID string) (bool, error) {
 	rows, err := s.storage.ListStuckStatesForItem(ctx, itemID)
 	if err != nil {
 		return false, err
 	}
 	for _, r := range rows {
-		if r.Reason == domain.StuckReasonOversizedScope {
+		if r.Reason == domain.StuckReasonOversizedScope && r.ResolvedAt == nil {
 			return true, nil
 		}
 	}
@@ -66,6 +66,8 @@ func siblingDescription(item *backlogdto.BacklogItemData, acs []domain.AcCriteri
 		item.Title, item.ID, est.Lines, est.Files, est.Source, k, n)
 	if len(acs) == 0 {
 		b.WriteString(" No acceptance criteria were assigned to this part; derive its slice from the original item's description.")
+	} else {
+		b.WriteString(" This part owns only the acceptance criteria listed on this item; the rest belong to its sibling parts.")
 	}
 	return b.String()
 }
@@ -74,14 +76,19 @@ func siblingDescription(item *backlogdto.BacklogItemData, acs []domain.AcCriteri
 // StuckReasonOversizedScope, and notifies the operator. On a partial create failure
 // it deletes the siblings it made and leaves the original untouched.
 func (s *BacklogService) splitOversizedItem(ctx context.Context, item *backlogdto.BacklogItemData, est scopeEstimate, n int) ([]string, error) {
-	acs, _ := item.AcceptanceCriteria.Parse()
+	acs, parseErr := item.AcceptanceCriteria.Parse()
+	if parseErr != nil {
+		return nil, fmt.Errorf("parse acceptance criteria: %w", parseErr)
+	}
 	groups := partitionACs(acs, n)
 
 	ids := make([]string, 0, n)
 	rollback := func() {
+		// A cancelled request context is the usual cause of a mid-loop failure; deletes must outlive it.
+		rctx := context.WithoutCancel(ctx)
 		for _, id := range ids {
-			if err := s.storage.DeleteBacklogItem(ctx, id); err != nil {
-				log.Warn("[splitOversizedItem] rollback delete failed", "sibling", id, "error", err)
+			if err := s.storage.DeleteBacklogItem(rctx, id); err != nil {
+				log.Error("[splitOversizedItem] rollback delete failed; orphaned sibling", "sibling", id, "error", err)
 			}
 		}
 	}
@@ -116,28 +123,37 @@ func (s *BacklogService) splitOversizedItem(ctx context.Context, item *backlogdt
 		ids = append(ids, created.ID)
 	}
 
-	s.notifyOversizedSplit(ctx, item, est, ids)
+	if err := s.parkOriginal(ctx, item, est, ids); err != nil {
+		rollback()
+		return nil, err
+	}
+	s.notifyOversizedSplit(item, est, ids)
 	return ids, nil
 }
 
-// notifyOversizedSplit parks the original and publishes the operator notification,
-// mirroring notifyReworkCapHit: a MarkStuck failure is logged, never a gate on the
-// notification.
-func (s *BacklogService) notifyOversizedSplit(ctx context.Context, item *backlogdto.BacklogItemData, est scopeEstimate, siblingIDs []string) {
+// parkOriginal writes the oversized_scope row. It is the idempotency record, so a
+// failed or not-applied write fails the whole split (siblings are rolled back).
+func (s *BacklogService) parkOriginal(ctx context.Context, item *backlogdto.BacklogItemData, est scopeEstimate, siblingIDs []string) error {
 	msg := fmt.Sprintf("estimated scope %d lines / %d files (%s) exceeded the triage diff budget; split into %d sibling items: %s. Triage the siblings instead.",
 		est.Lines, est.Files, est.Source, len(siblingIDs), strings.Join(siblingIDs, ", "))
-	log.Info("[TriggerTriage] split oversized item", "item", item.ID, "siblings", len(siblingIDs),
-		"lines", est.Lines, "files", est.Files, "source", est.Source)
-
 	applied, err := s.storage.MarkStuck(ctx, item.ID, domain.StuckReasonOversizedScope, domain.BacklogStatus(item.Status), msg)
 	if err != nil {
-		log.Warn("[notifyOversizedSplit] MarkStuck failed; a re-trigger may split again", "item", item.ID, "siblings", siblingIDs, "error", err)
-	} else if applied {
-		if _, nerr := s.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonOversizedScope); nerr != nil {
-			log.Warn("[notifyOversizedSplit] MarkStuckNotified failed", "item", item.ID, "error", nerr)
-		}
+		return fmt.Errorf("park original: %w", err)
 	}
+	if !applied {
+		return fmt.Errorf("park original: item %s status changed during split", item.ID)
+	}
+	if _, nerr := s.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonOversizedScope); nerr != nil {
+		log.Warn("[parkOriginal] MarkStuckNotified failed", "item", item.ID, "error", nerr)
+	}
+	return nil
+}
 
+// notifyOversizedSplit logs and publishes the operator notification (best-effort, like
+// notifyReworkCapHit).
+func (s *BacklogService) notifyOversizedSplit(item *backlogdto.BacklogItemData, est scopeEstimate, siblingIDs []string) {
+	log.Info("[TriggerTriage] split oversized item", "item", item.ID, "siblings", len(siblingIDs),
+		"lines", est.Lines, "files", est.Files, "source", est.Source)
 	if s.eventBus == nil {
 		return
 	}
@@ -147,7 +163,8 @@ func (s *BacklogService) notifyOversizedSplit(ctx context.Context, item *backlog
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
 		notify.DerivePriority(true, true),
 		"Backlog item split: scope over budget",
-		fmt.Sprintf("%s — %s", item.Title, msg),
+		fmt.Sprintf("%s — estimated scope %d lines / %d files (%s); split into %d sibling items: %s",
+			item.Title, est.Lines, est.Files, est.Source, len(siblingIDs), strings.Join(siblingIDs, ", ")),
 		map[string]string{"item_id": item.ID, "scope_source": est.Source},
 	))
 }

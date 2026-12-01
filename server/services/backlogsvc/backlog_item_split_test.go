@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -258,8 +259,49 @@ func TestTriggerTriage_SplitGate(t *testing.T) {
 
 func TestTriageSplitBudget_ReadsLiveConfig(t *testing.T) {
 	t.Parallel()
-	svc := NewBacklogService(nil, nil, nil, nil, nil, nil)
+	cfg := &config.Config{}
+	svc := NewBacklogService(nil, nil, cfg, nil, nil, nil)
 	lines, files := svc.triageSplitBudget()
 	assert.Equal(t, 300, lines)
 	assert.Equal(t, 8, files)
+
+	l, f := 120, 3
+	svc.cfgMu.Lock()
+	cfg.TriageSplitMaxLines, cfg.TriageSplitMaxFiles = &l, &f
+	svc.cfgMu.Unlock()
+	lines, files = svc.triageSplitBudget()
+	assert.Equal(t, 120, lines, "a config change applies without rebuilding the service")
+	assert.Equal(t, 3, files)
+}
+
+func TestSplitOversizedItem_FailureLeavesNoSiblingsAndNoMarker(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+
+	t.Run("status changed under us: marker not applied", func(t *testing.T) {
+		t.Parallel()
+		item := oversizedItem(t, storage, atThresholdChars*2)
+		stale := *item
+		stale.Status = string(domain.BacklogStatusReview)
+		_, err := svc.splitOversizedItem(t.Context(), &stale, scopeEstimate{Lines: 600, Source: scopeSourceTextProxy}, 2)
+		require.Error(t, err)
+		open, _ := storage.FindOpenStuckStates(t.Context())
+		for _, o := range open {
+			assert.NotEqual(t, item.ID, o.ItemID)
+		}
+		all, _ := storage.ListBacklogItems(t.Context(), backlogdto.BacklogItemFilter{})
+		for _, it := range all {
+			assert.False(t, isSplitSibling(&it) && strings.HasSuffix(it.Labels[0], item.ID), "sibling of the failed split must be rolled back")
+		}
+	})
+
+	t.Run("malformed acceptance criteria", func(t *testing.T) {
+		t.Parallel()
+		item := oversizedItem(t, storage, atThresholdChars*2)
+		bad := *item
+		bad.AcceptanceCriteria = "{not json"
+		_, err := svc.splitOversizedItem(t.Context(), &bad, scopeEstimate{Lines: 600}, 2)
+		require.Error(t, err)
+	})
 }

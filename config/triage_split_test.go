@@ -45,5 +45,6 @@ func TestLoadConfigFromPath_ResetsInvalidTriageSplit(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, DefaultTriageSplitMaxLines, cfg.TriageSplitMaxLinesOrDefault())
 	assert.Nil(t, cfg.TriageSplitMaxLines)
-	assert.Nil(t, cfg.TriageSplitMaxFiles, "both reset together: the config is rejected as a unit")
+	require.NotNil(t, cfg.TriageSplitMaxFiles)
+	assert.Equal(t, 12, cfg.TriageSplitMaxFilesOrDefault(), "only the invalid field is reset")
 }

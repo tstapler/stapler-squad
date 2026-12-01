@@ -537,8 +537,9 @@ func (s *BacklogService) maxAutoReworkIterations() int {
 	return s.cfg.MaxAutoReworkIterationsOrDefault()
 }
 
-// triageSplitBudget reads the diff-budget thresholds under cfgMu's read lock, so a
-// Settings change applies to the next TriggerTriage without a restart.
+// triageSplitBudget reads the diff-budget thresholds under cfgMu's read lock, so an
+// in-place update of the shared *config.Config applies to the next TriggerTriage.
+// No Settings UI writes these keys yet; they are config.json-only.
 func (s *BacklogService) triageSplitBudget() (maxLines, maxFiles int) {
 	s.cfgMu.RLock()
 	defer s.cfgMu.RUnlock()

@@ -1932,7 +1932,12 @@ func LoadConfigFromPath(path string) (*Config, error) {
 	// An invalid split budget falls back to the default rather than failing startup.
 	if err := cfg.ValidateTriageSplit(); err != nil {
 		log.Warn("invalid triage split budget in config; using defaults", "err", err)
-		cfg.TriageSplitMaxLines, cfg.TriageSplitMaxFiles = nil, nil
+		if cfg.TriageSplitMaxLines != nil && *cfg.TriageSplitMaxLines <= 0 {
+			cfg.TriageSplitMaxLines = nil
+		}
+		if cfg.TriageSplitMaxFiles != nil && *cfg.TriageSplitMaxFiles <= 0 {
+			cfg.TriageSplitMaxFiles = nil
+		}
 	}
 
 	// Normalize RetryPolicy.Backoff at load time: an illegal/typo'd value would

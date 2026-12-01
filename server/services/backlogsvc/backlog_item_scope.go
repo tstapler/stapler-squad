@@ -81,4 +81,9 @@ func siblingCount(est scopeEstimate, maxLines, maxFiles int) int {
 	return min(max(n, 1), maxSplitSiblings)
 }
 
-func ceilDiv(a, b int) int { return (a + b - 1) / b }
+func ceilDiv(a, b int) int {
+	if b <= 0 {
+		return 0
+	}
+	return (a + b - 1) / b
+}

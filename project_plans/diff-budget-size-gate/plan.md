@@ -94,3 +94,11 @@ All new logic is pure functions with injected dependencies — no real git, no n
 
 **Concern:** Depguard / leaf-package rules.
 **Response:** New files land in `server/services/backlogsvc/` (the existing hub that owns triage), not a new leaf. No new cross-package imports beyond what `backlog_service_triage.go` already uses. `make gazelle` after adding files.
+
+## Implementation drift (recorded at verify)
+
+- Idempotency: the open `oversized_scope` row is the record (resolved rows do not block, giving operators an escape hatch). The row is written after siblings; a failed or not-applied write rolls the siblings back.
+- Siblings carry a `split-from:<id>` label that exempts them from the gate (text proxy would otherwise re-split a full-description copy). A persisted `SplitFromItemID` field remains deferred; a label rewrite by an import sync would re-enable gating.
+- Text-halving for items with fewer ACs than siblings is not implemented; such siblings are told to derive their slice from the description.
+- Git-diff source is the last completed work session's commit range (no PR head ref exists on items); `fileStatsFunc` is injected into `estimateItemScope` only.
+- Config keys live in config.json only; no sessiondefaults/proto plumbing.
