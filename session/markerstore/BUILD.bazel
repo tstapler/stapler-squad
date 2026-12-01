@@ -35,7 +35,7 @@ go_test(
         "limiter_test.go",
         "no_mcp_exposure_test.go",
     ],
-    data = ["//server/mcp:go_sources"],
+    data = ["//tools/bzl/scandata:module_go_sources"],
     embed = [":markerstore"],
     deps = [
         "@com_github_stretchr_testify//assert",

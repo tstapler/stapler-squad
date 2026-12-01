@@ -22,7 +22,7 @@ import (
 // and diff operations.
 //
 // worktree/diffStats are guarded by mu, not by Instance.stateMutex: setup
-// (setupFirstTimeWorktree, called under Instance.startMu) and read-side
+// (setupFirstTimeWorktree, called from startLocked) and read-side
 // callers (e.g. GetEffectiveRootDir) don't consistently hold stateMutex, so
 // Manager protects its own fields directly.
 type Manager struct {
@@ -46,7 +46,7 @@ type Manager struct {
 
 // diffStatsCacheTTL bounds how often GetSessionDiff's RPC-triggered refresh
 // (Instance.RefreshDiffStatsIfStale) recomputes the diff — matching
-// server/services/workspace_service.go's vcsStatusCacheTTL, the same pattern
+// server/services/vcsstatus's vcsStatusCacheTTL, the same pattern
 // already proven there for GetVCSStatus. Lifecycle-triggered callers
 // (daemon.go's AutoYes loop, instance.go's exit/destroy paths) call
 // UpdateDiffStats directly and are unaffected — they need a guaranteed-fresh

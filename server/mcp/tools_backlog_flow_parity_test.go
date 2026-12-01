@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
 	"github.com/tstapler/stapler-squad/session/flow"
 	"google.golang.org/protobuf/proto"
@@ -26,27 +28,27 @@ var (
 
 func TestNewCore_should_ReturnUnavailableOrData_When_WithFlowServiceAbsentOrPresent(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
-	store := &stubStore{}
+	storage := mcptest.NewTestBacklogStorage(t)
+	store := &mcptest.StubStore{}
 
 	without := NewCore(store, nil, nil, storage, nil, nil, nil, nil, nil)
 	tool := without.GetTool("get_flow_summary")
 	require.NotNil(t, tool, "flow tools are registered even when the service is absent")
-	res, err := tool.Handler(context.Background(), makeToolReq(map[string]any{}))
+	res, err := tool.Handler(context.Background(), mcptest.MakeToolReq(map[string]any{}))
 	require.NoError(t, err)
-	assert.Equal(t, ErrUnavailable, parseResult(t, res)["error"].(map[string]any)["code"])
+	assert.Equal(t, mcpkit.ErrUnavailable, mcptest.ParseResult(t, res)["error"].(map[string]any)["code"])
 
 	svc := backlogflow.NewFlowServiceFromStorage(storage)
 	with := NewCore(store, nil, nil, storage, nil, nil, nil, nil, nil, WithFlowService(svc))
-	res, err = with.GetTool("get_flow_summary").Handler(context.Background(), makeToolReq(map[string]any{"window_days": float64(7), "sections": []any{"tiles"}}))
+	res, err = with.GetTool("get_flow_summary").Handler(context.Background(), mcptest.MakeToolReq(map[string]any{"window_days": float64(7), "sections": []any{"tiles"}}))
 	require.NoError(t, err)
-	assert.NotNil(t, parseResult(t, res)["summary"], "an empty seeded database still returns a summary")
+	assert.NotNil(t, mcptest.ParseResult(t, res)["summary"], "an empty seeded database still returns a summary")
 }
 
 func TestNewCore_should_RegisterFlowToolsOnlyInsideBacklogFlagAndStorage(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
-	store := &stubStore{}
+	storage := mcptest.NewTestBacklogStorage(t)
+	store := &mcptest.StubStore{}
 	svc := backlogflow.NewFlowServiceFromStorage(storage)
 	flowTools := []string{
 		"get_flow_summary", "compare_flow_windows", "list_flow_drilldown",
@@ -77,10 +79,10 @@ func TestNewCore_should_RegisterFlowToolsOnlyInsideBacklogFlagAndStorage(t *test
 
 func TestNewHTTPHandler_should_AcceptFlowServiceOption(t *testing.T) {
 	t.Parallel()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := backlogflow.NewFlowServiceFromStorage(storage)
 
-	h := NewHTTPHandler(&stubStore{}, nil, nil, storage, nil, nil, nil, nil, nil, WithFlowService(svc))
+	h := NewHTTPHandler(&mcptest.StubStore{}, nil, nil, storage, nil, nil, nil, nil, nil, WithFlowService(svc))
 
 	assert.NotNil(t, h)
 	assert.Same(t, svc, FlowServiceFromOptions(WithFlowService(svc)), "the option carries the caller's instance, not a copy")

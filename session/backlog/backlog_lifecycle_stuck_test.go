@@ -624,7 +624,7 @@ func TestReconcileUnprocessedReviewVerdicts_should_notAct_When_ReviewSessionStil
 
 	// PASS is deferred to session-exit by design, so it never gets the eager
 	// transition submitReviewVerdict drives for FAIL/PARTIAL/UNVERIFIABLE
-	// (server/mcp/tools_backlog.go) — this idle-timeout branch is PASS's
+	// (server/mcp/backlogtools/tools_backlog.go) — this idle-timeout branch is PASS's
 	// *only* path back out of "review" once its reviewer session goes idle
 	// without exiting, so it needs its own direct coverage rather than
 	// inheriting confidence from the FAIL case above.

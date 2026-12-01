@@ -299,6 +299,9 @@ message ScrollbackResponse {
   uint64 total_lines = 3;              // Total lines available
   uint64 oldest_sequence = 4;          // Oldest sequence in storage
   uint64 newest_sequence = 5;          // Newest sequence in storage
+  // True when a multi-viewer session silently fell back to tmux capture-pane instead
+  // of app-forwarded paging; the client shows an inline notice until the next scroll.
+  bool too_many_viewers = 6;
 }
 
 // ScrollbackChunk represents a chunk of scrollback data

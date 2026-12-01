@@ -1,0 +1,64 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "mcpkit",
+    srcs = [
+        "caller_identity_gate.go",
+        "github_port.go",
+        "guidance_port.go",
+        "identity_context.go",
+        "instance_lookup.go",
+        "pr_verification.go",
+        "results.go",
+        "types.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/server/mcp/mcpkit",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//github",
+        "//log",
+        "//server/wakes",
+        "//session",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/instance",
+        "//session/itemlink",
+        "@com_github_google_uuid//:uuid",
+        "@com_github_mark3labs_mcp_go//mcp",
+        "@com_github_mark3labs_mcp_go//server",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":mcpkit",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "mcpkit_test",
+    srcs = [
+        "caller_identity_gate_test.go",
+        "identity_context_test.go",
+        "types_test.go",
+    ],
+    embed = [":mcpkit"],
+    deps = [
+        "//envtest",
+        "//server/services/approvals",
+        "//session/instance",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//tools/bzl/scandata:__pkg__",
+    ],
+)

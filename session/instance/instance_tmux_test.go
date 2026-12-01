@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -60,10 +61,10 @@ func TestBuildSubmittableInput_UsesCarriageReturnNotNewline(t *testing.T) {
 		})
 	}
 
-	if EnterKeySequence != "\r" {
+	if writelease.EnterKeySequence != "\r" {
 		t.Errorf("EnterKeySequence = %q, want \"\\r\" (0x0D) — matching TapEnter's raw byte write and the "+
 			"terminal convention every working SendKeys-with-enter call site in this package already relies on",
-			EnterKeySequence)
+			writelease.EnterKeySequence)
 	}
 }
 
@@ -596,8 +597,8 @@ func buildOversizedOneShotPrompt(t *testing.T) string {
 		sb.WriteString("\n")
 	}
 	prompt := sb.String()
-	if len(prompt) <= MaxInlinePromptBytes {
-		t.Fatalf("test setup bug: prompt (%d bytes) must exceed maxInlinePromptBytes (%d)", len(prompt), MaxInlinePromptBytes)
+	if len(prompt) <= writelease.MaxInlinePromptBytes {
+		t.Fatalf("test setup bug: prompt (%d bytes) must exceed maxInlinePromptBytes (%d)", len(prompt), writelease.MaxInlinePromptBytes)
 	}
 	if len(prompt) < 16*1024 {
 		t.Fatalf("test setup bug: prompt (%d bytes) should exceed the ~16KB tmux command-length limit this regression test guards against", len(prompt))
@@ -668,7 +669,7 @@ func TestBuildClaudeCommand_LargePromptUsesTempFileNotInline(t *testing.T) {
 func TestBuildClaudeCommand_LargePromptTempFileIsCleanedUpAfterDelay(t *testing.T) {
 	t.Parallel()
 
-	prompt := strings.Repeat("y", MaxInlinePromptBytes+1)
+	prompt := strings.Repeat("y", writelease.MaxInlinePromptBytes+1)
 	inst := &Instance{Program: "claude", OneShot: true, Prompt: prompt, promptFileCleanupDelayOverride: shortPromptFileCleanupDelay}
 	got := inst.buildLaunchCommand("")
 
@@ -704,7 +705,7 @@ func TestBuildClaudeCommand_LargePromptTempFileContentIsExactExcludingTrailingNe
 	// otherwise fully intact, only trailing newlines affected -- so a future
 	// change that silently starts corrupting more than trailing whitespace
 	// (the actual bug class this whole fix targets) fails this test.
-	prompt := strings.Repeat("w", MaxInlinePromptBytes+1) + "\n\n"
+	prompt := strings.Repeat("w", writelease.MaxInlinePromptBytes+1) + "\n\n"
 	// No cleanup-delay override: a 10ms one races the os.ReadFile below on a loaded runner
 	// (see TestBuildClaudeCommand_LargePromptRoutedThroughTempFile...); t.Cleanup removes the file.
 	inst := &Instance{Program: "claude", OneShot: true, Prompt: prompt}
@@ -733,7 +734,7 @@ func TestBuildClaudeCommand_PromptJustUnderThresholdStaysInline(t *testing.T) {
 	t.Parallel()
 	// Boundary check: a prompt one byte under the threshold must keep the
 	// existing (pre-fix) inline shell-quoted form.
-	prompt := strings.Repeat("z", MaxInlinePromptBytes-1)
+	prompt := strings.Repeat("z", writelease.MaxInlinePromptBytes-1)
 	inst := &Instance{Program: "claude", Prompt: prompt}
 	got := inst.buildLaunchCommand("")
 	want := "claude -- " + shellQuote(prompt)

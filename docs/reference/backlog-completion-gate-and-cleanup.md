@@ -6,7 +6,7 @@ actually is done.
 
 ## The AC-completeness gate
 
-`request_review` (`server/mcp/tools_backlog.go`) no longer trusts a work
+`request_review` (`server/mcp/backlogtools/tools_backlog.go`) no longer trusts a work
 session's say-so. Before it transitions the item at all, it calls
 `unmetAcCriteriaError(item)`, which walks `item.AcceptanceCriteria` and
 fails closed unless every criterion has been marked `pass` via

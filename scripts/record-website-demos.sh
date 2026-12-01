@@ -15,6 +15,7 @@
 #               `all` seeds every tour scenario
 #   Needs a built ./stapler-squad (SSQ_BIN overrides), ffmpeg, cwebp, rsvg-convert, go, and
 #   tests/e2e's dependencies (cd tests/e2e && bun install && npx playwright install chromium).
+#   The seeder is `go run` (needs generated ent and proto code) unless SSQ_SEED_BIN names a built one.
 #   Set TEST_SERVER_URL to record against an already-running server instead of starting one
 #   (then seeding is yours to do).
 #
@@ -31,6 +32,8 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="$REPO_ROOT/tests/e2e/website-demo-output"
 BIN="${SSQ_BIN:-$REPO_ROOT/stapler-squad}"
+SEED=(go run ./tests/demo/seed)
+[[ -z "${SSQ_SEED_BIN:-}" ]] || SEED=("$SSQ_SEED_BIN")
 BUDGETS="$REPO_ROOT/tools/promo/budgets.json"
 CLIP_MAX_BYTES="$(jq -r .clipMaxBytes "$BUDGETS")"
 IMAGE_MAX_BYTES="$(jq -r .imageMaxBytes "$BUDGETS")"
@@ -88,7 +91,7 @@ if [[ -z "${TEST_SERVER_URL:-}" ]]; then
   # Session rows print the work dir under DEMO_DIR; a bare `mktemp -d` name (/tmp/tmp.XXXX) is what termcheck's leak scan flags.
   DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ssq-demo-XXXXXX")"
   SERVER_HOME="$(mktemp -d)"
-  (cd "$REPO_ROOT" && go run ./tests/demo/seed --scenario "$SCENARIOS" --ref "$DEMO_REF_TIME" "$DEMO_DIR")
+  (cd "$REPO_ROOT" && "${SEED[@]}" --scenario "$SCENARIOS" --ref "$DEMO_REF_TIME" "$DEMO_DIR")
   PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
   # Private tmux socket so this never touches a developer's live sessions.
   HOME="$SERVER_HOME" PORT="$PORT" STAPLER_SQUAD_TMUX_SOCKET="$TMUX_SOCKET" STAPLER_SQUAD_USE_CONTROL_MODE=false \
@@ -108,7 +111,7 @@ if [[ -z "${TEST_SERVER_URL:-}" ]]; then
   # Second seeding stage: flags, approval rules, backlog items, notifications over RPC.
   if [[ "$SCENARIOS" != "default" ]]; then
     mkdir -p "$DEMO_DIR/work"
-    (cd "$REPO_ROOT" && go run ./tests/demo/seed rpc --scenario "$SCENARIOS" --ref "$DEMO_REF_TIME" \
+    (cd "$REPO_ROOT" && "${SEED[@]}" rpc --scenario "$SCENARIOS" --ref "$DEMO_REF_TIME" \
       --url "$TEST_SERVER_URL" --workdir "$DEMO_DIR/work")
   fi
 fi

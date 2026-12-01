@@ -75,7 +75,7 @@ func ParsePerCriterionVerdicts(raw string) ([]CriterionVerdict, error) {
 // MaxSameSessionReviewAttempts bounds how many times a single live work session should
 // loop on /backlog/review (equivalently, the request_review MCP tool) before giving up on
 // reaching PASS in-session and shipping the current state as a PR for human review instead
-// of retrying indefinitely. Exported so server/mcp/tools_backlog.go's get_backlog_item
+// of retrying indefinitely. Exported so server/mcp/backlogtools/tools_backlog.go's get_backlog_item
 // status response — the other place a running session reads this same instruction from, on
 // every single poll — renders the identical number instead of drifting out of sync with
 // taskProtocolBlock below and backlog_commands.go's review.md, the two other copies of this

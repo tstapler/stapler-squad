@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 const staleDialogGone = "dialog_gone"
@@ -39,7 +40,7 @@ func TestSequence_should_writeNothingAndStartNoAttempt_When_theSessionIsAlreadyA
 	assert.Equal(t, staleDialogGone, res.StaleReason)
 	assert.Empty(t, pm.writes())
 	assert.Empty(t, replyLines(e.auditLines()))
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 func TestSequence_should_writeNothing_When_theSessionIsArchivedBeforeTheFirstKey(t *testing.T) {
@@ -60,7 +61,7 @@ func TestSequence_should_writeNothing_When_theSessionIsArchivedBeforeTheFirstKey
 	require.Len(t, lines, 2)
 	assert.Equal(t, replyStageArchived, lines[1].Stage)
 	assert.Equal(t, "no_pending", lines[1].Outcome)
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 func TestSequence_should_writeNoFurtherKey_When_theSessionIsArchivedDuringTheSequence(t *testing.T) {
@@ -87,7 +88,7 @@ func TestSequence_should_writeNoFurtherKey_When_theSessionIsArchivedDuringTheSeq
 			require.Len(t, lines, 2)
 			assert.Equal(t, replyStageArchived, lines[1].Stage)
 			assert.Equal(t, "no_pending", lines[1].Outcome)
-			instance.AssertLeaseFree(t, inst)
+			writelease.AssertLeaseFree(t, inst)
 		})
 	}
 }

@@ -481,7 +481,7 @@ func (a *AutonomousOrchestrationService) OnAutonomousDriverComplete(instanceName
 							// visibility into acceptance criteria, committed diff state, or
 							// whether request_review was ever called. That is a much weaker
 							// signal than backlog work's own explicit completion protocol:
-							// the request_review MCP tool (server/mcp/tools_backlog.go),
+							// the request_review MCP tool (server/mcp/backlogtools/tools_backlog.go),
 							// which rejects uncommitted changes and requires the work
 							// session's own agent to decide the goal is met.
 							//

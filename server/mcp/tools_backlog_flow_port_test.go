@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -86,7 +88,7 @@ func TestFlowHandlers_should_CallTheMatchingPortMethod_When_FlowServiceIsAFake(t
 			fake := newRecordingFlowService()
 			h := &flowHandlers{svc: fake}
 
-			res, err := tc.call(h, context.Background(), makeToolReq(tc.args))
+			res, err := tc.call(h, context.Background(), mcptest.MakeToolReq(tc.args))
 
 			require.NoError(t, err)
 			assert.False(t, res.IsError, "a successful port reply must not become an error result")
@@ -100,18 +102,18 @@ func TestFlowHandlers_should_ReportPortError_When_FlowServiceFails(t *testing.T)
 	fake := &recordingFlowService{calls: map[string]int{}, got: map[string]proto.Message{}, err: connect.NewError(connect.CodeFailedPrecondition, errors.New("flow disabled"))}
 	h := &flowHandlers{svc: fake}
 
-	res, err := h.getFlowSummary(context.Background(), makeToolReq(nil))
+	res, err := h.getFlowSummary(context.Background(), mcptest.MakeToolReq(nil))
 
 	require.NoError(t, err)
-	assert.Equal(t, ErrUnavailable, parseResult(t, res)["error"].(map[string]any)["code"], "the port's error must reach flowErrorResult")
+	assert.Equal(t, mcpkit.ErrUnavailable, mcptest.ParseResult(t, res)["error"].(map[string]any)["code"], "the port's error must reach flowErrorResult")
 }
 
 func TestFlowHandlers_should_AnswerUnavailable_When_NoFlowServiceInjected(t *testing.T) {
 	t.Parallel()
-	res, err := (&flowHandlers{}).getFlowSummary(context.Background(), makeToolReq(nil))
+	res, err := (&flowHandlers{}).getFlowSummary(context.Background(), mcptest.MakeToolReq(nil))
 
 	require.NoError(t, err)
-	assert.Equal(t, ErrUnavailable, parseResult(t, res)["error"].(map[string]any)["code"])
+	assert.Equal(t, mcpkit.ErrUnavailable, mcptest.ParseResult(t, res)["error"].(map[string]any)["code"])
 }
 
 func TestWithFlowService_should_CarryTheInjectedPort(t *testing.T) {
@@ -180,7 +182,7 @@ func TestFlowHandlers_should_PassToolArgumentsToThePort(t *testing.T) {
 			t.Parallel()
 			fake := newRecordingFlowService()
 
-			_, err := tc.call(&flowHandlers{svc: fake}, context.Background(), makeToolReq(tc.args))
+			_, err := tc.call(&flowHandlers{svc: fake}, context.Background(), mcptest.MakeToolReq(tc.args))
 
 			require.NoError(t, err)
 			require.NotNil(t, fake.got[tc.method], "the port was not called")
@@ -196,10 +198,10 @@ func TestCompareFlowWindows_should_RejectBothForms_WithoutCallingThePort(t *test
 		"a_days": 7.0, "a_start": "2026-01-01", "a_end": "2026-01-08", "b_start": "2026-01-08", "b_end": "2026-01-15",
 	}
 
-	res, err := (&flowHandlers{svc: fake}).compareFlowWindows(context.Background(), makeToolReq(args))
+	res, err := (&flowHandlers{svc: fake}).compareFlowWindows(context.Background(), mcptest.MakeToolReq(args))
 
 	require.NoError(t, err)
-	assert.Equal(t, ErrInvalidArgument, parseResult(t, res)["error"].(map[string]any)["code"])
+	assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ParseResult(t, res)["error"].(map[string]any)["code"])
 	assert.Empty(t, fake.calls, "mixing offsets and dates must not reach the service")
 }
 

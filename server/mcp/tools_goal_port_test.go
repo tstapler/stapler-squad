@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
@@ -66,7 +68,7 @@ func fakeGoalHandlers(inst *instance.Instance, fake *recordingGoalStore) *goalHa
 	return &goalHandlers{
 		storage:  fake,
 		peers:    fake,
-		store:    &stubStore{instances: []*instance.Instance{inst}},
+		store:    &mcptest.StubStore{Instances: []*instance.Instance{inst}},
 		eventBus: events.NewEventBus(5),
 	}
 }
@@ -84,7 +86,7 @@ func TestGoalStorePort_should_PassResolvedArgsToStore_When_SettingGoal(t *testin
 	fake := &recordingGoalStore{setRes: &instance.SessionGoalData{Goal: "stored goal", Status: "blocked", Tasks: []instance.TaskNode{{ID: "t1"}, {ID: "t2"}}}}
 	h := fakeGoalHandlers(inst, fake)
 
-	res, err := h.setSessionGoal(WithSessionUUID(context.Background(), "uuid-set"), makeToolReq(map[string]interface{}{
+	res, err := h.setSessionGoal(mcpkit.WithSessionUUID(context.Background(), "uuid-set"), mcptest.MakeToolReq(map[string]interface{}{
 		"goal":   "ship it",
 		"status": "working",
 		"tasks":  []interface{}{map[string]interface{}{"id": "t1", "title": "one", "status": "pending"}},
@@ -102,7 +104,7 @@ func TestGoalStorePort_should_PassResolvedArgsToStore_When_SettingGoal(t *testin
 	require.Len(t, c.tasks, 1)
 	assert.Equal(t, "t1", c.tasks[0].ID)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.True(t, m["success"].(bool))
 	assert.Equal(t, "stored goal", m["goal"], "result echoes the store's value, not the request")
 	assert.Equal(t, "blocked", m["status"])
@@ -115,11 +117,11 @@ func TestGoalStorePort_should_ReturnInternalError_When_StoreSetFails(t *testing.
 	fake := &recordingGoalStore{setErr: errors.New("db down")}
 	h := fakeGoalHandlers(inst, fake)
 
-	res, err := h.setSessionGoal(WithSessionUUID(context.Background(), "uuid-set-err"), makeToolReq(map[string]interface{}{"goal": "g"}))
+	res, err := h.setSessionGoal(mcpkit.WithSessionUUID(context.Background(), "uuid-set-err"), mcptest.MakeToolReq(map[string]interface{}{"goal": "g"}))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
-	assert.Equal(t, ErrInternalError, errorCode(t, m))
+	m := mcptest.ParseResult(t, res)
+	assert.Equal(t, mcpkit.ErrInternalError, errorCode(t, m))
 	assert.Contains(t, m["error"].(map[string]interface{})["message"], "db down")
 }
 
@@ -129,11 +131,11 @@ func TestGoalStorePort_should_LookUpByInstanceUUID_When_GettingGoal(t *testing.T
 	fake := &recordingGoalStore{getRes: &instance.SessionGoalData{SessionUUID: "uuid-get", Goal: "the goal", Status: "idle"}}
 	h := fakeGoalHandlers(inst, fake)
 
-	res, err := h.getSessionGoal(context.Background(), makeToolReq(map[string]interface{}{"session_id": "goal-port-get"}))
+	res, err := h.getSessionGoal(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "goal-port-get"}))
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"uuid-get"}, fake.getCalls, "title is resolved to the UUID before the store call")
-	assert.Equal(t, "the goal", parseResult(t, res)["goal"])
+	assert.Equal(t, "the goal", mcptest.ParseResult(t, res)["goal"])
 }
 
 func TestGoalStorePort_should_MapStoreErrors_When_GettingGoal(t *testing.T) {
@@ -143,9 +145,9 @@ func TestGoalStorePort_should_MapStoreErrors_When_GettingGoal(t *testing.T) {
 		err  error
 		code string
 	}{
-		{"not found", domain.ErrNotFound, ErrItemNotFound},
-		{"wrapped not found", errors.Join(errors.New("ctx"), domain.ErrNotFound), ErrItemNotFound},
-		{"other", errors.New("boom"), ErrInternalError},
+		{"not found", domain.ErrNotFound, mcpkit.ErrItemNotFound},
+		{"wrapped not found", errors.Join(errors.New("ctx"), domain.ErrNotFound), mcpkit.ErrItemNotFound},
+		{"other", errors.New("boom"), mcpkit.ErrInternalError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,9 +155,9 @@ func TestGoalStorePort_should_MapStoreErrors_When_GettingGoal(t *testing.T) {
 			inst := makeTestInstance("goal-port-get-err", "uuid-get-err")
 			h := fakeGoalHandlers(inst, &recordingGoalStore{getErr: tc.err})
 
-			res, err := h.getSessionGoal(context.Background(), makeToolReq(map[string]interface{}{"session_id": "goal-port-get-err"}))
+			res, err := h.getSessionGoal(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "goal-port-get-err"}))
 			require.NoError(t, err)
-			assert.Equal(t, tc.code, errorCode(t, parseResult(t, res)))
+			assert.Equal(t, tc.code, errorCode(t, mcptest.ParseResult(t, res)))
 		})
 	}
 }
@@ -173,12 +175,12 @@ func TestGoalStorePort_should_CheckThenUpdateForCaller_When_UpdatingTask(t *test
 	}
 	h := fakeGoalHandlers(inst, fake)
 
-	res, err := h.updateSessionTask(WithSessionUUID(context.Background(), "uuid-upd"), makeToolReq(updateReq()))
+	res, err := h.updateSessionTask(mcpkit.WithSessionUUID(context.Background(), "uuid-upd"), mcptest.MakeToolReq(updateReq()))
 	require.NoError(t, err)
 
 	assert.Equal(t, []string{"uuid-upd"}, fake.getCalls)
 	assert.Equal(t, []updateTaskCall{{"uuid-upd", "task-1", "done"}}, fake.updateCalls)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.True(t, m["success"].(bool))
 	assert.EqualValues(t, 1, m["tasks_done"])
 	assert.EqualValues(t, 2, m["tasks_total"])
@@ -192,9 +194,9 @@ func TestGoalStorePort_should_RejectWithoutUpdating_When_GoalCheckFails(t *testi
 		err  error
 		code string
 	}{
-		{"no goal", nil, domain.ErrNotFound, ErrItemNotFound},
-		{"store error", nil, errors.New("boom"), ErrInternalError},
-		{"goal owned by another session", &instance.SessionGoalData{SessionUUID: "someone-else"}, nil, ErrPermissionDenied},
+		{"no goal", nil, domain.ErrNotFound, mcpkit.ErrItemNotFound},
+		{"store error", nil, errors.New("boom"), mcpkit.ErrInternalError},
+		{"goal owned by another session", &instance.SessionGoalData{SessionUUID: "someone-else"}, nil, mcpkit.ErrPermissionDenied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,9 +205,9 @@ func TestGoalStorePort_should_RejectWithoutUpdating_When_GoalCheckFails(t *testi
 			fake := &recordingGoalStore{getRes: tc.get, getErr: tc.err}
 			h := fakeGoalHandlers(inst, fake)
 
-			res, err := h.updateSessionTask(WithSessionUUID(context.Background(), "uuid-chk"), makeToolReq(updateReq()))
+			res, err := h.updateSessionTask(mcpkit.WithSessionUUID(context.Background(), "uuid-chk"), mcptest.MakeToolReq(updateReq()))
 			require.NoError(t, err)
-			assert.Equal(t, tc.code, errorCode(t, parseResult(t, res)))
+			assert.Equal(t, tc.code, errorCode(t, mcptest.ParseResult(t, res)))
 			assert.Empty(t, fake.updateCalls, "a failed ownership check must not reach the write")
 		})
 	}
@@ -219,9 +221,9 @@ func TestGoalStorePort_should_MapStoreErrors_When_UpdateFails(t *testing.T) {
 		code string
 		msg  string
 	}{
-		{"goal gone", domain.ErrNotFound, ErrItemNotFound, "no goal set"},
-		{"task not found by message", errors.New("task \"task-1\" not found"), ErrItemNotFound, "not found in goal tree"},
-		{"other", errors.New("boom"), ErrInternalError, "failed to update"},
+		{"goal gone", domain.ErrNotFound, mcpkit.ErrItemNotFound, "no goal set"},
+		{"task not found by message", errors.New("task \"task-1\" not found"), mcpkit.ErrItemNotFound, "not found in goal tree"},
+		{"other", errors.New("boom"), mcpkit.ErrInternalError, "failed to update"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -230,9 +232,9 @@ func TestGoalStorePort_should_MapStoreErrors_When_UpdateFails(t *testing.T) {
 			fake := &recordingGoalStore{getRes: &instance.SessionGoalData{SessionUUID: "uuid-uerr"}, updateErr: tc.err}
 			h := fakeGoalHandlers(inst, fake)
 
-			res, err := h.updateSessionTask(WithSessionUUID(context.Background(), "uuid-uerr"), makeToolReq(updateReq()))
+			res, err := h.updateSessionTask(mcpkit.WithSessionUUID(context.Background(), "uuid-uerr"), mcptest.MakeToolReq(updateReq()))
 			require.NoError(t, err)
-			m := parseResult(t, res)
+			m := mcptest.ParseResult(t, res)
 			assert.Equal(t, tc.code, errorCode(t, m))
 			assert.Contains(t, m["error"].(map[string]interface{})["message"], tc.msg)
 		})
@@ -249,11 +251,11 @@ func TestGoalStorePort_should_ScopeToCallersWorkspaceAndMapPeers_When_ListingPee
 	}}
 	h := fakeGoalHandlers(inst, fake)
 
-	res, err := h.listWorkspacePeers(WithSessionUUID(context.Background(), "uuid-peers"), makeToolReq(nil))
+	res, err := h.listWorkspacePeers(mcpkit.WithSessionUUID(context.Background(), "uuid-peers"), mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
 
 	assert.Equal(t, []peerCall{{inst.WorkspaceKey(), "uuid-peers"}}, fake.peerCalls)
-	peers := parseResult(t, res)["peers"].([]interface{})
+	peers := mcptest.ParseResult(t, res)["peers"].([]interface{})
 	require.Len(t, peers, 2)
 	first := peers[0].(map[string]interface{})
 	assert.Equal(t, "peer one", first["title"])
@@ -268,7 +270,7 @@ func TestGoalStorePort_should_ReturnInternalError_When_PeerListFails(t *testing.
 	inst.GitHubOwner, inst.GitHubRepo = "acme", "widgets"
 	h := fakeGoalHandlers(inst, &recordingGoalStore{peerErr: errors.New("boom")})
 
-	res, err := h.listWorkspacePeers(WithSessionUUID(context.Background(), "uuid-perr"), makeToolReq(nil))
+	res, err := h.listWorkspacePeers(mcpkit.WithSessionUUID(context.Background(), "uuid-perr"), mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
-	assert.Equal(t, ErrInternalError, errorCode(t, parseResult(t, res)))
+	assert.Equal(t, mcpkit.ErrInternalError, errorCode(t, mcptest.ParseResult(t, res)))
 }

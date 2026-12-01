@@ -8,6 +8,8 @@ import (
 	"time"
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -24,14 +26,14 @@ func makeInstance(title, branch, path string, tags []string) *instance.Instance 
 }
 
 // parseListResult unmarshals a CallToolResult into a ListSessionsResult.
-func parseListResult(t *testing.T, result *mcpgo.CallToolResult) ListSessionsResult {
+func parseListResult(t *testing.T, result *mcpgo.CallToolResult) mcpkit.ListSessionsResult {
 	t.Helper()
-	raw := parseResult(t, result)
+	raw := mcptest.ParseResult(t, result)
 	b, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatalf("re-marshal raw result: %v", err)
 	}
-	var out ListSessionsResult
+	var out mcpkit.ListSessionsResult
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("unmarshal ListSessionsResult: %v", err)
 	}
@@ -39,14 +41,14 @@ func parseListResult(t *testing.T, result *mcpgo.CallToolResult) ListSessionsRes
 }
 
 // parseSearchResult unmarshals a CallToolResult into a SearchSessionsResult.
-func parseSearchResult(t *testing.T, result *mcpgo.CallToolResult) SearchSessionsResult {
+func parseSearchResult(t *testing.T, result *mcpgo.CallToolResult) mcpkit.SearchSessionsResult {
 	t.Helper()
-	raw := parseResult(t, result)
+	raw := mcptest.ParseResult(t, result)
 	b, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatalf("re-marshal raw result: %v", err)
 	}
-	var out SearchSessionsResult
+	var out mcpkit.SearchSessionsResult
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("unmarshal SearchSessionsResult: %v", err)
 	}
@@ -54,14 +56,14 @@ func parseSearchResult(t *testing.T, result *mcpgo.CallToolResult) SearchSession
 }
 
 // parseMCPResult unmarshals just the MCPResult wrapper from a CallToolResult.
-func parseMCPResult(t *testing.T, result *mcpgo.CallToolResult) MCPResult {
+func parseMCPResult(t *testing.T, result *mcpgo.CallToolResult) mcpkit.MCPResult {
 	t.Helper()
-	raw := parseResult(t, result)
+	raw := mcptest.ParseResult(t, result)
 	b, err := json.Marshal(raw)
 	if err != nil {
 		t.Fatalf("re-marshal raw result: %v", err)
 	}
-	var out MCPResult
+	var out mcpkit.MCPResult
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("unmarshal MCPResult: %v", err)
 	}
@@ -76,10 +78,10 @@ func TestListSessionsDefaultLimit(t *testing.T) {
 	for i := 0; i < total; i++ {
 		instances[i] = makeInstance(fmt.Sprintf("session-%d", i), "", "", nil)
 	}
-	d := &discoveryHandlers{store: &stubStore{instances: instances}}
+	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: instances}}
 	ctx := context.Background()
 
-	result, err := d.listSessions(ctx, makeToolReq(map[string]interface{}{}))
+	result, err := d.listSessions(ctx, mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("listSessions returned error: %v", err)
 	}
@@ -107,7 +109,7 @@ func TestListSessionsCursorPagination(t *testing.T) {
 	for i := 0; i < total; i++ {
 		instances[i] = makeInstance(fmt.Sprintf("session-%d", i), "", "", nil)
 	}
-	d := &discoveryHandlers{store: &stubStore{instances: instances}}
+	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: instances}}
 	ctx := context.Background()
 
 	seen := map[string]int{}
@@ -119,7 +121,7 @@ func TestListSessionsCursorPagination(t *testing.T) {
 			args["cursor"] = *cursor
 		}
 
-		result, err := d.listSessions(ctx, makeToolReq(args))
+		result, err := d.listSessions(ctx, mcptest.MakeToolReq(args))
 		if err != nil {
 			t.Fatalf("page %d: listSessions error: %v", page, err)
 		}
@@ -156,10 +158,10 @@ func TestListSessionsCursorPagination(t *testing.T) {
 // TestGetSessionNotFound verifies that get_session returns SESSION_NOT_FOUND
 // with a non-empty remediation when the session does not exist (U-1.5).
 func TestGetSessionNotFound(t *testing.T) {
-	d := &discoveryHandlers{store: &stubStore{instances: nil}}
+	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: nil}}
 	ctx := context.Background()
 
-	result, err := d.getSession(ctx, makeToolReq(map[string]interface{}{
+	result, err := d.getSession(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"session_id": "nonexistent",
 	}))
 	if err != nil {
@@ -173,8 +175,8 @@ func TestGetSessionNotFound(t *testing.T) {
 	if out.Error == nil {
 		t.Fatal("expected error to be set")
 	}
-	if out.Error.Code != ErrSessionNotFound {
-		t.Errorf("expected error.code=%q, got %q", ErrSessionNotFound, out.Error.Code)
+	if out.Error.Code != mcpkit.ErrSessionNotFound {
+		t.Errorf("expected error.code=%q, got %q", mcpkit.ErrSessionNotFound, out.Error.Code)
 	}
 	if out.Error.Remediation == "" {
 		t.Error("expected non-empty error.remediation")
@@ -188,10 +190,10 @@ func TestSearchSessionsByTitle(t *testing.T) {
 		makeInstance("auth-tests", "", "", nil),
 		makeInstance("payment-api", "", "", nil),
 	}
-	d := &discoveryHandlers{store: &stubStore{instances: instances}}
+	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: instances}}
 	ctx := context.Background()
 
-	result, err := d.searchSessions(ctx, makeToolReq(map[string]interface{}{
+	result, err := d.searchSessions(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"query": "auth",
 	}))
 	if err != nil {
@@ -220,10 +222,10 @@ func TestSearchSessionsByTag(t *testing.T) {
 		makeInstance("svc-backend-1", "", "", []string{"backend"}),
 		makeInstance("svc-frontend-2", "", "", []string{"frontend", "urgent"}),
 	}
-	d := &discoveryHandlers{store: &stubStore{instances: instances}}
+	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: instances}}
 	ctx := context.Background()
 
-	result, err := d.searchSessions(ctx, makeToolReq(map[string]interface{}{
+	result, err := d.searchSessions(ctx, mcptest.MakeToolReq(map[string]interface{}{
 		"query":      "svc",
 		"tag_filter": []interface{}{"frontend"},
 	}))
@@ -249,15 +251,15 @@ func TestSearchSessionsByTag(t *testing.T) {
 // summary fields and does not expose raw output or scrollback data (U-1.8).
 func TestSessionSummaryFields(t *testing.T) {
 	inst := makeInstance("my-session", "feature/foo", "/home/user/project", []string{"go", "backend"})
-	d := &discoveryHandlers{store: &stubStore{instances: []*instance.Instance{inst}}}
+	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: []*instance.Instance{inst}}}
 	ctx := context.Background()
 
-	result, err := d.listSessions(ctx, makeToolReq(map[string]interface{}{}))
+	result, err := d.listSessions(ctx, mcptest.MakeToolReq(map[string]interface{}{}))
 	if err != nil {
 		t.Fatalf("listSessions returned error: %v", err)
 	}
 
-	raw := parseResult(t, result)
+	raw := mcptest.ParseResult(t, result)
 	sessions, ok := raw["sessions"].([]interface{})
 	if !ok || len(sessions) == 0 {
 		t.Fatal("expected sessions array with at least one entry")
@@ -308,7 +310,7 @@ func TestCursorPaginationComplete(t *testing.T) {
 				for i := 0; i < n; i++ {
 					instances[i] = makeInstance(fmt.Sprintf("inst-%04d", i), "", "", nil)
 				}
-				d := &discoveryHandlers{store: &stubStore{instances: instances}}
+				d := &discoveryHandlers{store: &mcptest.StubStore{Instances: instances}}
 				ctx := context.Background()
 
 				seen := map[string]int{}
@@ -321,7 +323,7 @@ func TestCursorPaginationComplete(t *testing.T) {
 						args["cursor"] = *cursor
 					}
 
-					result, err := d.listSessions(ctx, makeToolReq(args))
+					result, err := d.listSessions(ctx, mcptest.MakeToolReq(args))
 					if err != nil {
 						t.Fatalf("page %d: %v", page, err)
 					}

@@ -21,32 +21,12 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/localtoken"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
-
-// maxInlinePromptBytes bounds how large i.Prompt can be before it is embedded
-// directly (shell-quoted) into the tmux new-session command string, versus
-// written to a temp file and referenced via command substitution (see
-// promptArg). tmux's client/server protocol caps the entire new-session
-// command around 16KB -- measured empirically: `tmux new-session -d -s <name>
-// <command>` succeeds with a ~16KB command string and fails client-side with
-// "command too long" once the string crosses somewhere between 16000 and
-// 16500 bytes -- and that budget also has to cover the rest of the claude
-// invocation (--mcp-config JSON, --allowedTools, --permission-mode, etc.) plus
-// tmux's own session-name/workdir/env args, not just the prompt. 4KB leaves
-// generous headroom for all of that.
-//
-// This is the exact failure that broke backlog review-gate spawns: a large
-// description plus many acceptance criteria (each carrying a verbose
-// self-reported implementation note) pushed the review prompt alone past
-// tmux's limit, so `tmux new-session` rejected the command outright with
-// "command too long" on every single attempt, and
-// BacklogLifecycle.ReconcileStuckReviewGates kept re-spawning the identical,
-// permanently-doomed command every ~8 minutes with no operator-visible signal
-// beyond a repeating log line.
-const MaxInlinePromptBytes = 4096
 
 // defaultPromptFileCleanupDelay is how long promptArg waits before removing a
 // temp-file-backed prompt (see promptArg), unless overridden per-instance via
@@ -618,7 +598,7 @@ func promptFileDir() string {
 }
 
 func (i *Instance) promptArg() launchcmd.Arg {
-	if len(i.Prompt) < MaxInlinePromptBytes {
+	if len(i.Prompt) < writelease.MaxInlinePromptBytes {
 		return launchcmd.Literal(i.Prompt)
 	}
 	f, err := os.CreateTemp(promptFileDir(), "prompt-*.txt")
@@ -988,7 +968,7 @@ func (i *Instance) KillExternalSession() error {
 // HasUpdated reports whether terminal content has changed since the last check.
 // Returns (updated, hasPrompt) and side-effects terminal timestamps on change.
 func (i *Instance) HasUpdated() (updated bool, hasPrompt bool) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return false, false
 	}
 
@@ -1029,7 +1009,7 @@ func (i *Instance) Attach() (chan struct{}, error) {
 
 // SetPreviewSize sets the detached terminal dimensions for preview rendering.
 func (i *Instance) SetPreviewSize(width, height int) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return fmt.Errorf("cannot set preview size for instance that has not been started or " +
 			"is paused")
 	}
@@ -1085,7 +1065,7 @@ func (i *Instance) trackRestartRate() {
 
 // checkRestartStorm reports whether Start() should be refused right now
 // because trackRestartRate armed a cooldown. Must be called before any real
-// work in startLocked/start() -- the whole point is to short-circuit before
+// work in startLocked --the whole point is to short-circuit before
 // forking tmux subprocesses, not after.
 func (i *Instance) checkRestartStorm() error {
 	i.restartMu.Lock()
@@ -1111,7 +1091,7 @@ func (i *Instance) TmuxSessionExists() bool {
 // reconcileSessions Hibernated-but-alive and Crashed-but-alive cases exist as the
 // safety net for exactly that scenario.
 func (i *Instance) TmuxAlive() bool {
-	if i.Status == domain.Paused || i.Status == domain.Stopped || !i.started.Load() || !i.pm().HasSession() {
+	if status := i.gateStatus(); status == domain.Paused || status == domain.Stopped || !i.started.Load() || !i.pm().HasSession() {
 		return false
 	}
 	return i.pm().IsAlive()
@@ -1208,7 +1188,7 @@ func (i *Instance) PrepareRetainedTerminalView(ctx context.Context) (handled boo
 
 // terminalScreenReady separates retained-screen reads from process/input readiness.
 func (i *Instance) terminalScreenReady() bool {
-	if i.Snapshot().Status == domain.Paused {
+	if i.gateStatus() == domain.Paused {
 		return false
 	}
 	if i.started.Load() {
@@ -1300,7 +1280,7 @@ func (i *Instance) IsRemote() bool {
 // tmux.PtySession: *os.File has Read/Write/Close, and localPTYSession below
 // adds Resize via pty.Setsize). For a remote instance (IsRemote()) it opens
 // a fresh SSH-backed PTY attached to the SAME remote tmux session via
-// tmux.SSHPtyFactory (RequestPty + "tmux ... attach-session ..."), so a
+// sshtransport.SSHPtyFactory (RequestPty + "tmux ... attach-session ..."), so a
 // remote session's raw-PTY consumers see byte-identical behavior to a local
 // one, differing only in transport underneath -- matching Story 4.4.1's
 // acceptance criteria for streamViaControlMode, applied here to this
@@ -1322,9 +1302,9 @@ func (i *Instance) GetPTYSession(ctx context.Context, cols, rows int) (tmux.PtyS
 	if !ok {
 		return nil, fmt.Errorf("session: IsRemote() true but ExecutionTarget is %T, not RemoteExecutionTarget", i.executionTarget())
 	}
-	sshRunner, ok := remote.Runner().(*tmux.SSHRunner)
+	sshRunner, ok := remote.Runner().(*sshtransport.SSHRunner)
 	if !ok {
-		return nil, fmt.Errorf("session: remote target's CommandRunner is %T, not *tmux.SSHRunner", remote.Runner())
+		return nil, fmt.Errorf("session: remote target's CommandRunner is %T, not *sshtransport.SSHRunner", remote.Runner())
 	}
 	tmuxSession := i.GetTmuxSession()
 	if tmuxSession == nil {
@@ -1332,13 +1312,13 @@ func (i *Instance) GetPTYSession(ctx context.Context, cols, rows int) (tmux.PtyS
 	}
 
 	// Declared as the tmux.RemotePtyFactory interface (not the concrete
-	// *tmux.SSHPtyFactory NewSSHPtyFactory returns) so this call site is
+	// *sshtransport.SSHPtyFactory NewSSHPtyFactory returns) so this call site is
 	// actually written against the interface, matching how PtyFactory
 	// itself is consumed elsewhere in this codebase (TmuxSession's
 	// ptyFactory field is PtyFactory-typed despite Pty{} being its only real
 	// implementation) -- see RemotePtyFactory's doc comment in
 	// session/tmux/pty.go for why the interface exists at all.
-	var factory tmux.RemotePtyFactory = tmux.NewSSHPtyFactory(sshRunner)
+	var factory tmux.RemotePtyFactory = sshtransport.NewSSHPtyFactory(sshRunner)
 
 	// WrapRemoteCommand applies the same $TMUX-unset/$TERM-forced treatment
 	// startRemoteControlMode applies to the remote "tmux -C attach-session"
@@ -1418,7 +1398,7 @@ func (i *Instance) ResizePTYContext(ctx context.Context, cols, rows int) error {
 // This is a simple wrapper around TmuxSession.CapturePaneContent() for compatibility
 // with the terminal WebSocket handlers.
 func (i *Instance) CapturePaneContent() (string, error) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
 	return i.pm().CapturePaneContent()
@@ -1437,7 +1417,7 @@ const terminalResyncExecGateFastLaneFlagName = "terminal:resync-exec-gate-fast-l
 // non-tmux-backed instances (there is no fast lane to reach there, and the
 // plain call is a correct, if unoptimized, behavior).
 func (i *Instance) CapturePaneContentPriority() (string, error) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return "", streamhub.ErrSessionNotStarted
 	}
 	if p, ok := capabilityOf[PriorityCapturer](i.processManager); ok {
@@ -1744,7 +1724,7 @@ func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
 // skip-and-retry branch (hub.go) couldn't recognize, plus logged a spurious
 // WARN on every restart.
 func (i *Instance) SetWindowSize(cols, rows int) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return streamhub.ErrSessionNotStarted
 	}
 	if i.pm().HasSession() {
@@ -1779,19 +1759,6 @@ func (i *Instance) RefreshTmuxClient() error {
 	return i.pm().RefreshClient()
 }
 
-// EnterKeySequence is the byte sequence that submits a line of input to an
-// interactive terminal session, matching what a real terminal sends for a
-// physical Enter keypress in raw/cbreak mode (TapEnter, elsewhere in this
-// package, writes the same 0x0D byte directly to the PTY). Raw-mode TUIs —
-// including the Claude Code CLI's Ink-based interface running inside these
-// tmux panes — read '\r' as submit; a bare '\n' is not recognized as Enter,
-// so text sent with only a trailing '\n' is written into the pane but never
-// actually submitted and sits unactioned in the input buffer indefinitely
-// (BUG-047). Every call site that appends an "Enter" to text sent via
-// SendKeys must use this constant (via BuildSubmittableInput, where
-// applicable) rather than hand-rolling its own terminator.
-const EnterKeySequence = "\r"
-
 // BuildSubmittableInput appends EnterKeySequence to input when pressEnter is
 // true, so SendKeys submits the line instead of leaving it unsubmitted in
 // the input buffer. pressEnter stays a parameter because some callers
@@ -1800,7 +1767,7 @@ const EnterKeySequence = "\r"
 // BuildSubmittableInputAndSubmit instead.
 func BuildSubmittableInput(input string, pressEnter bool) string {
 	if pressEnter {
-		return input + EnterKeySequence
+		return input + writelease.EnterKeySequence
 	}
 	return input
 }
@@ -1813,7 +1780,7 @@ func BuildSubmittableInputAndSubmit(input string) string {
 
 // SendKeys sends keys to the tmux session.
 func (i *Instance) SendKeys(keys string) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return fmt.Errorf("cannot send keys to instance that has not been started or is paused")
 	}
 	_, err := i.pm().SendKeys(keys)
@@ -1824,7 +1791,7 @@ func (i *Instance) SendKeys(keys string) error {
 // that provably wrote nothing (0, err) from one that may have written. Its only
 // caller is SubmitReplyOnce.
 func (i *Instance) SendKeysN(keys string) (int, error) {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return 0, fmt.Errorf("cannot send keys to instance that has not been started or is paused")
 	}
 	return i.pm().SendKeys(keys)
@@ -1833,7 +1800,7 @@ func (i *Instance) SendKeysN(keys string) (int, error) {
 // SendInputViaControlMode sends raw bytes through the existing control mode connection,
 // avoiding the subprocess spawn overhead and timeout risk of exec.CommandContext.
 func (i *Instance) SendInputViaControlMode(ctx context.Context, data []byte) error {
-	if !i.started.Load() || i.Status == domain.Paused {
+	if !i.started.Load() || i.gateStatus() == domain.Paused {
 		return fmt.Errorf("cannot send input to instance that has not been started or is paused")
 	}
 	return i.pm().SendInputViaControlMode(ctx, data)

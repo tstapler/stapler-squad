@@ -9,9 +9,11 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 const (
@@ -60,7 +62,7 @@ type terminalHandlers struct {
 
 // ReadSessionOutputResult is the response type for read_session_output.
 type ReadSessionOutputResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Output     string `json:"output,omitempty"`
 	TotalLines int    `json:"total_lines"`
 	Truncated  bool   `json:"truncated"`
@@ -190,7 +192,7 @@ func registerTerminalTools(s *mcpserver.MCPServer, th *terminalHandlers) {
 // notReadyResult is the SESSION_NOT_READY error for a session with neither
 // scrollback nor a capturable live pane (paused, not started, or pane gone).
 func notReadyResult(sessionID string) *mcpgo.CallToolResult {
-	return errResult(ErrSessionNotReady,
+	return mcpkit.ErrResult(mcpkit.ErrSessionNotReady,
 		fmt.Sprintf("session %q hasn't produced any terminal output yet", sessionID),
 		"The session may be paused, not started, or still starting up. Resume it or wait a moment and retry.")
 }
@@ -224,7 +226,7 @@ func (th *terminalHandlers) readSessionOutput(_ context.Context, req mcpgo.CallT
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	lines := 50
@@ -268,8 +270,8 @@ func (th *terminalHandlers) readSessionOutput(_ context.Context, req mcpgo.CallT
 		output = fmt.Sprintf("[... %d lines omitted. Call read_session_output with lines=200 to see earlier output ...]\n", totalLines-lines) + output
 	}
 
-	return okResult(ReadSessionOutputResult{
-		MCPResult:  MCPResult{Success: true},
+	return mcpkit.OkResult(ReadSessionOutputResult{
+		MCPResult:  mcpkit.MCPResult{Success: true},
 		Output:     output,
 		TotalLines: totalLines,
 		Truncated:  truncated,
@@ -280,7 +282,7 @@ func (th *terminalHandlers) readSessionOutput(_ context.Context, req mcpgo.CallT
 
 // WriteSessionResult is the response for write_to_session.
 type WriteSessionResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	BytesWritten int `json:"bytes_written"`
 }
 
@@ -288,15 +290,15 @@ func (th *terminalHandlers) writeToSession(ctx context.Context, req mcpgo.CallTo
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	input, ok := args["input"].(string)
 	if !ok {
-		return errResult(ErrInvalidArgument, "input is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "input is required", ""), nil
 	}
 	if len(input) > maxInputBytes {
-		return errResult("INPUT_TOO_LONG", fmt.Sprintf("input exceeds %d bytes", maxInputBytes), "Reduce input length"), nil
+		return mcpkit.ErrResult("INPUT_TOO_LONG", fmt.Sprintf("input exceeds %d bytes", maxInputBytes), "Reduce input length"), nil
 	}
 
 	pressEnter := true
@@ -305,7 +307,7 @@ func (th *terminalHandlers) writeToSession(ctx context.Context, req mcpgo.CallTo
 	}
 
 	if !th.writeLim.allow(sessionID) {
-		return errResult("RATE_LIMITED", "write_to_session is limited to 1 call per second per session", "Wait 1 second before retrying"), nil
+		return mcpkit.ErrResult("RATE_LIMITED", "write_to_session is limited to 1 call per second per session", "Wait 1 second before retrying"), nil
 	}
 
 	inst, errResult_ := th.findInstance(sessionID)
@@ -313,28 +315,28 @@ func (th *terminalHandlers) writeToSession(ctx context.Context, req mcpgo.CallTo
 		return errResult_, nil
 	}
 
-	// BUG-047: must use session.EnterKeySequence ('\r'), not a bare '\n' —
+	// BUG-047: must use writelease.EnterKeySequence ('\r'), not a bare '\n' —
 	// the Claude Code CLI's raw-mode TUI only recognizes '\r' as submit.
 	// BUG-031: content and the submit keystroke must travel as two separate
-	// SendKeys writes (session.SubmitDriverContent), never concatenated into
+	// SendKeys writes (writelease.SubmitDriverContent), never concatenated into
 	// one. Both branches are timeout-bounded so a wedged PTY write can't hang
 	// this handler indefinitely.
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
 	var err error
 	if pressEnter {
-		err = instance.SubmitContentWithEnter(ctx, inst, lease, input)
+		err = writelease.SubmitContentWithEnter(ctx, inst, lease, input)
 	} else {
-		err = instance.SendKeysWithTimeout(ctx, inst, lease, input, instance.DefaultSendKeysTimeout)
+		err = writelease.SendKeysWithTimeout(ctx, inst, lease, input, writelease.DefaultSendKeysTimeout)
 	}
 	if err != nil {
 		return submitErrResult(err, "input"), nil
 	}
 
-	return okResult(WriteSessionResult{
-		MCPResult:    MCPResult{Success: true},
+	return mcpkit.OkResult(WriteSessionResult{
+		MCPResult:    mcpkit.MCPResult{Success: true},
 		BytesWritten: len(input),
 	}), nil
 }
@@ -345,15 +347,15 @@ const errWriteInProgress = "WRITE_IN_PROGRESS"
 
 // acquireMCPWriteLease is every MCP pane-writing tool's acquirer (Story 5.0):
 // the second return is the retryable busy result when the lease is held.
-func acquireMCPWriteLease(inst *instance.Instance, writer string) (*instance.HeldLease, *mcpgo.CallToolResult) {
+func acquireMCPWriteLease(inst *instance.Instance, writer string) (*writelease.HeldLease, *mcpgo.CallToolResult) {
 	lease, ok := inst.TryTerminalWriteLease(writer)
 	if !ok {
-		return nil, errResult(errWriteInProgress, instance.ErrLeaseBusy.Error(), "Retry in a few seconds")
+		return nil, mcpkit.ErrResult(errWriteInProgress, writelease.ErrLeaseBusy.Error(), "Retry in a few seconds")
 	}
 	return lease, nil
 }
 
-// submitErrResult maps an error from session.SubmitContentWithEnter/
+// submitErrResult maps an error from writelease.SubmitContentWithEnter/
 // SendKeysWithTimeout to the
 // matching MCP error result, shared by writeToSession, runCommand, and
 // steerSession: ErrSubmitNotConfirmed (BUG-031's swallowed-submit case)
@@ -361,15 +363,15 @@ func acquireMCPWriteLease(inst *instance.Instance, writer string) (*instance.Hel
 // anything else is a generic internal error. noun names what was being sent
 // ("input", "command", "message") for the returned messages.
 func submitErrResult(err error, noun string) *mcpgo.CallToolResult {
-	if errors.Is(err, instance.ErrSubmitNotConfirmed) {
-		return errResult("SUBMIT_NOT_CONFIRMED", err.Error(),
+	if errors.Is(err, writelease.ErrSubmitNotConfirmed) {
+		return mcpkit.ErrResult("SUBMIT_NOT_CONFIRMED", err.Error(),
 			fmt.Sprintf("The session's terminal may not have registered the %s. Retry, or check with read_session_output.", noun))
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return errResult("PTY_WRITE_TIMEOUT", fmt.Sprintf("timed out writing %s to session PTY", noun),
+		return mcpkit.ErrResult("PTY_WRITE_TIMEOUT", fmt.Sprintf("timed out writing %s to session PTY", noun),
 			"The session may be blocked. Use send_control with key=C to interrupt")
 	}
-	return errResult(ErrInternalError, fmt.Sprintf("send %s failed: %v", noun, err),
+	return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("send %s failed: %v", noun, err),
 		"Check that the session is running and not paused")
 }
 
@@ -391,7 +393,7 @@ var controlNames = map[string]string{
 
 // SendControlResult is the response for send_control.
 type SendControlResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Sent string `json:"sent"`
 }
 
@@ -399,17 +401,17 @@ func (th *terminalHandlers) sendControl(_ context.Context, req mcpgo.CallToolReq
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	key, ok := args["key"].(string)
 	if !ok || key == "" {
-		return errResult(ErrInvalidArgument, "key is required (C, D, Z, or L)", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "key is required (C, D, Z, or L)", ""), nil
 	}
 
 	char, ok := controlChars[key]
 	if !ok {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("unknown key %q; must be C, D, Z, or L", key), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("unknown key %q; must be C, D, Z, or L", key), ""), nil
 	}
 
 	inst, errResult_ := th.findInstance(sessionID)
@@ -417,7 +419,7 @@ func (th *terminalHandlers) sendControl(_ context.Context, req mcpgo.CallToolReq
 		return errResult_, nil
 	}
 
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
@@ -433,14 +435,14 @@ func (th *terminalHandlers) sendControl(_ context.Context, req mcpgo.CallToolReq
 	select {
 	case err := <-errCh:
 		if err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("send control failed: %v", err), ""), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("send control failed: %v", err), ""), nil
 		}
 	case <-ctx.Done():
-		return errResult("PTY_WRITE_TIMEOUT", "timed out writing control character", ""), nil
+		return mcpkit.ErrResult("PTY_WRITE_TIMEOUT", "timed out writing control character", ""), nil
 	}
 
-	return okResult(SendControlResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(SendControlResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Sent:      controlNames[key],
 	}), nil
 }
@@ -449,7 +451,7 @@ func (th *terminalHandlers) sendControl(_ context.Context, req mcpgo.CallToolReq
 
 // WaitForOutputResult is the response for wait_for_output.
 type WaitForOutputResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Matched     bool   `json:"matched"`
 	MatchedLine string `json:"matched_line,omitempty"`
 	Output      string `json:"output"`
@@ -460,12 +462,12 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	pattern, ok := args["pattern"].(string)
 	if !ok || pattern == "" {
-		return errResult(ErrInvalidArgument, "pattern is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "pattern is required", ""), nil
 	}
 
 	timeoutSecs := 30
@@ -479,7 +481,7 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 	// Verify session exists.
 	instances, err := th.store.LoadInstances()
 	if err != nil {
-		return errResult(ErrInternalError, "failed to load sessions", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, "failed to load sessions", ""), nil
 	}
 	found := false
 	for _, inst := range instances {
@@ -489,7 +491,7 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 		}
 	}
 	if !found {
-		return errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions"), nil
+		return mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions"), nil
 	}
 
 	deadline := time.Now().Add(time.Duration(timeoutSecs) * time.Second)
@@ -527,8 +529,8 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 				if truncated {
 					output = "[... earlier output omitted ...]\n" + output
 				}
-				return okResult(WaitForOutputResult{
-					MCPResult:   MCPResult{Success: true},
+				return mcpkit.OkResult(WaitForOutputResult{
+					MCPResult:   mcpkit.MCPResult{Success: true},
 					Matched:     true,
 					MatchedLine: matchedLine,
 					Output:      output,
@@ -549,8 +551,8 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 				truncated = true
 			}
 			output := instance.RedactMCPProofs(strings.Join(toStringSlice(displayLines), "\n"))
-			return okResult(WaitForOutputResult{
-				MCPResult: MCPResult{Success: true, Error: &MCPError{
+			return mcpkit.OkResult(WaitForOutputResult{
+				MCPResult: mcpkit.MCPResult{Success: true, Error: &mcpkit.MCPError{
 					Code:    "WAIT_TIMEOUT",
 					Message: fmt.Sprintf("pattern %q not found within %d seconds", pattern, timeoutSecs),
 				}},
@@ -568,7 +570,7 @@ func (th *terminalHandlers) waitForOutput(_ context.Context, req mcpgo.CallToolR
 
 // RunCommandResult is the response for run_command.
 type RunCommandResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Output       string `json:"output"`
 	Truncated    bool   `json:"truncated"`
 	TimedOut     bool   `json:"timed_out"`
@@ -579,15 +581,15 @@ func (th *terminalHandlers) runCommand(ctx context.Context, req mcpgo.CallToolRe
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	command, ok := args["command"].(string)
 	if !ok || command == "" {
-		return errResult(ErrInvalidArgument, "command is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "command is required", ""), nil
 	}
 	if len(command) > maxInputBytes {
-		return errResult("INPUT_TOO_LONG", fmt.Sprintf("command exceeds %d bytes", maxInputBytes), "Reduce command length"), nil
+		return mcpkit.ErrResult("INPUT_TOO_LONG", fmt.Sprintf("command exceeds %d bytes", maxInputBytes), "Reduce command length"), nil
 	}
 
 	timeoutSecs := 30
@@ -611,14 +613,14 @@ func (th *terminalHandlers) runCommand(ctx context.Context, req mcpgo.CallToolRe
 		return errResult_, nil
 	}
 
-	// Send the command via session.SubmitContentWithEnter (BUG-031/BUG-047):
+	// Send the command via writelease.SubmitContentWithEnter (BUG-031/BUG-047):
 	// content and the submit keystroke must travel as two separate SendKeys
 	// writes, never concatenated into one.
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
-	if err := instance.SubmitContentWithEnter(ctx, inst, lease, command); err != nil {
+	if err := writelease.SubmitContentWithEnter(ctx, inst, lease, command); err != nil {
 		return submitErrResult(err, "command"), nil
 	}
 
@@ -682,8 +684,8 @@ func (th *terminalHandlers) collectCommandOutput(sessionID string, inst *instanc
 		output = fmt.Sprintf("[... %d lines omitted ...]\n", totalLines-lines) + output
 	}
 
-	return okResult(RunCommandResult{
-		MCPResult:    MCPResult{Success: true},
+	return mcpkit.OkResult(RunCommandResult{
+		MCPResult:    mcpkit.MCPResult{Success: true},
 		Output:       output,
 		Truncated:    truncated,
 		TimedOut:     timedOut,
@@ -695,7 +697,7 @@ func (th *terminalHandlers) collectCommandOutput(sessionID string, inst *instanc
 
 // SteerSessionResult is the response for steer_session.
 type SteerSessionResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	SessionID string `json:"session_id"`
 	CharsSent int    `json:"chars_sent"`
 	Result    string `json:"result,omitempty"` // set when using --resume subprocess
@@ -706,21 +708,21 @@ func (th *terminalHandlers) steerSession(ctx context.Context, req mcpgo.CallTool
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	message, ok := args["message"].(string)
 	if !ok || message == "" {
-		return errResult(ErrInvalidArgument, "message is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "message is required", ""), nil
 	}
 	if len(message) > maxInputBytes {
-		return errResult("MESSAGE_TOO_LONG", fmt.Sprintf("message exceeds %d bytes", maxInputBytes), "Reduce message length"), nil
+		return mcpkit.ErrResult("MESSAGE_TOO_LONG", fmt.Sprintf("message exceeds %d bytes", maxInputBytes), "Reduce message length"), nil
 	}
 
 	// Strip null bytes to avoid silent corruption via the tmux send-keys path.
 	message = strings.ReplaceAll(message, "\x00", "")
 	if message == "" {
-		return errResult(ErrInvalidArgument, "message must be non-empty after sanitization", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "message must be non-empty after sanitization", ""), nil
 	}
 
 	inst, errResult_ := th.findInstance(sessionID)
@@ -736,10 +738,10 @@ func (th *terminalHandlers) steerSession(ctx context.Context, req mcpgo.CallTool
 		defer cancel()
 		result, err := inst.RunWithResume(resumeCtx, message)
 		if err != nil {
-			return errResult(ErrInternalError, fmt.Sprintf("resume subprocess failed: %v", err), "Ensure claude CLI is available and session_id is valid"), nil
+			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("resume subprocess failed: %v", err), "Ensure claude CLI is available and session_id is valid"), nil
 		}
-		return okResult(SteerSessionResult{
-			MCPResult: MCPResult{Success: true},
+		return mcpkit.OkResult(SteerSessionResult{
+			MCPResult: mcpkit.MCPResult{Success: true},
 			SessionID: sessionID,
 			CharsSent: len(message),
 			Result:    result,
@@ -748,18 +750,18 @@ func (th *terminalHandlers) steerSession(ctx context.Context, req mcpgo.CallTool
 	}
 
 	// Fallback: send via PTY send-keys (interactive sessions or sessions
-	// without UUID), via session.SubmitContentWithEnter (BUG-031) so content
+	// without UUID), via writelease.SubmitContentWithEnter (BUG-031) so content
 	// and the submit keystroke travel as two separate SendKeys writes.
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
-	if err := instance.SubmitContentWithEnter(ctx, inst, lease, message); err != nil {
+	if err := writelease.SubmitContentWithEnter(ctx, inst, lease, message); err != nil {
 		return submitErrResult(err, "message"), nil
 	}
 
-	return okResult(SteerSessionResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(SteerSessionResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		SessionID: sessionID,
 		CharsSent: len(message),
 		Method:    "send_keys",
@@ -784,14 +786,14 @@ func (th *terminalHandlers) findInstance(sessionID string) (*instance.Instance, 
 	}
 	instances, err := th.store.LoadInstances()
 	if err != nil {
-		return nil, errResult(ErrInternalError, "failed to load sessions", "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, "failed to load sessions", "")
 	}
 	for _, inst := range instances {
 		if inst.MatchesID(sessionID) {
 			return inst, nil
 		}
 	}
-	return nil, errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions")
+	return nil, mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID), "Use list_sessions to find available sessions")
 }
 
 // stripANSI_ is an alias so we can call stripANSI without shadowing the function

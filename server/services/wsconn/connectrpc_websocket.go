@@ -39,6 +39,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/protocol"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/sessionstream"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
@@ -786,14 +787,14 @@ var hubCaptureRetryWindow = time.Second
 // transient state (i.e. a concurrent Instance.Resume() may be mid-restore), giving up
 // immediately once the status settles into one that means capture will never succeed.
 func waitForPaneContent(instance *instance.Instance, deadline time.Time) (string, error) {
-	content, err := pollWhileResuming(instanceStatus(instance), deadline, services.CapturePollEvery, instance.CapturePaneContentRaw)
+	content, err := pollWhileResuming(instanceStatus(instance), deadline, sessionstream.CapturePollEvery, instance.CapturePaneContentRaw)
 	return string(content), err
 }
 
 // waitForFullStateFrame is waitForPaneContent for a backend's full-state redraw. ok is false when
 // the backend has none (the caller then runs the legacy text path) or the capture never succeeded.
 func waitForFullStateFrame(instance *instance.Instance, deadline time.Time) (snapshotFrame, bool) {
-	return pollFullStateFrame(instanceStatus(instance), deadline, services.CapturePollEvery, instance.CapturePaneRedraw)
+	return pollFullStateFrame(instanceStatus(instance), deadline, sessionstream.CapturePollEvery, instance.CapturePaneRedraw)
 }
 
 func pollFullStateFrame(status func() domain.Status, deadline time.Time, every time.Duration,
@@ -1190,7 +1191,7 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	}
 
 	if instance.IsHibernated() {
-		if err := services.ResumeHibernatedInstance(instance, sessionID); err != nil {
+		if err := sessionstream.ResumeHibernatedInstance(instance, sessionID); err != nil {
 			return err
 		}
 	}
@@ -1322,7 +1323,7 @@ func parseControlModeHandshake(stream *connectWebSocketStream) (*sessionv1.Curre
 // variant: a stale cached positive (still true after the session died) would
 // otherwise let control mode attach to a dead session and immediately
 // receive %exit.
-func (h *ConnectRPCWebSocketHandler) ensureControlModeStarted(instance *instance.Instance, sessionID string, streamer services.SessionStreamer) error {
+func (h *ConnectRPCWebSocketHandler) ensureControlModeStarted(instance *instance.Instance, sessionID string, streamer sessionstream.SessionStreamer) error {
 	handled, err := instance.PrepareRetainedTerminalView(context.Background())
 	if err != nil {
 		return err
@@ -1576,7 +1577,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaControlMode(stream *connectWebSock
 	// comment for why the nudge itself needs no separate remote-specific path).
 	// Use the SessionStreamer interface to decouple this handler from the
 	// concrete *tmux.TmuxSession type — *Instance satisfies it via delegation.
-	var streamer services.SessionStreamer = instance
+	var streamer sessionstream.SessionStreamer = instance
 	if err := h.ensureControlModeStarted(instance, sessionID, streamer); err != nil {
 		return err
 	}
@@ -1705,6 +1706,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaControlMode(stream *connectWebSock
 			// stream *generations*, not concurrent viewers, so it can't
 			// substitute for a real subscriber count.
 			return scrollbackResultForRequest(scrollbackRequestParams{
+				flags:           h.flags,
 				writer:          writer,
 				instance:        instance,
 				subscriberCount: -1,
@@ -2378,7 +2380,7 @@ func (h *ConnectRPCWebSocketHandler) writeHubInitialSnapshot(stream *connectWebS
 	// connection while live output still works: retry briefly, then paint blank. Frames held
 	// during the paint are still replayed after it; only frames dropped before it are lost.
 	content, captureErr := pollWhileResuming(instanceStatus(instance), time.Now().Add(hubCaptureRetryWindow),
-		services.CapturePollEvery, instance.CapturePaneContentRaw)
+		sessionstream.CapturePollEvery, instance.CapturePaneContentRaw)
 	if definitivelyGone(captureErr, instance.IsBackendProcessAlive) {
 		// A browser receiving not_found stops reconnecting (isNonRetriableConnectError).
 		logSessionGone("[streamViaHub] initial capture", sessionID, captureErr)
@@ -2575,6 +2577,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 		},
 		onScrollbackRequest: func(startLine, endLine string) (ScrollbackResult, error) {
 			return scrollbackResultForRequest(scrollbackRequestParams{
+				flags:           h.flags,
 				writer:          upWriter.Writer(),
 				instance:        instance,
 				subscriberCount: hub.SubscriberCount(),
@@ -3292,6 +3295,8 @@ func dispatchInputReadLoopFrame(p inputReadLoopParams, incomingData *sessionv1.T
 type ScrollbackResult struct {
 	Content   string
 	AppScroll *AppScrollResult
+	// TooManyViewers marks a tmux fallback caused by ScrollGateTooManyViewers.
+	TooManyViewers bool
 }
 
 // AppScrollResult carries one Instance.ForwardScroll call's result into the
@@ -3309,6 +3314,8 @@ type AppScrollResult struct {
 // grouped per Fowler's "Introduce Parameter Object", mirroring
 // inputReadLoopParams's own precedent for this file.
 type scrollbackRequestParams struct {
+	// flags is the injected registry; nil (tests only) falls back to the core specs.
+	flags *featureflags.Registry
 	// writer is nil for a read-only attach: ForwardScroll types PageUp into the
 	// pane, so it is skipped and the tmux-native scrollback path answers.
 	writer          access.TerminalWriter
@@ -3338,28 +3345,20 @@ type scrollbackRequestParams struct {
 // through to the unchanged tmux-native GetScrollbackHistory/ScrollbackResponse
 // path.
 func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, error) {
-	// Task 1.5.1c: flag-off short-circuits to the unchanged tmux-native path
-	// with zero new behavior, exactly as if AppScrollGate itself had failed —
-	// covers both onScrollbackRequest closures (streamViaControlMode and
-	// streamViaHub), since both route through this shared helper.
-	//
-	// The pre-check below only guards against ScrollGateNoCapability (the
-	// plain-shell case, per Task 1.3.3b's acceptance criteria: a program with
-	// no registered ScrollAdapter falls straight through, unchanged, and
-	// never gets an AppScrollbackResponse at all -- ScrollForwardOutcome_
-	// NO_CAPABILITY is a forward-compatible enum value never actually sent,
-	// per design/ux.md Surface 5). Every *other* gate failure -- crucially
-	// ScrollGateUnsupportedPath, the PathLegacyPerConnection case this
-	// -1 subscriberCount sentinel exists for -- must still reach
-	// Instance.ForwardScroll so its own internal AppScrollGate call can
-	// produce a typed BLOCKED outcome+reason the client can render (Surface 3,
-	// UX-AC-4/UX-AC-8). Gating on the full AppScrollGate(...) bool here, as a
-	// prior version of this code did, silently swallowed every non-capability
-	// failure into the tmux-native fallback -- a solo PathLegacyPerConnection
-	// session would show a real (mis-scrolled) tmux capture instead of the
-	// "isn't available for this session yet" toast, never a BLOCKED response.
-	if p.writer != nil && config.LoadConfig().GetFeatureFlag(featureflags.TerminalAppScrollForwardingClaudeFlagName) {
-		if _, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount); gateFailure != instance.ScrollGateNoCapability {
+	// Flag-off, a read-only attach (nil writer), or any AppScrollGate failure all
+	// answer from tmux capture-pane with no BLOCKED toast. TooManyViewers also
+	// falls back but flags the response so the client can show an inline note.
+	// ForwardScroll runs only when the gate passes (or ForwardScroll's own
+	// re-check races to a typed BLOCKED outcome).
+	tooManyViewers := false
+	flags := p.flags
+	if flags == nil {
+		flags = flagsvc.FlagRegistry()
+	}
+	if p.writer != nil && flags.Enabled(config.LoadConfig(), featureflags.TerminalAppScrollForwardingClaudeFlagName) {
+		_, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount)
+		tooManyViewers = gateFailure == instance.ScrollGateTooManyViewers && p.subscriberCount > 1
+		if !silentScrollGateFallback(gateFailure) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			outcome, blockedReason, content, ferr := p.instance.ForwardScroll(ctx, p.subscriberCount, p.hub)
 			cancel()
@@ -3378,7 +3377,19 @@ func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, er
 	}
 
 	content, err := p.fallback(p.startLine, p.endLine)
-	return ScrollbackResult{Content: content}, err
+	return ScrollbackResult{Content: content, TooManyViewers: tooManyViewers}, err
+}
+
+// silentScrollGateFallback reports whether a gate failure should answer from
+// tmux capture-pane without ever reaching ForwardScroll (and its BLOCKED toast).
+func silentScrollGateFallback(f instance.ScrollGateFailure) bool {
+	switch f {
+	case instance.ScrollGateNoCapability, instance.ScrollGateTooManyViewers,
+		instance.ScrollGateNotAltScreen, instance.ScrollGateUnsafeStatus,
+		instance.ScrollGateNoActiveController, instance.ScrollGateUnsupportedPath:
+		return true
+	}
+	return false
 }
 
 // handleScrollbackRequest answers a client's request for historical terminal
@@ -3422,6 +3433,7 @@ func handleScrollbackRequest(
 	}
 
 	sbResp := buildScrollbackResponse(sessionID, "", result.Content, offset, limit)
+	sbResp.GetScrollbackResponse().TooManyViewers = result.TooManyViewers
 	respBytes, merr := proto.Marshal(sbResp)
 	if merr != nil {
 		log.Error("[streamViaControlMode] failed to marshal scrollback response", "session", sessionID, "err", merr)

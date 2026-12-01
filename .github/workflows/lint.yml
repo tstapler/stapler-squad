@@ -23,6 +23,7 @@ on:
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
       - '.github/workflows/lint.yml'
+      - '.github/workflows/bazel.yml'  # for the services-cap pin step
   workflow_dispatch:
   pull_request:
     branches: [ main ]
@@ -47,6 +48,7 @@ on:
       - 'scripts/ssq-hook-handler'
       - '.github/workflows/lint.yml'
       - '.github/workflows/main-ci.yml'  # for the full-suite shard guard step
+      - '.github/workflows/bazel.yml'  # for the services-cap pin step
 
 concurrency:
   group: lint-${{ github.event.pull_request.number || github.ref }}
@@ -157,6 +159,15 @@ jobs:
           go test ./tools/ci/testshards
           go run ./tools/ci/testshards rest > /dev/null
 
+      # Here, not in bazel-guards: a `needs` or `if` added to that job would skip a test inside it,
+      # and test-affected narrows on .go files, so a bazel.yml-only PR would not run the test.
+      - name: services-cap CI wiring pin
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -count=1 -v -run '^TestServicesCap_' ./tools/bzl/scoping | tee "$RUNNER_TEMP/services-cap-pin.txt"
+          grep -q '^--- PASS: TestServicesCap_ShouldPinCIWiring ' "$RUNNER_TEMP/services-cap-pin.txt"
+
       # Soft-timeout wrapper (16m, below this job's hard timeout-minutes ceiling):
       # golangci-lint-action is a `uses:` step, so it can't be wrapped with the shell
       # `timeout` utility directly — instead this uses GHA's native step-level
@@ -166,6 +177,8 @@ jobs:
       # (a genuine lint failure reports outcome 'failure' instead, so it's never
       # mistaken for a budget breach). This is this job's longest-running step (a full
       # whole-codebase lint pass, unscoped, vs. the new-code-only gate below).
+      # --timeout=14m: with no restored cache this pass takes 359-626s (18 runs, 2026-11-28), so 10m
+      # failed clean runs. Keep it below timeout-minutes so golangci-lint reports the timeout itself.
       - name: golangci-lint
         if: ${{ !cancelled() }}
         id: golangci-lint
@@ -173,7 +186,7 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.11.4
-          args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0
+          args: --timeout=14m --max-issues-per-linter=0 --max-same-issues=0
           skip-cache: true  # cached by setup-go-cached (main-written, daily key), not the action
           only-new-issues: false
 
@@ -209,7 +222,7 @@ jobs:
       # requires fetch-depth: 0 above so origin/main is resolvable.
       # 10m, not 5m: a wide diff (e.g. one touching session/tmux) took ~310s and
       # tripped the 5m limit right after reporting "0 issues" -- a runner-speed
-      # timeout, not a finding. Matches the full-lint step's 10m above.
+      # timeout, not a finding.
       - name: golangci-lint (complexity/size/duplication gate — new code only)
         if: ${{ !cancelled() }}
         uses: golangci/golangci-lint-action@v7

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
 	"github.com/tstapler/stapler-squad/session/flow"
 )
@@ -105,7 +106,7 @@ func TestGetFlowSummary_should_ReturnUnavailable_When_FlowServiceNil(t *testing.
 
 	_, m := callFlowTool(t, h.getFlowSummary, map[string]any{})
 
-	assert.Equal(t, ErrUnavailable, m["error"].(map[string]any)["code"])
+	assert.Equal(t, mcpkit.ErrUnavailable, m["error"].(map[string]any)["code"])
 }
 
 func TestGetFlowSummary_should_EmitDrillKeyBesideEveryNumber_When_FixtureMarshalled(t *testing.T) {

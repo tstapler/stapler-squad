@@ -14,7 +14,8 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/adapters"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/dbobs"
@@ -32,13 +33,13 @@ func TestToProtoStuckReason_should_mapToUnspecified_When_UnknownString(t *testin
 	t.Parallel()
 	t.Run("unknown reason maps to unspecified", func(t *testing.T) {
 		t.Parallel()
-		got := toProtoStuckReason(domain.StuckReason("banana"))
+		got := backlogproto.ToProtoStuckReason(domain.StuckReason("banana"))
 		assert.Equal(t, sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED, got)
 	})
 
 	t.Run("empty reason maps to unspecified", func(t *testing.T) {
 		t.Parallel()
-		got := toProtoStuckReason(domain.StuckReason(""))
+		got := backlogproto.ToProtoStuckReason(domain.StuckReason(""))
 		assert.Equal(t, sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED, got)
 	})
 
@@ -61,9 +62,9 @@ func TestToProtoStuckReason_should_mapToUnspecified_When_UnknownString(t *testin
 	for _, c := range cases {
 		t.Run(string(c.reason), func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, toProtoStuckReason(c.reason))
+			assert.Equal(t, c.want, backlogproto.ToProtoStuckReason(c.reason))
 			// Round-trip: the inverse mapping must recover the same domain reason.
-			assert.Equal(t, c.reason, services.FromProtoStuckReason(c.want))
+			assert.Equal(t, c.reason, adapters.FromProtoStuckReason(c.want))
 		})
 	}
 }
@@ -74,15 +75,15 @@ func TestToProtoStuckReason_should_mapToUnspecified_When_UnknownString(t *testin
 // through to STUCK_REASON_UNSPECIFIED.
 func TestToProtoStuckReason_should_ReturnMultipleReasons_When_DomainStuckReasonMultipleReasons(t *testing.T) {
 	t.Parallel()
-	got := toProtoStuckReason(domain.StuckReasonMultipleReasons)
+	got := backlogproto.ToProtoStuckReason(domain.StuckReasonMultipleReasons)
 	assert.Equal(t, sessionv1.StuckReason_STUCK_REASON_MULTIPLE_REASONS, got)
 }
 
 // reasonsWithoutProtoMapping lists domain.StuckReason values with no
-// STUCK_REASON_* proto enum value yet, so toProtoStuckReason falls through to
+// STUCK_REASON_* proto enum value yet, so ToProtoStuckReason falls through to
 // STUCK_REASON_UNSPECIFIED for them. domain.StuckReasonGateTimeout is a
 // pre-existing, separately-tracked gap — do not add an entry here for a
-// newly-introduced StuckReason; wire it into toProtoStuckReason instead.
+// newly-introduced StuckReason; wire it into ToProtoStuckReason instead.
 var reasonsWithoutProtoMapping = map[domain.StuckReason]bool{
 	domain.StuckReasonGateTimeout: true,
 }
@@ -96,7 +97,7 @@ func TestToProtoStuckReason_should_beDecidedForEveryStuckReason_When_NewReasonIs
 	for _, reason := range domain.AllStuckReasons {
 		t.Run(string(reason), func(t *testing.T) {
 			t.Parallel()
-			got := toProtoStuckReason(reason)
+			got := backlogproto.ToProtoStuckReason(reason)
 			if reasonsWithoutProtoMapping[reason] {
 				assert.Equal(t, sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED, got,
 					"StuckReason %q is listed in reasonsWithoutProtoMapping as expected-unmapped but now maps to %v — remove it from that map", reason, got)
@@ -156,7 +157,7 @@ func TestListStuckBacklogItems_should_returnMappedItems_When_OpenRowsExist(t *te
 // TestListStuckBacklogItems_should_PopulatePlanArtifactsPath verifies
 // plan_artifacts_path round-trips end to end — from the parent item's
 // column, through the FindOpenStuckStates join, through
-// stuckBacklogItemToProto — so the frontend's hasPlan gate
+// StuckBacklogItemToProto — so the frontend's hasPlan gate
 // (StuckItemDetail.tsx) has real data to check instead of trusting `reason`
 // alone (research/pitfalls.md #1).
 func TestListStuckBacklogItems_should_PopulatePlanArtifactsPath(t *testing.T) {
@@ -668,6 +669,8 @@ var reasonsWithoutAutomatedRemediation = map[domain.StuckReason]bool{
 	domain.StuckReasonPushFailed:      true,
 	domain.StuckReasonSpawnFailed:     true,
 	domain.StuckReasonPlanNotApproved: true,
+	// StuckReasonOversizedScope: a deliberate park after a split; retrying triage would only re-split.
+	domain.StuckReasonOversizedScope: true,
 	// StuckReasonRepeatedNoopDispatch: retrying is exactly the loop it detects;
 	// an operator must confirm/archive the duplicate or reset the item.
 	domain.StuckReasonRepeatedNoopDispatch: true,

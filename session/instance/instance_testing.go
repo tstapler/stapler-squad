@@ -26,6 +26,28 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm ProcessManager) *
 	return inst
 }
 
+// NewScrollGateInstanceForTest returns an Instance whose AppScrollGate inputs are
+// fixed: program, alt-screen state, and a registered status controller reporting status.
+func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
+	tb.Helper()
+	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
+	src := NewPiStatusSource(inst.Title, nil)
+	src.status.Store(int32(status))
+	mgr := NewInstanceStatusManager()
+	mgr.RegisterPiStatusSource(inst.Title, src)
+	inst.SetStatusManager(mgr)
+	return inst
+}
+
+// NewScrollGateInstanceWithoutControllerForTest is an alt-screen Instance with no
+// status controller, so AppScrollGate reports ScrollGateNoActiveController.
+func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
+	tb.Helper()
+	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
+	inst.SetStatusManager(NewInstanceStatusManager())
+	return inst
+}
+
 // NewUnstartedActiveInstanceForTest is NewStartedInstanceForTest for an Active Instance whose
 // Start() has not run (a boot-loaded record awaiting its first lazy restore).
 func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm ProcessManager) *Instance {
@@ -53,7 +75,7 @@ func SetStatusForTest(tb testing.TB, inst *Instance, status domain.Status, archi
 	tb.Helper()
 	inst.mu.Lock()
 	defer inst.mu.Unlock()
-	inst.Status = status
+	inst.loadStatus(status)
 	inst.ArchivedAt = archivedAt
 	inst.snapshot.Store(BuildSnapshot(inst))
 }
@@ -171,6 +193,7 @@ func (i *Instance) MutateForTest(fn func(*Instance)) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	fn(i)
+	i.loadStatus(i.Status) // fn may have assigned Status directly
 	i.snapshot.Store(BuildSnapshot(i))
 }
 
@@ -222,9 +245,6 @@ func (i *Instance) InstanceLockFreeForTest() bool {
 	}
 	return false
 }
-
-// AcquiredAtForTest returns when the lease was granted.
-func (l *HeldLease) AcquiredAtForTest() time.Time { return l.acquiredAt }
 
 // ContextErrForTest returns the actor context's error, non-nil once the actor was stopped.
 func (l *LiveInstance) ContextErrForTest() error { return l.ctx.Err() }

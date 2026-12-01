@@ -18,29 +18,14 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session/backlog/chains"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
-
-// stageToProto converts a session.StageData to its proto representation.
-func stageToProto(sd *stagecfg.StageData) *sessionv1.BacklogStage {
-	return &sessionv1.BacklogStage{
-		Id:          sd.ID.String(),
-		Slug:        sd.Slug,
-		Name:        sd.Name,
-		Description: sd.Description,
-		IsEntry:     sd.IsEntry,
-		IsTerminal:  sd.IsTerminal,
-		Enabled:     sd.Enabled,
-		CreatedAt:   timestamppb.New(sd.CreatedAt),
-		UpdatedAt:   timestamppb.New(sd.UpdatedAt),
-	}
-}
 
 // CreateStage registers a new workflow stage.
 // +api: backlog:create-stage
@@ -71,7 +56,7 @@ func (s *BacklogService) CreateStage(
 	s.invalidateStageConfigCache(ctx, stage.ID.String())
 
 	return connect.NewResponse(&sessionv1.CreateStageResponse{
-		Item: stageToProto(stage),
+		Item: backlogproto.StageToProto(stage),
 	}), nil
 }
 
@@ -116,7 +101,7 @@ func (s *BacklogService) UpdateStage(
 	s.invalidateStageConfigCache(ctx, req.Msg.Id)
 
 	return connect.NewResponse(&sessionv1.UpdateStageResponse{
-		Item: stageToProto(stage),
+		Item: backlogproto.StageToProto(stage),
 	}), nil
 }
 
@@ -246,7 +231,7 @@ func (s *BacklogService) GetStage(
 	}
 
 	return connect.NewResponse(&sessionv1.GetStageResponse{
-		Item: stageToProto(stage),
+		Item: backlogproto.StageToProto(stage),
 	}), nil
 }
 
@@ -268,7 +253,7 @@ func (s *BacklogService) ListStages(
 
 	items := make([]*sessionv1.BacklogStage, len(stages))
 	for i, st := range stages {
-		items[i] = stageToProto(st)
+		items[i] = backlogproto.StageToProto(st)
 	}
 
 	return connect.NewResponse(&sessionv1.ListStagesResponse{
