@@ -1625,17 +1625,18 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ data: base64, contentType }),
       });
+      if (!isMountedRef.current) return;
       if (resp.ok) {
         const { path } = await resp.json();
-        handleTerminalData(path);
+        if (isMountedRef.current) handleTerminalData(path);
       } else {
         const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
         console.warn('[TerminalOutput] Image upload failed:', msg);
-        showPasteError('Upload failed');
+        if (isMountedRef.current) showPasteError('Upload failed');
       }
     } catch (err) {
       console.warn('[TerminalOutput] Image upload failed:', err);
-      showPasteError('Upload failed');
+      if (isMountedRef.current) showPasteError('Upload failed');
     }
   }, [baseUrl, handleTerminalData, showPasteError]);
 
