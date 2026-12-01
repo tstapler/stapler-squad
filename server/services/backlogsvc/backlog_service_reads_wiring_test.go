@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"entgo.io/ent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,12 +20,15 @@ import (
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tokens"
 )
 
-// This and the two tests below fail when a line of NewBacklogService's reads.Deps
-// is removed (a missing func panics). AttachPRSet is pinned by
+// The tests in this file fail when a line of NewBacklogService's reads.Deps is
+// removed (a missing func panics). AttachPRSet is pinned by
 // TestGetBacklogItem_ShouldFillPullRequestsAndHolds_OnlyWhenBacklogScopeOn.
 func TestNewBacklogService_should_WireEveryReadHandlersDependency(t *testing.T) {
 	storage := svctest.CreateTestStorage(t)
@@ -52,6 +57,63 @@ func TestNewBacklogService_should_WireEveryReadHandlersDependency(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, list.Msg.Items, 1)
 	assert.Len(t, list.Msg.Items[0].BlockedBy, 1, "list results carry unresolved blockers")
+}
+
+// oneConversationTokenStore holds usage for a single conversation.
+type oneConversationTokenStore struct {
+	tokens.TokenStoreReader
+	conversationUUID string
+}
+
+func (s oneConversationTokenStore) GetByUUID(uuid string) *tokens.ParseResult {
+	if uuid != s.conversationUUID {
+		return nil
+	}
+	return &tokens.ParseResult{
+		SessionUUID: uuid, PrimaryModel: "claude-sonnet-4", TotalInput: 1_000_000,
+		TurnTimeline: []tokens.TurnStats{{Model: "claude-sonnet-4", Input: 1_000_000}},
+	}
+}
+
+// loadClaudeSessionsOnEveryQuery makes Storage.ListSessionRecords see conversation
+// UUIDs. It does not request the Claude session edge itself, so without this every
+// cost is zero and the wiring below could not be observed.
+func loadClaudeSessionsOnEveryQuery(storage *session.Storage) {
+	storage.GetEntClient().Session.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			if with := reflect.ValueOf(q).MethodByName("WithClaudeSession"); with.IsValid() {
+				with.Call(nil)
+			}
+			return next.Query(ctx, q)
+		})
+	}))
+}
+
+// The token store is installed after construction, so the handlers must read it per call.
+func TestNewBacklogService_should_PriceSessions_When_TheTokenStoreIsInstalledLater(t *testing.T) {
+	t.Parallel()
+	storage, repo := createTestStorageWithRepo(t)
+	loadClaudeSessionsOnEveryQuery(storage)
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	ctx := t.Context()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "costed", Status: string(domain.BacklogStatusReady)})
+	require.NoError(t, err)
+	require.NoError(t, repo.Create(ctx, domain.InstanceData{
+		Title: "costed-work", UUID: "costed-work-uuid", Path: t.TempDir(), Status: domain.Paused, Program: "claude",
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "costed-conversation"},
+	}))
+	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: "costed-work-uuid", SessionRole: instance.SessionRoleWork})
+	require.NoError(t, err)
+
+	svc.SetTokenStore(oneConversationTokenStore{conversationUUID: "costed-conversation"}, tokens.DefaultPricingTable())
+
+	cost, err := svc.GetBacklogItemCost(ctx, connect.NewRequest(&sessionv1.GetBacklogItemCostRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+	assert.Positive(t, cost.Msg.TotalCostUsd, "TokenData")
+	got, err := svc.GetBacklogItem(ctx, connect.NewRequest(&sessionv1.GetBacklogItemRequest{ItemId: item.ID}))
+	require.NoError(t, err)
+	assert.Positive(t, got.Msg.Item.TotalEstimatedCostUsd, "BuildCostLookup")
 }
 
 // The bus is installed after construction, so the stream must read it per call.

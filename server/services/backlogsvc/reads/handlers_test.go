@@ -12,6 +12,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -61,29 +62,68 @@ func TestWatchBacklogItems_should_SendOnlyTheMarker_When_StorageIsNil(t *testing
 	assert.ErrorContains(t, err, "failed to send snapshot-complete marker")
 }
 
-// The base is where the first work session branched; the head is the latest one's branch.
-func TestItemDiffRange_should_SpanTheEarliestBaseToTheLatestBranch(t *testing.T) {
+type testWorktree struct{ uuid, base, branch string }
+
+// The base is where the first work session branched and the head is the latest one's
+// branch; without a worktree row they fall back to HEAD~1 and the last commit.
+func TestItemDiffRange_should_SpanTheEarliestBaseToTheLatestHead(t *testing.T) {
 	t.Parallel()
-	repo := session.NewTestEntRepository(t)
-	storage, err := session.NewStorageWithRepository(repo)
-	require.NoError(t, err)
-	svc := newTestReadHandlers(storage, nil)
 	start := time.Now()
-	sessions := []backlogdto.ItemSessionSummary{
-		{SessionUUID: "second", Role: instance.SessionRoleWork, CreatedAt: start.Add(time.Minute), LastCommitSha: "stale"},
+	twoSessions := []backlogdto.ItemSessionSummary{
+		{SessionUUID: "second", Role: instance.SessionRoleWork, CreatedAt: start.Add(time.Minute), LastCommitSha: "last-sha"},
 		{SessionUUID: "first", Role: instance.SessionRoleWork, CreatedAt: start},
 	}
-	for _, w := range []struct{ uuid, base, branch string }{{"first", "base-one", "feature-one"}, {"second", "base-two", "feature-two"}} {
-		require.NoError(t, repo.Create(t.Context(), domain.InstanceData{
-			Title: w.uuid, UUID: w.uuid, Path: "/repo", Status: domain.Paused, Program: "claude", CreatedAt: start, UpdatedAt: start,
-			Worktree: domain.GitWorktreeData{RepoPath: "/repo", WorktreePath: "/wt/" + w.uuid, SessionName: w.uuid, BranchName: w.branch, BaseCommitSHA: w.base},
-		}))
+	for name, tc := range map[string]struct {
+		sessions           []backlogdto.ItemSessionSummary
+		worktrees          []testWorktree
+		wantBase, wantHead string
+	}{
+		"recorded":         {twoSessions, []testWorktree{{"first", "base-one", "feature-one"}, {"second", "base-two", "feature-two"}}, "base-one", "feature-two"},
+		"no worktree row":  {twoSessions, []testWorktree{{"first", "base-one", "feature-one"}}, "base-one", "last-sha"},
+		"no earliest row":  {twoSessions, []testWorktree{{"second", "base-two", "feature-two"}}, "HEAD~1", "feature-two"},
+		"no work sessions": {nil, nil, "HEAD~1", ""},
+	} {
+		repo := session.NewTestEntRepository(t)
+		storage, err := session.NewStorageWithRepository(repo)
+		require.NoError(t, err)
+		for _, w := range tc.worktrees {
+			require.NoError(t, repo.Create(t.Context(), domain.InstanceData{
+				Title: w.uuid, UUID: w.uuid, Path: "/repo", Status: domain.Paused, Program: "claude", CreatedAt: start, UpdatedAt: start,
+				Worktree: domain.GitWorktreeData{RepoPath: "/repo", WorktreePath: "/wt/" + w.uuid, SessionName: w.uuid, BranchName: w.branch, BaseCommitSHA: w.base},
+			}), name)
+		}
+
+		base, head := newTestReadHandlers(storage, nil).itemDiffRange(t.Context(), tc.sessions)
+
+		assert.Equal(t, tc.wantBase, base, name)
+		assert.Equal(t, tc.wantHead, head, name)
 	}
+}
 
-	base, head := svc.itemDiffRange(t.Context(), sessions)
+// Published payloads can lack the source plugin, so replay fills it in before filtering.
+func TestReplayMissedEvents_should_FilterOnTheStoredSourcePlugin(t *testing.T) {
+	t.Parallel()
+	storage := svctest.NewForwardSyncTestStorage(t)
+	sourceID := svctest.CreateForwardSyncTestSource(t, storage, "linear", false, "")
+	wanted := *svctest.CreateForwardSyncTestItem(t, storage, sourceID, "ENG-1", nil)
+	wanted.SourcePluginID, wanted.SourceID = "", ""
+	other, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{Title: "local", Status: string(domain.BacklogStatusReady)})
+	require.NoError(t, err)
+	bus := events.NewEventBus(16)
+	svc := newTestReadHandlers(storage, bus)
+	baseline := events.NewBacklogItemChangedEvent(&events.BacklogItemEventPayload{Kind: events.BacklogChangeItemUpdated, Item: other})
+	bus.Publish(baseline)
+	for _, item := range []*backlogdto.BacklogItemData{other, &wanted} {
+		bus.Publish(events.NewBacklogItemChangedEvent(&events.BacklogItemEventPayload{Kind: events.BacklogChangeItemUpdated, Item: item}))
+	}
+	sender := &fakeBacklogItemEventSender{}
 
-	assert.Equal(t, "base-one", base)
-	assert.Equal(t, "feature-two", head)
+	sent, err := svc.replayMissedEvents(t.Context(), bus,
+		&sessionv1.WatchBacklogItemsRequest{AfterSeq: baseline.Seq, SourcePluginFilter: []string{"linear"}}, sender, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, 1, sent)
+	assert.Equal(t, wanted.ID, sender.Sent()[0].GetItemUpdated().GetItemId())
 }
 
 func TestListBacklogItems_should_MarkDuplicatePending_When_AReviewItemHasADuplicateRef(t *testing.T) {
