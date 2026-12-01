@@ -1,4 +1,4 @@
-package instance
+package claudeproc
 
 import (
 	"fmt"

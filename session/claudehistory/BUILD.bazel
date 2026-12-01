@@ -9,7 +9,7 @@ go_library(
     ],
     importpath = "github.com/tstapler/stapler-squad/session/claudehistory",
     visibility = ["//visibility:public"],
-    deps = ["//session/instance"],
+    deps = ["//session/claudeproc"],
 )
 
 alias(
@@ -29,7 +29,7 @@ go_test(
     ],
     embed = [":claudehistory"],
     deps = [
-        "//session/instance",
+        "//session/claudeproc",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/session/canonical"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -73,7 +74,7 @@ func (a *ClaudeAdapter) Import(ctx context.Context, inst *instance.Instance) ([]
 
 	workspace := inst.ActiveDir()
 	claudeProjectsDir := filepath.Join(home, ".claude", "projects")
-	claudeLogPath := filepath.Join(claudeProjectsDir, instance.ClaudeProjectDirName(workspace), uuidStr+".jsonl")
+	claudeLogPath := filepath.Join(claudeProjectsDir, claudeproc.ClaudeProjectDirName(workspace), uuidStr+".jsonl")
 
 	return ReadCanonicalTurnsFromFile(claudeLogPath)
 }
@@ -226,7 +227,7 @@ func (a *ClaudeAdapter) Export(ctx context.Context, turns []canonical.CanonicalT
 	}
 
 	workspace := inst.ActiveDir()
-	projectDir := instance.ClaudeProjectDirName(workspace)
+	projectDir := claudeproc.ClaudeProjectDirName(workspace)
 	claudeProjectDir := filepath.Join(home, ".claude", "projects", projectDir)
 	if err := os.MkdirAll(claudeProjectDir, 0700); err != nil {
 		return err
