@@ -9,9 +9,10 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
-const redactionTestProof = instance.MCPProofValuePrefix + "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+const redactionTestProof = launch.MCPProofValuePrefix + "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 
 func newRedactionHandlers(t *testing.T, sessionID, output string) *terminalHandlers {
 	t.Helper()

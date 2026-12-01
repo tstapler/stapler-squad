@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
@@ -524,12 +525,8 @@ type Instance struct {
 	// Initialized to a TmuxBackend by default; future backends implement the ProcessManager interface.
 	pmMu           sync.Mutex
 	processManager proccontract.ProcessManager
-	// claudeTrustStoreImpl backs trustStore()'s lazy default (real disk-backed
-	// store in production, in-memory in tests) -- see that method's doc
-	// comment. A test may set this directly (e.g. to a *memoryClaudeTrustStore
-	// it wants to assert against) before the first markWorkingDirTrusted call.
-	trustStoreMu         sync.Mutex
-	claudeTrustStoreImpl claudeTrustStore
+	// launchState holds the claude trust store and the large-prompt file to remove.
+	launchState launch.State
 	// gitManager owns the git worktree and diff stats.
 	gitManager gitwt.Manager
 	// displayState owns the VNC and CDP managers; use Display().
@@ -602,18 +599,6 @@ type Instance struct {
 	// Accessed atomically so actor helpers (sendSyncErr/send/sendCtx) can route
 	// commands through the mailbox without holding any other lock.
 	liveInstance atomic.Pointer[LiveInstance]
-
-	// promptFilePath tracks the most recently created temp-file-backed launch
-	// prompt (see promptArg), so Destroy can remove it immediately instead of
-	// relying solely on promptFileCleanupDelay's background timer.
-	promptFilePath atomic.Pointer[string]
-
-	// promptFileCleanupDelayOverride, when non-zero, replaces
-	// defaultPromptFileCleanupDelay for this instance's promptArg calls. It
-	// exists so tests can shrink the cleanup delay without a shared
-	// package-level var, which would race across t.Parallel() tests (each
-	// test gets its own Instance, so there is nothing to synchronize).
-	promptFileCleanupDelayOverride time.Duration
 
 	// mu protects Instance's mutable data fields (Status, started, Tags,
 	// Checkpoints, ReviewState timestamps, GitHub PR fields, Artifacts, etc.).
@@ -830,14 +815,6 @@ const (
 	PauseReasonAutoInactivity = "auto:inactivity"
 	PauseReasonAutoLimit      = "auto:session_limit"
 	PauseReasonAutoResource   = "auto:resource"
-)
-
-// PermissionMode constants for the --permission-mode Claude Code flag.
-const (
-	PermissionModeAuto              = "auto"
-	PermissionModeBypassPermissions = "bypassPermissions"
-	PermissionModeAcceptEdits       = "acceptEdits"
-	PermissionModeManual            = "manual"
 )
 
 // Options for creating a new instance
@@ -1685,7 +1662,7 @@ func (i *Instance) destroy(force bool) error {
 	}
 
 	defer i.FireLifecycleEvent(domain.EventStopped, "operator-destroy")
-	defer i.cleanupPromptFile()
+	defer i.launchState.CleanupPromptFile()
 
 	// Stop any running (or not-yet-started) SessionDriver goroutine and mark
 	// this instance destroyed *before* checking i.started: CreateSession's
