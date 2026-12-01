@@ -124,6 +124,8 @@ type InstanceData struct {
 	ClaudeSession ClaudeSessionData `json:"claude_session,omitempty"`
 	// Tmux session prefix for isolation
 	TmuxPrefix string `json:"tmux_prefix,omitempty"`
+	// TmuxTitle is the title the tmux session name derives from after a rename; see TmuxNameTitle.
+	TmuxTitle string `json:"tmux_title,omitempty"`
 	// Tmux server socket name for isolation (used with tmux -L flag)
 	TmuxServerSocket string `json:"tmux_server_socket,omitempty"`
 	// TymuxSessionID is the tymuxd session id this Instance owns. Restore adopts
@@ -211,7 +213,7 @@ type InstanceData struct {
 	PauseReason string `json:"pause_reason,omitempty"`
 
 	// ExitReason records why this session's pane crashed (Status == Crashed).
-	// Empty otherwise. Set by SessionHealthChecker (session/health.go).
+	// Empty otherwise. Set by SessionHealthChecker (session/autonomous/health.go).
 	ExitReason string `json:"exit_reason,omitempty"`
 
 	// WorkflowID is the UUID of the Workflow that spawned this session.

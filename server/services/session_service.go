@@ -14,8 +14,20 @@ import (
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/claudeconfig"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/prs"
+	"github.com/tstapler/stapler-squad/server/services/searchrpc"
+	"github.com/tstapler/stapler-squad/server/services/sessiondefaults"
+	"github.com/tstapler/stapler-squad/server/services/streamhubrollout"
+	"github.com/tstapler/stapler-squad/server/services/webhooks"
+	"github.com/tstapler/stapler-squad/server/services/workspacedb"
+
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
@@ -25,12 +37,27 @@ import (
 	"github.com/tstapler/stapler-squad/server/analytics/escapedb"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/anthropicwire"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/auditkit"
+	"github.com/tstapler/stapler-squad/server/services/claudesettings"
+	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/federation"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
+	"github.com/tstapler/stapler-squad/server/services/qareply"
+	"github.com/tstapler/stapler-squad/server/services/questionkit"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/rules"
+	"github.com/tstapler/stapler-squad/server/services/taggingrules"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwiring"
@@ -39,11 +66,14 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/prompts"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/search"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/summaries"
+	"github.com/tstapler/stapler-squad/session/sweeper"
+	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -90,7 +120,7 @@ type SessionService struct {
 	eventBus          *events.EventBus
 	statusManager     *instance.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
-	federation        *FederatedSessions // nil unless host gossip is running
+	federation        *federation.FederatedSessions // nil unless host gossip is running
 
 	// prRefs holds the outside calls of the PR set RPCs (session_service_pr_refs.go).
 	prRefs prRefsSeams
@@ -101,33 +131,24 @@ type SessionService struct {
 
 	// guards is the live hidden_session_readonly_guards value the unary handlers
 	// read through AccessForUnary; the zero value is "on".
-	guards *UnaryGuardsFlag
+	guards *access.UnaryGuardsFlag
 	// guardBypass counts and rate-limits the guards-off bypass writes.
 	guardBypass guardBypassState
-	// reply is the Reply machinery (pending questions, idempotency, limiters,
-	// flag), built on first use; replyNow injects the clock in tests.
+	// reply is the Reply path and answer router, built on first use (replyService).
 	replyOnce sync.Once
-	reply     *replyState
-	replyNow  func() time.Time
-	// replyPeerAddr and replyControllerActive are test seams; nil means
-	// req.Peer().Addr and "the instance has a started status controller".
-	replyPeerAddr         func(connect.AnyRequest) string
-	replyControllerActive func(*instance.Instance) bool
-	// replyAfter injects the timer behind the send timeout and the closed-check
-	// polls (nil is time.After).
-	replyAfter func(time.Duration) <-chan time.Time
+	reply     *qareply.Service
 	// backlogLinks decides whether a hidden session is a live backlog review
 	// session (the O7 steer exemption).
 	backlogLinks BacklogLinkResolver
 
 	// actionDispatcher serves InvokeNotificationAction; nil reports FLAG_OFF.
-	actionDispatcher *NotificationActionDispatcher
+	actionDispatcher *notifyactions.NotificationActionDispatcher
 	// guidanceAcks tracks sent keystroke answers; ackCancel/ackDone stop its loop.
-	guidanceAcks *GuidanceAckDetector
-	hookReply    atomic.Pointer[hookReplyResolver]
+	guidanceAcks *guidance.GuidanceAckDetector
+	hookReply    atomic.Pointer[qareply.HookReplyResolver]
 	// dialogCanary and guidanceMirror are installed after construction (Story 3.3).
-	dialogCanary   atomic.Pointer[DialogMatchCanary]
-	guidanceMirror atomic.Pointer[GuidanceHookMirror]
+	dialogCanary   atomic.Pointer[questionkit.DialogMatchCanary]
+	guidanceMirror atomic.Pointer[questionkit.GuidanceHookMirror]
 	ackCancel      context.CancelFunc
 	ackDone        chan struct{}
 
@@ -146,10 +167,10 @@ type SessionService struct {
 	// (session-classifier-pipeline Epic 4.4). nil when HeadlessPool is nil (no
 	// claude binary found) — every AddInstance/RemoveInstance call site below
 	// guards for nil the same way reviewQueuePoller does.
-	sessionTagPoller *session.SessionTagClassificationPoller
+	sessionTagPoller *tagpoller.SessionTagClassificationPoller
 
 	// concStorage is the concrete backing store, used for operations (like
-	// ListWorkspacePeers) not part of the InstanceStore interface. nil when storage is a
+	// GetItemSessionBySessionUUID) not part of the InstanceStore interface. nil when storage is a
 	// fake InstanceStore (tests) — callers must nil-check.
 	concStorage *session.Storage
 
@@ -181,19 +202,19 @@ type SessionService struct {
 
 	// Extracted domain services.
 	reviewQueueSvc  *ReviewQueueService
-	searchSvc       *SearchService
+	searchSvc       *searchrpc.SearchService
 	githubSvc       *GitHubService
 	workspaceSvc    *WorkspaceService
-	configSvc       *ConfigService
-	notificationSvc *NotificationService
-	approvalSvc     *ApprovalService
+	configSvc       *claudeconfig.ConfigService
+	notificationSvc *notify.NotificationService
+	approvalSvc     *approvals.ApprovalService
 	utilitySvc      *UtilityService
-	rulesSvc        *RulesService
+	rulesSvc        *rules.RulesService
 	// taggingRulesSvc is exposed over ListTaggingRules/UpsertTaggingRule/DeleteTaggingRule
 	// (Phase 5 of the session-classifier-pipeline project). nil-safe: those RPC handlers
 	// guard with `if s.taggingRulesSvc == nil` and return CodeUnimplemented, mirroring the
 	// pattern documented for rulesSvc's own nil-safe accessors below.
-	taggingRulesSvc *TaggingRulesService
+	taggingRulesSvc *taggingrules.TaggingRulesService
 	// taggingEngine is the same live engine taggingRulesSvc mutates on CRUD — injected into
 	// every Instance (wireCallbacks) so session/instance_actor_setters.go's reclassifyTagsLocked
 	// fixpoint hook has a real rule set to evaluate (session-classifier-pipeline Epic 3.3/Task
@@ -201,7 +222,7 @@ type SessionService struct {
 	taggingEngine *classifier.TaggingEngine
 
 	// External session discovery (for mux-enabled sessions from external terminals)
-	externalDiscovery *session.ExternalSessionDiscovery
+	externalDiscovery *external.ExternalSessionDiscovery
 
 	// historyLinker tracks JSONL conversation files per session.
 	// Must be kept in sync with deletions so the shutdown hook does not
@@ -209,7 +230,7 @@ type SessionService struct {
 	historyLinker *importer.HistoryLinker
 
 	// approvalStore holds pending Claude Code hook approval requests.
-	approvalStore *ApprovalStore
+	approvalStore *approvalkit.ApprovalStore
 
 	// deleteSessionCleanupTimeout bounds DeleteSession's cleanup-timeout warning;
 	// see defaultDeleteSessionCleanupTimeout's doc comment. Overridable via
@@ -217,13 +238,13 @@ type SessionService struct {
 	deleteSessionCleanupTimeout time.Duration
 
 	// databaseSvc handles workspace/database switcher RPCs.
-	databaseSvc *DatabaseService
+	databaseSvc *workspacedb.DatabaseService
 
 	// tmuxStreamerManager caches ExternalTmuxStreamer instances per tmux session
 	// name (main sessions and shell siblings alike). Wired in so StopShell can
 	// evict a shell's streamer on close instead of letting a stale/degraded one
 	// persist across shell restarts.
-	tmuxStreamerManager *session.ExternalTmuxStreamerManager
+	tmuxStreamerManager *external.ExternalTmuxStreamerManager
 
 	// userPRCache supplies enterprise hosts from dynamically-added GitHub
 	// accounts (gh CLI import, device auth) for CreateSession's GitHub URL
@@ -240,10 +261,10 @@ type SessionService struct {
 	slashCommandSvc *SlashCommandService
 
 	// defaultsSvc handles session defaults configuration RPCs.
-	defaultsSvc *DefaultsService
+	defaultsSvc *sessiondefaults.DefaultsService
 
 	// slackConfigSvc handles GetSlackConfig/UpdateSlackConfig/TestSlackWebhook RPCs.
-	slackConfigSvc *SlackConfigService
+	slackConfigSvc *notify.SlackConfigService
 
 	// julesConfigSvc handles GetJulesConfig/UpdateJulesConfig/
 	// TestJulesConnection/ConfirmEgressConsent RPCs (google-jules-integration
@@ -260,18 +281,18 @@ type SessionService struct {
 	// swaps that for the process-wide instance once dependencies.go builds it,
 	// so this chain never resolves the Jules OS-keychain entry through a
 	// second, independent cache/circuit-breaker.
-	credChain *CredentialChain
+	credChain *credkit.CredentialChain
 
 	// callbackConfigSvc handles GetCallbackConfig/UpdateCallbackConfig RPCs
 	// (webhook-triggers Phase 5, FR7).
-	callbackConfigSvc *CallbackConfigService
+	callbackConfigSvc *webhooks.CallbackConfigService
 
 	// streamHubRolloutSvc handles the stream-hub staged-rollout RPCs
 	// (terminal-multi-connection-streaming Story 3.3).
-	streamHubRolloutSvc *StreamHubRolloutService
+	streamHubRolloutSvc *streamhubrollout.StreamHubRolloutService
 
 	// launcherPresetsSvc handles the GetLauncherPresets RPC.
-	launcherPresetsSvc *LauncherPresetsService
+	launcherPresetsSvc *sessiondefaults.LauncherPresetsService
 
 	// projectSvc handles Project CRUD RPCs.
 	projectSvc *ProjectService
@@ -283,10 +304,10 @@ type SessionService struct {
 	artifactSvc *ArtifactService
 
 	// prCreationSvc handles DraftPullRequest/CreatePullRequest RPCs.
-	prCreationSvc *PRCreationService
+	prCreationSvc *prs.PRCreationService
 
 	// featureFlagSvc handles GetFeatureFlags/UpdateFeatureFlag RPCs.
-	featureFlagSvc *FeatureFlagService
+	featureFlagSvc *flagsvc.FeatureFlagService
 
 	// terminalSvc handles GetTerminalSnapshot/WriteToSession RPCs.
 	terminalSvc *TerminalService
@@ -328,7 +349,7 @@ type SessionService struct {
 	// headroom gate that pauses/resumes backlog automation. Late-wired via
 	// SetQuotaGate since QuotaGate needs backlogCtrl, which doesn't exist yet
 	// inside NewSessionService.
-	quotaGate *QuotaGate
+	quotaGate *quota.QuotaGate
 
 	// escapeEventsClient is the ent client for db/escape_events.db (escape analytics RPCs).
 	// May be nil when escape analytics is disabled or in tests that don't need it.
@@ -338,7 +359,7 @@ type SessionService struct {
 
 	// memoryCacheReader provides per-session RSS and system memory percentage.
 	// Wired to the HibernationSweeper after startup. May be nil (fields default to 0).
-	memoryCacheReader session.MemoryCacheReader
+	memoryCacheReader sweeper.MemoryCacheReader
 
 	// headlessPool is the shared LLM pool for non-interactive AI calls (RunOneShot, etc.).
 	// May be nil when the claude binary is not found at startup.
@@ -348,7 +369,7 @@ type SessionService struct {
 	headlessClient headless.PoolClient
 
 	// autonomousSvc manages the lifecycle of AutonomousDriver instances.
-	AutonomousSvc *AutonomousOrchestrationService
+	AutonomousSvc *autonomysvc.AutonomousOrchestrationService
 
 	// workflowSvc handles workflow CRUD and RunWorkflow RPC delegation.
 	// Injected after construction via SetWorkflowService to avoid bootstrapping cycle.
@@ -365,7 +386,7 @@ type SessionService struct {
 
 	// registry is the live-handle map for all running sessions. Wired after construction
 	// via SetRegistry so that NewSessionService callers don't need to supply it at build time.
-	registry *session.Registry
+	registry *registry.Registry
 
 	// deleteCleanupWG tracks DeleteSession's background tmux/worktree cleanup
 	// goroutines so Shutdown can await them instead of letting them outlive the
@@ -699,10 +720,19 @@ func publishClaudeSettingsNotification(eventBus *events.EventBus, content claude
 	eventBus.Publish(events.NewNotificationEvent(
 		"", "System", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO),
-		DerivePriority(false, false), // urgent, important — informational config-reload notice
+		notify.DerivePriority(false, false), // urgent, important — informational config-reload notice
 		content.title, content.message,
 		map[string]string{"type": "claude_settings_reload", "origin": content.origin},
 	))
+}
+
+// startSharedRulesReload hot-reloads the user's shared_rules.yaml, except in test mode so
+// tests never read the developer's real home directory. Call it after SetApprovalService: its
+// first load reconciles pending approvals.
+func startSharedRulesReload(testMode bool, userHomeDir func() (string, error), start func(context.Context, string, time.Duration)) {
+	if home, err := userHomeDir(); err == nil && !testMode {
+		start(context.Background(), classifier.ConfigFileRulesPath(home), rules.ConfigFileRulesPollInterval)
+	}
 }
 
 // loadClaudeSettingsRulesAtStartup parses ~/.claude/settings.json (and project-level
@@ -711,7 +741,7 @@ func publishClaudeSettingsNotification(eventBus *events.EventBus, content claude
 // so it can be unit-tested directly without needing config.IsTestMode() to be false.
 func loadClaudeSettingsRulesAtStartup(classifierObj *classifier.RuleBasedClassifier, cwd string, eventBus *events.EventBus) {
 	var claudeSettingsRules []classifier.Rule
-	for _, result := range LoadClaudeSettingsRulesDetailed(cwd) {
+	for _, result := range claudesettings.LoadClaudeSettingsRulesDetailed(cwd) {
 		claudeSettingsRules = append(claudeSettingsRules, result.Rules...)
 	}
 	if len(claudeSettingsRules) == 0 {
@@ -804,23 +834,23 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	} else {
 		log.Warn("failed to get config dir for approval persistence", "err", configErr)
 	}
-	approvalStore := NewApprovalStore(approvalFilePath)
+	approvalStore := approvalkit.NewApprovalStore(approvalFilePath)
 	reviewQueueSvc := NewReviewQueueService(reviewQueue, concStorage, eventBus)
 	reviewQueueSvc.SetApprovalStore(approvalStore)
 
-	notificationSvc := NewNotificationService(NewNotificationRateLimiter(10, 20), eventBus)
-	approvalSvc := NewApprovalService(approvalStore)
+	notificationSvc := notify.NewNotificationService(notify.NewNotificationRateLimiter(10, 20), eventBus)
+	approvalSvc := approvals.NewApprovalService(approvalStore)
 	approvalSvc.SetEventBus(eventBus)
 	approvalSvc.SetReviewQueueRemover(reviewQueue)
 	utilitySvc := NewUtilityService(approvalStore)
 
 	// Build rules store, analytics store, and classifier for approval rules service.
-	rulesStore, rulesErr := NewRulesStore(concStorage)
+	rulesStore, rulesErr := rules.NewRulesStore(concStorage)
 	if rulesErr != nil {
 		log.Warn("failed to load rules store, using empty store", "err", rulesErr)
-		rulesStore = &RulesStore{storage: concStorage}
+		rulesStore = rules.NewEmptyRulesStore(concStorage)
 	}
-	analyticsStore := NewAnalyticsStore(concStorage)
+	analyticsStore := rules.NewAnalyticsStore(concStorage)
 	analyticsStore.Start(context.Background())
 	classifierObj := classifier.NewRuleBasedClassifier()
 	// Merge user rules into the classifier. Safe to call AddRules directly (bypassing
@@ -836,16 +866,16 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// Instance construction by a later phase of this project (session-classifier-pipeline
 	// Phase 3) — constructing it here just gives TaggingRulesService's CRUD/rebuild
 	// plumbing a real engine to target ahead of that wiring.
-	taggingRulesStore, taggingRulesErr := NewTaggingRulesStore(concStorage)
+	taggingRulesStore, taggingRulesErr := taggingrules.NewTaggingRulesStore(concStorage)
 	if taggingRulesErr != nil {
 		log.Warn("failed to load tagging rules store, using empty store", "err", taggingRulesErr)
-		taggingRulesStore = &TaggingRulesStore{storage: concStorage}
+		taggingRulesStore = taggingrules.NewEmptyTaggingRulesStore(concStorage)
 	}
 	taggingEngine := classifier.NewTaggingEngine()
 	if userTaggingRules := taggingRulesStore.ToRules(); len(userTaggingRules) > 0 {
 		taggingEngine.AddRules(userTaggingRules)
 	}
-	taggingRulesSvc := NewTaggingRulesService(taggingRulesStore, taggingEngine, analyticsStore)
+	taggingRulesSvc := taggingrules.NewTaggingRulesService(taggingRulesStore, taggingEngine, analyticsStore)
 
 	// Determine the server process's own working directory for claude-settings
 	// project-level scope. Empty cwd makes LoadClaudeSettingsRulesDetailed skip
@@ -868,37 +898,37 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// Wire AI rule generation. NewBestAvailableAIClient selects the highest-priority
 	// available backend: Anthropic HTTP API (if ANTHROPIC_API_KEY is set) → claude CLI
 	// → gemini CLI → opencode CLI. Returns nil when no backend is available.
-	var promptBuilder RulePromptBuilder
-	var aiClientImpl AIClient
+	var promptBuilder anthropicwire.RulePromptBuilder
+	var aiClientImpl anthropicwire.AIClient
 	{
 		apiKey := os.Getenv("ANTHROPIC_API_KEY")
-		if c, backend := NewBestAvailableAIClient(apiKey, knownCLIAgents); c != nil {
-			promptBuilder = &DefaultRulePromptBuilder{}
+		if c, backend := anthropicwire.NewBestAvailableAIClient(apiKey, anthropicwire.KnownCLIAgents); c != nil {
+			promptBuilder = &rules.DefaultRulePromptBuilder{}
 			aiClientImpl = c
 			log.Info("[SessionService] AI rule generation enabled", "backend", backend)
 		} else {
 			log.Info("[SessionService] AI rule generation unavailable: set ANTHROPIC_API_KEY or install claude/gemini/opencode CLI")
 		}
 	}
-	rulesSvc := NewRulesService(rulesStore, nil, analyticsStore, classifierObj, promptBuilder, WrapRulesAIClient(aiClientImpl))
+	rulesSvc := rules.NewRulesService(rulesStore, nil, analyticsStore, classifierObj, promptBuilder, anthropicwire.WrapRulesAIClient(aiClientImpl))
 
 	// Wire the claude-settings file watcher: fsnotify-driven or manually-triggered
 	// (ReloadClaudeSettingsRules RPC) reloads both flow through this one callback, which
 	// hot-swaps the classifier's claude-settings rules and emits a visible reload event.
-	claudeSettingsWatcher := NewClaudeSettingsWatcher(cwd, func(rules []classifier.Rule, origin string, notify bool) {
-		rulesSvc.rebuildClaudeSettingsRules(rules)
-		log.Info("[ClaudeSettingsWatcher] reloaded claude-settings rules", "rule_count", len(rules), "origin", origin)
+	claudeSettingsWatcher := claudesettings.NewClaudeSettingsWatcher(cwd, func(reloaded []classifier.Rule, origin string, notify bool) {
+		rulesSvc.RebuildClaudeSettingsRules(reloaded)
+		log.Info("[ClaudeSettingsWatcher] reloaded claude-settings rules", "rule_count", len(reloaded), "origin", origin)
 		// notify is false for Start()'s initial priming reload — the operator already saw a
 		// startup activation notification if any rules exist, and nothing meaningful
 		// happened for this callback to report otherwise. A zero-rule result is also
 		// never notification-worthy, on any call: "0 rules reloaded" is a no-op from the
 		// operator's perspective whether it's the priming reload or a later real one.
-		if !notify || len(rules) == 0 {
+		if !notify || len(reloaded) == 0 {
 			return
 		}
 		publishClaudeSettingsNotification(eventBus, claudeSettingsNotificationContent{
 			title:   "Claude Settings Reloaded",
-			message: fmt.Sprintf("%d claude-settings rule(s) reloaded (%s).", len(rules), origin),
+			message: fmt.Sprintf("%d claude-settings rule(s) reloaded (%s).", len(reloaded), origin),
 			origin:  origin,
 		})
 	})
@@ -906,11 +936,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	rulesSvc.SetApprovalService(approvalSvc)
 	// Started after SetApprovalService: the first load reconciles pending approvals, which reads
 	// rs.approvalSvc unsynchronised.
-	// Hot-reload shared_rules.yaml (gated on IsTestMode like the claude-settings load above, so
-	// tests never read the developer's real home directory).
-	if home, homeErr := os.UserHomeDir(); homeErr == nil && !config.IsTestMode() {
-		rulesSvc.StartConfigFileRulesReload(context.Background(), classifier.ConfigFileRulesPath(home), configFileRulesPollInterval)
-	}
+	startSharedRulesReload(config.IsTestMode(), os.UserHomeDir, rulesSvc.StartConfigFileRulesReload)
 
 	// Initialize capacity monitor.
 	var capCfg config.CapacityConfig
@@ -927,7 +953,7 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 			directCfg = c
 		}
 	}
-	credChain := NewDefaultChain(directCfg)
+	credChain := credkit.NewDefaultChain(directCfg)
 
 	var capRoleResolver SessionRoleResolver
 	var capTerminator SessionTerminator
@@ -957,11 +983,11 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// h2 connection they leave in the shared transport pool shows up as a leaked
 	// goroutine in whichever goleak-checked test runs next.
 	if !config.IsTestMode() {
-		capacityMonitor.RegisterClient("anthropic", NewAnthropicLimitsClient(credChain, ""))
-		capacityMonitor.RegisterClient("google", NewGeminiLimitsClient(credChain, ""))
+		capacityMonitor.RegisterClient("anthropic", anthropicwire.NewAnthropicLimitsClient(credChain, ""))
+		capacityMonitor.RegisterClient("google", anthropicwire.NewGeminiLimitsClient(credChain, ""))
 	}
 
-	if anthropicClient, ok := aiClientImpl.(*AnthropicAIClient); ok {
+	if anthropicClient, ok := aiClientImpl.(*anthropicwire.AnthropicAIClient); ok {
 		anthropicClient.OnResponseHeaders = func(h http.Header) {
 			capacityMonitor.UpdateFromResponseHeaders("anthropic", h)
 		}
@@ -974,10 +1000,10 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		concStorage:                 concStorage,
 		eventBus:                    eventBus,
 		reviewQueueSvc:              reviewQueueSvc,
-		searchSvc:                   NewSearchService(searchEngine, search.NewSnippetGenerator(), 5*time.Minute),
+		searchSvc:                   searchrpc.NewSearchService(searchEngine, search.NewSnippetGenerator(), 5*time.Minute),
 		githubSvc:                   NewGitHubService(concStorage),
 		workspaceSvc:                workspaceSvc,
-		configSvc:                   NewConfigService(),
+		configSvc:                   claudeconfig.NewConfigService(),
 		notificationSvc:             notificationSvc,
 		approvalSvc:                 approvalSvc,
 		utilitySvc:                  utilitySvc,
@@ -985,20 +1011,20 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		taggingRulesSvc:             taggingRulesSvc,
 		taggingEngine:               taggingEngine,
 		approvalStore:               approvalStore,
-		databaseSvc:                 NewDatabaseService(),
+		databaseSvc:                 workspacedb.NewDatabaseService(),
 		fileSvc:                     NewFileService(workspaceSvc),
 		pathCompletionSvc:           NewPathCompletionService(),
 		slashCommandSvc:             NewSlashCommandService(),
-		defaultsSvc:                 NewDefaultsService(),
-		slackConfigSvc:              NewSlackConfigService(NewSlackNotifier()),
+		defaultsSvc:                 sessiondefaults.NewDefaultsService(),
+		slackConfigSvc:              notify.NewSlackConfigService(notify.NewSlackNotifier()),
 		julesConfigSvc:              NewJulesConfigService(nil, nil, nil),
-		callbackConfigSvc:           NewCallbackConfigService(),
-		streamHubRolloutSvc:         NewStreamHubRolloutService(nil),
-		launcherPresetsSvc:          NewLauncherPresetsService(),
+		callbackConfigSvc:           webhooks.NewCallbackConfigService(),
+		streamHubRolloutSvc:         streamhubrollout.NewStreamHubRolloutService(nil),
+		launcherPresetsSvc:          sessiondefaults.NewLauncherPresetsService(),
 		projectSvc:                  NewProjectService(concStorage),
 		checkpointSvc:               NewCheckpointService(storage, eventBus),
 		artifactSvc:                 &ArtifactService{},
-		featureFlagSvc:              NewFeatureFlagService(),
+		featureFlagSvc:              flagsvc.NewFeatureFlagService(),
 		terminalSvc:                 NewTerminalService(),
 		promptStore:                 newPromptStore(),
 		capacityMonitor:             capacityMonitor,
@@ -1010,13 +1036,13 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	capacityMonitor.sessionSwitcher = svc
 	capacityMonitor.poller = svc
 
-	svc.guards = &UnaryGuardsFlag{}
+	svc.guards = &access.UnaryGuardsFlag{}
 	svc.terminalSvc.SetGuardsFlag(svc.guards)
 	if concStorage != nil {
 		svc.terminalSvc.SetNudgeRecorder(concStorage)
 	}
 	workspaceSvc.SetGuardsFlag(svc.guards)
-	var linkLookup itemSessionLookup
+	var linkLookup questionkit.ItemSessionLookup
 	if concStorage != nil {
 		linkLookup = concStorage
 	}
@@ -1049,11 +1075,11 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	// backlogLifecycleListener are wired onto SessionService after construction
 	// (see the Set* wiring doc comment above NewSessionService), so they are nil
 	// here at construction time.
-	svc.prCreationSvc = NewPRCreationService(storage, eventBus, svc.headlessPool, svc.backlogLifecycleListener, svc.findInstance)
-	svc.streamHubRolloutSvc = NewStreamHubRolloutService(svc.findInstance)
+	svc.prCreationSvc = prs.NewPRCreationService(storage, eventBus, svc.headlessPool, svc.backlogLifecycleListener, svc.findInstance)
+	svc.streamHubRolloutSvc = streamhubrollout.NewStreamHubRolloutService(svc.findInstance)
 
 	// Wire the autonomous orchestration service with a storage getter closure.
-	autonomousSvc := NewAutonomousOrchestrationService(nil, eventBus)
+	autonomousSvc := autonomysvc.NewAutonomousOrchestrationService(nil, eventBus)
 	autonomousSvc.SetStorageGetter(func() *session.Storage {
 		if cs, ok := storage.(*session.Storage); ok {
 			return cs
@@ -1086,7 +1112,7 @@ func (s *SessionService) loadInstancesWithWiring() ([]*instance.Instance, error)
 	// Wire up dependencies on loaded instances
 	for _, inst := range instances {
 		inst.SetReviewQueue(s.reviewQueueSvc.GetQueue())
-		inst.SetNotifier(&EventBusNotifier{Bus: s.eventBus})
+		inst.SetNotifier(&notify.EventBusNotifier{Bus: s.eventBus})
 		if s.statusManager != nil {
 			inst.SetStatusManager(s.statusManager)
 		}
@@ -1135,7 +1161,7 @@ func newGatedSessionService(storage session.InstanceStore, flags *featureflags.R
 	eventBus := events.NewEventBus(100)
 	eventBus.SetPublishFilter(gate.PublishFilter())
 	svc := NewSessionService(storage, eventBus)
-	svc.featureFlagSvc = NewFeatureFlagServiceWithRegistry(flags)
+	svc.featureFlagSvc = flagsvc.NewFeatureFlagServiceWithRegistry(flags)
 	svc.fileSvc.SetFlagRegistry(flags)
 	svc.deliveryGate = gate
 	svc.notificationSvc.SetDeliveryGate(gate)
@@ -1143,7 +1169,7 @@ func newGatedSessionService(storage session.InstanceStore, flags *featureflags.R
 	svc.wireLeaseFlag()
 	svc.wireGuardsFlag()
 	svc.wireReplyFlag()
-	wireNotificationActionFlags(svc.featureFlagSvc)
+	flagsvc.WireNotificationActionFlags(svc.featureFlagSvc)
 	return svc
 }
 
@@ -1170,37 +1196,39 @@ func (s *SessionService) wireGateFlag(gate *deliverygate.Gate) {
 		return ""
 	})
 	ff.AddConfigStatusDetailSource(config.HiddenSessionGateFeatureFlag, func(cfg *config.Config) string {
-		return s.flagReader().globalOffStatusDetail(cfg)
+		return s.flagReader().GlobalOffStatusDetail(cfg)
 	})
-	ff.AddConfigStatusDetailSource(config.HiddenSessionGateFeatureFlag, kindOffStatusDetail)
-	sink := NewAuditSink(config.GetConfigDir,
-		WithAuditDegradedCounter(func(mode string) { gate.Metrics().Add(deliverygate.CounterAuditDegraded, mode) }))
+	ff.AddConfigStatusDetailSource(config.HiddenSessionGateFeatureFlag, flagsvc.KindOffStatusDetail)
+	sink := auditkit.NewAuditSink(config.GetConfigDir,
+		auditkit.WithAuditDegradedCounter(func(mode string) { gate.Metrics().Add(deliverygate.CounterAuditDegraded, mode) }))
 	s.notificationSvc.SetAuditSink(sink)
 	ff.SetAudit(sink, map[string]featureflags.FlagAuditPolicy{
-		config.HiddenSessionGateFeatureFlag: {}, // every gate flip takes the non-blocking path
-		terminalWriteLeaseFlagName:          terminalWriteLeaseAuditPolicy,
-		hiddenSessionReadonlyGuardsFlagName: guardsFlagAuditPolicy,
-		hiddenSessionReplyFlagName:          replyFlagAuditPolicy,
+		config.HiddenSessionGateFeatureFlag:              {}, // every gate flip takes the non-blocking path
+		featureflags.TerminalWriteLeaseFlagName:          terminalWriteLeaseAuditPolicy,
+		featureflags.HiddenSessionReadonlyGuardsFlagName: guardsFlagAuditPolicy,
+		featureflags.HiddenSessionReplyFlagName:          qareply.FlagAuditPolicy,
 	})
-	ff.MergeAuditPolicies(notificationActionsFlagAuditPolicies())
-	ff.MergeAuditPolicies(sessionMultiPRFlagAuditPolicies())
+	ff.MergeAuditPolicies(flagsvc.NotificationActionsFlagAuditPolicies())
+	ff.MergeAuditPolicies(flagsvc.SessionMultiPRFlagAuditPolicies())
 }
 
 // flagReader reads flag decisions through this service's registry.
 // NewSessionService starts on the default FlagRegistry; newGatedSessionService swaps in the injected one.
-func (s *SessionService) flagReader() flagReader { return flagReader{reg: s.InjectedFlagRegistry()} }
+func (s *SessionService) flagReader() flagsvc.FlagReader {
+	return flagsvc.FlagReader{Reg: s.InjectedFlagRegistry()}
+}
 
 // InjectedFlagRegistry returns the registry the flag service was built with; nil only for a nil receiver.
 func (s *SessionService) InjectedFlagRegistry() *featureflags.Registry {
 	if s == nil {
 		return nil
 	}
-	return s.featureFlagSvc.injected()
+	return s.featureFlagSvc.InjectedRegistry()
 }
 
 // FeatureFlagRegistry returns the registry the flag service resolves flags against.
 func (s *SessionService) FeatureFlagRegistry() *featureflags.Registry {
-	return s.featureFlagSvc.reg()
+	return s.featureFlagSvc.Registry()
 }
 
 // DeliveryGate returns the delivery gate, or nil when the service was built
@@ -1339,4 +1367,4 @@ func (s *SessionService) remoteWorktreeOps(runner tmux.CommandRunner, host strin
 }
 
 // Federation returns the federated-sessions view, nil unless host gossip is running.
-func (s *SessionService) Federation() *FederatedSessions { return s.federation }
+func (s *SessionService) Federation() *federation.FederatedSessions { return s.federation }

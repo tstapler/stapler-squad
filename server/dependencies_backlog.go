@@ -8,14 +8,18 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
+	"github.com/tstapler/stapler-squad/server/services/backlogmisc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/quota"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/flow"
+	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tokens"
@@ -78,7 +82,7 @@ func buildBacklogEngines(storage *session.Storage) backlogEngines {
 		// posture immediately below (see
 		// project_plans/backlog-sdd-default-pipeline/implementation/plan.md
 		// Task 1.1.1c).
-		if seedErr := session.EnsureDefaultSDDPipelineMode(context.Background(), pipelineModeRepo); seedErr != nil {
+		if seedErr := pipelinemode.EnsureDefaultSDDPipelineMode(context.Background(), pipelineModeRepo); seedErr != nil {
 			log.Warn("failed to seed default sdd pipeline mode, continuing without it", "err", seedErr)
 		}
 		if cachingPipelineEngine, err := pipeline.NewPipelineEngine(pipelineModeRepo); err != nil {
@@ -161,7 +165,7 @@ func newBacklogLifecycleListener(svc *ServiceDeps, llm llmWiring, engines backlo
 	// The pool is passed at construction time to close the race window that existed when
 	// SetHeadlessPool was called hundreds of lines after instance wiring.
 	backlogLifecycleListener := backlog.NewBacklogLifecycleListenerWithPool(storage, headlessPool, pipelineEngine, livenessEngine)
-	backlogLifecycleListener.SetNotifier(&services.EventBusNotifier{Bus: eventBus})
+	backlogLifecycleListener.SetNotifier(&notify.EventBusNotifier{Bus: eventBus})
 	if llmClient != nil {
 		backlogLifecycleListener.SetHeadlessClient(llmClient)
 	}
@@ -170,7 +174,7 @@ func newBacklogLifecycleListener(svc *ServiceDeps, llm llmWiring, engines backlo
 	// backlog mutation methods (Phase 2) can publish BacklogItemChanged
 	// events. This is a different struct than backlogLifecycleListener.SetNotifier
 	// above — placed here for readability only, not because it mirrors that call.
-	storage.SetItemChangePublisher(&services.BacklogItemEventPublisher{Bus: eventBus})
+	storage.SetItemChangePublisher(&backlogmisc.BacklogItemEventPublisher{Bus: eventBus})
 	// Review now always spawns a real, hidden session.Instance (via
 	// SessionService.SpawnReviewSession) instead of an in-process headless LLM
 	// call, so review-queue visibility (idle/error/approval detection) works the
@@ -185,7 +189,7 @@ func newBacklogLifecycleListener(svc *ServiceDeps, llm llmWiring, engines backlo
 // tracker plugin registry and key source the manual TriggerSync path shares.
 type backlogControl struct {
 	ctrl      *session.BacklogController
-	quotaGate *services.QuotaGate
+	quotaGate *quota.QuotaGate
 	registry  *session.PluginRegistry
 	keyFunc   func() ([]byte, error)
 }
@@ -223,9 +227,9 @@ func startBacklogControl(svc *ServiceDeps, cfg *config.Config, backlogLifecycleL
 	if tokenStore != nil {
 		tokenStoreReader = tokenStore
 	}
-	quotaGate := services.NewQuotaGate(
+	quotaGate := quota.NewQuotaGate(
 		// config.LoadConfig() re-reads config.json from disk on every call
-		// (same pattern as feature_flag_service.go's GetFeatureFlags) — cfg
+		// (same pattern as flagsvc/feature_flag_service.go's GetFeatureFlags) — cfg
 		// here is the boot-time snapshot passed into BuildRuntimeDeps and is
 		// never refreshed, so closing over cfg.Quota directly would freeze
 		// every Quota field at boot, contradicting this closure's whole
@@ -235,9 +239,10 @@ func startBacklogControl(svc *ServiceDeps, cfg *config.Config, backlogLifecycleL
 		sessionService,
 		backlogCtrl,
 		eventBus,
+		quota.Ports{DerivePriority: notify.DerivePriority},
 	)
 	sessionService.SetQuotaGate(quotaGate)
-	services.LogQuotaEffectiveConfig("Using quota gate config", config.LoadConfig().Quota)
+	quota.LogQuotaEffectiveConfig("Using quota gate config", config.LoadConfig().Quota)
 	quotaGate.Reconcile(context.Background())
 
 	// 60 s reconcile ticker: safety net for abnormal exits where EventExited cannot fire.
@@ -409,6 +414,8 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	// runs inline, instead of relying solely on the 60s
 	// reconcileTerminalItemSessions safety-net sweep.
 	backlogLifecycleListener.SetWorktreeCleaner(backlogSvc)
+	// Feeds last_progress_at from live PTY output so silent-but-working sessions are not stale_work.
+	backlogLifecycleListener.SetHeartbeatSource(sessionService)
 	// One live-work probe for the lifecycle listener (merge hold), BacklogService
 	// (RULE L) and the cleanup gate; a missed site would silently revert to
 	// kill-at-done, so the wiring is asserted and exported as a gauge.
@@ -420,7 +427,7 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	// Prompt cleanup when a done/archived item's last PR goes terminal (bounded worker;
 	// the 60s reconcileTerminalItemWorktrees sweep remains the backstop).
 	svc.PRStatusPoller.SetPRTerminalListener(backlogLifecycleListener)
-	svc.PRStatusPoller.SetOnPRUnknown(newPRUnknownNotifier(storage, &services.EventBusNotifier{Bus: eventBus}))
+	svc.PRStatusPoller.SetOnPRUnknown(newPRUnknownNotifier(storage, &notify.EventBusNotifier{Bus: eventBus}))
 	// Wire the agent-driven ship runner (shipViaAgentOrFallback,
 	// session/backlog_lifecycle.go) so a PASS verdict whose work session has
 	// already exited ships via a headless one-shot /backlog/ship run (CI
@@ -437,7 +444,7 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	sessionService.SetAutonomousStuckRespawner(backlogSvc)
 	backlogSvc.SetStaleWorkInspector(sessionService.StaleWorkInspector())
 	// Wire the zombie-session liveness checker (pre-mortem F3, Task 2.1.3d):
-	// reuses the existing session.Registry + Instance.TmuxSessionExists rather
+	// reuses the existing registry.Registry + Instance.TmuxSessionExists rather
 	// than inventing a new liveness mechanism. Acquire failure (session not
 	// tracked live) is treated as "not alive" — the whole point of this check
 	// is to catch sessions whose DB row looks active but whose process is gone.
@@ -479,6 +486,6 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	// discover config.json's handoff_summary.enabled up front via GetFeatureFlags,
 	// instead of only finding out disabled on the first TriggerHandoffSummary
 	// call's Code.FailedPrecondition.
-	sessionService.SetFeatureController("handoff-summary", services.HandoffSummaryFeatureController{})
+	sessionService.SetFeatureController("handoff-summary", flagsvc.HandoffSummaryFeatureController{})
 	return nil
 }

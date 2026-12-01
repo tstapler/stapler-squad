@@ -19,7 +19,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/mcp"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -76,7 +76,7 @@ type ownershipParityCase struct {
 // tc's fixture, and asserts they produce a matching (error code, remediation
 // text) pair — split out of the table test below to keep that function under
 // the house function-length gate.
-func assertOwnershipParity(t *testing.T, ctx context.Context, storage *session.Storage, svc *services.GuidanceRequestService, tc ownershipParityCase) {
+func assertOwnershipParity(t *testing.T, ctx context.Context, storage *session.Storage, svc *guidance.GuidanceRequestService, tc ownershipParityCase) {
 	t.Helper()
 
 	_, mcpRes := mcp.ResolveItemLinkViaMCPAdapter(ctx, storage, tc.callerUUID, tc.itemID)
@@ -105,14 +105,14 @@ func assertOwnershipParity(t *testing.T, ctx context.Context, storage *session.S
 // ResolveItemLinkViaMCPAdapter doc comment and connectErrorForItemLink's doc
 // comment (guidance_request_service.go) both reference: it verifies the MCP
 // adapter's resolveItemLink and GuidanceRequestService's own
-// checkCreateGuidanceRequestOwnership — both wrapping session.ResolveItemLink
+// checkCreateGuidanceRequestOwnership — both wrapping itemlink.ResolveItemLink
 // — produce an identical (error code, remediation text) pair for the same
 // ownership fixture, guarding against the two adapters drifting apart.
 func TestGuidanceRequestOwnershipParity_should_ProduceMatchingCodeAndRemediation_When_MCPAndRPCPathsCheckSameFixture(t *testing.T) {
 	t.Parallel()
 	storage := newParityTestStorage(t)
 	ctx := context.Background()
-	svc := services.NewGuidanceRequestService(storage, nil, nil)
+	svc := guidance.NewGuidanceRequestService(storage, nil, nil)
 
 	linkedItem, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "parity linked item"})
 	require.NoError(t, err)

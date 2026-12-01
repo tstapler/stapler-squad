@@ -11,11 +11,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/driver"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/registry"
 
 	"github.com/tstapler/stapler-squad/server/deliverygate"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 
 	connect "connectrpc.com/connect"
@@ -29,6 +33,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/rules"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -559,7 +564,7 @@ func TestCleanupPartialCreation_should_ReturnNil_When_NoWorktreeOrTmuxExists(t *
 func TestCleanupPartialCreation_should_RemoveWorktree_When_CreatedBeforeTmuxStartup(t *testing.T) {
 	t.Parallel()
 
-	repoDir := newDraftPRTestRepo(t)
+	repoDir := svctest.NewDraftPRTestRepo(t)
 	wt, _, err := git.NewGitWorktree(repoDir, "cleanup-worktree-test")
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
@@ -582,7 +587,7 @@ func TestCleanupPartialCreation_should_RemoveWorktree_When_CreatedBeforeTmuxStar
 func TestCleanupPartialCreation_should_BeIdempotent_When_CalledTwice(t *testing.T) {
 	t.Parallel()
 
-	repoDir := newDraftPRTestRepo(t)
+	repoDir := svctest.NewDraftPRTestRepo(t)
 	wt, _, err := git.NewGitWorktree(repoDir, "cleanup-idempotent-test")
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
@@ -615,7 +620,7 @@ func TestCleanupPartialCreation_should_BeIdempotent_When_CalledTwice(t *testing.
 func TestCleanupPartialCreation_should_NotDeleteWorktree_When_ItLooksAliveDespiteNotStartedStatus(t *testing.T) {
 	t.Parallel()
 
-	repoDir := newDraftPRTestRepo(t)
+	repoDir := svctest.NewDraftPRTestRepo(t)
 	wt, _, err := git.NewGitWorktree(repoDir, "cleanup-alive-worktree-test")
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
@@ -684,7 +689,7 @@ func TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted(t *test
 	require.False(t, inst.Started(), "test setup must reproduce Started()==false with a live tmux session still attached")
 	require.True(t, inst.TmuxSessionExists(), "test setup must have a genuinely alive tmux session")
 
-	session.StartSessionDriverForTest(t, inst, t.TempDir())
+	driver.StartSessionDriverForTest(t, inst, t.TempDir())
 
 	err := cleanupPartialCreation(inst, false)
 	require.NoError(t, err)
@@ -725,7 +730,7 @@ func TestShutdown_WaitsForDeleteSessionCleanup_LiveInstanceNil(t *testing.T) {
 	// database/sql connection-pool cleaners from their own createTestStorage
 	// pools) starting mid-flight and getting misattributed as "leaked" by this
 	// test. See withShrunkIdleSettleTimers's identical rationale in
-	// session/autonomous_driver_test.go.
+	// session/autonomous/autonomous_driver_test.go.
 	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
@@ -1431,7 +1436,7 @@ func TestUpdateSession_NoteCleared_PersistsAsEmptyAcrossReload(t *testing.T) {
 
 // TestUpdateSession_UnrelatedFieldUpdate_PreservesExistingNote guards the interaction
 // between the RPC handler's conditional field application (Note only mutated when
-// req.Msg.Note != nil) and ent_repository.go's *unconditional* SetNote(data.Note) on
+// req.Msg.Note != nil) and session/instancestore/update.go's *unconditional* SetNote(data.Note) on
 // every Update call: an UpdateSession call that doesn't touch Note at all must not
 // let the unconditional set clobber an existing note, since data.Note always reflects
 // the instance's already-current in-memory value when Note wasn't part of this request.
@@ -1979,7 +1984,7 @@ func TestUpdateSession_should_RejectStop_When_TransitionIsIllegal(t *testing.T) 
 // the note on TestUpdateSession_Resume_PermissionDenied_ReturnsFailedPrecondition
 // above), so this drives a real Instance.Resume() with the package-level
 // backend switched to the native PTY backend — the same real-subprocess
-// approach session/native_process_manager_test.go uses — rather than a
+// approach session/procbackend/native_process_manager_test.go uses — rather than a
 // fake/mock SendKeys recorder, to get a genuinely "started" Instance whose
 // SendKeys call actually succeeds.
 func TestUpdateSession_SteerMessage_NonAutonomousSession_SendsViaSendKeys(t *testing.T) {
@@ -2465,7 +2470,7 @@ func TestIsSafeSteerStatus_TurnCompleteOnly(t *testing.T) {
 			turnComplete = p.Description
 		}
 	}
-	require.Equal(t, session.TurnCompleteStatusContext, turnComplete, "claude.go's verb_duration_completion description changed")
+	require.Equal(t, autonomous.TurnCompleteStatusContext, turnComplete, "claude.go's verb_duration_completion description changed")
 
 	require.True(t, isSafeSteerStatus(detection.StatusSuccess, turnComplete))
 	require.False(t, isSafeSteerStatus(detection.StatusSuccess, "All tests passed"))
@@ -3697,7 +3702,7 @@ func TestDeleteSession_CancelsPendingApprovals(t *testing.T) {
 
 	// Register a pending approval for this session
 	approvalStore := svc.GetApprovalStore()
-	approval := &PendingApproval{
+	approval := &approvalkit.PendingApproval{
 		ID:        "approval-001",
 		SessionID: sessionUUID,
 		ToolName:  "Bash",
@@ -4208,7 +4213,7 @@ func TestSessionService_Shutdown_StopsAnalyticsFlushGoroutine(t *testing.T) {
 	require.NotPanics(t, svc.Shutdown, "a second Shutdown() call must be idempotent")
 
 	require.NotPanics(t, func() {
-		store.Record(AnalyticsEntry{SessionID: "sess-1", ToolName: "Bash"})
+		store.Record(rules.AnalyticsEntry{SessionID: "sess-1", ToolName: "Bash"})
 	}, "Record() after Shutdown() must stay a silent no-op, not panic")
 }
 
@@ -4259,9 +4264,8 @@ func TestNewSessionService_ClaudeSettingsWatcherWiredAndReachable(t *testing.T) 
 
 // TestNewSessionService_WiresApprovalServiceIntoRulesService is the
 // construction-order regression guard for Task 2.1.2b (validation.md Scope 4 /
-// Epic 2.1.2 — "gap — add"): after NewSessionService returns, rulesSvc's
-// approvalSvc field must be non-nil, so a future edit can't silently drop the
-// rulesSvc.SetApprovalService(approvalSvc) call without a test noticing.
+// Epic 2.1.2 — "gap — add"): a reconciliation pass only reaches the pending
+// approvals if NewSessionService passed the approval service to the rules service.
 func TestNewSessionService_WiresApprovalServiceIntoRulesService(t *testing.T) {
 	home := t.TempDir()
 	svctest.WithFakeHomePath(t, home)
@@ -4272,13 +4276,22 @@ func TestNewSessionService_WiresApprovalServiceIntoRulesService(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	require.NotNil(t, svc.rulesSvc)
-	assert.NotNil(t, svc.rulesSvc.approvalSvc, "rulesSvc.approvalSvc must be wired by NewSessionService")
+	pending := bashApproval("appr-wiring", "sess", "wiringprobe run", time.Now())
+	require.NoError(t, svc.GetApprovalStore().Create(pending))
+	svc.GetClassifier().ReplaceRules([]classifier.Rule{{
+		RuleMeta: classifier.RuleMeta{ID: "all-bash", Name: "All Bash", Enabled: true, Source: "user", Priority: 999},
+		ToolName: "Bash", Decision: classifier.AutoAllow,
+	}})
+	svc.rulesSvc.ReconcileNow()
+
+	_, stillPending := svc.GetApprovalStore().Get(pending.ID)
+	assert.False(t, stillPending, "the approval service must be wired into the rules service")
 }
 
 // TestLoadClaudeSettingsRulesAtStartup_CwdEqualsHome_NoDuplicateClaudeSettingsRules is the
 // Blocker 2 end-to-end regression test: the live deployed systemd unit runs with
 // WorkingDirectory=$HOME (see scripts/install-service.sh), so the server's own cwd equals
-// home. Without the settingsPaths dedup fix, the classifier would load the same file's rules
+// home. Without claudesettings.settingsPaths's dedup fix, the classifier would load the same file's rules
 // twice (once tagged "global", once tagged "project"). Exercises
 // loadClaudeSettingsRulesAtStartup directly — see the sibling
 // TestLoadClaudeSettingsRulesAtStartup_MergesRulesIntoClassifier's doc comment for why.
@@ -4678,7 +4691,7 @@ func TestCreateSession_should_ReachActiveViaPipeline(t *testing.T) {
 	})
 }
 
-// wireRegistryForActorSerialization wires a *session.Registry into fix.svc if
+// wireRegistryForActorSerialization wires a *registry.Registry into fix.svc if
 // one isn't already present -- mirroring newRetryTestInstance's doc comment
 // in session_retry_creation_test.go: CreateManagedInstance only wraps the new
 // instance in a session.LiveInstance (session/create_managed_instance.go)
@@ -4694,7 +4707,7 @@ func TestCreateSession_should_ReachActiveViaPipeline(t *testing.T) {
 // here rather than changed in the shared fixture.
 func wireRegistryForActorSerialization(fix *forkTestFixture) {
 	if fix.svc.registry == nil {
-		fix.svc.SetRegistry(session.NewRegistry(fix.storage, nil))
+		fix.svc.SetRegistry(registry.NewRegistry(fix.storage, nil))
 	}
 }
 
@@ -4739,7 +4752,7 @@ func wireRegistryForActorSerialization(fix *forkTestFixture) {
 //
 // This test caught a real bug on first run: DeleteSession and
 // CancelSessionCreation never released the creating instance's entry from
-// the SessionService-wide *session.Registry (Registry.ForceRelease was only
+// the SessionService-wide *registry.Registry (Registry.ForceRelease was only
 // ever called from CreateManagedInstance's own register-then-fail-to-persist
 // rollback path), so every deleted/cancelled session leaked its runActor
 // goroutine (session/actor.go) for the life of the process. Confirmed via
@@ -5036,6 +5049,24 @@ func TestSessionService_ListTaggingRules_should_ReturnUpsertedRule_When_UpsertTa
 		}
 	}
 	assert.True(t, found, "expected a rule with output_tag=Hotfix in ListTaggingRules, got: %+v", listResp.Msg.GetRules())
+}
+
+// Pins the taggingrules.FireCounter wiring: the service must be built with the analytics store.
+func TestSessionService_ListTaggingRules_should_ReportFireCount_When_RuleFired(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := NewSessionService(storage, events.NewEventBus(100))
+	t.Cleanup(func() { svc.Shutdown() })
+	require.NoError(t, storage.RecordTaggingRuleFire(context.Background(), "seed-tag-bugfix", time.Now()))
+
+	listResp, err := svc.ListTaggingRules(context.Background(), connect.NewRequest(&sessionv1.ListTaggingRulesRequest{}))
+	require.NoError(t, err)
+
+	fires := map[string]int32{}
+	for _, r := range listResp.Msg.GetRules() {
+		fires[r.GetId()] = r.GetFireCount_7D()
+	}
+	assert.Equal(t, int32(1), fires["seed-tag-bugfix"])
 }
 
 // TestSessionService_UpsertTaggingRule_should_ReturnValidationError_When_OutputTagEmpty

@@ -11,8 +11,12 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/sessiondefaults"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -26,7 +30,7 @@ import (
 func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 	t.Helper()
 	svctest.WithIsolatedStateDir(t)
-	svc := services.NewFeatureFlagService()
+	svc := flagsvc.NewFeatureFlagService()
 	return func(name string, on bool) {
 		t.Helper()
 		_, err := svc.UpdateFeatureFlag(context.Background(),
@@ -36,15 +40,15 @@ func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 }
 
 // newIsolatedDefaultsService creates a DefaultsService backed by a fresh temporary state dir.
-func newIsolatedDefaultsService(t *testing.T) *services.DefaultsService {
+func newIsolatedDefaultsService(t *testing.T) *sessiondefaults.DefaultsService {
 	t.Helper()
 	svctest.WithIsolatedStateDir(t)
-	return services.NewDefaultsService()
+	return sessiondefaults.NewDefaultsService()
 }
 
 func updateQuota(t testing.TB, s *sessionv1.QuotaSettings) (*sessionv1.UpdateQuotaConfigResponse, error) {
 	t.Helper()
-	resp, err := services.NewQuotaSettingsService().UpdateQuotaConfig(context.Background(),
+	resp, err := quota.NewQuotaSettingsService().UpdateQuotaConfig(context.Background(),
 		connect.NewRequest(&sessionv1.UpdateQuotaConfigRequest{Settings: s}))
 	if err != nil {
 		return nil, err
@@ -118,7 +122,7 @@ func newCharFixture(t *testing.T, title string, role string, itemStatus domain.B
 	return f
 }
 
-func (f *charFixture) complete(outcome session.AutonomousDriverOutcome) {
+func (f *charFixture) complete(outcome autonomous.AutonomousDriverOutcome) {
 	f.svc.AutonomousSvc.OnAutonomousDriverComplete(f.title, outcome)
 }
 

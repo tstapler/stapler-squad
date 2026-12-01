@@ -15,6 +15,8 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git/backend"
@@ -64,7 +66,7 @@ func (s *SessionService) HibernateSession(
 
 	// Stop any running autonomous driver so it does not continue injecting prompts
 	// into a session whose process is about to be killed.
-	s.AutonomousSvc.stopAndDeregisterDriver(instance.Title)
+	s.AutonomousSvc.StopDriverForSession(instance.Title)
 
 	// Set reason before transitioning so the After hook can read it
 	reason := req.Msg.Reason
@@ -132,7 +134,7 @@ func (s *SessionService) ResumeHibernatedSession(
 }
 
 // ResumeCrashedSession re-launches the AI process for a Crashed session (dead
-// tmux pane detected by SessionHealthChecker, session/health.go), transitioning
+// tmux pane detected by SessionHealthChecker, session/autonomous/health.go), transitioning
 // it back to Active status. The tmux session was already killed when the
 // instance was marked Crashed, so Start(false) takes the cold-restore path and
 // threads --resume automatically when a conversation UUID is known.
@@ -320,11 +322,11 @@ func (s *SessionService) DeleteSession(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list instances: %w", err))
 	}
-	sessionTitle := ""
+	sessionTitle, tmuxTitle := "", ""
 	sessionUUID := req.Msg.Id // fallback: use the supplied ID if UUID not found
 	for _, d := range dataSlice {
 		if d.Title == req.Msg.Id || d.UUID == req.Msg.Id {
-			sessionTitle = d.Title
+			sessionTitle, tmuxTitle = d.Title, d.TmuxNameTitle()
 			if d.UUID != "" {
 				sessionUUID = d.UUID
 			}
@@ -338,7 +340,7 @@ func (s *SessionService) DeleteSession(
 	// Stop any running autonomous driver before destroying resources.
 	// This prevents the driver goroutine from calling inst.Preview() or SendCommandImmediate
 	// on a freed/cleaned-up instance after the session is gone (use-after-delete hazard).
-	s.AutonomousSvc.stopAndDeregisterDriver(sessionTitle)
+	s.AutonomousSvc.StopDriverForSession(sessionTitle)
 
 	// Capture the live instance BEFORE removing from pollers. removeFromAllPollers
 	// (below) evicts this session from the ReviewQueuePoller's instance list — the
@@ -404,7 +406,7 @@ func (s *SessionService) DeleteSession(
 				log.Warn("failed to cleanup session resources", "session", req.Msg.Id, "err", err)
 			}
 			// Release this instance's actor from the SessionService-wide
-			// *session.Registry (Epic 6.2's goleak hammer test caught this
+			// *registry.Registry (Epic 6.2's goleak hammer test caught this
 			// missing entirely): Registry.Register (called from
 			// CreateManagedInstance for every CreateSession) has no
 			// corresponding release anywhere on the delete path, so every
@@ -424,7 +426,7 @@ func (s *SessionService) DeleteSession(
 		// its deterministic name so the Claude process inside it doesn't survive as
 		// an orphan after the DB record is gone.
 		s.trackCleanup(func() {
-			if err := killTmuxSessionByTitle(context.Background(), sessionTitle, true, []string{sessionUUID}); err != nil {
+			if err := killTmuxSessionByTitle(context.Background(), tmuxTitle, true, []string{sessionUUID}); err != nil {
 				log.Warn("failed to kill tmux session for non-live instance", "session", req.Msg.Id, "err", err)
 			}
 			// See the liveInst-present branch's comment above: release any
@@ -452,7 +454,7 @@ func (s *SessionService) DeleteSession(
 
 	// Publish SessionDeleted event to all watchers. Use UUID so the frontend
 	// entity adapter (keyed by UUID) matches and tombstones the correct entry.
-	s.onSessionDeletedForReply(sessionUUID)
+	s.replyService().SessionDeleted(sessionUUID)
 	s.eventBus.Publish(events.NewSessionDeletedEvent(sessionUUID))
 
 	return connect.NewResponse(&sessionv1.DeleteSessionResponse{
@@ -527,7 +529,7 @@ func (s *SessionService) CancelSessionCreation(
 	}
 
 	// Release this instance's actor from the SessionService-wide
-	// *session.Registry -- see DeleteSession's identical comment (Epic 6.2's
+	// *registry.Registry -- see DeleteSession's identical comment (Epic 6.2's
 	// goleak hammer test) for why this is required: without it, a cancelled
 	// creation leaks its runActor goroutine exactly like a deleted session
 	// did. cleanupPartialCreation above already ran synchronously (unlike
@@ -689,7 +691,7 @@ func (s *SessionService) RestartSession(
 	// Restart ends the agent and types a marker into the new pane; a hidden
 	// (background) session is read-only for UI actions. Internal restarts
 	// (retry, program switch) do not come through this handler.
-	if _, err := AccessForUnary(instance, s.guards).Writer(nil); err != nil {
+	if _, err := access.AccessForUnary(instance, s.guards).Writer(nil); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("session %q is a background session and is read-only: %w", req.Msg.Id, err))
 	}
@@ -705,7 +707,7 @@ func (s *SessionService) RestartSession(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart session: %w", err))
 	}
 
-	RefreshInstanceHookProof(instance)
+	approvals.RefreshInstanceHookProof(instance)
 
 	// Persist the updated instance state.
 	if err := s.storage.SaveInstances([]*instancepkg.Instance{instance}); err != nil {
@@ -1087,6 +1089,7 @@ func (s *SessionService) maybeAutoArchive(inst *instancepkg.Instance) {
 		log.Warn("[SessionService] failed to auto-archive workflow session",
 			"session", inst.Title, "workflow_id", inst.WorkflowID, "err", err)
 	}
+	s.releaseArchivedProcesses(context.Background(), inst)
 }
 
 // ReapPausedTmuxSessions kills any tmux session that is still running for a paused

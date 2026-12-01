@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -100,7 +100,7 @@ type toolRig struct {
 	storage  *session.Storage
 	backend  *fakeWakeBackend
 	owners   fakeOwnerLookup
-	svc      *services.GuidanceRequestService
+	svc      *guidance.GuidanceRequestService
 	metrics  *wakes.Metrics
 	server   *mcpserver.MCPServer
 	cfg      *config.Config
@@ -110,7 +110,11 @@ type toolRig struct {
 	answered []string
 }
 
-func newToolRig(t *testing.T) *toolRig {
+func newToolRig(t *testing.T) *toolRig { return newToolRigWithGuidance(t, nil) }
+
+// newToolRigWithGuidance builds the rig with the peer-help and owner-action handlers reading
+// the GuidanceStore that wrap returns for the real storage (nil wrap: the real storage).
+func newToolRigWithGuidance(t *testing.T, wrap func(*session.Storage) GuidanceStore) *toolRig {
 	t.Helper()
 	repo := session.NewTestEntRepository(t)
 	storage, err := session.NewStorageWithRepository(repo)
@@ -120,7 +124,7 @@ func newToolRig(t *testing.T) *toolRig {
 		owners: fakeOwnerLookup{facts: map[string]wakes.OwnerFacts{}}, roles: map[string]callerRole{},
 		cfg: &config.Config{FeatureFlags: map[string]bool{config.WakeTriggersFlag: true}},
 	}
-	r.svc = services.NewGuidanceRequestService(storage, nil, nil)
+	r.svc = guidance.NewGuidanceRequestService(storage, nil, nil)
 	r.svc.SetAnswerListener(func(_ context.Context, id string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -137,7 +141,11 @@ func newToolRig(t *testing.T) *toolRig {
 	deps := func() *WakeToolDeps { return r.deps }
 	r.server = mcpserver.NewMCPServer("test", "0.0.0")
 	registerWakeTools(r.server, &wakeHandlers{gate: gate, flags: flags, deps: deps, now: func() time.Time { return wakeToolsNow }})
-	peerHelp := &peerHelpHandlers{gate: gate, flags: flags, deps: deps, storage: storage, now: func() time.Time { return wakeToolsNow }}
+	var gs GuidanceStore = storage
+	if wrap != nil {
+		gs = wrap(storage)
+	}
+	peerHelp := &peerHelpHandlers{gate: gate, flags: flags, deps: deps, storage: gs, now: func() time.Time { return wakeToolsNow }}
 	registerPeerHelpTools(r.server, peerHelp)
 	registerOwnerActionTools(r.server, peerHelp)
 	return r

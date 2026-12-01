@@ -20,6 +20,8 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 
@@ -73,7 +75,7 @@ var sensitiveLogAttributeKeys = map[string]bool{ //nolint:gochecknoglobals
 // JSONHandler doesn't set HandlerOptions.AddSource today, so this is inert
 // in production for now, but several call sites already pass a plain
 // *string* "source" attribute for unrelated domain data (e.g.
-// credentials.go's "credential source", database_service.go's merge source
+// credkit/credentials.go's "credential source", database_service.go's merge source
 // dir) — treating that string as a caller location would be actively wrong,
 // so only the structural object shape is ever read into Source; a string
 // "source" attribute is left to the generic extraKeys fold below like any
@@ -234,13 +236,13 @@ func parseLogLine(line string) (parsedLogLine, bool) {
 //   - approvalStore:      needed by CreateDebugSnapshot to capture pending approvals
 //   - reviewQueuePoller:  late-wired; needed by CreateDebugSnapshot for live instances
 type UtilityService struct {
-	approvalStore     *ApprovalStore
+	approvalStore     *approvalkit.ApprovalStore
 	reviewQueuePoller *session.ReviewQueuePoller
 	activator         WindowActivator
 }
 
 // NewUtilityService creates a UtilityService with the given dependencies.
-func NewUtilityService(approvalStore *ApprovalStore) *UtilityService {
+func NewUtilityService(approvalStore *approvalkit.ApprovalStore) *UtilityService {
 	return &UtilityService{approvalStore: approvalStore, activator: newLaunchServicesActivator()}
 }
 
@@ -463,7 +465,7 @@ func validateLocalhostOriginForFocus(ctx context.Context, req *connect.Request[s
 	// Check X-Real-IP header first (if behind a proxy)
 	realIP := req.Header().Get("X-Real-IP")
 	if realIP != "" {
-		if !isLocalhostIP(realIP) {
+		if !notify.IsLocalhostIP(realIP) {
 			return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("FocusWindow can only be called from localhost"))
 		}
 		return nil
@@ -475,7 +477,7 @@ func validateLocalhostOriginForFocus(ctx context.Context, req *connect.Request[s
 		ips := strings.Split(forwardedFor, ",")
 		if len(ips) > 0 {
 			clientIP := strings.TrimSpace(ips[0])
-			if !isLocalhostIP(clientIP) {
+			if !notify.IsLocalhostIP(clientIP) {
 				return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("FocusWindow can only be called from localhost"))
 			}
 			return nil

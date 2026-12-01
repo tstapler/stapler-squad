@@ -23,6 +23,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -33,6 +34,7 @@ import (
 	gitutil "github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -5253,7 +5255,7 @@ func settingsHasDriftHook(t *testing.T, worktreePath string) bool {
 	if !ok {
 		return false
 	}
-	var groups []services.HookMatcherGroup
+	var groups []approvals.HookMatcherGroup
 	if err := json.Unmarshal(postToolRaw, &groups); err != nil {
 		t.Fatalf("parse PostToolUse groups: %v", err)
 	}
@@ -5812,7 +5814,7 @@ func TestTriggerTriage_should_NotPersistPlanArtifactsPath_When_SDDImplementation
 		Status:       string(domain.BacklogStatusIdea),
 		Priority:     3,
 		RepoPath:     t.TempDir(),
-		PipelineMode: session.DefaultSDDPipelineModeSlug,
+		PipelineMode: pipelinemode.DefaultSDDPipelineModeSlug,
 	})
 	require.NoError(t, err)
 
@@ -5849,7 +5851,7 @@ func TestTriggerTriage_should_PersistPlanArtifactsPath_When_SDDImplementationDir
 		Status:       string(domain.BacklogStatusIdea),
 		Priority:     3,
 		RepoPath:     repoPath,
-		PipelineMode: session.DefaultSDDPipelineModeSlug,
+		PipelineMode: pipelinemode.DefaultSDDPipelineModeSlug,
 	})
 	require.NoError(t, err)
 
@@ -5902,7 +5904,7 @@ func TestTriggerTriage_should_UseFlatProjectRoot_When_SDDImplementationDirMissin
 		Status:       string(domain.BacklogStatusIdea),
 		Priority:     3,
 		RepoPath:     repoPath,
-		PipelineMode: session.DefaultSDDPipelineModeSlug,
+		PipelineMode: pipelinemode.DefaultSDDPipelineModeSlug,
 	})
 	require.NoError(t, err)
 
@@ -5951,7 +5953,7 @@ func TestTriggerTriage_should_PreserveEarlierPlanArtifactsPath_When_ReTriageWrit
 		Status:            string(domain.BacklogStatusIdea),
 		Priority:          3,
 		RepoPath:          t.TempDir(), // no project_plans/ here: this run writes nothing
-		PipelineMode:      session.DefaultSDDPipelineModeSlug,
+		PipelineMode:      pipelinemode.DefaultSDDPipelineModeSlug,
 		PlanArtifactsPath: earlierPlanDir,
 	})
 	require.NoError(t, err)

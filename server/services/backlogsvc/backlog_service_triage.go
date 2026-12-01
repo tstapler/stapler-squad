@@ -24,6 +24,10 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/backlog/reviewgate"
@@ -60,10 +64,10 @@ func (s *BacklogService) initialPromptFor(ctx context.Context, item *backlogdto.
 // workspacePeersBlockFor returns the rendered workspace-peers nudge for repoPath, or ""
 // when the workspacePeersNudgeFlagName feature flag is off (default), on any
 // detection/lookup failure, or when repoPath is empty. Delegates to
-// session.WorkspacePeersBlockForPath, shared with SessionService.CreateSession so the two
+// workspacepeers.Lister.BlockForPath, shared with SessionService.CreateSession so the two
 // callers can't drift on how the nudge is built.
 func (s *BacklogService) workspacePeersBlockFor(ctx context.Context, repoPath string) string {
-	return services.WorkspacePeersBlockFor(ctx, s.storage, repoPath)
+	return flagsvc.WorkspacePeersBlockFor(ctx, s.storage, repoPath)
 }
 
 // triagePromptFor returns s.pipelineEngine.TriagePromptFor(...) when pipelineEngine is
@@ -197,7 +201,7 @@ func (s *BacklogService) notifyReworkCapHit(ctx context.Context, itemID, itemTit
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-		services.DerivePriority(true, true), // urgent, important — hit the rework cap; left for manual review
+		notify.DerivePriority(true, true), // urgent, important — hit the rework cap; left for manual review
 		"Auto-rework cap reached",
 		fmt.Sprintf("%s — hit the %d-iteration rework cap %s. Left for manual review.", itemTitle, reworkCap, capContext),
 		map[string]string{"item_id": itemID},
@@ -232,7 +236,7 @@ func (s *BacklogService) notifyRepeatedFailure(ctx context.Context, itemID, item
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-		services.DerivePriority(true, true), // urgent, important
+		notify.DerivePriority(true, true), // urgent, important
 		"Auto-rework stopped — repeated failure",
 		fmt.Sprintf("%s — the last %d attempts (including one escalated retry) failed the same way, so auto-rework stopped instead of retrying again. Left for manual review.", itemTitle, attemptCount),
 		map[string]string{"item_id": itemID},
@@ -341,7 +345,7 @@ func (s *BacklogService) notifySpawnAndRollbackFailed(ctx context.Context, itemI
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-		services.DerivePriority(true, true), // urgent, important — stranded in_progress with no active session, needs manual action
+		notify.DerivePriority(true, true), // urgent, important — stranded in_progress with no active session, needs manual action
 		"Rework failed to start",
 		fmt.Sprintf("%s — a rework session failed to spawn and the automatic rollback also failed. The item is stranded in_progress with no active session; needs manual action.", itemTitle),
 		map[string]string{"item_id": itemID},
@@ -371,7 +375,7 @@ func (s *BacklogService) notifyTransitionFailed(itemID, itemTitle, failureContex
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-		services.DerivePriority(true, true), // urgent, important — a silent status/reality mismatch is a genuine correctness bug
+		notify.DerivePriority(true, true), // urgent, important — a silent status/reality mismatch is a genuine correctness bug
 		"Status update failed after work completed",
 		fmt.Sprintf("%s — %s: %v. The item's status may not reflect reality; check manually.", itemTitle, failureContext, writeErr),
 		map[string]string{"item_id": itemID},
@@ -393,7 +397,7 @@ func (s *BacklogService) notifyManualOverride(itemID, itemTitle, message string)
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_STATUS_CHANGE),
-		services.DerivePriority(false, false), // urgent, important — human-initiated success path, purely informational
+		notify.DerivePriority(false, false), // urgent, important — human-initiated success path, purely informational
 		"Manual override applied",
 		fmt.Sprintf("%s — %s", itemTitle, message),
 		map[string]string{"item_id": itemID},
@@ -1101,12 +1105,12 @@ func (s *BacklogService) spawnSessionAfterGates(
 	// remove when not — rather than only ever adding: without the removal side, a
 	// worktree that was ever spawned autonomously once would keep this hook wired
 	// into a later manual session on the same worktree forever.
-	driftHook := []services.HookName{services.HookGitDriftCheck}
+	driftHook := []approvals.HookName{approvals.HookGitDriftCheck}
 	if autonomous {
-		if hookErr := services.InjectHooksConfig(inst.GetEffectiveRootDir(), inst.Title, driftHook); hookErr != nil {
+		if hookErr := approvals.InjectHooksConfig(inst.GetEffectiveRootDir(), inst.Title, driftHook); hookErr != nil {
 			log.Warn("[SpawnSessionFromItem] git-drift-check hook injection failed", "item", item.ID, "session", inst.UUID, "error", hookErr)
 		}
-	} else if hookErr := services.RemoveHooksConfig(inst.GetEffectiveRootDir(), driftHook); hookErr != nil {
+	} else if hookErr := approvals.RemoveHooksConfig(inst.GetEffectiveRootDir(), driftHook); hookErr != nil {
 		log.Warn("[SpawnSessionFromItem] git-drift-check hook removal failed", "item", item.ID, "session", inst.UUID, "error", hookErr)
 	}
 
@@ -1292,7 +1296,7 @@ func (s *BacklogService) publishOpenPRWarning(itemID string, warnings []string) 
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-		services.DerivePriority(false, true),
+		notify.DerivePriority(false, true),
 		"Stopped sessions with open PRs",
 		strings.Join(warnings, "; "),
 		map[string]string{"item_id": itemID},
@@ -1575,7 +1579,7 @@ func (s *BacklogService) notifyRespawnBlockedByActiveSession(ctx context.Context
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_INFO),
-		services.DerivePriority(false, false), // urgent, important — informational, no action needed
+		notify.DerivePriority(false, false), // urgent, important — informational, no action needed
 		"Auto-respawn skipped — session already active",
 		fmt.Sprintf("%s — automatic respawn (%s) was skipped because a session is already active: %s.", itemTitle, caller, progress),
 		map[string]string{"item_id": itemID},
@@ -1690,7 +1694,7 @@ func (s *BacklogService) notifyIfActiveWorkSessionStale(ctx context.Context, ite
 	s.eventBus.Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-		services.DerivePriority(false, true), // urgent, important
+		notify.DerivePriority(false, true), // urgent, important
 		"Rework blocked by a stale-but-alive session",
 		fmt.Sprintf("%s — a failed review can't reopen for another rework attempt because its active work session hasn't produced output in over %s. The session is still running, so it will not be stopped automatically; check it manually, or use \"Reopen for Revision\" once you've confirmed it's actually stuck.", itemTitle, idle.Round(time.Second)),
 		map[string]string{"item_id": itemID},
@@ -1757,30 +1761,6 @@ func (s *BacklogService) resolveReworkBlockedStaleLogged(ctx context.Context, it
 	if _, resolveErr := s.storage.ResolveStuck(ctx, itemID, domain.StuckReasonReworkBlockedStale); resolveErr != nil {
 		log.Warn("[BacklogLifecycle] ResolveReworkBlockedStaleIfRecovered ResolveStuck failed", "item", itemID, "error", resolveErr)
 	}
-}
-
-// findActiveReviewSession returns the open (not yet ended) review-role
-// ItemSession, if any — the review-role counterpart of findActiveWorkSession.
-// Used by AutoRespawnReview to avoid double-spawning a review pass that is
-// already running, and to give its skip branch the session UUID it needs to
-// enrich notifyRespawnBlockedByActiveSession with a progress signal instead
-// of a bare "already active."
-func findActiveReviewSession(priorSessions []backlogdto.ItemSessionSummary) *backlogdto.ItemSessionSummary {
-	for i := range priorSessions {
-		if priorSessions[i].Role == instance.SessionRoleReview && priorSessions[i].EndedAt == nil {
-			return &priorSessions[i]
-		}
-	}
-	return nil
-}
-
-// HasActiveReviewSession reports whether any of the provided ItemSessions is an
-// open (not yet ended) review-role session. Mirrors hasActiveWorkSession; used by
-// AutoRespawnReview to avoid double-spawning a review pass that is already running,
-// and by server/mcp's request_review handler to refuse re-routing a pr_pending item
-// out from under a running reviewer (FR2).
-func HasActiveReviewSession(priorSessions []backlogdto.ItemSessionSummary) bool {
-	return findActiveReviewSession(priorSessions) != nil
 }
 
 // buildRevisionTitle returns the session title for a backlog work session. On reopen
@@ -1931,6 +1911,11 @@ func (s *BacklogService) AutoReopenAfterFailedReview(ctx context.Context, itemID
 		return fmt.Errorf("load item: %w", err)
 	}
 	if s.heldByTransitionDenial(ctx, "AutoReopenAfterFailedReview", item) {
+		return nil
+	}
+	// A FAIL verdict on an epic's integration child is a failing end-to-end check: attribute it to a
+	// sibling (fix child) or escalate to the epic's owner instead of blindly reworking the check itself.
+	if item.IsIntegrationChild && s.handleIntegrationCheckFailure(ctx, item) {
 		return nil
 	}
 
@@ -2307,10 +2292,10 @@ func (s *BacklogService) RemediateStaleWorkSession(ctx context.Context, itemID s
 	// BUG-064's ordering is unaffected; the deadline stops a hung pane from
 	// stalling the sweep (expiry falls through to the plain restart).
 	if s.staleWorkInspector != nil {
-		inspectCtx, cancel := context.WithTimeout(ctx, services.StaleWorkInspectTimeout)
+		inspectCtx, cancel := context.WithTimeout(ctx, autonomysvc.StaleWorkInspectTimeout)
 		disposition := s.staleWorkInspector.InspectStaleWork(inspectCtx, active.SessionUUID, item)
 		cancel()
-		if disposition != services.StaleWorkRespawn {
+		if disposition != autonomysvc.StaleWorkRespawn {
 			return nil
 		}
 	}
@@ -2579,7 +2564,7 @@ func (s *BacklogService) AutoRespawnReview(ctx context.Context, itemID string) e
 	s.tombstoneOrphanWorkSessions(ctx, itemID, sessions)
 	active := findActiveWorkSession(sessions)
 	if active == nil {
-		active = findActiveReviewSession(sessions)
+		active = backlogdto.FindActiveReviewSession(sessions)
 	}
 	if active == nil {
 		active = findActiveJulesSession(sessions)

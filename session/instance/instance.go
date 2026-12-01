@@ -180,6 +180,8 @@ type Instance struct {
 	RequestedNewWorktree bool `json:"-"`
 	// TmuxPrefix is the prefix to use for tmux session names
 	TmuxPrefix string
+	// TmuxTitle pins the tmux session name across renames; empty means Title.
+	TmuxTitle string
 	// TmuxServerSocket is the server socket name for tmux isolation (used with -L flag)
 	// If empty, uses the default tmux server. For complete isolation (e.g., testing),
 	// set to a unique value like "test" or "teatest_123" to create separate tmux servers.
@@ -436,7 +438,7 @@ type Instance struct {
 
 	// ExitReason records why this session's pane exited when Status == Crashed
 	// (e.g. "signal SIGKILL (exit code 137)"). Empty otherwise. Set by
-	// SessionHealthChecker when it detects a dead pane (session/health.go).
+	// SessionHealthChecker when it detects a dead pane (session/autonomous/health.go).
 	ExitReason string `json:"exit_reason,omitempty"`
 
 	// WorkflowID is the UUID of the Workflow that spawned this session.

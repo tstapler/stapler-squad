@@ -14,6 +14,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/triggerlimit"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -80,7 +82,7 @@ func startHousekeeping(storage *session.Storage, eventBus *events.EventBus) {
 	// against live `git worktree` state, gated by FeatureFlagWorktreeConsistencySweep
 	// (default off). config.LoadConfig is passed directly, not a closure over cfg, so
 	// the flag can be flipped live with no restart (matches quotaGate/julesDispatchSvc).
-	go wtconsistency.StartWorktreeConsistencySweeper(context.Background(), storage, &services.EventBusNotifier{Bus: eventBus}, config.LoadConfig)
+	go wtconsistency.StartWorktreeConsistencySweeper(context.Background(), storage, &notify.EventBusNotifier{Bus: eventBus}, config.LoadConfig)
 
 	// Per-item /backlog/* commands live in session worktrees only; a user-scope copy is stale
 	// scaffolding from an old build and shadows the real ones with a wrong item ID.
@@ -178,7 +180,7 @@ func buildWorkflows(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc
 		// manual fires (FireNow) and the inbound webhook handlers (github_push/generic),
 		// both of which route through the shared Scheduler.FireTrigger (FireNow is a
 		// thin wrapper around it — see server/workflows/scheduler.go).
-		workflowScheduler.SetRateLimiter(services.NewTriggerRateLimiter())
+		workflowScheduler.SetRateLimiter(triggerlimit.NewTriggerRateLimiter())
 		if entClient := storage.GetEntClient(); entClient != nil {
 			fireEventRepo := session.NewEntTriggerFireEventRepository(entClient)
 			workflowScheduler.SetTriggerFireEventRepo(fireEventRepo)
@@ -235,7 +237,7 @@ func buildJules(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc.Bac
 	// second, independent *jules.KeyringTokenSource over the same OS keychain
 	// entry, undermining the single-cache/circuit-breaker/singleflight-group
 	// invariant documented on jules.KeyringTokenSource. See
-	// server/services/credentials.go's SetJulesTokenSource.
+	// server/services/credkit/credentials.go's SetJulesTokenSource.
 	sessionService.SetJulesKeyringTokenSource(julesKeys)
 	var julesSourceRegistry *jules.JulesSourceRegistry
 	var julesPoller *sessionjules.JulesSessionPoller

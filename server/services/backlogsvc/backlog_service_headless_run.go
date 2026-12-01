@@ -13,15 +13,21 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tstapler/stapler-squad/server/services/secretscan"
+
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
+	"github.com/tstapler/stapler-squad/session/backlogaux"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
@@ -115,7 +121,7 @@ func truncateErrorDetail(err error, maxRunes int) string {
 	if err == nil {
 		return ""
 	}
-	s := services.RedactErrorDetail(strings.Join(strings.Fields(err.Error()), " ")) // one line: it is embedded in a one-line stuck context
+	s := secretscan.RedactErrorDetail(strings.Join(strings.Fields(err.Error()), " ")) // one line: it is embedded in a one-line stuck context
 	if utf8.RuneCountInString(s) <= maxRunes {
 		return s
 	}
@@ -142,7 +148,7 @@ func (s *BacklogService) endItemSessionForCallError(ctx context.Context, itemSes
 // absolute path, or "" if there was nothing to capture or the write failed.
 // Deliberately swallow-and-log rather than propagate: a failure to persist
 // diagnostic data about a failure must never mask or block handling of the
-// original failure itself. See session.WriteHeadlessFailureCapture's doc
+// original failure itself. See backlogaux.WriteHeadlessFailureCapture's doc
 // comment for why this exists (log rotation + the ~200-byte preview
 // previously logged on parse failure are not enough to diagnose a failed
 // call after the fact).
@@ -155,7 +161,7 @@ func (s *BacklogService) captureHeadlessFailure(sessionUUID, raw string) string 
 		log.Warn("[captureHeadlessFailure] resolve capture dir failed", "error", dirErr)
 		return ""
 	}
-	path, writeErr := session.WriteHeadlessFailureCapture(dir, sessionUUID, raw, session.DefaultHeadlessFailureCaptureMaxBytes)
+	path, writeErr := backlogaux.WriteHeadlessFailureCapture(dir, sessionUUID, raw, backlogaux.DefaultHeadlessFailureCaptureMaxBytes)
 	if writeErr != nil {
 		log.Warn("[captureHeadlessFailure] write capture file failed", "session", sessionUUID, "error", writeErr)
 		return ""
@@ -245,7 +251,7 @@ func (s *BacklogService) TriggerReReview(
 					s.eventBus.Publish(events.NewNotificationEvent(
 						item.ID, "", uuid.New().String(),
 						int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-						services.DerivePriority(true, true), // urgent, important — needs investigation, not rework
+						notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
 						"Review blocked — branch drifted too far behind main",
 						fmt.Sprintf("%s — the branch could not be automatically synced with main. See the item's review history for the conflict details.", item.Title),
 						map[string]string{"item_id": item.ID},
@@ -340,7 +346,7 @@ Do not modify the code. Only write the review verdict.
 				s.eventBus.Publish(events.NewNotificationEvent(
 					item.ID, "", uuid.New().String(),
 					int32(sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR),
-					services.DerivePriority(true, true), // urgent, important — needs investigation, not rework
+					notify.DerivePriority(true, true), // urgent, important — needs investigation, not rework
 					"Review blocked — codebase directory missing",
 					fmt.Sprintf("%s — no diff could be computed and the fallback review directory is gone. Needs investigation.", item.Title),
 					map[string]string{"item_id": item.ID},
@@ -385,7 +391,7 @@ Do not modify the code. Only write the review verdict.
 			extras.ItemDescription = item.Description
 			extras.StatusEvents = item.StatusEvents
 			if sm := s.getScrollbackManager(); sm != nil && mostRecentWorkSession != nil {
-				relPath, cleanup, transcriptErr := session.WriteReviewTranscriptFile(sm, mostRecentWorkSession.SessionUUID, codebaseWorkDir, session.DefaultReviewTranscriptMaxBytes)
+				relPath, cleanup, transcriptErr := autonomous.WriteReviewTranscriptFile(sm, mostRecentWorkSession.SessionUUID, codebaseWorkDir, autonomous.DefaultReviewTranscriptMaxBytes)
 				transcriptCleanup = cleanup
 				if transcriptErr != nil {
 					log.Warn("[TriggerReReview] WriteReviewTranscriptFile failed", "item", item.ID, "error", transcriptErr)

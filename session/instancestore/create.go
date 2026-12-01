@@ -126,6 +126,9 @@ func setSessionCreateActivityFields(sessionCreate *ent.SessionCreate, data domai
 	if data.TmuxPrefix != "" {
 		sessionCreate.SetTmuxPrefix(data.TmuxPrefix)
 	}
+	if data.TmuxTitle != "" {
+		sessionCreate.SetTmuxTitle(data.TmuxTitle)
+	}
 	// Backend is write-once per instance today (set at construction via
 	// session.ResolveSessionBackend, never reset to "" afterward) -- this guard
 	// intentionally only ever sets a non-empty value, mirroring TmuxPrefix above,
@@ -195,8 +198,35 @@ func setSessionCreateGitHubFields(sessionCreate *ent.SessionCreate, data domain.
 	if data.ArchivedAt != nil {
 		sessionCreate.SetArchivedAt(*data.ArchivedAt)
 	}
+	setSessionCreateLifecycleFields(sessionCreate, data)
 	if !data.CreationProgressUpdatedAt.IsZero() {
 		sessionCreate.SetCreationProgressUpdatedAt(data.CreationProgressUpdatedAt)
+	}
+}
+
+// setSessionCreateLifecycleFields keeps Create in step with Update: a row recreated by
+// an upsert fallback must not lose its workflow link or pause/exit state.
+func setSessionCreateLifecycleFields(sessionCreate *ent.SessionCreate, data domain.InstanceData) {
+	if data.WorkflowID != "" {
+		sessionCreate.SetWorkflowID(data.WorkflowID)
+	}
+	if data.PauseReason != "" {
+		sessionCreate.SetPauseReason(data.PauseReason)
+	}
+	if data.ExitReason != "" {
+		sessionCreate.SetExitReason(data.ExitReason)
+	}
+	if !data.LastUserResponse.IsZero() {
+		sessionCreate.SetLastUserResponse(data.LastUserResponse)
+	}
+	if !data.ProcessingGraceUntil.IsZero() {
+		sessionCreate.SetProcessingGraceUntil(data.ProcessingGraceUntil)
+	}
+	if !data.LastPromptDetected.IsZero() {
+		sessionCreate.SetLastPromptDetected(data.LastPromptDetected)
+	}
+	if data.LastPromptSignature != "" {
+		sessionCreate.SetLastPromptSignature(data.LastPromptSignature)
 	}
 }
 
@@ -277,7 +307,7 @@ func createClaudeRows(ctx context.Context, tx *ent.Tx, sessionID int, data domai
 	return nil
 }
 
-// CreateClaudeSessionRow inserts the claude_sessions row; session.EntRepository.Update reuses it until I5.
+// CreateClaudeSessionRow inserts the claude_sessions row; Update (update.go) reuses it.
 func CreateClaudeSessionRow(ctx context.Context, tx *ent.Tx, sessionID int, data domain.InstanceData) (*ent.ClaudeSession, error) {
 	claudeCreate := tx.ClaudeSession.Create().
 		SetSessionID(sessionID).
@@ -305,7 +335,7 @@ func CreateClaudeSessionRow(ctx context.Context, tx *ent.Tx, sessionID int, data
 	return created, nil
 }
 
-// SuppressedRuleTagsToSlice (shared with session.EntRepository.Update until I5) converts Instance.SuppressedRuleTags' in-memory
+// SuppressedRuleTagsToSlice (shared with Update in update.go) converts Instance.SuppressedRuleTags' in-memory
 // map[string]bool representation to the []string set persisted in the
 // suppressed_rule_tags JSON column (session/ent/schema/session.go) — a simpler
 // on-disk shape than a bool-valued JSON object, per Task 3.1.2a.

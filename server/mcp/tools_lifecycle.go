@@ -14,7 +14,6 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -36,11 +35,16 @@ const mcpAwaitTerminalTimeout = 150 * time.Second
 
 type lifecycleHandlers struct {
 	store session.InstanceStore
-	svc   *services.SessionService
+	svc   SessionLifecycle
 	// diagnoseCheck gates resume_session away from a dispatched Diagnose &
 	// Nudge session — see diagnose_role_gate.go's denyIfDiagnoseCaller. May
 	// be nil (no restriction applied; matches pre-fix behavior).
 	diagnoseCheck diagnoseCallerCheck
+	// publicURL is the instance's externally reachable UI base (STAPLER_SQUAD_PUBLIC_URL);
+	// empty means create_session returns no ui_url.
+	publicURL string
+	// createLimiter is shared with githubHandlers.createLimiter; nil means unlimited.
+	createLimiter *tokenBucket
 }
 
 // CreateSessionResult is returned by create_session.
@@ -53,6 +57,8 @@ type CreateSessionResult struct {
 	// successfully created and is genuinely still resolving, not failed or
 	// broken. Use get_session to check on it.
 	StillCreating bool `json:"still_creating,omitempty"`
+	// UIURL links to the session in the web UI; set only when STAPLER_SQUAD_PUBLIC_URL is configured.
+	UIURL string `json:"ui_url,omitempty"`
 	// ProgramWarning is set (non-fatally) when program isn't among the
 	// programs currently registered — see programWarningFor.
 	ProgramWarning string `json:"program_warning,omitempty"`
@@ -149,7 +155,7 @@ func (lh *lifecycleHandlers) createSession(ctx context.Context, req mcpgo.CallTo
 // bound — the same interval-parameterized-implementation seam
 // AwaitCreationTerminal itself uses (server/services/session_creation_await.go).
 func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, req mcpgo.CallToolRequest, awaitTimeout time.Duration) (*mcpgo.CallToolResult, error) {
-	if !createSessionLimiter.allow("global") {
+	if !lh.createLimiter.allow("global") {
 		return errResult(ErrRateLimitExceeded, "create_session rate limit exceeded (max 3 per minute)",
 			"Wait before creating another session."), nil
 	}
@@ -223,9 +229,10 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 		return mapCreateSessionRPCError(createErr, title), nil
 	}
 	sessionID := createResp.Msg.Session.Id
+	uiURL := sessionUIURL(lh.publicURL, sessionID)
 
 	outcome, awaitErr := lh.svc.AwaitCreationTerminal(ctx, sessionID, awaitTimeout)
-	if errors.Is(awaitErr, services.ErrCreationAwaitTimeout) {
+	if errors.Is(awaitErr, domain.ErrCreationAwaitTimeout) {
 		return okResult(CreateSessionResult{
 			MCPResult: MCPResult{Success: true},
 			Session: &SessionDetail{SessionSummary: SessionSummary{
@@ -235,6 +242,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 			}},
 			StillCreating:  true,
 			ProgramWarning: programWarning,
+			UIURL:          uiURL,
 		}), nil
 	}
 	if result := mapCreationOutcome(outcome, awaitErr); result != nil {
@@ -252,17 +260,17 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 	}
 
 	// Hook injection: inject permission_approval hook (always) + any requested hooks.
-	var hookNames []services.HookName
+	var hookNames []string
 	if rawHooks, ok := args["hooks"]; ok {
 		if arr, ok := rawHooks.([]interface{}); ok {
 			for _, v := range arr {
 				if s, ok := v.(string); ok {
-					hookNames = append(hookNames, services.HookName(s))
+					hookNames = append(hookNames, s)
 				}
 			}
 		}
 	}
-	if err := services.InjectHooksConfig(inst.GetEffectiveRootDir(), inst.Title, hookNames); err != nil {
+	if err := lh.svc.InjectHooksConfig(inst.GetEffectiveRootDir(), inst.Title, hookNames); err != nil {
 		log.Warn("mcp hook injection failed for session", "title", title, "err", err)
 	}
 
@@ -279,6 +287,7 @@ func (lh *lifecycleHandlers) createSessionWithAwaitTimeout(ctx context.Context, 
 		MCPResult:      MCPResult{Success: true},
 		Session:        &detail,
 		ProgramWarning: programWarning,
+		UIURL:          uiURL,
 	}), nil
 }
 
@@ -311,13 +320,31 @@ func mcpSessionTypeToProto(sessionTypeStr string) (sessionv1.SessionType, error)
 // that slips past this pre-check (async-session-creation Epic 2.3, Story 2.3.1); a
 // SetTitleDirect caller has no such backstop, so callers of this helper on the rename
 // path must treat it as authoritative, not just a fast-path optimization.
+// renameStoredSession renames the live instance and its row, keyed on the old title.
+// A session with no row yet is only renamed in memory; the caller's save creates it.
+func renameStoredSession(store session.InstanceStore, inst *instance.Instance, title string) error {
+	oldTitle := inst.Title
+	inst.SetTitleDirect(title)
+	_, err := store.FindInstanceDataByID(oldTitle)
+	if errors.Is(err, domain.ErrInstanceDataNotFound) {
+		return nil
+	}
+	if err == nil {
+		err = store.UpdateInstanceMetadata(oldTitle, &title, nil, nil, nil)
+	}
+	if err != nil {
+		inst.SetTitleDirect(oldTitle)
+	}
+	return err
+}
+
 func titleCollisionResult(store session.InstanceStore, title string) *mcpgo.CallToolResult {
 	existing, err := store.ListInstanceData()
 	if err != nil {
 		return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), "")
 	}
 	for _, data := range existing {
-		if data.Title == title {
+		if data.ClaimsTitle(title) {
 			return errResult(ErrInvalidArgument, fmt.Sprintf("session with title %q already exists", title),
 				"Choose a different title.")
 		}
@@ -351,7 +378,7 @@ func mapCreateSessionRPCError(err error, title string) *mcpgo.CallToolResult {
 
 // mapCreationOutcome maps AwaitCreationTerminal's Failed/vanished/caller-ctx
 // exits onto the MCP result shape (async-session-creation Epic 2.3, Story
-// 2.3.4). The timeout exit (services.ErrCreationAwaitTimeout) is handled by
+// 2.3.4). The timeout exit (domain.ErrCreationAwaitTimeout) is handled by
 // each caller directly, before calling this, since its "still creating"
 // result carries a tool-specific result type (CreateSessionResult vs
 // CreateSessionForPRResult) that this shared helper can't build generically.
@@ -365,7 +392,7 @@ func mapCreateSessionRPCError(err error, title string) *mcpgo.CallToolResult {
 // -- the caller should proceed with post-creation steps. Returns a non-nil
 // error result for every other case: Failed, vanished (cancelled), or the
 // caller's own ctx ending first.
-func mapCreationOutcome(outcome services.CreationOutcome, err error) *mcpgo.CallToolResult {
+func mapCreationOutcome(outcome domain.CreationOutcome, err error) *mcpgo.CallToolResult {
 	switch {
 	case err == nil:
 		if outcome.Status == domain.Failed {
@@ -374,7 +401,7 @@ func mapCreationOutcome(outcome services.CreationOutcome, err error) *mcpgo.Call
 				"Use get_session to inspect the session, or call create_session again to retry.")
 		}
 		return nil // Active/Running: proceed with post-creation steps.
-	case errors.Is(err, services.ErrCreationVanished):
+	case errors.Is(err, domain.ErrCreationVanished):
 		return errResult(ErrSessionCreationCancelled,
 			"session creation was cancelled while waiting for it to complete",
 			"The session no longer exists; call create_session again if you still need it.")
@@ -465,7 +492,7 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 	if err := inst.Resume(); err != nil {
 		return errResult(ErrInternalError, fmt.Sprintf("resume session: %v", err), ""), nil
 	}
-	services.RefreshInstanceHookProof(inst)
+	lh.svc.RefreshInstanceHookProof(inst)
 
 	if err := lh.store.SaveInstances([]*instance.Instance{inst}); err != nil {
 		return errResult(ErrInternalError, fmt.Sprintf("save: %v", err), ""), nil
@@ -587,7 +614,11 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 		if errRes := titleCollisionResult(lh.store, title); errRes != nil {
 			return errRes, nil
 		}
-		inst.SetTitleDirect(title)
+		// Rename the row under its old title first: SaveInstances below looks rows up by
+		// title and would otherwise create a second row, orphaning the original.
+		if err := renameStoredSession(lh.store, inst, title); err != nil {
+			return errResult(ErrInternalError, fmt.Sprintf("rename: %v", err), ""), nil
+		}
 	}
 	if rawTags, ok := args["tags"]; ok {
 		var tags []string

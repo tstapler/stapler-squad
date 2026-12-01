@@ -12,21 +12,34 @@ import (
 	"github.com/tstapler/stapler-squad/server/analytics/escapedb"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/notifications"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/claudeconfig"
+	"github.com/tstapler/stapler-squad/server/services/claudesettings"
+	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/rules"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/summaries"
+	"github.com/tstapler/stapler-squad/session/sweeper"
+	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // GetApprovalStore returns the approval store for wiring up the HTTP hook handler.
-func (s *SessionService) GetApprovalStore() *ApprovalStore {
+func (s *SessionService) GetApprovalStore() *approvalkit.ApprovalStore {
 	return s.approvalStore
 }
 
@@ -35,7 +48,7 @@ func (s *SessionService) GetClassifier() *classifier.RuleBasedClassifier {
 	if s.rulesSvc == nil {
 		return nil
 	}
-	return s.rulesSvc.classifier
+	return s.rulesSvc.Classifier()
 }
 
 // GetTaggingEngine returns the live TaggingEngine (the same instance taggingRulesSvc
@@ -47,20 +60,29 @@ func (s *SessionService) GetTaggingEngine() *classifier.TaggingEngine {
 }
 
 // GetAnalyticsStore returns the analytics store for wiring up the ApprovalHandler.
-func (s *SessionService) GetAnalyticsStore() *AnalyticsStore {
+func (s *SessionService) GetAnalyticsStore() *rules.AnalyticsStore {
 	if s.rulesSvc == nil {
 		return nil
 	}
-	return s.rulesSvc.analyticsStore
+	return s.rulesSvc.AnalyticsStore()
+}
+
+// ClassificationRecorder is GetAnalyticsStore as the hook paths consume it: a
+// nil interface, not a typed nil pointer, when there is no store.
+func (s *SessionService) ClassificationRecorder() approvals.ClassificationRecorder {
+	if a := s.GetAnalyticsStore(); a != nil {
+		return a
+	}
+	return nil
 }
 
 // GetClaudeSettingsWatcher returns the claude-settings file watcher for starting/stopping it
 // with the server lifecycle (see wireDepsIntoServer).
-func (s *SessionService) GetClaudeSettingsWatcher() *ClaudeSettingsWatcher {
+func (s *SessionService) GetClaudeSettingsWatcher() *claudesettings.ClaudeSettingsWatcher {
 	if s.rulesSvc == nil {
 		return nil
 	}
-	return s.rulesSvc.claudeSettingsWatcher
+	return s.rulesSvc.ClaudeSettingsWatcher()
 }
 
 // Shutdown stops background goroutines owned by SessionService (currently the
@@ -136,13 +158,6 @@ func (s *SessionService) SetEscapeAggregateReader(r *escapedb.Reader) {
 	s.escapeAggregates = r
 }
 
-func (s *SessionService) escapeAggregateReader() *escapedb.Reader {
-	if s.escapeAggregates != nil {
-		return s.escapeAggregates
-	}
-	return escapedb.NewReader(s.escapeEventsClient, nil, escapedb.RollupTiers{}, nil)
-}
-
 // GetEventBus returns the event bus instance for wiring up reactive components.
 func (s *SessionService) GetEventBus() *events.EventBus {
 	return s.eventBus
@@ -180,7 +195,7 @@ func (s *SessionService) resolveMCPServerURL() string {
 
 // SetRegistry wires the Registry into this service. Called during server startup after
 // the Registry is constructed in BuildServiceDeps.
-func (s *SessionService) SetRegistry(r *session.Registry) {
+func (s *SessionService) SetRegistry(r *registry.Registry) {
 	s.registry = r
 }
 
@@ -190,7 +205,7 @@ func (s *SessionService) SetRegistry(r *session.Registry) {
 // never on refcount++ hits, never on Register (CreateSession wires callbacks explicitly).
 func (s *SessionService) WireInstanceCallbacks(inst *instance.LiveInstance) {
 	inst.SetReviewQueue(s.reviewQueueSvc.GetQueue())
-	inst.SetNotifier(&EventBusNotifier{Bus: s.eventBus})
+	inst.SetNotifier(&notify.EventBusNotifier{Bus: s.eventBus})
 	if s.statusManager != nil {
 		inst.SetStatusManager(s.statusManager)
 	}
@@ -232,23 +247,23 @@ func (s *SessionService) SetSessionSummaryGenerator(g *summaries.SessionSummaryG
 
 // SetReviewGateTrigger wires the review gate trigger into the autonomous orchestration
 // service so that completed work sessions immediately kick off headless review.
-func (s *SessionService) SetReviewGateTrigger(t ReviewGateTrigger) {
+func (s *SessionService) SetReviewGateTrigger(t autonomysvc.ReviewGateTrigger) {
 	s.AutonomousSvc.SetReviewGateTrigger(t)
 }
 
 // StaleWorkInspector exposes the autonomous service's inspect-and-nudge step
 // for BacklogService.SetStaleWorkInspector.
-func (s *SessionService) StaleWorkInspector() StaleWorkInspector { return s.AutonomousSvc }
+func (s *SessionService) StaleWorkInspector() autonomysvc.StaleWorkInspector { return s.AutonomousSvc }
 
 // DeadPaneRecorder is the health checker's sink for dead-pane stop snapshots.
-func (s *SessionService) DeadPaneRecorder() session.DeadPaneRecorder {
+func (s *SessionService) DeadPaneRecorder() autonomous.DeadPaneRecorder {
 	return s.AutonomousSvc.RecordDeadPane
 }
 
 // SetAutonomousStuckRespawner wires the respawner into the autonomous orchestration
 // service so a turn-cap-stopped work session gets a fresh turn budget instead of
 // being forced into review.
-func (s *SessionService) SetAutonomousStuckRespawner(r AutonomousStuckRespawner) {
+func (s *SessionService) SetAutonomousStuckRespawner(r autonomysvc.AutonomousStuckRespawner) {
 	s.AutonomousSvc.SetAutonomousStuckRespawner(r)
 }
 
@@ -269,7 +284,7 @@ func (s *SessionService) SetHistoryLinker(hl *importer.HistoryLinker) {
 // after server startup are added to it (previously only the boot-time instance list
 // ever reached it via a one-shot SetInstances call — see server/dependencies.go).
 // Must be called during server startup before any session-creation RPCs are used.
-func (s *SessionService) SetSessionTagPoller(poller *session.SessionTagClassificationPoller) {
+func (s *SessionService) SetSessionTagPoller(poller *tagpoller.SessionTagClassificationPoller) {
 	s.sessionTagPoller = poller
 }
 
@@ -289,7 +304,7 @@ func (s *SessionService) SetHeadlessClient(c headless.PoolClient) {
 }
 
 // autonomousDriverClient prefers the selector-backed client over the raw claude pool.
-func (s *SessionService) autonomousDriverClient() session.HeadlessPoolClient {
+func (s *SessionService) autonomousDriverClient() autonomous.HeadlessPoolClient {
 	if s.headlessClient != nil {
 		return s.headlessClient
 	}
@@ -459,7 +474,7 @@ func (s *SessionService) SetPermissionRequestHandler(handler sshremote.Permissio
 
 // SetMemoryCacheReader wires the HibernationSweeper so that ListSessions can
 // populate memory_rss_mb, estimated_savings_mb, and system_memory_pct fields.
-func (s *SessionService) SetMemoryCacheReader(r session.MemoryCacheReader) {
+func (s *SessionService) SetMemoryCacheReader(r sweeper.MemoryCacheReader) {
 	s.memoryCacheReader = r
 }
 
@@ -471,7 +486,7 @@ func (s *SessionService) SetStatusManager(mgr *instance.InstanceStatusManager) {
 }
 
 // SetExternalDiscovery sets the external session discovery for accessing mux-enabled sessions.
-func (s *SessionService) SetExternalDiscovery(discovery *session.ExternalSessionDiscovery) {
+func (s *SessionService) SetExternalDiscovery(discovery *external.ExternalSessionDiscovery) {
 	s.externalDiscovery = discovery
 	s.checkpointSvc.SetExternalDiscovery(discovery)
 	s.terminalSvc.SetExternalDiscovery(discovery)
@@ -480,7 +495,7 @@ func (s *SessionService) SetExternalDiscovery(discovery *session.ExternalSession
 // SetTmuxStreamerManager wires the shared ExternalTmuxStreamerManager so StopShell
 // can evict a shell's streamer when the shell closes. Must be called during server
 // startup with the same instance passed to NewConnectRPCWebSocketHandler.
-func (s *SessionService) SetTmuxStreamerManager(mgr *session.ExternalTmuxStreamerManager) {
+func (s *SessionService) SetTmuxStreamerManager(mgr *external.ExternalTmuxStreamerManager) {
 	s.tmuxStreamerManager = mgr
 }
 
@@ -504,19 +519,19 @@ func (s *SessionService) GetNotificationStore() *notifications.NotificationHisto
 }
 
 // SetConfigService wires the ConfigService for delegating config RPCs.
-func (s *SessionService) SetConfigService(svc *ConfigService) {
+func (s *SessionService) SetConfigService(svc *claudeconfig.ConfigService) {
 	s.configSvc = svc
 }
 
 // SetSlackNotifier rewires slackConfigSvc onto the given SlackNotifier
 // instance — intended for server/dependencies.go to call with the SAME
-// *services.SlackNotifier wired into ReactiveQueueManager/ApprovalHandler,
+// *notify.SlackNotifier wired into ReactiveQueueManager/ApprovalHandler,
 // so GetSlackConfig's last_delivery reflects real production sends from
 // those trigger points, not only sends made via TestSlackWebhook. Optional:
 // if never called, slackConfigSvc keeps the private SlackNotifier instance
 // NewSessionService constructed for it.
-func (s *SessionService) SetSlackNotifier(n *SlackNotifier) {
-	s.slackConfigSvc = NewSlackConfigService(n)
+func (s *SessionService) SetSlackNotifier(n *notify.SlackNotifier) {
+	s.slackConfigSvc = notify.NewSlackConfigService(n)
 }
 
 // SlackNotifierForTest returns the SlackNotifier instance currently wired
@@ -524,8 +539,8 @@ func (s *SessionService) SetSlackNotifier(n *SlackNotifier) {
 // tests (server package) can assert pointer identity against the other
 // consumers (ReactiveQueueManager, ApprovalHandler) without restructuring
 // production code — not intended for any non-test caller.
-func (s *SessionService) SlackNotifierForTest() *SlackNotifier {
-	return s.slackConfigSvc.slackNotifier
+func (s *SessionService) SlackNotifierForTest() *notify.SlackNotifier {
+	return s.slackConfigSvc.SlackNotifier
 }
 
 // SetJulesConfigDependencies rewires julesConfigSvc onto the real Jules
@@ -546,7 +561,7 @@ func (s *SessionService) SetJulesConfigDependencies(keys julesKeyManager, source
 // spins up a second, independent cache/circuit-breaker/singleflight-group
 // over the same OS keychain entry. A no-op if credChain is nil (should not
 // happen outside tests that bypass NewSessionServiceWithSearchEngine).
-func (s *SessionService) SetJulesKeyringTokenSource(tokens julesKeyringTokenSource) {
+func (s *SessionService) SetJulesKeyringTokenSource(tokens credkit.JulesKeyringTokenSource) {
 	if s.credChain != nil {
 		s.credChain.SetJulesTokenSource(tokens)
 	}
