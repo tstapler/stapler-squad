@@ -9,6 +9,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/driver"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
@@ -175,7 +177,7 @@ func (h *Handler) CreateDirectorySession(ctx context.Context, path string, opts 
 		Title:            opts.Title,
 		Path:             path,
 		Program:          program,
-		PermissionMode:   instance.PermissionModeAuto, // automated sessions auto-approve tool uses without bypass prompt
+		PermissionMode:   launch.PermissionModeAuto, // automated sessions auto-approve tool uses without bypass prompt
 		SessionType:      domain.SessionTypeDirectory,
 		Prompt:           opts.Prompt,
 		Tags:             opts.Tags,
@@ -188,7 +190,7 @@ func (h *Handler) CreateDirectorySession(ctx context.Context, path string, opts 
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.2) so a canary override applies through this entry point too;
 		// there's no per-request override concept for this internal creator.
-		Backend: instance.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
 	}
 	instance, err := instance.NewInstance(instOpts)
 	if err != nil {
@@ -246,7 +248,7 @@ func (h *Handler) CreateWorktreeSession(ctx context.Context, repoPath, worktreeP
 		Title:            opts.Title,
 		Path:             repoPath,
 		Program:          program,
-		PermissionMode:   instance.PermissionModeAuto,
+		PermissionMode:   launch.PermissionModeAuto,
 		SessionType:      domain.SessionTypeExistingWorktree,
 		ExistingWorktree: worktreePath,
 		Prompt:           opts.Prompt,
@@ -259,7 +261,7 @@ func (h *Handler) CreateWorktreeSession(ctx context.Context, repoPath, worktreeP
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.2) so a canary override applies through this entry point too;
 		// there's no per-request override concept for this internal creator.
-		Backend: instance.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
+		Backend: proccontract.ResolveSessionBackendForTitle(cfg, opts.Title, ""),
 	}
 	instance, err := instance.NewInstance(instOpts)
 	if err != nil {

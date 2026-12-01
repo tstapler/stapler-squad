@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
@@ -20,13 +21,13 @@ import (
 // handlers pass the store and reach error branches real Ent cannot produce.
 type recordingGoalStore struct {
 	setCalls    []setGoalCall
-	setRes      *instance.SessionGoalData
+	setRes      *sessiongoal.SessionGoalData
 	setErr      error
 	getCalls    []string
-	getRes      *instance.SessionGoalData
+	getRes      *sessiongoal.SessionGoalData
 	getErr      error
 	updateCalls []updateTaskCall
-	updateRes   *instance.SessionGoalData
+	updateRes   *sessiongoal.SessionGoalData
 	updateErr   error
 	peerCalls   []peerCall
 	peerRes     []workspacepeers.WorkspacePeer
@@ -35,24 +36,24 @@ type recordingGoalStore struct {
 
 type setGoalCall struct {
 	uuid, goal, status, setBy, workspaceKey string
-	tasks                                   []instance.TaskNode
+	tasks                                   []sessiongoal.TaskNode
 }
 
 type updateTaskCall struct{ uuid, taskID, status string }
 
 type peerCall struct{ workspaceKey, exclude string }
 
-func (f *recordingGoalStore) SetSessionGoal(_ context.Context, uuid, goal, status string, tasks []instance.TaskNode, setBy, workspaceKey string) (*instance.SessionGoalData, error) {
+func (f *recordingGoalStore) SetSessionGoal(_ context.Context, uuid, goal, status string, tasks []sessiongoal.TaskNode, setBy, workspaceKey string) (*sessiongoal.SessionGoalData, error) {
 	f.setCalls = append(f.setCalls, setGoalCall{uuid, goal, status, setBy, workspaceKey, tasks})
 	return f.setRes, f.setErr
 }
 
-func (f *recordingGoalStore) GetSessionGoal(_ context.Context, uuid string) (*instance.SessionGoalData, error) {
+func (f *recordingGoalStore) GetSessionGoal(_ context.Context, uuid string) (*sessiongoal.SessionGoalData, error) {
 	f.getCalls = append(f.getCalls, uuid)
 	return f.getRes, f.getErr
 }
 
-func (f *recordingGoalStore) UpdateSessionTaskStatus(_ context.Context, uuid, taskID, status string) (*instance.SessionGoalData, error) {
+func (f *recordingGoalStore) UpdateSessionTaskStatus(_ context.Context, uuid, taskID, status string) (*sessiongoal.SessionGoalData, error) {
 	f.updateCalls = append(f.updateCalls, updateTaskCall{uuid, taskID, status})
 	return f.updateRes, f.updateErr
 }
@@ -83,7 +84,7 @@ func TestGoalStorePort_should_PassResolvedArgsToStore_When_SettingGoal(t *testin
 	t.Parallel()
 	inst := makeTestInstance("goal-port-set", "uuid-set")
 	inst.GitHubOwner, inst.GitHubRepo = "acme", "widgets"
-	fake := &recordingGoalStore{setRes: &instance.SessionGoalData{Goal: "stored goal", Status: "blocked", Tasks: []instance.TaskNode{{ID: "t1"}, {ID: "t2"}}}}
+	fake := &recordingGoalStore{setRes: &sessiongoal.SessionGoalData{Goal: "stored goal", Status: "blocked", Tasks: []sessiongoal.TaskNode{{ID: "t1"}, {ID: "t2"}}}}
 	h := fakeGoalHandlers(inst, fake)
 
 	res, err := h.setSessionGoal(mcpkit.WithSessionUUID(context.Background(), "uuid-set"), mcptest.MakeToolReq(map[string]interface{}{
@@ -128,7 +129,7 @@ func TestGoalStorePort_should_ReturnInternalError_When_StoreSetFails(t *testing.
 func TestGoalStorePort_should_LookUpByInstanceUUID_When_GettingGoal(t *testing.T) {
 	t.Parallel()
 	inst := makeTestInstance("goal-port-get", "uuid-get")
-	fake := &recordingGoalStore{getRes: &instance.SessionGoalData{SessionUUID: "uuid-get", Goal: "the goal", Status: "idle"}}
+	fake := &recordingGoalStore{getRes: &sessiongoal.SessionGoalData{SessionUUID: "uuid-get", Goal: "the goal", Status: "idle"}}
 	h := fakeGoalHandlers(inst, fake)
 
 	res, err := h.getSessionGoal(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "goal-port-get"}))
@@ -170,8 +171,8 @@ func TestGoalStorePort_should_CheckThenUpdateForCaller_When_UpdatingTask(t *test
 	t.Parallel()
 	inst := makeTestInstance("goal-port-upd", "uuid-upd")
 	fake := &recordingGoalStore{
-		getRes:    &instance.SessionGoalData{SessionUUID: "uuid-upd"},
-		updateRes: &instance.SessionGoalData{SessionUUID: "uuid-upd", Tasks: []instance.TaskNode{{ID: "task-1", Status: instance.TaskStatusDone}, {ID: "task-2", Status: instance.TaskStatusPending}}},
+		getRes:    &sessiongoal.SessionGoalData{SessionUUID: "uuid-upd"},
+		updateRes: &sessiongoal.SessionGoalData{SessionUUID: "uuid-upd", Tasks: []sessiongoal.TaskNode{{ID: "task-1", Status: sessiongoal.TaskStatusDone}, {ID: "task-2", Status: sessiongoal.TaskStatusPending}}},
 	}
 	h := fakeGoalHandlers(inst, fake)
 
@@ -190,13 +191,13 @@ func TestGoalStorePort_should_RejectWithoutUpdating_When_GoalCheckFails(t *testi
 	t.Parallel()
 	cases := []struct {
 		name string
-		get  *instance.SessionGoalData
+		get  *sessiongoal.SessionGoalData
 		err  error
 		code string
 	}{
 		{"no goal", nil, domain.ErrNotFound, mcpkit.ErrItemNotFound},
 		{"store error", nil, errors.New("boom"), mcpkit.ErrInternalError},
-		{"goal owned by another session", &instance.SessionGoalData{SessionUUID: "someone-else"}, nil, mcpkit.ErrPermissionDenied},
+		{"goal owned by another session", &sessiongoal.SessionGoalData{SessionUUID: "someone-else"}, nil, mcpkit.ErrPermissionDenied},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,7 +230,7 @@ func TestGoalStorePort_should_MapStoreErrors_When_UpdateFails(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			inst := makeTestInstance("goal-port-upd-err", "uuid-uerr")
-			fake := &recordingGoalStore{getRes: &instance.SessionGoalData{SessionUUID: "uuid-uerr"}, updateErr: tc.err}
+			fake := &recordingGoalStore{getRes: &sessiongoal.SessionGoalData{SessionUUID: "uuid-uerr"}, updateErr: tc.err}
 			h := fakeGoalHandlers(inst, fake)
 
 			res, err := h.updateSessionTask(mcpkit.WithSessionUUID(context.Background(), "uuid-uerr"), mcptest.MakeToolReq(updateReq()))
@@ -246,7 +247,7 @@ func TestGoalStorePort_should_ScopeToCallersWorkspaceAndMapPeers_When_ListingPee
 	inst := makeTestInstance("goal-port-peers", "uuid-peers")
 	inst.GitHubOwner, inst.GitHubRepo = "acme", "widgets"
 	fake := &recordingGoalStore{peerRes: []workspacepeers.WorkspacePeer{
-		{SessionUUID: "p1", Title: "peer one", Branch: "b", Path: "/p", Status: domain.Paused, Goal: &instance.SessionGoalData{Goal: "peer goal", Status: "working"}},
+		{SessionUUID: "p1", Title: "peer one", Branch: "b", Path: "/p", Status: domain.Paused, Goal: &sessiongoal.SessionGoalData{Goal: "peer goal", Status: "working"}},
 		{SessionUUID: "p2", Title: "peer two"},
 	}}
 	h := fakeGoalHandlers(inst, fake)

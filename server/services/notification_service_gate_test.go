@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // warnCollector is an injected slog handler that records messages (never the
@@ -77,7 +78,7 @@ func newGatedNotifFixture(t *testing.T, flagOn bool) *gatedNotifFixture {
 
 	hidden := &instance.Instance{Title: "review-h", UUID: "uuid-hidden", Hidden: true}
 	visible := &instance.Instance{Title: "work-v", UUID: "uuid-visible"}
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{hidden, visible})
 	svc.SetReviewQueuePoller(poller)
 	gate.SeedFromInstances([]*instance.Instance{hidden, visible})

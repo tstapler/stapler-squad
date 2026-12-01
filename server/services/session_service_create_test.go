@@ -25,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -250,7 +251,7 @@ func TestCreateSession_OneOff_TwoCallsCreateTwoDistinctDirectories(t *testing.T)
 // functions are individually correct, but only a real CreateSession call proves
 // they're wired up (right args, right point in the pipeline) for this specific
 // combination. This still goes through the flaky destroyCreatedSession ->
-// JoinSessionDriver teardown path documented in BUG-099 — same accepted risk as
+// Driver().Join teardown path documented in BUG-099 — same accepted risk as
 // its one-off counterpart, TestCreateSession_OneOff_CreatesDirectoryInBaseDir,
 // just below.
 func TestCreateSession_Autonomous_EmptyPath_GeneratesDirectoryInBaseDir(t *testing.T) {
@@ -345,7 +346,7 @@ func TestCreatePaths_ShouldAttachViaAttachPR_WhenCreateFromURLOrResolutionOrOneS
 	t.Cleanup(bus.Close)
 	svc := NewSessionService(storage, bus)
 	t.Cleanup(func() { svc.Shutdown() })
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	svc.SetReviewQueuePoller(session.NewReviewQueuePoller(queue.NewReviewQueue(), statusMgr, nil))
 	svc.SetStatusManager(statusMgr)
 
@@ -400,7 +401,7 @@ func TestCreateSession_StatusManagerWiredBeforeDriver(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	// Wire a status manager AND a poller so FindLiveInstance resolves the live pointer.
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	queue := queue.NewReviewQueue()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
@@ -554,7 +555,7 @@ func newCreateTestService(t *testing.T, storage *session.Storage) *SessionServic
 
 	// Wire a ReviewQueuePoller so FindLiveInstance (used by destroyCreatedSession to
 	// join the driver goroutine) resolves the live instance instead of always nil.
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	queue := queue.NewReviewQueue()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
@@ -571,8 +572,8 @@ func newCreateTestService(t *testing.T, storage *session.Storage) *SessionServic
 // body) would otherwise race Destroy() for files under HOME (e.g. the tmux exec-gate
 // directory) — see waitForPendingCleanup's doc comment.
 //
-// It also joins the session's SessionDriver goroutine (session.JoinSessionDriver):
-// Destroy()'s call to StopSessionDriver only bounds its wait to driverStopTimeout and
+// It also joins the session's SessionDriver goroutine (Driver().Join):
+// Destroy()'s call to Driver().Stop only bounds its wait to driverrun.StopTimeout and
 // proceeds anyway on timeout, so without this join the driver goroutine can still be
 // polling Preview() — which resolves the tmux exec-gate directory via the process-wide
 // HOME/config dir — after waitForPendingCleanup returns and the test's t.TempDir() is

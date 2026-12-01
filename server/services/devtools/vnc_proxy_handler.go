@@ -72,7 +72,7 @@ func (h *VNCProxyHandler) HandleWebSocket(w http.ResponseWriter, r *http.Request
 	}
 
 	// Resolve the VNC port.
-	vncMgr := inst.VNCManager()
+	vncMgr := inst.Display().VNCManager()
 	if vncMgr == nil {
 		http.Error(w, "VNC not available for this session", http.StatusServiceUnavailable)
 		return

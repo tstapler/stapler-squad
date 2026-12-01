@@ -60,6 +60,7 @@ go_test(
         "status_test.go",
         "webauthn_test.go",
     ],
+    data = ["session.go"],  # keep: a clock-injection guard reads this source
     embed = [":auth"],
     deps = [
         "//envtest",

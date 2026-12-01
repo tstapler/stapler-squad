@@ -10,7 +10,12 @@
 # (go.mod/go.sum with the otelc modules, otel.instrumentation.go, otelc.runtime.go, .otelc-build/ as a tar, .bin because *.tar is commonly git-ignored).
 set -euo pipefail
 
-if [[ $1 == @* ]]; then mapfile -t args <"${1#@}"; set -- "${args[@]}"; fi
+# macOS runs this with bash 3.2 and BSD tar: no mapfile, no GNU-only tar flags.
+if [[ $1 == @* ]]; then
+  args=()
+  while IFS= read -r line || [ -n "$line" ]; do args+=("$line"); done <"${1#@}"
+  set -- "${args[@]}"
+fi
 mode=$1 go_arg=$2 out_arg=$3
 shift 3
 exec_root=$PWD
@@ -61,7 +66,11 @@ if [ "$mode" = modcache ]; then
   # The one network step: the real proxy, every module verified against the overlay go.sum.
   GOPROXY=https://proxy.golang.org GOMODCACHE=$work/mc GOFLAGS="-modcacherw -mod=readonly" "$go_bin" mod download
   # A tarball, not a tree artifact: sandbox symlinks break //go:embed ("irregular file") inside modules.
-  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf "$tarball" -C "$work/mc" .
+  # Byte-reproducible with GNU tar only; a BSD-tar tarball differs from run to run.
+  repro=''
+  if tar --version | grep -q 'GNU tar'; then repro='--sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner'; fi
+  # shellcheck disable=SC2086
+  tar $repro -cf "$tarball" -C "$work/mc" .
   exit 0
 fi
 

@@ -1046,7 +1046,7 @@ func TestAppendActivityNote_should_PublishActivityNoteAddedEvent_When_Called(t *
 // (Epic 8.2, Task 8.2.1c) is Blocker 2's regression test: without the
 // Select(Status, RepoPath).Only(ctx) read AppendActivityNote does before
 // publishing, backlogItemMatchesFilters
-// (server/services/backlog_service_events.go) would silently drop this event
+// (server/services/backlogsvc/reads/events.go) would silently drop this event
 // for any WatchBacklogItems caller with a non-empty status_filter/
 // category_filter. Same file-placement reasoning as the test above.
 func TestAppendActivityNote_should_PopulateStatusAndRepoPathOnPublishedSnapshot_When_Called(t *testing.T) {

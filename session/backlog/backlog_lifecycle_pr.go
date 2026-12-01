@@ -57,7 +57,7 @@ type PRFixSpawner interface {
 // pollution convention (the `interface-pollution-checklist` skill);
 // *services.SessionService satisfies it via RunOneShotForSession, wired in
 // production via SetOneShotShipRunner from server/dependencies.go. Mirrors
-// services.PRRunner (server/services/backlog_service_ship.go), which the same
+// steer.PRRunner (server/services/backlogsvc/steer/ship.go), which the same
 // method also satisfies for the manual "Ship PR" self-service action —
 // intentionally not shared/exported from that package, since importing it
 // here would pull server/services (which imports this package) into an
@@ -78,8 +78,8 @@ type OneShotShipRunner interface {
 }
 
 // agentShipPrompt is the one-shot prompt used by shipViaAgentOrFallback.
-// Deliberately NOT the same literal as services.shipPRPrompt
-// (server/services/backlog_service_ship.go) — that prompt is a plain-English
+// Deliberately NOT the same literal as steer.shipPRPrompt
+// (server/services/backlogsvc/steer/ship.go) — that prompt is a plain-English
 // "create a PR" ask with no conflict-resolution or CI-reaction instructions,
 // fine for its own use case (a human clicking "Ship PR" on a review-status
 // item that hasn't necessarily finished /backlog/review's protocol). Here we
@@ -101,7 +101,7 @@ const agentShipPrompt = "/backlog/ship"
 // Set to the RunOneShot handler's own hard ceiling (server/services/
 // session_service.go clamps TimeoutSeconds to max 1800s) rather than
 // TriggerShipPR's shorter 900s: /github:pr-ship does more work than
-// services.shipPRPrompt's plain PR-creation ask (it also waits on CI and
+// steer.shipPRPrompt's plain PR-creation ask (it also waits on CI and
 // resolves merge conflicts), so it needs more headroom, and this path runs
 // unattended — there's no human waiting on an RPC response to bound it.
 const oneShotShipTimeoutSeconds = 1800
@@ -1752,7 +1752,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 				// Ascending by CreatedAt (ListItemSessions' query order) —
 				// keep overwriting so this ends up holding the *most
 				// recent* work session, mirroring
-				// backlog_service_ship_status.go:51-58.
+				// backlogsvc/steer/ship_status.go.
 				if sessions[i].Role == instance.SessionRoleWork {
 					lastWork = &sessions[i]
 				}

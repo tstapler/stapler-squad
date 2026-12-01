@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -15,7 +16,7 @@ func TestWireTmuxSession_should_UsePinnedTitle_When_SessionWasRenamed(t *testing
 	pm := &recordingLaunchPM{}
 	inst.processManager = pm
 
-	inst.wireTmuxSession(ShellLaunch("true"))
+	inst.wireTmuxSession(proccontract.ShellLaunch("true"))
 
 	assert.Equal(t, tmux.NewSessionName("before-rename", tmux.TmuxPrefix).String(), pm.wired.GetSanitizedName())
 }
@@ -26,7 +27,7 @@ type recordingLaunchPM struct {
 	wired *tmux.TmuxSession
 }
 
-func (r *recordingLaunchPM) WireLaunch(spec LaunchSpec) { r.wired = spec.NewTmuxSession() }
+func (r *recordingLaunchPM) WireLaunch(spec proccontract.LaunchSpec) { r.wired = spec.NewTmuxSession() }
 
 func TestRename_should_PinOnlyTheFirstTitle_When_SessionHasStarted(t *testing.T) {
 	t.Parallel()

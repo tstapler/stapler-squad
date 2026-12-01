@@ -58,6 +58,7 @@ go_test(
         "//server/services/internal/svctest",
         "//session/domain",
         "//session/instance",
+        "//session/proccontract",
         "//session/tmux",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",

@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/config"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -133,4 +135,20 @@ func firstItemID(sessions []backlogdto.ItemSessionSummary) string {
 		}
 	}
 	return ""
+}
+
+// attachPRSet fills the item detail's pull_requests (the derived set) and pr_holds
+// (why cleanup is held). Detail responses only: list responses never carry holds (K11).
+// Off unless reader:backlog is on, so flag off the fields stay empty.
+func (s *BacklogService) attachPRSet(ctx context.Context, p *sessionv1.BacklogItem, item *backlogdto.BacklogItemData) {
+	if !s.cleanup.scopeOn() {
+		return
+	}
+	views, err := s.storage.ItemPRs(ctx, item.ID)
+	if err != nil {
+		log.WarningLog().Printf("[GetBacklogItem] item PR set unreadable for %s: %v", item.ID, err)
+		return
+	}
+	p.PullRequests = adapters.SessionPullRequests(views, "")
+	p.PrHolds = s.PRHolds(ctx, item, views)
 }

@@ -9,19 +9,20 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
 // reactiveTestStatusProvider implements StatusProvider for reactive queue tests.
 type reactiveTestStatusProvider struct {
-	statusByTitle map[string]instance.InstanceStatusInfo
+	statusByTitle map[string]statusmgr.InstanceStatusInfo
 }
 
-func (m *reactiveTestStatusProvider) GetStatus(inst *instance.Instance) instance.InstanceStatusInfo {
-	if info, ok := m.statusByTitle[inst.Title]; ok {
+func (m *reactiveTestStatusProvider) GetStatus(inst statusmgr.StatusSubject) statusmgr.InstanceStatusInfo {
+	if info, ok := m.statusByTitle[inst.GetTitle()]; ok {
 		return info
 	}
-	return instance.InstanceStatusInfo{}
+	return statusmgr.InstanceStatusInfo{}
 }
 
 func (m *reactiveTestStatusProvider) GetController(title string) (*claudectl.ClaudeController, bool) {
@@ -35,7 +36,7 @@ func TestReactiveQueueManager_StatusChange_AddsToQueue(t *testing.T) {
 
 	queue := queuepkg.NewReviewQueue()
 	statusProvider := &reactiveTestStatusProvider{
-		statusByTitle: make(map[string]instance.InstanceStatusInfo),
+		statusByTitle: make(map[string]statusmgr.InstanceStatusInfo),
 	}
 
 	cfg := DefaultReviewQueuePollerConfig()
@@ -57,7 +58,7 @@ func TestReactiveQueueManager_StatusChange_AddsToQueue(t *testing.T) {
 	idleContent := "✻ Perambulated for 1h 5m\n\n> ▌\n? for shortcuts"
 	poller.injectCachedContent(inst.Title, idleContent)
 
-	statusProvider.statusByTitle[inst.Title] = instance.InstanceStatusInfo{
+	statusProvider.statusByTitle[inst.Title] = statusmgr.InstanceStatusInfo{
 		BasicStatus:        domain.Active,
 		IsControllerActive: false,
 		ClaudeStatus:       detection.StatusIdle,
@@ -84,7 +85,7 @@ func TestReactiveQueueManager_ActiveSession_RemovedFromQueue(t *testing.T) {
 
 	queue := queuepkg.NewReviewQueue()
 	statusProvider := &reactiveTestStatusProvider{
-		statusByTitle: make(map[string]instance.InstanceStatusInfo),
+		statusByTitle: make(map[string]statusmgr.InstanceStatusInfo),
 	}
 
 	cfg := DefaultReviewQueuePollerConfig()
@@ -114,7 +115,7 @@ func TestReactiveQueueManager_ActiveSession_RemovedFromQueue(t *testing.T) {
 
 	inst.LastUserResponse = time.Now().Add(-100 * time.Millisecond)
 
-	statusProvider.statusByTitle[inst.Title] = instance.InstanceStatusInfo{
+	statusProvider.statusByTitle[inst.Title] = statusmgr.InstanceStatusInfo{
 		BasicStatus:        domain.Active,
 		IsControllerActive: true,
 		ClaudeStatus:       detection.StatusExecuting,

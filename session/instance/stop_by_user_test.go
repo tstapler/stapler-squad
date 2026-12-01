@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,7 +21,7 @@ import (
 // on a real PTY/tmux process (see fakePauseResumeProcessManager in
 // pause_resume_test.go for the same pattern applied to Pause/Resume).
 type fakeStopByUserProcessManager struct {
-	ProcessManager
+	proccontract.ProcessManager
 	hasSession  bool
 	closeCalled bool
 }

@@ -68,7 +68,7 @@ func (h *CDPStreamHandler) HandleWebSocket(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Resolve the CDP manager and check the port.
-	cdpMgr := inst.CDPManager()
+	cdpMgr := inst.Display().CDPManager()
 	if cdpMgr == nil {
 		http.Error(w, "CDP not available for this session", http.StatusServiceUnavailable)
 		return

@@ -394,7 +394,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// LivenessDefinition CRUD RPCs (Epic 1.3 of backlog-custom-workflow-stages)
 	// -- pre-existing collateral debt found by TestMethodToIDCompleteness
 	// while wiring Epic 2.7's own methodToID entries below: these markers
-	// (server/services/backlog_service_liveness.go) existed since Epic 1.3
+	// (now server/services/backlogsvc/workflowcfg/liveness.go) existed since Epic 1.3
 	// but were never added here, so ScanProto's method-name fallback had
 	// been producing flat, non-marker-matching files (CreateLivenessDefinition.json
 	// etc.) instead of docs/registry/features/backend/backlog/*.json --
@@ -406,8 +406,8 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListLivenessDefinitions":  "backlog:list-liveness-definitions",
 	// Stage/StageTransition/TransitionGate CRUD RPCs (Epic 2.7 of
 	// backlog-custom-workflow-stages) -- must match the "// +api:
-	// backlog:*" markers in server/services/backlog_service_stages.go and
-	// backlog_service_transitions.go verbatim, or ScanProto's method-name
+	// backlog:*" markers in server/services/backlogsvc/workflowcfg/stages.go and
+	// transitions.go verbatim, or ScanProto's method-name
 	// fallback produces a second, non-marker-matching id and file (see the
 	// SearchGitHubRepos comment above for the failure mode).
 	"CreateStage":            "backlog:create-stage",

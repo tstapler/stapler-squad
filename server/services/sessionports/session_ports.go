@@ -4,6 +4,7 @@ package sessionports
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/tstapler/stapler-squad/server/services/access"
@@ -16,6 +17,11 @@ type AutonomousDriverStarter interface {
 	StartAutonomousDriverForInstance(inst *instance.Instance)
 	StartAutonomousDriverWithTimeout(inst *instance.Instance, startupTimeout time.Duration)
 }
+
+// ErrTmuxKillRefused is returned by SessionStopper.KillTmuxSessionByTitle when the
+// pane's owner couldn't be verified as one of the allowed UUIDs. Callers that treat
+// a refused kill as non-fatal can check it with errors.Is.
+var ErrTmuxKillRefused = errors.New("tmux kill refused: pane owner not verified")
 
 // SessionStopper allows BacklogService to kill live sessions.
 // It is nil-safe: BacklogService degrades gracefully when not wired.

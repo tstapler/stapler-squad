@@ -5,12 +5,13 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
-type liveTimestampProcessManager struct{ instance.ProcessManager }
+type liveTimestampProcessManager struct{ proccontract.ProcessManager }
 
 func (liveTimestampProcessManager) HasSession() bool { return true }
 

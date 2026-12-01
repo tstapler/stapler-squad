@@ -21,13 +21,15 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 	entsession "github.com/tstapler/stapler-squad/session/ent/session"
-	"github.com/tstapler/stapler-squad/session/ent/sessiongoal"
+	entsessiongoal "github.com/tstapler/stapler-squad/session/ent/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
@@ -148,7 +150,7 @@ func (s *Storage) SetCallbackDispatcher(d backlogdto.CallbackDispatcher) {
 func (s *Storage) Repository() *EntRepository { return s.Repo }
 
 // ShellRepository and InitialPromptRepository expose the backing repository to registry.Store.
-func (s *Storage) ShellRepository() instance.ShellRepository { return s.Repo }
+func (s *Storage) ShellRepository() shells.ShellRepository { return s.Repo }
 
 func (s *Storage) InitialPromptRepository() instance.InitialPromptRepository { return s.Repo }
 
@@ -218,7 +220,7 @@ func (s *Storage) LoadInstances() ([]*instance.Instance, error) {
 			continue
 		}
 		// Inject shell repository so shell operations can persist to the DB.
-		inst.SetShellRepository(s.Repo)
+		inst.Shells().SetShellRepository(s.Repo)
 		inst.SetInitialPromptRepository(s.Repo)
 		inst.SetPRPersister(s)
 		instances = append(instances, inst)
@@ -247,20 +249,20 @@ func (s *Storage) applyBulkSessionGoals(ctx context.Context, instances []*instan
 		return
 	}
 	goals, goalErr := client.SessionGoal.Query().
-		Where(sessiongoal.SessionUUIDIn(uuids...)).
+		Where(entsessiongoal.SessionUUIDIn(uuids...)).
 		All(ctx)
 	if goalErr != nil {
 		log.Warn("LoadInstances: failed to bulk-load session goals", "err", goalErr)
 		return
 	}
-	goalMap := make(map[string]*instance.SessionGoalData, len(goals))
+	goalMap := make(map[string]*sessiongoal.SessionGoalData, len(goals))
 	for _, g := range goals {
-		tasks, decodeErr := instance.DecodeTasks(g.Tasks)
+		tasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 		if decodeErr != nil {
 			log.Warn("LoadInstances: failed to decode tasks JSON", "session_uuid", g.SessionUUID, "err", decodeErr)
-			tasks = []instance.TaskNode{}
+			tasks = []sessiongoal.TaskNode{}
 		}
-		goalMap[g.SessionUUID] = &instance.SessionGoalData{
+		goalMap[g.SessionUUID] = &sessiongoal.SessionGoalData{
 			UUID:        g.ID.String(),
 			SessionUUID: g.SessionUUID,
 			Goal:        g.Goal,
@@ -272,7 +274,7 @@ func (s *Storage) applyBulkSessionGoals(ctx context.Context, instances []*instan
 	}
 	for _, inst := range instances {
 		if goal, ok := goalMap[inst.UUID]; ok {
-			inst.SetSessionGoalCached(goal)
+			inst.Goal().SetCached(goal)
 		}
 	}
 }
@@ -527,7 +529,7 @@ func (s *Storage) AddInstance(instance *instance.Instance) error {
 		}
 	}
 	// Inject shell repository so shell operations can persist to the DB.
-	instance.SetShellRepository(s.Repo)
+	instance.Shells().SetShellRepository(s.Repo)
 	instance.SetInitialPromptRepository(s.Repo)
 	instance.SetPRPersister(s)
 	return nil
@@ -1921,15 +1923,15 @@ func (s *Storage) GetDeletedItemSessionCostLedger(ctx context.Context) ([]backlo
 // If a goal already exists for the session, it is replaced.
 // workspaceKey, when non-empty, is stamped in the same upsert as the goal write (rather
 // than a separate follow-up UPDATE) so the two never diverge on a crash between writes.
-func (s *Storage) SetSessionGoal(ctx context.Context, sessionUUID string, goal string, status string, tasks []instance.TaskNode, setBy string, workspaceKey string) (*instance.SessionGoalData, error) {
+func (s *Storage) SetSessionGoal(ctx context.Context, sessionUUID string, goal string, status string, tasks []sessiongoal.TaskNode, setBy string, workspaceKey string) (*sessiongoal.SessionGoalData, error) {
 	client := s.GetEntClient()
 	if client == nil {
 		return nil, fmt.Errorf("goal storage not supported by this backend")
 	}
-	if err := instance.ValidateTasks(tasks); err != nil {
+	if err := sessiongoal.ValidateTasks(tasks); err != nil {
 		return nil, err
 	}
-	tasksJSON, err := instance.EncodeTasks(tasks)
+	tasksJSON, err := sessiongoal.EncodeTasks(tasks)
 	if err != nil {
 		return nil, err
 	}
@@ -1969,13 +1971,13 @@ func nonEmptyPtr(s string) *string {
 
 // GetSessionGoal retrieves the goal for a session by session UUID.
 // Returns ErrNotFound if no goal has been set for the session.
-func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*instance.SessionGoalData, error) {
+func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*sessiongoal.SessionGoalData, error) {
 	client := s.GetEntClient()
 	if client == nil {
 		return nil, domain.ErrNotFound
 	}
 	g, err := client.SessionGoal.Query().
-		Where(sessiongoal.SessionUUID(sessionUUID)).
+		Where(entsessiongoal.SessionUUID(sessionUUID)).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -1983,12 +1985,12 @@ func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*inst
 		}
 		return nil, fmt.Errorf("failed to get session goal: %w", err)
 	}
-	tasks, decodeErr := instance.DecodeTasks(g.Tasks)
+	tasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 	if decodeErr != nil {
 		log.Warn("GetSessionGoal: failed to decode tasks JSON", "session_uuid", sessionUUID, "err", decodeErr)
-		tasks = []instance.TaskNode{}
+		tasks = []sessiongoal.TaskNode{}
 	}
-	return &instance.SessionGoalData{
+	return &sessiongoal.SessionGoalData{
 		UUID:        g.ID.String(),
 		SessionUUID: g.SessionUUID,
 		Goal:        g.Goal,
@@ -2003,7 +2005,7 @@ func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*inst
 // updates its status, and saves the goal back.
 // Returns ErrNotFound if no goal exists, or an error if task_id is not found in the tree.
 // The read-modify-write is wrapped in a transaction to prevent concurrent update races.
-func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID string, taskID string, newStatus string) (*instance.SessionGoalData, error) {
+func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID string, taskID string, newStatus string) (*sessiongoal.SessionGoalData, error) {
 	client := s.GetEntClient()
 	if client == nil {
 		return nil, fmt.Errorf("goal storage not supported by this backend")
@@ -2020,7 +2022,7 @@ func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID strin
 	}()
 
 	g, err := tx.SessionGoal.Query().
-		Where(sessiongoal.SessionUUID(sessionUUID)).
+		Where(entsessiongoal.SessionUUID(sessionUUID)).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -2029,19 +2031,19 @@ func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID strin
 		return nil, fmt.Errorf("failed to get session goal: %w", err)
 	}
 
-	existingTasks, decodeErr := instance.DecodeTasks(g.Tasks)
+	existingTasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 	if decodeErr != nil {
 		log.Warn("UpdateSessionTaskStatus: failed to decode tasks JSON", "session_uuid", sessionUUID, "err", decodeErr)
-		existingTasks = []instance.TaskNode{}
+		existingTasks = []sessiongoal.TaskNode{}
 	}
 
-	updated, found := instance.FindAndUpdateTask(existingTasks, taskID, newStatus)
+	updated, found := sessiongoal.FindAndUpdateTask(existingTasks, taskID, newStatus)
 	if !found {
 		err = fmt.Errorf("task %q not found in goal tree", taskID)
 		return nil, err
 	}
 
-	tasksJSON, encErr := instance.EncodeTasks(updated)
+	tasksJSON, encErr := sessiongoal.EncodeTasks(updated)
 	if encErr != nil {
 		err = encErr
 		return nil, err
@@ -2060,7 +2062,7 @@ func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID strin
 		return nil, fmt.Errorf("failed to commit task status update: %w", err)
 	}
 
-	return &instance.SessionGoalData{
+	return &sessiongoal.SessionGoalData{
 		UUID:        g.ID.String(),
 		SessionUUID: g.SessionUUID,
 		Goal:        g.Goal,

@@ -9,13 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
 // exitedPM is a process manager whose pane has exited: the live capture fails
 // fast, the way TymuxBackend does for a DEAD snapshot.
 type exitedPM struct {
-	ProcessManager
+	proccontract.ProcessManager
 	screen string
 }
 

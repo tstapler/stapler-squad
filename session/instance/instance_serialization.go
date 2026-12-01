@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -78,7 +79,7 @@ func (i *Instance) tymuxSessionID() string {
 	i.pmMu.Lock()
 	pm := i.processManager
 	i.pmMu.Unlock()
-	if r, ok := capabilityOf[DaemonSessionIDReporter](pm); ok {
+	if r, ok := proccontract.CapabilityOf[proccontract.DaemonSessionIDReporter](pm); ok {
 		return r.DaemonSessionID()
 	}
 	return ""
@@ -294,7 +295,7 @@ func resolveRestoredBackend(instance *Instance, data domain.InstanceData) {
 	if instance.Backend == "" {
 		sessionName := tmux.NewSessionName(data.TmuxNameTitle(), tmux.TmuxPrefix).String()
 		if _, ok := config.LoadConfig().GetTymuxSessionOverride(sessionName); ok {
-			instance.Backend = ResolveSessionBackendForTitle(config.LoadConfig(), instance.Title, "")
+			instance.Backend = proccontract.ResolveSessionBackendForTitle(config.LoadConfig(), instance.Title, "")
 		}
 	}
 	if instance.Backend == "" && data.TymuxSessionID != "" {
@@ -304,7 +305,7 @@ func resolveRestoredBackend(instance *Instance, data domain.InstanceData) {
 	}
 	// Other persisted sessions predate backend pinning and were tmux; no later global selection
 	// (tymux or native) may re-route them, or their stream, to another backend.
-	if sel := GetSelectedBackend(); instance.Backend == "" && sel != "" && sel != domain.BackendTmux {
+	if sel := proccontract.GetSelectedBackend(); instance.Backend == "" && sel != "" && sel != domain.BackendTmux {
 		instance.Backend = domain.BackendTmux
 	}
 }
@@ -336,7 +337,7 @@ func pauseIfWorktreeMissing(instance *Instance) {
 // Active only when the pane is genuinely alive and the session is not archived or one-shot.
 func restoreStoppedInstance(instance *Instance, deferStart bool) {
 	// Wire the tmux session object so IsAlive() can be called.
-	instance.wireTmuxSession(ShellLaunch(instance.Program))
+	instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 	// If the underlying tmux session is still alive (e.g. server crashed mid-write
 	// or exit callback fired falsely), recover it rather than leave it stuck as
 	// Stopped. IsAlive() alone can't see remain-on-exit: it keeps the tmux
@@ -375,7 +376,7 @@ func restoreStoppedInstance(instance *Instance, deferStart bool) {
 		instance.started.Store(true)
 	} else {
 		paneExited := false
-		if r, ok := capabilityOf[ExitStatusReporter](instance.processManager); ok {
+		if r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](instance.processManager); ok {
 			_, _, paneExited = r.PaneExitStatus()
 		}
 		if instance.processManager.IsAlive() && !paneExited {
@@ -534,9 +535,9 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	instance.tagManager = NewTagManager(&instance.Tags)
 
 	// Shell registry is not part of InstanceData and defaults to nil; initialize
-	// it so restored instances can spawn/track shells (see ShellRegistry's
+	// it so restored instances can spawn/track shells (see shells.ShellRegistry's
 	// nil-receiver-safe methods, which otherwise silently no-op).
-	instance.initShellRegistry()
+	instance.shellState.Init()
 
 	// Sync atomic shadow fields so lock-free readers see the correct initial values.
 	instance.SyncAtomicTimestamps()
@@ -555,7 +556,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	// Sessions created before a per-session tymux override was configured have no
 	// persisted backend; honor the override here or it is silently ignored forever.
 	resolveRestoredBackend(instance, data)
-	pm, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{Backend: instance.Backend, SessionName: instance.Title, TymuxSessionID: data.TymuxSessionID})
+	pm, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: instance.Backend, SessionName: instance.Title, TymuxSessionID: data.TymuxSessionID})
 	if err != nil {
 		return nil, fmt.Errorf("session: construct process manager for restored instance %q: %w", instance.Title, err)
 	}
@@ -585,13 +586,13 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 
 	if instance.Paused() {
 		instance.started.Store(true)
-		instance.wireTmuxSession(ShellLaunch(instance.Program))
+		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 	} else if instance.Status == domain.Stopped {
 		restoreStoppedInstance(instance, deferStart)
 	} else if instance.Status == domain.Hibernated {
 		// Wire the tmux session object (for IsAlive checks at resume time)
 		// but do NOT call Start — hibernated sessions resume only on explicit request.
-		instance.wireTmuxSession(ShellLaunch(instance.Program))
+		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 		instance.started.Store(true)
 	} else if instance.Status == domain.Crashed {
 		// Wire the tmux session object (for IsAlive checks) but do NOT call Start --
@@ -603,7 +604,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// silently auto-resuming every Crashed session on the very next server
 		// restart, exactly what the new Crashed status is designed to prevent
 		// (see session/autonomous/health.go's "must not be silently respawned" comment).
-		instance.wireTmuxSession(ShellLaunch(instance.Program))
+		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 		instance.started.Store(true)
 	} else {
 		// Wire the tmux session object first (mirrors the Paused/Stopped/Hibernated
@@ -614,7 +615,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// is alive, so every LoadInstances() call (health checks, MCP tool handlers,
 		// etc.) logs a spurious "creating session" and re-runs launch bookkeeping
 		// for every Active session, even ones that were never actually down.
-		instance.wireTmuxSession(ShellLaunch(instance.Program))
+		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 		// Raw ArchivedAt read, not IsArchived(): this runs before
 		// FinishInstanceConstruction publishes the first snapshot, so
 		// Snapshot() is not populated yet. The instance is still

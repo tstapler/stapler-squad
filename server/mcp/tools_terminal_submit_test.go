@@ -12,13 +12,14 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // recordingPM captures SendKeys traffic and reports one pane change after each
 // write, so writelease.SubmitDriverContent's settle/confirm polls succeed.
 type recordingPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	mu      sync.Mutex
 	sent    []string
 	pending bool

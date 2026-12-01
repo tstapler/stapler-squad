@@ -43,7 +43,7 @@ func (want scrollForwardAttemptLabels) matches(attrs attribute.Set) bool {
 
 // sumScrollForwardAttempts sums scroll_forward_attempts_total's current data
 // points matching want, via the package's shared fixturetest.TestPiMetricReader
-// (pi_status_source_metrics_test.go) -- the single real MeterProvider
+// (session/pisession/status_source_metrics_test.go) -- the single real MeterProvider
 // installed for this test binary.
 func sumScrollForwardAttempts(t *testing.T, want scrollForwardAttemptLabels) int64 {
 	t.Helper()

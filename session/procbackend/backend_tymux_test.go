@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -210,7 +211,7 @@ func TestInstanceRestart_NoMigration_KeepsExistingBackend(t *testing.T) {
 // i.Backend) without going through the rest of NewInstance's worktree/VNC/
 // CDP machinery this test has no use for.
 func initializeBaselineForRestartTest(i *instance.Instance) error {
-	pm, err := NewProcessManager(context.Background(), domain.BackendTmux, instance.ProcessManagerOptions{Backend: i.Backend})
+	pm, err := NewProcessManager(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: i.Backend})
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func TestNewTymuxBackendFromOpts_AppliesProgramViaSetCommand(t *testing.T) {
 	newTymuxSessionFn = func() tymux.TymuxManager { return fake }
 	defer func() { newTymuxSessionFn = orig }()
 
-	newTymuxBackendFromOpts(instance.ProcessManagerOptions{Program: "claude --resume abc"})
+	newTymuxBackendFromOpts(proccontract.ProcessManagerOptions{Program: "claude --resume abc"})
 
 	assert.Equal(t, "claude --resume abc", fake.GotCommand)
 	exec, ok := fake.GotLaunch.(launchcmd.ExecCommand)
@@ -270,7 +271,7 @@ func TestNewTymuxBackendFromOpts_AppliesSessionNameAsLabel(t *testing.T) {
 	newTymuxSessionFn = func() tymux.TymuxManager { return fake }
 	defer func() { newTymuxSessionFn = orig }()
 
-	newTymuxBackendFromOpts(instance.ProcessManagerOptions{SessionName: "stapler-squad-2"})
+	newTymuxBackendFromOpts(proccontract.ProcessManagerOptions{SessionName: "stapler-squad-2"})
 
 	assert.Equal(t, "stapler-squad-2", fake.GotLabel)
 }
