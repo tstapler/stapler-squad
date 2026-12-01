@@ -6577,6 +6577,7 @@ func TestReReview_BlockedByInFlightListenerReservation(t *testing.T) {
 	_, reviewErr := svc.TriggerReReview(context.Background(), connect.NewRequest(&sessionv1.TriggerReReviewRequest{ItemId: item.ID}))
 	require.Error(t, reviewErr)
 	assert.Equal(t, connect.CodeAlreadyExists, connect.CodeOf(reviewErr))
+	assert.ErrorIs(t, reviewErr, backlogkernel.ErrReviewInFlight)
 
 	require.NoError(t, svc.AutoRespawnReview(context.Background(), item.ID), "auto respawn skips quietly")
 	sessions, err := storage.ListItemSessions(context.Background(), item.ID)
