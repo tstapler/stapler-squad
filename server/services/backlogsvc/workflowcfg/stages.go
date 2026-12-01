@@ -1,8 +1,8 @@
-package backlogsvc
+package workflowcfg
 
-// backlog_service_stages.go — CRUD RPC handlers for BacklogStage (Story
+// stages.go — CRUD RPC handlers for BacklogStage (Story
 // 2.7.1 of backlog-custom-workflow-stages). Structural pattern mirrors
-// backlog_service_pipeline_mode.go's PipelineMode CRUD handlers — a
+// pipeline_mode.go's PipelineMode CRUD handlers — a
 // slug-addressed, ent-backed entity with Create/Update/Delete/Get/List RPCs
 // and a downstream cache (ConfiguredWorkflowEngine's stageConfigCache) kept
 // in sync on every write.
@@ -29,7 +29,7 @@ import (
 
 // CreateStage registers a new workflow stage.
 // +api: backlog:create-stage
-func (s *BacklogService) CreateStage(
+func (s *ConfigHandlers) CreateStage(
 	ctx context.Context,
 	req *connect.Request[sessionv1.CreateStageRequest],
 ) (*connect.Response[sessionv1.CreateStageResponse], error) {
@@ -62,7 +62,7 @@ func (s *BacklogService) CreateStage(
 
 // UpdateStage modifies an existing stage's fields via partial update.
 // +api: backlog:update-stage
-func (s *BacklogService) UpdateStage(
+func (s *ConfigHandlers) UpdateStage(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateStageRequest],
 ) (*connect.Response[sessionv1.UpdateStageResponse], error) {
@@ -110,7 +110,7 @@ func (s *BacklogService) UpdateStage(
 // live item is rejected with CodeFailedPrecondition naming the item count,
 // unless force=true.
 // +api: backlog:delete-stage
-func (s *BacklogService) DeleteStage(
+func (s *ConfigHandlers) DeleteStage(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteStageRequest],
 ) (*connect.Response[sessionv1.DeleteStageResponse], error) {
@@ -163,7 +163,7 @@ func (s *BacklogService) DeleteStage(
 // disabling or deleting the stage would leave a populated status with no
 // outgoing edge. It only reads (inside a transaction, for a consistent view);
 // the caller persists afterwards.
-func (s *BacklogService) rejectStageRemovalStranding(ctx context.Context, id uuid.UUID) error {
+func (s *ConfigHandlers) rejectStageRemovalStranding(ctx context.Context, id uuid.UUID) error {
 	stage, err := s.stageCRUDRepo.GetStageByID(ctx, id)
 	if err != nil {
 		return fmt.Errorf("get stage: %w", err)
@@ -185,7 +185,7 @@ func (s *BacklogService) rejectStageRemovalStranding(ctx context.Context, id uui
 
 // mapStageStrandingError adds the affected item ids (read after the
 // transaction ended) and maps the error to a connect code.
-func mapStageStrandingError(ctx context.Context, s *BacklogService, err error) error {
+func mapStageStrandingError(ctx context.Context, s *ConfigHandlers, err error) error {
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
 		return connect.NewError(connect.CodeNotFound, err)
@@ -198,7 +198,7 @@ func mapStageStrandingError(ctx context.Context, s *BacklogService, err error) e
 
 // stageHostsSystemRequiredEdge reports whether any transition into or out of
 // slug is system-required. A lookup failure answers false (keeps today's hint).
-func (s *BacklogService) stageHostsSystemRequiredEdge(ctx context.Context, slug string) bool {
+func (s *ConfigHandlers) stageHostsSystemRequiredEdge(ctx context.Context, slug string) bool {
 	all, err := s.stageCRUDRepo.ListAllTransitions(ctx, "")
 	if err != nil {
 		return false
@@ -214,7 +214,7 @@ func (s *BacklogService) stageHostsSystemRequiredEdge(ctx context.Context, slug 
 
 // GetStage retrieves a single stage by slug.
 // +api: backlog:get-stage
-func (s *BacklogService) GetStage(
+func (s *ConfigHandlers) GetStage(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetStageRequest],
 ) (*connect.Response[sessionv1.GetStageResponse], error) {
@@ -238,7 +238,7 @@ func (s *BacklogService) GetStage(
 // ListStages returns all stages, including disabled ones — the settings UI
 // must be able to see (and re-enable) disabled stages.
 // +api: backlog:list-stages
-func (s *BacklogService) ListStages(
+func (s *ConfigHandlers) ListStages(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.ListStagesRequest],
 ) (*connect.Response[sessionv1.ListStagesResponse], error) {

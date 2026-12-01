@@ -61,9 +61,10 @@ server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9785 imports=31
-server/services/backlogsvc files=38 loc=14865 imports=52
+server/services/backlogsvc files=33 loc=13272 imports=51
 server/services/backlogsvc/backlogkernel files=7 loc=253 imports=11
-server/services/backlogsvc/backlogproto files=5 loc=1012 imports=12
+server/services/backlogsvc/backlogproto files=5 loc=1014 imports=12
+server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=26
 server/services/sessionbundle files=4 loc=862 imports=9
 server/services/devtools files=4 loc=501 imports=4
@@ -169,7 +170,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=89 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=115 imports=3
-server files=55 loc=8984 imports=148
+server files=55 loc=8984 imports=149
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=378 imports=2

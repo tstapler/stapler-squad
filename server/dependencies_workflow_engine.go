@@ -10,7 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/actuator"
 	"github.com/tstapler/stapler-squad/server/services"
-	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/shadowledger"
@@ -35,7 +35,7 @@ type WorkflowEngineWiring struct {
 	// Soak backs /actuator/workflow-engine.
 	Soak *actuator.WorkflowEngineSoakSource
 	// Status backs GetWorkflowEngineStatus; GateWired is filled by InjectTransitionGate.
-	Status *backlogsvc.WorkflowEngineStatusSource
+	Status *workflowcfg.WorkflowEngineStatusSource
 }
 
 // newWorkflowEngineWiring builds the selector over def and cfgEngine (nil
@@ -68,7 +68,7 @@ func newWorkflowEngineWiring(def *workflowengine.DefaultWorkflowEngine, cfgEngin
 		soak.ConfigDiff = actuator.NewWorkflowEngineConfigDiff(entClient, cfgEngine)
 	}
 
-	status := &backlogsvc.WorkflowEngineStatusSource{
+	status := &workflowcfg.WorkflowEngineStatusSource{
 		ModeFor:          modes.ModeFor,
 		Ledger:           soak.Ledger,
 		ConfigDiff:       soak.ConfigDiff,

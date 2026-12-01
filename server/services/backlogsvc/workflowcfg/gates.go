@@ -1,8 +1,8 @@
-package backlogsvc
+package workflowcfg
 
-// backlog_service_gates.go — RecordGateApproval RPC handler (Story 2.4.1 of
+// gates.go — RecordGateApproval RPC handler (Story 2.4.1 of
 // backlog-custom-workflow-stages). Structural pattern mirrors
-// backlog_service_stages.go's CRUD handlers: a thin translation layer over
+// stages.go's CRUD handlers: a thin translation layer over
 // session.RecordGateApproval, returning connect error codes for the
 // nil-repository and duplicate-approval cases.
 //
@@ -37,7 +37,7 @@ import (
 // compare-and-swap on Update; defense in depth, not just this handler's own
 // logic).
 // +api: backlog:record-gate-approval
-func (s *BacklogService) RecordGateApproval(
+func (s *ConfigHandlers) RecordGateApproval(
 	ctx context.Context,
 	req *connect.Request[sessionv1.RecordGateApprovalRequest],
 ) (*connect.Response[sessionv1.RecordGateApprovalResponse], error) {
@@ -79,7 +79,7 @@ func (s *BacklogService) RecordGateApproval(
 // structural gate's preview here matches what the real transition attempt
 // would see.
 // +api: backlog:get-pending-gates
-func (s *BacklogService) GetPendingGates(
+func (s *ConfigHandlers) GetPendingGates(
 	ctx context.Context,
 	req *connect.Request[sessionv1.GetPendingGatesRequest],
 ) (*connect.Response[sessionv1.GetPendingGatesResponse], error) {
@@ -112,29 +112,29 @@ func (s *BacklogService) GetPendingGates(
 	return connect.NewResponse(&sessionv1.GetPendingGatesResponse{Gates: protoGates}), nil
 }
 
-// buildPendingGatesGuardInput is the read-only preview form of buildGuardInput:
+// buildPendingGatesGuardInput is the read-only preview form of BuildGuardInput:
 // a failed blockers lookup is logged and the field degrades to its zero value,
 // never worth failing the whole request over.
-func (s *BacklogService) buildPendingGatesGuardInput(
+func (s *ConfigHandlers) buildPendingGatesGuardInput(
 	ctx context.Context,
 	item *backlogdto.BacklogItemData,
 	to domain.BacklogStatus,
 ) domain.BacklogItemTransitionInput {
-	guardInput, err := s.buildGuardInput(ctx, item, to, "GetPendingGates")
+	guardInput, err := s.BuildGuardInput(ctx, item, to, "GetPendingGates")
 	if err != nil {
 		log.WarningLog().Printf("[GetPendingGates] failed to check unresolved blockers for item %s: %v", item.ID, err)
 	}
 	return guardInput
 }
 
-// buildGuardInput assembles the BacklogItemTransitionInput shared by
+// BuildGuardInput assembles the BacklogItemTransitionInput shared by
 // TransitionBacklogItemStatus and GetPendingGates, computing
 // hasUnshippedCode/hasUnresolvedBlockers only under the to-status-gated
 // conditions a real transition uses, so a preview matches an attempt. caller
 // tags the log lines. A failed blockers lookup is returned next to an input
 // whose HasUnresolvedBlockers is false; a failed verdict lookup is logged and
 // leaves OverallOutcome empty (TransitionGuard then blocks review->done).
-func (s *BacklogService) buildGuardInput(
+func (s *ConfigHandlers) BuildGuardInput(
 	ctx context.Context,
 	item *backlogdto.BacklogItemData,
 	to domain.BacklogStatus,
@@ -148,7 +148,7 @@ func (s *BacklogService) buildGuardInput(
 	var hasUnresolvedBlockers bool
 	var blockersErr error
 	if to == domain.BacklogStatusInProgress {
-		hasUnresolvedBlockers, blockersErr = s.HasUnresolvedBlockers(ctx, item.ID)
+		hasUnresolvedBlockers, blockersErr = s.hasUnresolvedBlockers(ctx, item.ID)
 	}
 
 	overallOutcome, err := s.storage.GetMostRecentReviewVerdictForItem(ctx, item.ID)
