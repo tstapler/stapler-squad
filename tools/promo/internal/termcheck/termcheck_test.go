@@ -153,6 +153,25 @@ func TestRun_MediaTextDOMTextBlocksAndAbsentConfigDefaults(t *testing.T) {
 	assert.Contains(t, out, "dom.txt:1")
 }
 
+func TestRun_RedactNamesTheFileButNotTheTerm(t *testing.T) {
+	t.Parallel()
+	dir := mediaDir(t, map[string]string{
+		"dom.txt":  "x " + term(),
+		"sure.tsv": ocrHeader + ocrRow("90.0", term()),
+		"weak.tsv": ocrHeader + ocrRow("30.0", term()),
+	})
+	missing := filepath.Join(t.TempDir(), "nope")
+	for _, args := range [][]string{
+		{"-mode=media-text", "-dir", dir, "-budgets", missing, "-ocr-allowlist", missing},
+		{"-mode=dist", "-dir", mediaDir(t, map[string]string{"dom.txt": "x " + term()})},
+	} {
+		code, out, errOut := run(append([]string{"-redact"}, args...)...)
+		assert.Equal(t, termcheck.ExitFindings, code, args[0])
+		assert.Contains(t, out, "dom.txt:1: banned term (redacted)", args[0])
+		assert.NotContains(t, strings.ToLower(out+errOut), term(), args[0])
+	}
+}
+
 func TestRun_MediaTextRequiresDir(t *testing.T) {
 	t.Parallel()
 	code, _, errOut := run("-mode=media-text")

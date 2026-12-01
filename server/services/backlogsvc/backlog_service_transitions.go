@@ -23,9 +23,9 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session/backlog/chains"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -33,73 +33,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
 
-// stageTransitionToProto converts a session.TransitionData to its proto
-// representation, including its attached gates.
-func stageTransitionToProto(td *stagecfg.TransitionData) *sessionv1.StageTransition {
-	gates := make([]*sessionv1.TransitionGate, len(td.Gates))
-	for i := range td.Gates {
-		gates[i] = transitionGateToProto(&td.Gates[i])
-	}
-	return &sessionv1.StageTransition{
-		Id:            td.ID.String(),
-		FromStageSlug: td.FromStageSlug,
-		ToStageSlug:   td.ToStageSlug,
-		Enabled:       td.Enabled,
-		Gates:         gates,
-		CreatedAt:     timestamppb.New(td.CreatedAt),
-		UpdatedAt:     timestamppb.New(td.UpdatedAt),
-	}
-}
-
-// transitionGateToProto converts a session.GateData to its proto representation.
-func transitionGateToProto(g *stagecfg.GateData) *sessionv1.TransitionGate {
-	return &sessionv1.TransitionGate{
-		Id:           g.ID.String(),
-		TransitionId: g.TransitionID.String(),
-		Kind:         g.Kind,
-		Config:       configMapToProto(g.Config),
-		Stateful:     workflowengine.EffectiveGateStateful(domain.GateKind(g.Kind), g.Stateful),
-		OrderIndex:   int32(g.OrderIndex),
-		Enabled:      g.Enabled,
-		CreatedAt:    timestamppb.New(g.CreatedAt),
-		UpdatedAt:    timestamppb.New(g.UpdatedAt),
-	}
-}
-
-// configMapToProto stringifies a persisted gate config's values for the
-// wire's map<string,string> shape. Every value this package itself ever
-// writes (via configMapFromProto below) is already a string; a non-string
-// value can only appear if something else wrote the row directly, so this
-// stringifies defensively rather than dropping the key.
-func configMapToProto(m map[string]interface{}) map[string]string {
-	out := make(map[string]string, len(m))
-	for k, v := range m {
-		if s, ok := v.(string); ok {
-			out[k] = s
-			continue
-		}
-		out[k] = fmt.Sprintf("%v", v)
-	}
-	return out
-}
-
-// configMapFromProto widens a wire map<string,string> into the
-// map[string]interface{} shape session.GateCreateInput/GateUpdateInput and
-// the ent JSON column expect.
-func configMapFromProto(m map[string]string) map[string]interface{} {
-	out := make(map[string]interface{}, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
-
 // validateGateConfig marshals a wire config map to JSON and runs it through
 // session.ParseGateConfig (Task 2.7.2g3) — the save-time structural boundary
 // that rejects an unrecognized key or (for a "custom" gate) an unregistered
 // skill before anything is persisted.
 func validateGateConfig(kind string, config map[string]string) error {
-	raw, err := json.Marshal(configMapFromProto(config))
+	raw, err := json.Marshal(backlogproto.ConfigMapFromProto(config))
 	if err != nil {
 		return fmt.Errorf("marshal gate config: %w", err)
 	}
@@ -256,7 +195,7 @@ func (s *BacklogService) CreateStageTransition(
 	s.invalidateStageConfigCache(ctx, created.ID.String())
 
 	return connect.NewResponse(&sessionv1.CreateStageTransitionResponse{
-		Item:     stageTransitionToProto(created),
+		Item:     backlogproto.StageTransitionToProto(created),
 		Warnings: warnings,
 	}), nil
 }
@@ -354,7 +293,7 @@ func (s *BacklogService) UpdateStageTransition(
 	s.invalidateStageConfigCache(ctx, req.Msg.Id)
 
 	return connect.NewResponse(&sessionv1.UpdateStageTransitionResponse{
-		Item:     stageTransitionToProto(updated),
+		Item:     backlogproto.StageTransitionToProto(updated),
 		Warnings: warnings,
 	}), nil
 }
@@ -450,7 +389,7 @@ func (s *BacklogService) GetStageTransition(
 	}
 
 	return connect.NewResponse(&sessionv1.GetStageTransitionResponse{
-		Item: stageTransitionToProto(td),
+		Item: backlogproto.StageTransitionToProto(td),
 	}), nil
 }
 
@@ -477,7 +416,7 @@ func (s *BacklogService) ListStageTransitions(
 
 	items := make([]*sessionv1.StageTransition, len(transitions))
 	for i, td := range transitions {
-		items[i] = stageTransitionToProto(td)
+		items[i] = backlogproto.StageTransitionToProto(td)
 	}
 
 	return connect.NewResponse(&sessionv1.ListStageTransitionsResponse{
@@ -513,7 +452,7 @@ func (s *BacklogService) CreateTransitionGate(
 	gate, err := s.stageCRUDRepo.CreateGate(ctx, stagecfg.GateCreateInput{
 		TransitionID: transitionID,
 		Kind:         req.Msg.Kind,
-		Config:       configMapFromProto(req.Msg.Config),
+		Config:       backlogproto.ConfigMapFromProto(req.Msg.Config),
 		Stateful:     workflowengine.EffectiveGateStateful(domain.GateKind(req.Msg.Kind), req.Msg.Stateful),
 		OrderIndex:   int(req.Msg.OrderIndex),
 		Enabled:      req.Msg.Enabled,
@@ -525,7 +464,7 @@ func (s *BacklogService) CreateTransitionGate(
 	s.invalidateStageConfigCache(ctx, gate.ID.String())
 
 	return connect.NewResponse(&sessionv1.CreateTransitionGateResponse{
-		Item: transitionGateToProto(gate),
+		Item: backlogproto.TransitionGateToProto(gate),
 	}), nil
 }
 
@@ -564,7 +503,7 @@ func (s *BacklogService) UpdateTransitionGate(
 
 	gate, err := s.stageCRUDRepo.UpdateGate(ctx, id, stagecfg.GateUpdateInput{
 		Kind:       &kind,
-		Config:     configMapFromProto(req.Msg.Config),
+		Config:     backlogproto.ConfigMapFromProto(req.Msg.Config),
 		Stateful:   stateful,
 		OrderIndex: orderIndex,
 		Enabled:    req.Msg.Enabled,
@@ -576,7 +515,7 @@ func (s *BacklogService) UpdateTransitionGate(
 	s.invalidateStageConfigCache(ctx, req.Msg.Id)
 
 	return connect.NewResponse(&sessionv1.UpdateTransitionGateResponse{
-		Item: transitionGateToProto(gate),
+		Item: backlogproto.TransitionGateToProto(gate),
 	}), nil
 }
 
@@ -638,7 +577,7 @@ func (s *BacklogService) GetTransitionGate(
 	}
 
 	return connect.NewResponse(&sessionv1.GetTransitionGateResponse{
-		Item: transitionGateToProto(gate),
+		Item: backlogproto.TransitionGateToProto(gate),
 	}), nil
 }
 
@@ -668,7 +607,7 @@ func (s *BacklogService) ListTransitionGates(
 
 	items := make([]*sessionv1.TransitionGate, len(gates))
 	for i, g := range gates {
-		items[i] = transitionGateToProto(g)
+		items[i] = backlogproto.TransitionGateToProto(g)
 	}
 
 	return connect.NewResponse(&sessionv1.ListTransitionGatesResponse{

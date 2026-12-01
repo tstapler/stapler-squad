@@ -136,7 +136,7 @@ func TestGetPendingGates_should_ReturnPopulatedGateStatus_When_TransitionHasConf
 // is the regression test for ADR-006 Part B's entire reason for existing: a
 // GateKindCustom gate whose configured skill is no longer in the registered
 // allowlist must surface a non-empty ConfigError all the way through
-// gateStatusToProto to the RPC response, not just fail silently or report a
+// GateStatusToProto to the RPC response, not just fail silently or report a
 // misleading "unsatisfied" with no explanation.
 func TestGetPendingGates_should_SetConfigError_When_CustomGateReferencesUnregisteredSkill(t *testing.T) {
 	t.Parallel()

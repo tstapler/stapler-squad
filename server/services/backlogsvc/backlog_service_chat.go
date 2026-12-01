@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 )
 
 // chatDerivedTitleMaxLen bounds the title synthesized from a chat message's
@@ -66,7 +67,7 @@ func (s *BacklogService) CreateBacklogItemFromChat(
 		}
 
 		return connect.NewResponse(&sessionv1.CreateBacklogItemFromChatResponse{
-			Item:            backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+			Item:            backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 			TriageTriggered: true,
 		}), nil
 	}
