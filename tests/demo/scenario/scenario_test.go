@@ -127,7 +127,7 @@ func TestSeedRPCCallsExpectedEndpoints(t *testing.T) {
 		{"SessionService", "UpdateFeatureFlag"}:           2,
 		{"SessionService", "UpsertApprovalRule"}:          3,
 		{"BacklogService", "CreateBacklogItem"}:           5,
-		{"BacklogService", "TransitionBacklogItemStatus"}: 6, // in_progress 1 + review 2 + done 3
+		{"BacklogService", "TransitionBacklogItemStatus"}: 10, // ready 1 + in_progress 2 + review 3 + done 4
 		{"SessionService", "CreateSession"}:               1,
 	}
 	if !reflect.DeepEqual(count, want) {

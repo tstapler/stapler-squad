@@ -355,6 +355,7 @@ test('websiteCiWorkflow_should_SmokeRecordOneClipAgainstItsOwnBinary_When_YamlPa
   const record = ci.jobs.checks.steps.find((step) => step.name === 'Smoke: record the dashboard-lifecycle clip');
   assert.ok(record, 'smoke record step exists');
   assert.match(record.run ?? '', /--only dashboard-lifecycle --smoke/);
+  assert.match(record.run ?? '', /--scenario all/, 'smoke runs the same seeder scenarios as deploy');
   assert.ok(ci.jobs.checks.steps.some((step) => step.run?.includes('go build -o stapler-squad')), 'binary is built from the PR');
   assert.ok(!ci.jobs.checks.steps.some((step) => step.uses?.includes('download-artifact')), 'no 1-day-retention binary download');
 

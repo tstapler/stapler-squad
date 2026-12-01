@@ -5,6 +5,8 @@ go_library(
     name = "backlogsvc",
     srcs = [
         "ac_audit.go",
+        "backlog_item_scope.go",
+        "backlog_item_split.go",
         "backlog_service.go",
         "backlog_service_base_commit.go",
         "backlog_service_chat.go",
@@ -121,6 +123,7 @@ go_test(
         "backlog_gate_operator_bsvc_test.go",
         "backlog_gate_system_bsvc_test.go",
         "backlog_github_rpc_bsvc_test.go",
+        "backlog_item_split_test.go",
         "backlog_manual_nudge_bsvc_test.go",
         "backlog_service_annotate_duplicate_test.go",
         "backlog_service_base_commit_guard_test.go",

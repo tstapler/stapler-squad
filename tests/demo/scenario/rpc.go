@@ -88,9 +88,10 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 func seedBacklog(ctx context.Context, cl Client, items []BacklogItem) error {
 	repo := "/demo/shop/checkout-service"
 	for _, it := range items {
-		req := map[string]any{"title": it.Title, "description": it.Description, "priority": it.Priority, "repoPath": repo}
-		if it.Status != "idea" && it.Status != "" {
-			// The server creates an item with criteria as "ready" and rejects leaving idea without them.
+		// skipTriage: auto-triage would launch an agent and move the item under the seeder.
+		req := map[string]any{"title": it.Title, "description": it.Description, "priority": it.Priority, "repoPath": repo, "skipTriage": true}
+		path := backlogPath(it.Status)
+		if len(path) > 0 {
 			req["skipPlanning"] = true // in_progress needs an approved plan or skip_planning
 			req["acceptanceCriteria"] = []map[string]any{{"index": 0, "text": "Behaviour matches the description", "status": "pending"}}
 		}
@@ -102,13 +103,13 @@ func seedBacklog(ctx context.Context, cl Client, items []BacklogItem) error {
 		if err := cl.Call(ctx, "BacklogService", "CreateBacklogItem", req, &out); err != nil {
 			return err
 		}
-		if it.Status == "idea" || it.Status == "" || it.Status == "ready" {
-			continue
-		}
-		for _, step := range backlogPath(it.Status) {
-			tr := map[string]any{"itemId": out.Item.ID, "targetStatus": step, "overrideReason": "demo seed"}
+		for _, step := range path {
+			tr := map[string]any{"itemId": out.Item.ID, "targetStatus": step}
+			if step == "done" {
+				tr["overrideReason"] = "demo seed" // no review session exists to record a PASS verdict
+			}
 			if err := cl.Call(ctx, "BacklogService", "TransitionBacklogItemStatus", tr, nil); err != nil {
-				return err
+				return fmt.Errorf("move %q to %s: %w", it.Title, step, err)
 			}
 		}
 	}
@@ -141,9 +142,13 @@ func seedAutomation(ctx context.Context, cl Client, b Bundle) error {
 	return nil
 }
 
-// backlogPath lists the statuses to walk from "ready" to target; the workflow graph has no shortcuts.
+// backlogPath lists the statuses to walk from "idea", where every item is created, to target;
+// the workflow graph has no shortcuts.
 func backlogPath(target string) []string {
-	chain := []string{"in_progress", "review", "done"}
+	if target == "" || target == "idea" {
+		return nil
+	}
+	chain := []string{"ready", "in_progress", "review", "done"}
 	for i, s := range chain {
 		if s == target {
 			return chain[:i+1]
