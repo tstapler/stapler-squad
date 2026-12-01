@@ -7,8 +7,8 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/sendkeysguard"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // TestSessionStream_NoDirectSendKeysPlusEnterConcatenation is the
@@ -22,10 +22,10 @@ func TestSessionStream_NoDirectSendKeysPlusEnterConcatenation(t *testing.T) {
 
 // TestSubmitErrToConnectError_MapsErrSubmitNotConfirmedToAborted is the
 // server/services counterpart to server/mcp's TestSubmitErrResult_* — a
-// swallowed submit (session.ErrSubmitNotConfirmed) must surface as a
+// swallowed submit (writelease.ErrSubmitNotConfirmed) must surface as a
 // distinguishable connect error code, not CodeInternal.
 func TestSubmitErrToConnectError_MapsErrSubmitNotConfirmedToAborted(t *testing.T) {
-	err := submitErrToConnectError(instance.ErrSubmitNotConfirmed)
+	err := submitErrToConnectError(writelease.ErrSubmitNotConfirmed)
 	if connect.CodeOf(err) != connect.CodeAborted {
 		t.Errorf("expected CodeAborted, got %v", connect.CodeOf(err))
 	}

@@ -56,6 +56,7 @@ var allowedImports = map[string]map[string]string{
 		modulePrefix + "session/itemlink":                    "item-link ownership resolution",
 		modulePrefix + "session/nudgeoutcomes":               "nudge outcome counter",
 		modulePrefix + "session/workspacepeers":              "workspace peer lister behind list_workspace_peers",
+		modulePrefix + "session/writelease":                  "terminal write lease and pane submit",
 	},
 	"backlogtools": {
 		"connectrpc.com/connect":                   "RPC request/response envelopes",

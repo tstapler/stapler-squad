@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // TerminalService handles GetTerminalSnapshot and WriteToSession RPCs.
@@ -140,24 +141,24 @@ func (ts *TerminalService) WriteToSession(
 			fmt.Errorf("session %q is a background session and is read-only: %w", req.Msg.SessionId, err))
 	}
 
-	// BUG-047: must use session.EnterKeySequence ('\r'), not a bare '\n' —
+	// BUG-047: must use writelease.EnterKeySequence ('\r'), not a bare '\n' —
 	// the Claude Code CLI's raw-mode TUI only recognizes '\r' as submit.
 	// BUG-031: when PressEnter is set, content and the submit keystroke must
-	// travel as two separate SendKeys writes (session.SubmitDriverContent),
+	// travel as two separate SendKeys writes (writelease.SubmitDriverContent),
 	// never concatenated into one. Both branches are timeout-bounded so a
 	// wedged PTY write can't hang this handler indefinitely.
 	//
 	// This handler is the chain's acquirer (Story 5.0): the primitives only
 	// receive the lease and release it in the goroutine that writes.
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 	if !ok {
-		return nil, submitErrToConnectError(instance.ErrLeaseBusy)
+		return nil, submitErrToConnectError(writelease.ErrLeaseBusy)
 	}
 	var err error
 	if req.Msg.PressEnter {
-		err = instance.SubmitContentWithEnter(ctx, inst, lease, req.Msg.Input)
+		err = writelease.SubmitContentWithEnter(ctx, inst, lease, req.Msg.Input)
 	} else {
-		err = instance.SendKeysWithTimeout(ctx, inst, lease, req.Msg.Input, instance.DefaultSendKeysTimeout)
+		err = writelease.SendKeysWithTimeout(ctx, inst, lease, req.Msg.Input, writelease.DefaultSendKeysTimeout)
 	}
 	if err != nil {
 		return nil, submitErrToConnectError(err)
@@ -169,20 +170,20 @@ func (ts *TerminalService) WriteToSession(
 	return connect.NewResponse(&sessionv1.WriteToSessionResponse{Success: true}), nil
 }
 
-// submitErrToConnectError maps an error from session.SubmitContentWithEnter/
+// submitErrToConnectError maps an error from writelease.SubmitContentWithEnter/
 // SendKeysWithTimeout to the matching connect error: ErrSubmitNotConfirmed
 // (BUG-031's swallowed-submit case) becomes CodeAborted, a context deadline
-// becomes CodeDeadlineExceeded, a held write lease (session.ErrLeaseBusy) is a
+// becomes CodeDeadlineExceeded, a held write lease (writelease.ErrLeaseBusy) is a
 // retryable CodeFailedPrecondition, anything else is CodeInternal. Mirrors
 // server/mcp/tools_terminal.go's submitErrResult, which does the same
 // three-way mapping for the MCP error-result shape instead of a connect
 // error.
 func submitErrToConnectError(err error) error {
-	if errors.Is(err, instance.ErrLeaseBusy) {
+	if errors.Is(err, writelease.ErrLeaseBusy) {
 		// Retryable: another writer (a driver key, a steer, a nudge) holds the pane.
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	}
-	if errors.Is(err, instance.ErrSubmitNotConfirmed) {
+	if errors.Is(err, writelease.ErrSubmitNotConfirmed) {
 		return connect.NewError(connect.CodeAborted, err)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {

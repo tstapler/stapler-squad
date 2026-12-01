@@ -19,8 +19,8 @@ go_library(
         "//session/detection/dtypes",
         "//session/dialogpresence",
         "//session/domain",
-        "//session/instance",
         "//session/tymux",
+        "//session/writelease",
     ],
 )
 
@@ -40,14 +40,20 @@ go_test(
         "question_profile_test.go",
         "question_tabbed_sim_test.go",
         "question_tabbed_test.go",
+        "sendkeys_guard_test.go",
     ],
-    data = ["//session/testdata:all"],
+    data = [
+        ":go_sources",  # keep: the send-keys guard parses this package's sources
+        "//session/testdata:all",
+    ],
     embed = [":panereply"],
     deps = [
         "//session/detection/dtypes",
         "//session/domain",
         "//session/instance",
+        "//session/sendkeysguard",
         "//session/tymux",
+        "//session/writelease",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

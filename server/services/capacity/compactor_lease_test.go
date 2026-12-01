@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // recordingPM captures SendKeys traffic and reports one pane change after each
@@ -62,16 +63,16 @@ func TestCapacityMonitorDefaultCompactor_ShouldReturnErrLeaseBusyWithZeroWrites_
 	t.Parallel()
 	pm := &recordingPM{}
 	inst := instance.NewStartedInstanceForTest(t, "compactor-lease", pm)
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	m := NewCapacityMonitor(CapacityMonitorParams{})
-	held, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 
 	err := m.compactor(context.Background(), inst, "/compact")
-	require.ErrorIs(t, err, instance.ErrLeaseBusy)
+	require.ErrorIs(t, err, writelease.ErrLeaseBusy)
 	assert.Empty(t, pm.writes())
 
 	held.Release()
 	require.NoError(t, m.compactor(context.Background(), inst, "/compact"))
-	assert.Equal(t, []string{"/compact", instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{"/compact", writelease.EnterKeySequence}, pm.writes())
 }

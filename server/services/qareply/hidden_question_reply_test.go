@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/panereply"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 const (
@@ -106,7 +107,7 @@ func TestReply_ShouldClaimAuditThenWriteOneDigitOnceAndReportSent_WhenHiddenSess
 	assert.Equal(t, sessionv1.ReplyOutcome_REPLY_OUTCOME_SENT, resp.Outcome)
 	assert.Equal(t, []string{"2"}, e.pm.writes(), "exactly one one-byte write, no Enter")
 	assert.Equal(t, []int{1}, e.pm.probed, "the fsynced requested line was durable when the digit was written, and the result line was not yet")
-	instance.AssertLeaseFree(t, e.inst)
+	writelease.AssertLeaseFree(t, e.inst)
 	assert.EqualValues(t, 1, e.counter("sent"))
 	_, still := e.svc.PendingQuestions().Peek(questionkit.QuestionKey{SessionUUID: e.inst.UUID, QuestionID: e.qid})
 	assert.False(t, still, "the answered question is consumed")
@@ -190,7 +191,7 @@ func TestReply_ShouldReturnDistinctOutcomeWithZeroWrites_WhenFlagOffNotHiddenNoP
 	// Every refusal left the question claimable and released the lease.
 	_, ok := e.svc.PendingQuestions().Peek(questionkit.QuestionKey{SessionUUID: e.inst.UUID, QuestionID: e.qid})
 	assert.True(t, ok)
-	instance.AssertLeaseFree(t, e.inst)
+	writelease.AssertLeaseFree(t, e.inst)
 }
 
 // T-RP-06: one ASCII digit 1..N, never N+1 or N+2.
@@ -300,7 +301,7 @@ func TestReply_ShouldReturnInternalWithZeroWritesAndReleaseTheClaim_WhenPreWrite
 	assert.EqualValues(t, 1, e.counter("audit_failed"))
 	_, ok := e.svc.PendingQuestions().Peek(questionkit.QuestionKey{SessionUUID: e.inst.UUID, QuestionID: e.qid})
 	assert.True(t, ok, "the claim was released: Retry is safe")
-	instance.AssertLeaseFree(t, e.inst)
+	writelease.AssertLeaseFree(t, e.inst)
 
 	// With the sink back, the same reply_id attempts the write again.
 	e.mfs.FailMkdir = nil
@@ -344,7 +345,7 @@ func TestReply_ShouldReturnNotSentAndAllowRetry_WhenTheWriteProvablyWroteNothing
 // T-RP-78: a busy lease is NOT_SENT with zero writes and the claim released.
 func TestReply_ShouldReturnNotSentWithZeroWrites_WhenTheLeaseIsBusy(t *testing.T) {
 	e := newReplyEnv(t)
-	held, ok := e.inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	held, ok := e.inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 	defer held.Release()
 

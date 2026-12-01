@@ -208,6 +208,7 @@ go_library(
         "//session/vnc",
         "//session/workflowengine",
         "//session/workspacepeers",
+        "//session/writelease",
         "//session/wtconsistency",
         "//telemetry",
         "//tools/bzl/ent",

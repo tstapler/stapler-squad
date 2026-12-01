@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 const (
@@ -314,21 +315,21 @@ func (th *terminalHandlers) writeToSession(ctx context.Context, req mcpgo.CallTo
 		return errResult_, nil
 	}
 
-	// BUG-047: must use session.EnterKeySequence ('\r'), not a bare '\n' —
+	// BUG-047: must use writelease.EnterKeySequence ('\r'), not a bare '\n' —
 	// the Claude Code CLI's raw-mode TUI only recognizes '\r' as submit.
 	// BUG-031: content and the submit keystroke must travel as two separate
-	// SendKeys writes (session.SubmitDriverContent), never concatenated into
+	// SendKeys writes (writelease.SubmitDriverContent), never concatenated into
 	// one. Both branches are timeout-bounded so a wedged PTY write can't hang
 	// this handler indefinitely.
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
 	var err error
 	if pressEnter {
-		err = instance.SubmitContentWithEnter(ctx, inst, lease, input)
+		err = writelease.SubmitContentWithEnter(ctx, inst, lease, input)
 	} else {
-		err = instance.SendKeysWithTimeout(ctx, inst, lease, input, instance.DefaultSendKeysTimeout)
+		err = writelease.SendKeysWithTimeout(ctx, inst, lease, input, writelease.DefaultSendKeysTimeout)
 	}
 	if err != nil {
 		return submitErrResult(err, "input"), nil
@@ -346,15 +347,15 @@ const errWriteInProgress = "WRITE_IN_PROGRESS"
 
 // acquireMCPWriteLease is every MCP pane-writing tool's acquirer (Story 5.0):
 // the second return is the retryable busy result when the lease is held.
-func acquireMCPWriteLease(inst *instance.Instance, writer string) (*instance.HeldLease, *mcpgo.CallToolResult) {
+func acquireMCPWriteLease(inst *instance.Instance, writer string) (*writelease.HeldLease, *mcpgo.CallToolResult) {
 	lease, ok := inst.TryTerminalWriteLease(writer)
 	if !ok {
-		return nil, mcpkit.ErrResult(errWriteInProgress, instance.ErrLeaseBusy.Error(), "Retry in a few seconds")
+		return nil, mcpkit.ErrResult(errWriteInProgress, writelease.ErrLeaseBusy.Error(), "Retry in a few seconds")
 	}
 	return lease, nil
 }
 
-// submitErrResult maps an error from session.SubmitContentWithEnter/
+// submitErrResult maps an error from writelease.SubmitContentWithEnter/
 // SendKeysWithTimeout to the
 // matching MCP error result, shared by writeToSession, runCommand, and
 // steerSession: ErrSubmitNotConfirmed (BUG-031's swallowed-submit case)
@@ -362,7 +363,7 @@ func acquireMCPWriteLease(inst *instance.Instance, writer string) (*instance.Hel
 // anything else is a generic internal error. noun names what was being sent
 // ("input", "command", "message") for the returned messages.
 func submitErrResult(err error, noun string) *mcpgo.CallToolResult {
-	if errors.Is(err, instance.ErrSubmitNotConfirmed) {
+	if errors.Is(err, writelease.ErrSubmitNotConfirmed) {
 		return mcpkit.ErrResult("SUBMIT_NOT_CONFIRMED", err.Error(),
 			fmt.Sprintf("The session's terminal may not have registered the %s. Retry, or check with read_session_output.", noun))
 	}
@@ -418,7 +419,7 @@ func (th *terminalHandlers) sendControl(_ context.Context, req mcpgo.CallToolReq
 		return errResult_, nil
 	}
 
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
@@ -612,14 +613,14 @@ func (th *terminalHandlers) runCommand(ctx context.Context, req mcpgo.CallToolRe
 		return errResult_, nil
 	}
 
-	// Send the command via session.SubmitContentWithEnter (BUG-031/BUG-047):
+	// Send the command via writelease.SubmitContentWithEnter (BUG-031/BUG-047):
 	// content and the submit keystroke must travel as two separate SendKeys
 	// writes, never concatenated into one.
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
-	if err := instance.SubmitContentWithEnter(ctx, inst, lease, command); err != nil {
+	if err := writelease.SubmitContentWithEnter(ctx, inst, lease, command); err != nil {
 		return submitErrResult(err, "command"), nil
 	}
 
@@ -749,13 +750,13 @@ func (th *terminalHandlers) steerSession(ctx context.Context, req mcpgo.CallTool
 	}
 
 	// Fallback: send via PTY send-keys (interactive sessions or sessions
-	// without UUID), via session.SubmitContentWithEnter (BUG-031) so content
+	// without UUID), via writelease.SubmitContentWithEnter (BUG-031) so content
 	// and the submit keystroke travel as two separate SendKeys writes.
-	lease, busy := acquireMCPWriteLease(inst, instance.LeaseWriterMCP)
+	lease, busy := acquireMCPWriteLease(inst, writelease.LeaseWriterMCP)
 	if busy != nil {
 		return busy, nil
 	}
-	if err := instance.SubmitContentWithEnter(ctx, inst, lease, message); err != nil {
+	if err := writelease.SubmitContentWithEnter(ctx, inst, lease, message); err != nil {
 		return submitErrResult(err, "message"), nil
 	}
 

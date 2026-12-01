@@ -1,9 +1,9 @@
-package instance
-
-// instance_write_lease.go is the per-instance TerminalWriteLease (plan Story
-// 5.0): one exclusive, non-reentrant lease per instance that every automated
-// or unary pane writer holds for the duration of its write, so a driver's
-// answer key, a nudge, a steer and (later) a Reply never interleave bytes.
+// Package writelease owns the per-session terminal write lease (plan Story
+// 5.0) and the pane-submit primitives that consume it. One exclusive,
+// non-reentrant lease per session is held by every automated or unary pane
+// writer for the duration of its write, so a driver's answer key, a nudge, a
+// steer and a Reply never interleave bytes. The session embeds a Slot and
+// implements Holder.
 //
 // The lease is a passed capability. Exactly one function per call chain
 // acquires it (TryTerminalWriteLease / AcquireTerminalWriteLease); the write
@@ -13,6 +13,7 @@ package instance
 // A forced release is deliberately not offered: it would allow exactly the
 // interleave the lease exists to stop (a wedged write is surfaced instead,
 // see ScanWedgedLeases).
+package writelease
 
 import (
 	"context"
@@ -77,21 +78,29 @@ func (f *LeaseFlag) SetEnabled(on bool) { f.off.Store(!on) }
 // injected with SetLeaseFlag.
 var DefaultLeaseFlag = &LeaseFlag{}
 
-// LeaseOwner is satisfied by *Instance and by the pane fakes in tests, so a
+// Holder is the port a Slot calls back on: the session the slot belongs to.
+type Holder interface {
+	// LeaseSeedUUID is read once, when the slot is first used; "" gets a generated identity.
+	LeaseSeedUUID() string
+	// LeaseSessionTitle names the session in the wedge WARN.
+	LeaseSessionTitle() string
+}
+
+// LeaseOwner is satisfied by *instance.Instance and by the pane fakes in tests, so a
 // primitive can compare a lease's instance with the pane it is about to write.
 type LeaseOwner interface {
 	LeaseOwnerUUID() string
 }
 
-// HeldLease is a held write lease. Only the constructors on *Instance create
+// HeldLease is a held write lease. Only Slot.Try and Slot.Acquire create
 // one; a nil pointer or a zero value is refused by every write primitive.
 type HeldLease struct {
 	owner      string
 	writer     string
 	acquiredAt time.Time
 	id         uint64
-	state      *writeLeaseState // nil for a non-exclusive lease (flag off)
-	inst       *Instance
+	state      *Slot // nil for a non-exclusive lease (flag off)
+	holder     Holder
 	once       sync.Once
 
 	// wedge bookkeeping, guarded by leaseRegistry.mu
@@ -143,34 +152,39 @@ func (l *HeldLease) Check(target LeaseOwner) error {
 	return nil
 }
 
-// writeLeaseState is the per-instance semaphore; the zero value is usable.
-type writeLeaseState struct {
+// Slot is one session's write-lease state, a per-instance semaphore; the zero
+// value is usable. Every method takes the owning session, so a session built
+// without a constructor needs no wiring. A Slot must not be copied after use.
+type Slot struct {
 	once  sync.Once
 	slot  chan struct{} // cap 1: a token in the channel means the lease is held
 	owner string
 	flag  atomic.Pointer[LeaseFlag]
 }
 
-func (i *Instance) leaseState() *writeLeaseState {
-	st := &i.writeLease
+func (st *Slot) init(h Holder) {
 	st.once.Do(func() {
 		st.slot = make(chan struct{}, 1)
-		st.owner = i.UUID
+		st.owner = h.LeaseSeedUUID()
 		if st.owner == "" {
 			st.owner = uuid.NewString()
 		}
 	})
-	return st
 }
 
-// LeaseOwnerUUID is the immutable identity a lease is bound to (the instance
-// UUID, or a generated one for an instance that has none).
-func (i *Instance) LeaseOwnerUUID() string { return i.leaseState().owner }
+// Owner is the immutable identity leases from this slot are bound to.
+func (st *Slot) Owner(h Holder) string {
+	st.init(h)
+	return st.owner
+}
 
-// SetLeaseFlag injects the flag this instance consults (nil restores the default).
-func (i *Instance) SetLeaseFlag(f *LeaseFlag) { i.leaseState().flag.Store(f) }
+// SetFlag injects the flag this slot consults (nil restores the default).
+func (st *Slot) SetFlag(h Holder, f *LeaseFlag) {
+	st.init(h)
+	st.flag.Store(f)
+}
 
-func (st *writeLeaseState) exclusive() bool {
+func (st *Slot) exclusive() bool {
 	f := st.flag.Load()
 	if f == nil {
 		f = DefaultLeaseFlag
@@ -180,45 +194,45 @@ func (st *writeLeaseState) exclusive() bool {
 
 // nonExclusiveLease is what the flag-off path hands out: a valid capability
 // that serializes nothing.
-func (i *Instance) nonExclusiveLease(st *writeLeaseState, writer string) *HeldLease {
-	return &HeldLease{owner: st.owner, writer: normalizeLeaseWriter(writer), inst: i}
+func (st *Slot) nonExclusiveLease(h Holder, writer string) *HeldLease {
+	return &HeldLease{owner: st.owner, writer: normalizeLeaseWriter(writer), holder: h}
 }
 
-func (i *Instance) exclusiveLease(st *writeLeaseState, writer string) *HeldLease {
-	l := i.nonExclusiveLease(st, writer)
+func (st *Slot) exclusiveLease(h Holder, writer string) *HeldLease {
+	l := st.nonExclusiveLease(h, writer)
 	l.state = st
 	l.acquiredAt = time.Now()
 	leaseRegistry.add(l)
 	return l
 }
 
-// TryTerminalWriteLease acquires the lease without waiting. With the
-// terminal_write_lease flag off it always succeeds with a non-exclusive lease
-// (today's behavior: the capability types still work, nothing is serialized).
-func (i *Instance) TryTerminalWriteLease(writer string) (*HeldLease, bool) {
-	st := i.leaseState()
+// Try acquires the lease without waiting. With the terminal_write_lease flag
+// off it always succeeds with a non-exclusive lease (today's behavior: the
+// capability types still work, nothing is serialized).
+func (st *Slot) Try(h Holder, writer string) (*HeldLease, bool) {
+	st.init(h)
 	if !st.exclusive() {
-		return i.nonExclusiveLease(st, writer), true
+		return st.nonExclusiveLease(h, writer), true
 	}
 	select {
 	case st.slot <- struct{}{}:
-		return i.exclusiveLease(st, writer), true
+		return st.exclusiveLease(h, writer), true
 	default:
 		recordLeaseBusy(writer)
 		return nil, false
 	}
 }
 
-// AcquireTerminalWriteLease waits up to maxWait for the lease. It returns
-// ErrLeaseBusy on timeout and ctx.Err() on cancellation.
-func (i *Instance) AcquireTerminalWriteLease(ctx context.Context, writer string, maxWait time.Duration) (*HeldLease, error) {
-	st := i.leaseState()
+// Acquire waits up to maxWait for the lease. It returns ErrLeaseBusy on
+// timeout and ctx.Err() on cancellation.
+func (st *Slot) Acquire(ctx context.Context, h Holder, writer string, maxWait time.Duration) (*HeldLease, error) {
+	st.init(h)
 	if !st.exclusive() {
-		return i.nonExclusiveLease(st, writer), nil
+		return st.nonExclusiveLease(h, writer), nil
 	}
 	select {
 	case st.slot <- struct{}{}:
-		return i.exclusiveLease(st, writer), nil
+		return st.exclusiveLease(h, writer), nil
 	default:
 	}
 	if maxWait <= 0 {
@@ -229,13 +243,17 @@ func (i *Instance) AcquireTerminalWriteLease(ctx context.Context, writer string,
 	defer timer.Stop()
 	select {
 	case st.slot <- struct{}{}:
-		return i.exclusiveLease(st, writer), nil
+		return st.exclusiveLease(h, writer), nil
 	case <-timer.C:
 		recordLeaseBusy(writer)
 		return nil, ErrLeaseBusy
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+type leaseTryer interface {
+	TryTerminalWriteLease(writer string) (*HeldLease, bool)
 }
 
 type leaseTB interface {
@@ -245,7 +263,7 @@ type leaseTB interface {
 
 // AssertLeaseFree ends the test of every acquirer: a leaked lease is a
 // permanent busy, so the lease must be takeable at once on every exit path.
-func AssertLeaseFree(t leaseTB, inst *Instance) {
+func AssertLeaseFree(t leaseTB, inst leaseTryer) {
 	t.Helper()
 	l, ok := inst.TryTerminalWriteLease(LeaseWriterOther)
 	if !ok {
@@ -282,7 +300,7 @@ func (r *leaseRegistryT) remove(l *HeldLease) {
 // WedgedLease is one wedge episode: a single acquisition that outlived
 // LeaseWedgeWarnAfter.
 type WedgedLease struct {
-	Instance      *Instance
+	Holder        Holder
 	Writer        string
 	Held          time.Duration
 	AcquisitionID uint64
@@ -295,7 +313,7 @@ type WedgedLease struct {
 // tray warning. It never releases anything. include restricts the scan to the
 // instances it accepts (nil scans every held lease; a test passes its own
 // instance so a parallel test's lease is never swept up).
-func ScanWedgedLeases(now time.Time, warnAfter time.Duration, include func(*Instance) bool) []WedgedLease {
+func ScanWedgedLeases(now time.Time, warnAfter time.Duration, include func(Holder) bool) []WedgedLease {
 	// include is caller code (it may read instance state), so it runs outside
 	// leaseRegistry.mu: candidates are copied out, filtered, then marked.
 	var candidates []*HeldLease
@@ -310,7 +328,7 @@ func ScanWedgedLeases(now time.Time, warnAfter time.Duration, include func(*Inst
 	if include != nil {
 		kept := candidates[:0]
 		for _, l := range candidates {
-			if include(l.inst) {
+			if include(l.holder) {
 				kept = append(kept, l)
 			}
 		}
@@ -320,7 +338,7 @@ func ScanWedgedLeases(now time.Time, warnAfter time.Duration, include func(*Inst
 	var warns, firsts []WedgedLease
 	leaseRegistry.mu.Lock()
 	for _, l := range candidates {
-		w := WedgedLease{Instance: l.inst, Writer: l.writer, Held: now.Sub(l.acquiredAt), AcquisitionID: l.id}
+		w := WedgedLease{Holder: l.holder, Writer: l.writer, Held: now.Sub(l.acquiredAt), AcquisitionID: l.id}
 		if !l.wedgeSeen {
 			l.wedgeSeen = true
 			firsts = append(firsts, w)
@@ -335,7 +353,7 @@ func ScanWedgedLeases(now time.Time, warnAfter time.Duration, include func(*Inst
 	sort.Slice(warns, func(a, b int) bool { return warns[a].AcquisitionID < warns[b].AcquisitionID })
 	for _, w := range warns {
 		log.Warn("terminal_write_lease_wedged",
-			"writer", w.Writer, "session", w.Instance.Snapshot().Title, "held", w.Held.Round(time.Second))
+			"writer", w.Writer, "session", w.Holder.LeaseSessionTitle(), "held", w.Held.Round(time.Second))
 	}
 	sort.Slice(firsts, func(a, b int) bool { return firsts[a].AcquisitionID < firsts[b].AcquisitionID })
 	return firsts

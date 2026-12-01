@@ -2,10 +2,10 @@
 // BUG-031: a shared checker, callable from any package's tests, that fails
 // if a call site concatenates submitted content and an Enter/carriage-return
 // keystroke into a single write instead of sending them as two separate
-// writes with a settle-wait in between (session.SubmitDriverContent). A
+// writes with a settle-wait in between (writelease.SubmitDriverContent). A
 // single-write submit lands inside Claude Code's Ink-TUI paste-detection
 // window and gets folded into the pasted block instead of registering as
-// submit — see session.SubmitDriverContent's doc comment for the full story.
+// submit — see writelease.SubmitDriverContent's doc comment for the full story.
 //
 // This logic originated as a session-package-only test
 // (TestSessionPackage_NoDirectSendKeysPlusEnterConcatenation); it was
@@ -64,12 +64,12 @@ func CheckNoSingleWriteEnterConcatenation(t reporter, dir string, exemptFiles ..
 			if isEnterConcatBinaryExpr(arg) {
 				pos := fset.Position(call.Pos())
 				t.Errorf("%s: SendKeys(x + EnterKeySequence) single-write concatenation found — "+
-					"this is the BUG-031 pattern; use session.SubmitDriverContent instead", pos)
+					"this is the BUG-031 pattern; use writelease.SubmitDriverContent instead", pos)
 			}
 			if isBuildSubmittableInputCall(arg) {
 				pos := fset.Position(call.Pos())
 				t.Errorf("%s: SendKeys(BuildSubmittableInput...(...)) single-write concatenation found — "+
-					"this is the BUG-031 pattern; use session.SubmitDriverContent instead", pos)
+					"this is the BUG-031 pattern; use writelease.SubmitDriverContent instead", pos)
 			}
 			return true
 		})
@@ -99,7 +99,8 @@ func CheckNoAppendCarriageReturnConcatenation(t reporter, dir string, exemptFile
 }
 
 // inspectFiles parses every non-test .go file in dir (other than those named
-// in exemptFiles) and invokes visit once per file.
+// in exemptFiles) and invokes visit once per file. Parsing no file is a
+// failure: a sandbox without the sources must not read as a clean package.
 func inspectFiles(t reporter, dir string, exemptFiles []string, visit func(*token.FileSet, *ast.File)) {
 	t.Helper()
 	exempt := make(map[string]bool, len(exemptFiles))
@@ -113,6 +114,7 @@ func inspectFiles(t reporter, dir string, exemptFiles []string, visit func(*toke
 	}
 
 	fset := token.NewFileSet()
+	parsed := 0
 	for _, path := range matches {
 		base := filepath.Base(path)
 		if exempt[base] || isGoTestFileName(base) {
@@ -123,7 +125,11 @@ func inspectFiles(t reporter, dir string, exemptFiles []string, visit func(*toke
 		if parseErr != nil {
 			t.Fatalf("parse %s: %v", path, parseErr)
 		}
+		parsed++
 		visit(fset, file)
+	}
+	if parsed == 0 {
+		t.Fatalf("no non-test .go files to scan in %s (under Bazel, add the sources to the test's data)", dir)
 	}
 }
 
@@ -209,9 +215,9 @@ func isEnterConcatBinaryExpr(e ast.Expr) bool {
 }
 
 // isEnterKeySequenceRef matches a reference to EnterKeySequence whether
-// written as the bare identifier (inside the session package itself) or
-// package-qualified (session.EnterKeySequence, as every call site outside
-// the session package must write it).
+// written as the bare identifier (inside package writelease itself) or
+// package-qualified (writelease.EnterKeySequence, as every call site outside
+// package writelease must write it).
 func isEnterKeySequenceRef(e ast.Expr) bool {
 	switch expr := e.(type) {
 	case *ast.Ident:

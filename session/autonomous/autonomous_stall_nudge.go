@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 	"time"
 )
 
@@ -34,8 +35,8 @@ var (
 type nudgeSeams struct {
 	settleWindow time.Duration
 	poll         time.Duration
-	tryLease     func(writer string) (*instance.HeldLease, bool)
-	submit       func(ctx context.Context, inst instance.PaneSubmitter, lease *instance.HeldLease, content string, pollInterval, maxWait time.Duration) error
+	tryLease     func(writer string) (*writelease.HeldLease, bool)
+	submit       func(ctx context.Context, inst writelease.PaneSubmitter, lease *writelease.HeldLease, content string, pollInterval, maxWait time.Duration) error
 }
 
 // NudgeStalledAutonomousSession types autonomousStallNudgeText into inst after
@@ -51,7 +52,7 @@ func NudgeStalledAutonomousSession(ctx context.Context, inst *instance.Instance,
 		settleWindow: nudgeIdleSettleWindow,
 		poll:         nudgeIdleSettlePollInterval,
 		tryLease:     inst.TryTerminalWriteLease,
-		submit:       instance.SubmitDriverContent,
+		submit:       writelease.SubmitDriverContent,
 	})
 }
 
@@ -70,9 +71,9 @@ func nudgeStalledWith(ctx context.Context, inst *instance.Instance, claim func()
 		return fmt.Errorf("nudge cancelled before taking the write lease: %w", err)
 	}
 
-	lease, ok := s.tryLease(instance.LeaseWriterNudge)
+	lease, ok := s.tryLease(writelease.LeaseWriterNudge)
 	if !ok {
-		return instance.ErrLeaseBusy
+		return writelease.ErrLeaseBusy
 	}
 	if err := ctx.Err(); err != nil {
 		lease.Release()
@@ -94,7 +95,7 @@ func nudgeStalledWith(ctx context.Context, inst *instance.Instance, claim func()
 	}
 
 	// submit owns the lease from here and releases it on every path.
-	if err := s.submit(ctx, inst, lease, autonomousStallNudgeText, instance.DefaultPaneSettlePollInterval, instance.DefaultPaneSettleMaxWait); err != nil {
+	if err := s.submit(ctx, inst, lease, autonomousStallNudgeText, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrNudgeSubmitUncertain, err)
 	}
 	return nil

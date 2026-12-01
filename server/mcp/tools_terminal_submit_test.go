@@ -12,10 +12,11 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // recordingPM captures SendKeys traffic and reports one pane change after each
-// write, so session.SubmitDriverContent's settle/confirm polls succeed.
+// write, so writelease.SubmitDriverContent's settle/confirm polls succeed.
 type recordingPM struct {
 	instance.ProcessManager
 	mu      sync.Mutex
@@ -76,7 +77,7 @@ func TestWriteToSession_PressEnter_SendsContentThenBareEnter(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
-	assert.Equal(t, []string{longInput, instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{longInput, writelease.EnterKeySequence}, pm.writes())
 }
 
 func TestWriteToSession_PressEnterFalse_SendsSingleWriteWithoutEnter(t *testing.T) {
@@ -98,7 +99,7 @@ func TestRunCommand_SendsCommandThenBareEnter(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	assert.Equal(t, true, mcptest.ParseResult(t, res)["success"])
-	assert.Equal(t, []string{"echo " + longInput[:200], instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{"echo " + longInput[:200], writelease.EnterKeySequence}, pm.writes())
 }
 
 func TestSteerSession_PTYFallback_SendsMessageThenBareEnter(t *testing.T) {
@@ -111,7 +112,7 @@ func TestSteerSession_PTYFallback_SendsMessageThenBareEnter(t *testing.T) {
 	m := mcptest.ParseResult(t, res)
 	assert.Equal(t, true, m["success"])
 	assert.Equal(t, "send_keys", m["method"])
-	assert.Equal(t, []string{longInput, instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{longInput, writelease.EnterKeySequence}, pm.writes())
 }
 
 // CapturePaneContent reports no capture so submit confirmation falls back to HasUpdated.

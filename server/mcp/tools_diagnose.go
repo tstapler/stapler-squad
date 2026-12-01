@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/itemlink"
 	"github.com/tstapler/stapler-squad/session/nudgeoutcomes"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // diagnoseHandlers implements the Diagnose & Nudge MCP tools (backlog item
@@ -433,7 +434,7 @@ func (dh *diagnoseHandlers) resolveNudgeTarget(ctx context.Context, a nudgeSessi
 // nudge attempt, so a busy lease (a driver key, a steer) never consumes the
 // attempt and the diagnostic agent may retry (Story 5.0).
 func (dh *diagnoseHandlers) writeNudge(ctx context.Context, callerUUID string, target *instance.Instance, message string) *mcpgo.CallToolResult {
-	lease, busy := acquireMCPWriteLease(target, instance.LeaseWriterNudge)
+	lease, busy := acquireMCPWriteLease(target, writelease.LeaseWriterNudge)
 	if busy != nil {
 		return busy
 	}
@@ -441,7 +442,7 @@ func (dh *diagnoseHandlers) writeNudge(ctx context.Context, callerUUID string, t
 		lease.Release()
 		return errRes
 	}
-	if submitErr := instance.SubmitContentWithEnter(ctx, target, lease, message); submitErr != nil {
+	if submitErr := writelease.SubmitContentWithEnter(ctx, target, lease, message); submitErr != nil {
 		recordDiagnoseWriteFailure(target, submitErr)
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("nudge write failed: %v", submitErr), "")
 	}

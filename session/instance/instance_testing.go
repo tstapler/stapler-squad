@@ -224,9 +224,6 @@ func (i *Instance) InstanceLockFreeForTest() bool {
 	return false
 }
 
-// AcquiredAtForTest returns when the lease was granted.
-func (l *HeldLease) AcquiredAtForTest() time.Time { return l.acquiredAt }
-
 // ContextErrForTest returns the actor context's error, non-nil once the actor was stopped.
 func (l *LiveInstance) ContextErrForTest() error { return l.ctx.Err() }
 

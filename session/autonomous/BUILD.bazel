@@ -28,6 +28,7 @@ go_library(
         "//session/instance",
         "//session/scrollback",
         "//session/tmux",
+        "//session/writelease",
         "@com_github_linkdata_deadlock//:deadlock",
     ],
 )
@@ -53,7 +54,9 @@ go_test(
         "nudge_gate_settle_window_test.go",
         "nudge_gate_wiring_test.go",
         "review_transcript_test.go",
+        "sendkeys_guard_test.go",
     ],
+    data = [":go_sources"],  # keep: the send-keys guard parses this package's sources
     embed = [":autonomous"],
     deps = [
         "//session",
@@ -69,7 +72,9 @@ go_test(
         "//session/internal/sessiontest",
         "//session/procbackend",
         "//session/scrollback",
+        "//session/sendkeysguard",
         "//session/tmux",
+        "//session/writelease",
         "@com_github_google_uuid//:uuid",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

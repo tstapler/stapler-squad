@@ -287,6 +287,22 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/instance
             - github.com/tstapler/stapler-squad/session/tmux
+        # session/writelease owns the per-session terminal write lease and the pane-submit primitives; the
+        # session hands itself in through the Holder port, so it never imports session/instance or server.
+        isolate_writelease:
+          list-mode: strict
+          files:
+            - "**/session/writelease/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - go.opentelemetry.io/otel/attribute
+            - go.opentelemetry.io/otel/metric
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/telemetry$
         # session/sshtransport is the SSH implementation of session/tmux's CommandRunner and
         # RemotePtyFactory seams: it imports only that package, never session, github or server.
         isolate_sshtransport:
@@ -642,6 +658,7 @@ linters:
             - github.com/tstapler/stapler-squad/server/services/questionkit
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/writelease
             - github.com/tstapler/stapler-squad/session/panereply
             - github.com/tstapler/stapler-squad/session/tmux
         # server/services/contentsearch greps a session worktree for the SearchContent stream (admission caps,
@@ -852,6 +869,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/headless
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/writelease$
             - github.com/tstapler/stapler-squad/session/nudgeoutcomes
         # server/services/workflowrpc, reviewqueuerpc, checkpointrpc and wakerpc are RPC handlers the hub
         # or server builds; none imports the services hub or each other.
@@ -1036,6 +1054,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/dbpool
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/writelease$
             - github.com/tstapler/stapler-squad/session/tokens
         isolate_julesrpc:
           list-mode: strict
@@ -1217,6 +1236,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/external$
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/writelease$
             - github.com/tstapler/stapler-squad/session/markerstore$
             - github.com/tstapler/stapler-squad/session/sshremote$
             - github.com/tstapler/stapler-squad/session/tmux$
@@ -1418,6 +1438,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git
             - github.com/tstapler/stapler-squad/session/hostclaim
             - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/writelease
             - github.com/tstapler/stapler-squad/session/itemlink
             - github.com/tstapler/stapler-squad/session/nudgeoutcomes
             - github.com/tstapler/stapler-squad/session/workspacepeers
