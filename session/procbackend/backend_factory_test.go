@@ -15,7 +15,7 @@ import (
 )
 
 // Epic 2.1 Story 2.1.3 / Task 2.1.3d: ProcessManagerOptions.Backend is an explicit
-// per-call override, checked ahead of the process-wide global (getSelectedBackend),
+// per-call override, checked ahead of the process-wide global (GetSelectedBackend),
 // so one session can select BackendTymux without affecting any other concurrent
 // session that leaves opts.Backend unset. See backend_factory.go's NewProcessManager
 // doc comment for the full precedence chain.

@@ -132,7 +132,7 @@ var (
 	_ ExecutionTarget = RemoteExecutionTarget{}
 )
 
-// locationFor builds the git RepoLocation for path on t. A remote target yields a Remote that
+// LocationFor builds the git RepoLocation for path on t. A remote target yields a Remote that
 // carries t.Runner() itself (the identical value, not a copy), so the backend runs git through
 // the SSH runner this target dialed and can never fall back to a local run.
 func LocationFor(t ExecutionTarget, path string) backend.RepoLocation {

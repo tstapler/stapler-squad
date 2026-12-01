@@ -1,6 +1,6 @@
-package backlogsvc
+package steer
 
-// backlog_service_verdict_steer.go — delivers a recorded review verdict to the
+// verdict_steer.go — delivers a recorded review verdict to the
 // item's live work session as a steer, so the session can end its turn after
 // request_review instead of polling (wait_for_backlog_event / ScheduleWakeup),
 // where every wake re-reads the whole context and can pay a prompt-cache
@@ -34,13 +34,14 @@ const (
 // StartVerdictSteering subscribes to backlog events and steers the item's live
 // work session whenever a review verdict is recorded. No-op without an event
 // bus or steerer; stops with the service's shutdown context.
-func (s *BacklogService) StartVerdictSteering() {
-	if s.eventBus == nil || s.sessionSteerer == nil {
+func (s *DeliveryHandlers) StartVerdictSteering() {
+	bus := s.eventBus()
+	if bus == nil || s.sessionSteerer == nil {
 		return
 	}
-	ch, subID := s.eventBus.Subscribe(s.shutdownCtx)
+	ch, subID := bus.Subscribe(s.shutdownCtx)
 	go func() {
-		defer s.eventBus.Unsubscribe(subID)
+		defer bus.Unsubscribe(subID)
 		for {
 			select {
 			case <-s.shutdownCtx.Done():
@@ -60,7 +61,7 @@ func (s *BacklogService) StartVerdictSteering() {
 // dispatchVerdictSteer drops a repeat of the verdict already being (or already
 // was) delivered for the item and lets a newer verdict supersede an older
 // waiting one. Keeps one entry per item.
-func (s *BacklogService) dispatchVerdictSteer(p *events.BacklogItemEventPayload) {
+func (s *DeliveryHandlers) dispatchVerdictSteer(p *events.BacklogItemEventPayload) {
 	key := verdictSteerKey(p.Verdict)
 	if prev, ok := s.verdictSteerLatest.Load(p.Item.ID); ok && prev == key {
 		return
@@ -90,7 +91,7 @@ func verdictRecordedPayload(evt *events.Event) *events.BacklogItemEventPayload {
 
 // steerWorkSessionWithVerdict is a no-op when the item has no live work
 // session (e.g. it already exited and the lifecycle listener handles it).
-func (s *BacklogService) steerWorkSessionWithVerdict(ctx context.Context, p *events.BacklogItemEventPayload, key string) {
+func (s *DeliveryHandlers) steerWorkSessionWithVerdict(ctx context.Context, p *events.BacklogItemEventPayload, key string) {
 	itemID, itemTitle := p.Item.ID, p.Item.Title
 	sessions, err := s.storage.ListItemSessions(ctx, itemID)
 	if err != nil {
@@ -137,7 +138,7 @@ func (s *BacklogService) steerWorkSessionWithVerdict(ctx context.Context, p *eve
 	s.resolveVerdictUndeliveredLogged(ctx, itemID)
 }
 
-func (s *BacklogService) waitForSteerReady(ctx context.Context, sessionUUID string) bool {
+func (s *DeliveryHandlers) waitForSteerReady(ctx context.Context, sessionUUID string) bool {
 	poll, timeout := s.verdictSteerPollInterval, s.verdictSteerReadyTimeout
 	if poll <= 0 {
 		poll = defaultVerdictSteerPollInterval
@@ -184,17 +185,17 @@ func buildVerdictSteerMessage(itemID string, v *backlogdto.ReviewVerdictData) st
 // construction, currently in review (see dispatchVerdictSteer's caller,
 // BacklogChangeVerdictRecorded) — mirroring notifyIfActiveWorkSessionStale's
 // identical literal-constant precedent.
-func (s *BacklogService) notifyVerdictSteerFailed(ctx context.Context, itemID, itemTitle, sessionUUID, reason string) {
+func (s *DeliveryHandlers) notifyVerdictSteerFailed(ctx context.Context, itemID, itemTitle, sessionUUID, reason string) {
 	if s.storage != nil {
 		if _, err := s.storage.MarkStuck(ctx, itemID, domain.StuckReasonVerdictUndelivered, domain.BacklogStatusReview,
 			fmt.Sprintf("session %s did not receive its review verdict (%s)", sessionUUID, reason)); err != nil {
 			log.WarningLog().Printf("[VerdictSteer] MarkStuck(verdict_undelivered) item=%s: %v", itemID, err)
 		}
 	}
-	if s.eventBus == nil {
+	if s.eventBus() == nil {
 		return
 	}
-	s.eventBus.Publish(events.NewNotificationEvent(
+	s.eventBus().Publish(events.NewNotificationEvent(
 		itemID, "", uuid.New().String(),
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
 		notify.DerivePriority(false, true),
@@ -208,7 +209,7 @@ func (s *BacklogService) notifyVerdictSteerFailed(ctx context.Context, itemID, i
 // row for itemID once a verdict is actually steered into the work session,
 // logging (not returning) any storage error — mirrors
 // resolveSteerFailedLogged's shape for the PR-fix-steer sibling reason.
-func (s *BacklogService) resolveVerdictUndeliveredLogged(ctx context.Context, itemID string) {
+func (s *DeliveryHandlers) resolveVerdictUndeliveredLogged(ctx context.Context, itemID string) {
 	if s.storage == nil {
 		return
 	}

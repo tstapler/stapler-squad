@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/itemsessions"
 	"github.com/tstapler/stapler-squad/server/services/notify"
@@ -1529,19 +1530,6 @@ func (s *BacklogService) resolveRespawnBlockedActiveLogged(ctx context.Context, 
 	}
 }
 
-// resolveSteerFailedLogged clears an open StuckReasonSteerFailed row for
-// itemID, logging (not returning) any storage error. Mirrors
-// resolveRespawnBlockedActiveLogged for the opposite direction of "at most
-// one of {SteerFailed, RespawnBlockedActive} open at a time."
-func (s *BacklogService) resolveSteerFailedLogged(ctx context.Context, caller, itemID string) {
-	if s.storage == nil {
-		return
-	}
-	if _, err := s.storage.ResolveStuck(ctx, itemID, domain.StuckReasonSteerFailed); err != nil {
-		log.Warn(fmt.Sprintf("[%s] ResolveStuck(steer_failed) failed", caller), "item", itemID, "error", err)
-	}
-}
-
 // notifyIfActiveWorkSessionStale closes the "zero operator signal" half of a
 // live gap: AutoReopenAfterFailedReview's hasActiveWorkSession guard treats
 // any work session with EndedAt == nil as "in flight" and skips reopening
@@ -1928,7 +1916,7 @@ func (s *BacklogService) AutoReopenAfterFailedReview(ctx context.Context, itemID
 	// environmental, wrong branch, or a proposed waiver) goes to the owner, not another round.
 	if verdictErr == nil && len(recentVerdicts) > 0 {
 		if criteria, parseErr := domain.ParseAcCriteria(item.AcceptanceCriteria); parseErr == nil {
-			if flagged := flaggedForOwner(recentVerdicts[0].PerCriterion, criteria); len(flagged) > 0 && s.escalateVerdictToOwner(ctx, item, flagged) {
+			if flagged := steer.FlaggedForOwner(recentVerdicts[0].PerCriterion, criteria); len(flagged) > 0 && s.EscalateVerdictToOwner(ctx, item, flagged) {
 				return nil
 			}
 		}
@@ -2272,7 +2260,7 @@ func (s *BacklogService) HasActiveWorkSession(ctx context.Context, itemID string
 // in_progress and spawns a new autonomous work session pre-loaded with the
 // CI/review failure context so the agent can fix and push; when a work
 // session is already active, it instead steers that session with the same
-// fixContext (see steerActiveSessionForPRFix) rather than spawning a
+// fixContext (see SteerActiveSessionForPRFix) rather than spawning a
 // duplicate.
 func (s *BacklogService) AutoReopenForPRFix(ctx context.Context, itemID string, fixContext string) error {
 	return s.autoReopenForPRFix(ctx, itemID, fixContext, nil)
@@ -2328,7 +2316,7 @@ func (s *BacklogService) autoReopenForPRFix(ctx context.Context, itemID string, 
 		active = knownActive
 	}
 	if active != nil {
-		s.steerActiveSessionForPRFix(ctx, itemID, item.Title, domain.BacklogStatus(item.Status), active, fixContext)
+		s.SteerActiveSessionForPRFix(ctx, itemID, item.Title, domain.BacklogStatus(item.Status), active, fixContext)
 		return nil
 	}
 	s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)

@@ -45,7 +45,7 @@ func ResolveSessionBackendForTitle(cfg *config.Config, title string, requestOver
 	return ResolveSessionBackend(cfg, tmux.NewSessionName(title, tmux.TmuxPrefix).String(), requestOverride)
 }
 
-// getSelectedBackend resolves the process-wide default backend live, on
+// GetSelectedBackend resolves the process-wide default backend live, on
 // every call — no process restart required to change it. cfg.ProcessManagerBackend
 // (hand-editable in config.json) or the "tymux" feature flag
 // (config.EffectiveTymuxEnabled, live-settable via SetTymuxGlobalOverride)
@@ -56,7 +56,7 @@ func GetSelectedBackend() domain.ProcessManagerBackend {
 	return selectedBackendFromConfig(config.LoadConfig())
 }
 
-// selectedBackendFromConfig is getSelectedBackend's pure core over an
+// selectedBackendFromConfig is GetSelectedBackend's pure core over an
 // already-loaded config.
 func selectedBackendFromConfig(cfg *config.Config) domain.ProcessManagerBackend {
 	backend := domain.ProcessManagerBackend(cfg.ProcessManagerBackend)

@@ -1184,7 +1184,7 @@ func (h *ConnectRPCWebSocketHandler) streamTerminal(stream *connectWebSocketStre
 	}
 	defer releaseView()
 
-	// Shell tabs are independent sibling tmux sessions (see instance_shells.go), not the
+	// Shell tabs are independent sibling tmux sessions (see session/shells), not the
 	// main session's PTY, so they route separately from the main-terminal logic below.
 	if shellID != "" {
 		return h.routeShellStream(stream, instance, sessionID, shellID)

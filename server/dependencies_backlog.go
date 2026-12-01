@@ -434,7 +434,7 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	// reaction, merge-conflict resolution) instead of going straight to the
 	// mechanical pushAndCreatePR backstop. sessionService already satisfies
 	// OneShotShipRunner via RunOneShotForSession — same method
-	// services.PRRunner requires for TriggerShipPR's manual "Ship PR" button
+	// steer.PRRunner requires for TriggerShipPR's manual "Ship PR" button
 	// just above.
 	backlogLifecycleListener.SetOneShotShipRunner(sessionService)
 	// Wire the autonomous-stuck respawner so a work session that hits its turn
