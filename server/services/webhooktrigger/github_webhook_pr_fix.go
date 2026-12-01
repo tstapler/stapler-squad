@@ -611,6 +611,10 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	// From here on the delivery is verified, so rows are keyed on the signed body.
+	headerID := deliveryID
+	deliveryID = bodyDeliveryKey(body)
+
 	// CI-budget-exceeded marker filter (Task 4.2.1d/h): only reachable once the
 	// delivery is verified, mirroring the self-actor filter's placement below — an
 	// unauthenticated request can never trigger a GitHub API lookup. Skipped entirely
@@ -661,12 +665,12 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 	// Delivery-level dedup (AC0) — see ExistsByDeliveryID's doc comment for why this
 	// can't reuse claimTriggerFireEvent's unique-index claim. A lookup failure fails
 	// open rather than blocking a legitimate delivery.
-	if deliveryID != "" && h.fireEvents != nil {
+	if h.fireEvents != nil {
 		duplicate, dupErr := h.fireEvents.ExistsByDeliveryID(ctx, deliveryID)
 		if dupErr != nil {
 			log.Warn("[GitHubWebhookHandler] delivery-dedup check failed, proceeding without dedup", "delivery_id", deliveryID, "err", dupErr)
 		} else if duplicate {
-			log.Info("[GitHubWebhookHandler] duplicate delivery, skipping reprocessing", "delivery_id", deliveryID, "event_type", eventType)
+			log.Info("[GitHubWebhookHandler] duplicate delivery, skipping reprocessing", "delivery_id", headerID, "dedup_key", deliveryID, "event_type", eventType)
 			w.WriteHeader(http.StatusOK)
 			return
 		}

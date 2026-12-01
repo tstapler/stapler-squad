@@ -193,8 +193,9 @@ const claudeSettingsDenyPriorityOffset = 750
 //   - "Bash"           -- match any Bash invocation
 //   - "Bash(git log*)" -- match Bash where command starts with "git log"
 //   - "Read"           -- match any Read invocation
+//   - "Read(./x/**)"   -- file tools match by target path, see applyFileRule
 //
-// Glob wildcards (*) are converted to regex (.*).
+// Command glob wildcards (*) are converted to regex (.*).
 func claudeAllowsToRules(allows []string, basePriority int, label string) []classifier.Rule {
 	return claudePatternsToRules(allows, basePriority, label, "claude-settings",
 		classifier.AutoAllow, classifier.RiskLow, "allow", "Allowed")
@@ -228,25 +229,35 @@ func claudePatternsToRules(patterns []string, priority int, label, idPrefix stri
 			Reason:    fmt.Sprintf("%s by Claude settings (%s): %s", verbPast, label, pattern),
 		}
 
-		// Parse "ToolName(commandGlob)" or just "ToolName".
-		if idx := strings.Index(pattern, "("); idx != -1 {
-			toolName := pattern[:idx]
-			glob := strings.TrimSuffix(pattern[idx+1:], ")")
-			rule.ToolName = toolName
-			// Convert glob to regex: escape special chars, then replace * -> .*
-			reStr := globToRegex(glob)
-			re, err := regexp.Compile(reStr)
-			if err != nil {
-				log.Warn("[ClaudeSettings] skipping invalid pattern", "pattern", pattern, "err", err)
-				continue
-			}
-			rule.CommandPattern = re
-		} else {
+		// Parse "ToolName(specifier)" or just "ToolName".
+		idx := strings.Index(pattern, "(")
+		if idx == -1 {
 			rule.ToolName = pattern
+			rules = append(rules, rule)
+			continue
 		}
+		toolName := pattern[:idx]
+		spec := strings.TrimSuffix(pattern[idx+1:], ")")
+		if isFileTool(toolName) {
+			applyFileRule(&rule, toolName, spec, label)
+			rules = append(rules, rule)
+			continue
+		}
+		rule.ToolName = toolName
+		// Convert glob to regex: escape special chars, then replace * -> .*
+		re, err := regexp.Compile(globToRegex(spec))
+		if err != nil {
+			log.Warn("[ClaudeSettings] skipping invalid pattern", "pattern", pattern, "err", err)
+			continue
+		}
+		rule.CommandPattern = re
 		rules = append(rules, rule)
 	}
 	return rules
+}
+
+func toolsPattern(tools []string) *regexp.Regexp {
+	return regexp.MustCompile("(?i)^(" + strings.Join(tools, "|") + ")$")
 }
 
 // globToRegex converts a simple glob pattern to a regex string, anchored at both ends unless

@@ -41,6 +41,7 @@ alias(
 go_test(
     name = "driver_test",
     srcs = [
+        "approval_dialog_tick_test.go",
         "driver_control_test.go",
         "driver_prompt_test.go",
         "driver_stall_loop_test.go",

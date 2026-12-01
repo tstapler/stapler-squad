@@ -5,6 +5,7 @@ go_library(
     name = "claudesettings",
     srcs = [
         "claude_settings_parser.go",
+        "claude_settings_path_rules.go",
         "claude_settings_watcher.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/services/claudesettings",
@@ -12,6 +13,7 @@ go_library(
     deps = [
         "//log",
         "//pkg/classifier",
+        "@com_github_bmatcuk_doublestar_v4//:doublestar",
         "@com_github_fsnotify_fsnotify//:fsnotify",
     ],
 )
@@ -27,6 +29,7 @@ go_test(
     srcs = [
         "claude_settings_golden_test.go",
         "claude_settings_parser_test.go",
+        "claude_settings_path_rules_test.go",
         "claude_settings_pending_test.go",
         "claude_settings_watcher_test.go",
     ],

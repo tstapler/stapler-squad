@@ -100,7 +100,7 @@ func (h *GitHubWebhookHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	deliveryID := r.Header.Get("X-GitHub-Delivery")
+	deliveryID := headerDeliveryID(r.Header.Get("X-GitHub-Delivery"))
 	sigHeader := r.Header.Get("X-Hub-Signature-256")
 
 	payload, body, ok := readAndDecodeWebhookBody(w, r, h.fireEvents, deliveryID, nil)
@@ -165,6 +165,9 @@ func (h *GitHubWebhookHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	dedupKey := bodyDeliveryKey(body)
+	log.Info("[GitHubWebhookHandler] verified push delivery", "delivery_id", deliveryID, "dedup_key", dedupKey)
+
 	var matched []*ent.Workflow
 	for _, wf := range verified {
 		if wf.GithubBranch == branch {
@@ -173,13 +176,13 @@ func (h *GitHubWebhookHandler) Handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if len(matched) == 0 {
-		persistTriggerFireEvent(ctx, h.fireEvents, session.TriggerFireEventInput{Outcome: "no_match", DeliveryID: deliveryID})
+		persistTriggerFireEvent(ctx, h.fireEvents, session.TriggerFireEventInput{Outcome: "no_match", DeliveryID: dedupKey})
 		w.WriteHeader(http.StatusOK)
 		return
 	}
 
 	for _, wf := range matched {
-		claimAndFireTrigger(ctx, h.fireEvents, h.scheduler, wf, deliveryID, payload)
+		claimAndFireTrigger(ctx, h.fireEvents, h.scheduler, wf, dedupKey, payload)
 	}
 
 	w.WriteHeader(http.StatusOK)

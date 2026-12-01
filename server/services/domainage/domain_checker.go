@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +18,12 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 )
 
-// urlPattern matches http/https URLs in shell commands.
-var urlPattern = regexp.MustCompile(`https?://([^\s/'"\\]+)`)
+// urlPattern captures the authority of http/https URLs in shell commands, stopping at
+// the characters that end a URL in shell syntax.
+var urlPattern = regexp.MustCompile("https?://([^\\s/'\"\\\\?#()<>|;&`,]+)")
+
+// privateSuffixes are not delegated in public DNS, so they have no registration date.
+var privateSuffixes = []string{".local", ".localhost", ".localdomain", ".internal", ".lan", ".home.arpa", ".home", ".corp", ".test", ".invalid", ".example"}
 
 // knownSafeHosts are well-known long-established hosts that we skip RDAP lookups for.
 // These are always considered safe from a domain-age perspective.
@@ -55,6 +60,7 @@ type DomainAgeChecker struct {
 	cacheTTL   time.Duration
 	newThresh  time.Duration // how old counts as "new"
 	enabled    bool
+	pending    map[string]bool // domains with a Prefetch in flight
 }
 
 // NewDomainAgeChecker creates a DomainAgeChecker with sensible defaults.
@@ -85,12 +91,14 @@ func ExtractDomainsFromCommand(cmd string) []string {
 
 	for _, m := range matches {
 		host := m[1]
+		host = host[strings.LastIndex(host, "@")+1:] // userinfo is not the host
 		// Strip port number.
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
+		host = strings.TrimRight(host, ".:")
 		// Skip IP addresses — no WHOIS needed.
-		if net.ParseIP(host) != nil {
+		if host == "" || net.ParseIP(strings.Trim(host, "[]")) != nil {
 			continue
 		}
 		// Reduce to eTLD+1 (registered domain).
@@ -109,27 +117,74 @@ func ExtractDomainsFromCommand(cmd string) []string {
 }
 
 // IsNewlyRegistered returns true if the domain was registered within the threshold
-// and the check is enabled. Returns (false, nil) for any lookup failure, to avoid
-// blocking legitimate operations on RDAP outages.
+// and the check is enabled. An error means the age could not be determined; callers
+// must not read it as "established". A domain with no RDAP record is not an error.
 func (d *DomainAgeChecker) IsNewlyRegistered(ctx context.Context, domain string) (bool, error) {
-	if !d.enabled {
+	if d.exempt(domain) {
 		return false, nil
 	}
-	if knownSafeHosts[domain] {
-		return false, nil
+	if strings.ContainsAny(domain, "$`{}*") {
+		return false, fmt.Errorf("domain %q depends on shell expansion", domain)
 	}
 
 	regDate, err := d.lookupRegistrationDate(ctx, domain)
 	if err != nil {
-		// Non-blocking: lookup failures don't cause escalation.
-		return false, nil
+		return false, fmt.Errorf("look up registration date of %q: %w", domain, err)
 	}
-	if regDate.IsZero() {
-		return false, nil
-	}
+	return d.isRecent(regDate), nil
+}
 
-	age := time.Since(regDate)
-	return age < d.newThresh, nil
+// Cached answers from memory only; known is false when a lookup would be needed.
+func (d *DomainAgeChecker) Cached(domain string) (isNew, known bool) {
+	if d.exempt(domain) {
+		return false, true
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	entry, ok := d.cache[domain]
+	if !ok || time.Since(entry.cachedAt) >= d.cacheTTL {
+		return false, false
+	}
+	return !entry.notFound && d.isRecent(entry.registrationDate), true
+}
+
+// Prefetch looks domain up in the background so a later Cached call can answer. At
+// most one lookup per domain runs at a time, bounded by the HTTP client's timeout.
+func (d *DomainAgeChecker) Prefetch(domain string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.pending[domain] {
+		return
+	}
+	if d.pending == nil {
+		d.pending = make(map[string]bool)
+	}
+	d.pending[domain] = true
+	go func() {
+		defer func() {
+			d.mu.Lock()
+			delete(d.pending, domain)
+			d.mu.Unlock()
+		}()
+		if _, err := d.IsNewlyRegistered(context.Background(), domain); err != nil {
+			log.Debug("[DomainAgeChecker] prefetch failed", "domain", domain, "err", err)
+		}
+	}()
+}
+
+// exempt reports whether domain needs no age check at all.
+func (d *DomainAgeChecker) exempt(domain string) bool {
+	if !d.enabled || knownSafeHosts[domain] {
+		return true
+	}
+	if !strings.ContainsAny(domain, ".$`{}*") {
+		return true // single-label names are local
+	}
+	return slices.ContainsFunc(privateSuffixes, func(s string) bool { return strings.HasSuffix(domain, s) })
+}
+
+func (d *DomainAgeChecker) isRecent(registered time.Time) bool {
+	return !registered.IsZero() && time.Since(registered) < d.newThresh
 }
 
 // NewDomainThreshold returns how old a domain must be to be considered "established".

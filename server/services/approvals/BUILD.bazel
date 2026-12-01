@@ -9,6 +9,7 @@ go_library(
         "approval_question.go",
         "approval_service.go",
         "approval_tool_input.go",
+        "domain_check.go",
         "hook_classifier.go",
         "hook_context_cache.go",
         "hook_deduper.go",
@@ -61,6 +62,7 @@ alias(
 go_test(
     name = "approvals_test",
     srcs = [
+        "approval_domain_check_test.go",
         "approval_fail_closed_test.go",
         "approval_handler_gate_test.go",
         "approval_handler_integration_test.go",

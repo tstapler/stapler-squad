@@ -7,22 +7,42 @@ import (
 
 	"github.com/tstapler/stapler-squad/internal/hookipc"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
+	"github.com/tstapler/stapler-squad/server/services/domainage"
 )
 
 // HookClassifier is the classify-only service used by PreToolUse IPC. It does
-// not perform PermissionRequest-only secret/domain/live-session enrichment and
-// never creates a pending approval.
+// not perform PermissionRequest-only secret/live-session enrichment, checks
+// domains from cache only, and never creates a pending approval.
 type HookClassifier struct {
 	policy       classifier.Classifier
 	analytics    ClassificationRecorder
 	contextCache *HookContextCache
 	deduper      *HookDeduper
 	replier      HookReplier
+	domains      *domainage.DomainAgeChecker
 }
 
 // SetHookReplier lets the classifier answer AskUserQuestion hooks from stored
 // answers (ADR-005 rung 1). Call it before serving.
 func (h *HookClassifier) SetHookReplier(r HookReplier) { h.replier = r }
+
+// SetDomainChecker makes a command naming a new or not yet checked domain return
+// "ask" instead of allowing or deferring. Call it before serving.
+func (h *HookClassifier) SetDomainChecker(d *domainage.DomainAgeChecker) { h.domains = d }
+
+// askForDomain replaces any non-deny result when the domain check objects. The
+// "ask" raises a permission prompt, where the PermissionRequest handler repeats the
+// check with time to wait for the lookup.
+func (h *HookClassifier) askForDomain(payload classifier.PermissionRequestPayload, env map[string]string, result classifier.ClassificationResult) (classifier.ClassificationResult, bool) {
+	command, _ := payload.ToolInput["command"].(string)
+	if h.domains == nil || command == "" || result.Decision == classifier.AutoDeny {
+		return result, false
+	}
+	if escalation, ask := cachedDomainEscalation(h.domains, classifier.ExpandEnvVars(command, env)); ask {
+		return escalation, true
+	}
+	return result, false
+}
 
 // SessionUUIDEnv is the variable a hook sends to name the Stapler Squad session
 // it runs in; it is the only context an AskUserQuestion hook needs.
@@ -74,6 +94,14 @@ func (h *HookClassifier) classify(request hookipc.ClassificationEnvelope) (hooki
 	classificationContext.Env = cloneEnvironment(request.Context.Env)
 	result := h.policy.Classify(request.Payload, classificationContext)
 	reply.Output = preToolUseOutput(result)
+	if escalation, ask := h.askForDomain(request.Payload, classificationContext.Env, result); ask {
+		result = escalation
+		reply.Output = &hookipc.HookOutput{HookSpecificOutput: hookipc.HookSpecificOutput{
+			HookEventName:            "PreToolUse",
+			PermissionDecision:       "ask",
+			PermissionDecisionReason: escalation.Reason,
+		}}
+	}
 	if reply.Output == nil {
 		reply.Source = hookipc.DecisionSourceDefer
 	}

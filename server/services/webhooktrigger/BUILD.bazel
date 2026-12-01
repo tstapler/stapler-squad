@@ -41,6 +41,7 @@ go_test(
     name = "webhooktrigger_test",
     srcs = [
         "generic_webhook_handler_test.go",
+        "github_webhook_dedup_test.go",
         "github_webhook_handler_test.go",
         "github_webhook_pr_fix_test.go",
         "github_webhook_provenance_test.go",

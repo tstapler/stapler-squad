@@ -78,12 +78,19 @@ func FormatSecretDenyMessage(patternName string) string {
 // redactedPlaceholder replaces a matched secret span.
 const redactedPlaceholder = "[redacted]"
 
+// privateKeyBlock matches a whole PEM private key, through the end of text if unterminated.
+var privateKeyBlock = regexp.MustCompile(`(?s)-----BEGIN[A-Z ]+PRIVATE KEY-----.*?(?:-----END[A-Z ]+PRIVATE KEY-----|\z)`)
+
 // RedactSecrets replaces every span of text matching a known secret pattern
 // with [redacted] and reports whether anything was replaced. Unlike
 // ScanForSecrets it scans the whole string: it protects stored text, not a
 // hot path.
 func RedactSecrets(text string) (string, bool) {
 	changed := false
+	if privateKeyBlock.MatchString(text) {
+		text = privateKeyBlock.ReplaceAllString(text, redactedPlaceholder)
+		changed = true
+	}
 	for _, p := range secretPatterns {
 		if p.Pattern.MatchString(text) {
 			text = p.Pattern.ReplaceAllString(text, redactedPlaceholder)

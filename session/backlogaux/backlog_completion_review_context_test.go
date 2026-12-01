@@ -10,6 +10,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
+func keepText(s string) string { return s }
+
 func completionTestItem(t *testing.T) *backlogdto.BacklogItemData {
 	t.Helper()
 	acs, err := domain.SerializeAcCriteria([]domain.AcCriterion{
@@ -31,7 +33,7 @@ func TestBuildCompletionReviewContext_should_IncludeAllSections_When_ItemFullyPo
 			PerCriterion: `[{"criterion_index":0,"outcome":"PASS","evidence":"test exists"}]`,
 		}},
 	}
-	out := BuildCompletionReviewContext(completionTestItem(t), sessions)
+	out := BuildCompletionReviewContext(completionTestItem(t), sessions, keepText)
 	for _, want := range []string{"feat: completion reviewer", "Capture learnings.", "fires on done", "never blocks",
 		"triage: use EventBus", "## Review Verdict", "PASS", "all good", "test exists", "feat: add reviewer", "Commits: 3"} {
 		assert.Contains(t, out, want)
@@ -39,16 +41,16 @@ func TestBuildCompletionReviewContext_should_IncludeAllSections_When_ItemFullyPo
 }
 
 func TestBuildCompletionReviewContext_should_OmitVerdictSection_When_NoSessionHasVerdict(t *testing.T) {
-	out := BuildCompletionReviewContext(completionTestItem(t), []backlogdto.ItemSessionSummary{{Role: instance.SessionRoleWork, LastCommitMessage: "x"}})
+	out := BuildCompletionReviewContext(completionTestItem(t), []backlogdto.ItemSessionSummary{{Role: instance.SessionRoleWork, LastCommitMessage: "x"}}, keepText)
 	assert.NotContains(t, out, "Review Verdict")
 	assert.Contains(t, out, "fires on done")
 }
 
 func TestBuildCompletionReviewContext_should_DegradeGracefully_When_DiffDataAndSessionsAbsent(t *testing.T) {
 	item := &backlogdto.BacklogItemData{Title: "only title"}
-	out := BuildCompletionReviewContext(item, nil)
+	out := BuildCompletionReviewContext(item, nil, keepText)
 	assert.Contains(t, out, "only title")
 	assert.NotContains(t, out, "Work Summary")
 	assert.NotContains(t, out, "Triage Notes")
-	assert.Empty(t, BuildCompletionReviewContext(nil, nil))
+	assert.Empty(t, BuildCompletionReviewContext(nil, nil, keepText))
 }
