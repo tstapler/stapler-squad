@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -305,15 +306,15 @@ func TestReviewQueue_SortsByLastActivity(t *testing.T) {
 // with nil storage (no persistence). Safe to use in unit tests.
 func newSimpleTestPoller() *ReviewQueuePoller {
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	return NewReviewQueuePoller(queue, statusMgr, nil)
 }
 
 // newSimpleTestPollerWithManager creates a ReviewQueuePoller and returns the concrete
 // *InstanceStatusManager so tests can register controllers directly.
-func newSimpleTestPollerWithManager() (*ReviewQueuePoller, *instance.InstanceStatusManager) {
+func newSimpleTestPollerWithManager() (*ReviewQueuePoller, *statusmgr.InstanceStatusManager) {
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	return NewReviewQueuePoller(queue, statusMgr, nil), statusMgr
 }
 
@@ -519,7 +520,7 @@ func TestReviewQueuePoller_StartStop(t *testing.T) {
 	t.Parallel()
 	// Use a fast poll interval so the goroutine does minimal work during the test.
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	cfg := DefaultReviewQueuePollerConfig()
 	cfg.PollInterval = 100 * time.Millisecond
 	cfg.ReconcileInterval = 0 // disable reconciliation to avoid tmux calls
@@ -545,7 +546,7 @@ func TestReviewQueuePoller_StartStop(t *testing.T) {
 func TestReviewQueuePoller_Start_Idempotent(t *testing.T) {
 	t.Parallel()
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	cfg := DefaultReviewQueuePollerConfig()
 	cfg.PollInterval = 100 * time.Millisecond
 	cfg.ReconcileInterval = 0
@@ -569,7 +570,7 @@ func TestReviewQueuePoller_Start_Idempotent(t *testing.T) {
 func TestReviewQueuePoller_AcknowledgedSession_RemovedOnNextPoll(t *testing.T) {
 	t.Parallel()
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePollerWithConfig(queue, statusManager, nil, ReviewQueuePollerConfig{
 		StalenessThreshold: 5 * time.Minute,
 		IdleThreshold:      5 * time.Second,
@@ -894,7 +895,7 @@ func BenchmarkCheckSessionsConcurrent(b *testing.B) {
 	for _, n := range []int{1, 5, 10, 20} {
 		b.Run(fmt.Sprintf("sessions-%d", n), func(b *testing.B) {
 			queue := queuepkg.NewReviewQueue()
-			statusMgr := instance.NewInstanceStatusManager()
+			statusMgr := statusmgr.NewInstanceStatusManager()
 			cfg := DefaultReviewQueuePollerConfig()
 			cfg.StalenessThreshold = 1 * time.Minute // ensure all instances are stale
 			rqp := NewReviewQueuePollerWithConfig(queue, statusMgr, nil, cfg)
@@ -1615,7 +1616,7 @@ func TestReviewQueuePoller_WarnArchivedLivePane_ThrottledPerProcess(t *testing.T
 
 func TestFakesForStatusDeterminer_Should_CompileAndRunPollerTests_When_SignatureUpdated(t *testing.T) {
 	t.Parallel()
-	rqp := NewReviewQueuePoller(queuepkg.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	rqp := NewReviewQueuePoller(queuepkg.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	rec := &optsRecordingDeterminer{}
 	rqp.statusDeterminer = rec
 	rqp.checkSession(makeStaleInstance(rqp, "fake-sig"), nil)

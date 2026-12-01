@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionstream"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // streamHandler is built per call.
@@ -39,7 +40,7 @@ func (s *SessionService) streamPorts() sessionstream.Ports {
 		LoadWired:        s.loadInstancesWithWiring,
 		FindInstance:     s.findInstance,
 		ListInstanceData: func() ([]domain.InstanceData, error) { return s.storage.ListInstanceData() },
-		StatusManager:    func() *instance.InstanceStatusManager { return s.statusManager },
+		StatusManager:    func() *statusmgr.InstanceStatusManager { return s.statusManager },
 		Federation:       func() *federation.FederatedSessions { return s.federation },
 	}
 }

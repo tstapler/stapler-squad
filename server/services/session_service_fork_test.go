@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -61,7 +62,7 @@ func setupForkTestFixture(t testing.TB) *forkTestFixture {
 
 	// Wire the ReviewQueuePoller so findInstance() can resolve instances.
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 	// Registered after Shutdown's cleanup so it runs first: any session the test

@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -61,7 +62,7 @@ func TestReviewQueue_UncommittedChangesDetection(t *testing.T) {
 
 	// Create review queue infrastructure
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusManager, nil)
 	poller.AddInstance(inst)
 
@@ -235,7 +236,7 @@ func TestReviewQueue_UncommittedChanges_NoWorktree(t *testing.T) {
 
 	// Create review queue infrastructure
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusManager, nil)
 	poller.AddInstance(inst)
 
@@ -299,7 +300,7 @@ func TestReviewQueue_UncommittedChanges_Integration(t *testing.T) {
 
 	// Create review queue with poller
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	pollerCfg := DefaultReviewQueuePollerConfig()
 	pollerCfg.PollInterval = 100 * time.Millisecond
 	pollerCfg.SlowPollInterval = 100 * time.Millisecond

@@ -1,4 +1,4 @@
-package instance
+package pisession
 
 import (
 	"context"
@@ -220,28 +220,27 @@ func TestPiStatusSource_SessionEventWithEmptyIDDoesNotFireCallback(t *testing.T)
 	}
 }
 
-// TestPiStatusSource_SessionEventPropagatesToInstance is the Instance-level
-// companion to the callback tests above: it wires PiStatusSource's
-// onSessionID callback to a real Instance.SetPiSessionID (as
-// startPiStatusSource does in instance_pi_status.go) and asserts the
-// Instance's piSession.SessionID reflects the observed ID.
-func TestPiStatusSource_SessionEventPropagatesToInstance(t *testing.T) {
-	inst := &Instance{Title: "pi-session-propagation-test", UUID: "sess-pi-session-propagation"}
+// TestPiStatusSource_SessionEventPropagatesToState is the State-level companion
+// to the callback tests above: it wires PiStatusSource's onSessionID callback to
+// a real State.SetSessionID (as State.Start does) and asserts the State's
+// session data reflects the observed ID.
+func TestPiStatusSource_SessionEventPropagatesToState(t *testing.T) {
+	var state State
 
-	src := NewPiStatusSource(inst.Title, nil)
-	src.SetOnSessionIDCallback(inst.SetPiSessionID)
+	src := NewPiStatusSource("pi-session-propagation-test", nil)
+	src.SetOnSessionIDCallback(state.SetSessionID)
 
 	src.handleEvent(PiSessionEvent{Type: "session", ID: "real-pi-uuid-1", Version: 1})
 
-	inst.piSessionMu.Lock()
-	got := inst.piSession
-	inst.piSessionMu.Unlock()
+	state.sessionMu.Lock()
+	got := state.session
+	state.sessionMu.Unlock()
 
 	if got == nil || got.SessionID != "real-pi-uuid-1" {
-		t.Fatalf("inst.piSession = %+v, want SessionID %q", got, "real-pi-uuid-1")
+		t.Fatalf("state.session = %+v, want SessionID %q", got, "real-pi-uuid-1")
 	}
 	if got.LastAttached.IsZero() {
-		t.Errorf("inst.piSession.LastAttached was not set")
+		t.Errorf("state.session.LastAttached was not set")
 	}
 }
 

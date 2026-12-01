@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // newAwaitTestInstance builds a *session.Instance (no tmux/Start()), wraps it
@@ -41,7 +42,7 @@ func newAwaitTestInstance(t *testing.T, poller *session.ReviewQueuePoller, title
 // newAwaitHandler returns a Handler that reads only the live poller, which is
 // all awaiting a creation needs.
 func newAwaitHandler() (*Handler, *session.ReviewQueuePoller) {
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	return New(Deps{FindLive: poller.FindInstance}), poller
 }
 

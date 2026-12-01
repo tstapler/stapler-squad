@@ -38,6 +38,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/prpoller"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -80,7 +81,7 @@ func newNarrowServerDeps(t *testing.T) *server.ServerDependencies {
 	errorRegistry := errorregistry.NewErrorRegistry(storage.GetEntClient(), true)
 	sessionService.SetErrorRegistry(errorRegistry)
 
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueue := sessionService.GetReviewQueueInstance()
 	reviewQueuePoller := session.NewReviewQueuePoller(reviewQueue, statusManager, storage)
 	reviewQueuePoller.SetApprovalProvider(domain.ApprovalMetadataProvider(sessionService.GetApprovalStore()))

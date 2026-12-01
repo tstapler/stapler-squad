@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
@@ -55,7 +56,7 @@ type Deps struct {
 	Registry          func() *registry.Registry
 	Poller            func() *session.ReviewQueuePoller
 	TagPoller         func() *tagpoller.SessionTagClassificationPoller
-	StatusManager     func() *instance.InstanceStatusManager
+	StatusManager     func() *statusmgr.InstanceStatusManager
 	UserPRCache       func() *githubpkg.UserPRCache
 	RemoteStores      func() (*sshremote.KeyStore, *sshremote.KnownHostsStore)
 	PermissionHandler func() sshremote.PermissionRequestHandler

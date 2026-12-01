@@ -25,7 +25,7 @@ const attributeKeyResolvedSessionType = attribute.Key("resolved_session_type")
 // session_creation_worktree_type_mismatch_total's current collected data, or
 // nil if it has no recorded data points yet. Reuses fixturetest.TestPiMetricReader (the
 // single process-lifetime manual reader installed by
-// pi_status_source_metrics_test.go's init() — only the first
+// session/internal/fixturetest's init() — only the first
 // otel.SetMeterProvider call in this test binary wins, per that file's own
 // doc comment), rather than installing a second, competing one.
 func collectWorktreeMismatchMetric(t *testing.T) *metricdata.Metrics {

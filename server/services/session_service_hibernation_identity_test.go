@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 type hibernationIdentityStore struct {
@@ -45,7 +46,7 @@ func newHibernationIdentityFixture(t *testing.T) (*SessionService, *instance.Ins
 	t.Cleanup(bus.Close)
 	reg := registry.NewRegistry(nil, nil)
 	t.Cleanup(reg.Shutdown)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.AddInstance(canonical)
 	svc := &SessionService{
 		storage: store, eventBus: bus, registry: reg, ReviewQueuePoller: poller,

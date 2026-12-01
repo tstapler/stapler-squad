@@ -173,6 +173,17 @@ func TestDestroy_should_StopDisplaysAndRefuseNewDriver_When_Started(t *testing.T
 	assert.ErrorIs(t, err, driverrun.ErrDestroyed)
 }
 
+// Session creation can still be about to start a driver when an unstarted session is deleted.
+func TestDestroy_should_RefuseNewDriver_When_NeverStarted(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "never-started"}
+
+	require.NoError(t, inst.Destroy())
+
+	_, err := inst.Driver().Begin()
+	assert.ErrorIs(t, err, driverrun.ErrDestroyed)
+}
+
 func TestDisplayStateChange_should_NotifyStatusListener_When_ManagerReportsIt(t *testing.T) {
 	t.Parallel()
 	f := newDisplayFixture(t)

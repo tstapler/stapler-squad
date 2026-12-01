@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
@@ -47,7 +48,7 @@ func (s *SessionService) createDeps() sessioncreate.Deps {
 		Registry:      func() *registry.Registry { return s.registry },
 		Poller:        func() *session.ReviewQueuePoller { return s.ReviewQueuePoller },
 		TagPoller:     func() *tagpoller.SessionTagClassificationPoller { return s.sessionTagPoller },
-		StatusManager: func() *instance.InstanceStatusManager { return s.statusManager },
+		StatusManager: func() *statusmgr.InstanceStatusManager { return s.statusManager },
 		UserPRCache:   func() *githubpkg.UserPRCache { return s.userPRCache },
 		RemoteStores: func() (*sshremote.KeyStore, *sshremote.KnownHostsStore) {
 			return s.remoteKeyStore, s.remoteKnownHosts
