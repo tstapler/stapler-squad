@@ -154,7 +154,9 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	if err != nil {
 		if i.SessionType == domain.SessionTypeDirectory {
 			log.Info("no vcs detected, falling back to simple directory change", "path", repoPath)
+			i.mu.Lock()
 			i.Path = repoPath
+			i.mu.Unlock()
 
 			log.Info("stopping tmux session for directory change")
 			if err := killSessionLocked(s); err != nil {
@@ -260,7 +262,10 @@ func (i *Instance) switchRevision(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance branch
+	i.mu.Lock()
 	i.Branch = req.Target
+	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.Unlock()
 
 	return nil
 }
@@ -304,10 +309,13 @@ func (i *Instance) switchWorktree(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance to point to new worktree
+	i.mu.Lock()
 	i.Path = targetWorktree.Path
 	if targetWorktree.Bookmark != "" {
 		i.Branch = targetWorktree.Bookmark
 	}
+	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.Unlock()
 
 	// Try to create GitWorktree wrapper for compatibility
 	if gitWt, err := git.NewGitWorktreeFromExisting(targetWorktree.Path, i.Title); err == nil {
@@ -362,8 +370,11 @@ func (i *Instance) changeDirectory(newDir string) error {
 	}
 
 	// Update instance state
+	i.mu.Lock()
 	i.WorkingDir = absPath
 	i.UpdatedAt = timeNow()
+	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.Unlock()
 
 	log.Info("changed directory", "path", absPath)
 	return nil

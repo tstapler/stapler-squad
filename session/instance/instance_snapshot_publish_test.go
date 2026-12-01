@@ -99,12 +99,12 @@ func TestMarkWorkingDirTrusted_should_NotRace_When_TitleAndProgramChange(t *test
 func TestClaudeSessionAccess_should_NotRace_When_ConversationChanges(t *testing.T) {
 	t.Parallel()
 	for name, access := range map[string]func(*Instance){
-		"ToInstanceData":      func(i *Instance) { _ = i.ToInstanceData().ClaudeSession.Metadata["k"] },
-		"CreateCheckpoint":    func(i *Instance) { _, _ = i.CreateCheckpoint("cp", 0) },
-		"reattachment":        func(i *Instance) { _ = i.handleClaudeSessionReattachment() },
-		"TryExtract":          (*Instance).TryExtractConversationUUID,
-		"GetClaudeSession":    func(i *Instance) { _ = i.GetClaudeSession().ConversationUUID },
-		"clearResumeOnPaused": func(i *Instance) { i.initTmuxSession() },
+		"ToInstanceData":   func(i *Instance) { _ = i.ToInstanceData().ClaudeSession.Metadata["k"] },
+		"CreateCheckpoint": func(i *Instance) { _, _ = i.CreateCheckpoint("cp", 0) },
+		"reattachment":     func(i *Instance) { _ = i.handleClaudeSessionReattachment() },
+		"TryExtract":       (*Instance).TryExtractConversationUUID,
+		"GetClaudeSession": func(i *Instance) { _ = i.GetClaudeSession().ConversationUUID },
+		"initTmuxSession":  func(i *Instance) { i.initTmuxSession() },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

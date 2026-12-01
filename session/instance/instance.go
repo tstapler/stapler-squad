@@ -1214,7 +1214,10 @@ func (i *Instance) HasGitHubPR() bool {
 // SetArtifacts atomically updates the in-memory Artifacts cache.
 func (i *Instance) SetArtifacts(blob *domain.SessionArtifactsBlob) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
+		s.inst.mu.Lock()
+		defer s.inst.mu.Unlock()
 		s.inst.Artifacts = blob
+		s.inst.snapshot.Store(BuildSnapshot(s.inst))
 		return nil
 	})
 }
