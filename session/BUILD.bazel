@@ -179,6 +179,7 @@ go_test(
         "ent_repository_backlog_stuck_test.go",
         "ent_repository_backlog_test.go",
         "ent_repository_backlog_transition_test.go",
+        "ent_repository_epic_queries_test.go",
         "ent_repository_flow_concurrency_test.go",
         "ent_repository_flow_markers_test.go",
         "ent_repository_flow_perf_test.go",

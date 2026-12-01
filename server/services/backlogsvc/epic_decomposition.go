@@ -379,11 +379,11 @@ func (s *BacklogService) recordEpicReplan(ctx context.Context, epicID, reason st
 	}
 	if st := domain.BacklogStatus(epic.Status); st == domain.BacklogStatusDone || st == domain.BacklogStatusArchived {
 		s.evictEpicLock(epicID)
-		return nil, nil // a finished epic is not re-planned
+		return nil, nil //nolint:nilnil // nil epic means nothing to respawn: a finished epic is not re-planned
 	}
 	if epic.PlanVersion >= epicplan.MaxPlanVersion {
 		s.escalateEpicLocked(ctx, epic, "re-plan limit", fmt.Sprintf("The plan has been revised %d times (latest trigger: %s). Continue, or stop and rethink the epic?", epic.PlanVersion, reason))
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil epic means nothing to respawn: the owner decides after the escalation
 	}
 	logJSON, err := epicplan.AppendLog(epic.PlanLog, epicplan.LogEntry{
 		Version: epic.PlanVersion + 1, Reason: reason, ChangedChildren: changedChildren, Timestamp: time.Now().UTC(),
