@@ -99,7 +99,7 @@ describe("focus rings on warning surfaces", () => {
     // primary on warningBg is 2.98:1 in the dark theme, which is why the ring does not use it.
   });
 
-  it.each(["ExpiryBanner.css.ts", "SessionExpiredOverlay.css.ts"])("ux65_should_DrawTheRingWithWarningText_When_%sRead", (file) => {
+  it.each(["ExpiryBanner.css.ts", "sessionBar.css.ts"])("ux65_should_DrawTheRingWithWarningText_When_%sRead", (file) => {
     const source = fs.readFileSync(path.join(COMPONENTS, file), "utf-8");
 
     expect(source).toMatch(/const focusRing = \{ outline: `2px solid \$\{vars\.color\.warningText\}`/);
