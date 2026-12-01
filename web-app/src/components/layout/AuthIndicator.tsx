@@ -1,7 +1,7 @@
 "use client";
 // +feature: auth:header-indicator
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { AlertTriangle, Clock, Lock } from "lucide-react";
@@ -11,7 +11,6 @@ import { SignInCommand } from "@/components/auth/SignInCommand";
 import { useSignOut } from "@/components/auth/useSignOut";
 import { useSessionClockValue } from "@/lib/auth/SessionClockContext";
 import {
-  AUTH_MENU_ID,
   SOON_SECONDS,
   chipTime,
   clockTime,
@@ -25,6 +24,7 @@ import { useAuth } from "@/lib/contexts/AuthContext";
 import { routes } from "@/lib/routes";
 import * as styles from "./AuthIndicator.css";
 
+const FOCUSABLE = "a[href], button:not([disabled]), input:not([disabled]):not([type=hidden]), [tabindex]:not([tabindex='-1'])";
 const STALE_NAME = "connection check failed, showing last known time";
 
 /** Header chip showing how you are signed in and for how long, with a disclosure menu (Account, Sign out). */
@@ -34,6 +34,7 @@ export function AuthIndicator({ variant = "header", compact = false }: { variant
   const { pending, signOut, errorText } = useSignOut();
   const [open, setOpen] = useState(false);
   const [showCommand, setShowCommand] = useState(false);
+  const menuId = useId();
   const wrapperRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -135,7 +136,8 @@ export function AuthIndicator({ variant = "header", compact = false }: { variant
       return;
     }
     if (e.key !== "Tab" || !open || !inDrawer || !panelRef.current) return;
-    const stops = Array.from(panelRef.current.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input, [tabindex]:not([tabindex='-1'])"));
+    const panelEl = panelRef.current;
+    const stops = Array.from(panelEl.querySelectorAll<HTMLElement>(FOCUSABLE));
     const active = document.activeElement;
     if (active === chipRef.current && !e.shiftKey && stops.length > 0) {
       e.preventDefault();
@@ -146,8 +148,10 @@ export function AuthIndicator({ variant = "header", compact = false }: { variant
     } else if (!e.shiftKey && active === stops[stops.length - 1]) {
       e.preventDefault();
       setOpen(false);
-      const all = Array.from(document.querySelectorAll<HTMLElement>("a[href], button:not([disabled]), input, [tabindex]:not([tabindex='-1'])")).filter((n) => !n.closest("[hidden]"));
-      all[all.indexOf(chipRef.current as HTMLElement) + 1]?.focus();
+      const outside = Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((n) => !panelEl.contains(n) && !n.closest("[hidden]"));
+      const next = outside[outside.indexOf(chipRef.current as HTMLElement) + 1];
+      next?.focus();
+      if (!next || document.activeElement !== next) chipRef.current?.focus();
     }
   };
 
@@ -158,7 +162,8 @@ export function AuthIndicator({ variant = "header", compact = false }: { variant
       className={`${styles.chip} ${soon ? styles.chipWarning : ""}`}
       aria-label={name}
       aria-expanded={open}
-      aria-controls={AUTH_MENU_ID}
+      aria-controls={menuId}
+      data-auth-chip=""
       onClick={() => setOpen((o) => !o)}
     >
       {/* analytics-exempt */}
@@ -172,7 +177,7 @@ export function AuthIndicator({ variant = "header", compact = false }: { variant
   const panel = (
     <div
       ref={panelRef}
-      id={AUTH_MENU_ID}
+      id={menuId}
       role="group"
       aria-label="Session"
       className={`${styles.panel} ${inDrawer ? `${styles.panelFixed} ${styles.drawerVars}` : ""}`}

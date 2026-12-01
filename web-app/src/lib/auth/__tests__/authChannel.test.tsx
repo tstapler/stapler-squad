@@ -41,7 +41,7 @@ function Tab({ id }: { id: string }) {
   return (
     <>
       <output data-testid={`state-${id}`}>{authenticated ? "in" : "out"}</output>
-      <button type="button" onClick={() => void logout()}>{`sign out ${id}`}</button>
+      <button type="button" onClick={() => void logout()}>{/* analytics-exempt */}{`sign out ${id}`}</button>
     </>
   );
 }

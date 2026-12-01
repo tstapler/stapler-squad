@@ -114,6 +114,7 @@ export function DrawerNav() {
         aria-expanded={isDrawerOpen}
         title={isDrawerOpen ? "Collapse navigation" : "Expand navigation"}
       >
+        {/* analytics-exempt */}
         <span aria-hidden="true">
           {isDrawerOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
         </span>

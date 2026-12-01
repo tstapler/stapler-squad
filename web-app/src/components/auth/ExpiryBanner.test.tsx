@@ -95,7 +95,7 @@ describe("ExpiryBanner", () => {
   it("ux40_should_MoveFocusToChip_When_DismissHadFocus", () => {
     render(
       <>
-        <button type="button" aria-controls="auth-menu">chip</button>
+        <button type="button" data-auth-chip>chip</button>
         <Banner />
       </>,
     );
