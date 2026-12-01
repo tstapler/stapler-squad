@@ -54,7 +54,7 @@ func newHibernationIdentityFixture(t *testing.T) (*SessionService, *instance.Ins
 	release := instance.HoldHibernationTeardownForTest(t, canonical)
 	t.Cleanup(func() {
 		canonical.ForceStatus(domain.Stopped)
-		instance.StopSessionDriver(canonical)
+		canonical.Driver().Stop()
 		release()
 		instance.JoinHibernation(canonical)
 	})

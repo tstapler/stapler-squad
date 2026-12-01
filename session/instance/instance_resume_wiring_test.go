@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/restartguard"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -35,7 +36,9 @@ func TestStartController_should_ClearConversation_When_PTYExitTailReportsStaleRe
 	inst.started.Store(true)
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "dead-uuid"}
 	// The recovery's restart is refused at once, so the test never launches anything.
-	inst.restartStormUntil = time.Now().Add(time.Hour)
+	for range restartguard.Threshold {
+		inst.restartGuard.Track(func() string { return inst.Title })
+	}
 	require.NoError(t, inst.StartController())
 	t.Cleanup(inst.StopController)
 

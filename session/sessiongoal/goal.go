@@ -1,9 +1,14 @@
-package instance
+// Package sessiongoal holds a session's goal and task tree, and the cached copy a live
+// session serves. session/instance holds a State by value and hands it out from Goal().
+// It never imports session/instance or server.
+package sessiongoal
 
 import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/ptyio"
 )
 
 // Goal and task status constants.
@@ -39,6 +44,31 @@ type SessionGoalData struct {
 	Tasks       []TaskNode `json:"tasks,omitempty"`
 	SetBy       string     `json:"set_by,omitempty"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// State is one session's cached goal, held by value on the session. The zero value has no goal.
+type State struct {
+	cache ptyio.Locked[*SessionGoalData]
+}
+
+// Get returns a thread-safe shallow copy of the cached SessionGoalData (nil if not set).
+// A copy is returned so callers cannot mutate the shared struct.
+func (s *State) Get() *SessionGoalData {
+	var result *SessionGoalData
+	s.cache.Read(func(g *SessionGoalData) {
+		if g != nil {
+			goalCopy := *g // shallow copy — Tasks slice is immutable after set
+			result = &goalCopy
+		}
+	})
+	return result
+}
+
+// SetCached atomically replaces the cached goal; it does not persist.
+func (s *State) SetCached(g *SessionGoalData) {
+	s.cache.Write(func(sg **SessionGoalData) {
+		*sg = g
+	})
 }
 
 // TasksTotal returns the total count of all tasks (including nested children) in the goal.

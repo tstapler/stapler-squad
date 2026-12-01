@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // writeTestJSONL writes a JSONL conversation file to a temp path and returns that path.
@@ -78,9 +79,9 @@ func TestBuildContinuationPrompt_TruncatesLongMessage(t *testing.T) {
 	}
 
 	// Find the truncated portion: it should start with 500 'x' chars followed by "..."
-	expected := strings.Repeat("x", instance.DriverContinuationMaxChars) + "..."
+	expected := strings.Repeat("x", retrypolicy.DriverContinuationMaxChars) + "..."
 	if !strings.Contains(got, expected) {
-		t.Errorf("expected prompt to contain %d 'x' chars followed by '...'; prompt was:\n%s", instance.DriverContinuationMaxChars, got)
+		t.Errorf("expected prompt to contain %d 'x' chars followed by '...'; prompt was:\n%s", retrypolicy.DriverContinuationMaxChars, got)
 	}
 }
 

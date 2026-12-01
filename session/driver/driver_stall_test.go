@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // livenessPM reports a fixed pane liveness; every other ProcessManager call
@@ -54,8 +55,8 @@ var stallTestNow = time.Date(2026, time.November, 5, 13, 0, 0, 0, time.UTC)
 
 // retryEverything mirrors the production default that produced the 2026-11-05
 // permanent failures: enabled, one attempt, every reason eligible.
-func retryEverything() instance.RetryPolicy {
-	return instance.RetryPolicy{
+func retryEverything() retrypolicy.RetryPolicy {
+	return retrypolicy.RetryPolicy{
 		Enabled:     true,
 		MaxAttempts: 1,
 		RetryOn:     []string{"crashed", "stalled", "tmux_exited"},
@@ -100,7 +101,7 @@ func newStallFixture(t *testing.T, sc stallScenario) *stallFixture {
 	return &stallFixture{inst: inst, attempt: newDriverAttempt(inst, "task", last), notifier: n}
 }
 
-func (f *stallFixture) tick(policy instance.RetryPolicy, now time.Time) (cont, ret bool) {
+func (f *stallFixture) tick(policy retrypolicy.RetryPolicy, now time.Time) (cont, ret bool) {
 	return handleInactivityTick(context.Background(), f.inst, "", policy, nil, &f.attempt, now)
 }
 
@@ -327,15 +328,15 @@ func TestInteractiveStall_OperatorWaitStillExempt(t *testing.T) {
 func TestResolveRetryPolicy_InteractiveStallTimeout(t *testing.T) {
 	t.Parallel()
 	global := config.RetryPolicyConfig{}
-	if got := instance.ResolveRetryPolicy(global, nil).InteractiveStallTimeout; got != 30*time.Minute {
+	if got := retrypolicy.ResolveRetryPolicy(global, nil).InteractiveStallTimeout; got != 30*time.Minute {
 		t.Fatalf("default = %v, want 30m", got)
 	}
 	global.InteractiveStallMinutes = 45
-	if got := instance.ResolveRetryPolicy(global, nil).InteractiveStallTimeout; got != 45*time.Minute {
+	if got := retrypolicy.ResolveRetryPolicy(global, nil).InteractiveStallTimeout; got != 45*time.Minute {
 		t.Fatalf("global = %v, want 45m", got)
 	}
 	override := &config.RetryPolicyConfig{InteractiveStallMinutes: 5}
-	if got := instance.ResolveRetryPolicy(global, override).InteractiveStallTimeout; got != 5*time.Minute {
+	if got := retrypolicy.ResolveRetryPolicy(global, override).InteractiveStallTimeout; got != 5*time.Minute {
 		t.Fatalf("override = %v, want 5m", got)
 	}
 }
@@ -393,7 +394,7 @@ func TestInteractiveStall_StatusFlappingDoesNotRefireFlag(t *testing.T) {
 func TestDriverTotalDeadline_InteractiveOutlivesStallBudget(t *testing.T) {
 	t.Parallel()
 	start := stallTestNow
-	budget := interactiveStallBudget(instance.RetryPolicy{}) * workingStallMultiplier
+	budget := interactiveStallBudget(retrypolicy.RetryPolicy{}) * workingStallMultiplier
 	if d := driverTotalDeadline(&instance.Instance{Title: "interactive"}, start); !d.IsZero() && d.Sub(start) <= budget {
 		t.Fatalf("interactive deadline %v must be unbounded or exceed the stall budget %v", d.Sub(start), budget)
 	}

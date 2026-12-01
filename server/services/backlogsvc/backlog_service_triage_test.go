@@ -6103,7 +6103,7 @@ func TestShouldAttributeTombstoneToShutdown_should_MatchOnlyPreBootNonStaleNotLi
 // tombstoneOrphanWorkSessions used to free an item for respawn the instant a
 // work session's tmux liveness check failed, even immediately after this
 // process's own restart — before session-retry-backoff's in-place restart
-// (session/retry_state.go's restartGraceWindow) had a chance to reattach the
+// (session/retrypolicy's restartGraceWindow) had a chance to reattach the
 // original session. That produced a second, duplicate work session for an
 // item whose original session (and PR) may already have completed. Table-driven
 // against the extracted pure decision function, same rationale as

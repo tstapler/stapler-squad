@@ -121,8 +121,8 @@ func (f *fixture) storedInstance(t *testing.T, title string) *instance.Instance 
 	require.NoError(t, err)
 	require.NoError(t, f.storage.AddInstance(inst))
 	t.Cleanup(func() {
-		instance.StopSessionDriver(inst)
-		instance.JoinSessionDriver(inst)
+		inst.Driver().Stop()
+		inst.Driver().Join()
 	})
 	return inst
 }

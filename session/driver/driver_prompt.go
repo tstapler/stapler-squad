@@ -3,8 +3,9 @@ package driver
 import (
 	"errors"
 	"fmt"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"strings"
+
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // Bracketed-paste markers (DECSET 2004). Inside them a TUI treats newlines and
@@ -28,7 +29,7 @@ type DriverPrompt struct{ keys string }
 // the paste terminator is refused, since it would end the paste early and let
 // the rest act as keystrokes.
 func ParseDriverPrompt(s string) (DriverPrompt, error) {
-	text := instance.CleanDriverPromptText(s)
+	text := retrypolicy.CleanDriverPromptText(s)
 	if strings.Contains(text, bracketedPasteEnd) {
 		return DriverPrompt{}, fmt.Errorf("%w: contains the bracketed-paste terminator ESC[201~", ErrPromptUndeliverable)
 	}

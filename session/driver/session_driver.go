@@ -30,9 +30,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -165,7 +167,7 @@ const (
 // dialogAnswerState holds the per-call-site DialogAnswerLatch state for one
 // SendKeys call site within a single runSessionDriverWithPrompt invocation.
 // It is a plain local variable, not an Instance field: StartSessionDriver's
-// driverRunning.CompareAndSwap already guarantees a single sequential
+// Driver().Begin already guarantees a single sequential
 // goroutine owns this state for the life of one driver run — the same
 // reasoning sentInitial/initialPromptSentAt (already local vars in this
 // function) rely on. The zero value (hash 0, status dialogUnanswered,
@@ -194,7 +196,7 @@ func SetSessionDriverStartHookForTest(fn func(*instance.Instance)) {
 
 // SessionDriverRunningForTest reports whether inst still has a live driver goroutine.
 func SessionDriverRunningForTest(inst *instance.Instance) bool {
-	return inst.DriverRunning()
+	return inst.Driver().Running()
 }
 
 // StartSessionDriverForTest starts inst's driver and registers its stop+join on
@@ -203,8 +205,8 @@ func SessionDriverRunningForTest(inst *instance.Instance) bool {
 // nosessiondrivertest analyzer). t is satisfied by testing.TB.
 func StartSessionDriverForTest(t interface{ Cleanup(func()) }, inst *instance.Instance, allowedPath string) {
 	t.Cleanup(func() {
-		instance.StopSessionDriver(inst)
-		instance.JoinSessionDriver(inst)
+		inst.Driver().Stop()
+		inst.Driver().Join()
 	})
 	StartSessionDriver(inst, allowedPath)
 }
@@ -219,13 +221,13 @@ func StartSessionDriverForTest(t interface{ Cleanup(func()) }, inst *instance.In
 // Calling StartSessionDriver twice on the same instance is safe: the second call
 // is a no-op (the idempotency guard uses atomic.Bool.CompareAndSwap). Calling it
 // on an instance whose Destroy() has already run (or is running concurrently)
-// is also a no-op — see Instance.driverMu's doc comment — so a delayed caller
+// is also a no-op — see driverrun.State's doc comment — so a delayed caller
 // (e.g. CreateSession's async init goroutine racing a fast DeleteSession) can
 // never spawn a driver goroutine that nothing will ever be told to stop.
 func StartSessionDriver(inst *instance.Instance, allowedPath string) {
-	stop, err := inst.BeginDriverRun()
+	stop, err := inst.Driver().Begin()
 	switch {
-	case errors.Is(err, instance.ErrDriverDestroyed):
+	case errors.Is(err, driverrun.ErrDestroyed):
 		log.Debug("SessionDriver: instance already destroyed, refusing to start driver",
 			"session", inst.Title,
 		)
@@ -240,7 +242,7 @@ func StartSessionDriver(inst *instance.Instance, allowedPath string) {
 		(*hook)(inst)
 	}
 	go func() {
-		defer inst.FinishDriverGoroutine()
+		defer inst.Driver().Finish()
 		runSessionDriver(inst, allowedPath, stop)
 	}()
 }
@@ -248,12 +250,12 @@ func StartSessionDriver(inst *instance.Instance, allowedPath string) {
 // runSessionDriver is the thin wrapper that resolves the effective retry
 // policy once and delegates to runSessionDriverWithPrompt.
 func runSessionDriver(inst *instance.Instance, allowedPath string, stop <-chan struct{}) {
-	policy := instance.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, inst.RetryPolicyOverride())
+	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, inst.RetryPolicyOverride())
 	inst.SetRetryProgress(func(rs *domain.RetryState) { rs.RetryMaxAttempts = policy.MaxAttempts })
 
 	var initialPrompt string
 	if inst.InitialPrompt != "" {
-		sanitized := instance.CleanDriverPromptText(inst.InitialPrompt)
+		sanitized := retrypolicy.CleanDriverPromptText(inst.InitialPrompt)
 		if sanitized != "" {
 			initialPrompt = sanitized
 		}
@@ -266,9 +268,9 @@ func runSessionDriver(inst *instance.Instance, allowedPath string, stop <-chan s
 // continuation), the resolved RetryPolicy for this run (resolved once at
 // driver start — never re-read from config mid-cycle, so a live config edit
 // doesn't change the cap/delay a session is already partway through), and
-// the stop channel from this run's sessionDriverStopper so StopSessionDriver
+// the stop channel from this run's driverrun stopper so Driver().Stop
 // (called by Instance.Destroy()) can end the loop early.
-func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, initialPrompt string, policy instance.RetryPolicy, stop <-chan struct{}) {
+func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, initialPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) {
 	// CONCERN-3 fix: panic recovery inside this function so the retry goroutine is
 	// also protected (the retry goroutine does NOT go through the StartSessionDriver wrapper).
 	defer func() {
@@ -282,7 +284,7 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 
 	// ctx is cancelled the moment stop closes, so a Preview poll blocked inside
 	// an in-flight capture-pane subprocess is interrupted directly instead of
-	// StopSessionDriver only waiting out driverStopTimeout for it to finish on
+	// Driver().Stop only waiting out driverrun.StopTimeout for it to finish on
 	// its own — see PreviewContext's doc comment (instance_terminal.go).
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -486,7 +488,7 @@ func driverTickGate(inst *instance.Instance, stop <-chan struct{}, ticker *time.
 // next tick unchanged; shouldReturn means this goroutine's job is done
 // (either restartForRetry succeeded and spawned a fresh continuation, or it
 // failed with a non-racing error).
-func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
+func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
 	pending, elapsed := inst.RetryPendingElapsed(time.Now())
 	if !pending {
 		return false, false
@@ -537,7 +539,7 @@ func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy 
 // loop keep ticking so its own NextRetryAt gate can fire the actual restart
 // once the backoff delay elapses, rather than this function always being
 // terminal.
-func handleStoppedStatus(ctx context.Context, inst *instance.Instance, st domain.Status, allowedPath string, initialPrompt string, policy instance.RetryPolicy, stop <-chan struct{}, sentInitial bool, initialPromptSentAt time.Time) (shouldContinue, shouldReturn bool) {
+func handleStoppedStatus(ctx context.Context, inst *instance.Instance, st domain.Status, allowedPath string, initialPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, sentInitial bool, initialPromptSentAt time.Time) (shouldContinue, shouldReturn bool) {
 	if st != domain.Stopped {
 		return false, false
 	}
@@ -803,7 +805,7 @@ func driverWaitingForOperator(inst *instance.Instance) bool {
 	}
 }
 
-func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, now time.Time) (shouldContinue, shouldReturn bool) {
+func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, now time.Time) (shouldContinue, shouldReturn bool) {
 	if driverWaitingForOperator(inst) {
 		// Human response time is not agent inactivity; resumed work gets a fresh budget.
 		attempt.startedAt = now
@@ -844,7 +846,7 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 // PermanentlyFailed for quiet alone (2026-11-05: nine live sessions were
 // killed and failed this way). A dead pane still takes the failure path; a
 // live one is flagged once per quiet episode.
-func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, idle time.Duration, now time.Time) (shouldContinue, shouldReturn bool) {
+func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, idle time.Duration, now time.Time) (shouldContinue, shouldReturn bool) {
 	out := inst.LastMeaningfulOutputTime()
 	if out.After(attempt.flaggedOutputAt) {
 		attempt.flaggedOutputAt = time.Time{}
@@ -1023,7 +1025,7 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 //
 // The caller must apply the returned signal immediately (continue/return),
 // mirroring handleInactivityTick's existing pattern.
-func handleDriverFailure(inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, reason string, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
+func handleDriverFailure(inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, reason string, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
 	// An archived session is deliberately retired — archiveItemWorkSessions
 	// kills its pane without stopping this driver, so the kill arrives here
 	// looking like a crash. Never answer that with a restart (ADR-001).
@@ -1038,10 +1040,10 @@ func handleDriverFailure(inst *instance.Instance, allowedPath string, policy ins
 	now := time.Now()
 	rs := inst.Snapshot().Retry
 
-	switch instance.EvaluateSessionRetry(rs, policy, reason, now, session.ServerStartTime) {
-	case instance.RetryDecisionScheduled:
+	switch retrypolicy.EvaluateSessionRetry(rs, policy, reason, now, session.ServerStartTime) {
+	case retrypolicy.RetryDecisionScheduled:
 		nextAttempt := rs.RetryAttempt + 1
-		delay := instance.BackoffDelay(rs.RetryAttempt, policy.InitialDelay, policy.MaxDelay, instance.DefaultJitterFraction)
+		delay := retrypolicy.BackoffDelay(rs.RetryAttempt, policy.InitialDelay, policy.MaxDelay, retrypolicy.DefaultJitterFraction)
 		inst.SetRetryProgress(func(st *domain.RetryState) {
 			st.RetryAttempt = nextAttempt
 			st.LastFailureReason = reason
@@ -1054,7 +1056,7 @@ func handleDriverFailure(inst *instance.Instance, allowedPath string, policy ins
 		)
 		return true, false
 
-	case instance.RetryDecisionRestartGrace:
+	case retrypolicy.RetryDecisionRestartGrace:
 		log.Info("SessionDriver: restart-grace — server booted recently, restarting without consuming a retry attempt",
 			"session", inst.Title, "reason", reason,
 		)
@@ -1223,7 +1225,7 @@ func scanTerminalForPushedPRURLs(output string) []string {
 //
 // Takes the driver loop's ctx (not inst.Preview()'s implicit
 // context.Background()) so this capture-pane subprocess is cancelled the
-// moment StopSessionDriver/Destroy() fires, instead of blocking the driver
+// moment Driver().Stop/Destroy() fires, instead of blocking the driver
 // goroutine's defer cancel() from ever running — see PreviewContext's doc
 // comment (instance_terminal.go).
 func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
@@ -1274,7 +1276,7 @@ func shouldApprovePrompt(output, allowedPath string) bool {
 // pattern); pass nil when calling from outside any driver loop (RetryNow) —
 // restartForRetry then reuses the instance's existing stopper, or creates one
 // if none exists yet.
-func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy instance.RetryPolicy, stop <-chan struct{}) error {
+func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) error {
 	releaseRetry, claimed := inst.TryBeginRetry()
 	if !claimed {
 		return instance.ErrRetryInFlight
@@ -1314,17 +1316,17 @@ func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt st
 	}
 
 	// Register before spawning to close the race window between an exiting
-	// goroutine's driverRunning bookkeeping and the new one starting
+	// goroutine's running-flag bookkeeping and the new one starting
 	// (mirrors handleDriverFailure's existing D3 mitigation).
-	driverStop, ok := inst.RegisterDriverContinuation(stop)
+	driverStop, ok := inst.Driver().RegisterContinuation(stop)
 	if !ok {
 		// Destroy already ran. The restart above has already happened; it is cleaned up only when
-		// this ran on a driver goroutine that StopSessionDriver waited for (within driverStopTimeout).
+		// this ran on a driver goroutine that Driver().Stop waited for (within driverrun.StopTimeout).
 		log.Info("SessionDriver: instance destroyed, not spawning retry continuation", "session", inst.Title)
 		return nil
 	}
 	go func() {
-		defer inst.FinishDriverGoroutine()
+		defer inst.Driver().Finish()
 		runSessionDriverWithPrompt(inst, allowedPath, continuationPrompt, policy, driverStop)
 	}()
 	return nil

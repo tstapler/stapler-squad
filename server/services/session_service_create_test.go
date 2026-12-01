@@ -250,7 +250,7 @@ func TestCreateSession_OneOff_TwoCallsCreateTwoDistinctDirectories(t *testing.T)
 // functions are individually correct, but only a real CreateSession call proves
 // they're wired up (right args, right point in the pipeline) for this specific
 // combination. This still goes through the flaky destroyCreatedSession ->
-// JoinSessionDriver teardown path documented in BUG-099 — same accepted risk as
+// Driver().Join teardown path documented in BUG-099 — same accepted risk as
 // its one-off counterpart, TestCreateSession_OneOff_CreatesDirectoryInBaseDir,
 // just below.
 func TestCreateSession_Autonomous_EmptyPath_GeneratesDirectoryInBaseDir(t *testing.T) {
@@ -571,8 +571,8 @@ func newCreateTestService(t *testing.T, storage *session.Storage) *SessionServic
 // body) would otherwise race Destroy() for files under HOME (e.g. the tmux exec-gate
 // directory) — see waitForPendingCleanup's doc comment.
 //
-// It also joins the session's SessionDriver goroutine (session.JoinSessionDriver):
-// Destroy()'s call to StopSessionDriver only bounds its wait to driverStopTimeout and
+// It also joins the session's SessionDriver goroutine (Driver().Join):
+// Destroy()'s call to Driver().Stop only bounds its wait to driverrun.StopTimeout and
 // proceeds anyway on timeout, so without this join the driver goroutine can still be
 // polling Preview() — which resolves the tmux exec-gate directory via the process-wide
 // HOME/config dir — after waitForPendingCleanup returns and the test's t.TempDir() is

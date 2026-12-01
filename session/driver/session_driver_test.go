@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
+	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 
 	"go.uber.org/goleak"
 
@@ -394,20 +396,20 @@ func TestStartSessionDriver_Idempotent(t *testing.T) {
 		Status: domain.Stopped,
 	}
 
-	// Pre-set driverRunning = true to simulate an already-running driver.
+	// Pre-set the running flag to simulate an already-running driver.
 	// This is the state the instance would be in after the first StartSessionDriver call
 	// while the goroutine is still executing.
-	if _, err := inst.BeginDriverRun(); err != nil {
+	if _, err := inst.Driver().Begin(); err != nil {
 		t.Fatalf("BeginDriverRun: %v", err)
 	}
 
-	// This call must be a no-op because driverRunning is already true.
-	// StartSessionDriver checks CompareAndSwap(false, true) — when driverRunning is true,
+	// This call must be a no-op because the running flag is already true.
+	// StartSessionDriver checks CompareAndSwap(false, true) — when the running flag is true,
 	// the CAS fails and the function returns immediately without spawning a goroutine.
 	StartSessionDriver(inst, "/tmp")
 
-	// driverRunning should still be true (the no-op call did not reset it).
-	if !inst.DriverRunning() {
+	// the running flag should still be true (the no-op call did not reset it).
+	if !inst.Driver().Running() {
 		t.Error("driverRunning should still be true after no-op second call")
 	}
 }
@@ -439,7 +441,7 @@ func TestSessionDriver_SecondFailure_MarksNeedsAttention(t *testing.T) {
 	inst.RetryAttempt = 1
 	inst.RetryMaxAttempts = 1 // already at cap — next failure is exhausted
 
-	policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 1, RetryOn: []string{"crashed", "stalled", "tmux_exited"}}
+	policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 1, RetryOn: []string{"crashed", "stalled", "tmux_exited"}}
 	handleDriverFailure(inst, "/tmp", policy, "unexpected exit", make(chan struct{}))
 
 	if inst.Status != domain.PermanentlyFailed {
@@ -525,7 +527,7 @@ func TestAttemptBacklogNudge_FailedSend_RateLimitsRetry(t *testing.T) {
 func TestCleanDriverPromptText_stripsNullBytes(t *testing.T) {
 	t.Parallel()
 	input := "hello\x00world\x00"
-	got := instance.CleanDriverPromptText(input)
+	got := retrypolicy.CleanDriverPromptText(input)
 	if strings.Contains(got, "\x00") {
 		t.Errorf("cleanDriverPromptText(%q) = %q, still contains null bytes", input, got)
 	}
@@ -539,7 +541,7 @@ func TestCleanDriverPromptText_stripsNullBytes(t *testing.T) {
 func TestCleanDriverPromptText_whitespaceOnlyFallsThrough(t *testing.T) {
 	t.Parallel()
 	input := "   \t  "
-	got := instance.CleanDriverPromptText(input)
+	got := retrypolicy.CleanDriverPromptText(input)
 	if got != "" {
 		t.Errorf("cleanDriverPromptText(%q) = %q, want empty string (caller falls back to driverInitialPrompt)", input, got)
 	}
@@ -561,7 +563,7 @@ func TestCleanDriverPromptText_whitespaceOnlyFallsThrough(t *testing.T) {
 func resolveInitialPromptForTest(inst *instance.Instance) string {
 	initialPrompt := driverInitialPrompt
 	if inst.InitialPrompt != "" {
-		sanitized := instance.CleanDriverPromptText(inst.InitialPrompt)
+		sanitized := retrypolicy.CleanDriverPromptText(inst.InitialPrompt)
 		if sanitized != "" {
 			initialPrompt = sanitized
 		}
@@ -982,13 +984,13 @@ func runBoundedDialogAnswerScenario(t *testing.T, title string, fakePM *stuckDia
 			maxDialogAnswerAttempts, count)
 	}
 
-	// StopSessionDriver closes the stop channel directly (the loop selects on
+	// Driver().Stop closes the stop channel directly (the loop selects on
 	// it unconditionally), so the driver goroutine — and its stop-watcher
 	// child — are confirmed gone before this test returns, instead of the
 	// old Status=Paused-and-hope-it-notices approach which could leak both
 	// goroutines past the test's own lifetime.
-	instance.StopSessionDriver(inst)
-	if inst.DriverRunning() {
+	inst.Driver().Stop()
+	if inst.Driver().Running() {
 		t.Fatal("driverRunning still true after StopSessionDriver returned")
 	}
 }
@@ -1269,15 +1271,15 @@ func TestAnswerDialogOnce(t *testing.T) {
 // StartSessionDriver's public API intentionally can't express a pre-resolved
 // policy (see TestSessionDriver_DialogGaveUp_FallsThroughToInactivityEscalation's
 // doc comment for why) — this test-only, package-private helper exists so
-// callers that need one can still clean up via the real StopSessionDriver,
+// callers that need one can still clean up via the real Driver().Stop,
 // rather than hand-rolling stop/done channels outside the Start/Stop wrapper.
-func startSessionDriverForTest(inst *instance.Instance, allowedPath, initialPrompt string, policy instance.RetryPolicy) {
-	stop, err := inst.BeginDriverRun()
+func startSessionDriverForTest(inst *instance.Instance, allowedPath, initialPrompt string, policy retrypolicy.RetryPolicy) {
+	stop, err := inst.Driver().Begin()
 	if err != nil {
 		return
 	}
 	go func() {
-		defer inst.FinishDriverGoroutine()
+		defer inst.Driver().Finish()
 		runSessionDriverWithPrompt(inst, allowedPath, initialPrompt, policy, stop)
 	}()
 }
@@ -1299,7 +1301,7 @@ func startSessionDriverForTest(inst *instance.Instance, allowedPath, initialProm
 // for TestSessionDriver_DialogGaveUp_FallsThroughToInactivityEscalation:
 // RetryAttempt already at RetryMaxAttempts simulates "already retried once"
 // so the second-failure path fires directly.
-func newDialogGiveUpEscalationInstance(fakePM *stuckDialogProcessManager) (*instance.Instance, instance.RetryPolicy) {
+func newDialogGiveUpEscalationInstance(fakePM *stuckDialogProcessManager) (*instance.Instance, retrypolicy.RetryPolicy) {
 	inst := ((&instance.Instance{
 		Title:  "dialog-give-up-escalation",
 		UUID:   "test-uuid-give-up-escalation",
@@ -1308,7 +1310,7 @@ func newDialogGiveUpEscalationInstance(fakePM *stuckDialogProcessManager) (*inst
 	inst.MarkStarted()
 	inst.RetryAttempt = 1
 	inst.RetryMaxAttempts = 1
-	policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 1, RetryOn: []string{"crashed", "stalled", "tmux_exited"}}
+	policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 1, RetryOn: []string{"crashed", "stalled", "tmux_exited"}}
 	return inst, policy
 }
 
@@ -1330,7 +1332,7 @@ func TestSessionDriver_DialogGaveUp_FallsThroughToInactivityEscalation(t *testin
 	// resolves RetryPolicy fresh from config — see its doc comment for why.
 	timing := shrinkDriverTiming(t)
 	startSessionDriverForTest(inst, "/tmp", driverInitialPrompt, policy)
-	defer instance.StopSessionDriver(inst)
+	defer inst.Driver().Stop()
 
 	// The next SendKeys call after maxDialogAnswerAttempts dialog-answer
 	// failures is the initial-prompt send — proof the loop escaped the
@@ -1356,12 +1358,12 @@ func waitForSendKeysCountAbove(t *testing.T, fakePM *stuckDialogProcessManager, 
 	}
 }
 
-// waitForDriverRunning blocks until inst.driverRunning is set (the driver
+// waitForDriverRunning blocks until the running flag is set (the driver
 // goroutine has reached its poll-loop select) or 1s elapses.
 func waitForDriverRunning(t *testing.T, inst *instance.Instance) {
 	t.Helper()
 	deadline := time.After(time.Second)
-	for !inst.DriverRunning() {
+	for !inst.Driver().Running() {
 		select {
 		case <-deadline:
 			t.Fatal("driver goroutine never marked itself running")
@@ -1370,19 +1372,19 @@ func waitForDriverRunning(t *testing.T, inst *instance.Instance) {
 	}
 }
 
-// stopSessionDriverConcurrently runs StopSessionDriver in its own goroutine
+// stopSessionDriverConcurrently runs Driver().Stop in its own goroutine
 // and asserts it returns within its bounded timeout.
 func stopSessionDriverConcurrently(t *testing.T, inst *instance.Instance) {
 	t.Helper()
 	stopDone := make(chan struct{})
 	go func() {
 		defer close(stopDone)
-		instance.StopSessionDriver(inst)
+		inst.Driver().Stop()
 	}()
 
 	select {
 	case <-stopDone:
-	case <-time.After(instance.DriverStopTimeout + 2*time.Second):
+	case <-time.After(driverrun.StopTimeout + 2*time.Second):
 		t.Fatal("StopSessionDriver did not return within its bounded timeout while racing an in-flight poll")
 	}
 }
@@ -1413,16 +1415,16 @@ func TestStopSessionDriver_ConcurrentWithInFlightPoll_ReturnsBoundedNoGoroutineL
 
 	stopSessionDriverConcurrently(t, inst)
 
-	if inst.DriverRunning() {
+	if inst.Driver().Running() {
 		t.Fatal("driverRunning still true after StopSessionDriver returned")
 	}
 
 	// A StartSessionDriver call arriving after Destroy() must be refused —
-	// driverDestroyed (set by StopSessionDriver) must permanently block it.
+	// the destroyed mark (set by Driver().Stop) must permanently block it.
 	// A refused start returns synchronously without spawning; if it did spawn,
 	// the deferred goleak.VerifyNone below catches the leaked goroutine.
 	StartSessionDriver(inst, t.TempDir())
-	if inst.DriverRunning() {
+	if inst.Driver().Running() {
 		t.Fatal("StartSessionDriver spawned a new driver goroutine after the instance was destroyed")
 	}
 
@@ -1466,7 +1468,7 @@ func TestHandleDriverFailure_should_NotRestartOrMarkFailed_When_InstanceArchived
 		inst := &instance.Instance{Title: "archived-retry-test", Status: domain.Stopped, ArchivedAt: &archivedAt}
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
-		policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"tmux_exited"}}
+		policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"tmux_exited"}}
 		shouldContinue, shouldReturn := handleDriverFailure(inst, "/tmp", policy, "tmux_exited", make(chan struct{}))
 
 		if shouldContinue || !shouldReturn {
@@ -1491,7 +1493,7 @@ func TestHandleDriverFailure_should_NotRestartOrMarkFailed_When_InstanceArchived
 		inst.RetryAttempt = 0
 		inst.RetryMaxAttempts = 3
 
-		policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}, InitialDelay: time.Second, MaxDelay: time.Minute}
+		policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}, InitialDelay: time.Second, MaxDelay: time.Minute}
 		shouldContinue, shouldReturn := handleDriverFailure(inst, "/tmp", policy, "crashed", make(chan struct{}))
 
 		if !shouldContinue || shouldReturn {
@@ -1510,7 +1512,7 @@ func TestHandleDriverFailure_should_NotRestartOrMarkFailed_When_InstanceArchived
 		inst.RetryAttempt = 1
 		inst.RetryMaxAttempts = 1 // already at cap
 
-		policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 1, RetryOn: []string{"crashed"}}
+		policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 1, RetryOn: []string{"crashed"}}
 		handleDriverFailure(inst, "/tmp", policy, "crashed", make(chan struct{}))
 
 		if got := inst.Snapshot().Status; got != domain.PermanentlyFailed {
@@ -1534,7 +1536,7 @@ func TestHandleRetryPendingTick_should_DropScheduledRetry_When_InstanceArchived(
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 		inst.NextRetryAt = time.Now().Add(-time.Minute) // already elapsed
 
-		policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}}
+		policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}}
 		shouldContinue, shouldReturn := handleRetryPendingTick(inst, "/tmp", policy, make(chan struct{}))
 
 		if shouldContinue || !shouldReturn {
@@ -1555,7 +1557,7 @@ func TestHandleRetryPendingTick_should_DropScheduledRetry_When_InstanceArchived(
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 		inst.NextRetryAt = time.Now().Add(time.Hour) // not yet elapsed
 
-		policy := instance.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}}
+		policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"crashed"}}
 		shouldContinue, shouldReturn := handleRetryPendingTick(inst, "/tmp", policy, make(chan struct{}))
 
 		if !shouldContinue || shouldReturn {

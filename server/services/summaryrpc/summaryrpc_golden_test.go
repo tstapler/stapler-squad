@@ -25,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/ent/handoffsummary"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/summaries"
 )
 
@@ -179,7 +180,7 @@ func TestSummaryRPC_Golden(t *testing.T) {
 		// Live instance, no row: PENDING synthesized response, prompt carries
 		// the live diff content and goal.
 		live := &instance.Instance{Title: "live title", UUID: "sess-live", CreatedAt: time.Now().Add(-time.Hour)}
-		live.SetSessionGoalCached(&instance.SessionGoalData{Goal: "ship it " + goldenSentinel})
+		live.Goal().SetCached(&sessiongoal.SessionGoalData{Goal: "ship it " + goldenSentinel})
 		svc = NewSessionSummaryService(gen, &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{"sess-live": live}})
 		resp, err = svc.RegenerateSessionSummary(ctx, connect.NewRequest(&sessionv1.RegenerateSessionSummaryRequest{SessionId: "sess-live"}))
 		g.err("live no row", err)

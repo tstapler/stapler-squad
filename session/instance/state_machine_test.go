@@ -215,7 +215,7 @@ func TestTransitionTo_ValidTransitions(t *testing.T) {
 			inst := &Instance{Title: "test", Status: from, Path: t.TempDir()}
 			t.Cleanup(func() {
 				JoinHibernation(inst)
-				JoinSessionDriver(inst)
+				inst.Driver().Join()
 			})
 			err := inst.transitionTo(ctx, to)
 			if err != nil {
@@ -358,7 +358,7 @@ func TestTransitionTo_ChainedTransitions(t *testing.T) {
 			inst := &Instance{Title: "test-chain", Status: chain.start, Path: t.TempDir()}
 			t.Cleanup(func() {
 				JoinHibernation(inst)
-				JoinSessionDriver(inst)
+				inst.Driver().Join()
 			})
 			for i, step := range chain.steps {
 				if err := inst.transitionTo(ctx, step.to); err != nil {

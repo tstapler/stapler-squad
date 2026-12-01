@@ -303,7 +303,7 @@ func TestHealthCheckerRecovery_BatchMapHit_UsesBatchDataInsteadOfPerInstanceFall
 // auto-refresh behavior: once restartGracePeriod has elapsed, a dead pane with
 // a non-zero exit code/signal is auto-respawned (kill+cold-restore) the same
 // way a grace-period crash is, relying on Start(false)'s own
-// checkRestartStorm/trackRestartRate breaker to bound retries rather than
+// restartguard Check/Track breaker to bound retries rather than
 // requiring a manual "Resume" click for every crash. See
 // TestHealthCheckerRecovery_PaneCrashed_MarksCrashedWhenRespawnFails for the
 // case where the respawn attempt itself fails.
