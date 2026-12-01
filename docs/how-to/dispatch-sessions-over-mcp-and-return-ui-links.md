@@ -43,8 +43,9 @@ STAPLER_SQUAD_TRUSTED_PROXY_HOSTS=ssq.example.com
 ```
 
 - Entries must be plain DNS names; schemes, ports, paths, wildcards, IP literals and `localhost` are rejected and logged.
-- The listener behind the proxy is unauthenticated, so the proxy must authenticate callers itself. Do not list a hostname that anyone untrusted can reach.
+- The listener behind the proxy is unauthenticated unless `require_local_auth` is on, so the proxy must authenticate callers itself. Do not list a hostname that anyone untrusted can reach.
 - Requests that arrive with proxy headers are still refused for `Reply` (answering a session's question), which is the strictest write. Enable `require_local_auth` if you need it through the proxy.
+- With `require_local_auth` on, people sign in to the UI through the proxy with a one-time link: see [Sign in to the UI through a trusted proxy](sign-in-through-a-trusted-proxy.md). Bearer callers (the MCP proxy, hooks) keep sending the local API token and are unaffected by browser sign-in and sign-out.
 
 ## Behavior and limits
 
