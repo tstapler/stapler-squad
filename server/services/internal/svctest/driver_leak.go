@@ -22,8 +22,8 @@ func StopSessionDriverOnCleanup(t testing.TB, inst *instance.Instance) {
 }
 
 func StopSessionDriver(inst *instance.Instance) {
-	instance.StopSessionDriver(inst)
-	instance.JoinSessionDriver(inst)
+	inst.Driver().Stop()
+	inst.Driver().Join()
 }
 
 // stopPollerSessionDrivers stops the driver of every instance registered with poller.

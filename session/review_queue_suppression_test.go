@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"reflect"
 	"strings"
 	"sync"
@@ -179,7 +180,7 @@ func TestReaddLimit_Should_NotSuppress_When_NewEpisodeWithin2Minutes(t *testing.
 // pollerFor builds a poller whose determiner returns result for a started "demo" session.
 func pollerFor(result DetectionResult, mutate func(*instance.Instance)) (*ReviewQueuePoller, *instance.Instance) {
 	inst := startedInstance("demo", func(inst *instance.Instance, _ time.Time) { mutate(inst) })
-	poller := NewReviewQueuePoller(queue.NewReviewQueue(), newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	poller := NewReviewQueuePoller(queue.NewReviewQueue(), newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		"demo": {IsControllerActive: true},
 	}), nil)
 	poller.statusDeterminer = stubDeterminer{result: result}

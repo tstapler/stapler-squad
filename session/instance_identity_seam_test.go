@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -101,7 +102,7 @@ func TestSeam_NewInstancePinsResolvedBackend(t *testing.T) {
 	useSeamFake(t)
 	created, err := instance.NewInstance(instance.InstanceOptions{Title: "pin-new", Path: t.TempDir(), Program: "claude"})
 	require.NoError(t, err)
-	want := instance.ProcessManagerBackendKey(created.ProcessManagerForTest())
+	want := proccontract.ProcessManagerBackendKey(created.ProcessManagerForTest())
 
 	assert.Equal(t, want, created.Backend)
 	assert.Equal(t, want, created.ToInstanceData().Backend)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -109,7 +110,7 @@ const (
 )
 
 type claimFixture struct {
-	detector *instance.HistoryFileDetector
+	detector *claudeproc.HistoryFileDetector
 	dir      string
 	now      time.Time
 }
@@ -117,9 +118,9 @@ type claimFixture struct {
 func newClaimFixture(t *testing.T, repoPath string) *claimFixture {
 	t.Helper()
 	home := t.TempDir()
-	dir := filepath.Join(home, ".claude", "projects", instance.ClaudeProjectDirName(repoPath))
+	dir := filepath.Join(home, ".claude", "projects", claudeproc.ClaudeProjectDirName(repoPath))
 	require.NoError(t, os.MkdirAll(dir, 0755))
-	detector := instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{files: []string{}}, home)
+	detector := claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{files: []string{}}, home)
 	return &claimFixture{detector: detector, dir: dir, now: time.Now()}
 }
 

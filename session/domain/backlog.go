@@ -267,7 +267,7 @@ const (
 	// RespawnBlockedActive here would render BlockerChip's fixed "Auto-
 	// respawn skipped" label for a strictly worse outcome (attempted and
 	// failed). Set/resolved by notifyActiveSessionSteered
-	// (server/services/backlog_service_pr_fix_steer.go); the two reasons are
+	// (server/services/backlogsvc/steer/pr_fix_steer.go); the two reasons are
 	// mutually exclusive per item — each path resolves the other.
 	StuckReasonSteerFailed StuckReason = "steer_failed"
 	// StuckReasonGateTimeout: a custom-transition gate check (any GateKind, not
@@ -309,7 +309,7 @@ const (
 	// per-tick log line on an item that sits in pr_pending forever.
 	StuckReasonMergedPRUnverified StuckReason = "merged_pr_unverified"
 	// StuckReasonVerdictUndelivered: steerWorkSessionWithVerdict
-	// (server/services/backlog_service_verdict_steer.go) attempted to deliver a
+	// (server/services/backlogsvc/steer/verdict_steer.go) attempted to deliver a
 	// recorded review verdict to the item's live work session as a steer and
 	// could not — the work session never went idle within
 	// defaultVerdictSteerReadyTimeout, is a hidden/background session (read-only

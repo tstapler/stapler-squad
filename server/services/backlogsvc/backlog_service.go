@@ -2,7 +2,7 @@ package backlogsvc
 
 // backlog_service.go — core struct, constructor, setter methods, and shared helpers
 // for BacklogService. RPC handlers are split across:
-//   - backlog_service_query.go    (read-only handlers)
+//   - reads/                      (read and watch handlers)
 //   - backlog_service_lifecycle.go (state-mutation handlers)
 //   - backlog_service_triage.go   (session spawning + triage orchestration)
 
@@ -29,6 +29,9 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/reads"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
@@ -36,7 +39,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -78,25 +80,25 @@ type itemSourceBackend interface {
 
 // BacklogService handles Backlog RPCs.
 type BacklogService struct {
-	storage        *session.Storage
-	cleanup        *cleanupWiring
-	sourceBackend  itemSourceBackend
-	sessionCreator SessionCreator
-	sessionStopper sessionports.SessionStopper
-	sessionSteerer sessionports.SessionSteerer
-	// verdictSteer* override the verdict-delivery readiness poll (zero = defaults); tests only.
-	verdictSteerPollInterval, verdictSteerReadyTimeout time.Duration
-	// verdictSteerLatest maps itemID -> latest verdict key (see dispatchVerdictSteer).
-	verdictSteerLatest sync.Map
-	autonomousStarter  sessionports.AutonomousDriverStarter
+	// ConfigHandlers serves the workflow-configuration RPCs and owns their late-set
+	// repositories and engines; its methods are promoted.
+	*workflowcfg.ConfigHandlers
+	// DeliveryHandlers serves the ship RPCs and owns PR-fix/verdict steering state
+	// and the late-set steerer and one-shot runner; its methods are promoted.
+	*steer.DeliveryHandlers
+	// ReadHandlers serves the read and watch RPCs; its methods are promoted.
+	*reads.ReadHandlers
+
+	storage           *session.Storage
+	cleanup           *cleanupWiring
+	sourceBackend     itemSourceBackend
+	sessionCreator    SessionCreator
+	sessionStopper    sessionports.SessionStopper
+	autonomousStarter sessionports.AutonomousDriverStarter
 	// repoWatchRemover tells the unfinished-changes scanner to stop watching a
 	// worktree path once it's removed from disk (BUG-034). nil-safe — wired via
 	// SetRepoWatchRemover.
 	repoWatchRemover RepoWatchRemover
-	// oneShotRunner drives TriggerShipPR (backlog_service_ship.go) — the
-	// self-service "Ship PR" action on the item detail page. nil (the default)
-	// makes TriggerShipPR return CodeUnimplemented; wired via SetOneShotRunner.
-	oneShotRunner PRRunner
 	// staleWorkInspector snapshots and nudges a stale work session before
 	// RemediateStaleWorkSession restarts it. nil keeps the plain restart.
 	staleWorkInspector autonomysvc.StaleWorkInspector
@@ -116,7 +118,6 @@ type BacklogService struct {
 	// without waiting on GitHub; refresh=true still uses repoSettings.
 	repoSettingsFast RepoSettingsLookup
 	engine           domain.WorkflowEngine
-	engineStatus     *WorkflowEngineStatusSource
 	// reviewGuard is the listener's process-wide review-spawn reservation, so
 	// headless re-review honors the same one-reviewer-per-item rule. nil-safe.
 	reviewGuard *session.ReviewSpawnGuard
@@ -186,24 +187,6 @@ type BacklogService struct {
 	// constraint was not needed. See SpawnSessionFromItem for the guarded
 	// section.
 	spawnInFlight sync.Map
-
-	// steerDedup maps itemID -> lastSteerReason, the most recently delivered
-	// PR-fix steer reason signature, when, and which session received it —
-	// suppresses an exact-repeat steer within steerCooldown, but only for the
-	// same session (a changed active work session is always treated as never
-	// delivered — architecture review concern). In-memory only (see plan.md's
-	// Pattern Decisions: bounded blast radius, no DB durability needed).
-	steerDedup sync.Map
-	// steerConflictDebounce maps itemID -> conflictDebounceState — the
-	// two-consecutive-tick confirmation gate for a newly-appearing merge
-	// conflict signal (pitfalls research §6, cli/cli#9583), also keyed by
-	// session identity via conflictDebounceState's own pendingConflict.sessionUUID.
-	steerConflictDebounce sync.Map
-	// steerInFlight maps itemID -> struct{}, guarding steerActiveSessionForPRFix
-	// against two overlapping reconcile ticks racing to steer the same item
-	// before steerDedup is updated. Mirrors spawnInFlight's self-cleaning
-	// LoadOrStore/defer-Delete idiom.
-	steerInFlight sync.Map
 
 	// headless triage pool and concurrency controls.
 	headlessPool   headless.PoolClient
@@ -334,112 +317,6 @@ type BacklogService struct {
 	// SpawnSessionFromItem/TriggerTriage's nil-guarded ContentHashFor reads
 	// in backlog_service_triage.go.
 	pipelineEngine pipeline.PipelineEngine
-
-	// pipelineModeRepo backs the PipelineMode CRUD RPCs (Epic 2.2):
-	// CreatePipelineMode/UpdatePipelineMode/DeletePipelineMode/
-	// GetPipelineMode/ListPipelineModes. Wired by NewBacklogService's
-	// constructor from the same repository instance server/dependencies.go
-	// uses to construct pipelineEngine (Epic 1.5.1a). May be nil in tests
-	// that don't pass one; handlers nil-check and return CodeUnavailable.
-	pipelineModeRepo stagecfg.PipelineModeRepository
-
-	// livenessRepo backs the LivenessDefinition CRUD RPCs (Epic 1.3 of
-	// backlog-custom-workflow-stages): CreateLivenessDefinition/
-	// UpdateLivenessDefinition/DeleteLivenessDefinition/GetLivenessDefinition/
-	// ListLivenessDefinitions. Wired post-construction via
-	// SetLivenessRepository — not a NewBacklogService constructor parameter,
-	// unlike pipelineModeRepo above, to avoid touching every one of this
-	// struct's existing test call sites for a dependency Epic 1.3 introduces;
-	// Epic 1.4 may fold this into the constructor once its own
-	// livenessEngine-in-sweeps wiring needs to. May be nil; handlers nil-check
-	// and return CodeUnavailable.
-	livenessRepo liveness.LivenessRepository
-	// livenessEngine is the LivenessEngine (session.CachingLivenessEngine in
-	// production) whose in-process cache the CRUD RPC write handlers
-	// invalidate on Create/Update/Delete. Wired post-construction via
-	// SetLivenessEngine, same rationale as livenessRepo above. May be nil;
-	// cache invalidation is then a no-op (matching invalidatePipelineCache's
-	// duck-typed no-op-if-unwired shape for pipelineEngine).
-	livenessEngine liveness.LivenessEngine
-
-	// stageCRUDRepo backs the Stage/StageTransition/TransitionGate CRUD RPCs
-	// (Epic 2.7 of backlog-custom-workflow-stages):
-	// CreateStage/UpdateStage/DeleteStage/GetStage/ListStages and their
-	// transition/gate siblings. Wired post-construction via
-	// SetStageCRUDRepository, same rationale as livenessRepo above. May be
-	// nil; handlers nil-check and return CodeUnavailable.
-	stageCRUDRepo stagecfg.StageCRUDRepository
-	// stageConfigEngine is the ConfiguredWorkflowEngine whose stageConfigCache
-	// the stage/transition/gate CRUD write handlers invalidate on success.
-	// Wired post-construction via SetStageConfigEngine. May be nil; cache
-	// invalidation is then a no-op, mirroring livenessEngine above.
-	stageConfigEngine CacheInvalidator
-	// gateSatisfactionRepo backs the RecordGateApproval RPC (Epic 2.4, Story
-	// 2.4.1). Wired post-construction via SetGateSatisfactionRepository, same
-	// rationale as stageCRUDRepo above. May be nil; the handler nil-checks and
-	// returns CodeUnavailable.
-	gateSatisfactionRepo stagecfg.GateSatisfactionRepository
-}
-
-// CacheInvalidator is the narrow, consumer-defined write-side hook the CRUD
-// handlers call after a successful write. Matched via duck typing: the read-side
-// engine interfaces deliberately do not declare it. Implemented by
-// pipeline.CachingPipelineEngine, liveness.CachingLivenessEngine and
-// *session.ConfiguredWorkflowEngine.
-type CacheInvalidator interface {
-	InvalidateCache(ctx context.Context) error
-}
-
-// engineLabel tags the Warn line of a failed invalidation.
-type engineLabel string
-
-const (
-	engineLabelPipeline engineLabel = "PipelineEngine"
-	engineLabelLiveness engineLabel = "LivenessEngine"
-	engineLabelWorkflow engineLabel = "ConfiguredWorkflowEngine"
-)
-
-// invalidateEngineCache re-fetches engine's cache after a successful write, if
-// engine supports it. name and id only label the Warn line. It returns nothing:
-// an invalidation failure after a successful DB write must never fail the RPC.
-func invalidateEngineCache(ctx context.Context, engine any, name engineLabel, id string) {
-	invalidator, ok := engine.(CacheInvalidator)
-	if !ok {
-		return
-	}
-	if err := invalidator.InvalidateCache(ctx); err != nil {
-		log.WarningLog().Printf("[%s] cache invalidation failed after successful write id=%s: %v — cache may be stale until next successful invalidation", name, id, err)
-	}
-}
-
-// SetStageCRUDRepository wires the repository backing the Stage/
-// StageTransition/TransitionGate CRUD RPCs. nil (the default) makes those
-// RPCs return CodeUnavailable, mirroring pipelineModeRepo's nil-guard shape.
-func (s *BacklogService) SetStageCRUDRepository(repo stagecfg.StageCRUDRepository) {
-	s.stageCRUDRepo = repo
-}
-
-// SetStageConfigEngine wires the engine whose stageConfigCache the stage/
-// transition/gate CRUD write handlers invalidate on success. nil (the
-// default) makes cache invalidation a no-op.
-func (s *BacklogService) SetStageConfigEngine(engine CacheInvalidator) {
-	s.stageConfigEngine = engine
-}
-
-// invalidateStageConfigCache refreshes the stage/transition graph cache after a
-// successful stage/transition/gate write. No-op if stageConfigEngine is unwired.
-func (s *BacklogService) invalidateStageConfigCache(ctx context.Context, id string) {
-	if s.stageConfigEngine == nil {
-		return
-	}
-	invalidateEngineCache(ctx, s.stageConfigEngine, engineLabelWorkflow, id)
-}
-
-// SetGateSatisfactionRepository wires the repository backing the
-// RecordGateApproval RPC. nil (the default) makes that RPC return
-// CodeUnavailable, mirroring stageCRUDRepo's nil-guard shape.
-func (s *BacklogService) SetGateSatisfactionRepository(repo stagecfg.GateSatisfactionRepository) {
-	s.gateSatisfactionRepo = repo
 }
 
 // SetRepoSettingsLookup wires the repo-settings lookup used to populate the
@@ -452,20 +329,6 @@ func (s *BacklogService) SetRepoSettingsLookup(l RepoSettingsLookup) {
 // stuck report is not force-refreshed, keeping GitHub off the handler path.
 func (s *BacklogService) SetRepoSettingsNonBlockingLookup(l RepoSettingsLookup) {
 	s.repoSettingsFast = l
-}
-
-// SetLivenessRepository wires the repository backing the LivenessDefinition
-// CRUD RPCs. nil (the default) makes those RPCs return CodeUnavailable,
-// mirroring pipelineModeRepo's nil-guard shape.
-func (s *BacklogService) SetLivenessRepository(repo liveness.LivenessRepository) {
-	s.livenessRepo = repo
-}
-
-// SetLivenessEngine wires the LivenessEngine whose cache the LivenessDefinition
-// CRUD RPC write handlers invalidate on success. nil (the default) makes
-// cache invalidation a no-op.
-func (s *BacklogService) SetLivenessEngine(engine liveness.LivenessEngine) {
-	s.livenessEngine = engine
 }
 
 // PipelineEngine returns the PipelineEngine injected at construction (nil if none was
@@ -583,7 +446,7 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		engine = workflowengine.NewDefaultWorkflowEngine()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &BacklogService{
+	s := &BacklogService{
 		storage:              storage,
 		sourceBackend:        storage,
 		sessionCreator:       creator,
@@ -591,7 +454,6 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		flags:                flagsvc.FlagRegistry(),
 		engine:               engine,
 		pipelineEngine:       pipelineEngine,
-		pipelineModeRepo:     pipelineModeRepo,
 		shutdownCtx:          ctx,
 		shutdownCancel:       cancel,
 		triageSem:            make(chan struct{}, cfg.MaxConcurrentTriageOrDefault()),
@@ -601,6 +463,37 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		modelFamilies:        workflows.DefaultModelFamilies(),
 		cleanup:              newCleanupWiring(storage),
 	}
+	s.ConfigHandlers = workflowcfg.New(workflowcfg.Deps{
+		Storage:               storage,
+		Engine:                engine,
+		PipelineEngine:        func() pipeline.PipelineEngine { return s.pipelineEngine },
+		PipelineModeRepo:      pipelineModeRepo,
+		HasUnresolvedBlockers: s.HasUnresolvedBlockers,
+		IsCodeShippedToMain:   s.isCodeShippedToMain,
+	})
+	s.DeliveryHandlers = steer.New(steer.Deps{
+		Storage:                             storage,
+		ShutdownCtx:                         ctx,
+		EventBus:                            func() *events.EventBus { return s.eventBus },
+		ScopeOn:                             s.cleanup.scopeOn,
+		RuleLProbe:                          s.cleanup.ruleLProbe,
+		AutoReopenAfterFailedReview:         s.AutoReopenAfterFailedReview,
+		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
+		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
+		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+	})
+	s.ReadHandlers = reads.New(reads.Deps{
+		Storage:              storage,
+		Engine:               engine,
+		EventBus:             func() *events.EventBus { return s.eventBus },
+		TokenData:            func() (tokens.TokenStoreReader, *tokens.PricingTable) { return s.tokenStore, s.pricing },
+		EnterpriseHosts:      s.EnterpriseHosts,
+		AttachDependencies:   s.attachDependencies,
+		AttachPRSet:          s.attachPRSet,
+		BuildCostLookup:      s.buildCostLookup,
+		CheckWorkStageBudget: s.checkWorkStageBudget,
+	})
+	return s
 }
 
 // SetModelFamilies replaces the family alias -> concrete model ID map used to
@@ -709,23 +602,6 @@ func (s *BacklogService) SetStaleWorkInspector(i autonomysvc.StaleWorkInspector)
 // SetSessionStopper wires the optional session stopper used to kill orphaned sessions on re-triage.
 func (s *BacklogService) SetSessionStopper(stopper sessionports.SessionStopper) {
 	s.sessionStopper = stopper
-}
-
-// SetSessionSteerer wires the optional session steerer used to inject a
-// PR-fix problem description into an already-active session instead of
-// skipping the respawn outright.
-func (s *BacklogService) SetSessionSteerer(steerer sessionports.SessionSteerer) {
-	s.sessionSteerer = steerer
-}
-
-// GetSessionSteerer returns the wired SessionSteerer, or nil if
-// SetSessionSteerer was never called. Exists so server-package tests can
-// assert real bootstrap wiring (dependencies.go) without exposing the
-// field directly — mirrors SessionService.GetBacklogLifecycleListener's
-// wiring-test-support role (pre-mortem.md P2 #5: this is the first such
-// getter for this pattern on BacklogService).
-func (s *BacklogService) GetSessionSteerer() sessionports.SessionSteerer {
-	return s.sessionSteerer
 }
 
 // GetSessionStopper returns the wired SessionStopper, or nil. Added

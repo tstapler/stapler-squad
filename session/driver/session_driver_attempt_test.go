@@ -9,6 +9,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 func TestDriverAttempt_WaitingForOperatorDoesNotEscalate(t *testing.T) {
@@ -23,13 +26,13 @@ func TestDriverAttempt_WaitingForOperatorDoesNotEscalate(t *testing.T) {
 			old := now.Add(-time.Hour)
 			inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: old}
 			inst.SetLastMeaningfulOutput(old)
-			source := instance.NewPiStatusSource(inst.Title, nil)
+			source := pisession.NewPiStatusSource(inst.Title, nil)
 			source.SetStatusForTest(status)
-			manager := instance.NewInstanceStatusManager()
+			manager := statusmgr.NewInstanceStatusManager()
 			manager.RegisterPiStatusSource(inst.Title, source)
 			inst.SetStatusManager(manager)
 			attempt := newDriverAttempt(inst, "task", old)
-			cont, ret := handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, now)
+			cont, ret := handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now)
 			if cont || ret || inst.Snapshot().Status != domain.Active {
 				t.Fatalf("waiting status %v must not fail or skip approval handling", status)
 			}
@@ -49,27 +52,27 @@ func TestDriverAttempt_BacklogApprovalWaitResetsBudget(t *testing.T) {
 			old := now.Add(-time.Hour)
 			inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{instance.TagBacklogWork}, InitialPromptSentAt: old}
 			inst.SetLastMeaningfulOutput(old)
-			source := instance.NewPiStatusSource(inst.Title, nil)
+			source := pisession.NewPiStatusSource(inst.Title, nil)
 			source.SetStatusForTest(status)
-			manager := instance.NewInstanceStatusManager()
+			manager := statusmgr.NewInstanceStatusManager()
 			manager.RegisterPiStatusSource(inst.Title, source)
 			inst.SetStatusManager(manager)
 			attempt := newDriverAttempt(inst, "task", old)
 			attempt.nudgeSentAt = old
-			cont, ret := handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, now)
+			cont, ret := handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now)
 			if cont || ret || !attempt.nudgeSentAt.IsZero() || attempt.idleDuration(now, old) != 0 {
 				t.Fatal("approval waiting must pause both retry and nudge budgets")
 			}
 			source.SetStatusForTest(detection.StatusProcessing)
-			_, ret = handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, now.Add(time.Minute))
+			_, ret = handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now.Add(time.Minute))
 			if ret {
 				t.Fatal("resumed work must receive a fresh inactivity budget")
 			}
 			inst.RemoveTag(instance.TagBacklogWork)
 			inst.SetProcessManagerForTest(&livenessPM{alive: false}) // interactive: only a dead pane fails
 			late := now.Add(driverInactivityTimeout + time.Second)
-			handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, late) // first dead probe
-			_, ret = handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, late.Add(deadPaneConfirmWindow))
+			handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, late) // first dead probe
+			_, ret = handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, late.Add(deadPaneConfirmWindow))
 			if !ret {
 				t.Fatal("genuine inactivity after resuming must still fail")
 			}
@@ -83,13 +86,13 @@ func TestDriverAttempt_BacklogIdleStillEscalates(t *testing.T) {
 	old := now.Add(-time.Hour)
 	inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{instance.TagBacklogWork}, InitialPromptSentAt: old}
 	inst.SetLastMeaningfulOutput(old)
-	source := instance.NewPiStatusSource(inst.Title, nil)
+	source := pisession.NewPiStatusSource(inst.Title, nil)
 	source.SetStatusForTest(detection.StatusIdle)
-	manager := instance.NewInstanceStatusManager()
+	manager := statusmgr.NewInstanceStatusManager()
 	manager.RegisterPiStatusSource(inst.Title, source)
 	inst.SetStatusManager(manager)
 	attempt := newDriverAttempt(inst, "task", old)
-	cont, ret := handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, now)
+	cont, ret := handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now)
 	if !cont || ret || inst.Snapshot().Status != domain.Active || attempt.nudgeSentAt.IsZero() {
 		t.Fatal("idle backlog work must retain its inactivity nudge policy")
 	}
@@ -102,7 +105,7 @@ func TestDriverAttempt_StalePersistedPromptDoesNotImmediatelyEscalate(t *testing
 	inst := &instance.Instance{Title: "fresh-driver-stale-activity", Status: domain.Active, InitialPromptSentAt: old}
 	inst.SetLastMeaningfulOutput(old)
 	attempt := newDriverAttempt(inst, "task", now)
-	cont, ret := handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, now.Add(2*time.Second))
+	cont, ret := handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now.Add(2*time.Second))
 	if cont || ret || inst.Snapshot().Status != domain.Active {
 		t.Fatalf("fresh driver immediately escalated stale persisted activity: continue=%v return=%v status=%v", cont, ret, inst.Snapshot().Status)
 	}
@@ -143,10 +146,10 @@ func TestDriverAttempt_InactivityBaseline(t *testing.T) {
 			attempt.nudgeSentAt = tc.nudgeAt
 			tickAt := now
 			if !tc.backlog { // interactive failure needs the pane dead across the confirm window
-				handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, now)
+				handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now)
 				tickAt = now.Add(deadPaneConfirmWindow)
 			}
-			cont, ret := handleInactivityTick(context.Background(), inst, "", instance.RetryPolicy{}, nil, &attempt, tickAt)
+			cont, ret := handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, tickAt)
 			if cont || ret != (tc.wantEscalation || tc.archived) {
 				t.Errorf("loop signal=(%v,%v), want (false,%v)", cont, ret, tc.wantEscalation || tc.archived)
 			}

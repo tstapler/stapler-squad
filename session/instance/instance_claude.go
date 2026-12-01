@@ -5,7 +5,6 @@ package instance
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -14,13 +13,14 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // claudeExtension holds Claude Code conversation-resume session state.
-// Unlike piExtension (instance_pi_status.go), this is populated for a
+// Unlike the pi state (session/pisession), this is populated for a
 // session regardless of Program -- e.g. HistoryLinker and AgyAdapter (Import)
 // populate claudeSession for non-claude programs too, and initTmuxSession
 // (instance_tmux.go) reads claudeSession unconditionally before dispatching
@@ -49,57 +49,6 @@ type claudeExtension struct {
 	// predating an explicit "start fresh" request. In-memory only -- does not
 	// survive a process restart (see ADR-001, Consequences).
 	conversationClearedAt time.Time
-}
-
-// isStaleResumeExit returns true when the PTY exit tail contains CLI errors
-// indicating a stale or expired resume argument for program.
-func IsStaleResumeExit(program string, exitContent []byte) bool {
-	detector := resolveStaleResumeDetector(program)
-	return detector.IsStaleResumeExit(exitContent)
-}
-
-// stripANSISimple removes ANSI CSI/OSC/single-char escape sequences so that
-// pattern matching works regardless of terminal colour output.  It is intentionally
-// minimal — only the forms emitted by common terminal programs are handled.
-func stripANSISimple(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	i := 0
-	for i < len(b) {
-		if b[i] != 0x1b {
-			out = append(out, b[i])
-			i++
-			continue
-		}
-		if i+1 >= len(b) {
-			break
-		}
-		switch b[i+1] {
-		case '[': // CSI: ESC [ <params> <final>
-			i += 2
-			for i < len(b) && b[i] >= 0x20 && b[i] <= 0x3f {
-				i++
-			}
-			if i < len(b) && b[i] >= 0x40 && b[i] <= 0x7e {
-				i++
-			}
-		case ']': // OSC: ESC ] ... ST or BEL
-			i += 2
-			for i < len(b) {
-				if b[i] == 0x07 {
-					i++
-					break
-				}
-				if b[i] == 0x1b && i+1 < len(b) && b[i+1] == '\\' {
-					i += 2
-					break
-				}
-				i++
-			}
-		default: // ESC + single char
-			i += 2
-		}
-	}
-	return out
 }
 
 // recoverFromStaleResume clears the stale conversation UUID and restarts the session
@@ -159,7 +108,7 @@ func (i *Instance) handleClaudeSessionReattachment() error {
 	}
 
 	// Initialize Claude session manager
-	sessionManager := NewClaudeSessionManager()
+	sessionManager := claudeproc.NewClaudeSessionManager()
 
 	// Try to find and attach to the stored session
 	if i.claudeSession.ConversationUUID != "" {
@@ -209,7 +158,7 @@ func (i *Instance) createNewClaudeSession() error {
 	// Generate a placeholder session ID (in practice, this would come from Claude Code)
 	newSessionID := fmt.Sprintf("session_%s_%d", i.Title, time.Now().Unix())
 
-	newSession := ClaudeSession{
+	newSession := claudeproc.ClaudeSession{
 		ID:             newSessionID,
 		ConversationID: "",
 		ProjectName:    i.Title,
@@ -237,7 +186,7 @@ func (i *Instance) createNewClaudeSession() error {
 }
 
 // findAndAttachToProjectSession finds Claude sessions matching this instance's project.
-func (i *Instance) findAndAttachToProjectSession(sessionManager *ClaudeSessionManager) error {
+func (i *Instance) findAndAttachToProjectSession(sessionManager *claudeproc.ClaudeSessionManager) error {
 	projectPath := i.GetWorkingDirectory()
 	if projectPath == "" {
 		return fmt.Errorf("no working directory available for project matching")
@@ -258,7 +207,7 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *ClaudeSessionMa
 	}
 
 	// Use the most recently active session
-	var selectedSession ClaudeSession
+	var selectedSession claudeproc.ClaudeSession
 	for _, session := range matchingSessions {
 		if selectedSession.ID == "" || session.LastActive.After(selectedSession.LastActive) {
 			selectedSession = session
@@ -368,9 +317,9 @@ func (i *Instance) TryExtractConversationUUID() {
 
 	detector := i.historyDetector
 	if detector == nil {
-		detector = NewHistoryFileDetectorWithRealInspector()
+		detector = claudeproc.NewHistoryFileDetectorWithRealInspector()
 	}
-	var info *HistoryFileInfo
+	var info *claudeproc.HistoryFileInfo
 
 	// Fast path: inspect open files of the live tmux pane process.
 	if i.pm().IsAlive() {
@@ -480,10 +429,10 @@ func (i *Instance) RunWithResume(ctx context.Context, message string) (string, e
 	out, runErr := cmd.Output()
 	output := string(out)
 
-	result := parseJSONField(output, "result")
+	result := claudeproc.ParseJSONField(output, "result")
 
 	// Update UUID in case it changed (fires save callback).
-	if newUUID := ParseClaudeSessionID(output); newUUID != "" && newUUID != uuid {
+	if newUUID := claudeproc.ParseClaudeSessionID(output); newUUID != "" && newUUID != uuid {
 		i.SetClaudeConversationUUID(newUUID)
 	}
 
@@ -626,59 +575,4 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 	}
 
 	log.ForSession(i.Title).Info("conversation uuid set", "uuid", conversationUUID, "history", historyFilePath)
-}
-
-// parseJSONField extracts a string field value from a JSON blob.
-// Works with both --output-format json (single object) and stream-json (one
-// JSON object per line). Searches recursively through nested objects, so it
-// handles both top-level fields (e.g. "result") and nested fields (e.g.
-// "session_id" inside a "data" sub-object). Returns empty string if the field
-// is not found or its value is not a string.
-func parseJSONField(output, field string) string {
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.Contains(line, field) {
-			continue
-		}
-		var tree interface{}
-		if err := json.Unmarshal([]byte(line), &tree); err != nil {
-			continue
-		}
-		if s := searchJSONString(tree, field); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// searchJSONString recursively searches a parsed JSON tree for the first
-// occurrence of a string-valued field with the given key.
-func searchJSONString(v interface{}, field string) string {
-	switch val := v.(type) {
-	case map[string]interface{}:
-		if s, ok := val[field]; ok {
-			if str, ok := s.(string); ok {
-				return str
-			}
-		}
-		for _, child := range val {
-			if s := searchJSONString(child, field); s != "" {
-				return s
-			}
-		}
-	case []interface{}:
-		for _, item := range val {
-			if s := searchJSONString(item, field); s != "" {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-// parseClaudeSessionID extracts the "session_id" value from a JSON blob
-// (both --output-format json and --output-format stream-json).
-// Returns empty string if not found.
-func ParseClaudeSessionID(output string) string {
-	return parseJSONField(output, "session_id")
 }

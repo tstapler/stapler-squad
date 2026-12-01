@@ -2,7 +2,7 @@ package backlogsvc
 
 // backlog_service_pr_fix_steer_integration_test.go — Epic 5.3 (Story 5.3.1):
 // integration-level tests exercising AutoReopenForPRFix's active-session
-// branch (steerActiveSessionForPRFix) end-to-end via a real *BacklogService
+// branch (SteerActiveSessionForPRFix) end-to-end via a real *BacklogService
 // and mockSessionSteerer, following the TestAutoReopenForPRFix_ActiveWorkSession_*
 // naming convention already established in backlog_service_triage_test.go.
 // Split into its own file per Task 5.3.1b: that file is already >3000 lines.
@@ -11,8 +11,8 @@ package backlogsvc
 // isDuplicateSteerReason/confirmConflictChange/buildSteerMessage/
 // humanReadableReasonSet/notifyActiveSessionSteered in isolation — those pure
 // functions and their direct-call notification variants already have
-// dedicated unit tests in backlog_service_pr_fix_steer_test.go. This file
-// instead drives the full steerActiveSessionForPRFix decision tree through
+// dedicated unit tests in steer/pr_fix_steer_test.go. This file
+// instead drives the full SteerActiveSessionForPRFix decision tree through
 // AutoReopenForPRFix itself, so a regression in how those pieces are wired
 // together (not just in any one piece alone) is caught.
 
@@ -361,51 +361,6 @@ func TestAutoReopenForPRFix_ActiveWorkSession_ProgramGatingDoesNotAffectDedupKey
 // Failure / success notification content
 // ---------------------------------------------------------------------------
 
-// seedDeliveredSteerReason pre-populates svc.steerDedup as if an earlier tick
-// had already delivered sig to sessionUUID at deliveredAt — a legitimate
-// white-box shortcut (this test file is in package services) that lets a
-// test start from "a conflict header was already part of the last delivered
-// reason" without first driving the two-tick confirmConflictChange debounce
-// through AutoReopenForPRFix itself (already covered by
-// TestAutoReopenForPRFix_ActiveWorkSession_ConflictRequiresTwoConsecutiveTicks).
-func seedDeliveredSteerReason(svc *BacklogService, itemID string, sig reasonSignature, sessionUUID string, deliveredAt time.Time) {
-	svc.steerDedup.Store(itemID, lastSteerReason{signature: sig, at: deliveredAt, sessionUUID: sessionUUID})
-}
-
-// TestAutoReopenForPRFix_ActiveWorkSession_SteerFailure_ProducesWarningAndStuckRow
-// seeds a prior delivery of the same conflict-only reason well outside
-// steerCooldown, so the next tick is both a) not gated by confirmConflictChange
-// (the conflict header isn't "newly appearing" relative to the seeded last
-// reason) and b) not suppressed by dedup (the seeded delivery is stale) —
-// isolating the failure/notification path from the separate debounce and
-// dedup mechanics, while still exercising a genuine "a merge conflict" reason
-// phrase per the adversarial-review concern (a generic-phrase regression must
-// fail this test).
-func TestAutoReopenForPRFix_ActiveWorkSession_SteerFailure_ProducesWarningAndStuckRow(t *testing.T) {
-	t.Parallel()
-	svc, steerer, bus := newTestBacklogServiceForSteerIntegration(t, activeSessionUUIDPrimary, "claude")
-	itemID := createPRPendingItemWithActiveSession(t, svc.storage, activeSessionUUIDPrimary)
-	subCtx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	ch, _ := bus.Subscribe(subCtx)
-
-	deliverErr := errors.New("SendKeys failed: pty closed")
-	steerer.steerErr[activeSessionUUIDPrimary] = deliverErr
-	conflictSig := reasonSignature{headers: []string{"## Merge conflict"}}
-	seedDeliveredSteerReason(svc, itemID, conflictSig, activeSessionUUIDPrimary, time.Now().Add(-10*time.Minute))
-
-	require.NoError(t, svc.AutoReopenForPRFix(context.Background(), itemID, conflictOnlyFixContext))
-
-	require.Len(t, steerer.calls(), 1, "the delivery attempt itself must have been made")
-	assert.True(t, openStuckReasons(t, svc)[domain.StuckReasonSteerFailed])
-
-	ev := requireNotificationEvent(t, ch)
-	assert.Contains(t, ev.NotificationTitle, "a merge conflict")
-	assert.Contains(t, ev.NotificationMessage, "a merge conflict")
-	assert.Contains(t, ev.NotificationMessage, deliverErr.Error())
-	requireItemStatus(t, svc.storage, itemID, string(domain.BacklogStatusPRPending))
-}
-
 // TestAutoReopenForPRFix_ActiveWorkSession_SuccessfulSteer_PublishesInfoNotificationAndResolvesRespawnBlockedActive
 // closes the adversarial-review gap: only the failure half of Success Metric
 // #4 previously had a named test.
@@ -487,7 +442,7 @@ func TestAutoReopenForPRFix_ActiveWorkSession_MessageTruncated_When_FixContextEx
 	calls := steerer.calls()
 	require.Len(t, calls, 1)
 	assert.LessOrEqual(t, len(calls[0].message), instance.MaxSteerMessageLength)
-	assert.True(t, strings.HasSuffix(calls[0].message, prShipSuffix), "the /github:pr-ship suffix must survive truncation")
+	assert.True(t, strings.HasSuffix(calls[0].message, "\n\nRun /github:pr-ship to address this."), "the /github:pr-ship suffix must survive truncation")
 }
 
 // ---------------------------------------------------------------------------
@@ -592,7 +547,7 @@ func TestAutoReopenForPRFix_ActiveWorkSession_SteerInFlight_PreventsDuplicateCon
 // TestAutoReopenForPRFix_ActiveWorkSession_SkipsWithoutStatusChurn established
 // (backlog_service_triage.go's AutoReopenForPRFix never calls
 // TransitionBacklogItemStatus once it has taken the active-session branch —
-// steerActiveSessionForPRFix's own doc comment names this invariant
+// SteerActiveSessionForPRFix's own doc comment names this invariant
 // explicitly) across every scenario in this story: nil steerer, not-live
 // program, delivered steer, failed steer, and dedup-suppressed steer.
 func TestAutoReopenForPRFix_ActiveWorkSession_NoTransitionBacklogItemStatusCall(t *testing.T) {

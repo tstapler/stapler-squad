@@ -5,8 +5,8 @@
   "method": "ListLivenessDefinitions",
   "protoFile": "proto/session/v1/backlog.proto",
   "markerFound": true,
-  "handlerFile": "server/services/backlogsvc/backlog_service_liveness.go",
+  "handlerFile": "server/services/backlogsvc/workflowcfg/liveness.go",
   "tested": false,
   "testIds": [],
-  "lastModified": "2026-11-04T19:49:24.282436485-08:00"
+  "lastModified": "2026-11-30T21:41:17.258207216-08:00"
 }

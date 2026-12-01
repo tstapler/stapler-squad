@@ -4274,7 +4274,7 @@ func (f *fakeTriageLivenessEngine) LivenessFor(_ domain.BacklogStatus, _ backlog
 
 // TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngineIsNil
 // is Story 1.4.2's fallback path: with no LivenessEngine wired (the zero value of
-// BacklogService.livenessEngine, matching every pre-Epic-1.4 construction), the
+// BacklogService.LivenessEngine(), matching every pre-Epic-1.4 construction), the
 // headless call's context.WithTimeout must use the flat TriageCallBudget constant,
 // byte-for-byte unchanged from before. Asserted against the TriageCallBudget
 // constant itself (not a hardcoded literal) so this can't drift out of sync the
@@ -4285,7 +4285,7 @@ func TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngin
 	pool := &fakeHeadlessPool{response: validTriageJSON()}
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	svc.SetHeadlessPool(pool)
-	// svc.livenessEngine intentionally left nil.
+	// SetLivenessEngine intentionally not called.
 
 	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
 		Title:    "nil-liveness-engine triage item",
@@ -4321,11 +4321,11 @@ func TestTriggerTriage_should_UseResolvedFortyFiveMinuteTimeout_When_SddModeOver
 	pool := &fakeHeadlessPool{response: validTriageJSON()}
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	svc.SetHeadlessPool(pool)
-	svc.livenessEngine = &fakeTriageLivenessEngine{def: liveness.LivenessDefinition{
+	svc.SetLivenessEngine(&fakeTriageLivenessEngine{def: liveness.LivenessDefinition{
 		Kind:             liveness.LivenessKindDurationBudget,
 		ExpectedDuration: 45 * time.Minute,
 		StalenessMargin:  10 * time.Minute,
-	}}
+	}})
 
 	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
 		Title:        "sdd-mode override triage item",
@@ -6103,7 +6103,7 @@ func TestShouldAttributeTombstoneToShutdown_should_MatchOnlyPreBootNonStaleNotLi
 // tombstoneOrphanWorkSessions used to free an item for respawn the instant a
 // work session's tmux liveness check failed, even immediately after this
 // process's own restart — before session-retry-backoff's in-place restart
-// (session/retry_state.go's restartGraceWindow) had a chance to reattach the
+// (session/retrypolicy's restartGraceWindow) had a chance to reattach the
 // original session. That produced a second, duplicate work session for an
 // item whose original session (and PR) may already have completed. Table-driven
 // against the extracted pure decision function, same rationale as
@@ -6303,7 +6303,7 @@ func TestSteerActiveSessionForPRFix_should_LogErrorAndSkipTmuxWrite_When_ActiveS
 		Role:        instance.SessionRoleJulesWork,
 	}
 
-	svc.steerActiveSessionForPRFix(t.Context(), item.ID, item.Title, domain.BacklogStatusPRPending, active, "some fix context")
+	svc.SteerActiveSessionForPRFix(t.Context(), item.ID, item.Title, domain.BacklogStatusPRPending, active, "some fix context")
 
 	assert.Empty(t, steerer.calls(), "a jules_work session must never receive a tmux write, even though SessionProgram/IsReadyForSteer would otherwise report it ready")
 }

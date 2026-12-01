@@ -249,7 +249,7 @@ func cleanupProvisionalTriageWorktree(itemID string, wt *git.GitWorktree) {
 // before the goroutine's trailing writes land. Callers must filter by item
 // ID themselves — this is one shared hook across all tests, and a leftover
 // goroutine from an unmigrated test can still fire it. Modeled on
-// backlog_service_events.go's testAfterSubscribeHook.
+// reads/events.go's testAfterSubscribeHook.
 //
 // WARNING: this is one package-level variable shared by the whole test
 // binary. Do not add t.Parallel() to a test that sets this hook unless it
@@ -549,8 +549,8 @@ func (s *BacklogService) TriggerTriage(
 		// an unwired/unresolvable engine falls back to the literal TriageCallBudget constant,
 		// byte-for-byte unchanged from before.
 		callBudget := backlogkernel.TriageCallBudget
-		if s.livenessEngine != nil {
-			if def, defErr := s.livenessEngine.LivenessFor(domain.BacklogStatusIdea, backlogdto.PipelineMode(item.PipelineMode)); defErr == nil && !def.IsNoTimeout() {
+		if livenessEngine := s.LivenessEngine(); livenessEngine != nil {
+			if def, defErr := livenessEngine.LivenessFor(domain.BacklogStatusIdea, backlogdto.PipelineMode(item.PipelineMode)); defErr == nil && !def.IsNoTimeout() {
 				callBudget = def.ExpectedDuration
 			}
 		}

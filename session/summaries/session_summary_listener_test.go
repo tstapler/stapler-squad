@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
 // fakeSummaryGenerator is a test double satisfying the summaryGenerator interface.
@@ -20,7 +21,7 @@ func newFakeSummaryGenerator() *fakeSummaryGenerator {
 	return &fakeSummaryGenerator{calls: make(chan string, 4)}
 }
 
-func (f *fakeSummaryGenerator) GenerateAndPersist(_ context.Context, sessionUUID, _ string, _ time.Time, _ DiffSnapshot, _ string, _ *instance.SessionGoalData, _ string) {
+func (f *fakeSummaryGenerator) GenerateAndPersist(_ context.Context, sessionUUID, _ string, _ time.Time, _ DiffSnapshot, _ string, _ *sessiongoal.SessionGoalData, _ string) {
 	f.calls <- sessionUUID
 }
 

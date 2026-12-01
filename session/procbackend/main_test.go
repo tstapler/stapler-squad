@@ -4,11 +4,11 @@ import (
 	"os"
 	"testing"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 func TestMain(m *testing.M) {
-	instance.ProcessManagerFactoryHook = NewProcessManager
+	proccontract.ProcessManagerFactoryHook = NewProcessManager
 	os.Exit(sessiontest.Main(m))
 }

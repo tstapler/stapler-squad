@@ -8,8 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/ent/sessiongoal"
+	entsessiongoal "github.com/tstapler/stapler-squad/session/ent/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
@@ -124,7 +125,7 @@ func TestListWorkspacePeers_crashedSessionGoalStillVisible(t *testing.T) {
 	crashed := &instance.Instance{Title: "crashed", UUID: "crashed-uuid", Path: "/repos/widgets", Status: domain.Stopped, Program: "claude",
 		GitHubOwner: "acme", GitHubRepo: "widgets"}
 	addTestInstance(t, storage, crashed)
-	_, err := storage.SetSessionGoal(context.Background(), "crashed-uuid", "finish the migration", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), "crashed-uuid", "finish the migration", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(context.Background(), "crashed-uuid", crashed.WorkspaceKey()))
 
@@ -153,9 +154,9 @@ func TestListWorkspacePeers_staleGoalFlagsLivePeersOnly(t *testing.T) {
 		inst := &instance.Instance{Title: tc.uuid, UUID: tc.uuid, Path: "/repos/widgets", Status: tc.status, Program: "claude",
 			GitHubOwner: "acme", GitHubRepo: "widgets"}
 		addTestInstance(t, storage, inst)
-		_, err := storage.SetSessionGoal(ctx, tc.uuid, "old goal", instance.GoalStatusWorking, nil, "", "")
+		_, err := storage.SetSessionGoal(ctx, tc.uuid, "old goal", sessiongoal.GoalStatusWorking, nil, "", "")
 		require.NoError(t, err)
-		_, err = storage.GetEntClient().SessionGoal.Update().Where(sessiongoal.SessionUUID(tc.uuid)).SetUpdatedAt(time.Now().Add(-time.Hour)).Save(ctx)
+		_, err = storage.GetEntClient().SessionGoal.Update().Where(entsessiongoal.SessionUUID(tc.uuid)).SetUpdatedAt(time.Now().Add(-time.Hour)).Save(ctx)
 		require.NoError(t, err)
 	}
 
@@ -173,12 +174,12 @@ func TestSetSessionGoalWorkspaceKey_stampsGoalRow(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 	ctx := context.Background()
-	_, err := storage.SetSessionGoal(ctx, "stamp-uuid", "goal", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(ctx, "stamp-uuid", "goal", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 
 	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(ctx, "stamp-uuid", "path:/repos/widgets"))
 
-	row, err := storage.GetEntClient().SessionGoal.Query().Where(sessiongoal.SessionUUID("stamp-uuid")).Only(ctx)
+	row, err := storage.GetEntClient().SessionGoal.Query().Where(entsessiongoal.SessionUUID("stamp-uuid")).Only(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "path:/repos/widgets", row.WorkspaceKey)
 }
@@ -191,9 +192,9 @@ func TestListWorkspacePeers_undecodableTasksYieldEmptyTaskList(t *testing.T) {
 	inst := &instance.Instance{Title: "bad-tasks", UUID: "bad-tasks-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
 		GitHubOwner: "acme", GitHubRepo: "widgets"}
 	addTestInstance(t, storage, inst)
-	_, err := storage.SetSessionGoal(ctx, "bad-tasks-uuid", "goal", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(ctx, "bad-tasks-uuid", "goal", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
-	_, err = storage.GetEntClient().SessionGoal.Update().Where(sessiongoal.SessionUUID("bad-tasks-uuid")).SetTasks("{not json").Save(ctx)
+	_, err = storage.GetEntClient().SessionGoal.Update().Where(entsessiongoal.SessionUUID("bad-tasks-uuid")).SetTasks("{not json").Save(ctx)
 	require.NoError(t, err)
 
 	peers, err := workspacepeers.New(storage).ListWorkspacePeers(ctx, inst.WorkspaceKey(), "")
@@ -237,7 +238,7 @@ func TestListWorkspacePeers_clockSkewDoesNotReadAsFresh(t *testing.T) {
 	inst := &instance.Instance{Title: "skewed", UUID: "skewed-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
 		GitHubOwner: "acme", GitHubRepo: "widgets"}
 	addTestInstance(t, storage, inst)
-	_, err := storage.SetSessionGoal(context.Background(), "skewed-uuid", "goal", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), "skewed-uuid", "goal", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(context.Background(), "skewed-uuid", inst.WorkspaceKey()))
 

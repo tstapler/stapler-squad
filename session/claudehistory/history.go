@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -348,7 +348,7 @@ var conversationScanBufPool = sync.Pool{
 // loop) can abort an in-flight walk instead of blocking until it finishes on
 // its own — under -count=20 stress, concurrent walks over a large
 // ~/.claude/projects/ tree could otherwise hold a driver goroutine past
-// StopSessionDriver's stop signal long enough to blow the test binary's
+// Driver().Stop's stop signal long enough to blow the test binary's
 // global timeout.
 func findConversationFilePath(ctx context.Context, projectsDir, sessionID string) (string, error) {
 	if projectsDir == "" {
@@ -412,14 +412,14 @@ func FindConversationFilePath(ctx context.Context, sessionID string) (string, er
 // limit == 0 all messages are returned.
 //
 // Results are always in chronological order (oldest first).
-func (sh *ClaudeSessionHistory) GetMessagesFromConversationFile(sessionID string, limit int) ([]instance.ClaudeConversationMessage, error) {
+func (sh *ClaudeSessionHistory) GetMessagesFromConversationFile(sessionID string, limit int) ([]claudeproc.ClaudeConversationMessage, error) {
 	conversationFile, err := findConversationFilePath(context.Background(), "", sessionID)
 	if err != nil {
 		return nil, err
 	}
 
 	if limit > 0 {
-		return instance.ReadLastNMessagesFromFile(conversationFile, limit)
+		return claudeproc.ReadLastNMessagesFromFile(conversationFile, limit)
 	}
-	return instance.ReadAllMessagesFromFile(conversationFile)
+	return claudeproc.ReadAllMessagesFromFile(conversationFile)
 }

@@ -6,15 +6,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // slowPanePM models the tmux exec behind GetPanePID: it blocks for delay
 // (a timer wait, like a subprocess wait) and then reports no live pane so the
 // path fallback runs.
 type slowPanePM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	delay time.Duration
 	calls *atomic.Int64
 }
@@ -36,7 +38,7 @@ func (p slowPanePM) GetPanePID() (int32, error) {
 func BenchmarkHistoryLinker_CorrelateParallel(b *testing.B) {
 	const n = 64
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, b.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, b.TempDir()), nil)
 	insts := make([]*instance.Instance, 0, n)
 	for i := 0; i < n; i++ {
 		title := "bench-" + string(rune('a'+i%26)) + string(rune('a'+i/26))

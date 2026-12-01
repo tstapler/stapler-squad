@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 
 	"github.com/tstapler/stapler-squad/internal/dirwatch"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -28,7 +29,7 @@ import (
 type noopDriverControl struct{}
 
 func (noopDriverControl) Start(*instance.Instance, string) {}
-func (noopDriverControl) RestartForRetry(*instance.Instance, string, string, instance.RetryPolicy, <-chan struct{}) error {
+func (noopDriverControl) RestartForRetry(*instance.Instance, string, string, retrypolicy.RetryPolicy, <-chan struct{}) error {
 	return nil
 }
 

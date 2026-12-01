@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/log"
@@ -41,7 +42,7 @@ func (i *Instance) gitBackend() backend.Backend {
 // location is where path lives for this instance: Remote carrying the execution target's own
 // runner when the target is remote, Local otherwise.
 func (i *Instance) location(path string) backend.RepoLocation {
-	return locationFor(i.executionTarget(), path)
+	return proccontract.LocationFor(i.executionTarget(), path)
 }
 
 // RepoName returns the name of the git repository.

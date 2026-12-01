@@ -12,9 +12,9 @@ import (
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/canonical"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/historyadapters"
 	"github.com/tstapler/stapler-squad/session/importer"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/procinfo"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -38,7 +38,7 @@ type ProcessCreateTimeReader interface {
 // enforced by an interceptor registered in server.go (Story 1.3.2) rather
 // than duplicated per-method here.
 type ImportService struct {
-	detector  *instance.HistoryFileDetector
+	detector  *claudeproc.HistoryFileDetector
 	inspector ProcessCreateTimeReader
 
 	// aliveChecker, storage, registry, linker, and suspended are only
@@ -87,7 +87,7 @@ func (l *instanceLocks) forInstance(instanceID string) *sync.Mutex {
 // environments where process inspection isn't available (e.g. unsupported
 // OS); PreviewImportExternalSession still functions but never populates
 // pid_identity.
-func NewImportService(detector *instance.HistoryFileDetector, inspector ProcessCreateTimeReader) *ImportService {
+func NewImportService(detector *claudeproc.HistoryFileDetector, inspector ProcessCreateTimeReader) *ImportService {
 	return &ImportService{detector: detector, inspector: inspector}
 }
 
@@ -102,7 +102,7 @@ func NewImportServiceWithRealInspector(
 ) *ImportService {
 	inspector := procinfo.NewProcessInspector()
 	return &ImportService{
-		detector:     instance.NewHistoryFileDetectorWithRealInspector(),
+		detector:     claudeproc.NewHistoryFileDetectorWithRealInspector(),
 		inspector:    inspector,
 		aliveChecker: inspector,
 		storage:      storage,
@@ -423,7 +423,7 @@ func correlationResultFromProto(proto *sessionv1.CorrelationResultProto) importe
 	}
 
 	for _, c := range proto.GetCandidates() {
-		result.Candidates = append(result.Candidates, instance.HistoryFileInfo{
+		result.Candidates = append(result.Candidates, claudeproc.HistoryFileInfo{
 			ConversationUUID: c.GetConversationUuid(),
 			HistoryFilePath:  c.GetHistoryFilePath(),
 			ProjectDir:       c.GetProjectDir(),

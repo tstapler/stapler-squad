@@ -7,7 +7,7 @@ package services
 //   - Error-path tests (missing session ID, session not in DB, session not running)
 //     require no tmux and use only storage + poller fixture plumbing.
 //   - Success-path tests pre-populate an Instance's in-memory shell registry via
-//     session.Instance.AddShellInMemory to avoid spawning real tmux processes.
+//     shells.Shells.AddShellInMemory to avoid spawning real tmux processes.
 //   - RestartShell_Success is omitted: RestartShell always spawns a new sibling
 //     tmux session (handle.Spawn), which requires a live tmux server; this belongs
 //     in integration tests rather than unit tests.
@@ -23,21 +23,22 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 // makeStoppedShell returns a Shell in the Stopped state with closed channels so
 // that DeleteShell's watcherDone drain completes immediately.
-func makeStoppedShell(id, name string) *instance.Shell {
+func makeStoppedShell(id, name string) *shells.Shell {
 	exitCh := make(chan struct{})
 	close(exitCh)
 	watcherDone := make(chan struct{})
 	close(watcherDone)
-	return &instance.Shell{
+	return &shells.Shell{
 		ID:         id,
 		Name:       name,
 		Command:    "/bin/sh",
 		WorkingDir: "/tmp",
-		Status:     instance.ShellStatusStopped,
+		Status:     shells.ShellStatusStopped,
 		OrderIndex: 0,
 		StartedAt:  time.Now(),
 	}
@@ -46,13 +47,13 @@ func makeStoppedShell(id, name string) *instance.Shell {
 // makeRunningShell returns a Shell in the Running state.
 // watcherDone is left as nil — callers that need DeleteShell to drain
 // must close it or use makeStoppedShell.
-func makeRunningShell(id, name string) *instance.Shell {
-	return &instance.Shell{
+func makeRunningShell(id, name string) *shells.Shell {
+	return &shells.Shell{
 		ID:         id,
 		Name:       name,
 		Command:    "/bin/sh",
 		WorkingDir: "/tmp",
-		Status:     instance.ShellStatusRunning,
+		Status:     shells.ShellStatusRunning,
 		OrderIndex: 0,
 		StartedAt:  time.Now(),
 	}
@@ -164,7 +165,7 @@ func TestStopShell_Success(t *testing.T) {
 	inst := fix.addLiveSession(t, "stop-test-session")
 
 	const shellID = "shell-stop-001"
-	inst.AddShellInMemory(makeRunningShell(shellID, "bash"))
+	inst.Shells().AddShellInMemory(makeRunningShell(shellID, "bash"))
 
 	resp, err := fix.svc.StopShell(context.Background(), connect.NewRequest(&sessionv1.StopShellRequest{
 		SessionId: "stop-test-session",
@@ -206,7 +207,7 @@ func TestRestartShell_ShellNotFound(t *testing.T) {
 		ShellId:   "no-such-shell",
 	}))
 
-	// Instance.RestartShell returns an error for unknown shell IDs, wrapped as CodeInternal.
+	// Shells.RestartShell returns an error for unknown shell IDs, wrapped as CodeInternal.
 	assertConnectCode(t, err, connect.CodeInternal)
 }
 
@@ -233,8 +234,8 @@ func TestListShells_ReturnsAll(t *testing.T) {
 	fix := setupShellsFixture(t)
 	inst := fix.addLiveSession(t, "list-populated-session")
 
-	inst.AddShellInMemory(makeStoppedShell("shell-a", "alpha"))
-	inst.AddShellInMemory(makeStoppedShell("shell-b", "beta"))
+	inst.Shells().AddShellInMemory(makeStoppedShell("shell-a", "alpha"))
+	inst.Shells().AddShellInMemory(makeStoppedShell("shell-b", "beta"))
 
 	resp, err := fix.svc.ListShells(context.Background(), connect.NewRequest(&sessionv1.ListShellsRequest{
 		SessionId: "list-populated-session",
@@ -295,12 +296,12 @@ func TestDeleteShell_Success(t *testing.T) {
 	// Use a stopped shell. DeleteShell calls StopShell (no-op on already-stopped shells)
 	// and then checks sh.watcherDone — a nil watcherDone is safe (the nil guard is in
 	// DeleteShell itself). No real tmux interaction occurs.
-	inst.AddShellInMemory(&instance.Shell{
+	inst.Shells().AddShellInMemory(&shells.Shell{
 		ID:         shellID,
 		Name:       "bash",
 		Command:    "/bin/sh",
 		WorkingDir: "/tmp",
-		Status:     instance.ShellStatusStopped,
+		Status:     shells.ShellStatusStopped,
 		OrderIndex: 0,
 		StartedAt:  time.Now(),
 	})

@@ -174,7 +174,7 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 
 		// SendCommandImmediate's own ~5min internal timeout doesn't protect
 		// against the raw PTY write itself hanging, which would leak
-		// steerActiveSessionForPRFix's steerInFlight guard forever.
+		// SteerActiveSessionForPRFix's steerInFlight guard forever.
 		errCh := make(chan error, 1)
 		go func() {
 			defer lease.Release()

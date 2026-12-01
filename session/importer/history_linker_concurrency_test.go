@@ -9,15 +9,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 const concurrencyTestGuard = 10 * time.Second // failure guard only; never reached when passing
 
 // blockingPanePM blocks GetPanePID until release is closed, signalling entered.
 type blockingPanePM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	enter   *sync.Once
 	calls   *atomic.Int64
 	entered chan struct{}
@@ -156,7 +158,7 @@ func TestHistoryLinker_Commit_should_KeepNewerLink_When_SessionLinkedMeanwhile(t
 	a := &instance.Instance{Title: "a", Path: "/repo/stale", Status: domain.Active}
 	f.linker.SetInstances([]*instance.Instance{a})
 
-	stale := &instance.HistoryFileInfo{ConversationUUID: claimOwnStart}
+	stale := &claudeproc.HistoryFileInfo{ConversationUUID: claimOwnStart}
 	a.SetHistoryInfo(claimOther, "/p/"+claimOther+".jsonl") // newer link landed first
 
 	assert.Nil(t, f.linker.commitLink(a, stale, true, false))
@@ -173,7 +175,7 @@ func TestHistoryLinker_Commit_should_OverwriteWithPanePID_When_SessionLinkedMean
 
 	a.SetHistoryInfo(claimOther, "/p/"+claimOther+".jsonl") // path guess landed first
 
-	committed := f.linker.commitLink(a, &instance.HistoryFileInfo{ConversationUUID: claimOwnStart}, false, false)
+	committed := f.linker.commitLink(a, &claudeproc.HistoryFileInfo{ConversationUUID: claimOwnStart}, false, false)
 	require.NotNil(t, committed)
 	assert.Equal(t, claimOwnStart, a.GetClaudeSession().ConversationUUID)
 }

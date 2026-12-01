@@ -36,6 +36,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
@@ -485,7 +486,7 @@ func (s *SessionService) SetMemoryCacheReader(r sweeper.MemoryCacheReader) {
 // SetStatusManager wires the InstanceStatusManager so that instances loaded via
 // loadInstancesWithWiring (e.g., fallback path in ListSessions) receive status tracking.
 // Must be called during server startup.
-func (s *SessionService) SetStatusManager(mgr *instance.InstanceStatusManager) {
+func (s *SessionService) SetStatusManager(mgr *statusmgr.InstanceStatusManager) {
 	s.statusManager = mgr
 }
 

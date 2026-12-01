@@ -11,8 +11,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // TestCreateSession_should_SetInstanceExtraArgs_When_RequestIncludesExtraArgs verifies that
@@ -27,7 +27,7 @@ func TestCreateSession_should_SetInstanceExtraArgs_When_RequestIncludesExtraArgs
 	t.Cleanup(func() { svc.Shutdown() })
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -57,7 +57,7 @@ func TestCreateSession_should_LeaveInstanceExtraArgsEmpty_When_RequestOmitsExtra
 	t.Cleanup(func() { svc.Shutdown() })
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -97,7 +97,7 @@ func TestCreateSession_should_ComposeProfileCLIFlagsBeforePresetExtraArgs_When_B
 	t.Cleanup(func() { svc.Shutdown() })
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -133,7 +133,7 @@ func TestCreateSession_should_NotPrependCustomProgramCLIFlags_When_ProgramIsCust
 	svc := NewSessionService(storage, bus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	svc.SetReviewQueuePoller(session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil))
+	svc.SetReviewQueuePoller(session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil))
 
 	resp, err := svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
 		Title:    "custom-flags-once-test-session",

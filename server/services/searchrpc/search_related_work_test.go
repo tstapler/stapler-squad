@@ -14,6 +14,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -30,8 +31,8 @@ func newInstance(t *testing.T, conversationUUID string, hidden bool, mainRepoPat
 	return inst
 }
 
-func convMsg(role, content string, ts time.Time) instance.ClaudeConversationMessage {
-	return instance.ClaudeConversationMessage{Role: role, Content: content, Timestamp: ts}
+func convMsg(role, content string, ts time.Time) claudeproc.ClaudeConversationMessage {
+	return claudeproc.ClaudeConversationMessage{Role: role, Content: content, Timestamp: ts}
 }
 
 // testConvMsg is the compact fixture shape used by seedClaudeHome.
@@ -156,8 +157,8 @@ func TestGroupResultsBySession_ReturnsEmptySlice_When_InputEmpty(t *testing.T) {
 
 // --- contextWindowAndBookends -------------------------------------------------
 
-func makeMessages(n int) []instance.ClaudeConversationMessage {
-	msgs := make([]instance.ClaudeConversationMessage, n)
+func makeMessages(n int) []claudeproc.ClaudeConversationMessage {
+	msgs := make([]claudeproc.ClaudeConversationMessage, n)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range msgs {
 		msgs[i] = convMsg("user", "msg", base.Add(time.Duration(i)*time.Minute))

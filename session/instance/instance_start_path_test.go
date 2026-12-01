@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/restartguard"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -106,8 +107,8 @@ func TestStart_should_RefuseBeforeSpawn_When_RestartStormCooldownArmed(t *testin
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
 	inst := &Instance{Title: "storm", Program: "sleep 300", Path: t.TempDir(), processManager: pm}
-	for range restartStormThreshold {
-		inst.trackRestartRate()
+	for range restartguard.Threshold {
+		inst.restartGuard.Track(func() string { return inst.Title })
 	}
 
 	err := inst.Start(false)

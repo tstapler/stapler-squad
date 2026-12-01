@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // setupRQSFixture creates a ReviewQueueService wired with real SQLite storage and a
@@ -26,7 +27,7 @@ func setupRQSFixture(t *testing.T) (rqs *ReviewQueueService, poller *session.Rev
 
 	bus := events.NewEventBus(16)
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller = session.NewReviewQueuePoller(queue, statusMgr, nil)
 
 	rqs = NewReviewQueueService(queue, storage, bus)

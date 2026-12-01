@@ -22,7 +22,7 @@ var pollingReferences = map[string]int{
 	"server/mcp/backlogtools/tools_backlog.go":                    6,
 	"server/mcp/backlogtools/tools_backlog_test.go":               2,
 	"server/mcp/backlogtools/tools_backlog_wait_cap_test.go":      3,
-	"server/services/backlogsvc/backlog_service_verdict_steer.go": 2,
+	"server/services/backlogsvc/steer/verdict_steer.go":           2,
 	"server/services/backlogsvc/backlog_stuck_rpc_bsvc_test.go":   1,
 	"server/services/guidance_ack_wiring.go":                      6,  // PostToolUse receipt counter, not a prompt
 	"server/services/questionkit/notification_quality_metrics.go": 10, // agent_schedule_wakeup_calls_total
