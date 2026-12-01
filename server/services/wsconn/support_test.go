@@ -148,11 +148,3 @@ func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 		require.NoError(t, err)
 	}
 }
-
-// replyPM is a pane that reports itself alive and records nothing; enough for a started test instance.
-type replyPM struct{ instance.ProcessManager }
-
-func (r *replyPM) GetSessionIdentifier() string     { return "" }
-func (r *replyPM) HasSession() bool                 { return true }
-func (r *replyPM) IsAlive() bool                    { return true }
-func (r *replyPM) HasMeaningfulContent(string) bool { return false }

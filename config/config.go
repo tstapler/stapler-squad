@@ -2054,7 +2054,8 @@ const FeaturePiSupport = "pi-support"
 // scroll keybinding into its fullscreen conversation view (instead of relying
 // solely on tmux-native scrollback capture) for eligible Claude Code sessions
 // -- eligibility itself is AppScrollGate's job, this flag is the independent
-// kill switch on top of it. Off by default, live-settable, never an env var
+// kill switch on top of it. On by default (flagsvc registry; Config.GetFeatureFlag
+// returns only the raw persisted value, false when unset), live-settable, never an env var
 // (Risk Control's "Feature flags" bullet). See
 // project_plans/app-scrollback-forwarding/implementation/plan.md, Epic 1.5.
 // Scoped per-adapter deliberately: the future pi/agy equivalents
@@ -2082,7 +2083,7 @@ const FeatureWebhookManagement = "webhook_management"
 //	  reconcile refuses to create endpoints unless "webhook_triggers" is also on.
 //	"pi-support" (FeaturePiSupport) — pi-coding-agent support, off by default.
 //	"terminal:app-scrollback-forwarding:claude" (FeatureAppScrollForwardingClaude) —
-//	  app-scrollback forwarding for Claude Code sessions, off by default.
+//	  app-scrollback forwarding for Claude Code sessions, on by default in the registry (raw value here is false when unset).
 func (c *Config) GetFeatureFlag(name string) bool {
 	if c == nil || c.FeatureFlags == nil {
 		return false

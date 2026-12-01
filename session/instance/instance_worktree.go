@@ -881,8 +881,8 @@ func (i *Instance) GitManager() *gitwt.Manager {
 	return &i.gitManager
 }
 
-// WorkspaceKey returns this instance's workspace identity. See the package-level
-// WorkspaceKey function for the derivation rules.
+// WorkspaceKey returns this instance's workspace identity. See domain.WorkspaceKey
+// for the derivation rules.
 func (i *Instance) WorkspaceKey() string {
 	return domain.WorkspaceKey(i.GitHubOwner, i.GitHubRepo, i.MainRepoPath, i.Path)
 }

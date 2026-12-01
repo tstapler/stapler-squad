@@ -1309,7 +1309,7 @@ func TestGetFeatureFlag_knownKeyReturnsValue(t *testing.T) {
 // explicit setting, and SetFeatureFlag round-trips it through the on-disk
 // config.json's feature_flags object.
 func TestFeatureFlag_PiSupport_DefaultsFalseAndPersists(t *testing.T) {
-	t.Run("defaults false on a config with no explicit setting", func(t *testing.T) {
+	t.Run("raw persisted value is false when unset (registry default is on)", func(t *testing.T) {
 		cfg := &Config{FeatureFlags: nil}
 		assert.False(t, cfg.GetFeatureFlag(FeaturePiSupport))
 	})
@@ -1337,14 +1337,15 @@ func TestFeatureFlag_PiSupport_DefaultsFalseAndPersists(t *testing.T) {
 	})
 }
 
-// TestConfig_GetFeatureFlag_should_ReturnFalse_When_AppScrollForwardingClaudeFlagNotSet
+// TestConfig_GetFeatureFlag_should_ReturnRawFalse_When_AppScrollForwardingClaudeFlagNotSet
 // and its "SetFeatureFlag persists" subtest cover REQ-13/Story 1.5.1's two
-// acceptance criteria for terminal:app-scrollback-forwarding:claude: it
-// defaults to false on a config with no explicit setting, and SetFeatureFlag
+// acceptance criteria for terminal:app-scrollback-forwarding:claude: the raw
+// persisted value is false when unset (the effective default is on, applied by
+// the flagsvc registry, not Config), and SetFeatureFlag
 // round-trips it through the on-disk config.json's feature_flags object --
 // mirrors TestFeatureFlag_PiSupport_DefaultsFalseAndPersists' structure.
-func TestConfig_GetFeatureFlag_should_ReturnFalse_When_AppScrollForwardingClaudeFlagNotSet(t *testing.T) {
-	t.Run("defaults false on a config with no explicit setting", func(t *testing.T) {
+func TestConfig_GetFeatureFlag_should_ReturnRawFalse_When_AppScrollForwardingClaudeFlagNotSet(t *testing.T) {
+	t.Run("raw persisted value is false when unset (registry default is on)", func(t *testing.T) {
 		cfg := &Config{FeatureFlags: nil}
 		assert.False(t, cfg.GetFeatureFlag(FeatureAppScrollForwardingClaude))
 	})

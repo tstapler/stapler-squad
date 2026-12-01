@@ -258,7 +258,7 @@ func (l *BacklogLifecycleListener) itemHasPRReference(ctx context.Context, er *s
 // Metadata Capture Fix" (project_plans/backlog-agent-communication): an agent
 // driving its own shipping via /backlog:ship -> gh pr create can crash or be
 // killed after the PR genuinely exists on GitHub but before it ever calls
-// report_pr_created (Epic 3.1, server/mcp/tools_backlog.go) to report it
+// report_pr_created (Epic 3.1, server/mcp/backlogtools/tools_backlog.go) to report it
 // back. Without this sweep such an item is invisible forever: it sits in
 // review with pr_number==0, and — unlike reconcilePRPendingWithoutPRItems'
 // BUG-040 case — there is no dedicated StuckReason for "review, no PR

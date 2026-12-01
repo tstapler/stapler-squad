@@ -23,6 +23,8 @@ Cost classes (price-weighted, `~/.claude/skills/sdd/skills/ESTIMATION.md`): S = 
 
 Handlers are already one struct per tool family. Only the backlog family has to move.
 
+M1 and M2 are done (one PR). Deviations: the backlog-only ports (`BacklogRPC`, `AutoReopener`, `ReviewTrigger`, `ReviewCompletionSignaler`, `TrackerRefParser`, `StuckReportPRChecker`) live in `backlogtools`, where they are consumed, not in `mcpkit`; shared test fixtures are in `server/mcp/internal/mcptest`.
+
 | PR | Target | Files | Lines moved | `server/mcp` after | Class |
 |---|---|---|---|---|---|
 | M1 | `server/mcp/mcpkit` (shared kernel) | `types.go`, `identity_context.go`, `caller_identity_gate.go`, `github_port.go`, plus the declarations below | 525 whole-file, plus about 200-400 relocated | about 12,500-12,700 | M |

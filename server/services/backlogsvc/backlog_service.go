@@ -492,7 +492,7 @@ func (s *BacklogService) ConfigMu() *sync.RWMutex {
 
 // EnterpriseHosts returns the statically-configured GitHub Enterprise
 // hostnames (normalized, github.com excluded), for callers that need to
-// recognize GHE PR/issue URLs — e.g. server/mcp/tools_backlog.go's
+// recognize GHE PR/issue URLs — e.g. server/mcp/backlogtools/tools_backlog.go's
 // reportPRCreated and importGitHubIssue, which otherwise fall back to
 // session.ParseGitHubURL's github.com-only matching and silently fail to
 // recognize any GHE host. Mirrors SessionService.enterpriseHosts, minus that

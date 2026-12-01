@@ -52,6 +52,6 @@ STAPLER_SQUAD_TRUSTED_PROXY_HOSTS=ssq.example.com
 - A path prefix in the variable is kept: `https://gw.example.com/ssq` gives `https://gw.example.com/ssq/?session=<id>`. Query and fragment are dropped.
 - The link carries the session's stable ID, which the UI resolves first. The variable is read once at startup.
 - `create_session` and `create_session_for_pr` return the link, including when the session is still being created (`still_creating`).
-- By default the local listener (`localhost:8543`) is unauthenticated, so any process on that machine can call `create_session`. With `require_local_auth` enabled, callers must send the local API token (`<config dir>/auth/local-api-token`). Only the tools in `identityGatedTools` (`server/mcp/caller_identity_gate.go`) verify the calling session; the rest trust the claimed session UUID.
+- By default the local listener (`localhost:8543`) is unauthenticated, so any process on that machine can call `create_session`. With `require_local_auth` enabled, callers must send the local API token (`<config dir>/auth/local-api-token`). Only the tools in `identityGatedTools` (`server/mcp/mcpkit/caller_identity_gate.go`) verify the calling session; the rest trust the claimed session UUID.
 - Do not forward or proxy `localhost:8543` to other hosts. Reach `/mcp` remotely only through the authenticated `--remote-access` HTTPS listener.
 - The link is only as private as the URL you configure. If it sits behind a login, only people who can sign in can open it.
