@@ -8,6 +8,7 @@ import (
 	"connectrpc.com/connect"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -37,7 +38,7 @@ func (s *BacklogService) CreateEpicIntegrationChild(
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("no integration child created: the epic_integration_child_enabled flag is off or the epic has no e2e: acceptance criterion or done_command_template"))
 	}
-	pb := backlogItemToProto(child, s.engine, s.buildCostLookup())
+	pb := backlogproto.BacklogItemToProto(child, s.engine, s.buildCostLookup())
 	s.attachDependencies(ctx, pb)
 	return connect.NewResponse(&sessionv1.CreateEpicIntegrationChildResponse{Item: pb}), nil
 }

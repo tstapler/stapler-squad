@@ -1065,7 +1065,7 @@ func (i *Instance) trackRestartRate() {
 
 // checkRestartStorm reports whether Start() should be refused right now
 // because trackRestartRate armed a cooldown. Must be called before any real
-// work in startLocked/start() -- the whole point is to short-circuit before
+// work in startLocked --the whole point is to short-circuit before
 // forking tmux subprocesses, not after.
 func (i *Instance) checkRestartStorm() error {
 	i.restartMu.Lock()

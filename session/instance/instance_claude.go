@@ -103,7 +103,7 @@ func stripANSISimple(b []byte) []byte {
 
 // recoverFromStaleResume clears the stale conversation UUID and restarts the session
 // fresh (without --resume) so it does not loop forever on the same bad UUID.
-// Safe to call from a goroutine; uses startMu to serialise concurrent calls.
+// Safe to call from a goroutine; its Start is serialized by the actor mailbox on a LiveInstance.
 func (i *Instance) recoverFromStaleResume() {
 	// An archived session is deliberately retired; a stale --resume on its way
 	// out is not a reason to spawn a brand-new (un-resumed) conversation

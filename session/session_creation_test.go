@@ -30,7 +30,7 @@ func TestSessionCreationDoesNotHang(t *testing.T) {
 		t.Parallel()
 		// Create a simple directory session with a command that stays alive
 		// Using sleep to keep the session alive long enough for tmux to register it
-		instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+		instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 			Title:            "test-session-no-hang",
 			Path:             tempDir,
 			Program:          "bash -c 'echo test session created; sleep 1'",
@@ -47,7 +47,7 @@ func TestSessionCreationDoesNotHang(t *testing.T) {
 
 		// Start the session with a timeout to ensure it doesn't hang
 		startTime := time.Now()
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		elapsed := time.Since(startTime)
 
 		// The session should start well under the previous 30-45 second wait.
@@ -73,7 +73,7 @@ func TestSessionCreationDoesNotHang(t *testing.T) {
 	t.Run("ClaudeSessionCreation", func(t *testing.T) {
 		t.Parallel()
 		// Test with Claude program (but use a simple command instead of actual claude)
-		instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+		instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 			Title:            "test-claude-session",
 			Path:             tempDir,
 			Program:          "bash -c 'echo \"Starting claude session\"; sleep 1; echo \"Ready\"'",
@@ -90,7 +90,7 @@ func TestSessionCreationDoesNotHang(t *testing.T) {
 
 		// Start the session with a timeout
 		startTime := time.Now()
-		startCleanup, err := instance.StartWithCleanup(true)
+		startCleanup, err := startWithCleanup(instance, true)
 		elapsed := time.Since(startTime)
 
 		// Should complete quickly without waiting for trust prompts.
@@ -149,7 +149,7 @@ func TestSessionCreationWithRealPrograms(t *testing.T) {
 				return
 			}
 
-			instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+			instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 				Title:            "test-" + strings.ToLower(tc.name) + "-real",
 				Path:             tempDir,
 				Program:          tc.program,
@@ -166,7 +166,7 @@ func TestSessionCreationWithRealPrograms(t *testing.T) {
 
 			// Start session with reasonable timeout
 			startTime := time.Now()
-			startCleanup, err := instance.StartWithCleanup(true)
+			startCleanup, err := startWithCleanup(instance, true)
 			elapsed := time.Since(startTime)
 
 			// 20s headroom: see the DirectorySessionCreation subtest in
@@ -196,7 +196,7 @@ func TestSessionCreationWithWorktree(t *testing.T) {
 	tempRepo := fixturetest.SetupTestRepository(t)
 	defer os.RemoveAll(tempRepo)
 
-	instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-worktree-session",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd; echo Worktree session ready; sleep 1'",
@@ -213,7 +213,7 @@ func TestSessionCreationWithWorktree(t *testing.T) {
 
 	// Start session with timeout
 	startTime := time.Now()
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	elapsed := time.Since(startTime)
 
 	require.NoError(t, err, "Worktree session should start successfully")
