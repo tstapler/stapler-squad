@@ -446,6 +446,7 @@ go_test(
         "//session/itemsources:go_sources",
         "//session/jsonmigrate:go_sources",
         "//session/jules:go_sources",
+        "//session/launch:go_sources",
         "//session/launchcmd:go_sources",
         "//session/lifecycle:go_sources",
         "//session/markerstore:go_sources",

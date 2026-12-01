@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 )
 
@@ -23,7 +24,7 @@ func TestLaunchCommand_ClaudeResumeIsShellFreeArgv(t *testing.T) {
 	assert.Equal(t, "claude", prog)
 	args, err := cmd.Args(os.ReadFile)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"--resume", id, "--permission-mode", PermissionModeBypassPermissions}, args)
+	assert.Equal(t, []string{"--resume", id, "--permission-mode", launch.PermissionModeBypassPermissions}, args)
 }
 
 func TestLaunchCommand_HostileResumeIDStaysOneArgument(t *testing.T) {

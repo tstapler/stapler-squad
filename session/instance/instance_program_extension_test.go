@@ -166,5 +166,5 @@ func TestControllerExtensions_MostRecentlyRegisteredWins(t *testing.T) {
 	assert.Same(t, first, extensions[1])
 	builtin, ok := extensions[2].(piController)
 	require.True(t, ok, "the built-in pi controller must remain the final fallback")
-	assert.Same(t, inst.Pi(), builtin.pi, "the fallback must drive this instance's pi state")
+	assert.Same(t, &inst.piState, builtin.pi, "the fallback must drive this instance's pi state")
 }
