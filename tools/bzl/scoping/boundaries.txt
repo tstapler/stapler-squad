@@ -14,7 +14,6 @@ server/services/devtools !server/web
 server/services/backlogsvc !server/web
 server/services/backlogsvc/backlogkernel !server/web
 server/services/backlogsvc/backlogproto !server/web
-server/services/backlogsvc/backlogproto !github
 session/importer !server
 session/procbackend !server
 session/sshtransport !server
