@@ -1310,6 +1310,22 @@ func (c *Config) ValidateTriageSplit() error {
 	return nil
 }
 
+// sanitizeTriageSplit drops a non-positive split budget so the default applies instead of
+// failing startup.
+func (c *Config) sanitizeTriageSplit() {
+	err := c.ValidateTriageSplit()
+	if err == nil {
+		return
+	}
+	log.Warn("invalid triage split budget in config; using defaults", "err", err)
+	if c.TriageSplitMaxLines != nil && *c.TriageSplitMaxLines <= 0 {
+		c.TriageSplitMaxLines = nil
+	}
+	if c.TriageSplitMaxFiles != nil && *c.TriageSplitMaxFiles <= 0 {
+		c.TriageSplitMaxFiles = nil
+	}
+}
+
 // DefaultIntegrationAttributionThreshold is the file-overlap confidence at or above which an
 // epic integration failure is attributed to one sibling (see backlogstore.AttributeByFileOverlap).
 const DefaultIntegrationAttributionThreshold = 0.6
@@ -1929,16 +1945,7 @@ func LoadConfigFromPath(path string) (*Config, error) {
 		cfg.EscapeAnalyticsSamplingRate = &one
 	}
 
-	// An invalid split budget falls back to the default rather than failing startup.
-	if err := cfg.ValidateTriageSplit(); err != nil {
-		log.Warn("invalid triage split budget in config; using defaults", "err", err)
-		if cfg.TriageSplitMaxLines != nil && *cfg.TriageSplitMaxLines <= 0 {
-			cfg.TriageSplitMaxLines = nil
-		}
-		if cfg.TriageSplitMaxFiles != nil && *cfg.TriageSplitMaxFiles <= 0 {
-			cfg.TriageSplitMaxFiles = nil
-		}
-	}
+	cfg.sanitizeTriageSplit()
 
 	// Normalize RetryPolicy.Backoff at load time: an illegal/typo'd value would
 	// otherwise silently behave identically to "exponential" forever with no
