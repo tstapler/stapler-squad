@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/errorregistry"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/julesrpc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
@@ -143,6 +144,12 @@ func (s *SessionService) killTestTmuxServer() {
 // that ordering.
 func (s *SessionService) waitForPendingCleanup() {
 	s.deleteCleanupWG.Wait()
+}
+
+// SetBrowsePolicy bounds the host paths the path pickers reach; call before serving.
+func (s *SessionService) SetBrowsePolicy(policy fsops.BrowsePolicy) {
+	s.pathCompletionSvc.SetBrowsePolicy(policy)
+	s.workspaceSvc.SetBrowsePolicy(policy)
 }
 
 // SetErrorRegistry wires the ErrorRegistry so the service can expose ListErrors and
