@@ -62,6 +62,7 @@ go_library(
         "//session/domain",
         "//session/domain/backlogdto",
         "//session/git",
+        "//session/gitwt",
         "//session/hostclaim",
         "//session/instance",
         "//session/launch",

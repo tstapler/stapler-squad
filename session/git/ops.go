@@ -199,7 +199,7 @@ func AmbientHEADDivergesFromBase(repoPath, baseSHA string) (diverged bool, ambie
 }
 
 // FormatAmbientDivergenceWarning builds the CreationWarning message shared by
-// the local (Instance.newWorktreeFromResolvedBase) and remote
+// the local (gitwt.Provision) and remote
 // (session_service.go's CreateSession) new_worktree paths for an
 // ambient-HEAD-diverges-from-base signal.
 func FormatAmbientDivergenceWarning(repoPath, defaultBranch, ambientBranch string) string {

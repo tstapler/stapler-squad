@@ -560,6 +560,28 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier$
+        # session/gitwt is a session's git worktree manager, change watchers and first-time worktree
+        # provisioning; it never imports session, session/instance or server.
+        isolate_gitwt:
+          list-mode: strict
+          files:
+            - "**/session/gitwt/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/fsnotify/fsnotify$
+            - github.com/linkdata/deadlock$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/dirwatch$
+            - github.com/tstapler/stapler-squad/internal/fsevents$
+            - github.com/tstapler/stapler-squad/internal/treewatch$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/git$
+            - github.com/tstapler/stapler-squad/session/git/backend$
+            - github.com/tstapler/stapler-squad/session/gitprovider$
+            - github.com/tstapler/stapler-squad/session/repopath$
+            - github.com/tstapler/stapler-squad/session/tmux$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:

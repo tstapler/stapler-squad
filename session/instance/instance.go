@@ -113,7 +113,7 @@ type Instance struct {
 	// CreationWarning is a one-time, non-fatal signal set during
 	// setupFirstTimeWorktree (SessionTypeNewWorktree) when the source repo's
 	// ambient checked-out HEAD diverged from the resolved default branch the
-	// new worktree actually branched from — see newWorktreeFromResolvedBase.
+	// new worktree actually branched from — see gitwt.Provision.
 	// Surfaced to MCP callers via instanceToDetail rather than logged only,
 	// per this bug's AC1. Never cleared or updated again after creation, so
 	// no actor setter is needed for it the way GetPath()'s doc comment
@@ -840,7 +840,7 @@ type InstanceOptions struct {
 	// SessionTypeNewWorktree, whose base-branch resolution (and any ambient-
 	// HEAD-divergence detection) already ran synchronously in CreateSession's
 	// remote mode-specific block, before this Instance exists. The local
-	// path's equivalent (newWorktreeFromResolvedBase) instead sets the field
+	// path's equivalent (gitwt.Provision, applied by applyProvision) instead sets the field
 	// directly during setupFirstTimeWorktree, since it runs after construction.
 	CreationWarning string
 	// Program is the program to run in the instance (e.g. "claude", "aider --model ollama_chat/gemma3:1b")

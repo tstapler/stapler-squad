@@ -6,13 +6,11 @@ package instance
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -60,264 +58,42 @@ func (i *Instance) RepoName() (string, error) {
 	return i.gitManager.GetRepoName(), nil
 }
 
-// setupFirstTimeWorktree creates or attaches to the git worktree based on session type.
-//
-// A remote ExecutionTarget (ssh-remote-workspaces Phase 4 Epic 4.2) only supports
-// SessionTypeExistingWorktree, SessionTypeDirectory, and SessionTypeNewProject:
-// CreateSession's mode-specific block (server/services/session_service.go) already
-// creates/resolves/git-initializes the remote working path synchronously -- via
-// RemoteWorktreeOps.CreateWorktree for a real worktree, RemoteWorktreeOps.
-// InitializeProjectDirectory for a new project, or trivially for a plain directory
-// -- before this method ever runs, precisely so the git.NewGitWorktreeWithBranch
-// path below (which does local-filesystem repo discovery: findGitRepoRoot,
-// getWorktreeDirectory, findExistingWorktreeForBranch) is never reached against a
-// path that only exists on the remote host. session_type is remapped to
-// SessionTypeExistingWorktree with ExistingWorktree set to the remote path ONLY
-// when the request originated as NewWorktree/ExistingWorktree (a real worktree); a
-// Directory- or NewProject-originated remote session deliberately keeps its
-// original session_type so it falls through to the default/NewProject case below
-// (no worktree persisted) exactly like its local counterpart -- see those cases'
-// own comments for why. Any other combination is rejected up front rather than
-// silently attempting local discovery against a remote path.
+// setupFirstTimeWorktree creates or attaches to the git worktree for the session type and
+// publishes the result. The git work is gitwt.Provision; this applies its result under i.mu.
 func (i *Instance) setupFirstTimeWorktree() error {
-	if i.executionTarget().IsRemote() && i.SessionType != domain.SessionTypeExistingWorktree &&
-		i.SessionType != domain.SessionTypeDirectory && i.SessionType != domain.SessionTypeNewProject {
-		return fmt.Errorf("remote execution target only supports session_type=existing_worktree, session_type=directory, "+
-			"or session_type=new_project (worktree/path must be pre-resolved by CreateSession's mode-specific block); got %v", i.SessionType)
+	target := i.executionTarget()
+	snap := i.Snapshot()
+	res, err := gitwt.Provision(gitwt.ProvisionInput{
+		SessionType:      snap.SessionType,
+		Title:            snap.Title,
+		Path:             snap.Path,
+		Branch:           snap.Branch,
+		ExistingWorktree: snap.ExistingWorktree,
+		CreateIfMissing:  i.CreateIfMissing,
+		Remote:           target.IsRemote(),
+		Runner:           target.Runner(),
+		Backend:          i.gitBackend(),
+		Location:         i.location,
+	})
+	if err != nil {
+		return err
 	}
-
-	switch i.SessionType {
-	case domain.SessionTypeNewWorktree:
-		// This case's contract is deliberately strict and unconditional: i.Path
-		// must already be an existing repo. It never bootstraps one, with no
-		// CreateIfMissing exception -- see findGitRepoRoot's doc comment for why
-		// that was a deliberate hardening fix (9037ed5e0), not an oversight. A
-		// genuinely new project that also wants an isolated worktree goes
-		// through SessionTypeNewProject below (i.Branch set), which always
-		// bootstraps and then optionally worktrees off the fresh repo -- so
-		// this case's contract never needs a second, parallel bootstrap path.
-		log.Info("creating git worktree for instance", "session", i.Title, "path", i.Path)
-		gitWorktree, branchName, err := i.newWorktreeFromResolvedBase()
-		if err != nil {
-			return fmt.Errorf("failed to create git worktree: %w", err)
-		}
-		i.gitManager.SetWorktree(gitWorktree)
-		// i.mu guards this write and the buildSnapshot() read below against
-		// legacy setters (MarkViewed, ForceStatus, etc. -- see ForceStatus's
-		// doc comment) that bypass the actor and run on arbitrary caller
-		// goroutines; an unguarded write+read here raced with them under
-		// -race the same way ForceStatus's fix describes.
-		i.mu.Lock()
-		i.Branch = branchName
-		// Republish the snapshot so GetCreationWarning() (Snapshot()-backed, per
-		// instance-lock-free-reads.md) observes the CreationWarning set above by
-		// newWorktreeFromResolvedBase -- the initial snapshot published at
-		// construction predates this and is never otherwise refreshed.
-		snap := BuildSnapshot(i)
-		i.snapshot.Store(snap)
-		i.mu.Unlock()
-		log.Info("git worktree created", "session", i.Title, "branch", branchName)
-	case domain.SessionTypeExistingWorktree:
-		if i.ExistingWorktree == "" {
-			return fmt.Errorf("existing worktree path required for SessionTypeExistingWorktree")
-		}
-		runner := i.executionTarget().Runner()
-		if i.executionTarget().IsRemote() {
-			// Attach to the already-created remote worktree using the field-setting
-			// constructor -- NOT NewGitWorktreeFromExisting, whose IsGitRepo/
-			// findMainRepoPathForWorktree/getCurrentBranchName discovery reads the
-			// local filesystem and would resolve against this process's own disk,
-			// not the remote host's.
-			//
-			// base_commit_sha must be resolved via a real remote `git rev-parse
-			// HEAD` (not left "") -- the ent schema's Worktree.base_commit_sha
-			// field is NotEmpty (session/ent/schema/worktree.go), so a blank value
-			// fails persistence (Storage.SaveInstances) the first time this
-			// instance is saved, discovered via
-			// TestCreateSession_RemoteTarget_CreatesRemoteWorktreeAndTmuxSession.
-			// Best-effort: mirrors NewGitWorktreeFromCommitSHA's local
-			// counterparts, which likewise tolerate a lookup failure by falling
-			// back to a placeholder rather than failing worktree attachment
-			// entirely over a cosmetic diff-stats field.
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			baseCommitSHA := "unknown"
-			remoteLoc := i.location(i.ExistingWorktree)
-			if sha, shaErr := i.gitBackend().ResolveRef(ctx, remoteLoc, "HEAD"); shaErr == nil {
-				if sha != "" {
-					baseCommitSHA = string(sha)
-				}
-			} else {
-				log.Warn("failed to resolve remote worktree base commit SHA", "session", i.Title, "path", i.ExistingWorktree, "err", shaErr)
-			}
-			// i.Branch is empty for a remote session composed from
-			// SessionTypeDirectory/SessionTypeExistingWorktree (post-review
-			// composability with ADR-001's "remote as an orthogonal flag" --
-			// neither type carries an explicit branch the way NewWorktree
-			// does), and Worktree.branch_name is NotEmpty just like
-			// base_commit_sha above -- same best-effort resolve-from-remote
-			// pattern, so persistence doesn't silently fail
-			// (Storage.SaveInstances) the first time this instance is saved.
-			// "HEAD" (git's own answer for a detached checkout) is treated
-			// the same as a lookup failure -- it's a real string but not a
-			// meaningful branch name to persist or display.
-			if i.Branch == "" {
-				// Resolve into a local var BEFORE taking i.mu -- runner.Run is a
-				// blocking remote git subprocess bounded only by the 10s ctx timeout
-				// above; holding the actor lock across it would stall every other
-				// i.mu.Lock()/RLock() caller (including the legacy-writer setters
-				// documented in instance_actor_setters.go) for up to that long.
-				branch := "unknown"
-				// A detached HEAD keeps "unknown", as the old "HEAD" answer did, without a warning.
-				if br, brErr := i.gitBackend().CurrentBranch(ctx, remoteLoc); brErr == nil {
-					if br != "" {
-						branch = string(br)
-					}
-				} else if !errors.Is(brErr, backend.ErrDetachedHead) {
-					log.Warn("failed to resolve remote worktree branch name", "session", i.Title, "path", i.ExistingWorktree, "err", brErr)
-				}
-				i.mu.Lock()
-				i.Branch = branch
-				i.mu.Unlock()
-			}
-			cancel()
-			gitWorktree := git.NewGitWorktreeFromStorage(i.Path, i.ExistingWorktree, i.Title, i.Branch, baseCommitSHA, git.WithCommandRunner(runner))
-			i.mu.Lock()
-			i.gitManager.SetWorktree(gitWorktree)
-			attachedBranch := i.Branch
-			i.mu.Unlock()
-			log.Info("attached to remote git worktree", "session", i.Title, "path", i.ExistingWorktree, "branch", attachedBranch)
-			break
-		}
-		log.Info("connecting to existing worktree", "session", i.Title, "path", i.ExistingWorktree)
-		gitWorktree, err := git.NewGitWorktreeFromExisting(i.ExistingWorktree, i.Title, git.WithCommandRunner(runner))
-		if err != nil {
-			return fmt.Errorf("failed to connect to existing worktree: %w", err)
-		}
-		i.mu.Lock()
-		i.gitManager.SetWorktree(gitWorktree)
-		connectedBranch := gitWorktree.GetBranchName()
-		i.Branch = connectedBranch
-		i.mu.Unlock()
-		log.Info("connected to existing worktree", "session", i.Title, "branch", connectedBranch)
-	case domain.SessionTypeNewProject:
-		log.Info("new project session, initializing git repo", "session", i.Title, "path", i.Path)
-		// A remote instance's project directory was already git-initialized on the
-		// remote host by CreateSession's mode-specific block (git.RemoteWorktreeOps.
-		// InitializeProjectDirectory) -- git.InitializeProjectDirectory below is the
-		// LOCAL-filesystem path (go-git PlainInit against this process's own disk)
-		// and must not run a second time against i.Path, which names a remote host
-		// path in that case.
-		if !i.executionTarget().IsRemote() {
-			if err := git.InitializeProjectDirectory(i.Path); err != nil {
-				return fmt.Errorf("new_project initialization failed: %w", err)
-			}
-		}
-		// web-app's "New Project, opened as New Worktree" (Omnibar) sends an
-		// explicit i.Branch alongside SessionTypeNewProject rather than
-		// SessionTypeNewWorktree -- i.Path is guaranteed to be a real repo from
-		// InitializeProjectDirectory above, so a worktree can be created on it
-		// the same way SessionTypeNewWorktree does for an already-existing repo.
-		// "Open as: Directory" leaves i.Branch empty and falls through to the
-		// no-worktree branch below, unchanged from before this bootstrap
-		// capability existed. Remote targets don't support this combination yet
-		// (CreateSession's remote mode-specific block has no worktree-creation
-		// case for SessionTypeNewProject) -- a real, pre-existing limitation,
-		// not one introduced here; i.Branch is simply ignored for remote.
-		if i.Branch != "" && !i.executionTarget().IsRemote() {
-			gitWorktree, branchName, err := git.NewGitWorktreeWithBranch(i.Path, i.Title, i.Branch, git.WithCommandRunner(i.executionTarget().Runner()))
-			if err != nil {
-				return fmt.Errorf("new_project worktree creation failed: %w", err)
-			}
-			i.mu.Lock()
-			i.gitManager.SetWorktree(gitWorktree)
-			i.Branch = branchName
-			i.mu.Unlock()
-			log.Info("new project initialized with worktree", "path", i.Path, "branch", branchName)
-		} else {
-			i.mu.Lock()
-			i.gitManager.SetWorktree(nil)
-			i.Branch = ""
-			i.mu.Unlock()
-			log.Info("new project initialized", "path", i.Path)
-		}
-	case domain.SessionTypeDirectory:
-		log.Info("directory session, no git worktree", "session", i.Title, "path", i.Path)
-		// EnsureDirectorySessionPath does local-filesystem os.Stat/git-init -- correct for
-		// a local Directory session, but i.Path names a REMOTE host path for a remote one,
-		// so running it here would silently create/git-init the wrong directory on this
-		// server's own disk. create_if_missing is not yet supported for remote Directory
-		// sessions (CreateSession's own request-validation layer already skips its
-		// existence check for this combination -- see session_service.go's CreateSession),
-		// so this just no-ops rather than acting on a path it cannot correctly resolve.
-		if i.CreateIfMissing && !i.executionTarget().IsRemote() {
-			if err := EnsureDirectorySessionPath(i.Path); err != nil {
-				return fmt.Errorf("failed to create directory for session: %w", err)
-			}
-		}
-		i.mu.Lock()
-		i.gitManager.SetWorktree(nil)
-		i.Branch = ""
-		i.mu.Unlock()
-	default:
-		return fmt.Errorf("setupFirstTimeWorktree: unrecognized session type %q for session %q", i.SessionType, i.Title)
-	}
-
-	// Shared republish for every case that doesn't already inline one (SessionTypeNewWorktree
-	// above republishes early so GetCreationWarning() sees CreationWarning immediately; this
-	// second store for that case is a harmless, idempotent extra atomic write).
-	i.mu.Lock()
-	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.applyProvision(res)
 	return nil
 }
 
-// newWorktreeFromResolvedBase constructs the *git.GitWorktree for a
-// SessionTypeNewWorktree session, branching from the repo's resolved default
-// branch (git.ResolveWorktreeBaseCommit) instead of i.Path's ambient
-// checked-out HEAD, and records a divergence warning when they differ. Mirrors
-// CreateBacklogWorktree's resolve-then-construct pattern.
-func (i *Instance) newWorktreeFromResolvedBase() (*git.GitWorktree, string, error) {
-	branchName := git.ResolveBranchName(i.Branch, i.Title)
-	runner := i.executionTarget().Runner()
-
-	resolvedRepo, err := repopath.ResolveMainRepoRoot(i.Path)
-	if err != nil {
-		resolvedRepo = i.Path
+// applyProvision records a Provision result and republishes the snapshot, all under i.mu: the
+// legacy setters that bypass the actor build snapshots on other goroutines, and a snapshot
+// reads Branch and CreationWarning.
+func (i *Instance) applyProvision(res gitwt.ProvisionResult) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.gitManager.SetWorktree(res.Worktree)
+	i.Branch = res.Branch
+	if res.CreationWarning != "" {
+		i.CreationWarning = res.CreationWarning
 	}
-
-	defaultBranch, baseSHA, resolveErr := git.ResolveWorktreeBaseCommit(resolvedRepo)
-	if resolveErr != nil {
-		return nil, "", fmt.Errorf("resolve default branch: %w", resolveErr)
-	}
-	if baseSHA == "" {
-		// Unborn repo (IsUnbornRepo) -- no commits anywhere, so ambient HEAD
-		// carries no risk of branching from an unrelated branch's work.
-		return git.NewGitWorktreeWithBranch(i.Path, i.Title, branchName, git.WithCommandRunner(runner))
-	}
-	if diverged, ambientBranch := git.AmbientHEADDivergesFromBase(resolvedRepo, baseSHA); diverged {
-		i.CreationWarning = git.FormatAmbientDivergenceWarning(resolvedRepo, defaultBranch, ambientBranch)
-		log.Warn("new_worktree: ambient HEAD diverges from resolved default branch", "repoPath", resolvedRepo, "defaultBranch", defaultBranch, "ambientBranch", ambientBranch)
-	}
-	return git.NewGitWorktreeFromCommitSHA(i.Path, i.Title, branchName, baseSHA, git.WithCommandRunner(runner))
-}
-
-// EnsureDirectorySessionPath creates and git-inits path if it does not already exist —
-// the same directory-creation step SessionTypeDirectory takes when CreateIfMissing is set.
-// Callers that need path to exist before spawning a directory session (e.g. to write files
-// into the worktree ahead of the claude process starting) should call this first so the
-// spawn's own CreateIfMissing check finds the directory already present and correctly
-// git-initialized, rather than skipping git-init because the path merely exists.
-func EnsureDirectorySessionPath(path string) error {
-	_, err := os.Stat(path)
-	switch {
-	case os.IsNotExist(err):
-		return git.InitializeProjectDirectory(path)
-	case err != nil:
-		return fmt.Errorf("failed to stat session path %q: %w", path, err)
-	default:
-		return nil
-	}
+	i.snapshot.Store(BuildSnapshot(i))
 }
 
 // BacklogBranchPrefix is the git branch prefix every backlog work session's
@@ -527,7 +303,7 @@ func (i *Instance) GetPath() string {
 }
 
 // GetCreationWarning returns the one-time base-branch-divergence warning set
-// by newWorktreeFromResolvedBase, if any, via the lock-free published
+// by gitwt.Provision, if any, via the lock-free published
 // Snapshot() rather than the bare i.CreationWarning field.
 func (i *Instance) GetCreationWarning() string {
 	return i.Snapshot().CreationWarning

@@ -28,7 +28,7 @@ import (
 
 // createRemoteNewWorktree creates the branch and worktree for a remote
 // SessionTypeNewWorktree session. The base commit is resolved from resolvedPath
-// rather than ambient HEAD (see Instance.newWorktreeFromResolvedBase).
+// rather than ambient HEAD (see gitwt.Provision).
 func (h *Handler) createRemoteNewWorktree(
 	ctx context.Context,
 	msg *sessionv1.CreateSessionRequest,

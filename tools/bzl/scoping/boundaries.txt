@@ -125,6 +125,7 @@ session/jules !server
 session/wtconsistency !server
 session/cmdexec !server
 session/gitwt !server
+session/gitwt !session/instance
 session/itemsources !server
 session/migrations !github
 session/migrations !server
