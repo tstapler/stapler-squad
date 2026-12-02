@@ -520,13 +520,20 @@ func (c Shells) PrepareStop(ctx context.Context) {
 
 // UseListedForStop makes StopAll stop these rows (the session's running shells, read earlier,
 // while the session row still existed) instead of listing them itself.
-func (c Shells) UseListedForStop(ctx context.Context, rows []domain.ShellData) {
+//
+// gen is the reopen generation the rows were read in (FreshGeneration for a session that has never
+// been reopened, such as one just rebuilt from its record). Rows from before a committed reopen are
+// not handed over: they describe a session that no longer exists.
+func (c Shells) UseListedForStop(ctx context.Context, rows []domain.ShellData, gen uint64) {
 	if c.state.listLock.lock(ctx) != nil {
 		return
 	}
 	defer c.state.listLock.unlock()
-	c.state.stopRows, c.state.stopListed, c.state.stopGen = rows, true, c.state.listGen.Load()
+	c.state.stopRows, c.state.stopListed, c.state.stopGen = rows, true, gen
 }
+
+// FreshGeneration is the reopen generation of shells that have never been reopened.
+const FreshGeneration uint64 = 0
 
 // ctxLock is a mutex whose wait can be abandoned. The zero value is ready to use.
 type ctxLock struct {

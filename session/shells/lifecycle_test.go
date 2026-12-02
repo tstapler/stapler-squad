@@ -409,7 +409,7 @@ func TestStopAll_should_ListAgain_When_TheSessionWasReopenedSinceTheCachedListin
 	repo := &statusRepo{}
 	view := state.View(fakeHost{title: "s", tmuxName: "s"})
 	view.SetShellRepository(repo)
-	view.UseListedForStop(context.Background(), nil)
+	view.UseListedForStop(context.Background(), nil, FreshGeneration)
 	view.PrepareStop(context.Background())
 	require.Zero(t, repo.listCalls, "the handed-over listing is used as it is")
 
@@ -417,6 +417,21 @@ func TestStopAll_should_ListAgain_When_TheSessionWasReopenedSinceTheCachedListin
 	view.PrepareStop(context.Background())
 
 	assert.Equal(t, 1, repo.listCalls, "a reopen invalidates the handed-over rows")
+}
+
+// Rows read in an earlier generation are not handed over after a committed reopen.
+func TestUseListedForStop_should_IgnoreRows_When_TheyWereReadBeforeAReopen(t *testing.T) {
+	t.Parallel()
+	state, _ := newFakeTmux(t)
+	repo := &statusRepo{}
+	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view.SetShellRepository(repo)
+	view.Reopen() // a committed reopen: generation 1
+
+	view.UseListedForStop(context.Background(), nil, FreshGeneration)
+	view.PrepareStop(context.Background())
+
+	assert.Equal(t, 1, repo.listCalls, "the stale rows must not stand in for a fresh listing")
 }
 
 // A session re-created under the same title has its own shells; destroying the old one must not touch them.
