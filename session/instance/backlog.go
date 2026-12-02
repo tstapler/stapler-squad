@@ -94,6 +94,16 @@ func (i *Instance) IsBacklogOriginatedSession() bool {
 	return i.HasTag(TagBacklogWork) || i.HasTag(TagBacklogReview)
 }
 
+// RunsUnattended reports whether no human is expected at the terminal: autonomous
+// mode, a workflow run (manual, scheduled or triggered), a backlog work, revision,
+// review, triage or diagnose session, or any one-shot session. The driver answers
+// directory-access dialogs only for these; an ordinary interactive session waits.
+func (i *Instance) RunsUnattended() bool {
+	snap := i.Snapshot()
+	return snap.Autonomous.AutonomousMode || snap.OneShot || snap.WorkflowID != "" ||
+		IsOneShot(i) || i.IsBacklogOriginatedSession() || i.HasTag(TagBacklogRevision)
+}
+
 // CategoryBacklog is the Session.Category value assigned to all sessions
 // spawned by BacklogService (work, revision, review-gate, re-review) so they
 // group under a "Backlog" bucket in the session list UI instead of falling

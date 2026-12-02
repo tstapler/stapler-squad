@@ -102,3 +102,8 @@ func (i *Instance) markWorkingDirTrusted() {
 	snap := i.Snapshot()
 	i.launchState.MarkWorkingDirTrusted(snap.Title, snap.Program, i.GetEffectiveRootDir)
 }
+
+// markLaunchDirTrusted pre-trusts dir, the directory a relaunch resolved and will start in.
+func (i *Instance) markLaunchDirTrusted(dir string) {
+	i.launchState.MarkWorkingDirTrusted(i.Title, i.Program, func() string { return dir })
+}

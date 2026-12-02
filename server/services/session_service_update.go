@@ -74,6 +74,10 @@ func applyTagsUpdate(msg *sessionv1.UpdateSessionRequest, instance *instancepkg.
 	if len(tags) == 1 && tags[0] == "" {
 		tags = nil // Clear all tags
 	}
+	tags, err := instance.MergeClientTags(tags)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := instance.SetTags(tags); err != nil {
 		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update tags: %w", err))
 	}

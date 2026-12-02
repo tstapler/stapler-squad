@@ -174,7 +174,8 @@ func (i *Instance) initTmuxSession() {
 	i.recordLaunchCommand(enrichedProgram)
 	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.wiredManager())))
 
-	// Single choke point: every Start path funnels through here.
+	// Start paths funnel through here; Resume and Restart relaunch on their own and call
+	// markWorkingDirTrusted themselves.
 	i.markWorkingDirTrusted()
 
 	i.wireTmuxSession(command)

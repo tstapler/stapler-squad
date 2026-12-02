@@ -5,6 +5,7 @@ go_library(
     name = "secretscan",
     srcs = [
         "error_detail.go",
+        "redact_for_model.go",
         "redaction_sentinels.go",
         "secret_scanner.go",
     ],
