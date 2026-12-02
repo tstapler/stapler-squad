@@ -1675,12 +1675,15 @@ func (i *Instance) ReopenAfterKill() (undo func()) {
 		return func() {}
 	}
 	return func() {
+		// Probed before the locks (a tmux subprocess); a pane that comes up between the probe and
+		// the commit is left to the next Destroy, which stops everything anyway.
+		paneAlive := i.Terminal().TmuxAlive()
 		retired := i.Shells().CloseIf(func() bool {
 			i.lifecycleMu.Lock()
 			defer i.lifecycleMu.Unlock()
 			// Nothing to put back after a Destroy or delete that ran since, and a pane that came up
 			// before the failure is a usable session whose shells and pi status must keep working.
-			if i.destroyed.Load() || i.deleted || i.Terminal().TmuxAlive() {
+			if i.destroyed.Load() || i.deleted || paneAlive {
 				return false
 			}
 			i.destroyed.Store(true)
@@ -2002,6 +2005,9 @@ func pauseLocked(s *instanceState) error {
 func (i *Instance) Resume() error {
 	if !i.Permissions.CanResume {
 		return ErrResumeNotPermitted
+	}
+	if i.IsDeleted() {
+		return ErrSessionDeleted // a paused record on its way out gets no pane
 	}
 	// Status is actor-managed; use Snapshot() to avoid racing with concurrent actor writes.
 	if i.Snapshot().Status != domain.Paused {

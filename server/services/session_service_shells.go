@@ -70,7 +70,7 @@ func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func
 		}
 		shadow.Shells().SetShellRepository(repo)
 		if listErr == nil {
-			shadow.Shells().UseListedForStop(runningShells(rows))
+			shadow.Shells().UseListedForStop(context.Background(), runningShells(rows))
 		}
 		shadow.Shells().StopAll(context.Background())
 	}()

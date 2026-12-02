@@ -60,9 +60,12 @@ type State struct {
 	// listLock guards stopRows and stopListed: StopAll's one listing of the persisted running
 	// shells, taken before spawnMu so that waiting for it cannot lose them. Never waited for under spawnMu.
 	listLock   ctxLock
-	listGen    atomic.Uint64 // bumped by a reopen, so a listing begun before it is not cached
+	listGen    atomic.Uint64 // bumped by a committed reopen: a listing from an earlier generation is stale
 	stopRows   []domain.ShellData
 	stopListed bool
+	stopGen    uint64 // the listGen the cached stopRows belong to
+	// hooks, set only by tests, run at fixed points so a test can order interleavings.
+	hooks testHooks
 	// ptyFactory and cmdExec run tmux; nil means the real ones (tests substitute them).
 	ptyFactory tmux.PtyFactory
 	cmdExec    executor.Executor
@@ -421,6 +424,9 @@ func (c Shells) StopAll(ctx context.Context) {
 	// Read before waiting for spawnMu, which a RestartShell can hold for seconds: a caller that
 	// stops waiting and deletes the rows must still have them stopped.
 	epoch := c.state.epoch.Load()
+	if h := c.state.hooks.afterStopAllEpoch; h != nil {
+		h()
+	}
 	persisted := c.persistedForStop(ctx)
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
@@ -473,17 +479,16 @@ func (c Shells) Reopen() {
 func (c Shells) ReopenIf(commit func() bool) bool {
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
+	if h := c.state.hooks.afterReopenLock; h != nil {
+		h()
+	}
 	if !commit() {
 		return false
 	}
 	c.state.closed = false
 	c.state.allStopped = false
-	c.state.epoch.Add(1) // a StopAll already waiting for spawnMu belongs to the kill this undid
-	c.state.listGen.Add(1)
-	if c.state.listLock.tryLock() { // otherwise a listing is in flight: not cached yet, and discarded by listGen
-		c.state.stopListed, c.state.stopRows = false, nil
-		c.state.listLock.unlock()
-	}
+	c.state.epoch.Add(1)   // a StopAll already waiting for spawnMu belongs to the kill this undid
+	c.state.listGen.Add(1) // the cached listing (if any) now belongs to an older generation and is ignored
 	return true
 }
 
@@ -495,13 +500,13 @@ func (c Shells) persistedForStop(ctx context.Context) []domain.ShellData {
 		return nil
 	}
 	defer c.state.listLock.unlock()
-	if c.state.stopListed {
+	gen := c.state.listGen.Load()
+	if c.state.stopListed && c.state.stopGen == gen {
 		return c.state.stopRows
 	}
-	gen := c.state.listGen.Load()
 	rows, ok := c.runningPersisted(ctx)
 	if ok && c.state.listGen.Load() == gen {
-		c.state.stopRows, c.state.stopListed = rows, true
+		c.state.stopRows, c.state.stopListed, c.state.stopGen = rows, true, gen
 	}
 	return rows
 }
@@ -515,10 +520,12 @@ func (c Shells) PrepareStop(ctx context.Context) {
 
 // UseListedForStop makes StopAll stop these rows (the session's running shells, read earlier,
 // while the session row still existed) instead of listing them itself.
-func (c Shells) UseListedForStop(rows []domain.ShellData) {
-	_ = c.state.listLock.lock(context.Background())
+func (c Shells) UseListedForStop(ctx context.Context, rows []domain.ShellData) {
+	if c.state.listLock.lock(ctx) != nil {
+		return
+	}
 	defer c.state.listLock.unlock()
-	c.state.stopRows, c.state.stopListed = rows, true
+	c.state.stopRows, c.state.stopListed, c.state.stopGen = rows, true, c.state.listGen.Load()
 }
 
 // ctxLock is a mutex whose wait can be abandoned. The zero value is ready to use.
@@ -774,9 +781,14 @@ func (c Shells) ReconcileShells(ctx context.Context) {
 	}
 }
 
-// HoldSpawnLockForTest takes the lock every shell start, stop and reopen waits for, as a
-// RestartShell in progress does, and returns the function that releases it. Test-only.
-func (s *State) HoldSpawnLockForTest() (release func()) {
-	s.spawnMu.Lock()
-	return s.spawnMu.Unlock
+// testHooks are run at fixed points of StopAll and ReopenIf so tests can order their interleavings.
+type testHooks struct {
+	afterStopAllEpoch func() // StopAll, right after it read the epoch
+	afterReopenLock   func() // ReopenIf, holding spawnMu, before its commit
+}
+
+// SetHooksForTest installs hooks that run in StopAll after it reads the reopen epoch and in
+// ReopenIf after it takes spawnMu (before its commit). Call before any concurrent use. Test-only.
+func (s *State) SetHooksForTest(afterStopAllEpoch, afterReopenLock func()) {
+	s.hooks = testHooks{afterStopAllEpoch: afterStopAllEpoch, afterReopenLock: afterReopenLock}
 }

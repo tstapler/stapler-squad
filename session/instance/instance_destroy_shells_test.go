@@ -307,22 +307,33 @@ func TestClearDeleted_should_AllowAReopen_When_TheDeleteFailed(t *testing.T) {
 	assert.False(t, inst.IsDestroyed())
 }
 
-// The race the split reopen had: a delete that lands after the reopen began but before the shells
-// reopened must win, leaving the record destroyed and refusing shells.
+// The race the split reopen had: a delete that lands after the reopen began (it holds the shells'
+// lock) but before it commits must win, leaving the record destroyed and refusing shells. The hook
+// runs between taking the lock and the commit, so the ordering does not depend on scheduling.
 func TestReopenAfterKill_should_LoseToADeleteThatLandsFirst(t *testing.T) {
 	t.Parallel()
 	inst, _ := killedInstance(t, "reopen-vs-delete", domain.Stopped)
-	release := inst.shellState.HoldSpawnLockForTest() // the reopen blocks on the shells' lock, then checks
-	reopened := make(chan struct{})
-	go func() {
-		defer close(reopened)
-		inst.ReopenAfterKill()
-	}()
-	inst.MarkDeleted()
-	release()
-	<-reopened
+	inst.shellState.SetHooksForTest(nil, inst.MarkDeleted)
+
+	inst.ReopenAfterKill()
 
 	assert.True(t, inst.IsDestroyed())
 	_, err := inst.Shells().SpawnShell(context.Background(), shells.SpawnShellRequest{Command: "sh"})
 	assert.Error(t, err, "a deleted record must refuse shells")
+}
+
+// A paused record's resume starts a pane without going through Start, so it checks the mark itself.
+func TestResume_should_Refuse_When_TheRecordIsBeingDeleted(t *testing.T) {
+	t.Parallel()
+	pm := newStartPathProcessManager(t)
+	inst := &Instance{Title: "resume-deleted", Status: domain.Paused, Path: t.TempDir(), Permissions: domain.GetManagedPermissions(), processManager: pm}
+	FinishInstanceConstruction(inst)
+	require.True(t, inst.Permissions.CanResume, "test setup: the record must pass the permission check")
+	inst.MarkDeleted()
+
+	err := inst.Resume()
+
+	require.ErrorIs(t, err, ErrSessionDeleted)
+	assert.Zero(t, pm.starts.Load(), "no pane may be started for a record being deleted")
+	assert.Equal(t, domain.Paused, inst.Snapshot().Status)
 }
