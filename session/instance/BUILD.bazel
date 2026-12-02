@@ -158,6 +158,7 @@ go_test(
         "instance_pi_wiring_test.go",
         "instance_program_extension_test.go",
         "instance_record_private_test.go",
+        "instance_record_shape_test.go",
         "instance_record_test.go",
         "instance_remote_backend_test.go",
         "instance_rename_test.go",
