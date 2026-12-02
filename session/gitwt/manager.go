@@ -22,7 +22,7 @@ import (
 // and diff operations.
 //
 // worktree/diffStats are guarded by mu, not by Instance.stateMutex: setup
-// (setupFirstTimeWorktree, called from startLocked) and read-side
+// (Provision's result, applied by Instance.setupFirstTimeWorktree from startLocked) and read-side
 // callers (e.g. GetEffectiveRootDir) don't consistently hold stateMutex, so
 // Manager protects its own fields directly.
 type Manager struct {

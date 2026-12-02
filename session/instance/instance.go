@@ -1202,8 +1202,8 @@ func (i *Instance) ReclassifyTagsAfterCreate() {
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
 // now-known Path/Branch.
 //
-// setupFirstTimeWorktree() takes i.mu only around individual field writes and returns with it
-// released, so ReclassifyTagsAfterCreate's own i.mu.Lock() cannot self-deadlock.
+// setupFirstTimeWorktree() takes i.mu only around its input read and result write and returns
+// with it released, so ReclassifyTagsAfterCreate's own i.mu.Lock() cannot self-deadlock.
 func (i *Instance) finishFirstTimeSetup() error {
 	if err := i.setupFirstTimeWorktree(); err != nil {
 		return err

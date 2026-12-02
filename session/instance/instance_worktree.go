@@ -62,19 +62,23 @@ func (i *Instance) RepoName() (string, error) {
 // publishes the result. The git work is gitwt.Provision; this applies its result under i.mu.
 func (i *Instance) setupFirstTimeWorktree() error {
 	target := i.executionTarget()
-	snap := i.Snapshot()
-	res, err := gitwt.Provision(gitwt.ProvisionInput{
-		SessionType:      snap.SessionType,
-		Title:            snap.Title,
-		Path:             snap.Path,
-		Branch:           snap.Branch,
-		ExistingWorktree: snap.ExistingWorktree,
+	// Read under i.mu, not Snapshot(): the snapshot is only republished by setters, and callers
+	// (tests, raw-literal instances) may have written these fields since it was last built.
+	i.mu.RLock()
+	in := gitwt.ProvisionInput{
+		SessionType:      i.SessionType,
+		Title:            i.Title,
+		Path:             i.Path,
+		Branch:           i.Branch,
+		ExistingWorktree: i.ExistingWorktree,
 		CreateIfMissing:  i.CreateIfMissing,
 		Remote:           target.IsRemote(),
 		Runner:           target.Runner(),
 		Backend:          i.gitBackend(),
 		Location:         i.location,
-	})
+	}
+	i.mu.RUnlock()
+	res, err := gitwt.Provision(in)
 	if err != nil {
 		return err
 	}
@@ -84,15 +88,14 @@ func (i *Instance) setupFirstTimeWorktree() error {
 
 // applyProvision records a Provision result and republishes the snapshot, all under i.mu: the
 // legacy setters that bypass the actor build snapshots on other goroutines, and a snapshot
-// reads Branch and CreationWarning.
+// reads Branch and CreationWarning. CreationWarning is assigned every time, so a retried setup
+// that no longer diverges clears a stale warning.
 func (i *Instance) applyProvision(res gitwt.ProvisionResult) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.gitManager.SetWorktree(res.Worktree)
 	i.Branch = res.Branch
-	if res.CreationWarning != "" {
-		i.CreationWarning = res.CreationWarning
-	}
+	i.CreationWarning = res.CreationWarning
 	i.snapshot.Store(BuildSnapshot(i))
 }
 

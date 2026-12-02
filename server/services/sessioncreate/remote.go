@@ -110,13 +110,13 @@ func (h *Handler) createRemoteNewWorktree(
 // On success, sessionType/existingWorktreeOverride are remapped to
 // SessionTypeExistingWorktree pointing at the worktree/directory just
 // resolved for NewWorktree/ExistingWorktree specifically -- see
-// setupFirstTimeWorktree's doc comment (session/instance_worktree.go) for
+// gitwt.Provision's doc comment (session/gitwt/provision.go) for
 // why that's the shape the later async Start() goroutine needs for those
 // two: it only attaches to the already-created worktree/tmux session, it
 // never tries to create them again (Setup() is skipped entirely for
 // SessionTypeExistingWorktree). Directory and NewProject are deliberately
 // NOT remapped -- both persist no worktree at all (see
-// instance_worktree.go's setupFirstTimeWorktree default/NewProject
+// gitwt.Provision's directory/new_project
 // cases), so remapping either to ExistingWorktree would make
 // setupFirstTimeWorktree persist a synthetic worktree row with a
 // placeholder "unknown" branch for a path that isn't meaningfully a

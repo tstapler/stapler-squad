@@ -154,7 +154,7 @@ func (r *RemoteWorktreeOps) RemoveWorktree(ctx context.Context, w RemoteWorktree
 
 // InitializeProjectDirectory mirrors session.SessionTypeNewProject's local
 // init flow (InitializeProjectDirectory in util.go, driven by
-// session/instance_worktree.go's setupFirstTimeWorktree) on a remote host: a
+// session/gitwt's Provision) on a remote host: a
 // no-op if projectPath is already a git repo, otherwise create the directory,
 // `git init`, and make an initial commit (git worktrees need at least one commit
 // to exist before a worktree can be added against them).

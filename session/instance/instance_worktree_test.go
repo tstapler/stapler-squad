@@ -9,11 +9,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/repopath"
-
-	"github.com/tstapler/stapler-squad/session/domain"
 
 	"github.com/stretchr/testify/require"
 
