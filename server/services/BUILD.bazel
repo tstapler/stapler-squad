@@ -435,6 +435,7 @@ go_test(
         "//session/headless:go_sources",
         "//session/hibernation:go_sources",
         "//session/historyadapters:go_sources",
+        "//session/historyregistry:go_sources",
         "//session/hostclaim:go_sources",
         "//session/importer:go_sources",
         "//session/instance:go_sources",

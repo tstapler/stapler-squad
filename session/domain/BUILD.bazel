@@ -79,6 +79,7 @@ go_test(
         "guidance_request_source_test.go",
         "headless_roles_test.go",
         "load_options_test.go",
+        "mux_external_permissions_test.go",
         "purity_test.go",
         "tmux_name_title_test.go",
         "transition_actor_test.go",

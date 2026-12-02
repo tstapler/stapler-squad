@@ -80,6 +80,7 @@ go_library(
         "//session/gitwt",
         "//session/headless",
         "//session/hibernation",
+        "//session/historyregistry",
         "//session/launch",
         "//session/launchcmd",
         "//session/pane",
