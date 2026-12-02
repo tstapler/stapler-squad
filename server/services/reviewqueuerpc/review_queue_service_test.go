@@ -6,11 +6,13 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -49,12 +51,12 @@ func TestAcknowledgeSession_UpdatesLiveInstance(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	// Persist a paused instance so AcknowledgeSession can find it in storage.
-	persisted := &instance.Instance{
+	persisted := instance.NewWithData(fields.Data{
 		Title:   "sess-1",
 		Path:    "/tmp/test",
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	require.NoError(t, storage.AddInstance(persisted))
 
 	// Register the sentinel with the poller — this represents the live in-memory state.

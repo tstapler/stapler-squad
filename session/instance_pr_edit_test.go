@@ -8,9 +8,11 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -19,7 +21,7 @@ type fakePRSetEditor struct {
 	fakePRPersister
 	emu      sync.Mutex
 	events   []string
-	mirrors  []instance.PRMirror
+	mirrors  []prset.PRMirror
 	editErr  error
 	tombErr  error
 	pinCalls []bool
@@ -49,7 +51,7 @@ func (f *fakePRSetEditor) ClearSessionPRTombstone(_ context.Context, _ string, r
 
 func (f *fakePRSetEditor) PersistPRMirror(_ string, url string, number int, terminal bool) error {
 	f.emu.Lock()
-	f.mirrors = append(f.mirrors, instance.PRMirror{URL: url, Number: number, Terminal: terminal})
+	f.mirrors = append(f.mirrors, prset.PRMirror{URL: url, Number: number, Terminal: terminal})
 	f.emu.Unlock()
 	return nil
 }
@@ -58,7 +60,7 @@ func editorInstance(t *testing.T) (*instance.Instance, *fakePRSetEditor) {
 	t.Helper()
 	inst := newPRTestInstance(t)
 	ed := &fakePRSetEditor{}
-	inst.SetPRPersister(ed)
+	inst.PRTracker().SetPersister(ed)
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 13), domain.AttachSourceManual, domain.PRInitial{State: domain.PRStateOpen}))
 	return inst, ed
@@ -69,7 +71,7 @@ func TestDetachPRPersisted_ShouldWriteRepositoryThenMemoryThenMirror(t *testing.
 	inst, ed := editorInstance(t)
 	r12 := fixturetest.MustPRRef(t, "", "acme", "app", 12)
 
-	found, err := inst.DetachPRPersisted(context.Background(), r12)
+	found, err := inst.PRTracker().DetachPersisted(context.Background(), r12)
 
 	require.NoError(t, err)
 	assert.True(t, found)
@@ -84,7 +86,7 @@ func TestDetachPRPersisted_ShouldLeaveMemoryAlone_WhenRepositoryFails(t *testing
 	inst, ed := editorInstance(t)
 	ed.editErr = errors.New("db down")
 
-	found, err := inst.DetachPRPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 12))
+	found, err := inst.PRTracker().DetachPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 12))
 
 	require.Error(t, err)
 	assert.False(t, found)
@@ -94,7 +96,7 @@ func TestDetachPRPersisted_ShouldLeaveMemoryAlone_WhenRepositoryFails(t *testing
 func TestDetachPRPersisted_ShouldReportNotFound_WhenPRNotAttached(t *testing.T) {
 	t.Parallel()
 	inst, ed := editorInstance(t)
-	found, err := inst.DetachPRPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 99))
+	found, err := inst.PRTracker().DetachPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 99))
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Empty(t, ed.events, "nothing to detach, nothing written")
@@ -104,26 +106,26 @@ func TestPinPRPersisted_ShouldPinThenUnpin(t *testing.T) {
 	t.Parallel()
 	inst, ed := editorInstance(t)
 	r12 := fixturetest.MustPRRef(t, "", "acme", "app", 12)
-	pinsBefore, unpinsBefore := instance.PRPinCount("pin"), instance.PRPinCount("unpin")
+	pinsBefore, unpinsBefore := prset.PRPinCount("pin"), prset.PRPinCount("unpin")
 
-	require.NoError(t, inst.PinPRPersisted(context.Background(), r12, true))
+	require.NoError(t, inst.PRTracker().PinPersisted(context.Background(), r12, true))
 	active := domain.ActivePR(inst.Snapshot().GitHub.PRs, "")
 	require.NotNil(t, active)
 	assert.Equal(t, 12, active.Ref.Number(), "the pinned PR wins over the newer #13")
 
-	require.NoError(t, inst.PinPRPersisted(context.Background(), r12, false))
+	require.NoError(t, inst.PRTracker().PinPersisted(context.Background(), r12, false))
 	active = domain.ActivePR(inst.Snapshot().GitHub.PRs, "")
 	assert.Equal(t, 13, active.Ref.Number())
 	assert.Equal(t, []bool{true, false}, ed.pinCalls)
-	assert.GreaterOrEqual(t, instance.PRPinCount("pin"), pinsBefore+1, "ssq_pr_pin_total{action=pin}")
-	assert.GreaterOrEqual(t, instance.PRPinCount("unpin"), unpinsBefore+1, "ssq_pr_pin_total{action=unpin}")
+	assert.GreaterOrEqual(t, prset.PRPinCount("pin"), pinsBefore+1, "ssq_pr_pin_total{action=pin}")
+	assert.GreaterOrEqual(t, prset.PRPinCount("unpin"), unpinsBefore+1, "ssq_pr_pin_total{action=unpin}")
 }
 
 func TestPinPRPersisted_ShouldNotPinInMemory_WhenRepositoryFails(t *testing.T) {
 	t.Parallel()
 	inst, ed := editorInstance(t)
 	ed.editErr = errors.New("db down")
-	require.Error(t, inst.PinPRPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 12), true))
+	require.Error(t, inst.PRTracker().PinPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 12), true))
 	assert.Equal(t, 13, domain.ActivePR(inst.Snapshot().GitHub.PRs, "").Ref.Number())
 }
 
@@ -131,10 +133,10 @@ func TestAttachPRManual_ShouldClearTombstoneBeforeAttaching(t *testing.T) {
 	t.Parallel()
 	inst := newPRTestInstance(t)
 	ed := &fakePRSetEditor{}
-	inst.SetPRPersister(ed)
+	inst.PRTracker().SetPersister(ed)
 	r30 := fixturetest.MustPRRef(t, "", "acme", "app", 30)
 
-	require.NoError(t, inst.AttachPRManual(context.Background(), r30, domain.PRInitial{State: domain.PRStateOpen}))
+	require.NoError(t, inst.PRTracker().AttachManual(context.Background(), r30, domain.PRInitial{State: domain.PRStateOpen}))
 
 	require.NotEmpty(t, ed.events)
 	assert.Equal(t, "untombstone "+r30.String(), ed.events[0])
@@ -145,7 +147,7 @@ func TestAttachPRManual_ShouldClearTombstoneBeforeAttaching(t *testing.T) {
 func TestPRSetEdits_ShouldFail_WhenPersisterCannotEdit(t *testing.T) {
 	t.Parallel()
 	inst := newPRTestInstance(t)
-	inst.SetPRPersister(&fakePRPersister{})
-	_, err := inst.DetachPRPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 12))
-	assert.ErrorIs(t, err, instance.ErrPRPersisterUnavailable)
+	inst.PRTracker().SetPersister(&fakePRPersister{})
+	_, err := inst.PRTracker().DetachPersisted(context.Background(), fixturetest.MustPRRef(t, "", "acme", "app", 12))
+	assert.ErrorIs(t, err, prset.ErrPRPersisterUnavailable)
 }

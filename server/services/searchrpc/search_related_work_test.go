@@ -11,11 +11,13 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // --- test fixtures / helpers -------------------------------------------------
@@ -26,7 +28,7 @@ func sr(sessionID string, score float32) *sessionv1.SearchResult {
 
 func newInstance(t *testing.T, conversationUUID string, hidden bool, mainRepoPath string) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{Hidden: hidden, MainRepoPath: mainRepoPath}
+	inst := instance.NewWithData(fields.Data{Hidden: hidden, MainRepoPath: mainRepoPath})
 	inst.SetClaudeConversationUUID(conversationUUID)
 	return inst
 }

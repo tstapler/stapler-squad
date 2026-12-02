@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -50,7 +52,7 @@ func TestMigrationFromTymux_RequiresDaemonReadyBeforeClosingOldSession(t *testin
 	})
 	closeErr := errors.New("old session kill rejected")
 	fake := &migrationClosingManager{seamFakeTymux: seamFakeTymux{id: "old-daemon-session"}, closeErr: closeErr}
-	inst := &instance.Instance{Title: "migration-unreachable", Path: t.TempDir(), Program: "bash", Status: domain.Active, Backend: domain.BackendTymux}
+	inst := instance.NewWithData(fields.Data{Title: "migration-unreachable", Path: t.TempDir(), Program: "bash", Status: domain.Active, Backend: domain.BackendTymux})
 	inst.MarkStarted()
 	oldPM := procbackend.NewTymuxBackend(fake)
 	inst.SetProcessManagerForTest(oldPM)
@@ -76,7 +78,7 @@ func TestMigrationToTymux_RegistersExitCallbackAndEnvironmentBeforeStart(t *test
 	procbackend.SetEnsureDaemonRunningForTest(t, func(context.Context, tymux.DaemonConfig) (tymux.TymuxdReady, error) {
 		return tymux.TymuxdReady{}, nil
 	})
-	inst := &instance.Instance{Title: "migration-callback", UUID: "migration-proof", Path: t.TempDir(), Program: "bash", Status: domain.Active, Backend: domain.BackendTmux, EnvVars: map[string]string{"MIGRATION_CUSTOM": "present"}}
+	inst := instance.NewWithData(fields.Data{Title: "migration-callback", UUID: "migration-proof", Path: t.TempDir(), Program: "bash", Status: domain.Active, Backend: domain.BackendTmux, EnvVars: map[string]string{"MIGRATION_CUSTOM": "present"}})
 	inst.MarkStarted()
 	require.NoError(t, initializeBaselineForRestartTest(inst))
 

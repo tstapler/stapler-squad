@@ -480,7 +480,7 @@ func TestHandlePRFixEvent_should_CallRouterAndPersistFiredSuccess_When_DeliveryA
 	require.Equal(t, 1, router.callCount())
 	assert.Equal(t, "tstapler/stapler-squad", router.calls[0].repoFullName)
 	assert.Equal(t, 189, router.calls[0].prNumber)
-	requirePersistedOutcome(t, infra, "delivery-fired", "fired_success")
+	requirePersistedOutcome(t, infra, bodyDeliveryKey(body), "fired_success")
 }
 
 // TestHandlePRFixEvent_should_CallInvalidateForEventOncePerPRNumber_When_CheckRunEventReceived
@@ -519,7 +519,7 @@ func TestHandlePRFixEvent_should_SkipInvalidatorCall_When_NotConfigured(t *testi
 	rec := doPRFixEventRequest(t, h, "check_run", body, "delivery-no-invalidator", sign("s3cr3t", body))
 
 	assert.Equal(t, http.StatusOK, rec.Code, "a nil invalidator must never surface as a 5xx")
-	requirePersistedOutcome(t, infra, "delivery-no-invalidator", "fired_success")
+	requirePersistedOutcome(t, infra, bodyDeliveryKey(body), "fired_success")
 }
 
 // TestHandlePRFixEvent_should_NotReprocess_When_SameDeliveryIDRedelivered is the
@@ -555,7 +555,7 @@ func TestHandlePRFixEvent_should_PersistFiredFailed_When_PRFixRouterIsNilConfigu
 	rec := doPRFixEventRequest(t, h, "check_run", body, "delivery-no-router", sign("s3cr3t", body))
 
 	assert.Equal(t, http.StatusOK, rec.Code, "a router-wiring gap must never surface as a 5xx")
-	requirePersistedOutcome(t, infra, "delivery-no-router", "fired_failed")
+	requirePersistedOutcome(t, infra, bodyDeliveryKey(body), "fired_failed")
 }
 
 func TestHandlePRFixEvent_should_PersistNoMatchWithoutCallingRouter_When_DeliveryNotActionable(t *testing.T) {

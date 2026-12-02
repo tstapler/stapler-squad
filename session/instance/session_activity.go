@@ -19,8 +19,8 @@ func (i *Instance) Touch(kind sessionevents.SessionEventKind, at time.Time) {
 		s.inst.mu.Lock()
 		s.inst.touchLocked(kind, at)
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return nil
 	})
 }

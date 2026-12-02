@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -97,10 +98,10 @@ func deleteNonLiveSession(t *testing.T, title, uuid, marker string, markerErr er
 	}
 
 	svc := NewSessionService(svctest.CreateTestStorage(t), events.NewEventBus(100))
-	require.NoError(t, svc.storage.AddInstance(&instance.Instance{
+	require.NoError(t, svc.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: title, UUID: uuid, Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}))
+	})))
 	_, err := svc.DeleteSession(t.Context(), connect.NewRequest(&sessionv1.DeleteSessionRequest{Id: uuid}))
 	require.NoError(t, err)
 	svc.Shutdown() // waits for the tracked tmux cleanup goroutine

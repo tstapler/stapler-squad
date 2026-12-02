@@ -208,7 +208,7 @@ func (r *completionReviewer) review(ctx context.Context, item *backlogdto.Backlo
 	if err != nil {
 		log.Debug("completion_reviewer: session lookup failed, reviewing without sessions", "item", item.ID, "err", err)
 	}
-	raw, err := r.call(ctx, completionReviewSystemPrompt, buildCompletionReviewUserPrompt(backlogaux.BuildCompletionReviewContext(item, sessions)))
+	raw, err := r.call(ctx, completionReviewSystemPrompt, buildCompletionReviewUserPrompt(backlogaux.BuildCompletionReviewContext(item, sessions, redactForReview)))
 	if err != nil {
 		r.fail("ai call", item.ID, err)
 		return

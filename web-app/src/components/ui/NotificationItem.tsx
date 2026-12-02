@@ -18,6 +18,7 @@ import { BackgroundChip } from "./BackgroundChip";
 import type { GroupedNotification} from "@/lib/utils/notificationGrouping";
 import { groupNotifications } from "@/lib/utils/notificationGrouping";
 import { formatRelativeTime } from "@/lib/utils/datetime";
+import { targetKeyOf } from "@/lib/utils/notificationTarget";
 import type { NotificationData, NotificationHistoryItem } from "@/lib/types/notification";
 import { visuallyHidden } from "@/styles/a11y.css";
 import {
@@ -101,7 +102,9 @@ interface NotificationItemActionHooks {
   /** Refetches the history page, so INVALID can re-read descriptors. */
   onRefreshActions?: () => void;
   /** An inline action was applied: mark these records read and close their toasts. */
-  onActionApplied?: (ids: string[], summary: string) => void;
+  onActionApplied?: (ids: string[], summary: string, targetKey: string) => void;
+  /** Results this tab applied, by target key: a row that remounts in Recent shows its result, never the action again. */
+  appliedHere?: Readonly<Record<string, string>>;
   /** Rows still shown in Needs you whose live record no longer waits on the operator. */
   retiredIds?: ReadonlySet<string>;
   /** Records another tab resolved, id to result: the row shows "Answered elsewhere". */
@@ -190,6 +193,7 @@ export function NotificationItem({
   lookupHidden = true,
   onRefreshActions,
   onActionApplied,
+  appliedHere,
   retiredIds,
   answeredElsewhere,
   onCreateRule,
@@ -254,6 +258,7 @@ export function NotificationItem({
   const stillPending = approvalKey && group.allIds.length === 1 ? Math.max(group.count - 1, 0) : 0;
   const decidedIds = stillPending > 0 ? [] : group.allIds;
   const approval = rowOn && approvalKey ? approvalDisplay(notification) : undefined;
+  const targetKey = targetKeyOf(notification);
 
   const focusControl = hasSourceApp && notification.onFocusWindow && !sessionHidden && (
     <button className={focusButton} onClick={notification.onFocusWindow} title="Focus the source application window">{/* analytics-exempt */}
@@ -456,10 +461,10 @@ export function NotificationItem({
       </div>
       {rowOn && (
         <ActionRow
-          // The record outlives its target (the next approval of a session reuses it): nothing carries over.
-          key={`${notification.metadata?.["approval_id"] ?? ""}:${guidanceId ?? ""}`}
+          key={targetKey}
           needsYou={notification.isPendingDecision === true && !retiredIds?.has(notification.id)}
           rowId={notification.id}
+          targetKey={targetKey}
           descriptors={descriptors}
           approval={approval}
           prNumber={notification.metadata?.["pr_number"]}
@@ -467,13 +472,14 @@ export function NotificationItem({
           onRefresh={onRefreshActions}
           onApplied={(kind, summary) => {
             if (stillPending > 0 && (kind === ActionKind.APPROVE || kind === ActionKind.DENY)) onRefreshActions?.();
-            else onActionApplied?.(group.allIds, summary);
+            else onActionApplied?.(group.allIds, summary, targetKey);
           }}
           remaining={stillPending}
           guidance={guidance}
           onMarkHandled={() => markAnswerHandled(group.allIds)}
           onDeliveryRow={onDeliveryRow}
           elsewhere={group.allIds.map((id) => answeredElsewhere?.[id]).find((v) => v !== undefined)}
+          settledHere={appliedHere?.[targetKey]}
           onCreateRule={onCreateRule ? () => onCreateRule(notification) : undefined}
           localListener={isLocalListener()}
           disabledReason={offlineReason}

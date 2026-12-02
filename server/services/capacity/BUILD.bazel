@@ -32,6 +32,7 @@ go_test(
     srcs = [
         "capacity_golden_test.go",
         "capacity_monitor_guardrails_test.go",
+        "capacity_monitor_nil_tokenstore_test.go",
         "capacity_monitor_test.go",
         "compactor_lease_test.go",
         "testmain_test.go",
@@ -45,6 +46,7 @@ go_test(
         "//server/services/internal/svctest",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/proccontract",
         "//session/tokens",
         "//session/writelease",

@@ -3,12 +3,13 @@ package instance
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
@@ -25,7 +26,7 @@ func (p exitedPM) CapturePaneContent() (string, error) {
 }
 
 func TestInstance_Preview_ShouldStillShowTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
-	inst := &Instance{Title: "exited-preview", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "exited-preview", Status: domain.Active})
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
@@ -36,37 +37,41 @@ func TestInstance_Preview_ShouldStillShowTheFinalGrid_WhenThePaneHasExited(t *te
 }
 
 func TestInstance_CapturePaneContent_ShouldFailWithPaneExited_ButFinalVariantReturnsTheGrid(t *testing.T) {
-	inst := &Instance{Title: "exited-capture", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "exited-capture", Status: domain.Active})
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
 	_, err := inst.CapturePaneContent()
 	require.ErrorIs(t, err, tymux.ErrPaneExited)
 
-	final, err := inst.CapturePaneContentFinal()
+	final, err := inst.Terminal().CapturePaneContentFinal()
 	require.NoError(t, err)
 	assert.Equal(t, "last output", final)
 }
 
 func TestInstance_CapturePaneContentPriority_ShouldReturnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
-	inst := &Instance{Title: "exited-priority", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "exited-priority", Status: domain.Active})
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
-	got, err := inst.CapturePaneContentPriority()
+	got, err := inst.Terminal().CapturePaneContentPriority()
 
 	require.NoError(t, err)
 	assert.Equal(t, "last output", got)
 }
 
-func TestWaitForRedrawQuiescence_ShouldSettleOnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
-	inst := &Instance{Title: "exited-scroll", Status: domain.Active}
-	inst.started.Store(true)
-	inst.processManager = exitedPM{screen: "last output"}
+// scrollExitedPM is exitedPM that also accepts the forwarded scroll keystroke.
+type scrollExitedPM struct{ exitedPM }
 
-	settled, deadline, err := waitForRedrawQuiescence(context.Background(), inst.CapturePaneContentPriority, time.Millisecond, time.Second)
+func (scrollExitedPM) SendInputViaControlMode(context.Context, []byte) error { return nil }
+
+func TestForwardScroll_ShouldSettleOnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
+	inst := newForwardScrollTestInstance(t, &fakeScrollForwardProcessManager{})
+	inst.processManager = scrollExitedPM{exitedPM{screen: "last output"}}
+
+	outcome, _, content, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 
 	require.NoError(t, err)
-	assert.False(t, deadline)
-	assert.Equal(t, "last output", settled)
+	assert.Equal(t, sessionv1.ScrollForwardOutcome_DELIVERED, outcome)
+	assert.Equal(t, "last output", string(content))
 }

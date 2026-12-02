@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
@@ -44,12 +45,12 @@ func TestStreamPorts_ShouldReadTheServiceFieldsAtCallTime_When_SettersRunLater(t
 	loaded, err := ports.LoadWired()
 	require.NoError(t, err)
 	require.Len(t, loaded, 1)
-	data, err := ports.ListInstanceData()
+	data, err := ports.ListStored()
 	require.NoError(t, err)
 	require.Len(t, data, 1)
 
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
-	live := &instance.Instance{Title: "live"}
+	live := instance.NewWithData(fields.Data{Title: "live"})
 	poller.AddInstance(live)
 	statusMgr := statusmgr.NewInstanceStatusManager()
 	mirror := federation.NewStaticMirror("h", nil)

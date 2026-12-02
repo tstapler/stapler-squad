@@ -6,6 +6,7 @@ package instance
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -60,8 +61,8 @@ func (i *Instance) recoverFromStaleResume() {
 	// (ADR-001, superseded-rework-session-retirement). KillTmuxPaneOnly closes
 	// the pane without stopping the controller, so the archive's own kill is
 	// what delivers the PTY EOF that gets here.
-	if i.IsArchived() {
-		log.Info("stale --resume uuid on an archived session; not restarting", "session", i.Title)
+	if i.IsArchived() || i.IsDeleted() {
+		log.Info("stale --resume uuid on an archived or deleted session; not restarting", "session", i.Title)
 		return
 	}
 
@@ -85,24 +86,26 @@ func (i *Instance) recoverFromStaleResume() {
 }
 
 // handleClaudeSessionReattachment attempts to re-attach to stored Claude Code session.
+// It decides on a copy of the session data, so no lock is held across its I/O.
 func (i *Instance) handleClaudeSessionReattachment() error {
-	if i.claudeSession == nil {
+	stored := i.GetClaudeSession()
+	if stored == nil {
 		log.Info("no claude code session data stored", "session", i.Title)
 		return nil
 	}
 
 	// Check if auto-reattachment is enabled
-	if !i.claudeSession.Settings.AutoReattach {
+	if !stored.Settings.AutoReattach {
 		log.Info("auto-reattachment disabled", "session", i.Title)
 		return nil
 	}
 
 	// Check if session is too old (based on timeout settings)
-	timeoutMinutes := i.claudeSession.Settings.SessionTimeoutMinutes
+	timeoutMinutes := stored.Settings.SessionTimeoutMinutes
 	if timeoutMinutes > 0 {
 		timeout := time.Duration(timeoutMinutes) * time.Minute
-		if time.Since(i.claudeSession.LastAttached) > timeout {
-			log.Info("claude code session has timed out, skipping re-attachment", "session", i.Title, "elapsed", time.Since(i.claudeSession.LastAttached))
+		if time.Since(stored.LastAttached) > timeout {
+			log.Info("claude code session has timed out, skipping re-attachment", "session", i.Title, "elapsed", time.Since(stored.LastAttached))
 			return nil
 		}
 	}
@@ -111,17 +114,17 @@ func (i *Instance) handleClaudeSessionReattachment() error {
 	sessionManager := claudeproc.NewClaudeSessionManager()
 
 	// Try to find and attach to the stored session
-	if i.claudeSession.ConversationUUID != "" {
-		log.Info("attempting to re-attach to claude code session", "session", i.Title, "uuid", i.claudeSession.ConversationUUID)
+	if stored.ConversationUUID != "" {
+		log.Info("attempting to re-attach to claude code session", "session", i.Title, "uuid", stored.ConversationUUID)
 
 		// Verify the session still exists
-		session, err := sessionManager.GetSessionByID(i.claudeSession.ConversationUUID)
+		session, err := sessionManager.GetSessionByID(stored.ConversationUUID)
 		if err != nil {
-			if i.claudeSession.Settings.CreateNewOnMissing {
+			if stored.Settings.CreateNewOnMissing {
 				log.Info("stored claude session not found, will create new session", "session", i.Title)
 				return i.createNewClaudeSession()
 			}
-			return fmt.Errorf("stored Claude session '%s' not found: %w", i.claudeSession.ConversationUUID, err)
+			return fmt.Errorf("stored Claude session '%s' not found: %w", stored.ConversationUUID, err)
 		}
 
 		// Attempt to attach to the existing session
@@ -130,7 +133,7 @@ func (i *Instance) handleClaudeSessionReattachment() error {
 		}
 
 		// Update last attached timestamp
-		i.claudeSession.LastAttached = time.Now()
+		i.WithClaudeSession(func(d *domain.ClaudeSessionData) { d.LastAttached = time.Now() })
 		log.Info("successfully re-attached to claude code session", "session_id", session.ID)
 	} else {
 		// No specific session ID stored, try to find matching sessions by project
@@ -168,17 +171,19 @@ func (i *Instance) createNewClaudeSession() error {
 	}
 
 	// Update the instance's Claude session data
-	i.claudeSession = &domain.ClaudeSessionData{
-		ConversationUUID: newSession.ID,
-		SquadSessionID:   newSession.ConversationID,
-		ProjectName:      newSession.ProjectName,
-		LastAttached:     time.Now(),
-		Settings:         i.claudeSession.Settings, // Preserve existing settings
-		Metadata: map[string]string{
-			"working_dir": newSession.WorkingDir,
-			"created_at":  time.Now().Format(time.RFC3339),
-		},
-	}
+	i.WithClaudeSession(func(d *domain.ClaudeSessionData) {
+		*d = domain.ClaudeSessionData{
+			ConversationUUID: newSession.ID,
+			SquadSessionID:   newSession.ConversationID,
+			ProjectName:      newSession.ProjectName,
+			LastAttached:     time.Now(),
+			Settings:         d.Settings, // Preserve existing settings
+			Metadata: map[string]string{
+				"working_dir": newSession.WorkingDir,
+				"created_at":  time.Now().Format(time.RFC3339),
+			},
+		}
+	})
 
 	log.Info("created new claude code session", "session_id", newSessionID, "session", i.Title)
 
@@ -199,7 +204,7 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *claudeproc.Clau
 	}
 
 	if len(matchingSessions) == 0 {
-		if i.claudeSession.Settings.CreateNewOnMissing {
+		if stored := i.GetClaudeSession(); stored != nil && stored.Settings.CreateNewOnMissing {
 			log.Info("no matching claude sessions found for project, creating new session", "path", projectPath)
 			return i.createNewClaudeSession()
 		}
@@ -220,29 +225,56 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *claudeproc.Clau
 	}
 
 	// Update the instance's Claude session data
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	i.claudeSession.ConversationUUID = selectedSession.ID
-	i.claudeSession.SquadSessionID = selectedSession.ConversationID
-	i.claudeSession.ProjectName = selectedSession.ProjectName
-	i.claudeSession.LastAttached = time.Now()
-	if i.claudeSession.Metadata == nil {
-		i.claudeSession.Metadata = make(map[string]string)
-	}
-	i.claudeSession.Metadata["working_dir"] = selectedSession.WorkingDir
+	i.WithClaudeSession(func(d *domain.ClaudeSessionData) {
+		d.ConversationUUID = selectedSession.ID
+		d.SquadSessionID = selectedSession.ConversationID
+		d.ProjectName = selectedSession.ProjectName
+		d.LastAttached = time.Now()
+		if d.Metadata == nil {
+			d.Metadata = make(map[string]string)
+		}
+		d.Metadata["working_dir"] = selectedSession.WorkingDir
+	})
 
 	log.Info("successfully attached to claude code session for project", "session_id", selectedSession.ID, "path", projectPath)
 
 	return nil
 }
 
-// GetClaudeSession returns the Claude session data for this instance.
-// Thread-safe: acquires stateMutex read lock.
+// GetClaudeSession returns a copy of the Claude session data, nil when there is none.
+// Write through WithClaudeSession; a copy cannot race with later writers.
 func (i *Instance) GetClaudeSession() *domain.ClaudeSessionData {
 	i.claudeSessionMu.RLock()
 	defer i.claudeSessionMu.RUnlock()
-	return i.claudeSession
+	if i.claudeSession == nil {
+		return nil
+	}
+	data := *i.claudeSession
+	data.Metadata = maps.Clone(data.Metadata)
+	return &data
+}
+
+// historyFile reads HistoryFilePath under the lock every writer of it holds.
+func (i *Instance) historyFile() string {
+	i.claudeSessionMu.RLock()
+	defer i.claudeSessionMu.RUnlock()
+	return i.HistoryFilePath
+}
+
+// forgetResumeConversation drops the conversation UUID and history path so the next launch
+// starts without --resume. Unlike ClearConversationState it keeps
+// EverHadConversationHistory and allows the history file to be adopted again.
+func (i *Instance) forgetResumeConversation() {
+	i.claudeSessionMu.Lock()
+	defer i.claudeSessionMu.Unlock()
+	if i.claudeSession == nil {
+		return
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.claudeSession.ConversationUUID = ""
+	i.HistoryFilePath = ""
+	i.snapshot.Store(BuildSnapshot(i))
 }
 
 // SetClaudeSession sets the Claude session data for this instance.
@@ -290,8 +322,8 @@ func (i *Instance) ClearConversationState() {
 	i.EverHadConversationHistory = false
 	i.conversationClearedAt = time.Now()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 }
 
 // TryExtractConversationUUID attempts to detect the Claude conversation UUID.
@@ -305,13 +337,10 @@ func (i *Instance) ClearConversationState() {
 //
 // Does not require or assume any caller-held lock: it takes claudeSessionMu
 // itself around every read/write of claudeSession, HistoryFilePath, and
-// conversationClearedAt. The initial early-return check below is the one
-// exception — it is an unlocked read, a pre-existing, out-of-scope exposure
-// on the real lock-free call sites (SwitchWorkspace, and the two cold-restore
-// call sites in instance.go) that this fix does not claim to have closed.
+// conversationClearedAt.
 func (i *Instance) TryExtractConversationUUID() {
 	// Skip if we already have a conversation UUID.
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
+	if i.HasClaudeSession() {
 		return
 	}
 
@@ -371,10 +400,10 @@ func (i *Instance) TryExtractConversationUUID() {
 	i.HistoryFilePath = info.HistoryFilePath
 	i.EverHadConversationHistory = true
 	snap := BuildSnapshot(i)
+	i.snapshot.Store(snap)
 	i.mu.Unlock()
 	i.claudeSessionMu.Unlock()
-	i.snapshot.Store(snap)
-	log.ForSession(i.Title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
+	log.ForSession(snap.Title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
 }
 
 // GetConversationUUID returns the Claude conversation UUID, or "" if not linked.
@@ -500,9 +529,9 @@ func (i *Instance) RecordPortedClaudeSession(uuidStr, workspace string) {
 	}
 }
 
-// SetClaudeSessionIDSavedCallback registers a callback that fires when
-// SetClaudeConversationUUID is called. Used by the service layer to trigger
-// a storage save when the session_id is discovered.
+// SetClaudeSessionIDSavedCallback registers a callback that fires when a
+// claude conversation UUID is discovered. Used by the service layer to trigger
+// a storage save.
 func (i *Instance) SetClaudeSessionIDSavedCallback(fn func()) {
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()
@@ -564,8 +593,8 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 		i.EverHadConversationHistory = true
 	}
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 
 	cb := i.claudeSessionIDSavedCallback
 	i.claudeSessionMu.Unlock()

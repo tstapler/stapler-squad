@@ -17,7 +17,6 @@ package instance
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
@@ -29,8 +28,8 @@ import (
 // ---- MCPServerURL ----------------------------------------------------------------
 //
 // Every xxxLocked function below takes i.mu.Lock() around its field write(s)
-// AND the buildSnapshot() call, in one critical section (Store happens after
-// Unlock, since it targets a separate atomic.Pointer and doesn't need mu).
+// AND the buildSnapshot() call AND the snapshot Store, in one critical section: storing
+// after Unlock lets an older snapshot overwrite a newer writer's.
 //
 // buildSnapshot reads every mutable Instance field in one pass. These actor
 // commands otherwise mutate fields relying purely on actor-goroutine
@@ -49,8 +48,8 @@ func setMCPServerURLLocked(s *instanceState, url string) {
 	s.inst.mu.Lock()
 	s.inst.MCPServerURL = url
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // setContextHealthLocked writes the verdict and republishes the snapshot itself,
@@ -60,8 +59,8 @@ func setContextHealthLocked(s *instanceState, v domain.ContextHealthVerdict) {
 	s.inst.mu.Lock()
 	s.inst.ContextHealth = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetMCPServerURL sets the MCP server URL on this instance.
@@ -121,8 +120,8 @@ func setAutonomousTurnLocked(s *instanceState, turn, maxTurns int32) {
 	s.inst.AutonomousTurn = turn
 	s.inst.AutonomousMaxTurns = maxTurns
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousTurn atomically updates the current turn counter and max-turns
@@ -144,8 +143,8 @@ func setAutonomousModeLocked(s *instanceState, mode bool, outcome string) {
 		s.inst.AutonomousStopReason = "" // a new run starts with no stop reason
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousMode sets the autonomous mode flag and outcome string atomically.
@@ -171,8 +170,8 @@ func setAutonomousCompleteLocked(s *instanceState, done bool) {
 		s.inst.AutonomousOutcome = "stuck"
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousComplete clears the autonomous-mode flag and turn counters,
@@ -205,8 +204,8 @@ func setAutonomousStoppedLocked(s *instanceState, reason domain.StopReason, outc
 	s.inst.AutonomousOutcome = outcome
 	s.inst.AutonomousStopReason = reason
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutonomousStopped ends autonomy: clears mode and turn counters and records
@@ -239,8 +238,8 @@ func (i *Instance) SetAutonomousStopObserved(reason domain.StopReason) error {
 		s.inst.AutonomousMaxTurns = 0
 		s.inst.AutonomousStopReason = reason
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return nil
 	})
 }
@@ -252,8 +251,8 @@ func (i *Instance) ClearAutonomousStopReason() error {
 		s.inst.mu.Lock()
 		s.inst.AutonomousStopReason = ""
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return nil
 	})
 }
@@ -265,8 +264,8 @@ func setGitHubPRURLLocked(s *instanceState, prURL string, prNumber int) {
 	s.inst.GitHubPRURL = prURL
 	s.inst.GitHubPRNumber = prNumber
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetGitHubPR atomically sets the GitHub PR URL and PR number discovered after a
@@ -296,8 +295,8 @@ func setGitHubPRNumberLocked(s *instanceState, n int) {
 	s.inst.mu.Lock()
 	s.inst.GitHubPRNumber = n
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetGitHubPRNumber atomically updates the in-memory GitHubPRNumber field.
@@ -322,8 +321,8 @@ func setLastPRStatusCheckLocked(s *instanceState, t time.Time) {
 	s.inst.mu.Lock()
 	s.inst.LastPRStatusCheck = t
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetLastPRStatusCheck records the time of the most recent PR-status fetch.
@@ -344,8 +343,8 @@ func setArchivedAtLocked(s *instanceState, t *time.Time) {
 		s.inst.Pinned = false
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetArchivedAt sets or clears the ArchivedAt timestamp atomically.
@@ -353,6 +352,9 @@ func setArchivedAtLocked(s *instanceState, t *time.Time) {
 func (i *Instance) SetArchivedAt(t *time.Time) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
 		setArchivedAtLocked(s, t)
+		if t != nil {
+			stopPiOnArchive(s)
+		}
 		return nil
 	})
 }
@@ -368,8 +370,8 @@ func archiveAtIfNilLocked(s *instanceState, t time.Time) bool {
 	}
 	s.inst.ArchivedAt = &t
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 	return true
 }
 
@@ -379,7 +381,7 @@ func archiveAtIfNilLocked(s *instanceState, t time.Time) bool {
 // use SetArchivedAtIfNilCtx instead.
 func (i *Instance) SetArchivedAtIfNil(t time.Time) bool {
 	set, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
-		return archiveAtIfNilLocked(s, t), nil
+		return archiveIfNilStoppingPi(s, t), nil
 	})
 	return set
 }
@@ -391,6 +393,18 @@ func (i *Instance) SetArchivedAtIfNil(t time.Time) bool {
 // afterwards; that is harmless because the write is an idempotent CAS.
 func (i *Instance) SetArchivedAtIfNilCtx(ctx context.Context, t time.Time) (bool, error) {
 	return sendCtxValue(ctx, i, func(s *instanceState) (bool, error) {
+		return archiveIfNilStoppingPi(s, t), nil
+	})
+}
+
+// SetArchivedAtIfNilWhenCtx is SetArchivedAtIfNilCtx with an eligibility test that runs inside the
+// actor command, after every earlier command (a retry, resume or recovery) has finished, so a
+// status read taken before the call cannot go stale between the check and the write.
+func (i *Instance) SetArchivedAtIfNilWhenCtx(ctx context.Context, t time.Time, eligible func(*Instance) bool) (bool, error) {
+	return sendCtxValue(ctx, i, func(s *instanceState) (bool, error) {
+		if !eligible(s.inst) {
+			return false, nil
+		}
 		return archiveAtIfNilLocked(s, t), nil
 	})
 }
@@ -414,6 +428,7 @@ func stopIfNotStoppedLocked(s *instanceState, ctx context.Context) error {
 func (i *Instance) ArchiveWithStop(t time.Time) error {
 	return i.sendSyncErr(func(s *instanceState) error {
 		setArchivedAtLocked(s, &t)
+		stopPiOnArchive(s)
 		return stopIfNotStoppedLocked(s, context.Background())
 	})
 }
@@ -424,7 +439,7 @@ func (i *Instance) ArchiveWithStop(t time.Time) error {
 // No-ops the status transition if already Stopped.
 func (i *Instance) SetArchivedAtIfNilAndStop(t time.Time) bool {
 	set, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
-		if !archiveAtIfNilLocked(s, t) {
+		if !archiveIfNilStoppingPi(s, t) {
 			return false, nil
 		}
 		return true, stopIfNotStoppedLocked(s, context.Background())
@@ -439,8 +454,8 @@ func setProgramLocked(s *instanceState, program string) {
 	s.inst.Program = program
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetProgram atomically updates the Program field during program-switch.
@@ -462,15 +477,18 @@ func setAltScreenActiveLocked(s *instanceState, active bool) {
 	s.inst.AltScreenActive = active
 	s.inst.AltScreenBootstrapped = true
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // ---- LastAddedToQueue -----------------------------------------------------------
 
 func setLastAddedToQueueLocked(s *instanceState, t time.Time) {
+	s.inst.mu.Lock()
+	defer s.inst.mu.Unlock()
 	s.inst.LastAddedToQueue = t
-	// LastAddedToQueue is not included in InstanceSnapshot; no snapshot.Store needed.
+	// Published: the snapshot embeds ReviewState, and persistence and the suppression check read it.
+	s.inst.snapshot.Store(BuildSnapshot(s.inst))
 }
 
 // SetLastAddedToQueue records when this session was last added to the review queue.
@@ -499,8 +517,8 @@ func setPinnedLocked(s *instanceState, v bool) error {
 	}
 	s.inst.Pinned = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 	return nil
 }
 
@@ -517,8 +535,8 @@ func setInitialPromptSentAtLocked(s *instanceState, t time.Time) {
 	s.inst.mu.Lock()
 	s.inst.InitialPromptSentAt = t
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetInitialPromptSentAt records when InitialPrompt was actually typed into the
@@ -550,8 +568,8 @@ func setAutoYesLocked(s *instanceState, v bool) {
 	s.inst.mu.Lock()
 	s.inst.AutoYes = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutoYes sets the AutoYes flag. Used by daemon.go to opt in automated
@@ -568,12 +586,15 @@ func (i *Instance) SetAutoYes(v bool) {
 func setTitleDirectLocked(s *instanceState, title string) {
 	s.inst.mu.Lock()
 	s.inst.pinTmuxTitleLocked()
+	oldTitle := s.inst.Title
 	s.inst.Title = title
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 	s.inst.syncProcessLabel(title)
+	s.inst.piState.Rekey(piHost{s.inst})
+	s.inst.controllerManager.Retitle(oldTitle, title)
 }
 
 // SetTitleDirect sets the Title field directly without tmux-session constraints.
@@ -592,8 +613,8 @@ func setCategoryLocked(s *instanceState, category string) {
 	s.inst.mu.Lock()
 	s.inst.Category = category
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetCategory sets the session category.
@@ -616,8 +637,8 @@ func setNoteLocked(s *instanceState, note string) {
 	// never appear in the UI until some other field bumped UpdatedAt first.
 	s.inst.UpdatedAt = time.Now()
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetNote sets the session's free-form markdown note.
@@ -634,8 +655,8 @@ func setWorkingDirLocked(s *instanceState, dir string) {
 	s.inst.mu.Lock()
 	s.inst.WorkingDir = dir
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetWorkingDir sets the working directory for this session.
@@ -652,8 +673,8 @@ func setPauseReasonLocked(s *instanceState, reason string) {
 	s.inst.mu.Lock()
 	s.inst.PauseReason = reason
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetPauseReason sets the reason this session was paused.
@@ -670,8 +691,8 @@ func setExitReasonLocked(s *instanceState, reason string) {
 	s.inst.mu.Lock()
 	s.inst.ExitReason = reason
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetExitReason sets (or, passed "", clears) the reason this session's pane crashed.
@@ -688,8 +709,8 @@ func setAutoApproveLocked(s *instanceState, v bool) {
 	s.inst.mu.Lock()
 	s.inst.AutoApprove = v
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetAutoApprove sets the AutoApprove flag and, if the session is currently Active,
@@ -842,8 +863,8 @@ func (i *Instance) TryForceStatusIfEpoch(capturedEpoch uint64, status domain.Sta
 		s.inst.loadStatus(status)
 		s.inst.touchUpdatedAt()
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return true, nil
 	})
 	return applied
@@ -878,8 +899,8 @@ func (i *Instance) TryStartRetry() (newEpoch uint64, started bool) {
 		s.inst.loadStatus(domain.Creating)
 		s.inst.touchUpdatedAt()
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		setCreationProgressLocked(s, "")
 		return retry{newEpoch, true}, nil
 	})
@@ -935,8 +956,8 @@ func setGitHubResolutionLocked(s *instanceState, r domain.GitHubResolution) {
 	s.inst.touchUpdatedAt()
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // SetGitHubResolution patches Path/Branch/GitHub* metadata onto an instance
@@ -973,36 +994,11 @@ func applyWorktreeDetectionLocked(s *instanceState, info *repopath.WorktreeInfo)
 		s.inst.GitHubHost = info.GitHubHost
 	}
 	snap := BuildSnapshot(s.inst)
-	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
+	s.inst.mu.Unlock()
 }
 
 // ---- Session tagging fixpoint hook (session-classifier-pipeline Epic 3.3) --------
-
-// llmSentinelRuleID is the RuleTagProvenance value used for LLM-applied tags (Phase 4's
-// SessionTagClassificationPoller) — there is no per-rule TaggingRule.ID for the LLM step,
-// so this sentinel drives the same retraction/suppression bookkeeping tag-by-tag. Defined
-// here (not in session/session_tag_poller.go, per the plan's Domain Glossary) because
-// reclassifyTagsLocked's retraction loop needs to skip it ahead of Phase 4's poller landing
-// — see this function's own doc comment and pre-mortem.md Failure #1.
-const LlmSentinelRuleID = "llm"
-
-// filterSuppressedTags drops any candidate present in suppressed. Pure and receiver-less so
-// both apply paths — reclassifyTagsLocked (sync fixpoint, this file) and the Phase 4 LLM
-// poller's ApplyLLMTagResult — call the exact same choke point and cannot drift apart
-// (architecture-review.md Blocker 4).
-func filterSuppressedTags(candidates []string, suppressed map[string]bool) []string {
-	if len(suppressed) == 0 {
-		return candidates
-	}
-	kept := make([]string, 0, len(candidates))
-	for _, tag := range candidates {
-		if !suppressed[tag] {
-			kept = append(kept, tag)
-		}
-	}
-	return kept
-}
 
 // sessionTaggingContextFromState builds a classifier.SessionTaggingContext from the
 // in-progress instanceState. Tags is defensively copied since ApplyToFixpoint/EvalOnce
@@ -1035,12 +1031,13 @@ func reclassifyTagsLocked(s *instanceState, engine *classifier.TaggingEngine) {
 		log.Warn("tagging fixpoint hit iteration cap without converging", "session", s.inst.Title, "still_churning", stillChurning)
 	}
 	recordTagFires(s.inst, matches)
-	applyTagMatchesLocked(s.inst, matches)
-	// Re-read Tags after applyTagMatchesLocked so RequiredTags-dependent rules are checked
+	state := s.inst.tagState()
+	state.ApplyMatches(matches)
+	// Re-read Tags after ApplyMatches so RequiredTags-dependent rules are checked
 	// against the post-apply tag set, not the pre-fixpoint snapshot captured above.
 	ctx.Tags = s.inst.Tags
-	retractStaleTagsLocked(s.inst, engine, ctx)
-	dropUnclassifiedIfOtherTagsPresentLocked(s)
+	state.RetractStale(engine.Rules(), ctx, s.inst.Title)
+	state.DropUnclassified()
 }
 
 // recordTagFires notifies i.tagFireRecorder (if any) of every rule that matched this pass,
@@ -1052,119 +1049,5 @@ func recordTagFires(i *Instance, matches []classifier.TagMatch) {
 	}
 	for _, m := range matches {
 		i.tagFireRecorder.RecordTaggingRuleFire(m.RuleID)
-	}
-}
-
-// applyTagMatchesLocked merges matches into i.Tags/RuleTagProvenance, attributing each tag to
-// the exact rule that matched it (never a post-hoc OutputTag lookup — see TagMatch's doc
-// comment) and skipping anything the user has suppressed. Must be called with i.mu held.
-func applyTagMatchesLocked(i *Instance, matches []classifier.TagMatch) {
-	if i.RuleTagProvenance == nil {
-		i.RuleTagProvenance = make(map[string]string)
-	}
-	candidates := make([]string, 0, len(matches))
-	ruleIDByTag := make(map[string]string, len(matches))
-	for _, m := range matches {
-		candidates = append(candidates, m.Tag)
-		ruleIDByTag[m.Tag] = m.RuleID
-	}
-	for _, tag := range filterSuppressedTags(candidates, i.SuppressedRuleTags) {
-		if !slices.Contains(i.Tags, tag) {
-			i.Tags = append(i.Tags, tag)
-		}
-		i.RuleTagProvenance[tag] = ruleIDByTag[tag]
-	}
-}
-
-// retractStaleTagsLocked removes any rule-owned tag from i.Tags/RuleTagProvenance whose
-// owning rule no longer matches ctx — including a rule deleted via CRUD, treated identically
-// to "condition no longer holds" (pre-mortem.md Failure #4, P2: not a separate branch).
-// LLM-provenanced entries (RuleID == llmSentinelRuleID) are skipped entirely: the sync engine
-// has no authority over LLM-owned tags (pre-mortem.md Failure #1, P1) — only the Phase 4 LLM
-// path's own logic ever retracts those. Must be called with i.mu held.
-func retractStaleTagsLocked(i *Instance, engine *classifier.TaggingEngine, ctx classifier.SessionTaggingContext) {
-	rulesByID := make(map[string]classifier.TaggingRule, len(engine.Rules()))
-	for _, rule := range engine.Rules() {
-		rulesByID[rule.ID] = rule
-	}
-	for tag, ruleID := range i.RuleTagProvenance {
-		if ruleID == LlmSentinelRuleID {
-			continue
-		}
-		rule, found := rulesByID[ruleID]
-		if found && ruleConditionHolds(rule, ctx) {
-			continue
-		}
-		log.Warn("retracting rule-owned tag", "session", i.Title, "tag", tag, "rule_id", ruleID, "rule_found", found)
-		i.Tags = removeTagValue(i.Tags, tag)
-		delete(i.RuleTagProvenance, tag)
-	}
-}
-
-// ruleConditionHolds reports whether rule's own condition matches ctx right now, independent
-// of whether ctx.Tags already contains rule.OutputTag (unlike EvalOnce, which deliberately
-// skips a rule once its tag is already present — the wrong behavior for a retraction check,
-// which must ask "does this rule still apply" and not "would EvalOnce emit a new match").
-// Mirrors pkg/classifier's unexported matchesTaggingRule (duplicated rather than exported
-// solely for this one caller, per pitfalls.md #1 — one ~15-line function).
-func ruleConditionHolds(rule classifier.TaggingRule, ctx classifier.SessionTaggingContext) bool {
-	if !rule.Enabled {
-		return false
-	}
-	if rule.NamePattern != nil && !rule.NamePattern.MatchString(ctx.Name) {
-		return false
-	}
-	if rule.BranchPattern != nil && !rule.BranchPattern.MatchString(ctx.Branch) {
-		return false
-	}
-	if rule.PathPattern != nil && !rule.PathPattern.MatchString(ctx.Path) {
-		return false
-	}
-	if rule.ProgramPattern != nil && !rule.ProgramPattern.MatchString(ctx.Program) {
-		return false
-	}
-	for _, required := range rule.RequiredTags {
-		if !slices.Contains(ctx.Tags, required) {
-			return false
-		}
-	}
-	return true
-}
-
-// removeTagValue returns tags with every occurrence of value removed, preserving order.
-func removeTagValue(tags []string, value string) []string {
-	out := make([]string, 0, len(tags))
-	for _, t := range tags {
-		if t != value {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// dropUnclassifiedIfOtherTagsPresentLocked removes UnclassifiedTag the moment any other tag
-// is present on s.inst (Epic 3.4) — codifies architecture.md's coexistence rule so
-// Unclassified never lingers alongside a genuine classification, whether the real tag came
-// from the sync fixpoint above or (Phase 4) the LLM poller. Unclassified is never
-// suppressible (ux.md), so this never touches SuppressedRuleTags. Must be called with
-// s.inst.mu already held.
-func dropUnclassifiedIfOtherTagsPresentLocked(s *instanceState) {
-	i := s.inst
-	if !slices.Contains(i.Tags, UnclassifiedTag) {
-		return
-	}
-	hasOtherTag := false
-	for _, t := range i.Tags {
-		if t != UnclassifiedTag {
-			hasOtherTag = true
-			break
-		}
-	}
-	if !hasOtherTag {
-		return
-	}
-	i.Tags = removeTagValue(i.Tags, UnclassifiedTag)
-	if i.RuleTagProvenance != nil {
-		delete(i.RuleTagProvenance, UnclassifiedTag)
 	}
 }

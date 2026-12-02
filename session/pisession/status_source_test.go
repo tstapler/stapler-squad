@@ -3,6 +3,7 @@ package pisession
 import (
 	"context"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -228,7 +229,7 @@ func TestPiStatusSource_SessionEventPropagatesToState(t *testing.T) {
 	var state State
 
 	src := NewPiStatusSource("pi-session-propagation-test", nil)
-	src.SetOnSessionIDCallback(state.SetSessionID)
+	src.SetOnSessionIDCallback(func(id string) { state.SetSessionID(id) })
 
 	src.handleEvent(PiSessionEvent{Type: "session", ID: "real-pi-uuid-1", Version: 1})
 
@@ -320,6 +321,62 @@ func TestPiStatusSource_ExhaustedRetriesReportUnavailable(t *testing.T) {
 	}
 	if src.StatusContext() == "" {
 		t.Errorf("StatusContext() empty once unavailable, want a non-empty message")
+	}
+}
+
+// Real pi (0.84.4) run as `pi --mode json` with no prompt prints its session header and exits 0.
+// That is a finished run, not a crash: no relaunch loop, and the source must not report itself
+// unavailable (which the UI shows as an error state).
+func TestPiStatusSource_should_NotRelaunchOrReportUnavailable_When_PiPrintsHeaderAndExitsZero(t *testing.T) {
+	t.Parallel()
+	var launches atomic.Int32
+	factory := func() *exec.Cmd {
+		launches.Add(1)
+		return safeexec.CommandContext(context.Background(), "/bin/sh", "-c", `echo '{"type":"session","id":"throwaway"}'`)
+	}
+	src := NewPiStatusSource("test-session", factory)
+	if err := src.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	defer src.Stop()
+
+	wait.RequireEventually(t, func() bool { return src.exitedCleanly.Load() }, 5*time.Second, 5*time.Millisecond,
+		"the clean exit was never observed")
+	if got := src.retryCount.Load(); got != 0 {
+		t.Errorf("retryCount = %d after a clean exit, want 0 (no relaunch scheduled)", got)
+	}
+	if got := launches.Load(); got != 1 {
+		t.Errorf("launches = %d, want 1", got)
+	}
+	if src.unavailable.Load() || src.CurrentStatus() == detection.StatusError {
+		t.Errorf("status = %v unavailable = %v after a clean exit, want neither", src.CurrentStatus(), src.unavailable.Load())
+	}
+	if got := src.StatusContext(); !strings.Contains(got, "not tracked") {
+		t.Errorf("StatusContext() = %q, want it to say the status is not tracked", got)
+	}
+}
+
+// A subprocess that prints its session header and then fails on every launch must still hit the
+// retry cap: the header is printed before anything runs, so it does not prove the run is healthy.
+func TestPiStatusSource_HeaderThenFailureStopsRelaunchingAtTheCap(t *testing.T) {
+	// Serial: asserts real-time relaunch backoff.
+	var launches atomic.Int32
+	factory := func() *exec.Cmd {
+		launches.Add(1)
+		return safeexec.CommandContext(context.Background(), "/bin/sh", "-c", `echo '{"type":"session","id":"throwaway"}'; exit 1`)
+	}
+	src := NewPiStatusSource("test-session", factory)
+	if err := src.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	defer src.Stop()
+
+	wait.RequireEventually(t, func() bool { return src.unavailable.Load() }, 8*time.Second, 10*time.Millisecond,
+		"header-only relaunches never reached the retry cap")
+	// Unavailable is set when the attempts are exhausted and nothing is scheduled after it, so
+	// the count is final here: the first launch plus piMaxRelaunchAttempts relaunches.
+	if got := launches.Load(); got != piMaxRelaunchAttempts+1 {
+		t.Errorf("launches = %d at the cap, want exactly %d", got, piMaxRelaunchAttempts+1)
 	}
 }
 

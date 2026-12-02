@@ -13,9 +13,30 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
+
+// An empty diff must be distinguishable from a worktree that is gone.
+func TestGetSessionDiff_ShouldLogWhy_When_TheStoredWorktreeIsGone(t *testing.T) {
+	logs := svctest.CaptureLogs(t)
+	gone := filepath.Join(t.TempDir(), "removed")
+	record := domain.InstanceData{
+		Title: "gone", Path: t.TempDir(),
+		Worktree: domain.GitWorktreeData{RepoPath: t.TempDir(), WorktreePath: gone, SessionName: "gone", BranchName: "b"},
+	}
+	h := New(nil, Ports{
+		FindInstance: func(string) *instance.Instance { return nil },
+		ListStored:   func() ([]domain.InstanceData, error) { return []domain.InstanceData{record}, nil },
+	})
+
+	resp, err := h.GetSessionDiff(context.Background(), connect.NewRequest(&sessionv1.GetSessionDiffRequest{Id: "gone"}))
+
+	require.NoError(t, err)
+	assert.Empty(t, resp.Msg.DiffStats.Content)
+	assert.Contains(t, logs.String(), "worktree path does not exist")
+}
 
 func gitIn(t *testing.T, dir string, args ...string) string {
 	t.Helper()
@@ -43,8 +64,8 @@ func TestGetSessionDiff_ShouldDiffTheRecordedWorktree_When_TheStoredRecordHasOne
 		Worktree: domain.GitWorktreeData{RepoPath: dir, WorktreePath: dir, SessionName: "done", BranchName: "main", BaseCommitSHA: base},
 	}
 	h := New(nil, Ports{
-		FindInstance:     func(string) *instance.Instance { return nil },
-		ListInstanceData: func() ([]domain.InstanceData, error) { return []domain.InstanceData{record}, nil },
+		FindInstance: func(string) *instance.Instance { return nil },
+		ListStored:   func() ([]domain.InstanceData, error) { return []domain.InstanceData{record}, nil },
 	})
 
 	resp, err := h.GetSessionDiff(context.Background(), connect.NewRequest(&sessionv1.GetSessionDiffRequest{Id: "done"}))

@@ -5,6 +5,7 @@ go_library(
     name = "gitwt",
     srcs = [
         "manager.go",
+        "provision.go",
         "watcher.go",
         "watcher_fsevents_darwin.go",
         "watcher_fsevents_other.go",
@@ -18,9 +19,12 @@ go_library(
         "//internal/dirwatch",
         "//internal/fsevents",
         "//log",
+        "//session/domain",
         "//session/git",
         "//session/git/backend",
         "//session/gitprovider",
+        "//session/repopath",
+        "//session/tmux",
         "@com_github_fsnotify_fsnotify//:fsnotify",
         "@com_github_linkdata_deadlock//:deadlock",
     ] + select({
@@ -45,6 +49,7 @@ go_test(
     srcs = [
         "manager_diffstatsfresh_test.go",
         "manager_test.go",
+        "provision_test.go",
         "watcher_inotify_linux_test.go",
         "watcher_test.go",
         "watcher_tree_test.go",
@@ -53,7 +58,10 @@ go_test(
     deps = [
         "//config",
         "//internal/fsevents",
+        "//session/domain",
         "//session/git",
+        "//session/git/backend",
+        "//session/tmux",
         "@com_github_go_git_go_git_v5//:go-git",
         "@com_github_go_git_go_git_v5//plumbing/object",
         "@com_github_stretchr_testify//assert",

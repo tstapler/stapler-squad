@@ -2,17 +2,20 @@ package artifactrpc
 
 import (
 	"context"
-	"github.com/tstapler/stapler-squad/server/services/searchrpc"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/services/searchrpc"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/search"
 )
@@ -30,7 +33,7 @@ func scannedBlob(recs ...domain.ArtifactRecord) *domain.SessionArtifactsBlob {
 }
 
 func artifactSession(uuid, title string, age time.Duration, blob *domain.SessionArtifactsBlob) *instance.Instance {
-	return &instance.Instance{UUID: uuid, Title: title, UpdatedAt: artifactT0.Add(age), Artifacts: blob}
+	return instance.NewWithData(fields.Data{UUID: uuid, Title: title, UpdatedAt: artifactT0.Add(age), Artifacts: blob})
 }
 
 // newArtifactSvc indexes every instance's blob, as the OnScanComplete wiring does.

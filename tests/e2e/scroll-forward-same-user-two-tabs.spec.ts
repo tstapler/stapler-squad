@@ -2,7 +2,7 @@
 /**
  * REQ-3b (validation.md's Requirement -> Test Mapping): AppScrollGate has no
  * user-identity parameter at all (only subscriberCount int, see
- * session/scroll_gate.go), so it cannot and does not distinguish "two
+ * session/scrollfwd/gate.go), so it cannot and does not distinguish "two
  * different people" from "one person, two tabs" — this is the committed
  * Phase-1 behavior (pre-mortem P1 #5 — accepted limitation, not a gap), not
  * a bug this spec is trying to catch. This repo has no multi-account concept

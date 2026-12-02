@@ -44,6 +44,7 @@ var lifecycleFiles = []string{
 	"session/instance/hot_restore.go",
 	"server/dependencies.go",
 	"server/dependencies_instances.go",
+	"server/services/autonomysvc/readoption.go",
 	"server/wakes/revive.go",
 	"server/services/qareply/question_answer_router.go",
 	"server/services/session_service_clear_terminal.go",
@@ -258,6 +259,8 @@ func revivalCall(call *ast.CallExpr) (string, bool) {
 			return "RecoverFromStopped()", true
 		case "TransitionToActiveIf":
 			return "TransitionToActiveIf()", true
+		case "StartAutonomousDriverForInstance":
+			return "StartAutonomousDriverForInstance()", true
 		}
 	case *ast.Ident:
 		switch fun.Name {

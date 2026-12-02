@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // The flag below orders the two goroutines in real time without giving the race detector a
@@ -52,7 +54,7 @@ func (p hookedAttachPM) RestoreWithWorkDir(string) error {
 // with no actor.
 func TestInstanceStart_should_ReadStatusUnderLock_When_StatusWrittenMidStart(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "status-write-mid-start", Status: domain.Creating, Path: t.TempDir()}
+	inst := NewWithData(fields.Data{Title: "status-write-mid-start", Status: domain.Creating, Path: t.TempDir()})
 	var written bool
 	attaching := make(chan struct{})
 	inst.processManager = hookedAttachPM{hook: func() {
@@ -85,22 +87,22 @@ func (idleIOPM) SendInputViaControlMode(context.Context, []byte) error { return 
 // StopController holds i.mu across a controller join; typing and polling must not wait for it.
 func TestInstanceIOGates_should_NotBlock_When_MuIsWriteHeld(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "io-gates", Status: domain.Active, Path: t.TempDir(), IsManaged: true}
+	inst := NewWithData(fields.Data{Title: "io-gates", Status: domain.Active, Path: t.TempDir(), IsManaged: true})
 	inst.processManager = idleIOPM{}
 	inst.started.Store(true)
 	FinishInstanceConstruction(inst)
 	gates := map[string]func(){
 		"HasUpdated":                 func() { inst.HasUpdated() },
-		"SetPreviewSize":             func() { _ = inst.SetPreviewSize(80, 24) },
-		"TmuxAlive":                  func() { inst.TmuxAlive() },
+		"SetPreviewSize":             func() { _ = inst.Terminal().SetPreviewSize(80, 24) },
+		"TmuxAlive":                  func() { inst.Terminal().TmuxAlive() },
 		"CapturePaneContent":         func() { _, _ = inst.CapturePaneContent() },
-		"CapturePaneContentPriority": func() { _, _ = inst.CapturePaneContentPriority() },
-		"SetWindowSize":              func() { _ = inst.SetWindowSize(80, 24) },
-		"GetPaneDimensions":          func() { _, _, _ = inst.GetPaneDimensions() },
-		"GetPaneDimensionsPriority":  func() { _, _, _ = inst.GetPaneDimensionsPriority(context.Background()) },
+		"CapturePaneContentPriority": func() { _, _ = inst.Terminal().CapturePaneContentPriority() },
+		"SetWindowSize":              func() { _ = inst.Terminal().SetWindowSize(80, 24) },
+		"GetPaneDimensions":          func() { _, _, _ = inst.Terminal().GetPaneDimensions() },
+		"GetPaneDimensionsPriority":  func() { _, _, _ = inst.Terminal().GetPaneDimensionsPriority(context.Background()) },
 		"SendKeys":                   func() { _ = inst.SendKeys("x") },
 		"SendKeysN":                  func() { _, _ = inst.SendKeysN("x") },
-		"SendInputViaControlMode":    func() { _ = inst.SendInputViaControlMode(context.Background(), []byte("x")) },
+		"SendInputViaControlMode":    func() { _ = inst.Terminal().SendInputViaControlMode(context.Background(), []byte("x")) },
 		"GetStatusIconForType":       func() { inst.GetStatusIconForType() },
 		"RepoName":                   func() { _, _ = inst.RepoName() },
 	}
@@ -127,7 +129,7 @@ func TestTransitionIf_should_LoadAndPublishTarget_When_TransitionRefused(t *test
 	for name, loadOnError := range map[string]bool{"load": true, "keep": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "transition-if-" + name, Status: domain.Creating, Path: t.TempDir()}
+			inst := NewWithData(fields.Data{Title: "transition-if-" + name, Status: domain.Creating, Path: t.TempDir()})
 			FinishInstanceConstruction(inst)
 			want := domain.Creating
 			if loadOnError {
@@ -161,10 +163,10 @@ func TestInstanceStatusReaders_should_NotRace_When_StatusWrittenOutsideTheReader
 		"stopIfNotStoppedLocked": {domain.Stopped, func(t *testing.T, i *Instance) {
 			assert.NoError(t, stopIfNotStoppedLocked(&instanceState{inst: i}, ctx))
 		}},
-		"TmuxAlive":            {domain.Paused, func(_ *testing.T, i *Instance) { i.TmuxAlive() }},
+		"TmuxAlive":            {domain.Paused, func(_ *testing.T, i *Instance) { i.Terminal().TmuxAlive() }},
 		"HasUpdated":           {domain.Paused, func(_ *testing.T, i *Instance) { i.HasUpdated() }},
 		"SendKeys":             {domain.Paused, func(_ *testing.T, i *Instance) { _ = i.SendKeys("x") }},
-		"SetWindowSize":        {domain.Paused, func(_ *testing.T, i *Instance) { _ = i.SetWindowSize(80, 24) }},
+		"SetWindowSize":        {domain.Paused, func(_ *testing.T, i *Instance) { _ = i.Terminal().SetWindowSize(80, 24) }},
 		"CapturePaneContent":   {domain.Paused, func(_ *testing.T, i *Instance) { _, _ = i.CapturePaneContent() }},
 		"RepoName":             {domain.Paused, func(_ *testing.T, i *Instance) { _, _ = i.RepoName() }},
 		"GetStatusIconForType": {domain.Paused, func(_ *testing.T, i *Instance) { i.GetStatusIconForType() }},
@@ -179,7 +181,7 @@ func TestInstanceStatusReaders_should_NotRace_When_StatusWrittenOutsideTheReader
 	for name, tc := range readers {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "status-reader-" + name, Status: domain.Creating, Path: t.TempDir(), IsManaged: true}
+			inst := NewWithData(fields.Data{Title: "status-reader-" + name, Status: domain.Creating, Path: t.TempDir(), IsManaged: true})
 			inst.Permissions.CanPause = true
 			inst.processManager = hotRestorablePM{}
 			inst.started.Store(true)

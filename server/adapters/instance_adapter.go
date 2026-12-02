@@ -150,7 +150,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 		GithubMergeable:       inst.GitHubMergeable,
 		LastPrStatusCheck:     timestamppb.New(inst.LastPRStatusCheck),
 		WorkspaceKey:          inst.WorkspaceKey(),
-		LaunchCommand:         inst.LaunchCommand,
+		LaunchCommand:         snap.LaunchCommand,
 		// Restart-from-session lineage (Story 2.3.1)
 		RestartedFromSessionId: snap.RestartedFromSessionID,
 	}
@@ -162,8 +162,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 	applyWorktreeAndDiff(protoSession, inst)
 
 	// Convert Claude session data if available
-	if inst.GetClaudeSession() != nil {
-		cs := inst.GetClaudeSession()
+	if cs := inst.GetClaudeSession(); cs != nil {
 		protoSession.ClaudeSession = &sessionv1.ClaudeSession{
 			SessionId:      cs.ConversationUUID,
 			ConversationId: cs.SquadSessionID,

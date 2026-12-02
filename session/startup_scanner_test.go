@@ -8,6 +8,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -51,11 +52,11 @@ func newFakeStatusProvider(statuses map[string]statusmgr.InstanceStatusInfo) *fa
 
 // makeStartedInstance creates a minimal started Instance for StartupScanner tests.
 func makeStartedInstance(title string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  title,
 		UUID:   "uuid-" + title,
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	return inst
 }
@@ -126,10 +127,10 @@ func TestStartupScanner_Scan_SkipsSessionWithNoApproval(t *testing.T) {
 // are not evaluated during startup scan.
 func TestStartupScanner_Scan_SkipsPausedInstances(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "paused-session",
 		Status: domain.Paused,
-	}
+	})
 	inst.MarkStarted()
 
 	approvalContent := "Yes, allow once"

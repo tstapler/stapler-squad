@@ -9,9 +9,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 func TestDriverAttempt_WaitingForOperatorDoesNotEscalate(t *testing.T) {
@@ -24,7 +26,7 @@ func TestDriverAttempt_WaitingForOperatorDoesNotEscalate(t *testing.T) {
 			t.Parallel()
 			now := time.Date(2026, time.November, 3, 12, 0, 0, 0, time.UTC)
 			old := now.Add(-time.Hour)
-			inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: old}
+			inst := instance.NewWithData(fields.Data{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: old})
 			inst.SetLastMeaningfulOutput(old)
 			source := pisession.NewPiStatusSource(inst.Title, nil)
 			source.SetStatusForTest(status)
@@ -50,7 +52,7 @@ func TestDriverAttempt_BacklogApprovalWaitResetsBudget(t *testing.T) {
 			t.Parallel()
 			now := time.Date(2026, time.November, 3, 12, 0, 0, 0, time.UTC)
 			old := now.Add(-time.Hour)
-			inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{instance.TagBacklogWork}, InitialPromptSentAt: old}
+			inst := instance.NewWithData(fields.Data{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{tagging.TagBacklogWork}, InitialPromptSentAt: old})
 			inst.SetLastMeaningfulOutput(old)
 			source := pisession.NewPiStatusSource(inst.Title, nil)
 			source.SetStatusForTest(status)
@@ -68,7 +70,7 @@ func TestDriverAttempt_BacklogApprovalWaitResetsBudget(t *testing.T) {
 			if ret {
 				t.Fatal("resumed work must receive a fresh inactivity budget")
 			}
-			inst.RemoveTag(instance.TagBacklogWork)
+			inst.RemoveTag(tagging.TagBacklogWork)
 			inst.SetProcessManagerForTest(&livenessPM{alive: false}) // interactive: only a dead pane fails
 			late := now.Add(driverInactivityTimeout + time.Second)
 			handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, late) // first dead probe
@@ -84,7 +86,7 @@ func TestDriverAttempt_BacklogIdleStillEscalates(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, time.November, 3, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-time.Hour)
-	inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{instance.TagBacklogWork}, InitialPromptSentAt: old}
+	inst := instance.NewWithData(fields.Data{Title: t.Name(), Program: "pi", Status: domain.Active, Tags: []string{tagging.TagBacklogWork}, InitialPromptSentAt: old})
 	inst.SetLastMeaningfulOutput(old)
 	source := pisession.NewPiStatusSource(inst.Title, nil)
 	source.SetStatusForTest(detection.StatusIdle)
@@ -102,7 +104,7 @@ func TestDriverAttempt_StalePersistedPromptDoesNotImmediatelyEscalate(t *testing
 	t.Parallel()
 	now := time.Date(2026, time.November, 3, 12, 0, 0, 0, time.UTC)
 	old := now.Add(-time.Hour)
-	inst := &instance.Instance{Title: "fresh-driver-stale-activity", Status: domain.Active, InitialPromptSentAt: old}
+	inst := instance.NewWithData(fields.Data{Title: "fresh-driver-stale-activity", Status: domain.Active, InitialPromptSentAt: old})
 	inst.SetLastMeaningfulOutput(old)
 	attempt := newDriverAttempt(inst, "task", now)
 	cont, ret := handleInactivityTick(context.Background(), inst, "", retrypolicy.RetryPolicy{}, nil, &attempt, now.Add(2*time.Second))
@@ -133,10 +135,10 @@ func TestDriverAttempt_InactivityBaseline(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &instance.Instance{Title: tc.name, Status: domain.Active, InitialPromptSentAt: tc.promptAt}
+			inst := instance.NewWithData(fields.Data{Title: tc.name, Status: domain.Active, InitialPromptSentAt: tc.promptAt})
 			inst.SetProcessManagerForTest(&livenessPM{alive: false}) // interactive escalation requires a dead pane
 			if tc.backlog {
-				inst.Tags = []string{instance.TagBacklogWork}
+				inst.Tags = []string{tagging.TagBacklogWork}
 			}
 			if tc.archived {
 				inst.ArchivedAt = &now
@@ -163,7 +165,7 @@ func TestDriverAttempt_InactivityBaseline(t *testing.T) {
 func TestDriverAttempt_PromptDedupeIndependentOfRestart(t *testing.T) {
 	t.Parallel()
 	old := time.Date(2026, time.November, 3, 10, 0, 0, 0, time.UTC)
-	inst := &instance.Instance{InitialPromptSentAt: old}
+	inst := instance.NewWithData(fields.Data{InitialPromptSentAt: old})
 	for _, startedAt := range []time.Time{old.Add(time.Hour), old.Add(2 * time.Hour)} {
 		attempt := newDriverAttempt(inst, "task", startedAt)
 		if !attempt.sentInitial || !attempt.initialPromptSentAt.Equal(old) || !attempt.startedAt.Equal(startedAt) {

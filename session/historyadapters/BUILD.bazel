@@ -56,6 +56,7 @@ go_test(
         "//session/claudeproc",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/sessiontest",
         "//session/pisession",
         "@com_github_stretchr_testify//assert",

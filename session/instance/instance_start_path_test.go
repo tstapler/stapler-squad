@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/restartguard"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -62,17 +63,20 @@ func TestStart_should_RemoveWorktreeAndStop_When_FirstTimeSpawnFails(t *testing.
 	fixturetest.InitTestRepoForReviewQueue(t, repoPath)
 	pm := newStartPathProcessManager(t)
 	pm.startErr = errors.New("spawn refused")
-	inst := &Instance{
-		Title:          "first-spawn-fails",
-		UUID:           "first-spawn-fails-uuid",
-		Path:           repoPath,
-		Program:        "sleep 300",
-		Status:         domain.Creating,
-		SessionType:    domain.SessionTypeNewWorktree,
-		Branch:         "first-spawn-fails",
-		Permissions:    domain.GetManagedPermissions(),
-		processManager: pm,
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "first-spawn-fails",
+			UUID:        "first-spawn-fails-uuid",
+			Path:        repoPath,
+			Program:     "sleep 300",
+			Status:      domain.Creating,
+			SessionType: domain.SessionTypeNewWorktree,
+			Branch:      "first-spawn-fails",
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	recorder := &lifecycleEventRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
@@ -106,7 +110,15 @@ func TestStart_should_KeepWorktreeAndCloseAttachedPane_When_RestoreSpawnFails(t 
 func TestStart_should_RefuseBeforeSpawn_When_RestartStormCooldownArmed(t *testing.T) {
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
-	inst := &Instance{Title: "storm", Program: "sleep 300", Path: t.TempDir(), processManager: pm}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:   "storm",
+			Program: "sleep 300",
+			Path:    t.TempDir(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	for range restartguard.Threshold {
 		inst.restartGuard.Track(func() string { return inst.Title })
 	}
@@ -120,15 +132,18 @@ func TestStart_should_RefuseBeforeSpawn_When_RestartStormCooldownArmed(t *testin
 func TestStart_should_WireExitCallback_When_SessionStarts(t *testing.T) {
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
-	inst := &Instance{
-		Title:          "exit-wired",
-		Program:        "sleep 300",
-		Path:           t.TempDir(),
-		Status:         domain.Creating,
-		SessionType:    domain.SessionTypeDirectory,
-		Permissions:    domain.GetManagedPermissions(),
-		processManager: pm,
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "exit-wired",
+			Program:     "sleep 300",
+			Path:        t.TempDir(),
+			Status:      domain.Creating,
+			SessionType: domain.SessionTypeDirectory,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	recorder := &lifecycleEventRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 	require.NoError(t, inst.Start(false))
@@ -146,15 +161,18 @@ func TestStart_should_SpawnOnce_When_CalledConcurrentlyOnLiveInstance(t *testing
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
 	pm.gate = make(chan struct{})
-	inst := &Instance{
-		Title:          "concurrent-start",
-		Program:        "sleep 300",
-		Path:           t.TempDir(),
-		Status:         domain.Creating,
-		SessionType:    domain.SessionTypeDirectory,
-		Permissions:    domain.GetManagedPermissions(),
-		processManager: pm,
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "concurrent-start",
+			Program:     "sleep 300",
+			Path:        t.TempDir(),
+			Status:      domain.Creating,
+			SessionType: domain.SessionTypeDirectory,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	li := NewLiveInstance(inst)
 	t.Cleanup(li.Stop)
 	released := false

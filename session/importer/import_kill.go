@@ -2,8 +2,10 @@ package importer
 
 import (
 	"fmt"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // KillOutcomeStatus enumerates the possible results of
@@ -61,12 +63,12 @@ func KillExternalOriginalProcess(checker AliveChecker, pid int32, createTimeMs i
 	// below will simply be a no-op / fail on its own terms.
 	_ = ResumeOriginalProcess(pid)
 
-	throwaway := &instance.Instance{
+	throwaway := instance.NewWithData(fields.Data{
 		InstanceType: domain.InstanceTypeExternal,
 		ExternalMetadata: &domain.ExternalInstanceMetadata{
 			TmuxSessionName: tmuxSession,
 		},
-	}
+	})
 	if err := throwaway.KillExternalSession(); err != nil {
 		return KillOutcome{Status: KillOutcomeFailed, Err: err}
 	}

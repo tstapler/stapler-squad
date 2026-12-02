@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // installFakeGHForPRTrackingTest puts a stub `gh` executable at the front of
@@ -51,18 +52,18 @@ func TestRefreshPRInfo_should_CallGetPRInfoCtxWithCallersContext_When_ContextTag
 	stubGHAuthOKForPRTrackingTest(t)
 	installFakeGHForPRTrackingTest(t)
 
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:          "test-pr-session",
 		GitHubOwner:    "tstapler",
 		GitHubRepo:     "stapler-squad",
 		GitHubPRNumber: 42,
-	}
+	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	ctx = github.WithGitHubCallOrigin(ctx, github.OriginInteractive)
 
-	_, err := inst.RefreshPRInfo(ctx)
+	_, err := inst.PRTracker().RefreshPRInfo(ctx)
 	if err == nil {
 		t.Fatal("expected RefreshPRInfo to fail with a canceled context, got nil error")
 	}

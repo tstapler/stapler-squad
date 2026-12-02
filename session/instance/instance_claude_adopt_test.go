@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -16,13 +17,16 @@ import (
 )
 
 func extractFixtureInstance(f *claimFixture, repo string, mutate func(*Instance)) *Instance {
-	inst := &Instance{
-		Title:           "extract",
-		Path:            repo,
-		SessionType:     domain.SessionTypeDirectory,
-		CreatedAt:       f.now.Add(-time.Minute),
-		historyDetector: f.detector,
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "extract",
+			Path:        repo,
+			SessionType: domain.SessionTypeDirectory,
+			CreatedAt:   f.now.Add(-time.Minute),
+		})
+		built.historyDetector = f.detector
+		return built
+	}()
 	if mutate != nil {
 		mutate(inst)
 	}

@@ -9,10 +9,12 @@ import (
 	"time"
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
+
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sendkeysguard"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/writelease"
@@ -96,7 +98,7 @@ func TestReadOutputLineCap(t *testing.T) {
 		t.Fatalf("AppendOutput: %v", err)
 	}
 
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: mgr,
@@ -192,7 +194,7 @@ func TestReadOutputSucceeds_When_ReadyWithNoNewBytes(t *testing.T) {
 		t.Fatalf("AppendOutput: %v", err)
 	}
 
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: mgr,
@@ -222,7 +224,7 @@ func fakePane(content string, err error) func(*instance.Instance) (string, error
 func TestReadSessionOutput_NoStreamSubscriber_FallsBackToPane(t *testing.T) {
 	sessionID := "mcp-only"
 	th := &terminalHandlers{
-		store:       &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}},
 		scrollback:  makeScrollbackMgr(t),
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: fakePane("$ echo hi\nRUN_MARKER_9917\n$ ", nil),
@@ -248,7 +250,7 @@ func TestReadSessionOutput_PrefersScrollbackOverPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	th := &terminalHandlers{
-		store:       &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}},
 		scrollback:  mgr,
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: fakePane("FROM_PANE", nil),
@@ -265,7 +267,7 @@ func TestReadSessionOutput_PrefersScrollbackOverPane(t *testing.T) {
 func TestReadOutputSessionNotReady(t *testing.T) {
 	sessionID := "not-ready-session"
 	th := &terminalHandlers{
-		store:       &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
+		store:       &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}},
 		scrollback:  makeScrollbackMgr(t),
 		writeLim:    newTokenBucket(10, 10),
 		capturePane: fakePane("", streamhub.ErrSessionNotStarted),
@@ -289,7 +291,7 @@ func TestReadOutputSessionNotReady(t *testing.T) {
 func TestReadOutputSessionNotReady_RealUnstartedInstance(t *testing.T) {
 	sessionID := "unstarted"
 	th := &terminalHandlers{
-		store:      &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
+		store:      &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}},
 		scrollback: makeScrollbackMgr(t),
 		writeLim:   newTokenBucket(10, 10),
 	}
@@ -339,7 +341,7 @@ func TestCollectCommandOutput_NeverNotReadyAfterSubmit(t *testing.T) {
 // TestWriteInputLengthCap verifies that writeToSession rejects inputs longer
 // than maxInputBytes with an INPUT_TOO_LONG error.  (U-4.9)
 func TestWriteInputLengthCap(t *testing.T) {
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: "s1"})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -418,7 +420,7 @@ func TestWaitForOutputTimeout(t *testing.T) {
 		t.Fatalf("AppendOutput: %v", err)
 	}
 
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: mgr,
@@ -476,7 +478,7 @@ func TestWaitForOutputTimeout(t *testing.T) {
 // ─── U-GO-32: TestSteerSessionMCP_rejectsEmptyMessage ────────────────────────
 
 func TestSteerSessionMCP_rejectsEmptyMessage(t *testing.T) {
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: "s1"})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -500,7 +502,7 @@ func TestSteerSessionMCP_rejectsEmptyMessage(t *testing.T) {
 // ─── U-GO-33: TestSteerSessionMCP_rejectsMessageExceeding4096Bytes ────────────
 
 func TestSteerSessionMCP_rejectsMessageExceeding4096Bytes(t *testing.T) {
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: "s1"})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -533,7 +535,7 @@ func TestSteerSessionMCP_rejectsMessageExceeding4096Bytes(t *testing.T) {
 // ─── U-GO-34: TestSteerSessionMCP_stripsNullBytes ─────────────────────────────
 
 func TestSteerSessionMCP_stripsNullBytes(t *testing.T) {
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{Title: "s1"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: "s1"})}}
 	th := &terminalHandlers{
 		store:      store,
 		scrollback: makeScrollbackMgr(t),
@@ -569,11 +571,11 @@ func TestSteerSessionMCP_stripsNullBytes(t *testing.T) {
 // path was reached.
 
 func TestSteerSessionMCP_passesValidationAndReachesSendKeys(t *testing.T) {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "active-session",
 		Status:  domain.Active,
 		Program: "claude",
-	}
+	})
 	store := &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 	th := &terminalHandlers{
 		store:      store,
@@ -636,8 +638,8 @@ func (f *fakeLiveInstanceFinder) FindLiveInstance(id string) *instance.Instance 
 // WorkingDir) for the same session ID from each source and asserting the
 // live one wins.
 func TestFindInstance_should_returnLiveInstance_When_LiveFinderHasIt(t *testing.T) {
-	liveInst := &instance.Instance{Title: "s1", WorkingDir: "/live/path"}
-	staleInst := &instance.Instance{Title: "s1", WorkingDir: "/stale/reconstructed/path"}
+	liveInst := instance.NewWithData(fields.Data{Title: "s1", WorkingDir: "/live/path"})
+	staleInst := instance.NewWithData(fields.Data{Title: "s1", WorkingDir: "/stale/reconstructed/path"})
 
 	th := &terminalHandlers{
 		store: &mcptest.StubStore{Instances: []*instance.Instance{staleInst}},
@@ -658,7 +660,7 @@ func TestFindInstance_should_returnLiveInstance_When_LiveFinderHasIt(t *testing.
 // the review queue poller's scope) must still be found via the pre-fix
 // LoadInstances() path rather than returning SESSION_NOT_FOUND.
 func TestFindInstance_should_fallBackToStore_When_LiveFinderDoesNotHaveIt(t *testing.T) {
-	staleInst := &instance.Instance{Title: "s1"}
+	staleInst := instance.NewWithData(fields.Data{Title: "s1"})
 	th := &terminalHandlers{
 		store: &mcptest.StubStore{Instances: []*instance.Instance{staleInst}},
 		live:  &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{}}, // wired, but doesn't have "s1"
@@ -677,7 +679,7 @@ func TestFindInstance_should_fallBackToStore_When_LiveFinderDoesNotHaveIt(t *tes
 // nil-safety guard — th.live unset (as in every pre-existing test in this
 // file) must behave exactly as before this fix, not panic.
 func TestFindInstance_should_fallBackToStore_When_LiveFinderNil(t *testing.T) {
-	staleInst := &instance.Instance{Title: "s1"}
+	staleInst := instance.NewWithData(fields.Data{Title: "s1"})
 	th := &terminalHandlers{store: &mcptest.StubStore{Instances: []*instance.Instance{staleInst}}}
 
 	got, errRes := th.findInstance("s1")
@@ -695,8 +697,8 @@ func TestFindInstance_should_fallBackToStore_When_LiveFinderNil(t *testing.T) {
 // hidden and a visible session, and neither is a read-only refusal.
 func TestMCPWriteTools_ShouldBehaveAsBeforeForHidden_WhenWriteToSessionAndSendControlCalled(t *testing.T) {
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
-		{Title: "visible-s", Status: domain.Active, Program: "claude"},
-		{Title: "hidden-s", Status: domain.Active, Program: "claude", Hidden: true},
+		instance.NewWithData(fields.Data{Title: "visible-s", Status: domain.Active, Program: "claude"}),
+		instance.NewWithData(fields.Data{Title: "hidden-s", Status: domain.Active, Program: "claude", Hidden: true}),
 	}}
 	th := &terminalHandlers{
 		store:      store,

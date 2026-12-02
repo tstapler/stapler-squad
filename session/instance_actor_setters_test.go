@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/tagging"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -225,7 +226,7 @@ func TestReclassifyTagsLocked_should_PreserveLLMProvenancedTag_When_UnrelatedSet
 	t.Parallel()
 	inst := minimalInstance(t)
 	inst.Tags = []string{"Feature"}
-	inst.RuleTagProvenance = map[string]string{"Feature": instance.LlmSentinelRuleID}
+	inst.RuleTagProvenance = map[string]string{"Feature": tagging.LlmSentinelRuleID}
 	engine := classifier.NewTaggingEngine()
 	engine.ReplaceRules(nil) // no sync rule can match "Feature" -- and none has ID "llm"
 	inst.SetTaggingEngine(engine)
@@ -233,7 +234,7 @@ func TestReclassifyTagsLocked_should_PreserveLLMProvenancedTag_When_UnrelatedSet
 	inst.SetProgram("aider")
 
 	assert.Contains(t, inst.GetTags(), "Feature", "an LLM-provenanced tag must survive the sync retraction loop")
-	assert.Equal(t, instance.LlmSentinelRuleID, inst.RuleTagProvenance["Feature"])
+	assert.Equal(t, tagging.LlmSentinelRuleID, inst.RuleTagProvenance["Feature"])
 }
 
 func TestReclassifyTagsLocked_should_RetractTag_When_OwningRuleDeletedViaCRUD(t *testing.T) {
@@ -262,8 +263,8 @@ func TestDropUnclassifiedIfOtherTagsPresentLocked_should_RemoveUnclassified_When
 	t.Parallel()
 	inst := minimalInstance(t)
 	inst.Branch = "bugfix/x"
-	inst.Tags = []string{instance.UnclassifiedTag}
-	inst.RuleTagProvenance = map[string]string{instance.UnclassifiedTag: instance.LlmSentinelRuleID}
+	inst.Tags = []string{tagging.UnclassifiedTag}
+	inst.RuleTagProvenance = map[string]string{tagging.UnclassifiedTag: tagging.LlmSentinelRuleID}
 	engine := classifier.NewTaggingEngine()
 	engine.ReplaceRules([]classifier.TaggingRule{fixturetest.BugfixSeedRule()})
 	inst.SetTaggingEngine(engine)
@@ -272,20 +273,20 @@ func TestDropUnclassifiedIfOtherTagsPresentLocked_should_RemoveUnclassified_When
 
 	tags := inst.GetTags()
 	assert.Contains(t, tags, "Bugfix")
-	assert.NotContains(t, tags, instance.UnclassifiedTag)
+	assert.NotContains(t, tags, tagging.UnclassifiedTag)
 }
 
 func TestDropUnclassifiedIfOtherTagsPresentLocked_should_LeaveUnclassified_When_NoOtherTagPresent(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance(t)
-	inst.Tags = []string{instance.UnclassifiedTag}
+	inst.Tags = []string{tagging.UnclassifiedTag}
 	engine := classifier.NewTaggingEngine()
 	engine.ReplaceRules(nil)
 	inst.SetTaggingEngine(engine)
 
 	inst.SetProgram("aider")
 
-	assert.Equal(t, []string{instance.UnclassifiedTag}, inst.GetTags())
+	assert.Equal(t, []string{tagging.UnclassifiedTag}, inst.GetTags())
 }
 
 // --- Story 2.3.3 addendum: fire-count recording from reclassifyTagsLocked ---

@@ -200,7 +200,8 @@ func (c *createChar) destroy(id string) {
 }
 
 func (c *createChar) create(msg *sessionv1.CreateSessionRequest) (*connect.Response[sessionv1.CreateSessionResponse], error) {
-	return c.svc.CreateSession(context.Background(), connect.NewRequest(msg))
+	// A workflow run reaches CreateSession from the server, which may set a workflow id.
+	return c.svc.CreateSession(instance.WithServerOrigin(context.Background()), connect.NewRequest(msg))
 }
 
 func (c *createChar) rejections() {
@@ -346,8 +347,6 @@ func (c *createChar) resolutionFailure() {
 	retry, err := c.svc.RetrySessionCreation(context.Background(), connect.NewRequest(&sessionv1.RetrySessionCreationRequest{Id: "ghfail"}))
 	require.NoError(c.t, err)
 	c.line("ghfail retry: %s", svctest.CanonicalProto(c.t, retry.Msg))
-	// A failed retry stays Creating: the epoch TryStartRetry bumps is never
-	// persisted, so UpdateInstanceIfEpoch rejects the terminal write.
 	var phases []string
 	wait.RequireEventually(c.t, func() bool {
 		phases = append(phases, c.takePhases()...)

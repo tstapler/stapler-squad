@@ -11,7 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // Deps are what the handlers need from BacklogService at construction. Every func is required.
@@ -25,7 +25,7 @@ type Deps struct {
 
 	// ScopeOn and RuleLProbe are the cleanup gate's reader:backlog switch and live-work probe.
 	ScopeOn    func() bool
-	RuleLProbe func() instance.LiveWorkProbe
+	RuleLProbe func() prset.LiveWorkProbe
 
 	AutoReopenAfterFailedReview         func(ctx context.Context, itemID string) error
 	ResolveLatestWorkCommit             func(ctx context.Context, sessionUUID, repoPath string) string
@@ -41,7 +41,7 @@ type DeliveryHandlers struct {
 	shutdownCtx context.Context
 	eventBus    func() *events.EventBus
 	scopeOn     func() bool
-	ruleLProbe  func() instance.LiveWorkProbe
+	ruleLProbe  func() prset.LiveWorkProbe
 
 	autoReopenAfterFailedReview         func(ctx context.Context, itemID string) error
 	resolveLatestWorkCommit             func(ctx context.Context, sessionUUID, repoPath string) string

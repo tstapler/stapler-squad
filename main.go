@@ -695,7 +695,7 @@ var (
 				return fmt.Errorf("failed to initialize storage: %w", err)
 			}
 
-			instances, err := storage.LoadInstances()
+			instances, err := storage.LoadInstances() //nolint:forbidigo // this CLI path acts on every stored instance
 			if err != nil {
 				return fmt.Errorf("failed to load instances: %w", err)
 			}
@@ -783,7 +783,7 @@ var (
 				return fmt.Errorf("failed to initialize storage: %w", err)
 			}
 
-			instances, err := storage.LoadInstances()
+			instances, err := storage.LoadInstances() //nolint:forbidigo // this CLI path acts on every stored instance
 			if err != nil {
 				return fmt.Errorf("failed to load instances: %w", err)
 			}

@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // workingStallMultiplier stretches the interactive stall budget while the
@@ -95,7 +96,7 @@ func decideStall(e stallEvidence) stallVerdict {
 // isAutonomousSession reports whether the backlog pipeline owns inst, so the
 // automated stall -> retry policy (not operator attention) applies to it.
 func isAutonomousSession(inst *instance.Instance) bool {
-	return inst.IsBacklogOriginatedSession() || inst.HasTag(instance.TagBacklogRevision) || instance.IsOneShot(inst)
+	return inst.IsBacklogOriginatedSession() || inst.HasTag(tagging.TagBacklogRevision) || instance.IsOneShot(inst)
 }
 
 // interactiveStallBudget is policy's attention budget, defaulting when unset
@@ -115,7 +116,7 @@ func gatherStallEvidence(inst *instance.Instance, idle, budget time.Duration) st
 		Autonomous:       isAutonomousSession(inst),
 		Status:           status,
 		ControllerActive: controllerActive,
-		PaneAlive:        inst.HasLivePaneNoCache(),
+		PaneAlive:        inst.Terminal().HasLivePaneNoCache(),
 		Idle:             idle,
 		Budget:           budget,
 	}

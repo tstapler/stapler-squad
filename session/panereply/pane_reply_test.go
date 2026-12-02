@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -196,7 +197,7 @@ const replyOwner = "reply-pane-owner"
 
 func replyInstanceAndLease(t *testing.T) (*instance.Instance, *writelease.HeldLease) {
 	t.Helper()
-	inst := &instance.Instance{UUID: replyOwner}
+	inst := instance.NewWithData(fields.Data{UUID: replyOwner})
 	l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 	return inst, l
@@ -292,7 +293,7 @@ func TestSubmitReplyOnce_ShouldWriteNothingAndReleaseTheLease_WhenARefusalHappen
 		pane := &fakeReplyPane{owner: replyOwner, captures: []string{"x"}}
 		_, err := SubmitReplyOnce(context.Background(), pane, nil, '1', ReplyOptions{})
 		assert.ErrorIs(t, err, writelease.ErrNoLease)
-		other := &instance.Instance{UUID: "someone-else"}
+		other := instance.NewWithData(fields.Data{UUID: "someone-else"})
 		l, ok := other.TryTerminalWriteLease(writelease.LeaseWriterReply)
 		require.True(t, ok)
 		_, err = SubmitReplyOnce(context.Background(), pane, l, '1', ReplyOptions{})
@@ -404,7 +405,7 @@ func TestSubmitReplyOnce_ShouldNeverWrite_WhenCallerTimesOutBeforeTheWriteStarts
 // T-RP-52: an instance that is not started provably wrote nothing, so a Reply to
 // it is not-sent and the claim can be released.
 func TestSendKeysN_ShouldReturnZeroBytesAndAnError_WhenInstanceNotStarted(t *testing.T) {
-	n, err := (&instance.Instance{UUID: replyOwner}).SendKeysN("1")
+	n, err := (instance.NewWithData(fields.Data{UUID: replyOwner})).SendKeysN("1")
 	require.Error(t, err)
 	assert.Zero(t, n)
 }

@@ -60,6 +60,7 @@ go_test(
         "//session/git",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/sessiongoal",
         "//session/tokens",
         "//testutil/wait",

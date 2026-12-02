@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/server/services/rules"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Fixtures for the tests that compose server/services/approvals with the hub. Some are
@@ -180,7 +181,7 @@ func newTestPendingApproval(id, sessionID, toolName string) *approvalkit.Pending
 
 // failingCIInstance is a shared fixture: PR #42, CI failing.
 func failingCIInstance(sessionID string) *instance.Instance {
-	return &instance.Instance{Title: sessionID, UUID: sessionID, GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure}
+	return instance.NewWithData(fields.Data{Title: sessionID, UUID: sessionID, GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure})
 }
 
 type hookPolicyStub struct {

@@ -194,6 +194,7 @@ go_test(
         "//session/git",
         "//session/hostclaim",
         "//session/instance",
+        "//session/instance/fields",
         "//session/launch",
         "//session/nudgeoutcomes",
         "//session/proccontract",

@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/pkg/events"
@@ -19,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -76,8 +78,8 @@ func newGatedNotifFixture(t *testing.T, flagOn bool) *gatedNotifFixture {
 	svc.notificationSvc.SetDeliveryGate(gate)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	hidden := &instance.Instance{Title: "review-h", UUID: "uuid-hidden", Hidden: true}
-	visible := &instance.Instance{Title: "work-v", UUID: "uuid-visible"}
+	hidden := instance.NewWithData(fields.Data{Title: "review-h", UUID: "uuid-hidden", Hidden: true})
+	visible := instance.NewWithData(fields.Data{Title: "work-v", UUID: "uuid-visible"})
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{hidden, visible})
 	svc.SetReviewQueuePoller(poller)

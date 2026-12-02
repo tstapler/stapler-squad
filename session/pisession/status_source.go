@@ -112,6 +112,9 @@ type PiStatusSource struct {
 	// last successfully-observed event. Reset to 0 the moment any event is
 	// handled.
 	retryCount atomic.Int32
+	// exitedCleanly is set once the subprocess exited with status 0, which is a finished run
+	// (pi without a prompt prints its header and exits), not a crash to relaunch.
+	exitedCleanly atomic.Bool
 
 	cmdMu   sync.Mutex
 	cmd     *exec.Cmd
@@ -199,6 +202,11 @@ func (p *PiStatusSource) StatusContext() string {
 	if p.unavailable.Load() {
 		return fmt.Sprintf("pi status subprocess unavailable after %d relaunch attempts", piMaxRelaunchAttempts)
 	}
+	if p.exitedCleanly.Load() {
+		// Real pi run without a prompt prints its header and exits, so the status stays at its
+		// initial value: say so rather than let it read as a live observation.
+		return "pi status is not tracked: the status subprocess finished without events"
+	}
 	return ""
 }
 
@@ -239,10 +247,14 @@ func (p *PiStatusSource) handleEvent(event any) {
 	// relaunch counter -- this is what "a successful relaunch that emits at
 	// least one event resumes normal inference and resets the retry
 	// counter" (Story 5.2.3 AC) reduces to.
-	if p.unavailable.CompareAndSwap(true, false) {
-		log.Info("pi status subprocess recovered", "session", p.sessionTitle)
+	// The session header is printed before anything runs, so a subprocess that prints it and
+	// exits on every launch must not count as recovered, or relaunches never stop.
+	if _, header := event.(PiSessionEvent); !header {
+		if p.unavailable.CompareAndSwap(true, false) {
+			log.Info("pi status subprocess recovered", "session", p.sessionTitle)
+		}
+		p.retryCount.Store(0)
 	}
-	p.retryCount.Store(0)
 
 	// Every event cancels any pending idle transition (Story 5.2.1 AC).
 	p.cancelIdleTimer()
@@ -400,6 +412,12 @@ func (p *PiStatusSource) waitLoop(cmd *exec.Cmd) {
 		// Stop() killed the process intentionally; not a crash.
 		return
 	default:
+	}
+
+	if err == nil {
+		log.Info("pi status subprocess finished (exit 0); not relaunching", "session", p.sessionTitle)
+		p.exitedCleanly.Store(true)
+		return
 	}
 
 	log.Warn("pi status subprocess exited unexpectedly", "session", p.sessionTitle, "err", err)

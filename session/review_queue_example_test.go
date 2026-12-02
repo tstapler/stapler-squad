@@ -2,11 +2,13 @@ package session
 
 import (
 	"fmt"
-	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
-	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 )
 
 // TestReviewQueueWorkflow demonstrates a typical review queue usage pattern
@@ -105,10 +107,10 @@ func TestReviewQueueIntegrationWithInstance(t *testing.T) {
 	queue := queuepkg.NewReviewQueue()
 
 	// Create a session instance
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "test-session",
 		Status: domain.Active,
-	}
+	})
 
 	// Wire up the review queue
 	inst.SetReviewQueue(queue)

@@ -31,6 +31,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -180,7 +181,7 @@ func TestSendNotification_ShouldRateLimitByRequestedIDAndPublishNothing_WhenBurs
 	// A zero refill rate makes the single burst token the whole budget.
 	ns := NewNotificationService(NewNotificationRateLimiter(0, 1), bus)
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
-	poller.SetInstances([]*instance.Instance{{Title: "noisy", UUID: "uuid-noisy"}})
+	poller.SetInstances([]*instance.Instance{instance.NewWithData(fields.Data{Title: "noisy", UUID: "uuid-noisy"})})
 	ns.SetReviewQueuePoller(poller)
 
 	const path = "/session.v1.SessionService/SendNotification"

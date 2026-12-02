@@ -90,6 +90,17 @@ func (cm *ControllerManager) RegisterController(title string, controller *claude
 	cm.controller.Store(controller)
 }
 
+// Retitle moves a registered controller's status-manager entry from one title to another, so a
+// renamed session is still found by title and later unregistered under the title it has now.
+func (cm *ControllerManager) Retitle(oldTitle, newTitle string) {
+	mgr, controller := cm.statusManager.Load(), cm.controller.Load()
+	if mgr == nil || controller == nil || oldTitle == newTitle {
+		return
+	}
+	mgr.UnregisterController(oldTitle)
+	mgr.RegisterController(newTitle, controller)
+}
+
 // UnregisterController stops and clears the controller, and removes it from
 // the status manager.
 func (cm *ControllerManager) UnregisterController(title string) {

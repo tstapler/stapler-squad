@@ -20,6 +20,7 @@ go_library(
         "//session/git",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/sessiontest",
         "//session/stagecfg",
         "//tools/bzl/ent",

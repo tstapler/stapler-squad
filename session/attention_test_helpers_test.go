@@ -1,9 +1,11 @@
 package session
 
 import (
+	"time"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
-	"time"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // instanceOption mutates a started test Instance; now is the builder's single clock reading.
@@ -13,7 +15,7 @@ type instanceOption func(inst *instance.Instance, now time.Time)
 // wall clock directly, so timestamps are taken at construction, immediately before use.
 func startedInstance(title string, opts ...instanceOption) *instance.Instance {
 	now := time.Now()
-	inst := &instance.Instance{Title: title, UUID: "uuid-" + title, Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: title, UUID: "uuid-" + title, Status: domain.Active})
 	inst.MarkStarted()
 	inst.UpdatedAt = now
 	for _, o := range opts {

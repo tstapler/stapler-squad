@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
-	"entgo.io/ent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,7 +18,6 @@ import (
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -75,25 +72,10 @@ func (s oneConversationTokenStore) GetByUUID(uuid string) *tokens.ParseResult {
 	}
 }
 
-// loadClaudeSessionsOnEveryQuery makes Storage.ListSessionRecords see conversation
-// UUIDs. It does not request the Claude session edge itself, so without this every
-// cost is zero and the wiring below could not be observed.
-func loadClaudeSessionsOnEveryQuery(storage *session.Storage) {
-	storage.GetEntClient().Session.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
-		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
-			if with := reflect.ValueOf(q).MethodByName("WithClaudeSession"); with.IsValid() {
-				with.Call(nil)
-			}
-			return next.Query(ctx, q)
-		})
-	}))
-}
-
 // The token store is installed after construction, so the handlers must read it per call.
 func TestNewBacklogService_should_PriceSessions_When_TheTokenStoreIsInstalledLater(t *testing.T) {
 	t.Parallel()
 	storage, repo := createTestStorageWithRepo(t)
-	loadClaudeSessionsOnEveryQuery(storage)
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	ctx := t.Context()
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "costed", Status: string(domain.BacklogStatusReady)})

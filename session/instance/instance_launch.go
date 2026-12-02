@@ -37,11 +37,17 @@ func (i *Instance) launchCommand(claudeSessionID string) launchcmd.ExecCommand {
 	return i.launchState.Command(i.launchInput(claudeSessionID))
 }
 
-// launchInput copies what the launch command is built from.
+// launchInput copies what the launch command is built from. Every launch (first, cold restore,
+// resume, restart) passes through it, so pi's --session-id is gated here on pi support being on.
+// The stored ID is never hidden or rewritten; with support off none is chosen.
 func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 	// Session fields come from one Snapshot(): setters write them concurrently
 	// (.claude/rules/instance-lock-free-reads.md).
 	snap := i.Snapshot()
+	piSessionID := ""
+	if i.piState.Supported(snap.Program) {
+		piSessionID = i.ensurePiSessionID()
+	}
 	promptKey := snap.UUID
 	if promptKey == "" {
 		promptKey = snap.Title // as GetStableID does
@@ -56,7 +62,7 @@ func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 		PromptKey:          promptKey,
 		Prompt:             snap.Prompt,
 		ResumeSessionID:    claudeSessionID,
-		PiSessionID:        i.piState.SessionID(),
+		PiSessionID:        piSessionID,
 		PermissionMode:     snap.PermissionMode,
 		AppendSystemPrompt: snap.AppendSystemPrompt,
 		AllowedTools:       snap.AllowedTools,
@@ -83,7 +89,21 @@ func (i *Instance) buildExtraEnv() []string {
 	return launch.ExtraEnv(snap.UUID, snap.Program, snap.EnvVars)
 }
 
+// recordLaunchCommand stores and publishes the command the session was last launched with.
+func (i *Instance) recordLaunchCommand(command string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.LaunchCommand = command
+	i.snapshot.Store(BuildSnapshot(i))
+}
+
 // markWorkingDirTrusted pre-trusts the effective working directory for claude sessions.
 func (i *Instance) markWorkingDirTrusted() {
-	i.launchState.MarkWorkingDirTrusted(i.Title, i.Program, i.GetEffectiveRootDir)
+	snap := i.Snapshot()
+	i.launchState.MarkWorkingDirTrusted(snap.Title, snap.Program, i.GetEffectiveRootDir)
+}
+
+// markLaunchDirTrusted pre-trusts dir, the directory a relaunch resolved and will start in.
+func (i *Instance) markLaunchDirTrusted(dir string) {
+	i.launchState.MarkWorkingDirTrusted(i.Title, i.Program, func() string { return dir })
 }

@@ -18,6 +18,10 @@ type LoadOptions struct {
 
 	// LoadClaudeSession controls whether Claude Code session data is loaded
 	LoadClaudeSession bool
+
+	// SkipClaudeMetadata leaves out the metadata entries of a loaded Claude
+	// session, which cost a query of their own.
+	SkipClaudeMetadata bool
 }
 
 // Common preset configurations for different use cases

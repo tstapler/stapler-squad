@@ -10,11 +10,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // NewStartedInstanceForTest returns an Instance that reports itself started and
@@ -24,7 +26,7 @@ import (
 // Instance is otherwise zero-valued, so only terminal I/O methods are safe.
 func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: title}
+	inst := NewWithData(fields.Data{Title: title})
 	inst.processManager = pm
 	inst.started.Store(true)
 	return inst
@@ -34,7 +36,7 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.Proc
 // fixed: program, alt-screen state, and a registered status controller reporting status.
 func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
+	inst := NewWithData(fields.Data{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive})
 	src := pisession.NewPiStatusSource(inst.Title, nil)
 	src.SetStatusForTest(status)
 	mgr := statusmgr.NewInstanceStatusManager()
@@ -47,7 +49,7 @@ func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive
 // status controller, so AppScrollGate reports ScrollGateNoActiveController.
 func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
+	inst := NewWithData(fields.Data{Title: tb.Name(), Program: program, AltScreenActive: true})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 	return inst
 }
@@ -56,7 +58,7 @@ func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string
 // Start() has not run (a boot-loaded record awaiting its first lazy restore).
 func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: title}
+	inst := NewWithData(fields.Data{Title: title})
 	inst.processManager = pm
 	SetStatusForTest(tb, inst, domain.Active, nil)
 	return inst
@@ -114,7 +116,7 @@ func (hotRestorablePM) GetCurrentWorkingDirectory() (string, error) { return "/t
 // HotRestoreCleared from outside this package.
 func NewHotRestorableInstanceForTest(tb testing.TB, title string, status domain.Status) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: title, Status: status, Path: tb.TempDir()}
+	inst := NewWithData(fields.Data{Title: title, Status: status, Path: tb.TempDir()})
 	inst.processManager = hotRestorablePM{}
 	return inst
 }
@@ -122,14 +124,14 @@ func NewHotRestorableInstanceForTest(tb testing.TB, title string, status domain.
 // NewPausedTestInstance returns a minimal Paused, started Instance ready for Storage.AddInstance, for tests of
 // packages that sit above session (and cannot set the unexported started flag themselves).
 func NewPausedTestInstance(title string) *Instance {
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.started.Store(true)
 	return inst
 }
@@ -218,10 +220,10 @@ func (i *Instance) WireTmuxSessionForTest(command launchcmd.LaunchCommand) {
 func (i *Instance) InitTmuxSessionForTest() { i.initTmuxSession() }
 
 // InitTagManagerForTest attaches the tag manager NewInstance would have installed.
-func (i *Instance) InitTagManagerForTest() { i.tagManager = NewTagManager(&i.Tags) }
+func (i *Instance) InitTagManagerForTest() { i.tagManager = tagging.NewManager(&i.Tags) }
 
 // SetPRPersistPendingForTest marks a PR set change as awaiting the next full save.
-func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prPersistPending.Store(v) }
+func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prState.SetPersistPendingForTest(v) }
 
 // SetDestroyedForTest sets the destroyed flag without running Destroy.
 func (i *Instance) SetDestroyedForTest(v bool) { i.destroyed.Store(v) }
@@ -270,7 +272,9 @@ func (i *Instance) StartHotAttachForTest() error { return i.startHotAttach() }
 func (i *Instance) HotAttachingForTest() bool { return i.hotAttaching.Load() }
 
 // ResolvePRForTest resolves ref (nil for the active PR) the way the PR actions do.
-func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { return i.resolvePR(ref) }
+func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) {
+	return i.PRTracker().ResolveTarget(ref)
+}
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.cancel() }

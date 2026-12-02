@@ -87,6 +87,7 @@ go_test(
         "//session/headless",
         "//session/hostclaim",
         "//session/instance",
+        "//session/instance/fields",
         "//session/itemsources",
         "//session/stagecfg",
         "//session/terminalstate",

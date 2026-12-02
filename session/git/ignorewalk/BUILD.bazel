@@ -20,7 +20,10 @@ alias(
 
 go_test(
     name = "ignorewalk_test",
-    srcs = ["ignorewalk_test.go"],
+    srcs = [
+        "ignorewalk_nonregular_test.go",
+        "ignorewalk_test.go",
+    ],
     embed = [":ignorewalk"],
     deps = [
         "@com_github_go_git_go_billy_v5//:go-billy",

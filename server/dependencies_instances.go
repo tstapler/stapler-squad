@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
@@ -53,7 +54,7 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 		var dirUUIDs []string
 		dirInstMap := make(map[string]*instance.Instance)
 		for _, inst := range instances {
-			if !inst.IsWorktree && inst.HasTag(instance.TagBacklogWork) {
+			if !inst.IsWorktree && inst.HasTag(tagging.TagBacklogWork) {
 				dirUUIDs = append(dirUUIDs, inst.UUID)
 				dirInstMap[inst.UUID] = inst
 			}
@@ -91,6 +92,14 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 // The returned stop cancels the remaining steps and waits for the goroutine to exit, so
 // an owner that tears down its state dir cannot be written into afterwards.
 // gate, nil in production, runs first inside the goroutine so a test can hold it at a known point.
+// bootStep reports a boot-init step to ServiceDeps.BootStepHook (nil in production), so a
+// test can assert the real step order.
+func (svc *ServiceDeps) bootStep(step string) {
+	if svc.BootStepHook != nil {
+		svc.BootStepHook(step)
+	}
+}
+
 func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gate func()) (stop func()) {
 	storage, reviewQueue, statusManager, eventBus := svc.Storage, svc.ReviewQueue, svc.StatusManager, svc.EventBus
 	// Perform heavy initialization (tmux starting, controllers, scanning) in the background
@@ -102,13 +111,16 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		defer func() {
 			if r := recover(); r != nil {
 				log.ErrorLog().Printf("[startup] panic in background init goroutine: %v", r)
+				log.Error("[startup] boot init stopped early; autonomous driver re-adoption did not run, so autonomous sessions keep their mode without a driver until the next restart")
 			}
 		}()
 		if gate != nil {
 			gate()
 		}
+		svc.bootStep("start_instances")
 		bootStartInstances(instances, eventBus)
 
+		svc.bootStep("hot_restore")
 		bootHotRestoreLive(instances, eventBus)
 		if ctx.Err() != nil {
 			return
@@ -171,11 +183,13 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		if ctx.Err() != nil {
 			return
 		}
+		svc.bootStep("controllers")
 		bootStartControllers(instances)
 
 		if ctx.Err() != nil {
 			return
 		}
+		svc.bootStep("resume_drivers")
 		bootResumeDrivers(instances)
 
 		// Step 7.6: Startup scan and orphaned approval sync
@@ -190,6 +204,14 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		scanner.SetOptionsSource(svc.AttentionOptions)
 		scanner.Scan(instances, reviewQueue)
 		syncOrphanedApprovalsToQueue(svc.ApprovalStore, instances, reviewQueue)
+
+		// Last step: autonomous driver re-adoption needs every instance started, hot-restored
+		// and controller-attached, or a session about to become live would lose its mode.
+		if ctx.Err() != nil {
+			return
+		}
+		svc.bootStep("readopt")
+		svc.SessionService.ReadoptAutonomousDrivers(ctx)
 	}()
 	return func() {
 		cancel()
@@ -246,7 +268,7 @@ func bootHotRestoreLive(instances []*instance.Instance, eventBus *events.EventBu
 			continue
 		}
 		title, status := inst.Title, inst.GetLifecycleStatus()
-		outcome, err := instance.HotRestoreIfLive(inst, inst.IsLiveOrStoredSessionLive)
+		outcome, err := instance.HotRestoreIfLive(inst, inst.Terminal().IsLiveOrStoredSessionLive)
 		switch {
 		case err != nil:
 			log.Warn("Reconcile: hot-restore failed", "session", title, "err", err)

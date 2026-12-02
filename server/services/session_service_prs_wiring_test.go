@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -24,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // prWiringRunner answers the push and gh subprocesses of CreatePullRequest.
@@ -61,7 +63,7 @@ func TestSessionService_should_WirePRCreationService_When_Constructed(t *testing
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "change.txt"), []byte("data"), 0o600))
 	svctest.RunGit(t, dir, "add", ".")
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "a change")
-	inst := &instance.Instance{Title: "pr-wiring", UUID: uuid.NewString()}
+	inst := instance.NewWithData(fields.Data{Title: "pr-wiring", UUID: uuid.NewString()})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(dir, dir, "pr-wiring", "feature/wiring", ""))
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
@@ -126,10 +128,10 @@ func TestGetSession_should_FillPRHolds_When_BacklogScopeOn(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	ref, err := domain.NewPRRef("", "acme", "app", 12)
 	require.NoError(t, err)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "holds-wiring", UUID: uuid.NewString(), Path: t.TempDir(), Status: domain.Paused, Program: "claude",
 		GitHubOwner: "acme", GitHubRepo: "app", CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, inst.AttachPR(ref, domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
 	require.NoError(t, fix.storage.AddInstance(inst))
 	svctest.AddInstanceToPoller(fix.poller, inst)

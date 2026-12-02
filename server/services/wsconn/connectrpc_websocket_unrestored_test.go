@@ -72,7 +72,7 @@ func TestStreamPaths_RetainedTymuxFirstPaintAndWriter(t *testing.T) {
 			inst := instance.NewStartedInstanceForTest(t, "paint", procbackend.NewTymuxBackend(retainedPaintManager{}))
 			inst.Status = status
 			inst.Backend = domain.BackendTymux
-			frame, ok := fullStateFrame(context.Background(), inst)
+			frame, ok := fullStateFrame(context.Background(), inst.Terminal())
 			require.True(t, ok)
 			require.Equal(t, "retained first paint", frame.data)
 			h := NewConnectRPCWebSocketHandler(nil, nil, nil)

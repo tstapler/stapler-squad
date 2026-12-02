@@ -176,8 +176,8 @@ func runActor(li *LiveInstance) {
 			cmd(li.Instance)
 			li.mu.RLock()
 			snap := BuildSnapshot(li.Instance)
-			li.mu.RUnlock()
 			li.snapshot.Store(snap)
+			li.mu.RUnlock()
 		}
 	}
 }
@@ -193,8 +193,8 @@ func runActor(li *LiveInstance) {
 func finishLiveInstanceConstruction(li *LiveInstance) {
 	li.mu.RLock()
 	snap := BuildSnapshot(li.Instance)
-	li.mu.RUnlock()
 	li.snapshot.Store(snap)
+	li.mu.RUnlock()
 	go runActor(li)
 }
 

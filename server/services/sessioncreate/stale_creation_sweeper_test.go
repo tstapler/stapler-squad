@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 )
 
@@ -189,7 +190,7 @@ func TestStaleCreationSweeper_should_UseCreatedAtBaseline_When_NoProgressUpdateE
 	writeCreationStaleConfig(t, os.Getenv("STAPLER_SQUAD_TEST_DIR"), 10)
 
 	storage := svctest.CreateTestStorage(t)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "sweeper-never-updated",
 		UUID:      "uuid-sweeper-never-updated",
 		Path:      "/tmp/test",
@@ -197,7 +198,7 @@ func TestStaleCreationSweeper_should_UseCreatedAtBaseline_When_NoProgressUpdateE
 		Program:   "claude",
 		CreatedAt: time.Now().Add(-15 * time.Minute), // never had SetCreationProgress called
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	require.True(t, inst.CreationProgressUpdatedAt().IsZero(), "must never have been updated")
 

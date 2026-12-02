@@ -19,6 +19,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
@@ -42,9 +43,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
 
@@ -967,9 +970,9 @@ func (s *BacklogService) spawnSessionAfterGates(
 	}
 
 	// 11. Spawn session first so we have the real UUID before creating the ItemSession record.
-	spawnTags := []string{instance.TagBacklogWork}
+	spawnTags := []string{tagging.TagBacklogWork}
 	if isReopen {
-		spawnTags = append(spawnTags, instance.TagBacklogRevision)
+		spawnTags = append(spawnTags, tagging.TagBacklogRevision)
 	}
 	if autonomous {
 		spawnTags = append(spawnTags, instance.TagAutonomous)
@@ -1704,7 +1707,7 @@ func resolveSessionPath(repoPath, slug, baseBranch string) (worktreePath string,
 	}
 
 	log.Warn("[SpawnSessionFromItem] not git-managed, falling back to directory mode", "repo", resolvedRepo, "error", wtErr)
-	if dirErr := instance.EnsureDirectorySessionPath(resolvedRepo); dirErr != nil {
+	if dirErr := gitwt.EnsureDirectorySessionPath(resolvedRepo); dirErr != nil {
 		return "", false, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to prepare session directory: %w", dirErr))
 	}
 	return resolvedRepo, false, nil

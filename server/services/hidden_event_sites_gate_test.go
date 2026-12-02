@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // newCountingGateService is a SessionService whose delivery gate is attached
@@ -50,7 +51,7 @@ func newHiddenSiteEnv(t *testing.T, flagOn bool, inst *instance.Instance) *crash
 // for a hidden session, and the routine WARNING/INFO events are dropped by the
 // gate. The session-state sync events still fire.
 func TestHiddenSessionEvents_ShouldDeliverOnlyRecoveryFailure_WhenGateOn(t *testing.T) {
-	inst := &instance.Instance{Title: "hidden-sites", UUID: "hidden-sites-uuid", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: "hidden-sites", UUID: "hidden-sites-uuid", Hidden: true})
 	e := newHiddenSiteEnv(t, true, inst)
 
 	e.svc.onColdRestoreLostHistory(inst)
@@ -75,7 +76,7 @@ func TestHiddenSessionEvents_ShouldDeliverOnlyRecoveryFailure_WhenGateOn(t *test
 // Rollback: with the gate off every site delivers for a hidden session and the
 // shadow counters record what would have been suppressed.
 func TestHiddenSessionEvents_ShouldDeliverEverything_WhenGateOff(t *testing.T) {
-	inst := &instance.Instance{Title: "hidden-sites-off", UUID: "hidden-sites-off-uuid", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: "hidden-sites-off", UUID: "hidden-sites-off-uuid", Hidden: true})
 	e := newHiddenSiteEnv(t, false, inst)
 
 	e.svc.onColdRestoreLostHistory(inst)
@@ -101,11 +102,11 @@ func TestHiddenSessionEvents_ShouldDeliverEverything_WhenGateOff(t *testing.T) {
 // "Autonomous fix complete" is routine INFO and is dropped by the gate.
 func TestAutonomous_ShouldDeliverStuckFailureAndDropCompleteInfo_WhenHiddenAndGateOn(t *testing.T) {
 	const title = "hidden-generic-gated"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test", Status: domain.Paused,
 		Program: "claude", AutonomousMode: true, Hidden: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	e := newHiddenSiteEnv(t, true, inst)
 	require.NoError(t, e.svc.storage.AddInstance(inst))
 	e.svc.AutonomousSvc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
@@ -124,7 +125,7 @@ func TestAutonomous_ShouldDeliverStuckFailureAndDropCompleteInfo_WhenHiddenAndGa
 // The capacity monitor's guardrail stop is a hard stop: its WARNING carries the
 // failure stamp so a hidden session's termination still delivers.
 func TestCapacityGuardrailStop_ShouldDeliverForHiddenSession_WhenGateOn(t *testing.T) {
-	inst := &instance.Instance{Title: "hidden-capacity", UUID: "hidden-capacity-uuid", Hidden: true, Status: domain.Active, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "hidden-capacity", UUID: "hidden-capacity-uuid", Hidden: true, Status: domain.Active, Program: "claude"})
 	inst.SetClaudeConversationUUID("hidden-capacity-conv")
 	e := newHiddenSiteEnv(t, true, inst)
 	m := capacity.NewCapacityMonitor(capacity.CapacityMonitorParams{

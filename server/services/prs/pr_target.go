@@ -8,6 +8,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // PRRefFromProto parses a request's PR selector; its errors are Connect errors.
@@ -45,11 +46,11 @@ func ResolveTargetPR(inst *instance.Instance, sel *sessionv1.PullRequestRef) (*d
 		}
 		requested = &ref
 	}
-	resolved, err := inst.ResolveTargetPR(requested)
+	resolved, err := inst.PRTracker().ResolveTarget(requested)
 	switch {
-	case errors.Is(err, instance.ErrNoPullRequest):
+	case errors.Is(err, prset.ErrNoPullRequest):
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("no pull request"))
-	case errors.Is(err, instance.ErrPRNotAttached):
+	case errors.Is(err, prset.ErrPRNotAttached):
 		return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 	case err != nil:
 		return nil, connect.NewError(connect.CodeInternal, err)

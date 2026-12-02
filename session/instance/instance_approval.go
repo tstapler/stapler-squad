@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
@@ -122,14 +121,10 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		if changed && !s.inst.LastMeaningfulOutput.Equal(prevMeaningful) {
 			s.inst.touchLocked(sessionevents.SessionEventOutput, s.inst.LastMeaningfulOutput)
 		}
-		var snap *domain.InstanceSnapshot
 		if changed {
-			snap = BuildSnapshot(s.inst)
+			s.inst.snapshot.Store(BuildSnapshot(s.inst))
 		}
 		s.inst.mu.Unlock()
-		if changed {
-			s.inst.snapshot.Store(snap)
-		}
 	})
 }
 

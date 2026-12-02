@@ -39,7 +39,7 @@ func HotRestoreIfLive(inst *Instance, isLive func() bool) (HotRestoreOutcome, er
 	}
 	defer inst.retryInFlight.Store(false)
 
-	if inst.IsArchived() {
+	if inst.IsArchived() || inst.IsDeleted() {
 		return HotRestoreArchived, nil
 	}
 	if !inst.IsHotRestoreRecoverable() {
