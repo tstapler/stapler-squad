@@ -219,7 +219,7 @@ func goldenSessionPRCases(t *testing.T, o *goldenOut) {
 			}
 		}
 		rec := &recordingPRActions{}
-		inst.SetPRActionClient(rec)
+		inst.PRTracker().SetActionClient(rec)
 		svc := NewGitHubService(nil)
 		svc.find = func(string) (*instance.Instance, error) { return inst, nil }
 		for _, sel := range []*sessionv1.PullRequestRef{nil, protoRef(11), protoRef(99), {Owner: "acme", Repo: "app"}} {

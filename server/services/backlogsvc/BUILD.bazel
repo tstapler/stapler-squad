@@ -67,6 +67,7 @@ go_library(
         "//session/launch",
         "//session/markerstore",
         "//session/pipelinemode",
+        "//session/prset",
         "//session/repopath",
         "//session/stagecfg",
         "//session/terminalstate",

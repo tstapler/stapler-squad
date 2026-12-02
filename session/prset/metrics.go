@@ -1,4 +1,4 @@
-package instance
+package prset
 
 import (
 	"context"
@@ -113,7 +113,7 @@ type CounterByLabel struct {
 
 func NewCounterByLabel() *CounterByLabel { return &CounterByLabel{m: map[string]int64{}} }
 
-// Add increments label; exported so the metrics files outside the Instance package can use it.
+// Add increments label; exported so the metrics files outside this package can use it.
 func (c *CounterByLabel) Add(label string) {
 	c.mu.Lock()
 	c.m[label]++
@@ -139,3 +139,9 @@ func RecordPRPoll(state domain.PRState) { prMetrics.poll(state) }
 func RecordPRPollFailure(reason string) { prMetrics.failure(reason) }
 func RecordPRDiscoveryListCall()        { prMetrics.discoveryListCall() }
 func SetPRUnverified(n int)             { prMetrics.setUnverified(n) }
+
+// ObserveSessionPRCount records the size of a session's PR set after an attach.
+func ObserveSessionPRCount(n int) { prMetrics.observeSessionPRCount(n) }
+
+// RecordPRPin records a pin or unpin.
+func RecordPRPin(pinned bool) { prMetrics.pin(pinned) }

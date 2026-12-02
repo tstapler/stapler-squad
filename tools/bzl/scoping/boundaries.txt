@@ -114,6 +114,8 @@ session/pane !session/instance
 session/scrollfwd !server
 session/scrollfwd !github
 session/scrollfwd !session/instance
+session/prset !server
+session/prset !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

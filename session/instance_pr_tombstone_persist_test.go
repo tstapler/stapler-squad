@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -16,7 +17,7 @@ import (
 func TestPersistPRAttach_ShouldClearStoredLegacyNumber_WhenTombstonedAttachLeavesNoLinks(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	ctx := context.Background()
 	require.NoError(t, storage.PersistPRMirror(inst.UUID, "https://github.com/acme/app/pull/7", 7, false))
 	inst.GitHubPRNumber, inst.GitHubPRURL = 7, "https://github.com/acme/app/pull/7"

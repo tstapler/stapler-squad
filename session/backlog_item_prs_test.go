@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 type itemPRFixture struct {
@@ -92,11 +93,11 @@ func (f *itemPRFixture) numbers() []int {
 	return out
 }
 
-func (f *itemPRFixture) verdict() instance.ItemVerdict {
+func (f *itemPRFixture) verdict() prset.ItemVerdict {
 	f.t.Helper()
 	prs, err := f.repo.ItemPRs(context.Background(), f.itemEnt())
 	require.NoError(f.t, err)
-	return instance.ItemPRVerdict(prs)
+	return prset.ItemPRVerdict(prs)
 }
 
 func TestItemPRs_ShouldSynthesizeUnknownPR_WhenLegacyNumberUnrepresented(t *testing.T) {
@@ -108,7 +109,7 @@ func TestItemPRs_ShouldSynthesizeUnknownPR_WhenLegacyNumberUnrepresented(t *test
 	assert.Equal(t, 21, prs[0].Ref.Number())
 	assert.Equal(t, domain.PRStateUnknown, prs[0].State)
 	assert.False(t, prs[0].Terminal())
-	assert.Equal(t, instance.ItemVerdictOpen, instance.ItemPRVerdict(prs), "an unmigrated item is never read as all terminal")
+	assert.Equal(t, prset.ItemVerdictOpen, prset.ItemPRVerdict(prs), "an unmigrated item is never read as all terminal")
 }
 
 func TestItemPRs_ShouldNotSynthesize_WhenNumberRepresentedOnlyBySupersededRound(t *testing.T) {
@@ -189,7 +190,7 @@ func TestItemPRs_ShouldUseLatestWorkRoundOnly_WhenReopened(t *testing.T) {
 	s2 := f.session(instance.SessionRoleWork)
 	f.link(domain.SessionPROwner(s2), 31, domain.PRStateMerged)
 	assert.Equal(t, []int{31}, f.numbers())
-	assert.Equal(t, instance.ItemVerdictDone, f.verdict(), "verdict is Done regardless of #30")
+	assert.Equal(t, prset.ItemVerdictDone, f.verdict(), "verdict is Done regardless of #30")
 	byS1, err := f.repo.ListBySessionUUIDs(context.Background(), []string{s1})
 	require.NoError(t, err)
 	assert.Len(t, byS1[s1], 1, "#30 stays linked to its own session")
@@ -226,7 +227,7 @@ func TestItemPRs_ShouldNotResurrectEarlierRound_WhenLatestRoundLinkDetached(t *t
 	f.link(domain.SessionPROwner(s2), 31, domain.PRStateOpen)
 	f.detach(domain.SessionPROwner(s2), 31)
 	assert.Empty(t, f.numbers())
-	assert.Equal(t, instance.ItemVerdictNoPRs, f.verdict())
+	assert.Equal(t, prset.ItemVerdictNoPRs, f.verdict())
 }
 
 func TestItemPRs_ShouldKeepLivePR_WhenNewerWorkSessionHasNoLinkYet(t *testing.T) {
@@ -236,7 +237,7 @@ func TestItemPRs_ShouldKeepLivePR_WhenNewerWorkSessionHasNoLinkYet(t *testing.T)
 	f.link(domain.SessionPROwner(s1), 30, domain.PRStateOpen)
 	s2 := f.session(instance.SessionRoleWork)
 	assert.Equal(t, []int{30}, f.numbers())
-	assert.Equal(t, instance.ItemVerdictOpen, f.verdict())
+	assert.Equal(t, prset.ItemVerdictOpen, f.verdict())
 	f.link(domain.SessionPROwner(s2), 31, domain.PRStateOpen)
 	assert.Equal(t, []int{31}, f.numbers(), "#30 leaves once the new session links")
 }
@@ -248,9 +249,9 @@ func TestItemPRs_ShouldKeepItemDirectPR_WhenRound2Merges(t *testing.T) {
 	s2 := f.session(instance.SessionRoleWork)
 	f.link(domain.SessionPROwner(s2), 31, domain.PRStateMerged)
 	assert.ElementsMatch(t, []int{30, 31}, f.numbers())
-	assert.Equal(t, instance.ItemVerdictOpen, f.verdict())
+	assert.Equal(t, prset.ItemVerdictOpen, f.verdict())
 	f.detach(domain.ItemPROwner(f.itemID), 30)
-	assert.Equal(t, instance.ItemVerdictDone, f.verdict())
+	assert.Equal(t, prset.ItemVerdictDone, f.verdict())
 }
 
 func TestItemPRs_ShouldKeepSharedPR_WhenOneOfTwoRoundsDetaches(t *testing.T) {
@@ -262,7 +263,7 @@ func TestItemPRs_ShouldKeepSharedPR_WhenOneOfTwoRoundsDetaches(t *testing.T) {
 	f.link(domain.SessionPROwner(s2), 30, domain.PRStateOpen)
 	f.detach(domain.SessionPROwner(s1), 30)
 	assert.Equal(t, []int{30}, f.numbers())
-	assert.Equal(t, instance.ItemVerdictOpen, f.verdict())
+	assert.Equal(t, prset.ItemVerdictOpen, f.verdict())
 
 	f.link(domain.ItemPROwner(f.itemID), 30, domain.PRStateOpen)
 	f.detach(domain.SessionPROwner(s2), 30)
