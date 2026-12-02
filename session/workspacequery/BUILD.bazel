@@ -1,0 +1,42 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "workspacequery",
+    srcs = ["workspacequery.go"],
+    importpath = "github.com/tstapler/stapler-squad/session/workspacequery",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//log",
+        "//session/vcs",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":workspacequery",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "workspacequery_test",
+    srcs = [
+        "gitwiring_test.go",
+        "workspacequery_test.go",
+    ],
+    embed = [":workspacequery"],
+    deps = [
+        "//session/gitwiring",
+        "//session/internal/sessiontest",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

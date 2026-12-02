@@ -125,6 +125,8 @@ session/tagging !session/instance
 session/historyregistry !server
 session/historyregistry !github
 session/historyregistry !session/instance
+session/workspacequery !server
+session/workspacequery !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

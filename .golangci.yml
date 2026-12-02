@@ -570,6 +570,17 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier$
+        # session/workspacequery answers read-only VCS and path questions about a repository path it is
+        # handed; it never imports session, session/instance or server.
+        isolate_workspacequery:
+          list-mode: strict
+          files:
+            - "**/session/workspacequery/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/vcs$
         # session/historyregistry resolves a program to its history adapter; stdlib only, below session/instance.
         isolate_historyregistry:
           list-mode: strict
