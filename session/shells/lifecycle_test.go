@@ -382,26 +382,41 @@ func TestStopAll_should_Skip_When_TheSessionIsReopenedWhileItWaits(t *testing.T)
 	}}
 	view := state.View(fakeHost{title: "s", tmuxName: "s", uuid: "uuid-1"})
 	view.SetShellRepository(repo)
-	state.spawnMu.Lock() // a RestartShell in progress
+	// The hook parks StopAll right after it read the epoch, so the real reopen below commits
+	// before StopAll gets the lock, whatever the scheduler does.
+	atEpoch, resume := make(chan struct{}), make(chan struct{})
+	state.SetHooksForTest(func() { close(atEpoch); <-resume }, nil)
 	stopped := make(chan struct{})
 	go func() {
 		defer close(stopped)
 		view.StopAll(context.Background())
 	}()
-	require.Eventually(t, func() bool {
-		repo.mu.Lock()
-		defer repo.mu.Unlock()
-		return repo.listCalls == 1
-	}, 5*time.Second, time.Millisecond)
-	// A reopen commits under spawnMu; the test holds it, so it does the committed step by hand.
-	state.closed = false
-	state.epoch.Add(1)
-	state.spawnMu.Unlock()
+	<-atEpoch
+	view.Reopen()
+	close(resume)
 	<-stopped
 
 	assert.False(t, fake.ran("kill-session -t s_shell_theirs"), "the stale stop closed a revived session's shell")
 	_, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
 	assert.NoError(t, err, "the reopened session takes shells")
+}
+
+// The listing StopAll caches belongs to the generation it was read in: after a reopen the next
+// StopAll reads the persisted rows again, even if a cached-return or UseListedForStop held the lock.
+func TestStopAll_should_ListAgain_When_TheSessionWasReopenedSinceTheCachedListing(t *testing.T) {
+	t.Parallel()
+	state, _ := newFakeTmux(t)
+	repo := &statusRepo{}
+	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view.SetShellRepository(repo)
+	view.UseListedForStop(context.Background(), nil)
+	view.PrepareStop(context.Background())
+	require.Zero(t, repo.listCalls, "the handed-over listing is used as it is")
+
+	view.Reopen()
+	view.PrepareStop(context.Background())
+
+	assert.Equal(t, 1, repo.listCalls, "a reopen invalidates the handed-over rows")
 }
 
 // A session re-created under the same title has its own shells; destroying the old one must not touch them.

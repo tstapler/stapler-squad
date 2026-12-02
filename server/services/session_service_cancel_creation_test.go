@@ -78,6 +78,20 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
 }
 
+// A failed row delete leaves the session in place, so the mark that cancel set must not stay.
+func TestCancelSessionCreation_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := newCreateTestService(t, storage)
+	inst := newCancelTestInstance(t, svc, storage, "cancel-delete-fails", false)
+	svc.storage = failingDeleteStore{svc.storage}
+
+	_, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{Id: "cancel-delete-fails"}))
+
+	require.Error(t, err)
+	assert.False(t, inst.IsDeleted())
+}
+
 // TestCancelSessionCreation_should_SucceedWithoutPanic_When_CancelFuncIsNil
 // covers Task 3.2.1b-2: an instance whose pipeline goroutine (and CancelFunc)
 // never existed in this process — the post-restart case — must still cancel

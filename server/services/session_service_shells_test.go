@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/shells"
@@ -458,6 +459,25 @@ func TestDeleteSession_should_MarkTheLiveRecordDeleted(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, inst.IsDeleted())
+}
+
+// failingDeleteStore fails the row delete, as a locked or broken database does.
+type failingDeleteStore struct{ session.InstanceStore }
+
+func (failingDeleteStore) DeleteInstance(string) error { return errors.New("delete failed") }
+
+// The row stays when its delete fails, so the record must not stay marked deleted: the user could
+// never restart or resume it again.
+func TestDeleteSession_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := fix.addLiveSession(t, "delete-fails")
+	fix.svc.storage = failingDeleteStore{fix.svc.storage}
+
+	_, err := fix.svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{Id: "delete-fails"}))
+
+	require.Error(t, err)
+	assert.False(t, inst.IsDeleted())
 }
 
 func TestStopShellsBeforeDelete_should_StopALiveSessionsShells(t *testing.T) {
