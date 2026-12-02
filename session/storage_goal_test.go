@@ -8,8 +8,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
@@ -143,7 +145,7 @@ func TestInitialPromptPersistenceRoundTrip(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:         "prompt-roundtrip",
 		UUID:          "test-uuid-prompt-rt",
 		Path:          "/tmp/test",
@@ -152,7 +154,7 @@ func TestInitialPromptPersistenceRoundTrip(t *testing.T) {
 		InitialPrompt: "please do the thing",
 		CreatedAt:     time.Now(),
 		UpdatedAt:     time.Now(),
-	}
+	})
 	inst.MarkStarted()
 
 	require.NoError(t, storage.AddInstance(inst))
@@ -179,7 +181,7 @@ func TestSessionGoalLoadedFromEntOnStartup(t *testing.T) {
 	defer cleanup()
 
 	// Create a session.
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "goal-load-test",
 		UUID:      "test-uuid-goal-load",
 		Path:      "/tmp/test",
@@ -187,7 +189,7 @@ func TestSessionGoalLoadedFromEntOnStartup(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 

@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -44,8 +45,10 @@ func TestCheckpointGolden(t *testing.T) {
 	bus := events.NewEventBus(8)
 	t.Cleanup(bus.Close)
 	svc := NewCheckpointService(storage, bus)
-	inst := &instance.Instance{Title: "golden-cp", Path: "/tmp/golden", Status: domain.Paused, Program: "claude",
-		Checkpoints: domain.CheckpointList{{ID: "cp-1", Label: "baseline", Timestamp: at}}}
+	inst := instance.NewWithData(fields.Data{
+		Title: "golden-cp", Path: "/tmp/golden", Status: domain.Paused, Program: "claude",
+		Checkpoints: domain.CheckpointList{{ID: "cp-1", Label: "baseline", Timestamp: at}},
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
 	list := func(label, id string) {

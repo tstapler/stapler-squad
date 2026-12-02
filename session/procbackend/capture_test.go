@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -14,7 +16,7 @@ import (
 // returns nil without modifying WorkingDir when the instance has not been started.
 func TestCaptureCurrentState_NotStarted_IsNoOp(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "test-session"}
+	inst := instance.NewWithData(fields.Data{Title: "test-session"})
 	// inst.started == false by default
 
 	err := inst.CaptureCurrentState()
@@ -41,7 +43,7 @@ func TestInstance_CaptureCurrentState_UpdatesWorkingDir(t *testing.T) {
 	mockSession := tmux.NewTmuxSessionWithDeps(sessionName, "echo", nil, mockExec)
 	tpm := &TmuxProcessManager{}
 	tpm.SetSession(mockSession)
-	inst := (&instance.Instance{Title: sessionName}).WithProcessManagerForTest(NewTmuxBackend(tpm))
+	inst := (instance.NewWithData(fields.Data{Title: sessionName})).WithProcessManagerForTest(NewTmuxBackend(tpm))
 	inst.MarkStarted()
 
 	err := inst.CaptureCurrentState()

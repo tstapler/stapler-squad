@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -76,7 +77,7 @@ func TestParseDriverPrompt_PasteTerminatorFailsLoudly(t *testing.T) {
 
 func TestSubmitInitialPrompt_UndeliverableWritesNothingAndReleasesLease(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{UUID: fixturetest.FakeLeaseOwner}
+	inst := instance.NewWithData(fields.Data{UUID: fixturetest.FakeLeaseOwner})
 	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 	err := submitInitialPrompt(context.Background(), inst, lease, "x\x1b[201~y")

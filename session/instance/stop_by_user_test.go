@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 
@@ -40,12 +41,12 @@ func (f *fakeStopByUserProcessManager) Close() error {
 // own tests (see TestPause_should_skipGitOps_When_IsWorktreeIsFalse).
 func TestStopByUser_should_KillTmuxAndTransitionToStopped_When_SessionIsActive(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "test-stop-active",
 		Status:      domain.Active,
 		IsWorktree:  false,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.StopByUser()
@@ -66,13 +67,13 @@ func TestStopByUser_should_RejectTransition_When_SessionIsRestoring(t *testing.T
 	repoPath := t.TempDir()
 	worktreePath := git.CanonicalizeWorktreePath(t.TempDir())
 
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "test-stop-restoring",
 		Status:      domain.Restoring,
 		IsWorktree:  true,
 		Path:        repoPath,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	inst.started.Store(true)
 	inst.GitManager().SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 

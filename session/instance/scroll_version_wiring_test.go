@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -24,7 +25,7 @@ func TestScrollForwardVersionMismatchCheck_should_FireRegardlessOfScrollVolume_W
 	h := fixturetest.InstallRecordingHandler(t)
 	binaryPath := filepath.Join(t.TempDir(), "claude")
 
-	inst := &Instance{Title: t.Name(), Program: binaryPath}
+	inst := NewWithData(fields.Data{Title: t.Name(), Program: binaryPath})
 	FinishInstanceConstruction(inst) // never calls ForwardScroll
 
 	wait.RequireEventually(t, func() bool {

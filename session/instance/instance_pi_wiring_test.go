@@ -8,13 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 func TestPiHost_should_ReadThisInstance_When_Asked(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-title", Program: "/opt/pi", Path: "/repo"}
+	inst := NewWithData(fields.Data{Title: "pi-title", Program: "/opt/pi", Path: "/repo"})
 	host := piHost{inst}
 
 	assert.Equal(t, "pi-title", host.Title())
@@ -66,7 +67,7 @@ func TestPi_should_ExposeOnlyTheConversation_When_CalledFromOutside(t *testing.T
 
 func TestLaunchCommand_should_NeverHideThePiSession_When_BuiltConcurrently(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-concurrent-restart", Program: "pi"}
+	inst := NewWithData(fields.Data{Title: "pi-concurrent-restart", Program: "pi"})
 	inst.piState.SetSupportedForTest(false)
 	inst.piState.SetSessionID("abc123")
 
@@ -106,7 +107,7 @@ func TestRestart_should_PassTheSessionIDToPi_When_PiSupportOn(t *testing.T) {
 // (cold restore, resume, restart) reuses it.
 func TestLaunchCommand_should_ChooseOnceAndReuseThePiSessionID(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-choose-once", Program: "pi"}
+	inst := NewWithData(fields.Data{Title: "pi-choose-once", Program: "pi"})
 	inst.piState.SetSupportedForTest(true)
 
 	first := inst.launchCommand("").ShellString()
@@ -121,7 +122,7 @@ func TestLaunchCommand_should_ChooseOnceAndReuseThePiSessionID(t *testing.T) {
 
 func TestLaunchCommand_should_ChooseNoPiSessionID_When_PiSupportIsOff(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-off", Program: "pi"}
+	inst := NewWithData(fields.Data{Title: "pi-off", Program: "pi"})
 	inst.piState.SetSupportedForTest(false)
 
 	got := inst.launchCommand("").ShellString()
@@ -132,7 +133,7 @@ func TestLaunchCommand_should_ChooseNoPiSessionID_When_PiSupportIsOff(t *testing
 
 func TestLaunchCommand_should_NotTouchThePiSession_When_ProgramIsNotPi(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "not-pi", Program: "claude"}
+	inst := NewWithData(fields.Data{Title: "not-pi", Program: "claude"})
 	inst.piState.SetSupportedForTest(true)
 
 	_ = inst.launchCommand("")
@@ -142,7 +143,7 @@ func TestLaunchCommand_should_NotTouchThePiSession_When_ProgramIsNotPi(t *testin
 
 func TestToInstanceData_should_PersistThePiSession(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-persist", Program: "pi"}
+	inst := NewWithData(fields.Data{Title: "pi-persist", Program: "pi"})
 	inst.piState.SetSessionID("abc123")
 
 	assert.Equal(t, "abc123", inst.ToInstanceData().PiSession.SessionID)

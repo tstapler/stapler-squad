@@ -51,6 +51,7 @@ go_test(
         "//session/detection/dtypes",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/sendkeysguard",
         "//session/tymux",
         "//session/writelease",

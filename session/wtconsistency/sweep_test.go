@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
 
@@ -39,14 +40,14 @@ func newWorktreeConsistencyTestStorage(t *testing.T) *session.Storage {
 // server/services/sessionretention/session_retention_sweeper_test.go's addArchivedInstance helper.
 func seedCandidateInstance(t *testing.T, storage *session.Storage, title string, opts ...func(*instance.Instance)) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test-" + title,
 		Status:    domain.Active,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	for _, opt := range opts {
 		opt(inst)
 	}

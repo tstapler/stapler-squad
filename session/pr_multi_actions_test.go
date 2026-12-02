@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/prset"
 
@@ -108,6 +109,6 @@ func TestResolvePR_ShouldReturnCurrentPRAndRejectNonPRSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, explicit, got)
 
-	_, err = (&instance.Instance{Title: "plain"}).ResolvePRForTest(nil)
+	_, err = (instance.NewWithData(fields.Data{Title: "plain"})).ResolvePRForTest(nil)
 	require.ErrorContains(t, err, "is not a PR session")
 }

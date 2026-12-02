@@ -11,13 +11,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
+
 	gh "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil/wait"
-	"github.com/zalando/go-keyring"
 )
 
 // mcptest.ResetGhBaseURL is defined once for the package in tools_backlog_test.go
@@ -230,7 +232,7 @@ func TestCreateSessionForPR_should_ReturnExistingSession_When_PRAlreadyHasOne(t 
 	cache := seedUserPRCacheWithOnePR(t, owner, repo, prNumber, branch, sessionTitle)
 
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
-		{Title: sessionTitle, Path: t.TempDir(), Status: domain.Active, Program: "claude"},
+		instance.NewWithData(fields.Data{Title: sessionTitle, Path: t.TempDir(), Status: domain.Active, Program: "claude"}),
 	}}
 	ghHandlers := &githubHandlers{cache: cache, store: store, svc: nil}
 

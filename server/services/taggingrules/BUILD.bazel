@@ -54,6 +54,7 @@ go_test(
         "//session/domain",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/tagging",
         "//session/tagpoller",
         "@com_connectrpc_connect//:connect",

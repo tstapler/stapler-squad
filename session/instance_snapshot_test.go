@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // --- Story 1.1: Construction guarantee ---
@@ -273,7 +274,7 @@ func TestInstanceSnapshot_should_DeepCopySuppressedRuleTags_When_SnapshotTaken(t
 // minimalInstance builds a bare Instance safe for unit tests (no tmux, no disk I/O).
 func minimalInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	i := &instance.Instance{
+	i := instance.NewWithData(fields.Data{
 		Title:       t.Name(),
 		Status:      domain.Creating,
 		Program:     "echo",
@@ -281,7 +282,7 @@ func minimalInstance(t *testing.T) *instance.Instance {
 		UpdatedAt:   time.Now(),
 		IsManaged:   true,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	i.InitTagManagerForTest()
 	instance.FinishInstanceConstruction(i)
 	return i

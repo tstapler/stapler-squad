@@ -48,6 +48,7 @@ go_test(
         "//session/domain",
         "//session/domain/backlogdto",
         "//session/instance",
+        "//session/instance/fields",
         "//session/queue",
         "//session/statusmgr",
         "//testutil",

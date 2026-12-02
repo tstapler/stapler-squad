@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 )
 
@@ -270,7 +271,7 @@ func failingLintDetail(t *testing.T, host, owner, repo string, number int) githu
 // idle claude session "fix-ci", with one failing check "lint".
 func newNudgeFixture(t *testing.T) *nudgeFixture {
 	t.Helper()
-	inst := &instance.Instance{Title: "fix-ci", UUID: "uuid-fix-ci", Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "fix-ci", UUID: "uuid-fix-ci", Program: "claude"})
 	f := &nudgeFixture{
 		nudger:  &fakeNudger{insts: []*instance.Instance{inst}, outcome: access.SteerDelivered},
 		fetcher: &fakeFetcher{detail: failingLintDetail(t, "github.com", "acme", "api", 42)},
@@ -337,8 +338,8 @@ func TestNudgeSessionForPR_should_ReturnSessionNotLinkedWithZeroSteers_When_Cros
 	for _, sessionID := range []string{"s-web", "other"} {
 		t.Run(sessionID, func(t *testing.T) {
 			f := newNudgeFixture(t)
-			web := &instance.Instance{Title: "s-web", UUID: "uuid-web", Program: "claude"}
-			other := &instance.Instance{Title: "other", UUID: "uuid-other", Program: "claude"}
+			web := instance.NewWithData(fields.Data{Title: "s-web", UUID: "uuid-web", Program: "claude"})
+			other := instance.NewWithData(fields.Data{Title: "other", UUID: "uuid-other", Program: "claude"})
 			f.nudger.insts = append(f.nudger.insts, web, other)
 			// s-web is linked to acme/web#42 (same number, other repo), not to acme/api#42.
 			f.prs.prs = append(f.prs.prs, linkedPR("github.com", "acme", "web", 42, "alice", githubpkg.LinkedSession{SessionID: "s-web"}))

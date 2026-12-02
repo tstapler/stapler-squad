@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/tagging"
 
@@ -26,7 +27,7 @@ import (
 
 func minimalInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	i := &instance.Instance{
+	i := instance.NewWithData(fields.Data{
 		Title:       t.Name(),
 		Status:      domain.Creating,
 		Program:     "echo",
@@ -34,7 +35,7 @@ func minimalInstance(t *testing.T) *instance.Instance {
 		UpdatedAt:   time.Now(),
 		IsManaged:   true,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	i.InitTagManagerForTest()
 	instance.FinishInstanceConstruction(i)
 	return i

@@ -25,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tokens"
@@ -69,7 +70,7 @@ func TestProviderLimitsGolden(t *testing.T) {
 	programs := []string{"claude", "agy", "antigravity", "gemini", "opencode", "openai", "aider"}
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	for _, p := range programs {
-		inst := &instance.Instance{Title: p, UUID: "uuid-" + p, Program: p, Status: domain.Active}
+		inst := instance.NewWithData(fields.Data{Title: p, UUID: "uuid-" + p, Program: p, Status: domain.Active})
 		inst.SetClaudeConversationUUID("conv-" + p)
 		poller.AddInstance(inst)
 	}

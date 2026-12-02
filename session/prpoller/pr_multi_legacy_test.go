@@ -7,9 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Characterization tests of today's single-PR behavior (session-multi-pr-tracking
@@ -49,14 +51,14 @@ func TestLegacyPoller_TerminalSession_MakesNoGitHubCalls(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:                  "legacy-terminal-" + tt.name,
 				Status:                 domain.Active,
 				GitHubOwner:            "acme",
 				GitHubRepo:             "app",
 				GitHubPRNumber:         11,
 				GitHubPRStatusTerminal: tt.terminal,
-			}
+			})
 			client := &legacyCountingGHClient{}
 			poller := newLegacyTestPoller(client, inst)
 

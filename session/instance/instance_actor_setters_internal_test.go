@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestAllTagRelevantSetters_should_CallReclassifyTagsLocked_When_SourceScanned re-runs Task
@@ -96,7 +98,7 @@ func callsReclassifyTagsLocked(body ast.Node) bool {
 // whole RPC on a single instance mid-Start.
 func TestSetArchivedAtIfNilCtx_should_ReturnCtxError_When_ActorIsBusy(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "archive-ctx-busy", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "archive-ctx-busy", Status: domain.Stopped})
 	li := NewLiveInstance(inst)
 	t.Cleanup(li.cancel)
 
@@ -130,7 +132,7 @@ func TestSetArchivedAtIfNilCtx_should_ReturnCtxError_When_ActorIsBusy(t *testing
 // semantics on the normal (uncontended) path.
 func TestSetArchivedAtIfNilCtx_should_ApplyCASOnce_When_ActorIsIdle(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "archive-ctx-idle", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "archive-ctx-idle", Status: domain.Stopped})
 	li := NewLiveInstance(inst)
 	t.Cleanup(li.cancel)
 
@@ -158,7 +160,7 @@ func TestSetArchivedAtIfNilWhenCtx_should_ReCheckInsideTheActor_When_InstanceIsR
 		s.inst.snapshot.Store(snap)
 	}
 	run := func(archive func(*Instance)) *Instance {
-		inst := &Instance{Title: "revived", Status: domain.Stopped}
+		inst := NewWithData(fields.Data{Title: "revived", Status: domain.Stopped})
 		li := NewLiveInstance(inst)
 		t.Cleanup(li.cancel)
 		require.True(t, notActive(inst), "the caller's check passes while Stopped")

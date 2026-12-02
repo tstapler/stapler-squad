@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/writelease"
 
@@ -18,7 +19,7 @@ import (
 // DefaultLeaseFlag state.
 func leaseInstance(t *testing.T, uuid string) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{Title: "lease-" + uuid, UUID: uuid}
+	inst := instance.NewWithData(fields.Data{Title: "lease-" + uuid, UUID: uuid})
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	return inst
 }

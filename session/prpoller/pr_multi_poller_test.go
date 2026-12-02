@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/prset"
 )
 
@@ -121,10 +122,10 @@ func (c *recordingPRClient) callNumbers() map[int]bool {
 
 func newPRTestInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "multi-pr", UUID: "uuid-multi-pr", Path: t.TempDir(), Program: "echo", Branch: "feat/x",
 		GitHubOwner: "acme", GitHubRepo: "app",
-	}
+	})
 	instance.FinishInstanceForTest(inst)
 	return inst
 }
@@ -217,9 +218,9 @@ func TestPoller_ShouldPollItemOnlyState_WhenNoSessionLink(t *testing.T) {
 
 func TestPoller_ShouldKeyBackoffByUUIDOrTitle_WhenLegacyEmptyUUID(t *testing.T) {
 	t.Parallel()
-	a := &instance.Instance{Title: "same-title"}
-	b := &instance.Instance{Title: "other-title"}
-	c := &instance.Instance{Title: "same-title", UUID: "uuid-c"}
+	a := instance.NewWithData(fields.Data{Title: "same-title"})
+	b := instance.NewWithData(fields.Data{Title: "other-title"})
+	c := instance.NewWithData(fields.Data{Title: "same-title", UUID: "uuid-c"})
 	instance.FinishInstanceForTest(a)
 	instance.FinishInstanceForTest(b)
 	instance.FinishInstanceForTest(c)

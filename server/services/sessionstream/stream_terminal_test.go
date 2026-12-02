@@ -10,11 +10,12 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestWaitForTerminalResume_Cancelled(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Status: domain.Active})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	require.ErrorIs(t, waitForTerminalResume(ctx, inst), context.Canceled)
@@ -22,7 +23,7 @@ func TestWaitForTerminalResume_Cancelled(t *testing.T) {
 
 func TestWaitForTerminalResume_FailedStartup(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Status: domain.Hibernated}
+	inst := instance.NewWithData(fields.Data{Status: domain.Hibernated})
 	require.ErrorContains(t, waitForTerminalResume(context.Background(), inst), "session startup failed")
 }
 

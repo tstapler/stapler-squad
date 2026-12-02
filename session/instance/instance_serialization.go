@@ -21,6 +21,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -424,111 +425,95 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	migratedPath := migrateCorruptedPath(data)
 	tags := migrateCategoryToTags(data)
 
-	instance := &Instance{
-		Title:               data.Title,
-		UUID:                data.UUID,
-		Path:                migratedPath, // Use migrated path
-		WorkingDir:          data.WorkingDir,
-		Branch:              data.Branch,
-		Status:              data.Status,
-		Height:              data.Height,
-		Width:               data.Width,
-		CreatedAt:           data.CreatedAt,
-		UpdatedAt:           data.UpdatedAt,
-		Program:             data.Program,
-		AutoYes:             data.AutoYes, // pre-existing bug: was never restored on load, losing auto_yes across every restart
-		AutoApprove:         data.AutoApprove,
-		Prompt:              data.Prompt,
-		InitialPrompt:       data.InitialPrompt,
-		InitialPromptSentAt: data.InitialPromptSentAt,
-		Category:            data.Category,
-		Note:                data.Note,
-		IsExpanded:          data.IsExpanded,
-		Tags:                tags, // Use migrated tags (includes category if needed)
-		// ADR-002 tag provenance — see Instance.RuleTagProvenance/SuppressedRuleTags.
-		RuleTagProvenance:  data.RuleTagProvenance,
-		SuppressedRuleTags: data.SuppressedRuleTags,
-		SessionType:        data.SessionType,
-		TmuxPrefix:         data.TmuxPrefix,
-		TmuxTitle:          data.TmuxTitle,
-		TmuxServerSocket:   data.TmuxServerSocket,
-		Backend:            data.Backend,
-		ReviewState: domain.ReviewState{
-			LastTerminalUpdate:   data.LastTerminalUpdate,
-			LastMeaningfulOutput: data.LastMeaningfulOutput,
-			LastOutputSignature:  data.LastOutputSignature,
-			LastAddedToQueue:     data.LastAddedToQueue,
-			LastViewed:           data.LastViewed,
-			LastAcknowledged:     data.LastAcknowledged,
-			LastPromptDetected:   data.LastPromptDetected,
-			LastPromptSignature:  data.LastPromptSignature,
-			LastUserResponse:     data.LastUserResponse,
-			ProcessingGraceUntil: data.ProcessingGraceUntil,
-		},
-		InstanceType:     domain.InstanceTypeManaged, // Restored instances are always managed
-		IsManaged:        true,
-		ExternalMetadata: nil,                            // External instances are not persisted
-		Permissions:      domain.GetManagedPermissions(), // Full permissions for managed instances
-		// GitHub integration fields
-		GitHubPRNumber:  data.GitHubPRNumber,
-		GitHubPRURL:     data.GitHubPRURL,
-		GitHubOwner:     data.GitHubOwner,
-		GitHubRepo:      data.GitHubRepo,
-		GitHubHost:      data.GitHubHost,
-		GitHubSourceRef: data.GitHubSourceRef,
-		ClonedRepoPath:  data.ClonedRepoPath,
-		GitHubIsFork:    data.GitHubIsFork,
-		// PR status fields (populated by PRStatusPoller)
-		GitHubPRState:          data.GitHubPRState,
-		GitHubPRIsDraft:        data.GitHubPRIsDraft,
-		GitHubPRPriority:       data.GitHubPRPriority,
-		GitHubApprovedCount:    data.GitHubApprovedCount,
-		GitHubChangesReqCount:  data.GitHubChangesReqCount,
-		GitHubCheckConclusion:  data.GitHubCheckConclusion,
-		GitHubPRStatusTerminal: data.GitHubPRStatusTerminal,
-		LastPRStatusCheck:      data.LastPRStatusCheck,
-		PRs:                    append([]domain.PRView(nil), data.PRs...),
-		LegacyPRUnrepresented:  data.LegacyPRUnrepresented,
-		HasPRLinks:             data.HasPRLinks,
-		// Worktree detection fields
-		MainRepoPath: data.MainRepoPath,
-		IsWorktree:   data.IsWorktree,
-		// Crew autonomy mode
-		AutonomousMode: data.AutonomousMode,
-		// Checkpoint metadata
-		Checkpoints:            data.Checkpoints,
-		ActiveCheckpoint:       data.ActiveCheckpoint,
-		ForkedFromID:           data.ForkedFromID,
-		RestartedFromSessionID: data.RestartedFromSessionID,
-		// History file linkage
-		HistoryFilePath:            data.HistoryFilePath,
-		EverHadConversationHistory: data.EverHadConversationHistory,
-		LastReviveOutcome:          domain.ReviveOutcome(data.LastReviveOutcome),
-		// One-shot mode
-		OneShot: data.OneShot,
-		// Hidden (system/background) flag
-		Hidden: data.Hidden,
-		Pinned: data.Pinned,
-		// Project association
-		ProjectID: data.ProjectID,
-		// Launch command for diagnostics
-		LaunchCommand: data.LaunchCommand,
-		// MCP server URL for re-injection on restart
-		MCPServerURL: data.MCPServerURL,
-		// Pause reason
-		PauseReason: data.PauseReason,
-		// Exit reason
-		ExitReason: data.ExitReason,
-		// Workflow linkage and archive state
-		WorkflowID: data.WorkflowID,
-		ArchivedAt: data.ArchivedAt,
-
-		// creationProgressUpdatedAt (Epic 1.1.4/4.1) — restored directly since it
-		// has no exported setter; see ToInstanceData's mirror-write.
-		creationProgressUpdatedAt: data.CreationProgressUpdatedAt,
-		// Restored so terminal writes after a restart still match the row's fence.
-		creationEpoch: data.CreationEpoch,
-	}
+	instance := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:               data.Title,
+			UUID:                data.UUID,
+			Path:                migratedPath,
+			WorkingDir:          data.WorkingDir,
+			Branch:              data.Branch,
+			Status:              data.Status,
+			Height:              data.Height,
+			Width:               data.Width,
+			CreatedAt:           data.CreatedAt,
+			UpdatedAt:           data.UpdatedAt,
+			Program:             data.Program,
+			AutoYes:             data.AutoYes,
+			AutoApprove:         data.AutoApprove,
+			Prompt:              data.Prompt,
+			InitialPrompt:       data.InitialPrompt,
+			InitialPromptSentAt: data.InitialPromptSentAt,
+			Category:            data.Category,
+			Note:                data.Note,
+			IsExpanded:          data.IsExpanded,
+			Tags:                tags,
+			RuleTagProvenance:   data.RuleTagProvenance,
+			SuppressedRuleTags:  data.SuppressedRuleTags,
+			SessionType:         data.SessionType,
+			TmuxPrefix:          data.TmuxPrefix,
+			TmuxTitle:           data.TmuxTitle,
+			TmuxServerSocket:    data.TmuxServerSocket,
+			Backend:             data.Backend,
+			ReviewState: domain.ReviewState{
+				LastTerminalUpdate:   data.LastTerminalUpdate,
+				LastMeaningfulOutput: data.LastMeaningfulOutput,
+				LastOutputSignature:  data.LastOutputSignature,
+				LastAddedToQueue:     data.LastAddedToQueue,
+				LastViewed:           data.LastViewed,
+				LastAcknowledged:     data.LastAcknowledged,
+				LastPromptDetected:   data.LastPromptDetected,
+				LastPromptSignature:  data.LastPromptSignature,
+				LastUserResponse:     data.LastUserResponse,
+				ProcessingGraceUntil: data.ProcessingGraceUntil,
+			},
+			InstanceType:               domain.InstanceTypeManaged,
+			IsManaged:                  true,
+			ExternalMetadata:           nil,
+			Permissions:                domain.GetManagedPermissions(),
+			GitHubPRNumber:             data.GitHubPRNumber,
+			GitHubPRURL:                data.GitHubPRURL,
+			GitHubOwner:                data.GitHubOwner,
+			GitHubRepo:                 data.GitHubRepo,
+			GitHubHost:                 data.GitHubHost,
+			GitHubSourceRef:            data.GitHubSourceRef,
+			ClonedRepoPath:             data.ClonedRepoPath,
+			GitHubIsFork:               data.GitHubIsFork,
+			GitHubPRState:              data.GitHubPRState,
+			GitHubPRIsDraft:            data.GitHubPRIsDraft,
+			GitHubPRPriority:           data.GitHubPRPriority,
+			GitHubApprovedCount:        data.GitHubApprovedCount,
+			GitHubChangesReqCount:      data.GitHubChangesReqCount,
+			GitHubCheckConclusion:      data.GitHubCheckConclusion,
+			GitHubPRStatusTerminal:     data.GitHubPRStatusTerminal,
+			LastPRStatusCheck:          data.LastPRStatusCheck,
+			PRs:                        append([]domain.PRView(nil), data.PRs...),
+			LegacyPRUnrepresented:      data.LegacyPRUnrepresented,
+			HasPRLinks:                 data.HasPRLinks,
+			MainRepoPath:               data.MainRepoPath,
+			IsWorktree:                 data.IsWorktree,
+			AutonomousMode:             data.AutonomousMode,
+			Checkpoints:                data.Checkpoints,
+			ActiveCheckpoint:           data.ActiveCheckpoint,
+			ForkedFromID:               data.ForkedFromID,
+			RestartedFromSessionID:     data.RestartedFromSessionID,
+			HistoryFilePath:            data.HistoryFilePath,
+			EverHadConversationHistory: data.EverHadConversationHistory,
+			LastReviveOutcome:          domain.ReviveOutcome(data.LastReviveOutcome),
+			OneShot:                    data.OneShot,
+			Hidden:                     data.Hidden,
+			Pinned:                     data.Pinned,
+			ProjectID:                  data.ProjectID,
+			LaunchCommand:              data.LaunchCommand,
+			MCPServerURL:               data.MCPServerURL,
+			PauseReason:                data.PauseReason,
+			ExitReason:                 data.ExitReason,
+			WorkflowID:                 data.WorkflowID,
+			ArchivedAt:                 data.ArchivedAt,
+		})
+		built.creationProgressUpdatedAt = data.CreationProgressUpdatedAt
+		built.creationEpoch = data.CreationEpoch
+		return built
+	}()
 
 	// MIGRATION: Assign UUID to existing sessions that pre-date UUID assignment
 	if instance.UUID == "" {

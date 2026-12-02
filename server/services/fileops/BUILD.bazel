@@ -86,6 +86,7 @@ go_test(
         "//server/services/internal/svctest",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//testutil",
         "@com_connectrpc_connect//:connect",
         "@com_github_go_git_go_git_v5//plumbing/format/gitignore",

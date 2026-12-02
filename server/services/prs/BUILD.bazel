@@ -67,6 +67,7 @@ go_test(
         "//session/git",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/prset",
         "//session/tmux",
         "@com_connectrpc_connect//:connect",

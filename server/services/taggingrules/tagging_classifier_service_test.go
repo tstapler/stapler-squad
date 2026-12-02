@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
@@ -180,7 +181,7 @@ func reclassifyFixture(t *testing.T, client headless.PoolClient, title string) *
 	t.Helper()
 	isolateClassifierConfig(t)
 	poller := tagpoller.NewSessionTagClassificationPoller(client, classifier.NewTaggingEngine())
-	poller.AddInstance(&instance.Instance{Title: title})
+	poller.AddInstance(instance.NewWithData(fields.Data{Title: title}))
 	return NewClassifierService(poller)
 }
 

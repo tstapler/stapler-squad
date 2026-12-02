@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/streamhub"
@@ -57,7 +58,7 @@ func TestInstance_RetainedPaneCaptureDoesNotRequireStarted(t *testing.T) {
 }
 
 func redrawInstance(mgr tymux.TymuxManager, status domain.Status) *instance.Instance {
-	inst := &instance.Instance{Title: "redraw", UUID: "uuid-redraw", Status: status}
+	inst := instance.NewWithData(fields.Data{Title: "redraw", UUID: "uuid-redraw", Status: status})
 	inst.SetProcessManagerForTest(procbackend.NewTymuxBackend(mgr))
 	inst.MarkStarted()
 	return inst
@@ -143,7 +144,7 @@ func TestInstance_CapturePaneRedraw_should_NotTouchPane_When_NotStartedOrPaused(
 
 func TestInstance_CapturePaneRedraw_should_DeclineWithoutTouchingPane_When_BackendHasNoCapability(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "tmuxish", UUID: "uuid-tmuxish", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "tmuxish", UUID: "uuid-tmuxish", Status: domain.Active})
 	inst.SetProcessManagerForTest(&procbackendtest.FakeSendKeysProcessManager{})
 	inst.MarkStarted()
 

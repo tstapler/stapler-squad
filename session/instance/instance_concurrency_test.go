@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
@@ -18,13 +20,13 @@ import (
 // "git worktree not initialized", which would propagate into the error chain.
 func TestPause_should_skipGitOps_When_IsWorktreeIsFalse(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "test-non-worktree",
 		Status:      domain.Active,
 		IsWorktree:  false,
 		Permissions: domain.GetManagedPermissions(),
-		// gitManager left as zero value — IsDirty() returns error if called
-	}
+		// gitManager left as zero value — IsDirty() returns error if called,
+	})
 	inst.started.Store(true)
 
 	err := inst.Pause()
@@ -40,13 +42,13 @@ func TestPause_should_skipGitOps_When_IsWorktreeIsFalse(t *testing.T) {
 // gitwt.Manager returns an error, confirming the guard condition is honored.
 func TestPause_should_returnGitError_When_IsWorktreeIsTrueAndGitUninitialized(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "test-worktree-uninit",
 		Status:      domain.Active,
 		IsWorktree:  true,
 		Permissions: domain.GetManagedPermissions(),
-		// gitManager.worktree == nil → IsDirty returns "git worktree not initialized"
-	}
+		// gitManager.worktree == nil → IsDirty returns "git worktree not initialized",
+	})
 	inst.started.Store(true)
 
 	err := inst.Pause()
@@ -64,10 +66,10 @@ func TestTransitionTo_ConcurrentPause(t *testing.T) {
 	// Exactly one should succeed; the rest should get ErrInvalidTransition
 	// (because after the first successful transition, the status is Paused
 	// and Paused->Paused is not a valid transition).
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-concurrent",
 		Status: domain.Active,
-	}
+	})
 	inst.started.Store(true)
 
 	const numGoroutines = 10
@@ -110,10 +112,10 @@ func TestTransitionTo_ConcurrentApprove(t *testing.T) {
 	// Launch goroutines all calling Approve() simultaneously.
 	// Exactly one should succeed; after that, Active→Active is invalid.
 	// Uses LiveInstance so the actor goroutine serializes concurrent commands.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-concurrent-approve",
 		Status: domain.Paused,
-	}
+	})
 	inst.started.Store(true)
 	li := NewLiveInstance(inst)
 	defer li.Stop()
@@ -157,10 +159,10 @@ func TestTransitionTo_ConcurrentMixed(t *testing.T) {
 	//   2. Final state is consistent (Active or Paused)
 	//   3. At least one operation succeeds
 	// Uses LiveInstance so the actor goroutine serializes concurrent commands.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-concurrent-mixed",
 		Status: domain.Paused,
-	}
+	})
 	inst.started.Store(true)
 	li := NewLiveInstance(inst)
 	defer li.Stop()
@@ -205,10 +207,10 @@ func TestTransitionTo_ConcurrentMixed(t *testing.T) {
 
 func TestInstanceGetSetSessionGoal_threadSafe(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title: "concurrency-goal-test",
 		UUID:  "test-uuid-concurrent-goal",
-	}
+	})
 
 	const goroutines = 20
 	var wg sync.WaitGroup

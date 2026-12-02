@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 )
 
@@ -212,7 +213,7 @@ func TestTransitionTo_ValidTransitions(t *testing.T) {
 			// Path must be a real directory: Hibernated->Active performs a genuine
 			// cold-restore Start() that now hard-fails on a missing workdir instead
 			// of silently falling back to the process cwd (see ErrWorkDirMissing).
-			inst := &Instance{Title: "test", Status: from, Path: t.TempDir()}
+			inst := NewWithData(fields.Data{Title: "test", Status: from, Path: t.TempDir()})
 			t.Cleanup(func() {
 				JoinHibernation(inst)
 				inst.Driver().Join()
@@ -234,7 +235,7 @@ func TestTransitionTo_ValidTransitions(t *testing.T) {
 func TestTransitionTo_BumpsUpdatedAt(t *testing.T) {
 	ctx := context.Background()
 	before := time.Now().Add(-time.Hour)
-	inst := &Instance{Title: "test", Status: domain.Active, Path: t.TempDir(), UpdatedAt: before}
+	inst := NewWithData(fields.Data{Title: "test", Status: domain.Active, Path: t.TempDir(), UpdatedAt: before})
 	if err := inst.transitionTo(ctx, domain.Stopped); err != nil {
 		t.Fatalf("transitionTo(Stopped): unexpected error %v", err)
 	}
@@ -251,7 +252,7 @@ func TestTransitionTo_BumpsUpdatedAt(t *testing.T) {
 func TestTransitionToLocked_BumpsUpdatedAt(t *testing.T) {
 	ctx := context.Background()
 	before := time.Now().Add(-time.Hour)
-	inst := &Instance{Title: "test", Status: domain.Active, Path: t.TempDir(), UpdatedAt: before}
+	inst := NewWithData(fields.Data{Title: "test", Status: domain.Active, Path: t.TempDir(), UpdatedAt: before})
 	s := &instanceState{inst: inst}
 	if err := transitionToLocked(s, ctx, domain.Stopped); err != nil {
 		t.Fatalf("transitionToLocked(Stopped): unexpected error %v", err)
@@ -266,7 +267,7 @@ func TestTransitionToLocked_BumpsUpdatedAt(t *testing.T) {
 // same touchUpdatedAt fix.
 func TestForceStatus_BumpsUpdatedAt(t *testing.T) {
 	before := time.Now().Add(-time.Hour)
-	inst := &Instance{Title: "test", Status: domain.Active, UpdatedAt: before}
+	inst := NewWithData(fields.Data{Title: "test", Status: domain.Active, UpdatedAt: before})
 	inst.ForceStatus(domain.Stopped)
 	if !inst.UpdatedAt.After(before) {
 		t.Errorf("UpdatedAt = %v, want a time after %v (ForceStatus must bump it)", inst.UpdatedAt, before)
@@ -277,7 +278,7 @@ func TestForceStatus_BumpsUpdatedAt(t *testing.T) {
 // bypass-the-state-machine path sharing the same touchUpdatedAt fix.
 func TestRecoverFromStopped_BumpsUpdatedAt(t *testing.T) {
 	before := time.Now().Add(-time.Hour)
-	inst := &Instance{Title: "test", Status: domain.Stopped, UpdatedAt: before}
+	inst := NewWithData(fields.Data{Title: "test", Status: domain.Stopped, UpdatedAt: before})
 	inst.RecoverFromStopped()
 	if !inst.UpdatedAt.After(before) {
 		t.Errorf("UpdatedAt = %v, want a time after %v (RecoverFromStopped must bump it)", inst.UpdatedAt, before)
@@ -297,7 +298,7 @@ func TestTransitionTo_InvalidTransitions(t *testing.T) {
 			from, to := from, to // capture
 			t.Run(from.String()+"->"+to.String(), func(t *testing.T) {
 				t.Parallel()
-				inst := &Instance{Title: "test", Status: from}
+				inst := NewWithData(fields.Data{Title: "test", Status: from})
 				err := inst.transitionTo(ctx, to)
 				if err == nil {
 					t.Errorf("transitionTo(%s) from %s: expected error, got nil", to, from)
@@ -355,7 +356,7 @@ func TestTransitionTo_ChainedTransitions(t *testing.T) {
 			// Path must be a real directory: Hibernated->Active performs a genuine
 			// cold-restore Start() that now hard-fails on a missing workdir instead
 			// of silently falling back to the process cwd (see ErrWorkDirMissing).
-			inst := &Instance{Title: "test-chain", Status: chain.start, Path: t.TempDir()}
+			inst := NewWithData(fields.Data{Title: "test-chain", Status: chain.start, Path: t.TempDir()})
 			t.Cleanup(func() {
 				JoinHibernation(inst)
 				inst.Driver().Join()

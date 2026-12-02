@@ -9,12 +9,14 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
@@ -45,13 +47,13 @@ func makeGoalHandlers(t *testing.T, store session.InstanceStore) (*goalHandlers,
 
 // makeTestInstance creates a minimal managed Instance for use in tests.
 func makeTestInstance(title, uuid string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   title,
 		UUID:    uuid,
 		Path:    "/tmp/test",
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	return inst
 }
 

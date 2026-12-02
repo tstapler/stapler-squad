@@ -121,6 +121,7 @@ go_test(
         "//session/git/backend",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/proccontract",
         "//session/queue",
         "//session/registry",

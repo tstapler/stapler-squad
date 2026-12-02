@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // fakeUserPRSource returns canned PRs and logins and counts each call.
@@ -93,7 +94,7 @@ func TestCreateSessionForPR_should_ShortCircuitOnPortSnapshot(t *testing.T) {
 		{Owner: "o", Repo: "r", Number: 42, SessionIDs: []string{"existing"}},
 	}}
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
-		{Title: "existing", Path: t.TempDir(), Status: domain.Active, Program: "claude"},
+		instance.NewWithData(fields.Data{Title: "existing", Path: t.TempDir(), Status: domain.Active, Program: "claude"}),
 	}}
 	h := &githubHandlers{cache: fake, store: store}
 

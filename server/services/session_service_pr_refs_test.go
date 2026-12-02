@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/prset"
 )
 
@@ -28,8 +29,10 @@ type prSpec struct {
 // reloaded (hydrated, persister-wired) instance with the live poller.
 func addLivePRSession(t *testing.T, fix *forkTestFixture, title, uuid string, prs ...prSpec) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{Title: title, UUID: uuid, Path: "/tmp/test", Status: domain.Stopped, Program: "claude",
-		CreatedAt: time.Now(), UpdatedAt: time.Now(), GitHubOwner: "acme", GitHubRepo: "app"}
+	inst := instance.NewWithData(fields.Data{
+		Title: title, UUID: uuid, Path: "/tmp/test", Status: domain.Stopped, Program: "claude",
+		CreatedAt: time.Now(), UpdatedAt: time.Now(), GitHubOwner: "acme", GitHubRepo: "app",
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	for _, p := range prs {
 		ref, err := domain.NewPRRef("", "acme", "app", p.number)

@@ -19,11 +19,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gitignore "github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/fsops/fsopstest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // fakeWorkspaceProvider implements WorkspaceProvider for tests.
@@ -57,7 +59,7 @@ func (t *testFileService) findInstance(id string) (*instance.Instance, error) {
 	if id != "test-session" {
 		return nil, connect.NewError(connect.CodeNotFound, nil)
 	}
-	return &instance.Instance{Title: "test-session", Path: t.testRoot}, nil
+	return instance.NewWithData(fields.Data{Title: "test-session", Path: t.testRoot}), nil
 }
 
 // listFilesTest is a testable version of ListFiles that uses the overridden findInstance.

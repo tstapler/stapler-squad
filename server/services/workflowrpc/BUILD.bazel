@@ -57,6 +57,7 @@ go_test(
         "//session",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/queue",
         "//session/stagecfg",
         "//testutil/wait",

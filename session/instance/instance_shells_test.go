@@ -9,12 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 func TestShellHost_should_ReadLiveInstanceFields_When_Asked(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "t", Path: "/p", WorkingDir: "/w", TmuxServerSocket: "sock"}
+	inst := NewWithData(fields.Data{Title: "t", Path: "/p", WorkingDir: "/w", TmuxServerSocket: "sock"})
 	inst.SetProcessManagerForTest(namedPM{name: "tmux-name"})
 	host := shellHost{inst}
 

@@ -5,7 +5,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pisession"
 )
 
@@ -24,7 +26,7 @@ func TestDestroy_CallsPiExtensionHealthForgetter_ForPiSession(t *testing.T) {
 		gotSessionID = sessionID
 	})
 
-	inst := &instance.Instance{Title: "pi-session", UUID: "sess-pi-1", Program: "pi"}
+	inst := instance.NewWithData(fields.Data{Title: "pi-session", UUID: "sess-pi-1", Program: "pi"})
 
 	require.NoError(t, inst.Destroy())
 
@@ -41,7 +43,7 @@ func TestDestroy_DoesNotCallPiExtensionHealthForgetter_ForNonPiSession(t *testin
 	var calls int
 	pisession.SetPiExtensionHealthForgetter(func(string) { calls++ })
 
-	inst := &instance.Instance{Title: "claude-session", UUID: "sess-claude-1", Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "claude-session", UUID: "sess-claude-1", Program: "claude"})
 
 	require.NoError(t, inst.Destroy())
 
@@ -55,7 +57,7 @@ func TestDestroy_NilForgetter_NoPanic(t *testing.T) {
 	t.Cleanup(func() { pisession.SetPiExtensionHealthForgetter(nil) })
 	pisession.SetPiExtensionHealthForgetter(nil)
 
-	inst := &instance.Instance{Title: "pi-session-2", UUID: "sess-pi-2", Program: "pi"}
+	inst := instance.NewWithData(fields.Data{Title: "pi-session-2", UUID: "sess-pi-2", Program: "pi"})
 
 	require.NotPanics(t, func() {
 		require.NoError(t, inst.Destroy())

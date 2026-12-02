@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // recordingPRActions records which PR each GitHub action reaches.
@@ -45,7 +46,7 @@ func (f *recordingPRActions) GetPRDiff(_ context.Context, _ github.RepoRef, n in
 // prTargetService serves one instance holding the given PRs through a GitHubService.
 func prTargetService(t *testing.T, prs ...prSpec) (*GitHubService, *recordingPRActions) {
 	t.Helper()
-	inst := &instance.Instance{Title: "multi", UUID: "uuid-multi", GitHubOwner: "acme", GitHubRepo: "app"}
+	inst := instance.NewWithData(fields.Data{Title: "multi", UUID: "uuid-multi", GitHubOwner: "acme", GitHubRepo: "app"})
 	for i, p := range prs {
 		ref, err := domain.NewPRRef("", "acme", "app", p.number)
 		require.NoError(t, err)
@@ -89,7 +90,7 @@ func TestResolveTargetPR_ShouldFailPrecondition_WhenUnsetSelectorAndNoPRs(t *tes
 
 func TestResolveTargetPR_ShouldFallBackToLegacyPR_WhenSessionHasNoLinks(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "legacy", UUID: "uuid-legacy", GitHubOwner: "acme", GitHubRepo: "app", GitHubPRNumber: 7, GitHubPRURL: "https://github.com/acme/app/pull/7"}
+	inst := instance.NewWithData(fields.Data{Title: "legacy", UUID: "uuid-legacy", GitHubOwner: "acme", GitHubRepo: "app", GitHubPRNumber: 7, GitHubPRURL: "https://github.com/acme/app/pull/7"})
 	rec := &recordingPRActions{}
 	inst.PRTracker().SetActionClient(rec)
 	svc := NewGitHubService(nil)

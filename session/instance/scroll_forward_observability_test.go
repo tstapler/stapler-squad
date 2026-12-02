@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/stretchr/testify/require"
@@ -126,7 +127,7 @@ func TestForwardScroll_should_LogPathAndOutcome_When_AnyRequestCompletes(t *test
 func TestForwardScroll_should_LogCoverageGapWarningOnlyOnce_When_ProgramHasNoRegisteredScrollAdapter(t *testing.T) {
 	h := fixturetest.InstallRecordingHandler(t)
 	program := "bash-" + uniqueTestKey(t) // unique per test: scrollForwardCoverageGapLogged is a package-level, cross-test sync.Map
-	inst := &Instance{Title: t.Name(), Program: program}
+	inst := NewWithData(fields.Data{Title: t.Name(), Program: program})
 
 	for range 2 {
 		outcome, _, _, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)

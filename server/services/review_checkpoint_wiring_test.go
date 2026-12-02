@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -84,7 +85,7 @@ func TestSessionService_WiresCheckpointExternalDiscoveryAndInstanceLoader(t *tes
 	require.NoError(t, err, "checkpoint external discovery")
 	assert.Equal(t, 1, n)
 
-	stored := &instance.Instance{Title: "stored-only", Path: t.TempDir(), Status: domain.Paused, Program: "claude"}
+	stored := instance.NewWithData(fields.Data{Title: "stored-only", Path: t.TempDir(), Status: domain.Paused, Program: "claude"})
 	require.NoError(t, fix.storage.AddInstance(stored))
 	_, err = fix.svc.ClearConversationState(ctx, connect.NewRequest(&sessionv1.ClearConversationStateRequest{Id: "stored-only"}))
 	require.NoError(t, err, "checkpoint instance loader")

@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // instantDonePool is a HeadlessPoolClient that returns DONE on the first call,
@@ -43,7 +44,7 @@ func (p *instantDonePool) CallBlocking(
 // addPausedAutonomousInstance inserts a paused session with AutonomousMode=true into storage.
 func addPausedAutonomousInstance(t *testing.T, storage *session.Storage, title string) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid-1234",
 		Path:           "/tmp/test",
@@ -52,7 +53,7 @@ func addPausedAutonomousInstance(t *testing.T, storage *session.Storage, title s
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	return inst
 }
@@ -95,10 +96,10 @@ func TestAutonomousOrchestrationService_DriverRegistry_RegisterAndDeregister(t *
 	eventBus := events.NewEventBus(100)
 	svc := newTestService(storage, eventBus)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "reg-test",
 		UUID:  "reg-uuid-5678",
-	}
+	})
 	pool := &instantDonePool{}
 	driver := autonomous.NewAutonomousDriver(inst, pool, "fix it", 1)
 
@@ -122,10 +123,10 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_DeregistersDr
 
 	const title = "complete-driver-test"
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title,
 		UUID:  title + "-uuid-9999",
-	}
+	})
 	pool := &instantDonePool{}
 	driver := autonomous.NewAutonomousDriver(inst, pool, "fix it", 1)
 	svc.RegisterDriver(title, driver)
@@ -152,7 +153,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_NotifiesStatu
 	svc := newTestService(storage, eventBus)
 
 	const title = "notif-race-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -161,7 +162,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_NotifiesStatu
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	// Bypass the real ReviewQueuePoller (not wired in this unit test) and resolve the
 	// instance directly, matching what FindLiveInstance would return once wired.
@@ -224,7 +225,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_MarksAutonomo
 	svc := newTestService(storage, eventBus)
 
 	const title = "autonomous-stuck-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -233,7 +234,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_MarksAutonomo
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -272,7 +273,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_NoStuckRow_Wh
 	svc := newTestService(storage, eventBus)
 
 	const title = "autonomous-done-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -281,7 +282,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_NoStuckRow_Wh
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -385,11 +386,11 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_LogsNotLinked
 	svc := newTestService(storage, eventBus)
 
 	const title = "not-linked-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -414,11 +415,11 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_LogsRealLooku
 	svc := newTestService(storage, eventBus)
 
 	const title = "dangling-item-session-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -465,11 +466,11 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_UnrecognizedR
 	svc := newTestService(storage, eventBus)
 
 	const title = "unrecognized-role-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -530,7 +531,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ResolvesAuton
 	svc := newTestService(storage, eventBus)
 
 	const title = "autonomous-stuck-resolves-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -539,7 +540,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ResolvesAuton
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -588,7 +589,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ResolvesAuton
 	svc := newTestService(storage, eventBus)
 
 	const title = "autonomous-stuck-review-resolves-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -597,7 +598,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ResolvesAuton
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -645,7 +646,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_KeepsAutonomo
 	svc := newTestService(storage, eventBus)
 
 	const title = "autonomous-stuck-still-stuck-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -654,7 +655,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_KeepsAutonomo
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -696,7 +697,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ReviewStuck_R
 	svc := newTestService(storage, eventBus)
 
 	const title = "review-stuck-already-moved-on-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -705,7 +706,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ReviewStuck_R
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -756,7 +757,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ReviewStuck_E
 	svc := newTestService(storage, eventBus)
 
 	const title = "review-stuck-still-stuck-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -765,7 +766,7 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_ReviewStuck_E
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -819,11 +820,11 @@ func TestOnAutonomousDriverComplete_StampsItemID_When_TriageStuck(t *testing.T) 
 	svc := newTestService(storage, eventBus)
 
 	const title = "triage-stuck-metadata-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -878,7 +879,7 @@ func TestOnAutonomousDriverComplete_SuppressesGenericNotification_When_InstanceH
 	svc := newTestService(storage, eventBus)
 
 	const title = "hidden-generic-notif-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -888,7 +889,7 @@ func TestOnAutonomousDriverComplete_SuppressesGenericNotification_When_InstanceH
 		Hidden:         true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -927,7 +928,7 @@ func TestOnAutonomousDriverComplete_StampsSessionScopedMetadata_When_NotHiddenAn
 	svc := newTestService(storage, eventBus)
 
 	const title = "generic-notif-metadata-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          title,
 		UUID:           title + "-uuid",
 		Path:           "/tmp/test",
@@ -937,7 +938,7 @@ func TestOnAutonomousDriverComplete_StampsSessionScopedMetadata_When_NotHiddenAn
 		Hidden:         false,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 
@@ -1106,11 +1107,11 @@ func TestAutonomousOrchestrationService_OnAutonomousDriverComplete_NotifiesOpera
 	svc.SetAutonomousStuckRespawner(&fakeFailingAutonomousStuckRespawner{err: respawnErr})
 
 	const title = "autonomous-respawn-failure-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 

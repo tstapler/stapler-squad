@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
@@ -102,7 +103,7 @@ func TestBuildLaunchCommand_LargePromptSurvivesRealTmuxNewSession(t *testing.T) 
 		t.Fatalf("failed to write fake claude script: %v", err)
 	}
 
-	inst := &Instance{Program: fakeClaudePath, OneShot: true, Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: fakeClaudePath, OneShot: true, Prompt: prompt})
 	fixedCmd := inst.buildLaunchCommand("")
 	if strings.Contains(fixedCmd, prompt) {
 		t.Fatalf("fixed command still embeds the large prompt inline: %s", fixedCmd)

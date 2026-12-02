@@ -12,12 +12,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestFanOutSession_RejectsCountOutsideCap(t *testing.T) {
@@ -98,7 +100,7 @@ func fanoutMember(t *testing.T, repo, groupID string, n int, file, content strin
 	t.Cleanup(func() { _ = wt.Cleanup() })
 	require.NoError(t, os.WriteFile(filepath.Join(wt.GetWorktreePath(), file), []byte(content), 0o644))
 
-	inst := &instance.Instance{Title: title, UUID: uuid.NewString(), Path: repo, Status: domain.Stopped, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: title, UUID: uuid.NewString(), Path: repo, Status: domain.Stopped, Program: "claude"})
 	inst.SetGitWorktree(wt)
 	inst.ForceStatus(domain.Stopped) // Snapshot() is what GetStatus reads, not the struct literal
 	require.NoError(t, inst.SetTags([]string{sessioncreate.FanoutGroupTagPrefix + groupID, sessioncreate.FanoutBaseTagPrefix + "main"}))

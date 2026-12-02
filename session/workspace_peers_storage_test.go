@@ -7,9 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	entsessiongoal "github.com/tstapler/stapler-squad/session/ent/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
@@ -72,12 +74,18 @@ func TestListWorkspacePeers_excludesCallerAndDifferentRepos(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	caller := &instance.Instance{Title: "caller", UUID: "caller-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
-	samePeer := &instance.Instance{Title: "same-repo-peer", UUID: "peer-uuid", Path: "/repos/widgets-wt", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
-	otherRepo := &instance.Instance{Title: "other-repo", UUID: "other-uuid", Path: "/repos/gadgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "gadgets"}
+	caller := instance.NewWithData(fields.Data{
+		Title: "caller", UUID: "caller-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
+	samePeer := instance.NewWithData(fields.Data{
+		Title: "same-repo-peer", UUID: "peer-uuid", Path: "/repos/widgets-wt", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
+	otherRepo := instance.NewWithData(fields.Data{
+		Title: "other-repo", UUID: "other-uuid", Path: "/repos/gadgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "gadgets",
+	})
 	addTestInstance(t, storage, caller)
 	addTestInstance(t, storage, samePeer)
 	addTestInstance(t, storage, otherRepo)
@@ -93,10 +101,14 @@ func TestListWorkspacePeers_includesDifferentBranchesAndWorktreesOfSameRepo(t *t
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	caller := &instance.Instance{Title: "caller", UUID: "caller-uuid", Path: "/repos/widgets", Branch: "main", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
-	worktreePeer := &instance.Instance{Title: "feature-peer", UUID: "peer-uuid", Path: "/repos/widgets-feature", Branch: "feature-x", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
+	caller := instance.NewWithData(fields.Data{
+		Title: "caller", UUID: "caller-uuid", Path: "/repos/widgets", Branch: "main", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
+	worktreePeer := instance.NewWithData(fields.Data{
+		Title: "feature-peer", UUID: "peer-uuid", Path: "/repos/widgets-feature", Branch: "feature-x", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
 	addTestInstance(t, storage, caller)
 	addTestInstance(t, storage, worktreePeer)
 
@@ -122,8 +134,10 @@ func TestListWorkspacePeers_crashedSessionGoalStillVisible(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	crashed := &instance.Instance{Title: "crashed", UUID: "crashed-uuid", Path: "/repos/widgets", Status: domain.Stopped, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
+	crashed := instance.NewWithData(fields.Data{
+		Title: "crashed", UUID: "crashed-uuid", Path: "/repos/widgets", Status: domain.Stopped, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
 	addTestInstance(t, storage, crashed)
 	_, err := storage.SetSessionGoal(context.Background(), "crashed-uuid", "finish the migration", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
@@ -151,8 +165,10 @@ func TestListWorkspacePeers_staleGoalFlagsLivePeersOnly(t *testing.T) {
 		{"live-stale", domain.Active, true},
 		{"stopped-stale", domain.Stopped, false},
 	} {
-		inst := &instance.Instance{Title: tc.uuid, UUID: tc.uuid, Path: "/repos/widgets", Status: tc.status, Program: "claude",
-			GitHubOwner: "acme", GitHubRepo: "widgets"}
+		inst := instance.NewWithData(fields.Data{
+			Title: tc.uuid, UUID: tc.uuid, Path: "/repos/widgets", Status: tc.status, Program: "claude",
+			GitHubOwner: "acme", GitHubRepo: "widgets",
+		})
 		addTestInstance(t, storage, inst)
 		_, err := storage.SetSessionGoal(ctx, tc.uuid, "old goal", sessiongoal.GoalStatusWorking, nil, "", "")
 		require.NoError(t, err)
@@ -189,8 +205,10 @@ func TestListWorkspacePeers_undecodableTasksYieldEmptyTaskList(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 	ctx := context.Background()
-	inst := &instance.Instance{Title: "bad-tasks", UUID: "bad-tasks-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
+	inst := instance.NewWithData(fields.Data{
+		Title: "bad-tasks", UUID: "bad-tasks-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
 	addTestInstance(t, storage, inst)
 	_, err := storage.SetSessionGoal(ctx, "bad-tasks-uuid", "goal", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
@@ -216,10 +234,14 @@ func TestListWorkspacePeers_scopedToOwnStorageInstance(t *testing.T) {
 	storageB, cleanupB := createTestStorage(t)
 	defer cleanupB()
 
-	instA := &instance.Instance{Title: "instance-a-session", UUID: "a-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
-	instB := &instance.Instance{Title: "instance-b-session", UUID: "b-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
+	instA := instance.NewWithData(fields.Data{
+		Title: "instance-a-session", UUID: "a-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
+	instB := instance.NewWithData(fields.Data{
+		Title: "instance-b-session", UUID: "b-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
 	addTestInstance(t, storageA, instA)
 	addTestInstance(t, storageB, instB)
 
@@ -235,15 +257,19 @@ func TestListWorkspacePeers_clockSkewDoesNotReadAsFresh(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{Title: "skewed", UUID: "skewed-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
+	inst := instance.NewWithData(fields.Data{
+		Title: "skewed", UUID: "skewed-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
 	addTestInstance(t, storage, inst)
 	_, err := storage.SetSessionGoal(context.Background(), "skewed-uuid", "goal", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(context.Background(), "skewed-uuid", inst.WorkspaceKey()))
 
-	caller := &instance.Instance{Title: "caller", UUID: "caller-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
-		GitHubOwner: "acme", GitHubRepo: "widgets"}
+	caller := instance.NewWithData(fields.Data{
+		Title: "caller", UUID: "caller-uuid", Path: "/repos/widgets", Status: domain.Active, Program: "claude",
+		GitHubOwner: "acme", GitHubRepo: "widgets",
+	})
 	addTestInstance(t, storage, caller)
 
 	peers, err := workspacepeers.New(storage).ListWorkspacePeers(context.Background(), inst.WorkspaceKey(), "caller-uuid")

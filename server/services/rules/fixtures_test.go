@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/notifications"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Copies of server/services test fixtures, which a leaf cannot import.
@@ -37,5 +38,5 @@ func (f *fakeApprovalLiveInstanceFinder) FindLiveInstance(id string) *instance.I
 
 // failingCIInstance is a session on PR #42 with failing CI.
 func failingCIInstance(sessionID string) *instance.Instance {
-	return &instance.Instance{Title: sessionID, UUID: sessionID, GitHubPRNumber: 42, GitHubCheckConclusion: "failure"}
+	return instance.NewWithData(fields.Data{Title: sessionID, UUID: sessionID, GitHubPRNumber: 42, GitHubCheckConclusion: "failure"})
 }
