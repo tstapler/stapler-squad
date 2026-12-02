@@ -194,8 +194,8 @@ func rollbackFailedResume(s *instanceState) {
 	i.loadStatus(domain.Hibernated)
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 }
 
 // stopJoinTimeout bounds how long Stop() waits for monitorLoop to exit.

@@ -199,8 +199,8 @@ func publishPRSetLocked(inst *Instance, before int) {
 	}
 	after, title := inst.GitHubPRNumber, inst.Title
 	snap := BuildSnapshot(inst)
-	inst.mu.Unlock()
 	inst.snapshot.Store(snap)
+	inst.mu.Unlock()
 	if after != before {
 		log.Info("session active pr changed", "session", title, "from", before, "to", after)
 	}
@@ -258,8 +258,8 @@ func (i *Instance) AttachScannedPR(prURL string, number int) {
 			inst.GitHubPRStatusTerminal = false
 		}
 		snap := BuildSnapshot(inst)
-		inst.mu.Unlock()
 		inst.snapshot.Store(snap)
+		inst.mu.Unlock()
 		return changed, nil
 	})
 	if changed {

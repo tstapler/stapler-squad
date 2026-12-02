@@ -169,14 +169,10 @@ func (i *Instance) initTmuxSession() {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
-	var claudeSessionID string
-	if i.claudeSession != nil {
-		claudeSessionID = i.claudeSession.ConversationUUID
-	}
-	command := i.launchCommand(claudeSessionID)
+	command := i.launchCommand(i.GetConversationUUID())
 	enrichedProgram := command.ShellString()
-	i.LaunchCommand = enrichedProgram
-	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.processManager)))
+	i.recordLaunchCommand(enrichedProgram)
+	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.wiredManager())))
 
 	// Start paths funnel through here; Resume and Restart relaunch on their own and call
 	// markWorkingDirTrusted themselves.

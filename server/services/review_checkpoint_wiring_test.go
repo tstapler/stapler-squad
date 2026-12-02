@@ -32,16 +32,19 @@ func listCheckpointCount(t *testing.T, svc *SessionService, id string) (int, err
 func TestSessionService_WiresReviewQueueApprovalStore(t *testing.T) {
 	t.Parallel()
 	fix := setupForkTestFixture(t)
+	// The service persists approvals under the shared test config dir, so a fixed ID collides with
+	// the copy an earlier run (-count>1) left there.
+	approvalID, sessionID := "approval-"+uuid.NewString(), "waiting-"+uuid.NewString()
 	require.NoError(t, fix.svc.GetApprovalStore().Create(&approvalkit.PendingApproval{
-		ID: "approval-1", SessionID: "waiting", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
+		ID: approvalID, SessionID: sessionID, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
 	}))
-	fix.svc.GetReviewQueueInstance().Add(&queue.ReviewItem{SessionID: "waiting", Reason: queue.ReasonApprovalPending})
+	fix.svc.GetReviewQueueInstance().Add(&queue.ReviewItem{SessionID: sessionID, Reason: queue.ReasonApprovalPending})
 
 	res, err := fix.svc.GetReviewQueue(context.Background(), connect.NewRequest(&sessionv1.GetReviewQueueRequest{}))
 
 	require.NoError(t, err)
 	require.Len(t, res.Msg.ReviewQueue.Items, 1)
-	assert.Equal(t, "approval-1", res.Msg.ReviewQueue.Items[0].Metadata["pending_approval_id"])
+	assert.Equal(t, approvalID, res.Msg.ReviewQueue.Items[0].Metadata["pending_approval_id"])
 }
 
 func TestSessionService_ForwardsPollerToReviewCheckpointAndWorkflow(t *testing.T) {

@@ -194,7 +194,6 @@ func (i *Instance) RetryPolicyOverride() *config.RetryPolicyConfig {
 func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
 	inst.mu.Lock()
 	alreadyFailed := inst.Status == domain.PermanentlyFailed
-	var snap *domain.InstanceSnapshot
 	if !alreadyFailed {
 		inst.loadStatus(domain.PermanentlyFailed)
 		// Publish the transition to inst.snapshot (the atomic pointer
@@ -206,7 +205,7 @@ func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
 		// mutator happened to rebuild the snapshot, which broke both the UI's
 		// status display and restartForRetry's branch decision for a manual
 		// RetryNow() on this instance.
-		snap = BuildSnapshot(inst)
+		inst.snapshot.Store(BuildSnapshot(inst))
 	}
 	attempt := inst.RetryAttempt
 	maxAttempts := inst.RetryMaxAttempts
@@ -215,7 +214,6 @@ func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
 	if alreadyFailed {
 		return
 	}
-	inst.snapshot.Store(snap)
 
 	log.Warn("SessionDriver: session exhausted retry budget; marking permanently failed",
 		"session", inst.Title, "reason", reason, "attempts", attempt, "max_attempts", maxAttempts,
