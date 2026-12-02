@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,6 +53,9 @@ type State struct {
 	closed bool
 	// allStopped is set once StopAll has finished, so a repeat call returns at once; guarded by spawnMu.
 	allStopped bool
+	// epoch counts Reopens. A StopAll that began before one belongs to the kill it undid, and
+	// must not close the revived session's shells when it finally gets spawnMu.
+	epoch atomic.Uint64
 	// listMu guards stopRows and stopListed: StopAll's one listing of the persisted running
 	// shells, taken before spawnMu so that waiting for it cannot lose them. Never held with spawnMu.
 	listMu     deadlock.Mutex
@@ -414,10 +418,11 @@ func waitForWatcher(shellID string, done <-chan struct{}, timeout time.Duration)
 func (c Shells) StopAll(ctx context.Context) {
 	// Read before waiting for spawnMu, which a RestartShell can hold for seconds: a caller that
 	// stops waiting and deletes the rows must still have them stopped.
+	epoch := c.state.epoch.Load()
 	persisted := c.persistedForStop(ctx)
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
-	if c.state.allStopped {
+	if c.state.allStopped || c.state.epoch.Load() != epoch {
 		return
 	}
 	c.state.closed = true
@@ -451,6 +456,7 @@ func (c Shells) Close() {
 // Reopen lets a session that StopAll closed run shells again, for a record that was killed
 // but kept and is now restarted on purpose.
 func (c Shells) Reopen() {
+	c.state.epoch.Add(1) // before the lock: a StopAll already waiting for it must see this
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
 	c.state.closed = false
@@ -473,6 +479,13 @@ func (c Shells) persistedForStop(ctx context.Context) []domain.ShellData {
 		c.state.stopRows, c.state.stopListed = rows, true
 	}
 	return rows
+}
+
+// PrepareStop reads the persisted running shells that the next StopAll will stop. A caller that
+// bounds StopAll and then deletes the session's row calls it first and waits for it, because the
+// rows are found through that row.
+func (c Shells) PrepareStop(ctx context.Context) {
+	c.persistedForStop(ctx)
 }
 
 // UseListedForStop makes StopAll stop these rows (the session's running shells, read earlier,

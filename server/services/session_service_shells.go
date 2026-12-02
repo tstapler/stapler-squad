@@ -46,18 +46,17 @@ func (s *SessionService) stopShellsBeforeDelete(liveInst *instance.Instance, sto
 }
 
 // stopStoredShells rebuilds a session from its stored record and stops its shells, waiting at
-// most budget. The persisted rows are read first, within the budget, because they are found
-// through the session's row: a rebuild that outlasts the budget (it stats the worktree and probes
-// tmux) finishes the stop in the background, and by then the delete may have removed that row.
+// most budget. The persisted rows are read first and waited for without the budget (DeleteSession
+// waits on the database anyway, and a slow read under writer contention is common), because they
+// are found through the session's row: a rebuild that outlasts the budget (it stats the worktree
+// and probes tmux) finishes the stop in the background, and by then the delete may have removed it.
 // The rebuild starts no session (deferred) and its changes stay on the throwaway instance. Its
 // probes can outlive the budget, and are not cancelled.
 func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func(domain.InstanceData) (*instance.Instance, error), repo shells.ShellRepository, budget time.Duration) {
 	if stored.Title == "" {
 		return
 	}
-	listCtx, cancel := context.WithTimeout(context.Background(), budget)
-	rows, listErr := repo.ListShellsForSession(listCtx, stored.Title, stored.UUID)
-	cancel()
+	rows, listErr := repo.ListShellsForSession(context.Background(), stored.Title, stored.UUID)
 	if listErr != nil {
 		log.Warn("could not list a stored session's shells before its delete", "session", stored.Title, "err", listErr)
 	}

@@ -70,6 +70,7 @@ func (h *Handler) CancelSessionCreation(
 		cancelFunc()
 	}
 
+	inst.MarkDeleted() // cancel removes the record; Retry below reuses it, so only this path marks
 	if err := CleanupPartialCreation(inst, false); err != nil {
 		log.Warn("CancelSessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
 	}

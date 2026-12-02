@@ -152,8 +152,7 @@ func TestReopenAfterKill_should_RefuseAnArchivedSession(t *testing.T) {
 	require.NoError(t, inst.Destroy())
 	inst.SetArchivedAt(ptrTime(time.Now()))
 
-	undo := inst.ReopenAfterKill()
-	undo()
+	inst.ReopenAfterKill()
 
 	assert.False(t, piHost{inst}.MayRun())
 	assert.True(t, inst.IsDestroyed())
@@ -178,35 +177,85 @@ func TestReopenAfterKill_should_RefuseWhileADestroyIsRunning(t *testing.T) {
 	assert.True(t, inst.IsDestroyed(), "the destroy is still in flight")
 }
 
+// The caller deletes the session's row as soon as StopShellsWithin returns, and persisted shells
+// are found through that row, so the listing is waited for even when it outlasts the bound.
+func TestStopShellsWithin_should_WaitForTheListing_When_ItOutlastsTheBound(t *testing.T) {
+	t.Parallel()
+	hold := make(chan struct{})
+	log := &callLog{}
+	inst := &Instance{Title: "list-slow"}
+	inst.Shells().SetShellRepository(recordingShellRepo{log: log, hold: hold})
+	time.AfterFunc(200*time.Millisecond, func() { close(hold) })
+
+	inst.StopShellsWithin(20 * time.Millisecond)
+
+	assert.Contains(t, log.all(), "shells.list")
+	select {
+	case <-hold:
+	default:
+		t.Fatal("StopShellsWithin returned before the listing finished")
+	}
+}
+
 // A record Kill kept is revived by RecoverFromStopped (wake revive, the driver, HotRestoreIfLive)
 // and by the resume entry points; each reopens what Destroy refused, or the revived session has
 // no controller, pi status source or shells.
 func TestRevival_should_ReopenAKilledRecord(t *testing.T) {
 	t.Parallel()
-	revivals := map[string]struct {
-		status domain.Status
-		revive func(*Instance)
-	}{
-		"RecoverFromStopped": {domain.Stopped, func(i *Instance) { i.RecoverFromStopped() }},
-		"ResumeFromCrash":    {domain.Crashed, func(i *Instance) { _ = i.ResumeFromCrash(context.Background()) }},
-		"ResumeFromHibernation": {domain.Hibernated, func(i *Instance) {
-			_ = i.ResumeFromHibernation(context.Background())
-		}},
-	}
-	for name, tc := range revivals {
+	for name, tc := range revivalPaths() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "revive-" + name, Status: tc.status}
-			inst.started.Store(true)
-			FinishInstanceConstruction(inst)
-			require.NoError(t, inst.Destroy())
-			require.True(t, inst.IsDestroyed())
+			inst := killedInstance(t, name, tc.status)
 
 			tc.revive(inst)
 
 			assert.False(t, inst.IsDestroyed(), "the revived record still refuses its controller, pi status and shells")
 		})
 	}
+}
+
+// A session being deleted is killed too, but a stale holder reviving it between Destroy and the
+// row delete must not bring it back: nothing would destroy it again.
+func TestRevival_should_StayRefused_When_TheRecordIsBeingDeleted(t *testing.T) {
+	t.Parallel()
+	for name, tc := range revivalPaths() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := killedInstance(t, name, tc.status)
+			inst.MarkDeleted()
+
+			tc.revive(inst)
+
+			assert.True(t, inst.IsDestroyed())
+			assert.False(t, piHost{inst}.MayRun())
+		})
+	}
+}
+
+type revivalPath struct {
+	status domain.Status
+	revive func(*Instance)
+}
+
+func revivalPaths() map[string]revivalPath {
+	return map[string]revivalPath{
+		"RecoverFromStopped": {domain.Stopped, func(i *Instance) { i.RecoverFromStopped() }},
+		"ResumeFromCrash":    {domain.Crashed, func(i *Instance) { _ = i.ResumeFromCrash(context.Background()) }},
+		"ResumeFromHibernation": {domain.Hibernated, func(i *Instance) {
+			_ = i.ResumeFromHibernation(context.Background())
+		}},
+		"Restart": {domain.Active, func(i *Instance) { _ = i.Restart(false, "") }},
+	}
+}
+
+func killedInstance(t *testing.T, name string, status domain.Status) *Instance {
+	t.Helper()
+	inst := &Instance{Title: "revive-" + name, Status: status}
+	inst.started.Store(true)
+	FinishInstanceConstruction(inst)
+	require.NoError(t, inst.Destroy())
+	require.True(t, inst.IsDestroyed())
+	return inst
 }
 
 // An archived record was retired on purpose; reviving machinery must not undo Destroy's refusals.

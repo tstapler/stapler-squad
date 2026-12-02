@@ -259,6 +259,12 @@ func (s *SessionService) DeleteSession(
 		}
 	}
 
+	// Before anything else can race it: a stale revival between Destroy and the row delete would
+	// leave a live session that nothing destroys again.
+	if liveInst != nil {
+		liveInst.MarkDeleted()
+	}
+
 	// Remove from all pollers BEFORE deleting from storage. This is atomic from the
 	// poller's perspective and closes the race window where external discovery could
 	// re-add the session between storage deletion and the old LoadInstances() reload.

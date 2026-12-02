@@ -17,19 +17,28 @@ func (i *Instance) Shells() shells.Shells {
 	return i.shellState.View(shellHost{i})
 }
 
-// StopShells stops this instance's shells as part of removing it, waiting a bounded time. Run it
-// before the session's row is deleted: the persisted shells are found through that row.
+// StopShells stops this instance's shells as part of destroying it, waiting a bounded time for
+// both the listing of the persisted shells and the stop. Run it before the session's row is
+// deleted: the persisted shells are found through that row.
 func (i *Instance) StopShells() {
 	timeout := i.shellStopTimeout
 	if timeout <= 0 {
 		timeout = defaultShellStopTimeout
 	}
-	i.StopShellsWithin(timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	i.stopShells(ctx, timeout)
 }
 
-// StopShellsWithin is StopShells with the caller's own bound, for a request that must not wait on
-// a slow shell: the stop keeps going in the background, and the persisted shells are read first.
+// StopShellsWithin is for a delete request: the persisted shells are listed first, waiting as long
+// as that takes (the caller removes the session's row as soon as this returns, and they are found
+// through it), and only the stop itself is bounded; it keeps going in the background.
 func (i *Instance) StopShellsWithin(timeout time.Duration) {
+	i.stopShells(context.Background(), timeout)
+}
+
+func (i *Instance) stopShells(listCtx context.Context, timeout time.Duration) {
+	i.Shells().PrepareStop(listCtx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
