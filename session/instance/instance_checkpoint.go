@@ -52,9 +52,9 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 	var canonicalTurnIndex int
 	var canonicalPath string
 
-	adapter := i.HistoryRegistry().Resolve(i.Program)
+	adapter, hasAdapter := i.HistoryRegistry().Resolve(i.Program)
 
-	if adapter != nil {
+	if hasAdapter {
 		if turns, err := adapter.Import(context.Background(), i); err == nil {
 			canonicalTurnIndex = len(turns)
 			if configDir, err := config.GetConfigDir(); err == nil {
@@ -250,9 +250,9 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 			d.ProjectName = newInst.Title
 		})
 
-		adapter := newInst.HistoryRegistry().Resolve(newInst.Program)
+		adapter, hasAdapter := newInst.HistoryRegistry().Resolve(newInst.Program)
 
-		if adapter != nil {
+		if hasAdapter {
 			turnsToExport := turns[:cp.CanonicalTurnIndex]
 			if err := adapter.Export(context.Background(), turnsToExport, newInst); err != nil {
 				log.Warn("forkfromcheckpoint: failed to export canonical turns", "err", err)

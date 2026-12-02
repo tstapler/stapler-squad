@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/historyregistry"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -16,11 +17,11 @@ type PostExporter interface {
 
 // PortSessionHistory translates and syncs history between Claude Code and Antigravity CLI.
 func PortSessionHistory(ctx context.Context, oldProgram, newProgram string, i *instance.Instance) error {
-	srcAdapter := i.HistoryRegistry().Resolve(oldProgram)
-	dstAdapter := i.HistoryRegistry().Resolve(newProgram)
+	srcAdapter, srcOK := i.HistoryRegistry().Resolve(oldProgram)
+	dstAdapter, dstOK := i.HistoryRegistry().Resolve(newProgram)
 
-	if srcAdapter == nil || dstAdapter == nil {
-		return instance.ErrNoHistoryAdapter
+	if !srcOK || !dstOK {
+		return historyregistry.ErrNoAdapter
 	}
 	if srcAdapter.Name() == dstAdapter.Name() {
 		return nil

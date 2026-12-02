@@ -570,6 +570,14 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier$
+        # session/historyregistry resolves a program to its history adapter; stdlib only, below session/instance.
+        isolate_historyregistry:
+          list-mode: strict
+          files:
+            - "**/session/historyregistry/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
         # session/gitwt is a session's git worktree manager, change watchers and first-time worktree
         # provisioning; it never imports session, session/instance or server.
         isolate_gitwt:

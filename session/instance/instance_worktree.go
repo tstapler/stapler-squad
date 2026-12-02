@@ -374,7 +374,7 @@ func (i *Instance) HasGitWorktree() bool {
 // GetBaseCommitSHA returns the commit SHA this session's branch diverged
 // from, falling back to the directory-mode base SHA when there's no worktree
 // (SessionTypeDirectory, the default session type) — mirrors
-// computeDirDiffStats's HasWorktree()-gated pattern. Returns "" if neither is
+// gitwt.Manager.RefreshDiffStats's (session/gitwt/diffstats.go) HasWorktree()-gated pattern. Returns "" if neither is
 // set yet.
 func (i *Instance) GetBaseCommitSHA() string {
 	if i.gitManager.HasWorktree() {
@@ -414,96 +414,42 @@ func (i *Instance) RefreshDiffStatsIfStale() error {
 	return i.UpdateDiffStats()
 }
 
-// UpdateDiffStats updates the git diff statistics for this instance.
-// Performs I/O (git diff) outside the lock, then updates state under the write lock.
+// UpdateDiffStats refreshes the cached git diff statistics. The git I/O runs in
+// gitwt.Manager.RefreshDiffStats outside i.mu; only the pause transition takes the write lock.
 func (i *Instance) UpdateDiffStats() error {
-	// Read lock for initial state checks
 	i.mu.RLock()
-	if !i.started.Load() {
-		i.gitManager.ClearDiffStats()
-		i.mu.RUnlock()
-		return nil
+	in := gitwt.DiffStatsInput{
+		Started:    i.started.Load(),
+		Paused:     i.Status == domain.Paused,
+		WorkingDir: i.WorkingDir,
 	}
-	if i.Status == domain.Paused {
-		i.mu.RUnlock()
-		return nil
-	}
-	if !i.gitManager.HasWorktree() {
-		dirBase := i.gitManager.GetDirBaseSHA()
-		workingDir := i.WorkingDir
-		if workingDir == "" {
-			workingDir = i.Path
-		}
-		i.mu.RUnlock()
-		if dirBase == "" {
-			return nil
-		}
-		// Directory session with a known base SHA — compute diff outside the lock.
-		stats := computeDirDiffStats(workingDir, dirBase)
-		i.mu.Lock()
-		i.gitManager.SetDiffStats(stats)
-		i.mu.Unlock()
-		return nil
+	if in.WorkingDir == "" {
+		in.WorkingDir = i.Path
 	}
 	i.mu.RUnlock()
 
-	// I/O outside lock: check worktree existence and compute diff
-	stats, needsPause := i.gitManager.ComputeDiffIfReady()
-
-	// Compute "has commits ahead of base" alongside the diff stats, also outside
-	// the lock — AC6 needs this cached on Session so the frontend can disable the
-	// "Create PR" trigger before the user clicks, without a synchronous
-	// DraftPullRequest round trip. Skipped when the worktree needs pausing, same
-	// as diff stats (cleared below in that case).
-	var hasCommits bool
-	if !needsPause {
-		if wt := i.gitManager.GetWorktree(); wt != nil {
-			// bounceMainBranch, not a dynamically-resolved default branch: mirrors
-			// pushAndCreatePR's own HasCommitsAheadOfMain call
-			// (session/backlog_lifecycle_pr.go:564). Resolving the actual default
-			// branch the way DraftPullRequest does
-			// (unfinished.GoGitVCSReader.ResolveDefaultBranch, server/services/prs/pr_creation_service.go)
-			// isn't available from this package: session/unfinished imports
-			// pkg/events, which imports session — an import cycle back into this
-			// file (documented in session/worktree_pr_poller.go). Fails open
-			// (HasCommitsAheadOfMain returns true on error by contract) — ignore
-			// the error and trust the bool.
-			hasCommits, _ = wt.HasCommitsAheadOfMain(instanceMainBranch)
-		}
+	out := i.gitManager.RefreshDiffStats(in)
+	if out.NeedsPause {
+		i.pauseForMissingWorktree()
 	}
+	return out.Err
+}
 
-	// Write lock to update state — keep non-logging work only to minimise hold time.
+// pauseForMissingWorktree moves the session to Paused once its worktree directory is gone.
+func (i *Instance) pauseForMissingWorktree() {
 	i.mu.Lock()
 	var transitionErr error
-	var didTransitionToPaused bool
-	if needsPause {
-		if i.Status != domain.Paused {
-			didTransitionToPaused = true
-			transitionErr = i.transitionTo(context.Background(), domain.Paused)
-		}
-		i.gitManager.ClearDiffStats()
-		i.mu.Unlock()
-		if didTransitionToPaused {
-			log.Warn("worktree directory doesn't exist, marking as paused", "session", i.Title)
-		}
-		if transitionErr != nil {
-			log.Warn("failed to transition to paused", "session", i.Title, "err", transitionErr)
-		}
-		return nil
+	didTransition := i.Status != domain.Paused
+	if didTransition {
+		transitionErr = i.transitionTo(context.Background(), domain.Paused)
 	}
-	if stats != nil && stats.Error != nil {
-		if strings.Contains(stats.Error.Error(), "base commit SHA not set") {
-			i.gitManager.ClearDiffStats()
-			i.mu.Unlock()
-			return nil
-		}
-		i.mu.Unlock()
-		return fmt.Errorf("failed to get diff stats: %w", stats.Error)
-	}
-	i.gitManager.SetDiffStats(stats)
-	i.gitManager.SetHasCommitsAhead(hasCommits)
 	i.mu.Unlock()
-	return nil
+	if didTransition {
+		log.Warn("worktree directory doesn't exist, marking as paused", "session", i.Title)
+	}
+	if transitionErr != nil {
+		log.Warn("failed to transition to paused", "session", i.Title, "err", transitionErr)
+	}
 }
 
 // GetDiffStats returns the current git diff statistics.
@@ -528,24 +474,6 @@ func (i *Instance) SetDirBaseSHA(sha string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.gitManager.SetDirBaseSHA(sha)
-}
-
-// computeDirDiffStats computes diff stats for a directory session — the
-// committed-range equivalent of `git diff baseSHA..HEAD` — via go-git
-// (session/git.DiffContentBetween), avoiding a subshell on this poll-cadence
-// path (see the `prefer-go-git-over-subshells` skill; profiling on
-// 2026-09-02 found subshell ForkLock contention was 77% of all mutex-profile
-// delay). Returns nil on any error (diff is optional/cosmetic).
-func computeDirDiffStats(repoPath, baseSHA string) *git.DiffStats {
-	headSHA, err := git.GetHeadCommitSHA(repoPath)
-	if err != nil {
-		return nil
-	}
-	stats, err := git.DiffContentBetween(repoPath, baseSHA, headSHA)
-	if err != nil {
-		return nil
-	}
-	return stats
 }
 
 // GetWorkingDirectory returns Workspace().ActiveDir. Despite the name it does
@@ -650,10 +578,6 @@ func (i *Instance) populateWorktreeInfoOnLoad() {
 		log.Info("auto-detected github info", "session", i.Title, "owner", i.GitHubOwner, "repo", i.GitHubRepo, "worktree", i.IsWorktree)
 	}
 }
-
-// instanceMainBranch duplicates BounceMainBranch (backlog_shared.go) so Instance
-// code does not depend on the backlog-owned constant; keep the two in sync.
-const instanceMainBranch = "main"
 
 // GitManager returns the instance's git worktree manager. It is an accessor
 // (not a snapshot field) because the manager is a behaviour object.

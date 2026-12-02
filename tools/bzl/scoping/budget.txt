@@ -3,12 +3,12 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9512 imports=57
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=49 loc=11700 imports=50
+session/instance files=49 loc=11473 imports=51
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=3 loc=1369 imports=2
 session/tmux files=32 loc=9095 imports=8
 session/procbackend files=9 loc=2220 imports=10
-session/historyadapters files=10 loc=1863 imports=8
+session/historyadapters files=9 loc=1815 imports=9
 session/webhookstore files=4 loc=583 imports=5
 session/guidancestore files=8 loc=1112 imports=9
 session/flowstore files=8 loc=918 imports=11
@@ -21,7 +21,7 @@ session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
 session/instancestore files=8 loc=1742 imports=11
-session/domain files=52 loc=6209 imports=0
+session/domain files=51 loc=6124 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6358 imports=21
 session/claudectl files=3 loc=1400 imports=9
@@ -53,13 +53,14 @@ session/dialogpresence files=1 loc=149 imports=0
 session/summaries files=8 loc=1539 imports=14
 session/migrations files=9 loc=572 imports=5
 session/cmdexec files=4 loc=1418 imports=4
-session/gitwt files=5 loc=1093 imports=11
+session/gitwt files=6 loc=1196 imports=11
 session/hostclaim files=9 loc=1841 imports=3
 session/ptyio files=6 loc=1254 imports=4
 session/unfinished files=44 loc=8965 imports=16
 session/unfinished/internal/linediff files=6 loc=522 imports=0
 session/unfinished/internal/commitwalk files=6 loc=613 imports=0
-session/ptydiscovery files=1 loc=866 imports=7
+session/ptydiscovery files=2 loc=957 imports=7
+session/historyregistry files=1 loc=55 imports=0
 session/importer files=13 loc=2173 imports=15
 session/itemsources files=8 loc=1731 imports=7
 session/backlog files=13 loc=8148 imports=25

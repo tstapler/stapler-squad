@@ -81,6 +81,7 @@ go_library(
         "//session/gitwt",
         "//session/headless",
         "//session/hibernation",
+        "//session/historyregistry",
         "//session/instance/fields",
         "//session/launch",
         "//session/launchcmd",
