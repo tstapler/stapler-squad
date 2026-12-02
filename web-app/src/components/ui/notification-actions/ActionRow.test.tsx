@@ -158,6 +158,13 @@ describe("ActionRow outcomes", () => {
     await waitFor(() => expect(status()).toBe("Not sent: someone is typing in that session. Retry when they are done."));
   });
 
+  it("NOT_SENT while another answer is being sent uses its own copy", async () => {
+    respondWith(ActionOutcome.NOT_SENT, { detail: "answer_in_flight" });
+    renderRow({ descriptors: makeQuestionDescriptors() });
+    await userEvent.click(screen.getByTestId("action-answer_question-0"));
+    await waitFor(() => expect(status()).toBe("Not sent: another answer to this question is being sent. Retry in a moment."));
+  });
+
   it("SEND_INDETERMINATE hides Retry behind a Retry anyway? confirm and never reads as answered", async () => {
     respondWith(ActionOutcome.SEND_INDETERMINATE);
     renderRow({ descriptors: makeQuestionDescriptors() });

@@ -32,6 +32,16 @@ use_repo(lint_go_deps, lint_x_tools = "org_golang_x_tools")
 # --- S5 (tmux, Story 0.7): hermetic tmux from the release tarball, never the submodule. ---
 # Pin lives in tools/bzl/tmux/PIN; the sha256 here must equal it.
 bazel_dep(name = "rules_foreign_cc", version = "0.17.0")
+
+# The Configure log is a declared output that embeds the output base and sandbox path, so two clean builds
+# differ (tools/bzl/determinism). The patch keeps the log only on failure.
+single_version_override(
+    module_name = "rules_foreign_cc",
+    patch_strip = 1,
+    patches = ["//tools/bzl/tmux:rules_foreign_cc-reproducible-log.patch"],
+    version = "0.17.0",
+)
+
 bazel_dep(name = "libevent", version = "2.1.12-stable.bcr.0")
 bazel_dep(name = "ncurses", version = "6.4.20221231.bcr.15")
 

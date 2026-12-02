@@ -7,6 +7,7 @@ go_library(
         "hidden_question_reply.go",
         "hook_reply.go",
         "pane_reply_core.go",
+        "pane_reply_delivery.go",
         "pane_reply_sequence.go",
         "question_answer_retry.go",
         "question_answer_router.go",
@@ -47,6 +48,7 @@ alias(
 go_test(
     name = "qareply_test",
     srcs = [
+        "attempt_deadline_test.go",
         "helpers_test.go",
         "hidden_question_reply_archived_test.go",
         "hidden_question_reply_test.go",
@@ -56,6 +58,8 @@ go_test(
         "pane_reply_sequence_archived_test.go",
         "pane_reply_sequence_test.go",
         "pane_reply_testdouble_test.go",
+        "question_answer_claim_test.go",
+        "question_answer_concurrent_test.go",
         "question_answer_retry_test.go",
         "question_answer_router_precedence_test.go",
         "question_answer_router_test.go",

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/access"
 )
 
 // maxPackageLevelBodyBytes bounds the request body for the log-level
@@ -57,10 +58,22 @@ func NewLogLevelHandler() *LogLevelHandler { return &LogLevelHandler{} }
 // RegisterRoutes wires the handler into mux.
 func (h *LogLevelHandler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/debug/log-level", h.HandleGet)
-	mux.HandleFunc("POST /api/debug/log-level", h.HandleSet)
+	mux.HandleFunc("POST /api/debug/log-level", requireLocalCaller(h.HandleSet))
 	mux.HandleFunc("GET /api/debug/log-level/packages", h.HandleGetPackages)
-	mux.HandleFunc("POST /api/debug/log-level/packages", h.HandleSetPackage)
-	mux.HandleFunc("DELETE /api/debug/log-level/packages", h.HandleClearPackage)
+	mux.HandleFunc("POST /api/debug/log-level/packages", requireLocalCaller(h.HandleSetPackage))
+	mux.HandleFunc("DELETE /api/debug/log-level/packages", requireLocalCaller(h.HandleClearPackage))
+}
+
+// requireLocalCaller applies the shared local-caller rule used by the other host-affecting
+// writes: a verified local address unless the listener already requires auth. Reads stay open.
+func requireLocalCaller(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, err := access.EvaluateLocalWrite(r.Context(), r.RemoteAddr, access.LocalWriteLocalCaller); err != nil {
+			http.Error(w, "log levels can only be changed from a verified local address", http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
 }
 
 type logLevelResponse struct {
