@@ -43,3 +43,9 @@ func multiplyLinked(info os.FileInfo) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return !ok || st.Nlink > 1
 }
+
+// deviceOf returns the device the file lives on.
+func deviceOf(info os.FileInfo) (uint64, bool) {
+	id, ok := idOf(info)
+	return id.dev, ok
+}

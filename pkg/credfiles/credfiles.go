@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -110,6 +111,10 @@ func Load(home string, skip ...string) *Set {
 func (s *Set) Has(info os.FileInfo) bool {
 	return slices.ContainsFunc(s.locations, func(o os.FileInfo) bool { return os.SameFile(info, o) }) || s.files.HasWithin(info, 0)
 }
+
+// Ready waits at most wait for the files below the credential locations to be known and
+// reports whether they are (exactly, within the walk's budget).
+func (s *Set) Ready(wait time.Duration) bool { return s.files.Ready(wait) }
 
 // Covers reports whether path (resolved) is, or lies below, a credential location.
 func (s *Set) Covers(path string) bool {

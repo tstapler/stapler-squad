@@ -255,6 +255,12 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		return fmt.Errorf("failed to create Claude directory: %w", err)
 	}
 
+	if target.rootInfo == nil {
+		if dir, err := os.Stat(m.claudeDir); err == nil {
+			target.rootInfo = dir // a directory made just now is the one the file is created in
+		}
+	}
+
 	// A plain or new file is replaced in place (0600); a link is kept and its target
 	// written, keeping the target's mode.
 	mode := os.FileMode(0600)
@@ -330,6 +336,15 @@ func hasNeverWritten(rel string) bool {
 // credential file of the home directory (one of the shared credfiles locations), under
 // another name (a symlink or hard link).
 func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo, target string) bool {
+	if m.isSensitiveInfo(info) {
+		return true
+	}
+	return m.home != "" && m.credentials().Covers(target)
+}
+
+// isSensitiveInfo judges an open file by identity: one of claudeDir's hidden files, or a
+// credential file of home (any name it has), whatever its link count is right now.
+func (m *ClaudeConfigManager) isSensitiveInfo(info os.FileInfo) bool {
 	if entries, err := os.ReadDir(m.claudeDir); err == nil {
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.Name(), ".") && sameFileAt(info, filepath.Join(m.claudeDir, entry.Name())) {
@@ -337,11 +352,12 @@ func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo, target string) b
 			}
 		}
 	}
-	if m.home == "" {
-		return false
-	}
+	return m.home != "" && m.credentials().Has(info)
+}
+
+func (m *ClaudeConfigManager) credentials() *credfiles.Set {
 	m.credsOnce.Do(func() { m.creds = credfiles.Load(m.home, ".claude") })
-	return m.creds.Has(info) || m.creds.Covers(target)
+	return m.creds
 }
 
 func sameFileAt(info os.FileInfo, path string) bool {

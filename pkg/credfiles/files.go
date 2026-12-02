@@ -10,48 +10,86 @@ import (
 )
 
 // Files is the set of regular files below some directories. A hard link has no name that
-// points back, so the only way to tell one is to compare file identities; that is only
-// done for files that have another name (link count above one), and the directories are
-// read in the background, once, within a time and entry budget. Until they have been
-// read, or when the budget ran out, a file with several names counts as one of them:
-// the answer fails closed.
+// points back, so the only way to tell one is to compare file identities. The directories
+// are read in the background as soon as the set is made, within a time and entry budget.
+//
+// Until they have been read, or when the budget ran out, a file that has several names (and
+// lives on a device the directories live on) counts as one of them: the answer fails
+// closed for exactly the files that could be links. Once they have been read the answer is
+// exact and does not depend on the link count, so a link made or removed while a file is
+// being opened cannot hide it.
 type Files struct {
-	roots, state []string
-	maxEntries   int
-	maxTime      time.Duration
+	maxEntries int
+	maxTime    time.Duration
+	devices    []uint64 // of the directories; a hard link lives on one of them
 
-	startOnce sync.Once
-	done      chan struct{}
+	done chan struct{}
 	// ids and complete are written before done is closed and only read after.
 	ids      idSet
 	complete bool
 }
 
+// Options bound and steer a walk. The zero value is the production setting.
+type Options struct {
+	MaxEntries int
+	MaxTime    time.Duration
+	// Gate, when set, holds the walk back until it is closed (tests).
+	Gate <-chan struct{}
+}
+
 const (
 	// walkEntries and walkTime bound one walk: well above a large browser profile, far
-	// below anything that would hold a request or a process hostage.
+	// below anything that would hold a process hostage.
 	walkEntries = 3_000_000
 	walkTime    = 45 * time.Second
-	// defaultWait is how long a request waits for a walk it started.
+	// filesTTL is how often a finished walk is refreshed; a refresh never hides what the
+	// finished one knew. After a walk that ran out of budget the next one waits longer,
+	// doubling up to maxBackoff.
+	filesTTL   = time.Minute
+	minBackoff = 2 * time.Minute
+	maxBackoff = 10 * time.Minute
+	// defaultWait is how long a request waits for a walk that is still running.
 	defaultWait = 150 * time.Millisecond
-	filesTTL    = time.Minute
 )
 
 // stateSkip are the directories of the state directory that hold user content (session
 // worktrees, attachments) rather than application state.
 func stateSkip() []string { return []string{"worktrees", "attachments", "uploads"} }
 
-func newFiles(roots, state []string) *Files {
-	return &Files{
-		roots: slices.Clone(roots), state: slices.Clone(state),
-		maxEntries: walkEntries, maxTime: walkTime, done: make(chan struct{}),
+// startFiles makes a set and starts reading its directories.
+func startFiles(roots, state []string, o Options) *Files {
+	f := &Files{maxEntries: o.MaxEntries, maxTime: o.MaxTime, done: make(chan struct{})}
+	if f.maxEntries == 0 {
+		f.maxEntries = walkEntries
 	}
+	if f.maxTime == 0 {
+		f.maxTime = walkTime
+	}
+	for _, d := range slices.Concat(roots, state) {
+		if fi, err := os.Stat(d); err == nil {
+			if dev, ok := deviceOf(fi); ok && !slices.Contains(f.devices, dev) {
+				f.devices = append(f.devices, dev)
+			}
+		}
+	}
+	go func() {
+		if o.Gate != nil {
+			<-o.Gate
+		}
+		f.walkAll(roots, state)
+	}()
+	return f
 }
 
 type cachedFiles struct {
-	files *Files
-	at    time.Time
-	sig   []os.FileInfo
+	cur        *Files
+	sig        []os.FileInfo // identity of the directories
+	startedAt  time.Time
+	refreshing bool
+	backoff    time.Duration
+	roots      []string
+	state      []string
+	opts       Options
 }
 
 var (
@@ -60,57 +98,134 @@ var (
 )
 
 // NewFiles describes the files below roots, and the application files of the state
-// directories (not their session worktrees and attachments). The result is shared for a
-// minute between callers asking for the same directories, as long as each directory is
-// the same one with the same modification time; nothing is read until HasWithin needs it.
-// A file created deeper in a directory, and hard linked, within that minute is not known.
+// directories (not their session worktrees and attachments). The result is shared between
+// callers asking for the same directories, and the directories start being read at once.
+// It stays valid while the directories keep their identity; a finished walk is refreshed in
+// the background (every filesTTL, less often after one that ran out of budget) and the
+// refresh replaces it only when it is done, so nothing is ever hidden while it runs. A file
+// created deeper in a directory, and hard linked, between refreshes is not known.
 func NewFiles(roots []string, state ...string) *Files {
-	key := strings.Join(roots, "\x00") + "\x01" + strings.Join(state, "\x00")
+	return cachedFor(roots, state, Options{})
+}
+
+func cacheKey(roots, state []string) string {
+	return strings.Join(roots, "\x00") + "\x01" + strings.Join(state, "\x00")
+}
+
+func identities(roots, state []string) []os.FileInfo {
 	var sig []os.FileInfo
 	for _, d := range slices.Concat(roots, state) {
 		if fi, err := os.Stat(d); err == nil {
 			sig = append(sig, fi)
 		}
 	}
+	return sig
+}
+
+func sameIdentity(a, b []os.FileInfo) bool {
+	return slices.EqualFunc(a, b, os.SameFile)
+}
+
+func cachedFor(roots, state []string, o Options) *Files {
+	key, sig := cacheKey(roots, state), identities(roots, state)
 	filesMu.Lock()
 	defer filesMu.Unlock()
-	if c := filesCache[key]; c != nil && time.Since(c.at) < filesTTL && sameSignature(c.sig, sig) {
-		return c.files
+	if c := filesCache[key]; c != nil && sameIdentity(c.sig, sig) {
+		if !c.refreshing && time.Since(c.startedAt) >= c.interval() && c.finished() {
+			c.refreshing = true
+			go c.refresh()
+		}
+		return c.cur
 	}
 	for k, old := range filesCache {
-		if time.Since(old.at) > 10*filesTTL {
+		if time.Since(old.startedAt) > 10*maxBackoff {
 			delete(filesCache, k)
 		}
 	}
-	f := newFiles(roots, state)
-	filesCache[key] = &cachedFiles{files: f, at: time.Now(), sig: sig}
-	return f
+	c := &cachedFiles{
+		cur: startFiles(roots, state, o), sig: sig, startedAt: time.Now(),
+		roots: slices.Clone(roots), state: slices.Clone(state), opts: o,
+	}
+	filesCache[key] = c
+	return c.cur
 }
 
-func sameSignature(a, b []os.FileInfo) bool {
-	if len(a) != len(b) {
+func (c *cachedFiles) finished() bool {
+	select {
+	case <-c.cur.done:
+		return true
+	default:
 		return false
 	}
-	for i := range a {
-		if !os.SameFile(a[i], b[i]) || !a[i].ModTime().Equal(b[i].ModTime()) {
-			return false
-		}
+}
+
+// interval is how long the current walk is kept before the next one starts.
+func (c *cachedFiles) interval() time.Duration {
+	if c.finished() && !c.cur.complete {
+		return max(c.backoff, minBackoff)
 	}
-	return true
+	return filesTTL
+}
+
+// refresh reads the directories again and swaps the result in once it is done. A refresh
+// that ran out of budget does not replace a complete result.
+func (c *cachedFiles) refresh() {
+	next := startFiles(c.roots, c.state, c.opts)
+	<-next.done
+	filesMu.Lock()
+	defer filesMu.Unlock()
+	if next.complete || !c.cur.complete {
+		c.cur = next
+	}
+	if next.complete {
+		c.backoff = 0
+	} else {
+		c.backoff = min(max(2*c.backoff, minBackoff), maxBackoff)
+	}
+	c.startedAt = time.Now()
+	c.refreshing = false
+}
+
+// Ready waits at most wait for the walk to finish and reports whether it finished within
+// its budget, so that every answer is exact.
+func (f *Files) Ready(wait time.Duration) bool {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-f.done:
+		return f.complete
+	case <-timer.C:
+		return false
+	}
 }
 
 // Has is HasWithin with the default wait.
 func (f *Files) Has(info os.FileInfo) bool { return f.HasWithin(info, defaultWait) }
 
-// HasWithin reports whether info may be one of the files under another name. A file with
-// one name is not. For a file with several, it starts the walk if it has not started,
-// waits at most wait for it, and says yes when the answer is not known yet or the walk
-// ran out of budget.
+// Contains reports whether info is one of the files, and whether that is known: false,
+// false while the directories are being read or when the walk ran out of budget.
+func (f *Files) Contains(info os.FileInfo) (found, known bool) {
+	if f == nil {
+		return false, true
+	}
+	select {
+	case <-f.done:
+		if f.complete {
+			return f.ids.has(info), true
+		}
+	default:
+	}
+	return false, false
+}
+
+// HasWithin reports whether info may be one of the files under another name, waiting at
+// most wait for a walk that is still running. A file that cannot be a link (another
+// device than the directories) is not. When the answer is not known, a file with several
+// names is.
 func (f *Files) HasWithin(info os.FileInfo, wait time.Duration) bool {
-	if f == nil || !info.Mode().IsRegular() || !multiplyLinked(info) {
+	if f == nil || !info.Mode().IsRegular() || !f.onTheirDevice(info) {
 		return false
 	}
-	f.startOnce.Do(func() { go f.walkAll() })
 	if wait > 0 {
 		timer := time.NewTimer(wait)
 		defer timer.Stop()
@@ -119,22 +234,27 @@ func (f *Files) HasWithin(info os.FileInfo, wait time.Duration) bool {
 		case <-timer.C:
 		}
 	}
-	select {
-	case <-f.done:
-		return !f.complete || f.ids.has(info)
-	default:
-		return true
+	if found, known := f.Contains(info); known {
+		return found
 	}
+	return multiplyLinked(info)
 }
 
-func (f *Files) walkAll() {
+// onTheirDevice reports whether a hard link to one of the files could be info: links
+// stay on one device. Unknown devices count as theirs.
+func (f *Files) onTheirDevice(info os.FileInfo) bool {
+	dev, ok := deviceOf(info)
+	return !ok || len(f.devices) == 0 || slices.Contains(f.devices, dev)
+}
+
+func (f *Files) walkAll(roots, state []string) {
 	defer close(f.done)
 	w := walker{deadline: time.Now().Add(f.maxTime), budget: f.maxEntries, ids: &f.ids}
-	for _, root := range f.roots {
-		w.walk(root, false)
+	for _, root := range roots {
+		w.walk(root, nil)
 	}
-	for _, root := range f.state {
-		w.walk(root, true)
+	for _, root := range state {
+		w.walk(root, stateSkip())
 	}
 	f.complete = !w.exceeded
 }
@@ -147,8 +267,8 @@ type walker struct {
 }
 
 // walk adds the regular files below root (links are not followed) to the set, leaving
-// out the user-content directories of a state directory.
-func (w *walker) walk(root string, state bool) {
+// out the directories named in skip.
+func (w *walker) walk(root string, skip []string) {
 	stack := []string{root}
 	for len(stack) > 0 && !w.exceeded {
 		dir := stack[len(stack)-1]
@@ -164,7 +284,7 @@ func (w *walker) walk(root string, state bool) {
 		for _, e := range entries {
 			switch {
 			case e.IsDir():
-				if !state || !slices.Contains(stateSkip(), e.Name()) {
+				if !slices.Contains(skip, e.Name()) {
 					stack = append(stack, filepath.Join(dir, e.Name()))
 				}
 			case e.Type().IsRegular():

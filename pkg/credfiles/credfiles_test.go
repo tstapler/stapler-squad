@@ -141,7 +141,7 @@ func TestFiles_ShouldFindHardLinksToFilesWithoutALimitOnSizeOrDepth(t *testing.T
 			t.Fatal(err)
 		}
 	}
-	files := newFiles([]string{big, deep}, []string{state})
+	files := startFiles([]string{big, deep}, []string{state}, Options{})
 	for name, src := range map[string]string{
 		"last": filepath.Join(big, "f5199"), "deep": deepFile, "state": stateFile,
 	} {
@@ -181,48 +181,92 @@ func TestFiles_ShouldFailClosedWhenTheWalkIsOverBudgetOrNotDoneYet(t *testing.T)
 		t.Fatal(err)
 	}
 	multi := linked(t, unrelated, filepath.Join(base, "unrelated-copy"))
+	single := mustStat(t, filepath.Join(dir, "f0"))
 
-	over := newFiles([]string{dir}, nil)
-	over.maxEntries = 10
+	over := startFiles([]string{dir}, nil, Options{MaxEntries: 10})
 	if !over.HasWithin(multi, 5*time.Second) || over.complete {
 		t.Error("a walk over its entry budget must refuse files with several names")
 	}
-	timed := newFiles([]string{dir}, nil)
-	timed.maxTime = -time.Second
+	if _, known := over.Contains(single); known {
+		t.Error("a walk over its budget knows nothing")
+	}
+	timed := startFiles([]string{dir}, nil, Options{MaxTime: -time.Second})
 	if !timed.HasWithin(multi, 5*time.Second) || timed.complete {
 		t.Error("a walk over its time budget must refuse files with several names")
 	}
-	whole := newFiles([]string{dir}, nil)
+	whole := startFiles([]string{dir}, nil, Options{})
 	if whole.HasWithin(multi, 5*time.Second) {
 		t.Error("a finished walk must not refuse a file that is not below the directories")
 	}
-	// A caller that does not wait gets the safe answer until the walk is done.
-	fresh := newFiles([]string{dir}, nil)
-	if !fresh.HasWithin(multi, 0) {
-		t.Error("before the walk is known the answer must be refusal")
+	// Once known the answer is exact whatever the link count: a name added or removed while a
+	// file is being opened cannot hide it.
+	if !whole.HasWithin(single, 5*time.Second) {
+		t.Error("a file below the directories must be found even with one name")
 	}
+	gate := make(chan struct{})
+	pending := startFiles([]string{dir}, nil, Options{Gate: gate})
+	if !pending.HasWithin(multi, 0) {
+		t.Error("before the walk is known a file with several names must be refused")
+	}
+	if pending.HasWithin(single, 0) {
+		t.Error("before the walk is known a file with one name is not refused")
+	}
+	close(gate)
 }
 
-// Only a file with another name can be a hard link; the directories are not read for any other.
-func TestFiles_ShouldNotReadTheDirectoriesForAFileWithOneName(t *testing.T) {
+// A refresh never hides what the finished walk knew, and after a walk that ran out of budget
+// the next one waits.
+func TestNewFiles_ShouldKeepTheOldAnswerWhileRefreshingAndBackOffAfterAnExhaustedWalk(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("link counts are not read on Windows")
-	}
 	dir := filepath.Join(t.TempDir(), "cred")
-	treeWithFiles(t, dir, 3)
-	files := newFiles([]string{dir}, nil)
-	fi, err := os.Stat(filepath.Join(dir, "f0"))
-	if err != nil {
-		t.Fatal(err)
+	treeWithFiles(t, dir, 20)
+	file := mustStat(t, filepath.Join(dir, "f1"))
+	first := cachedFor([]string{dir}, nil, Options{})
+	<-first.done
+	key := cacheKey([]string{dir}, nil)
+
+	gate := make(chan struct{})
+	filesMu.Lock()
+	c := filesCache[key]
+	c.startedAt = time.Now().Add(-2 * filesTTL)
+	c.opts.Gate = gate
+	filesMu.Unlock()
+	during := cachedFor([]string{dir}, nil, Options{})
+	if found, known := during.Contains(file); !found || !known {
+		t.Error("a refresh in progress must not hide what was known")
 	}
-	if files.HasWithin(fi, time.Second) {
-		t.Error("a file with one name is not a hard link to anything")
+	close(gate)
+	deadline := time.After(10 * time.Second)
+	for tick := time.NewTicker(5 * time.Millisecond); ; <-tick.C {
+		filesMu.Lock()
+		running := c.refreshing
+		filesMu.Unlock()
+		if !running {
+			tick.Stop()
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("the refresh did not finish")
+		default:
+		}
 	}
-	select {
-	case <-files.done:
-		t.Error("the directories were read")
-	default:
+
+	small := t.TempDir()
+	treeWithFiles(t, small, 20)
+	exhausted := cachedFor([]string{small}, nil, Options{MaxEntries: 5})
+	<-exhausted.done
+	skey := cacheKey([]string{small}, nil)
+	filesMu.Lock()
+	sc := filesCache[skey]
+	sc.startedAt = time.Now().Add(-filesTTL - time.Second) // old enough for a finished walk, not for a backoff
+	filesMu.Unlock()
+	cachedFor([]string{small}, nil, Options{})
+	filesMu.Lock()
+	started := sc.refreshing
+	filesMu.Unlock()
+	if started {
+		t.Error("a walk that ran out of budget must not be repeated at the normal pace")
 	}
 }
 
@@ -284,6 +328,6 @@ func BenchmarkFiles_FirstHasOver20kFiles(b *testing.B) {
 	fi, _ := os.Stat(link)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		newFiles([]string{filepath.Join(base, "profile")}, nil).HasWithin(fi, time.Minute)
+		startFiles([]string{filepath.Join(base, "profile")}, nil, Options{}).HasWithin(fi, time.Minute)
 	}
 }
