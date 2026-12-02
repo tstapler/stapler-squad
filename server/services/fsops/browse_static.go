@@ -1,31 +1,30 @@
 package fsops
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
 
-const (
-	staticTTL        = 2 * time.Second
-	credFilesMaxN    = 5000 // files looked at under the credential directories
-	credFilesMaxDeep = 6    // directory levels below them
-)
+const staticTTL = 2 * time.Second
 
-// homeStatics are the parts of a view that hardly change and cost the most to learn:
-// where the credential locations are, the files inside them, and the links directly
-// under home. They are kept for staticTTL and only reused while home is the same
-// directory with the same modification time.
+// homeStatics are the parts of a view that cost the most to learn and hardly change:
+// the links directly under home and the files inside the credential directories. They
+// are kept for staticTTL and reused only while home and every credential directory are
+// the same directories with the same modification time. The credential locations
+// themselves are resolved on every request.
 type homeStatics struct {
-	at          time.Time
-	home        os.FileInfo
-	creds       []entry
-	linkNames   []string
-	filesOnce   sync.Once
-	credFileSet []os.FileInfo
+	at        time.Time
+	home      os.FileInfo
+	linkNames []string
+	credDirs  []entry
+
+	filesOnce sync.Once
+	files     []os.FileInfo
 }
 
 var (
@@ -33,13 +32,31 @@ var (
 	staticsCache = map[string]*homeStatics{} //nolint:gochecknoglobals
 )
 
+// resolveCreds describes the credential locations of home that exist, for the request.
+func (v *view) resolveCreds(rawHome string, home entry) []entry {
+	var out []entry
+	for _, c := range credfiles.Paths {
+		for _, base := range []string{filepath.Clean(rawHome), home.path} {
+			if e, ok := v.resolveEntry(filepath.Join(base, filepath.FromSlash(c))); ok && !sameAsAny(e.info, out) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
 // loadStatics returns the statics for home, from the cache while it is fresh and valid.
 func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
+	var dirs []entry
+	for _, c := range v.creds {
+		if c.info.IsDir() {
+			dirs = append(dirs, c)
+		}
+	}
 	key := rawHome + "\x00" + home.path
 	staticsMu.Lock()
 	defer staticsMu.Unlock()
-	if s := staticsCache[key]; s != nil && time.Since(s.at) < staticTTL &&
-		os.SameFile(s.home, home.info) && s.home.ModTime().Equal(home.info.ModTime()) {
+	if s := staticsCache[key]; s != nil && s.validFor(home, dirs) {
 		return s
 	}
 	for k, old := range staticsCache { // forget homes nobody has asked about in a while
@@ -47,14 +64,7 @@ func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
 			delete(staticsCache, k)
 		}
 	}
-	s := &homeStatics{at: time.Now(), home: home.info}
-	for _, c := range credentialPaths {
-		for _, base := range []string{filepath.Clean(rawHome), home.path} {
-			if e, ok := v.resolveEntry(filepath.Join(base, filepath.FromSlash(c))); ok {
-				s.creds = append(s.creds, e)
-			}
-		}
-	}
+	s := &homeStatics{at: time.Now(), home: home.info, credDirs: dirs}
 	if entries, err := os.ReadDir(home.path); err == nil {
 		for _, de := range entries {
 			if de.Type()&os.ModeSymlink != 0 && !strings.HasPrefix(de.Name(), ".") {
@@ -66,34 +76,28 @@ func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
 	return s
 }
 
+func (s *homeStatics) validFor(home entry, dirs []entry) bool {
+	if time.Since(s.at) >= staticTTL || !os.SameFile(s.home, home.info) || !s.home.ModTime().Equal(home.info.ModTime()) ||
+		len(dirs) != len(s.credDirs) {
+		return false
+	}
+	for i, d := range dirs {
+		if !os.SameFile(d.info, s.credDirs[i].info) || !d.info.ModTime().Equal(s.credDirs[i].info.ModTime()) {
+			return false
+		}
+	}
+	return true
+}
+
 // credentialFiles are the regular files below the credential directories, for the hard
-// link check; the walk is bounded in depth and in count, and does not follow links.
+// link check. Each directory has its own budget and shallow files come first.
 func (s *homeStatics) credentialFiles() []os.FileInfo {
 	s.filesOnce.Do(func() {
-		seen := 0
-		for _, c := range s.creds {
-			if !c.info.IsDir() {
-				continue
-			}
-			_ = filepath.WalkDir(c.path, func(path string, d fs.DirEntry, err error) error {
-				if err != nil {
-					return nil
-				}
-				if rel, relErr := filepath.Rel(c.path, path); relErr == nil && strings.Count(rel, string(filepath.Separator)) >= credFilesMaxDeep {
-					return filepath.SkipDir
-				}
-				if !d.Type().IsRegular() {
-					return nil
-				}
-				if seen++; seen > credFilesMaxN {
-					return filepath.SkipAll
-				}
-				if fi, statErr := d.Info(); statErr == nil {
-					s.credFileSet = append(s.credFileSet, fi)
-				}
-				return nil
-			})
+		paths := make([]string, len(s.credDirs))
+		for i, d := range s.credDirs {
+			paths[i] = d.path
 		}
+		s.files = credfiles.Walk(paths, credfiles.DefaultWalk)
 	})
-	return s.credFileSet
+	return s.files
 }

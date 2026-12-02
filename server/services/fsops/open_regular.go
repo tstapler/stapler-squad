@@ -50,6 +50,9 @@ func (b BrowsedPath) OpenFile() (*os.File, os.FileInfo, error) {
 	if b.info == nil {
 		return nil, nil, os.ErrNotExist
 	}
+	if !b.info.Mode().IsRegular() {
+		return nil, nil, ErrNotRegular
+	}
 	root, err := b.openRoot()
 	if err != nil {
 		return nil, nil, err

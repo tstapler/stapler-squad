@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -62,4 +64,25 @@ func TestLocalFileService_ShouldNeverReadThroughADirectorySwappedForALink(t *tes
 		}
 	}
 	_ = fsops.ErrNotBrowsable // the policy under test lives in fsops
+}
+
+// A FIFO inside an allowed root is neither listed nor served, and asking never waits on it.
+func TestLocalFileService_ShouldAnswerAtOnceForAFifo(t *testing.T) {
+	root := t.TempDir()
+	pipe := filepath.Join(root, "pipe")
+	require.NoError(t, syscall.Mkfifo(pipe, 0o600))
+	svc, _ := confinedService(t, root)
+
+	codes := make(chan [2]int, 1)
+	go func() {
+		listed, _ := list(svc, pipe)
+		codes <- [2]int{listed.Code, serve(svc, pipe).Code}
+	}()
+	select {
+	case got := <-codes:
+		require.Equal(t, http.StatusBadRequest, got[0], "list")
+		require.Equal(t, http.StatusForbidden, got[1], "serve")
+	case <-time.After(3 * time.Second):
+		t.Fatal("the request waited on the FIFO")
+	}
 }

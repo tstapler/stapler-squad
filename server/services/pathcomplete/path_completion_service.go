@@ -162,6 +162,13 @@ func (p *PathCompletionService) ListPathCompletions(
 			PathExists:    pathExists,
 		}), nil
 	}
+	if !listed.IsDir() {
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
+			BaseDir:       baseDir,
+			BaseDirExists: false,
+			PathExists:    pathExists,
+		}), nil
+	}
 	realDir, show := listed.Dir, listed.Show
 
 	// Capture directory mtime from the already-computed baseDirInfo for cache keying.

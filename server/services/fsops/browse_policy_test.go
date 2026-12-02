@@ -150,5 +150,6 @@ func TestBrowsePolicyListing_ShouldHideClosedEntriesDirectlyUnderHome(t *testing
 	}
 	listed, err = b.policy().Listing(b.at("home/u/code"))
 	require.NoError(t, err)
-	assert.True(t, listed.Show(".env"), "only home itself filters")
+	assert.True(t, listed.Show(".config"), "only home itself closes dot entries")
+	assert.False(t, listed.Show(".env"), "secret names are hidden everywhere, as they are refused everywhere")
 }

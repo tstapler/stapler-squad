@@ -1,31 +1,13 @@
 package fsops
 
 import (
+	"os/user"
+	"path/filepath"
 	"slices"
 	"strings"
-	"unicode"
+
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
-
-// credentialPaths are home-relative locations that are never browsable, session
-// roots included. Files are matched by identity (os.SameFile), so a link or hard link
-// to one is refused too and letter case on a case-insensitive volume does not matter.
-var credentialPaths = []string{
-	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials",
-	".npmrc", ".pypirc", ".password-store", ".claude", ".claude.json", ".codex", ".gemini",
-	".vault-token", ".pgpass", ".my.cnf", ".terraform.d", ".terraformrc", ".m2/settings.xml",
-	".cargo/credentials", ".cargo/credentials.toml", ".bash_history", ".zsh_history",
-	".python_history", ".psql_history", ".mysql_history", ".node_repl_history",
-	".config/gcloud", ".config/gh", ".config/op", ".config/1Password", ".config/rclone",
-	".config/sops", ".config/opencode", ".config/google-chrome", ".config/chromium",
-	".mozilla", ".local/share/keyrings", "Library/Keychains",
-}
-
-// credentialNames are file names that hold secrets wherever they are found (a session
-// root, a dotfiles repository), compared after foldName.
-var credentialNames = []string{
-	".npmrc", ".pypirc", ".netrc", ".git-credentials", ".envrc", "credentials",
-	"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519",
-}
 
 // homeDotAllowed are the dot entries directly under home that may be browsed; every
 // other one is closed.
@@ -50,39 +32,19 @@ var (
 	defaultUserTrees = []string{"/home", "/Users"}
 )
 
-// foldName reduces a file name the way the file systems that treat several spellings
-// as one do: case, invisible format characters, an alternate-data-stream suffix and
-// trailing dots and spaces do not tell names apart.
-func foldName(name string) string {
-	var b strings.Builder
-	for _, r := range name {
-		if unicode.Is(unicode.Cf, r) {
-			continue
-		}
-		b.WriteRune(unicode.ToLower(r))
+// removableMediaTrees are the mount points of the current user's removable and external
+// disks (udisks, desktop automounters). They sit under /run or /media, which are system
+// or shared areas, and are exempt from both the system-tree refusal and the ownership
+// rule, since the file systems on them (NTFS, exFAT, SMB, NFS) often report another owner.
+func removableMediaTrees() []string {
+	u, err := user.Current()
+	if err != nil || u.Username == "" || strings.ContainsAny(u.Username, `/\`) {
+		return nil
 	}
-	folded := b.String()
-	if i := strings.IndexByte(folded, ':'); i >= 0 {
-		folded = folded[:i]
+	return []string{
+		filepath.Join("/run/media", u.Username),
+		filepath.Join("/media", u.Username),
 	}
-	return strings.TrimRight(folded, ". ")
-}
-
-// isEnvName reports whether the (folded) name is an environment file: .env, .env.local, prod.env.
-func isEnvName(folded string) bool {
-	return folded == ".env" || strings.HasPrefix(folded, ".env.") || strings.HasSuffix(folded, ".env")
-}
-
-// secretName reports whether a path whose components are comps names a secret file:
-// an environment file anywhere along it, or a credential file name at its end.
-func secretName(comps []string) bool {
-	for i, comp := range comps {
-		folded := foldName(comp)
-		if isEnvName(folded) || (i == len(comps)-1 && slices.Contains(credentialNames, folded)) {
-			return true
-		}
-	}
-	return false
 }
 
 // homeEntryClosed reports whether the first entry under home (comps are the
@@ -93,9 +55,9 @@ func homeEntryClosed(comps []string) bool {
 	}
 	folded := make([]string, len(comps))
 	for i, c := range comps {
-		folded[i] = foldName(c)
+		folded[i] = credfiles.Fold(c)
 	}
-	if slices.ContainsFunc(homeClosedNames, func(n string) bool { return foldName(n) == folded[0] }) {
+	if slices.ContainsFunc(homeClosedNames, func(n string) bool { return credfiles.Fold(n) == folded[0] }) {
 		return true
 	}
 	if !strings.HasPrefix(folded[0], ".") {

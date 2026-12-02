@@ -217,6 +217,8 @@ func writeBrowseError(w http.ResponseWriter, path, notFound string, err error) {
 	switch {
 	case errors.Is(err, fsops.ErrNotBrowsable):
 		http.Error(w, fsops.ErrNotBrowsable.Error(), http.StatusForbidden)
+	case errors.Is(err, fsops.ErrNotDir), errors.Is(err, syscall.ENOTDIR):
+		http.Error(w, "not a directory", http.StatusBadRequest)
 	case errors.Is(err, fsops.ErrNotRegular), errors.Is(err, syscall.ELOOP):
 		http.Error(w, "not a regular file", http.StatusForbidden)
 	case errors.Is(err, os.ErrNotExist):

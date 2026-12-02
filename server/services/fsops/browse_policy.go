@@ -6,7 +6,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
+
+// maxBrowsePath is the longest path looked at; longer ones cannot exist on the systems supported.
+const maxBrowsePath = 4096
+
+// ErrNotDir is returned when a directory was asked for and something else is there.
+var ErrNotDir = errors.New("not a directory")
 
 // ErrNotBrowsable is returned for a host path outside the areas the UI may browse.
 var ErrNotBrowsable = errors.New("path is outside the browsable directories")
@@ -28,10 +37,30 @@ type BrowsePolicy struct {
 	Roots func() []string
 	// PrivateDirs are application state directories, closed except for Roots inside them.
 	PrivateDirs []string
+	// ExtraRoots returns more allowed directories that need no ownership by the current
+	// user (a mount of a file system without Unix owners). The default reads the
+	// STAPLER_SQUAD_BROWSE_ROOTS environment variable, a list of directories separated by
+	// the OS path-list separator. System directories and credential locations stay refused.
+	ExtraRoots func() []string
 
 	// Set by tests.
 	userTrees []string
 	owned     func(os.FileInfo) bool
+	system    []string
+	media     []string
+}
+
+// extraRootsEnv names the environment variable behind the default BrowsePolicy.ExtraRoots.
+const extraRootsEnv = "STAPLER_SQUAD_BROWSE_ROOTS"
+
+func envExtraRoots() []string {
+	var out []string
+	for _, r := range filepath.SplitList(os.Getenv(extraRootsEnv)) {
+		if r != "" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // BrowsedPath is an allowed path, symlinks resolved, as a root and a relative part,
@@ -60,11 +89,18 @@ type ListedDir struct {
 	info   os.FileInfo
 }
 
-// Open opens the directory that was decided on, for reading its entries. It is
-// refused when what is found there now is not that directory.
+// IsDir reports whether what the policy decided on is a directory.
+func (d ListedDir) IsDir() bool { return d.info != nil && d.info.IsDir() }
+
+// Open opens the directory that was decided on, for reading its entries. Only a
+// directory is opened, without waiting on anything else that has taken its place, and
+// it is refused when what is found there now is not that same directory.
 func (d ListedDir) Open() (*os.File, error) {
 	if d.info == nil {
 		return nil, os.ErrNotExist
+	}
+	if !d.info.IsDir() {
+		return nil, ErrNotDir
 	}
 	var f *os.File
 	var err error
@@ -93,7 +129,7 @@ func (d ListedDir) openInside() (*os.File, error) {
 	if rel == "" {
 		rel = "."
 	}
-	return root.Open(rel)
+	return root.OpenFile(rel, os.O_RDONLY|openDirFlags, 0)
 }
 
 // Resolve returns where path really is, or ErrNotBrowsable. path may not exist yet
@@ -130,6 +166,8 @@ type view struct {
 	targetAnc            []os.FileInfo
 	userTrees            []string
 	owned                func(os.FileInfo) bool
+	system, media        []string
+	creds                []entry // the credential locations that exist
 }
 
 func newView(p BrowsePolicy) (*view, error) {
@@ -141,7 +179,13 @@ func newView(p BrowsePolicy) (*view, error) {
 		}
 		rawHome = h
 	}
-	v := &view{stats: map[string]os.FileInfo{}, userTrees: p.userTrees, owned: p.owned}
+	v := &view{stats: map[string]os.FileInfo{}, userTrees: p.userTrees, owned: p.owned, system: p.system, media: p.media}
+	if v.system == nil {
+		v.system = systemTrees
+	}
+	if v.media == nil {
+		v.media = removableMediaTrees()
+	}
 	if v.userTrees == nil {
 		v.userTrees = defaultUserTrees
 	}
@@ -153,6 +197,7 @@ func newView(p BrowsePolicy) (*view, error) {
 		return nil, fmt.Errorf("home directory %q is unavailable", rawHome)
 	}
 	v.home = []entry{home}
+	v.creds = v.resolveCreds(rawHome, home)
 	v.statics = v.loadStatics(rawHome, home)
 	for _, d := range append([]string{filepath.Join(home.path, stateDirName)}, p.PrivateDirs...) {
 		if e, ok := v.resolveEntry(filepath.Clean(d)); ok {
@@ -163,6 +208,13 @@ func newView(p BrowsePolicy) (*view, error) {
 		for _, r := range p.Roots() {
 			v.addRoot(r)
 		}
+	}
+	extra := p.ExtraRoots
+	if extra == nil {
+		extra = envExtraRoots
+	}
+	for _, r := range extra() {
+		v.addRoot(r)
 	}
 	v.addHomeLinkTargets(home)
 	for _, t := range append([]entry{home}, v.roots...) {
@@ -250,7 +302,10 @@ func (v *view) acceptRoot(e entry) {
 
 func (v *view) systemRoot(e entry) bool {
 	anc := v.ancestors(e.path)
-	for _, tree := range systemTrees {
+	if v.underMedia(e) {
+		return false
+	}
+	for _, tree := range v.system {
 		if fi := v.stat(tree); fi != nil && indexOf(anc, fi) >= 0 {
 			return true
 		}
@@ -272,11 +327,38 @@ func (v *view) addHomeLinkTargets(home entry) {
 		if !ok || indexOf(v.ancestors(e.path), home.info) >= 0 { // inside home: judged by the home rules
 			continue
 		}
-		if !v.owned(e.info) || v.inUserTrees(e) {
+		if !v.ownedOrMounted(e) || v.inUserTrees(e) {
 			continue
 		}
 		v.acceptRoot(e)
 	}
+}
+
+// underMedia reports whether e is below a mount point of the current user's removable media.
+func (v *view) underMedia(e entry) bool {
+	anc := v.ancestors(e.path)
+	for _, tree := range v.media {
+		if fi := v.stat(tree); fi != nil && indexOf(anc, fi) >= 0 && !os.SameFile(fi, e.info) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownedOrMounted accepts a directory of the current user, and one on the user's
+// removable media or under /mnt that the user may write to: the file systems there often
+// report another owner. Anything else is covered by ExtraRoots.
+func (v *view) ownedOrMounted(e entry) bool {
+	if v.owned(e.info) {
+		return true
+	}
+	if v.underMedia(e) {
+		return writableByCurrentUser(e.path)
+	}
+	if fi := v.stat("/mnt"); fi != nil && indexOf(v.ancestors(e.path), fi) >= 0 && !os.SameFile(fi, e.info) {
+		return writableByCurrentUser(e.path)
+	}
+	return false
 }
 
 func (v *view) inUserTrees(e entry) bool {
@@ -293,11 +375,11 @@ func (v *view) inUserTrees(e entry) bool {
 // (itself, a link or hard link to one), or real is named like a secret file.
 func (v *view) denied(real string, anc []entry) bool {
 	for _, a := range anc {
-		if sameAsAny(a.info, v.statics.creds) {
+		if sameAsAny(a.info, v.creds) {
 			return true
 		}
 	}
-	if secretName(splitPathParts(real)) {
+	if credfiles.SecretName(splitPathParts(real)) {
 		return true
 	}
 	if n := len(anc); n > 0 && anc[n-1].path == real && anc[n-1].info.Mode().IsRegular() {
@@ -312,7 +394,8 @@ func (v *view) denied(real string, anc []entry) bool {
 
 // clean requires an absolute path without ".." and resolves its links.
 func (v *view) clean(path string) (string, error) {
-	if !filepath.IsAbs(path) || slices.Contains(splitPathParts(path), "..") {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) || len(path) > maxBrowsePath ||
+		slices.Contains(splitPathParts(path), "..") {
 		return "", ErrNotBrowsable
 	}
 	return resolveLinks(osLinks{}, path)
@@ -385,11 +468,22 @@ func (v *view) listing(dir string) (ListedDir, error) {
 	return ListedDir{Dir: resolved, Show: show, info: anc[len(anc)-1].info}, nil
 }
 
-// showUnder filters what a listing of dir shows: the closed entries directly under
-// home stay out of sight.
+// showUnder filters what a listing of dir shows: credential locations and files named
+// like secrets stay out of sight wherever the directory is, and so do the closed
+// entries directly under home.
 func (v *view) showUnder(dir string) func(string) bool {
-	if fi := v.stat(dir); fi == nil || !os.SameFile(fi, v.home[0].info) {
-		return func(string) bool { return true }
+	atHome := false
+	if fi := v.stat(dir); fi != nil && os.SameFile(fi, v.home[0].info) {
+		atHome = true
 	}
-	return func(name string) bool { return !homeEntryClosed([]string{name}) }
+	return func(name string) bool {
+		if atHome && homeEntryClosed([]string{name}) {
+			return false
+		}
+		if credfiles.SecretName([]string{name}) {
+			return false
+		}
+		fi := v.stat(filepath.Join(dir, name))
+		return fi == nil || !sameAsAny(fi, v.creds)
+	}
 }

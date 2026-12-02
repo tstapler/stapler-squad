@@ -2,6 +2,7 @@ package fsops
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -48,6 +49,9 @@ func resolveLinks(fsys linkFS, path string) (string, error) {
 					return "", ErrNotBrowsable
 				}
 				return filepath.Join(append([]string{next}, pending...)...), nil
+			}
+			if errors.Is(err, syscall.ENAMETOOLONG) || errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ELOOP) {
+				return "", fmt.Errorf("%w: %v", ErrNotBrowsable, err)
 			}
 			return "", err
 		}
