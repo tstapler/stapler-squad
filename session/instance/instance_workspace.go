@@ -320,7 +320,7 @@ func (i *Instance) switchWorktree(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 
 	// Try to create GitWorktree wrapper for compatibility
 	if gitWt, err := git.NewGitWorktreeFromExisting(targetWorktree.Path, i.Title); err == nil {
-		i.gitManager.Worktree = gitWt
+		i.gitManager.SetWorktree(gitWt)
 	}
 
 	result.ChangesHandled = "worktree switch (changes remain in original worktree)"
@@ -339,7 +339,7 @@ func (i *Instance) changeDirectory(newDir string) error {
 		// Relative to current working directory
 		basePath := i.getRepoPath()
 		if basePath == "" {
-			basePath = i.Path
+			basePath = i.GetPath()
 		}
 		absPath, err = filepath.Abs(filepath.Join(basePath, newDir))
 		if err != nil {
@@ -387,7 +387,8 @@ func (i *Instance) validatePathSecurity(targetPath string) error {
 	if repoRoot == "" {
 		repoRoot = i.GetPath()
 	}
-	return workspacequery.ValidatePath(targetPath, repoRoot)
+	homeDir, _ := os.UserHomeDir()
+	return workspacequery.ValidatePath(targetPath, repoRoot, homeDir)
 }
 
 // getRepoPath returns the repository root path for the session. It reads the published snapshot

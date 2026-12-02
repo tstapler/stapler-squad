@@ -70,9 +70,10 @@ type WorktreeTarget struct {
 	IsCurrent  bool
 }
 
-// ValidatePath rejects a relative path that climbs out of the user's home directory with "..".
-// A path outside repoRoot only logs a warning, because users may navigate freely.
-func ValidatePath(targetPath, repoRoot string) error {
+// ValidatePath rejects a relative path that climbs out of homeDir with "..". An empty homeDir
+// disables that check. A path outside repoRoot only logs a warning, because users may navigate
+// freely.
+func ValidatePath(targetPath, repoRoot, homeDir string) error {
 	absPath, err := filepath.Abs(filepath.Clean(targetPath))
 	if err != nil {
 		return fmt.Errorf("failed to resolve path: %w", err)
@@ -85,7 +86,6 @@ func ValidatePath(targetPath, repoRoot string) error {
 		log.Warn("path is outside repository root", "path", absPath, "repo", absRepo)
 	}
 	if strings.Contains(targetPath, "..") && !filepath.IsAbs(targetPath) {
-		homeDir, _ := os.UserHomeDir()
 		if homeDir != "" && !strings.HasPrefix(absPath, homeDir) {
 			return fmt.Errorf("path traversal outside home directory not allowed: %s", targetPath)
 		}

@@ -164,7 +164,7 @@ func (i *Instance) WithReviewQueueForTest(q *queue.ReviewQueue) *Instance {
 
 // WithWorktreeForTest sets the git worktree (nil for a directory session) and returns i, for seeding a struct literal inline.
 func (i *Instance) WithWorktreeForTest(w *git.GitWorktree) *Instance {
-	i.gitManager.Worktree = w
+	i.gitManager.SetWorktree(w)
 	return i
 }
 
