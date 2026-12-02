@@ -210,6 +210,9 @@ func (h *Handler) CreateSession(
 	if requiresExplicitPath(req.Msg) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 	}
+	if err := instancepkg.RejectReservedCreation(ctx, req.Msg.Tags, req.Msg.WorkflowId); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 
 	// Diagnostic-only: log the wire-level request shape so a future isolation-bug
 	// report doesn't need a fresh repro to see what the server actually received

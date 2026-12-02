@@ -200,7 +200,8 @@ func (c *createChar) destroy(id string) {
 }
 
 func (c *createChar) create(msg *sessionv1.CreateSessionRequest) (*connect.Response[sessionv1.CreateSessionResponse], error) {
-	return c.svc.CreateSession(context.Background(), connect.NewRequest(msg))
+	// A workflow run reaches CreateSession from the server, which may set a workflow id.
+	return c.svc.CreateSession(instance.WithServerOrigin(context.Background()), connect.NewRequest(msg))
 }
 
 func (c *createChar) rejections() {
