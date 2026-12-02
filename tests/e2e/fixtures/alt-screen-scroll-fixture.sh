@@ -6,11 +6,11 @@
 # implementation/validation.md).
 #
 # Enters the terminal alt-screen buffer (DECSET 1049, required by
-# session/scroll_gate.go's AppScrollGate), prints the golden "before" fixture
+# session/scrollfwd/gate.go's AppScrollGate), prints the golden "before" fixture
 # verbatim, then on receiving the xterm PageUp sequence -- ESC [ 5 ~, i.e.
 # session/gesture_forward_strategy.go's pageUpBytes -- redraws with the golden
 # "after" fixture. Every subsequent PageUp redraws the SAME "after" content
-# again (byte-identical), which is how session/instance_scroll_forward.go
+# again (byte-identical), which is how session/scrollfwd/forward.go
 # computes ScrollForwardOutcome_AT_TOP (before/after byte-identical) -- so one
 # press yields DELIVERED and the next yields AT_TOP, matching a real Claude
 # Code session hitting the top of its transcript.
@@ -20,11 +20,11 @@ set -u
 # `claude`-named symlink so session/instance_tmux.go's isClaude basename
 # match resolves it) via readlink -f, not just dirname "$0" -- otherwise
 # SCRIPT_DIR would be the symlink's own directory (an ephemeral tmp dir with
-# no session/instance/testdata sibling) instead of this file's real location.
+# no session/scrollfwd/testdata sibling) instead of this file's real location.
 REAL_SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 SCRIPT_DIR="$(cd "$(dirname "$REAL_SELF")" && pwd)"
-BEFORE_FILE="$SCRIPT_DIR/../../../session/instance/testdata/scroll_forward_claude_before.txt"
-AFTER_FILE="$SCRIPT_DIR/../../../session/instance/testdata/scroll_forward_claude_after.txt"
+BEFORE_FILE="$SCRIPT_DIR/../../../session/scrollfwd/testdata/scroll_forward_claude_before.txt"
+AFTER_FILE="$SCRIPT_DIR/../../../session/scrollfwd/testdata/scroll_forward_claude_after.txt"
 # A moved golden file would otherwise only show up as an empty pane in the browser.
 if [ ! -r "$BEFORE_FILE" ] || [ ! -r "$AFTER_FILE" ]; then
   echo "alt-screen fixture: golden files not found under $SCRIPT_DIR"
@@ -112,7 +112,7 @@ release_lock() {
 # before this loop finishes), so a scroll-forward gesture fired shortly
 # after it resolves could have its keystroke bytes sit unconsumed in the
 # pty's input buffer for that whole window. Meanwhile
-# session/instance_scroll_forward.go's waitForRedrawQuiescence -- which only
+# session/scrollfwd/forward.go's waitForRedrawQuiescence -- which only
 # checks "are two 150ms-apart polls byte-identical", with no way to know
 # whether the pane has actually responded to the keystroke it just sent --
 # could observe two consecutive polls of this same loop's own byte-identical

@@ -1,4 +1,4 @@
-package instance
+package scrollfwd
 
 // ScrollDirection identifies which way a forwarded scroll gesture moves the
 // underlying CLI's transcript.

@@ -177,8 +177,9 @@ func TestExtractDomainsFromCommand_should_OnlyStaySilent_When_EveryProgramIsKnow
 	seps := []string{" && ", " ; ", " | ", " || ", "\n"}
 	rng := rand.New(rand.NewSource(5))
 	for range 4000 {
-		var parts []string
-		for range 1 + rng.Intn(3) {
+		count := 1 + rng.Intn(3)
+		parts := make([]string, 0, count)
+		for range count {
 			parts = append(parts, programs[rng.Intn(len(programs))]+" "+args[rng.Intn(len(args))])
 		}
 		silentOnlyForKnownPrograms(t, strings.Join(parts, seps[rng.Intn(len(seps))]))
