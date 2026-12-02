@@ -115,7 +115,7 @@ func gatherStallEvidence(inst *instance.Instance, idle, budget time.Duration) st
 		Autonomous:       isAutonomousSession(inst),
 		Status:           status,
 		ControllerActive: controllerActive,
-		PaneAlive:        inst.HasLivePaneNoCache(),
+		PaneAlive:        inst.Terminal().HasLivePaneNoCache(),
 		Idle:             idle,
 		Budget:           budget,
 	}

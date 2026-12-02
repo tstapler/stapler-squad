@@ -204,7 +204,7 @@ func TestHandleCurrentPaneRequest_should_SendRedraw_ThroughRealInstance(t *testi
 	pane := &paneFake{redraw: testRedraw, redrawAlt: true, redrawOK: true, text: testText}
 	inst := firstPaintInstance(t, pane)
 
-	out, err := handleCurrentPaneRequest(context.Background(), "s", inst, &sessionv1.CurrentPaneRequest{}, ResyncOptions{Writer: testWriter()})
+	out, err := handleCurrentPaneRequest(context.Background(), "s", inst.Terminal(), &sessionv1.CurrentPaneRequest{}, ResyncOptions{Writer: testWriter()})
 
 	require.NoError(t, err)
 	assert.Equal(t, testRedraw, string(out.Data))

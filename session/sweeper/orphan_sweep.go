@@ -78,7 +78,7 @@ func ReconcileOrphanedTmuxSessions(instances []*instance.Instance, minAge time.D
 func controlModeSessionsOn(instances []*instance.Instance, socket string) []*tmux.TmuxSession {
 	var out []*tmux.TmuxSession
 	for _, inst := range instances {
-		if ts := inst.GetTmuxSession(); ts != nil && ts.ServerSocket() == socket {
+		if ts := inst.Terminal().GetTmuxSession(); ts != nil && ts.ServerSocket() == socket {
 			out = append(out, ts)
 		}
 	}

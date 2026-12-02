@@ -119,7 +119,7 @@ func TestInstance_PreviewContext_ReturnsCtxErrDirectlyOnCancellation(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	content, err := inst.PreviewContext(ctx)
+	content, err := inst.Terminal().PreviewContext(ctx)
 	if content != "" {
 		t.Fatalf("expected empty content on cancellation, got: %q", content)
 	}
@@ -145,7 +145,7 @@ func TestInstance_PreviewContext_FallsBackToPreviewOnGenuineCaptureError(t *test
 	ctrl.SetPTYAccessForTest(pa)
 	inst.SetControllerForTest(ctrl)
 
-	content, err := inst.PreviewContext(context.Background())
+	content, err := inst.Terminal().PreviewContext(context.Background())
 	if err != nil {
 		t.Fatalf("PreviewContext() error: %v", err)
 	}
