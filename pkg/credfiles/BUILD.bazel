@@ -5,6 +5,7 @@ go_library(
     name = "credfiles",
     srcs = [
         "credfiles.go",
+        "files.go",
         "idset_unix.go",
         "idset_windows.go",
         "names.go",
@@ -23,4 +24,11 @@ go_test(
     name = "credfiles_test",
     srcs = ["credfiles_test.go"],
     embed = [":credfiles"],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = ["//tools/bzl/scandata:__pkg__"],
 )

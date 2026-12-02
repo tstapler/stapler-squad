@@ -5,6 +5,7 @@ package workspacedb
 import (
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -38,5 +39,43 @@ func TestMergeDatabase_ShouldNotWaitOnAPipeAndShouldNotTakeADatabaseFromAWorktre
 		assert.Equal(t, connect.CodeInvalidArgument, got[1], "database inside a session worktree")
 	case <-time.After(5 * time.Second):
 		t.Fatal("the merge waited on the pipe")
+	}
+}
+
+// A database name flipped between a regular file and a named pipe, after the check and before
+// the open, never makes the open wait.
+func TestOpenRegularFile_ShouldNeverWaitOnAPipeSwappedInAfterTheCheck(t *testing.T) {
+	t.Parallel()
+	name := filepath.Join(t.TempDir(), "sessions.db")
+	require.NoError(t, os.WriteFile(name, []byte("x"), 0o600))
+	var stop atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for !stop.Load() {
+			if os.Remove(name) == nil && syscall.Mkfifo(name, 0o600) == nil {
+				_ = os.Remove(name)
+			}
+			_ = os.WriteFile(name, []byte("x"), 0o600)
+		}
+	}()
+	defer func() { stop.Store(true); <-done }()
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for i := 0; i < 3000; i++ {
+			if f, err := openRegularFile(name); err == nil {
+				info, statErr := f.Stat()
+				assert.NoError(t, statErr)
+				assert.True(t, info.Mode().IsRegular(), "a pipe was returned")
+				_ = f.Close()
+			}
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("an open waited on a pipe")
 	}
 }

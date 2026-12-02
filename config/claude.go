@@ -83,42 +83,6 @@ func (m *ClaudeConfigManager) lock() readWriteLocker {
 	return &claudeConfigMu
 }
 
-// editablePath resolves filename to one of the files ListConfigs offers: a non-hidden
-// regular file directly in claudeDir. A link may lead elsewhere (dotfile managers),
-// but not to a file with a hidden name nor to any sensitive file (claudeDir's hidden
-// files, ~/.claude.json, ~/.ssh and the like), whatever it is called. writeTarget
-// further limits where a save through a link may go.
-func (m *ClaudeConfigManager) editablePath(filename string) (string, error) {
-	if filename != filepath.Base(filename) || strings.HasPrefix(filename, ".") {
-		return "", fmt.Errorf("%w: %q is not an editable config file", ErrInvalidConfig, filename)
-	}
-	path, err := resolveConfigPath(m.claudeDir, filename)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
-	}
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return path, nil // missing or unreadable: the caller's own access reports it
-	}
-	if strings.HasPrefix(filepath.Base(target), ".") || credfiles.Secret(filepath.Base(target), true) {
-		return "", fmt.Errorf("%w: %q links to a hidden or credential-named file", ErrInvalidConfig, filename)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		return path, nil
-	}
-	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("%w: %q is not a regular file", ErrInvalidConfig, filename)
-	}
-	if !m.confined(target) {
-		return "", fmt.Errorf("%w: %q leads to a place the editor does not use", ErrInvalidConfig, filename)
-	}
-	if m.isSensitiveFile(info, target) {
-		return "", fmt.Errorf("%w: %q is another name for a sensitive file", ErrInvalidConfig, filename)
-	}
-	return path, nil
-}
-
 // NewClaudeConfigManager creates a new ClaudeConfigManager instance
 // with the ~/.claude directory resolved
 func NewClaudeConfigManager() (*ClaudeConfigManager, error) {
@@ -206,33 +170,21 @@ func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
 	m.lock().RLock()
 	defer m.lock().RUnlock()
 
-	filePath, err := m.editablePath(filename)
+	path, target, err := m.resolveTarget(filename)
+	if errors.Is(err, errDangling) || (err == nil && target.info == nil) {
+		return nil, fmt.Errorf("%w: %s", ErrConfigNotFound, filename)
+	}
 	if err != nil {
 		return nil, err
 	}
-
-	// Check if file exists
-	info, err := os.Stat(filePath)
+	content, info, err := target.read()
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, fmt.Errorf("%w: %s", ErrConfigNotFound, filename)
 		}
-		return nil, fmt.Errorf("failed to stat config file: %w", err)
-	}
-
-	// Read file contents
-	// #nosec G304 -- filePath was already validated above via editablePath.
-	content, err := os.ReadFile(filePath)
-	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
-
-	return &ConfigFile{
-		Name:    filename,
-		Path:    filePath,
-		Content: toValidUTF8(content),
-		ModTime: info.ModTime(),
-	}, nil
+	return &ConfigFile{Name: filename, Path: path, Content: toValidUTF8(content), ModTime: info.ModTime()}, nil
 }
 
 // ListConfigs returns all configuration files in the ~/.claude directory
@@ -257,33 +209,19 @@ func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
 
 	configs := make([]ConfigFile, 0, len(entries))
 	for _, entry := range entries {
-		// Skip directories and whatever GetConfig would refuse
+		// Skip directories and whatever GetConfig would refuse or cannot read
 		if entry.IsDir() {
 			continue
 		}
-		filePath, err := m.editablePath(entry.Name())
+		path, target, err := m.resolveTarget(entry.Name())
+		if err != nil || target.info == nil {
+			continue
+		}
+		content, info, err := target.read()
 		if err != nil {
 			continue
 		}
-
-		info, err := entry.Info()
-		if err != nil {
-			continue // Skip files we can't stat
-		}
-
-		// #nosec G304 -- filePath passed editablePath, and its name was enumerated
-		// from m.claudeDir itself, not caller-supplied input.
-		content, err := os.ReadFile(filePath)
-		if err != nil {
-			continue // Skip files we can't read
-		}
-
-		configs = append(configs, ConfigFile{
-			Name:    entry.Name(),
-			Path:    filePath,
-			Content: toValidUTF8(content),
-			ModTime: info.ModTime(),
-		})
+		configs = append(configs, ConfigFile{Name: entry.Name(), Path: path, Content: toValidUTF8(content), ModTime: info.ModTime()})
 	}
 
 	return configs, nil
@@ -304,7 +242,10 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		}
 	}
 
-	filePath, err := m.editablePath(filename)
+	_, target, err := m.resolveTarget(filename)
+	if errors.Is(err, errDangling) {
+		return fmt.Errorf("%w: %q links to a place the editor does not write", ErrInvalidConfig, filename)
+	}
 	if err != nil {
 		return err
 	}
@@ -314,100 +255,51 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 		return fmt.Errorf("failed to create Claude directory: %w", err)
 	}
 
-	target, mode, err := m.writeTarget(filePath)
-	if err != nil {
-		return err
+	// A plain or new file is replaced in place (0600); a link is kept and its target
+	// written, keeping the target's mode.
+	mode := os.FileMode(0600)
+	if target.viaLink && target.info != nil {
+		mode = target.info.Mode().Perm()
 	}
 
 	// The backup sits beside the name in claudeDir, also when the file is a link.
-	// #nosec G304 -- target passed editablePath and writeTarget.
-	previous, err := os.ReadFile(target)
-	switch {
-	case err == nil:
-		if err := replaceFile(filePath+".bak", previous, 0600); err != nil {
+	if target.info != nil {
+		previous, _, err := target.read()
+		if err != nil {
+			return fmt.Errorf("failed to read config file: %w", err)
+		}
+		if err := m.writeBackup(filename+".bak", previous); err != nil {
 			return fmt.Errorf("failed to create backup: %w", err)
 		}
-	case !errors.Is(err, os.ErrNotExist):
-		return fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	if err := replaceFile(target, []byte(content), mode); err != nil {
+	if err := target.write([]byte(content), mode); err != nil {
 		return fmt.Errorf("failed to atomically update file: %w", err)
 	}
 	return nil
+}
+
+func (m *ClaudeConfigManager) writeBackup(name string, data []byte) error {
+	root, err := os.OpenRoot(m.claudeDir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return replaceIn(root, name, data, 0600)
 }
 
 // dotfilesRoots are where dotfile managers (stow-style trees, chezmoi) keep what
 // ~/.claude links to, relative to the home directory. A link is written through only
 // into a regular file in one of them, or in claudeDir itself: the editor writes the
 // agent's own settings and the files its manager provides, not whatever a link names.
-var dotfilesRoots = []string{"dotfiles", ".dotfiles", "dots", ".dots", ".local/share/chezmoi"} //nolint:gochecknoglobals
+func dotfilesRoots() []string {
+	return []string{"dotfiles", ".dotfiles", "dots", ".dots", ".local/share/chezmoi"}
+}
 
 // neverWritten are directory names that are not written through a link anywhere
 // below a dotfiles root.
-var neverWritten = []string{".git", ".ssh", ".gnupg", ".aws", ".kube", ".stapler-squad"} //nolint:gochecknoglobals
-
-// writeTarget says where saving path writes and with which mode. A plain or new file
-// is replaced in place (0600). A link is kept and its target written, keeping the
-// target's mode, when the target is a regular file below claudeDir or a dotfiles root
-// of the configured home (never inside neverWritten directories).
-func (m *ClaudeConfigManager) writeTarget(path string) (string, os.FileMode, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0) {
-		return path, 0600, nil
-	}
-	if err != nil {
-		return "", 0, fmt.Errorf("failed to stat config file: %w", err)
-	}
-	refused := fmt.Errorf("%w: %q links to a place the editor does not write", ErrInvalidConfig, filepath.Base(path))
-	target, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return "", 0, refused
-	}
-	targetInfo, err := os.Stat(target)
-	if err != nil {
-		return "", 0, refused
-	}
-	if !targetInfo.Mode().IsRegular() {
-		return "", 0, refused
-	}
-	if m.confined(target) {
-		return target, targetInfo.Mode().Perm(), nil
-	}
-	return "", 0, refused
-}
-
-// confined reports whether target (resolved) is a place the editor reads and writes:
-// claudeDir, or a dotfiles root that really lies inside the home directory, and never
-// under a neverWritten directory. This is one rule for both directions, so what a link
-// may lead to when saved is also what it may lead to when read (not /proc, /dev or
-// an arbitrary readable file).
-func (m *ClaudeConfigManager) confined(target string) bool {
-	if hasNeverWritten(target) {
-		return false
-	}
-	roots := []string{m.claudeDir}
-	if m.home != "" {
-		realHome, err := filepath.EvalSymlinks(m.home)
-		if err != nil {
-			return false
-		}
-		for _, r := range dotfilesRoots {
-			root, err := filepath.EvalSymlinks(filepath.Join(m.home, filepath.FromSlash(r)))
-			if err != nil {
-				continue
-			}
-			if _, inside := relWithin(realHome, root); inside { // a root that leads out of home is no root
-				roots = append(roots, root)
-			}
-		}
-	}
-	for _, root := range roots {
-		if rel, ok := relWithin(root, target); ok && !hasNeverWritten(rel) {
-			return true
-		}
-	}
-	return false
+func neverWritten() []string {
+	return []string{".git", ".ssh", ".gnupg", ".aws", ".kube", ".stapler-squad"}
 }
 
 // relWithin returns path relative to dir (resolved) when the already resolved path is below it.
@@ -425,32 +317,13 @@ func relWithin(dir, path string) (string, bool) {
 
 func hasNeverWritten(rel string) bool {
 	for _, comp := range strings.Split(rel, string(filepath.Separator)) {
-		for _, name := range neverWritten {
+		for _, name := range neverWritten() {
 			if strings.EqualFold(comp, name) {
 				return true
 			}
 		}
 	}
 	return false
-}
-
-// replaceFile writes data to a fresh temporary file and renames it onto path, so
-// whatever was at path (a link included) is replaced, never written into.
-func replaceFile(path string, data []byte, mode os.FileMode) (err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return fmt.Errorf("failed to create temporary file: %w", err)
-	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp.Name())
-		}
-	}()
-	_, writeErr := tmp.Write(data)
-	if err := errors.Join(writeErr, tmp.Chmod(mode), tmp.Close()); err != nil {
-		return fmt.Errorf("failed to write temporary file: %w", err)
-	}
-	return os.Rename(tmp.Name(), path)
 }
 
 // isSensitiveFile reports whether info is one of claudeDir's hidden files, or a

@@ -6,6 +6,9 @@ go_library(
     srcs = [
         "background_models.go",
         "claude.go",
+        "claude_confine.go",
+        "claude_open_unix.go",
+        "claude_open_windows.go",
         "config.go",
         "defaults.go",
         "discovery.go",
@@ -52,6 +55,7 @@ go_test(
     name = "config_test",
     srcs = [
         "background_models_test.go",
+        "claude_confine_test.go",
         "claude_editable_test.go",
         "claude_links_test.go",
         "claude_lock_test.go",
