@@ -176,6 +176,7 @@ go_test(
         "instance_trust_paths_test.go",
         "instance_workspace_test.go",
         "instance_worktree_test.go",
+        "instance_worktree_warning_race_test.go",
         "main_test.go",
         "pause_resume_test.go",
         "pause_stop_fail_closed_test.go",

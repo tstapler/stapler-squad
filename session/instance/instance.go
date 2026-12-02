@@ -113,7 +113,7 @@ type Instance struct {
 	// CreationWarning is a one-time, non-fatal signal set during
 	// setupFirstTimeWorktree (SessionTypeNewWorktree) when the source repo's
 	// ambient checked-out HEAD diverged from the resolved default branch the
-	// new worktree actually branched from — see newWorktreeFromResolvedBase.
+	// new worktree actually branched from — see gitwt.Provision.
 	// Surfaced to MCP callers via instanceToDetail rather than logged only,
 	// per this bug's AC1. Never cleared or updated again after creation, so
 	// no actor setter is needed for it the way GetPath()'s doc comment
@@ -840,7 +840,7 @@ type InstanceOptions struct {
 	// SessionTypeNewWorktree, whose base-branch resolution (and any ambient-
 	// HEAD-divergence detection) already ran synchronously in CreateSession's
 	// remote mode-specific block, before this Instance exists. The local
-	// path's equivalent (newWorktreeFromResolvedBase) instead sets the field
+	// path's equivalent (gitwt.Provision, applied by applyProvision) instead sets the field
 	// directly during setupFirstTimeWorktree, since it runs after construction.
 	CreationWarning string
 	// Program is the program to run in the instance (e.g. "claude", "aider --model ollama_chat/gemma3:1b")
@@ -1202,8 +1202,8 @@ func (i *Instance) ReclassifyTagsAfterCreate() {
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
 // now-known Path/Branch.
 //
-// setupFirstTimeWorktree() takes i.mu only around individual field writes and returns with it
-// released, so ReclassifyTagsAfterCreate's own i.mu.Lock() cannot self-deadlock.
+// setupFirstTimeWorktree() takes i.mu only around its input read and result write and returns
+// with it released, so ReclassifyTagsAfterCreate's own i.mu.Lock() cannot self-deadlock.
 func (i *Instance) finishFirstTimeSetup() error {
 	if err := i.setupFirstTimeWorktree(); err != nil {
 		return err

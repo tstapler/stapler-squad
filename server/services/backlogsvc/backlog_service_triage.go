@@ -43,6 +43,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
@@ -1706,7 +1707,7 @@ func resolveSessionPath(repoPath, slug, baseBranch string) (worktreePath string,
 	}
 
 	log.Warn("[SpawnSessionFromItem] not git-managed, falling back to directory mode", "repo", resolvedRepo, "error", wtErr)
-	if dirErr := instance.EnsureDirectorySessionPath(resolvedRepo); dirErr != nil {
+	if dirErr := gitwt.EnsureDirectorySessionPath(resolvedRepo); dirErr != nil {
 		return "", false, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to prepare session directory: %w", dirErr))
 	}
 	return resolvedRepo, false, nil
