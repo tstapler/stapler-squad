@@ -810,6 +810,8 @@ func ruleToSpec(r classifier.Rule) domain.RuleSpec {
 	}
 	if r.FilePattern != nil {
 		spec.FilePattern = r.FilePattern.String()
+	} else if r.Path != nil {
+		spec.FilePattern = r.Path.Spec // listing only: a path glob, not a regex
 	}
 	// Expose structured CommandCriteria so seed/claude-settings rules are readable in the UI.
 	if r.Criteria != nil {

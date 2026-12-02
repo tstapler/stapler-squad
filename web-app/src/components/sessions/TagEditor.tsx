@@ -27,6 +27,9 @@ interface TagEditorProps {
   onReclassified?: (tags: string[]) => void;
 }
 
+// Tags only the server sets, on sessions it runs itself; the server refuses to add or drop them.
+const RESERVED_TAGS = ["backlog:work", "backlog:revision", "backlog:review", "backlog:triage", "backlog:diagnose"];
+
 export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCancel, sessionTitle, triggerRef, sessionId, onReclassified }: TagEditorProps) {
   const [currentTags, setCurrentTags] = useState<string[]>([...tags]);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -44,6 +47,11 @@ export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCa
 
     if (!trimmedTag) {
       setError("Tag cannot be empty");
+      return;
+    }
+
+    if (RESERVED_TAGS.includes(trimmedTag)) {
+      setError("That tag is set by the server and cannot be added here");
       return;
     }
 
@@ -154,6 +162,7 @@ export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCa
               <div className={styles.tagsList}>
                 {currentTags.map((tag) => {
                   const isUnclassified = tag === UNCLASSIFIED_TAG;
+                  const isReserved = RESERVED_TAGS.includes(tag);
                   const isPendingRemoval = pendingRemoval === tag;
 
                   if (isPendingRemoval) {
@@ -190,7 +199,9 @@ export function TagEditor({ tags, tagProvenance, tagRuleNames = {}, onSave, onCa
                   return (
                     <div key={tag} className={`${styles.tagItem} ${isUnclassified ? styles.tagItemUnclassified : ""}`}>
                       <span className={styles.tagText}>{tag}</span>
-                      {isUnclassified ? (
+                      {isReserved ? (
+                        <span className={styles.unclassifiedCaption}>Set by the server</span>
+                      ) : isUnclassified ? (
                         <span className={styles.unclassifiedCaption}>
                           Removed automatically once classification succeeds
                         </span>

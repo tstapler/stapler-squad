@@ -630,6 +630,10 @@ func (lh *lifecycleHandlers) updateSession(ctx context.Context, req mcpgo.CallTo
 				}
 			}
 		}
+		tags, mergeErr := inst.MergeClientTags(tags)
+		if mergeErr != nil {
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, mergeErr.Error(), ""), nil
+		}
 		if err := inst.SetTags(tags); err != nil {
 			return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("set tags: %v", err), ""), nil
 		}

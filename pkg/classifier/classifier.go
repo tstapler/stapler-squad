@@ -409,6 +409,8 @@ type Rule struct {
 	CommandPattern *regexp.Regexp
 	// FilePattern matches against tool_input["file_path"]. nil means any file path matches.
 	FilePattern *regexp.Regexp
+	// Path, when set, must also match the call's target path.
+	Path *PathRule
 	// RequireCIPassing, when true, only matches if ClassificationContext.CIStatus == "success".
 	// ANDed with all other conditions on this rule.
 	RequireCIPassing bool
@@ -778,7 +780,7 @@ const ciConclusionSuccess = "success"
 func (c *RuleBasedClassifier) matchesRule(rule Rule, payload PermissionRequestPayload, ctx ClassificationContext) bool {
 	// A rule with no target fields or criteria at all is empty and matches nothing.
 	if rule.ToolName == "" && rule.ToolPattern == nil && rule.ToolCategory == "" &&
-		rule.CommandPattern == nil && rule.Criteria == nil && rule.FilePattern == nil &&
+		rule.CommandPattern == nil && rule.Criteria == nil && rule.FilePattern == nil && rule.Path == nil &&
 		!rule.RequireCIPassing && rule.MinSessionIdleMinutes == 0 {
 		return false
 	}
@@ -826,6 +828,10 @@ func (c *RuleBasedClassifier) matchesRule(rule Rule, payload PermissionRequestPa
 		if !rule.FilePattern.MatchString(filePath) {
 			return false
 		}
+	}
+
+	if rule.Path != nil && !rule.matchesPath(payload, ctx) {
+		return false
 	}
 
 	if rule.RequireCIPassing && ctx.CIStatus != ciConclusionSuccess {

@@ -27,6 +27,7 @@ go_test(
     name = "tagpoller_test",
     srcs = [
         "main_test.go",
+        "reserved_vocabulary_test.go",
         "session_tag_poller_test.go",
         "session_tagging_integration_test.go",
     ],
