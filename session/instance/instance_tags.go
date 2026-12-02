@@ -173,7 +173,7 @@ func (i *Instance) ApplyLLMTagResult(tags []string, ruleID string) {
 	if i.RuleTagProvenance == nil {
 		i.RuleTagProvenance = make(map[string]string)
 	}
-	kept := filterSuppressedTags(tags, i.SuppressedRuleTags)
+	kept := filterSuppressedTags(slices.DeleteFunc(slices.Clone(tags), IsReservedTag), i.SuppressedRuleTags)
 	keptSet := make(map[string]bool, len(kept))
 	for _, tag := range kept {
 		keptSet[tag] = true

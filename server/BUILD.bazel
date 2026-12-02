@@ -322,6 +322,7 @@ go_test(
         "github_user_wiring_test.go",
         "guidance_service_wiring_test.go",
         "health_notifiers_wiring_test.go",
+        "hook_ipc_domain_wiring_test.go",
         "interrupted_delivery_boot_test.go",
         "item_source_plugins_test.go",
         "listener_metrics_test.go",

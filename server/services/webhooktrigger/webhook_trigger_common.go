@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/config"
@@ -21,6 +22,22 @@ import (
 // GitHubWebhookHandler and GenericWebhookHandler — a DoS guard (webhook-triggers
 // plan.md pitfalls §1.3).
 const MaxWebhookBodyBytes = 5 << 20 // 5 MiB
+
+// bodyKeyPrefix namespaces the keys derived from a signed body.
+const bodyKeyPrefix = "sha256:"
+
+// bodyDeliveryKey is the delivery_id of a signature-verified delivery. It is derived
+// from the signed bytes, so it does not depend on any request header.
+func bodyDeliveryKey(body []byte) string { return bodyKeyPrefix + sha256Hex(body) }
+
+// headerDeliveryID is the delivery_id recorded for a delivery that has not been
+// verified: the sender's header, kept out of the body-key namespace.
+func headerDeliveryID(header string) string {
+	if strings.HasPrefix(header, bodyKeyPrefix) {
+		return "header:" + header
+	}
+	return header
+}
 
 // decryptWorkflowSecret decrypts wf.WebhookSecretEncrypted using the machine
 // encryption key. Shared by both webhook handlers.
