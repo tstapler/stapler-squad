@@ -63,6 +63,7 @@ go_test(
         "guards_test.go",
         "headless_callers_test.go",
         "headless_run_test.go",
+        "inflight_test.go",
         "intent_test.go",
         "plan_snapshot_test.go",
         "scrollback_test.go",

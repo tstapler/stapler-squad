@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
@@ -309,15 +310,18 @@ func (h *TriageHandlers) TriggerTriage(
 	// could otherwise both pass the check above before either has written its row.
 	// Mirrors spawnInFlight's identical guard on SpawnSessionFromItem above. Cleared
 	// via triageStarted below if this call returns before actually launching the
-	// goroutine, or via the goroutine's own defer once it does launch.
+	// goroutine, or by the goroutine once it does launch.
 	if _, alreadyInFlight := h.triageInFlight.LoadOrStore(req.Msg.ItemId, struct{}{}); alreadyInFlight {
 		return nil, connect.NewError(connect.CodeAlreadyExists,
 			fmt.Errorf("triage session already running for item %s", req.Msg.ItemId))
 	}
+	// Once only: the goroutine releases early and again on exit, and by then the
+	// entry may be a newer call's reservation.
+	release := sync.OnceFunc(func() { h.triageInFlight.Delete(req.Msg.ItemId) })
 	triageStarted := false
 	defer func() {
 		if !triageStarted {
-			h.triageInFlight.Delete(req.Msg.ItemId)
+			release()
 		}
 	}()
 
@@ -455,7 +459,7 @@ func (h *TriageHandlers) TriggerTriage(
 
 		// Clears the triageInFlight entry set at 3a-i above no matter how this
 		// goroutine exits, so the item is never left permanently un-retriggerable.
-		defer h.triageInFlight.Delete(itemID)
+		defer release()
 
 		// Acquire concurrency semaphore (cfg.MaxConcurrentTriageOrDefault; excess runs queue here).
 		select {
@@ -717,7 +721,7 @@ func (h *TriageHandlers) TriggerTriage(
 		// and the item stays at idea rather than reaching review with nothing to grade.
 		if !h.ensureTriageAcceptanceCriteria(triageCaller, triageResolvedModel, triageWorkDir, item, &result) {
 			_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
-			h.triageInFlight.Delete(itemID)
+			release()
 			h.notifyMissingAcceptanceCriteria(itemID, item.Title)
 			return
 		}
@@ -849,7 +853,7 @@ func (h *TriageHandlers) TriggerTriage(
 			defer h.holdEpicChildren(itemID)()
 		}
 		_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
-		h.triageInFlight.Delete(itemID)
+		release()
 
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}
 		statusAdvanced := true

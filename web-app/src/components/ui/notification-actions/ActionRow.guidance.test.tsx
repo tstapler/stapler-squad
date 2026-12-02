@@ -43,6 +43,13 @@ describe("ActionRow question card: hook-mirrored single select", () => {
     expect(screen.getByTestId("action-open")).toBeInTheDocument();
   });
 
+  it("shows the answer_in_flight wording on the delivery line", async () => {
+    respondWith(ActionOutcome.NOT_SENT, { detail: "answer_in_flight" });
+    renderRowWith({ descriptors: makeQuestionDescriptors(), guidance: makeGuidanceRow() });
+    await userEvent.click(screen.getByRole("button", { name: "Redis" }));
+    expect(line()).toHaveTextContent("Not sent: another answer to this question is being sent. Retry in a moment.");
+  });
+
   it("shows SEND_INDETERMINATE as row 6 with Unconfirmed, Open session and Retry anyway behind a confirm", async () => {
     respondWith(ActionOutcome.SEND_INDETERMINATE);
     renderRowWith({ descriptors: makeQuestionDescriptors(), guidance: makeGuidanceRow() });

@@ -27,10 +27,11 @@ type Ports struct {
 	// can answer.
 	LoadWired func() ([]*instance.Instance, error)
 	// FindInstance returns the live instance for id, or nil.
-	FindInstance     func(id string) *instance.Instance
-	ListInstanceData func() ([]domain.InstanceData, error)
-	StatusManager    func() *statusmgr.InstanceStatusManager
-	Federation       func() *federation.FederatedSessions
+	FindInstance func(id string) *instance.Instance
+	// ListStored returns the persisted sessions with their worktree rows.
+	ListStored    func() ([]domain.InstanceData, error)
+	StatusManager func() *statusmgr.InstanceStatusManager
+	Federation    func() *federation.FederatedSessions
 }
 
 // Handler implements the stream RPCs of SessionService.
