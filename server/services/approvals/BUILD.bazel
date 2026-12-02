@@ -75,6 +75,7 @@ go_test(
         "approval_question_test.go",
         "approval_service_test.go",
         "approval_tool_input_test.go",
+        "approval_unattended_sessions_test.go",
         "domain_check_round2_test.go",
         "domain_check_round3_test.go",
         "helpers_test.go",

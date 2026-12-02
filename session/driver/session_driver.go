@@ -884,9 +884,9 @@ func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, po
 }
 
 // handleApprovalDialogTick watches for NeedsApproval to handle
-// directory-access dialogs that AutoYes (-y) doesn't cover. It answers only
-// while the session's autonomous mode is on; otherwise the prompt waits for the
-// operator, whatever kind of session this is.
+// directory-access dialogs that AutoYes (-y) does not cover. It answers only
+// for sessions that run unattended (autonomous mode, workflow runs, backlog and
+// one-shot sessions); an ordinary interactive session's prompt waits for the operator.
 //
 // Same DialogAnswerLatch defect class as handleStartupDialogTick (ADR-001),
 // applied via an independently-scoped approvalLatch. Asymmetry note: unlike
@@ -897,7 +897,7 @@ func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, po
 // not for branching.
 func handleApprovalDialogTick(inst *instance.Instance, hasOutput bool, tailed string, allowedPath string, approvalLatch *dialogAnswerState, sendAnswerKey func() error) {
 	mgr := inst.GetStatusManager()
-	if mgr == nil || !inst.Snapshot().Autonomous.AutonomousMode {
+	if mgr == nil || !inst.RunsUnattended() {
 		return
 	}
 	si := mgr.GetStatus(inst)
