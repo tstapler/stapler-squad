@@ -1,13 +1,14 @@
 package historyadapters
 
 import (
+	"github.com/tstapler/stapler-squad/session/historyregistry"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // DefaultHistoryAdapters returns the built-in registry. A new agent is a new adapter file
 // plus one entry here.
-func DefaultHistoryAdapters() *instance.HistoryAdapterRegistry {
-	r, err := instance.NewHistoryAdapterRegistry(
+func DefaultHistoryAdapters() *historyregistry.Registry[instance.HistoryAdapter] {
+	r, err := historyregistry.New[instance.HistoryAdapter](
 		NewClaudeAdapter(),
 		NewAgyAdapter(),
 		NewOpencodeAdapter(),

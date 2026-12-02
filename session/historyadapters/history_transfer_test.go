@@ -14,12 +14,13 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/historyregistry"
 	"github.com/tstapler/stapler-squad/session/instance"
 	_ "modernc.org/sqlite" // Pure Go SQLite driver
 )
 
 // TestPortSessionHistory_UnresolvedAdapterPair_ReturnsSentinel verifies that a program pair
-// with no matching HistoryAdapter on either side returns the explicit ErrNoHistoryAdapter
+// with no matching HistoryAdapter on either side returns the explicit ErrNoAdapter
 // sentinel rather than a bare, unexplained nil — covering both a pair where neither side has a
 // canonical history format (opencode/bash) and gemini specifically (the real Gemini CLI, whose
 // history format is not the Antigravity storage AgyAdapter reads/writes, so it must resolve as
@@ -39,8 +40,8 @@ func TestPortSessionHistory_UnresolvedAdapterPair_ReturnsSentinel(t *testing.T) 
 			t.Parallel()
 			inst := &instance.Instance{Title: "test-session"}
 			err := PortSessionHistory(context.Background(), tt.old, tt.new_, inst)
-			if !errors.Is(err, instance.ErrNoHistoryAdapter) {
-				t.Fatalf("PortSessionHistory(%q, %q) = %v, want ErrNoHistoryAdapter", tt.old, tt.new_, err)
+			if !errors.Is(err, historyregistry.ErrNoAdapter) {
+				t.Fatalf("PortSessionHistory(%q, %q) = %v, want ErrNoAdapter", tt.old, tt.new_, err)
 			}
 		})
 	}
