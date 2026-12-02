@@ -312,6 +312,7 @@ go_test(
         "session_service_prs_wiring_test.go",
         "session_service_remote_backend_test.go",
         "session_service_remote_test.go",
+        "session_service_reserved_test.go",
         "session_service_retry_creation_test.go",
         "session_service_retry_test.go",
         "session_service_search_index_test.go",

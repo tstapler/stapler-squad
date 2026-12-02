@@ -8,6 +8,7 @@ go_library(
         "command_parser.go",
         "config_file_rules.go",
         "escalation.go",
+        "path_rule.go",
         "tagging.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/pkg/classifier",

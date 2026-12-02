@@ -1084,6 +1084,9 @@ func applyTagMatchesLocked(i *Instance, matches []classifier.TagMatch) {
 	candidates := make([]string, 0, len(matches))
 	ruleIDByTag := make(map[string]string, len(matches))
 	for _, m := range matches {
+		if IsReservedTag(m.Tag) {
+			continue // a rule never marks a session as server-run
+		}
 		candidates = append(candidates, m.Tag)
 		ruleIDByTag[m.Tag] = m.RuleID
 	}

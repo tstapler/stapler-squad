@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -231,7 +232,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 		Program:    i.Program,
 		AutoYes:    i.AutoYes,
 		Category:   i.Category,
-		Tags:       append([]string(nil), i.Tags...),
+		Tags:       slices.DeleteFunc(slices.Clone(i.Tags), IsReservedTag), // a fork is not a server-run session
 		ResumeId:   newConvUUID,
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.3) so a canary override applies through this restore-from-state
