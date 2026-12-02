@@ -34,7 +34,8 @@ const Unverified = "$unverified"
 // "..", "~", absolute paths other than /tmp) ask. What remains is an accepted limit of a
 // best-effort check: obfuscation that needs a deliberately adversarial agent, such as values
 // the shell computes from variables assigned elsewhere, transforms not listed, or other
-// environment spellings, is not chased.
+// environment spellings, is not chased. A bare-variable target such as $BASH_ENV, and rm,
+// are not judged.
 func ExtractDomainsFromCommand(command string) []string {
 	r := &reader{hosts: &hostSet{}, assigned: map[string]bool{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
@@ -305,7 +306,7 @@ var (
 		"mkdir": true, "touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true,
 		"wc": true, "printf": true, "true": true, "false": true,
 		"test": true, "[": true, "jq": true, "sleep": true, "chmod": true,
-		"date": true, "which": true, "whoami": true, "diff": true, "basename": true, "dirname": true,
+		"tee": true, "date": true, "which": true, "whoami": true, "diff": true, "basename": true, "dirname": true,
 	}
 	// wrappers run the program that follows; the value is the options they accept, with
 	// the number of arguments each takes. Any other wrapper is an unknown program.
@@ -448,7 +449,7 @@ var riskyLocalOptions = map[string]func(word) bool{
 }
 
 // pathPrograms take path operands that are judged as write targets.
-var pathPrograms = map[string]bool{"cp": true, "mv": true, "touch": true, "mkdir": true, "chmod": true, "cd": true}
+var pathPrograms = map[string]bool{"cp": true, "mv": true, "touch": true, "mkdir": true, "chmod": true, "cd": true, "tee": true}
 
 // localProgram accepts a known local program unless an option can run another program.
 // Where such options exist, a word the shell decides could be one, so it is refused too.
@@ -741,11 +742,7 @@ func (r *reader) git(args []word) {
 	case sub.dynamic:
 		r.hosts.unverify()
 	case localGit[sub.text]:
-		for _, w := range args[i+1:] {
-			if w.dynamic || w.text == "-o" || strings.HasPrefix(w.text, "--output") {
-				r.hosts.unverify() // writes the result to a path of the command's choosing
-			}
-		}
+		r.localGitArgs(sub.text, args[i+1:])
 	case networkGit[sub.text]:
 		r.gitRemotes(args[i+1:])
 	default:

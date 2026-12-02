@@ -118,8 +118,12 @@ func operands(args []word) []word {
 	return out
 }
 
-// pathProgram checks the path operands of cp, mv, touch, mkdir, chmod and cd.
+// pathProgram checks the path operands of cp, mv, touch, mkdir, chmod, tee and cd.
 func (r *reader) pathProgram(name string, args []word) {
+	if name == "cp" || name == "mv" {
+		r.copyProgram(args)
+		return
+	}
 	ops := operands(args)
 	if name == "chmod" && len(ops) > 0 {
 		ops = ops[1:] // the mode
@@ -129,6 +133,75 @@ func (r *reader) pathProgram(name string, args []word) {
 			r.directoryTarget(w)
 		} else {
 			r.writeTarget(w)
+		}
+	}
+}
+
+// copyProgram judges where cp and mv write: the directory named by -t or
+// --target-directory (attached, bundled or as the next argument), else the last operand.
+// Sources are not write targets.
+func (r *reader) copyProgram(args []word) {
+	var ops []word
+	targetDirectory := false
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch t := a.text; {
+		case t == "--":
+			ops = append(ops, args[i+1:]...)
+			i = len(args)
+		case strings.HasPrefix(t, "--"):
+			name, value, attached := strings.Cut(t[2:], "=")
+			if len(name) < 5 || !strings.HasPrefix("target-directory", name) { // --targ... abbreviates it
+				continue
+			}
+			targetDirectory = true
+			if attached {
+				r.writeTarget(word{text: value, dynamic: a.dynamic})
+			} else if i+1 < len(args) {
+				r.writeTarget(args[i+1])
+				i++
+			}
+		case strings.HasPrefix(t, "-") && len(t) > 1:
+			k := strings.IndexByte(t, 't')
+			if k < 0 {
+				continue
+			}
+			targetDirectory = true
+			if k < len(t)-1 {
+				r.writeTarget(word{text: t[k+1:], dynamic: a.dynamic})
+			} else if i+1 < len(args) {
+				r.writeTarget(args[i+1])
+				i++
+			}
+		default:
+			ops = append(ops, a)
+		}
+	}
+	if !targetDirectory && len(ops) > 0 {
+		r.writeTarget(ops[len(ops)-1])
+	}
+}
+
+var messageFlag = regexp.MustCompile(`^(?:-[A-Za-z]*m|--message)$`)
+
+// gitVariableOperands are the local subcommands whose operands are revisions, branches or
+// paths, where a plain variable is an ordinary argument.
+var gitVariableOperands = map[string]bool{"checkout": true, "log": true, "diff": true, "show": true, "branch": true, "add": true}
+
+// localGitArgs asks about the options of a local git subcommand that write elsewhere or run
+// something, and about a computed word other than a commit message or a plain variable
+// operand. A command substitution inside a message is judged through its own commands.
+func (r *reader) localGitArgs(sub string, args []word) {
+	for i, w := range args {
+		t := w.text
+		switch {
+		case t == "-o" || t == "-C" || strings.HasPrefix(t, "--output") || strings.HasPrefix(t, "--exec"):
+			r.hosts.unverify() // writes to, or runs, a path or command of the caller's choosing
+		case !w.dynamic:
+		case i > 0 && messageFlag.MatchString(args[i-1].text), strings.HasPrefix(t, "--message="):
+		case w.variable != "" && gitVariableOperands[sub]:
+		default:
+			r.hosts.unverify()
 		}
 	}
 }
@@ -211,17 +284,19 @@ func (r *reader) collectAssigned(file *syntax.File) {
 // clientOutputOptions are the options of each client that name a file to write.
 var clientOutputOptions = map[string]map[string]bool{
 	"curl": {"o": true, "D": true, "c": true, "output": true, "dump-header": true, "cookie-jar": true, "output-dir": true},
-	"wget": {"O": true, "P": true, "o": true, "output-document": true, "directory-prefix": true, "output-file": true},
+	"wget": {"O": true, "P": true, "o": true, "a": true, "append-output": true, "output-document": true, "directory-prefix": true, "output-file": true},
 }
 
 // clientTargets runs the file a client is told to write through writeTarget.
 func (r *reader) clientTargets(name string, args []word, known options) {
 	outputs := clientOutputOptions[name]
+	remoteName := false
 	for i := 0; i < len(args); i++ {
 		text := args[i].text
 		switch {
 		case strings.HasPrefix(text, "--"):
 			option, value, attached := strings.Cut(text[2:], "=")
+			remoteName = remoteName || (name == "curl" && (option == "remote-name" || option == "remote-name-all"))
 			if !outputs[option] {
 				i += skipValue(known, "--"+option, attached)
 				continue
@@ -233,7 +308,30 @@ func (r *reader) clientTargets(name string, args []word, known options) {
 				i++
 			}
 		case strings.HasPrefix(text, "-") && len(text) > 1:
+			remoteName = remoteName || (name == "curl" && strings.Contains(text[1:], "O"))
 			i += r.shortOutput(args, i, outputs, known)
+		}
+	}
+	if remoteName {
+		r.remoteNames(args, known)
+	}
+}
+
+// remoteNames judges the file curl -O saves for each URL: its last path segment, in the
+// working directory.
+func (r *reader) remoteNames(args []word, known options) {
+	positional, _ := splitOptions(args, known)
+	for _, w := range positional {
+		if w.dynamic {
+			continue
+		}
+		rest := leadingScheme.ReplaceAllString(w.text, "")
+		if _, path, found := strings.Cut(rest, "/"); found {
+			path, _, _ = strings.Cut(path, "?")
+			path, _, _ = strings.Cut(path, "#")
+			if name := path[strings.LastIndex(path, "/")+1:]; name != "" {
+				r.writeTarget(word{text: name})
+			}
 		}
 	}
 }

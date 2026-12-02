@@ -34,6 +34,7 @@ go_test(
         "hardening_test.go",
         "queue_test.go",
         "round10_test.go",
+        "round11_test.go",
         "round3_test.go",
         "round5_test.go",
         "round6_test.go",

@@ -494,11 +494,11 @@ var errUnservedTLD = errors.New("TLD is not served by RDAP")
 // ianaBootstrapURL lists the TLDs that have an RDAP service.
 const ianaBootstrapURL = "https://data.iana.org/rdap/dns.json"
 
-// tldServed reports whether domain's TLD has an RDAP service. When the list cannot be
-// read it says true, so the answer is retried after the short window rather than kept.
 // bootstrapCall is a read of the bootstrap list in progress; concurrent lookups wait for it.
 type bootstrapCall struct{ done chan struct{} }
 
+// tldServed reports whether domain's TLD has an RDAP service. When the list cannot be
+// read it says true, so the answer is retried after the short window rather than kept.
 func (d *DomainAgeChecker) tldServed(ctx context.Context, domain string) bool {
 	tld := domain[strings.LastIndex(domain, ".")+1:]
 	d.bootstrapMu.Lock()
