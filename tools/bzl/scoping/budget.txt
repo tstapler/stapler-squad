@@ -70,7 +70,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=37 loc=8955 imports=108
+server/services files=35 loc=8962 imports=106
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -119,7 +119,7 @@ session/terminalstate files=4 loc=115 imports=2
 session/jsonmigrate files=1 loc=272 imports=2
 session/workspacepeers files=1 loc=316 imports=8
 session/backlogaux files=7 loc=342 imports=4
-server/services/fsops files=17 loc=1914 imports=6
+server/services/fsops files=25 loc=2898 imports=7
 server/services/fsops/fsopstest files=1 loc=90 imports=1
 server/services/access files=10 loc=1281 imports=8
 server/services/fsops/memfs files=1 loc=208 imports=1
@@ -134,7 +134,7 @@ server/services/completionreview files=4 loc=434 imports=13
 server/services/hookrecv files=2 loc=408 imports=2
 server/services/forwardsync files=2 loc=618 imports=9
 server/services/piextension files=2 loc=281 imports=1
-server/services/searchrpc files=8 loc=1878 imports=12
+server/services/searchrpc files=8 loc=1941 imports=13
 server/services/adminmisc files=4 loc=561 imports=7
 server/services/escapecode files=2 loc=569 imports=7
 server/services/triggerlimit files=1 loc=65 imports=0
@@ -162,7 +162,7 @@ server/services/capacity files=1 loc=866 imports=10
 server/services/julesrpc files=3 loc=894 imports=10
 server/services/updatecheck files=1 loc=157 imports=5
 server/services/fileops files=14 loc=2813 imports=8
-server/services/pathcomplete files=1 loc=268 imports=4
+server/services/pathcomplete files=1 loc=323 imports=4
 server/services/githubrpc files=5 loc=1542 imports=11
 server/services/debuglogs files=3 loc=1217 imports=9
 server/services/windowfocus files=2 loc=241 imports=4
@@ -178,7 +178,7 @@ server/services/artifactrpc files=3 loc=653 imports=9
 server/services/vcsstatus files=4 loc=853 imports=6
 server/services/sessionstream files=10 loc=1603 imports=21
 server/services/sessioncreate files=17 loc=3318 imports=41
-server/services/workspacerpc files=1 loc=569 imports=14
+server/services/workspacerpc files=1 loc=604 imports=15
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=392 imports=10
 server/services/checkpointrpc files=1 loc=230 imports=7
@@ -187,7 +187,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=55 loc=9266 imports=153
+server files=56 loc=9135 imports=153
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=382 imports=2

@@ -2,6 +2,7 @@ package pathcomplete
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,16 +41,69 @@ const (
 	dirCacheTTL          = 60 * time.Second
 )
 
+// outsideMessage is what the worktree list says for a repository it may not look at.
+const outsideMessage = "worktrees are listed for repositories under the home directory or in a session; this path is neither"
+
 // PathCompletionService handles RPC methods for filesystem path completion.
 // It caches directory listings in a DirCache to avoid repeated os.ReadDir calls.
 type PathCompletionService struct {
-	cache *fsops.DirCache
+	cache  *fsops.DirCache
+	browse fsops.BrowsePolicy
 }
+
+// SetBrowsePolicy widens what may be listed beyond the home directory; call before serving.
+func (p *PathCompletionService) SetBrowsePolicy(policy fsops.BrowsePolicy) { p.browse = policy }
 
 // NewPathCompletionService creates a PathCompletionService with a DirCache.
 func NewPathCompletionService() *PathCompletionService {
 	return &PathCompletionService{
 		cache: fsops.NewDirCache(dirCacheMaxSize, dirCacheTTL),
+	}
+}
+
+// readListedDir reads the directory that was decided on, bounded by pathCompletionTimeout
+// to guard against slow or network file systems.
+func readListedDir(ctx context.Context, listed fsops.ListedDir) ([]os.DirEntry, error) {
+	type dirResult struct {
+		entries []os.DirEntry
+		err     error
+	}
+	resultCh := make(chan dirResult, 1)
+	listCtx, cancel := context.WithTimeout(ctx, pathCompletionTimeout)
+	defer cancel()
+
+	go func() {
+		dirFile, err := listed.Open()
+		if err != nil {
+			resultCh <- dirResult{err: err}
+			return
+		}
+		entries, err := dirFile.ReadDir(-1)
+		_ = dirFile.Close()
+		resultCh <- dirResult{entries: entries, err: err}
+	}()
+
+	select {
+	case result := <-resultCh:
+		return result.entries, result.err
+	case <-listCtx.Done():
+		return nil, listCtx.Err()
+	}
+}
+
+// completionReadFailure maps a failed directory read to the response the client expects.
+func completionReadFailure(err error, baseDir string, pathExists bool) (*connect.Response[sessionv1.ListPathCompletionsResponse], error) {
+	switch {
+	case errors.Is(err, fsops.ErrNotBrowsable):
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{BaseDir: baseDir, BaseDirExists: true, PathExists: pathExists}), nil
+	case os.IsPermission(err):
+		return nil, connect.NewError(connect.CodePermissionDenied, err)
+	case os.IsNotExist(err):
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{BaseDir: baseDir, BaseDirExists: false, PathExists: pathExists}), nil
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf("directory listing timed out"))
+	default:
+		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 }
 
@@ -98,49 +152,37 @@ func (p *PathCompletionService) ListPathCompletions(
 		}), nil
 	}
 
+	// Existence flags stay accurate outside the browsable areas, so the omnibar can
+	// still start a session there; only the entries are withheld.
+	listed, err := p.browse.Listing(baseDir)
+	if err != nil {
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
+			BaseDir:       baseDir,
+			BaseDirExists: true,
+			PathExists:    pathExists,
+		}), nil
+	}
+	if !listed.IsDir() {
+		return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
+			BaseDir:       baseDir,
+			BaseDirExists: false,
+			PathExists:    pathExists,
+		}), nil
+	}
+	realDir, show := listed.Dir, listed.Show
+
 	// Capture directory mtime from the already-computed baseDirInfo for cache keying.
 	dirMtime := baseDirInfo.ModTime()
 
 	// Check the cache before hitting the filesystem.
-	var dirEntries []os.DirEntry
-	if cached, ok := p.cache.Get(baseDir); ok {
-		dirEntries = cached
-	} else {
-		// Cache miss: read the directory with a timeout to guard against slow/network filesystems.
-		type dirResult struct {
-			entries []os.DirEntry
-			err     error
+	dirEntries, cached := p.cache.Get(realDir)
+	if !cached {
+		var readErr error
+		dirEntries, readErr = readListedDir(ctx, listed)
+		if readErr != nil {
+			return completionReadFailure(readErr, baseDir, pathExists)
 		}
-		resultCh := make(chan dirResult, 1)
-
-		listCtx, cancel := context.WithTimeout(ctx, pathCompletionTimeout)
-		defer cancel()
-
-		go func() {
-			entries, readErr := os.ReadDir(baseDir)
-			resultCh <- dirResult{entries: entries, err: readErr}
-		}()
-
-		select {
-		case result := <-resultCh:
-			if result.err != nil {
-				if os.IsPermission(result.err) {
-					return nil, connect.NewError(connect.CodePermissionDenied, result.err)
-				}
-				if os.IsNotExist(result.err) {
-					return connect.NewResponse(&sessionv1.ListPathCompletionsResponse{
-						BaseDir:       baseDir,
-						BaseDirExists: false,
-						PathExists:    pathExists,
-					}), nil
-				}
-				return nil, connect.NewError(connect.CodeInternal, result.err)
-			}
-			dirEntries = result.entries
-			p.cache.Put(baseDir, dirEntries, dirMtime)
-		case <-listCtx.Done():
-			return nil, connect.NewError(connect.CodeDeadlineExceeded, fmt.Errorf("directory listing timed out"))
-		}
+		p.cache.Put(realDir, dirEntries, dirMtime)
 	}
 
 	// Filter entries and build the response.
@@ -152,7 +194,7 @@ func (p *PathCompletionService) ListPathCompletions(
 		name := entry.Name()
 
 		// Skip hidden files unless the filter itself starts with ".".
-		if !showHidden && strings.HasPrefix(name, ".") {
+		if !show(name) || (!showHidden && strings.HasPrefix(name, ".")) {
 			continue
 		}
 
@@ -210,6 +252,19 @@ func (p *PathCompletionService) ListWorktrees(
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	expanded = strings.TrimRight(expanded, "/")
+
+	if !filepath.IsAbs(expanded) {
+		return connect.NewResponse(&sessionv1.ListWorktreesResponse{}), nil
+	}
+	// The repository is judged, and then used, by where it really is.
+	browsed, err := p.browse.Resolve(expanded)
+	if err != nil {
+		if errors.Is(err, fsops.ErrNotBrowsable) {
+			return nil, connect.NewError(connect.CodePermissionDenied, errors.New(outsideMessage))
+		}
+		return connect.NewResponse(&sessionv1.ListWorktreesResponse{}), nil
+	}
+	expanded = browsed.Abs()
 
 	// Bound the git subprocess so a hung/slow filesystem can't block the
 	// omnibar's "existing worktree" dropdown forever.
