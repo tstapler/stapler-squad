@@ -112,8 +112,11 @@ type PiStatusSource struct {
 	// last successfully-observed event. Reset to 0 the moment any event is
 	// handled.
 	retryCount atomic.Int32
+	// exitedCleanly is set once the subprocess exited with status 0, which is a finished run
+	// (pi without a prompt prints its header and exits), not a crash to relaunch.
+	exitedCleanly atomic.Bool
 
-	cmdMu   sync.Mutex
+	cmdMu  sync.Mutex
 	cmd     *exec.Cmd
 	stopCh  chan struct{}
 	stopped atomic.Bool
@@ -404,6 +407,12 @@ func (p *PiStatusSource) waitLoop(cmd *exec.Cmd) {
 		// Stop() killed the process intentionally; not a crash.
 		return
 	default:
+	}
+
+	if err == nil {
+		log.Info("pi status subprocess finished (exit 0); not relaunching", "session", p.sessionTitle)
+		p.exitedCleanly.Store(true)
+		return
 	}
 
 	log.Warn("pi status subprocess exited unexpectedly", "session", p.sessionTitle, "err", err)
