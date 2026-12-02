@@ -9,10 +9,12 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	ssqlog "github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // --- REQ-0: wire-compat when new fields are unset ----------------------------
@@ -129,7 +131,7 @@ func TestSearchClaudeHistory_LogsExcludedCountOnlyWhenSessionsActuallyExcluded(t
 		}},
 	})
 	svc := setupSyncedSearchService(t)
-	hiddenInst := &instance.Instance{Hidden: true} //nolint:exhaustruct
+	hiddenInst := instance.NewWithData(fields.Data{Hidden: true}) //nolint:exhaustruct
 	hiddenInst.SetClaudeConversationUUID("hidden-session")
 	svc.SetInstanceProvider(func() []*instance.Instance { return []*instance.Instance{hiddenInst} })
 
@@ -195,7 +197,7 @@ func TestListClaudeHistory_ExcludesAutomationSessionsWhenRequested(t *testing.T)
 		}},
 	})
 	svc := setupSyncedSearchService(t)
-	hiddenInst := &instance.Instance{Hidden: true} //nolint:exhaustruct
+	hiddenInst := instance.NewWithData(fields.Data{Hidden: true}) //nolint:exhaustruct
 	hiddenInst.SetClaudeConversationUUID("hidden-session")
 	svc.SetInstanceProvider(func() []*instance.Instance { return []*instance.Instance{hiddenInst} })
 

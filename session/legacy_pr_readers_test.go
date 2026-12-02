@@ -41,6 +41,7 @@ var legacyPRReaders = map[string]string{
 	"server/services/sessioncreate/create.go":                   readsSnapshot, // writes InstanceOptions only; the instance attaches it
 	"server/services/unfinishedwork/unfinished_work_service.go": readsInstanceData,
 	"session/instance/instance.go":                              readsSnapshot,
+	"session/instance/fields/data.go":                           readsSnapshot, // the struct definition: declares the scalars next to the PRs set
 	"session/instance/instance_actor_setters.go":                readsSnapshot,
 	"session/instance/instance_pr_set.go":                       readsSnapshot,
 	"session/instance/instance_serialization.go":                readsSnapshot,

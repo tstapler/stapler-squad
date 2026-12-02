@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -48,10 +49,10 @@ func TestWriteToSession_ShouldReturnFailedPreconditionWhenHiddenAndSucceedWhenVi
 // T-RO-13
 func TestRestartSessionAndShell_ShouldReturnFailedPrecondition_WhenHiddenAndInternalCallersUnaffected(t *testing.T) {
 	fix := setupShellsFixture(t)
-	hidden := &instance.Instance{
+	hidden := instance.NewWithData(fields.Data{
 		Title: "restart-hidden", Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		Hidden: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(hidden))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)

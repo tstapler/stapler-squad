@@ -76,6 +76,7 @@ go_test(
         "//session/domain/backlogdto",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/nudgeoutcomes",
         "//session/writelease",
         "@com_github_stretchr_testify//assert",

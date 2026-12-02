@@ -58,6 +58,7 @@ go_test(
         "//session/domain",
         "//session/historyregistry",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/sessiontest",
         "//session/pisession",
         "@com_github_stretchr_testify//assert",

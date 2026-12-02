@@ -68,6 +68,7 @@ go_test(
         "//session/domain/backlogdto",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/fixturetest",
         "//session/internal/sessiontest",
         "//session/procbackend",

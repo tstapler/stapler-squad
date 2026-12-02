@@ -9,12 +9,14 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -451,11 +453,11 @@ func TestTryExtractConversationUUID_ClearedAtGuard(t *testing.T) {
 			fakeHome := t.TempDir()
 			clearedAt := time.Now()
 
-			inst := (&instance.Instance{
+			inst := (instance.NewWithData(fields.Data{
 				Title:       "test-clearedat-guard",
 				Path:        tmpDir,
 				SessionType: domain.SessionTypeDirectory,
-			}).WithConversationClearedAtForTest(clearedAt).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+			})).WithConversationClearedAtForTest(clearedAt).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 			writeJSONLFixture(t, fakeHome, tmpDir, fixtureUUID, clearedAt.Add(tt.offset))
 
 			inst.TryExtractConversationUUID()
@@ -528,12 +530,12 @@ func TestTryExtractConversationUUID_should_NotAdoptUUID_When_OtherLiveSessionOwn
 
 	writeJSONLFixture(t, fakeHome, sharedPath, conversationUUID, time.Time{})
 
-	instB := (&instance.Instance{
+	instB := (instance.NewWithData(fields.Data{
 		Title:       "session-b",
 		UUID:        "session-b-uuid",
 		Path:        sharedPath,
 		SessionType: domain.SessionTypeDirectory,
-	}).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	})).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	instB.SetConversationOwnershipGuard(newSimulatedConversationOwnershipGuard(instB.UUID,
 		simulatedLiveInstance{uuid: sessionAUUID, conversationUUID: conversationUUID, path: sharedPath, alive: true},
 	))
@@ -560,12 +562,12 @@ func TestTryExtractConversationUUID_should_AdoptOwnUUID_When_ColdRestoreSelfReco
 
 	writeJSONLFixture(t, fakeHome, tmpDir, fixtureUUID, time.Time{})
 
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:       "cold-restore-self-recovery",
 		UUID:        "cold-restore-self-uuid",
 		Path:        tmpDir,
 		SessionType: domain.SessionTypeDirectory,
-	}).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	})).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	inst.SetConversationOwnershipGuard(newSimulatedConversationOwnershipGuard(inst.UUID,
 		simulatedLiveInstance{uuid: inst.UUID, conversationUUID: fixtureUUID, path: tmpDir, alive: true},
 	))

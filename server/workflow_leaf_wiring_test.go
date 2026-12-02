@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Boots the real server once and drives each seam between it and the workflow,
@@ -82,7 +83,7 @@ func TestWireDepsIntoServer_ConnectsWorkflowReviewCheckpointAndWakeLeaves(t *tes
 		cancel()
 		require.NoError(t, svc.WatchReviewQueue(watchCtx, connect.NewRequest(&sessionv1.WatchReviewQueueRequest{}), nil), "SetReactiveQueueManager")
 
-		inst := &instance.Instance{Title: "wiring-cp", UUID: uuid.NewString(), Path: t.TempDir(), Status: domain.Paused, Program: "claude"}
+		inst := instance.NewWithData(fields.Data{Title: "wiring-cp", UUID: uuid.NewString(), Path: t.TempDir(), Status: domain.Paused, Program: "claude"})
 		inst.SetStartedForTest(true)
 		deps.ReviewQueuePoller.AddInstance(inst)
 		t.Cleanup(func() { deps.ReviewQueuePoller.RemoveInstance(inst.Title) })
@@ -98,7 +99,7 @@ func TestWireDepsIntoServer_ConnectsWorkflowReviewCheckpointAndWakeLeaves(t *tes
 		ts := httptest.NewServer(srv.mux)
 		t.Cleanup(ts.Close)
 		wake := sessionv1connect.NewWakeTriggerServiceClient(http.DefaultClient, ts.URL+"/api")
-		owner := &instance.Instance{Title: "wiring-owner", UUID: uuid.NewString(), Path: t.TempDir(), Status: domain.Paused, Program: "claude"}
+		owner := instance.NewWithData(fields.Data{Title: "wiring-owner", UUID: uuid.NewString(), Path: t.TempDir(), Status: domain.Paused, Program: "claude"})
 		require.NoError(t, deps.Storage.AddInstance(owner))
 
 		reminded, err := wake.CreateOperatorReminder(ctx, connect.NewRequest(&sessionv1.CreateOperatorReminderRequest{

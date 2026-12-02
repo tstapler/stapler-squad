@@ -4,11 +4,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestRetryExhausted_should_ReturnTrue_When_AttemptAtOrAboveMax(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "t"}
+	inst := NewWithData(fields.Data{Title: "t"})
 	inst.RetryAttempt = 2
 	inst.RetryMaxAttempts = 2
 	if !inst.retryExhausted() {
@@ -21,7 +23,7 @@ func TestRetryExhausted_should_ReturnFalse_When_MaxAttemptsUnset(t *testing.T) {
 	// A fresh Instance (driver never started, RetryMaxAttempts still its
 	// zero value) must not report "exhausted" — that would incorrectly
 	// short-circuit every one-shot/no-policy code path.
-	inst := &Instance{Title: "t"}
+	inst := NewWithData(fields.Data{Title: "t"})
 	if inst.retryExhausted() {
 		t.Error("retryExhausted() = true, want false when RetryMaxAttempts is unset (zero)")
 	}
@@ -29,7 +31,7 @@ func TestRetryExhausted_should_ReturnFalse_When_MaxAttemptsUnset(t *testing.T) {
 
 func TestIsRetryPending_should_ReturnTrue_When_NextRetryAtSet(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "t"}
+	inst := NewWithData(fields.Data{Title: "t"})
 	inst.NextRetryAt = time.Now().Add(time.Minute)
 	if !inst.IsRetryPending() {
 		t.Error("IsRetryPending() = false, want true when NextRetryAt is set")
@@ -38,7 +40,7 @@ func TestIsRetryPending_should_ReturnTrue_When_NextRetryAtSet(t *testing.T) {
 
 func TestBuildRetryContinuationPrompt_should_PrependFailureReasonAndWorktreeHint_When_ReasonGiven(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "t", InitialPrompt: "do the task"}
+	inst := NewWithData(fields.Data{Title: "t", InitialPrompt: "do the task"})
 	inst.RetryAttempt = 2
 
 	got := BuildRetryContinuationPrompt(inst, "tmux_exited")
@@ -52,7 +54,7 @@ func TestBuildRetryContinuationPrompt_should_ApplyPrefix_When_JSONLContinuationU
 	t.Parallel()
 	// No HistoryFilePath set -> buildContinuationPrompt falls back to the
 	// generic message, then to InitialPrompt (AC3's fallback path).
-	inst := &Instance{Title: "t", InitialPrompt: "resume the workflow"}
+	inst := NewWithData(fields.Data{Title: "t", InitialPrompt: "resume the workflow"})
 
 	got := BuildRetryContinuationPrompt(inst, "crashed")
 
@@ -72,7 +74,7 @@ func containsAll(s string, substrs ...string) bool {
 
 func TestIsRetryPending_should_ReturnFalse_When_NoRetryScheduledOrInFlight(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "t"}
+	inst := NewWithData(fields.Data{Title: "t"})
 	if inst.IsRetryPending() {
 		t.Error("IsRetryPending() = true, want false for a fresh instance")
 	}

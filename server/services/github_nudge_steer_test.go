@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 var hubNudgeEpoch = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
@@ -93,7 +94,7 @@ func (f *hubNudgeFixture) call(sessionID string) (*sessionv1.NudgeSessionForPRRe
 // readiness gate (the one auto-steer uses) decides.
 func TestNudgeSessionForPR_should_ReturnDistinctNoControllerBusyDetailAndNotGenericBusyCopy_When_NoStatusSource(t *testing.T) {
 	fix := setupForkTestFixture(t)
-	inst := &instance.Instance{Title: "fix-ci", UUID: "uuid-fix-ci", Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "fix-ci", UUID: "uuid-fix-ci", Program: "claude"})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 	writes := 0
 	fix.svc.guardedSteer.write = func(context.Context, *instance.Instance, string) error { writes++; return nil }
@@ -125,7 +126,7 @@ func TestNudgeSessionForPR_should_ReturnDistinctNoControllerBusyDetailAndNotGene
 
 func TestNudgeSessionForPR_should_ReturnFailedPreconditionWithZeroWrites_When_PaneOwnershipMismatch(t *testing.T) {
 	fix := setupForkTestFixture(t)
-	inst := &instance.Instance{Title: "fix-ci", UUID: "uuid-fix-ci", Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "fix-ci", UUID: "uuid-fix-ci", Program: "claude"})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 	writes := 0
 	verifyErr := errors.New("pane ownership mismatch")

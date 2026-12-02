@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
@@ -109,7 +110,7 @@ func newTagPollerFixture(fake *fakeTagPoolClient, outputTags ...string) tagPolle
 // primedInstance builds a bare Instance with a snapshot immediately published so
 // SessionTagClassificationPoller.pollOnce sees the given field values on its first tick.
 func primedInstance(title string, branch string) *instance.Instance {
-	inst := &instance.Instance{Title: title, Branch: branch}
+	inst := instance.NewWithData(fields.Data{Title: title, Branch: branch})
 	inst.MutateForTest(func(*instance.Instance) {})
 	return inst
 }

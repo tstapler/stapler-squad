@@ -7,9 +7,11 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // ---------------------------------------------------------------------------
@@ -58,12 +60,12 @@ func TestGetWorkspaceInfo_NoSession(t *testing.T) {
 	fix := setupWorkspaceTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "non-vcs-session",
 		Path:    "/tmp",
 		Status:  domain.Paused,
 		Program: "claude",
-	}))
+	})))
 
 	// GetWorkspaceInfo returns nil error even when the path is not a VCS dir;
 	// the error is encoded in the response body's Error field.
@@ -121,12 +123,12 @@ func TestListWorkspaceTargets_NoConfig(t *testing.T) {
 	fix := setupWorkspaceTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "non-vcs-targets-session",
 		Path:    "/tmp",
 		Status:  domain.Paused,
 		Program: "claude",
-	}))
+	})))
 
 	resp, err := fix.svc.ListWorkspaceTargets(context.Background(), connect.NewRequest(&sessionv1.ListWorkspaceTargetsRequest{
 		Id: "non-vcs-targets-session",

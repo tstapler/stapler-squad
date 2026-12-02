@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
@@ -85,7 +86,7 @@ type stallScenario struct {
 func newStallFixture(t *testing.T, sc stallScenario) *stallFixture {
 	t.Helper()
 	last := stallTestNow.Add(-sc.quiet)
-	inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: last}
+	inst := instance.NewWithData(fields.Data{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: last})
 	inst.RetryMaxAttempts = retryEverything().MaxAttempts // driver start snapshots this
 	if sc.autonomous {
 		inst.Tags = []string{tagging.TagBacklogWork}
@@ -398,10 +399,10 @@ func TestDriverTotalDeadline_InteractiveOutlivesStallBudget(t *testing.T) {
 	t.Parallel()
 	start := stallTestNow
 	budget := interactiveStallBudget(retrypolicy.RetryPolicy{}) * workingStallMultiplier
-	if d := driverTotalDeadline(&instance.Instance{Title: "interactive"}, start); !d.IsZero() && d.Sub(start) <= budget {
+	if d := driverTotalDeadline(instance.NewWithData(fields.Data{Title: "interactive"}), start); !d.IsZero() && d.Sub(start) <= budget {
 		t.Fatalf("interactive deadline %v must be unbounded or exceed the stall budget %v", d.Sub(start), budget)
 	}
-	if got := driverTotalDeadline(&instance.Instance{Title: "backlog", Tags: []string{tagging.TagBacklogWork}}, start); got != start.Add(driverTotalTimeout) {
+	if got := driverTotalDeadline(instance.NewWithData(fields.Data{Title: "backlog", Tags: []string{tagging.TagBacklogWork}}), start); got != start.Add(driverTotalTimeout) {
 		t.Fatalf("autonomous deadline = %v, want the %v safety net", got.Sub(start), driverTotalTimeout)
 	}
 }
@@ -410,7 +411,7 @@ func TestDriverTotalDeadline_InteractiveOutlivesStallBudget(t *testing.T) {
 // wall-clock budget does not end the driver; an autonomous one does.
 func TestDriverTickGate_InteractiveIgnoresElapsedDeadline(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "gate", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "gate", Status: domain.Active})
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
 	stop := make(chan struct{})

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
@@ -30,6 +31,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -525,9 +527,7 @@ func TestBacklogLifecycleListener_WireToInstance(t *testing.T) {
 	listener.SetEnabled(true)
 
 	// Create a minimal Instance with a known UUID (without starting tmux).
-	inst := &instance.Instance{
-		UUID: uuid.New().String(),
-	}
+	inst := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 
 	// Wire the listener to the instance.
 	listener.WireToInstance(inst)
@@ -589,7 +589,7 @@ func TestBacklogLifecycleListener_WireToInstance_EventStopped_TransitionsToRevie
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(true)
 
-	inst := &instance.Instance{UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	listener.WireToInstance(inst)
 
 	itemData := backlogdto.BacklogItemData{
@@ -816,7 +816,7 @@ func TestBacklogLifecycleListener_IgnoresEventsWhenDisabled(t *testing.T) {
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(false) // explicitly disabled
 
-	inst := &instance.Instance{UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{UUID: sessionUUID})
 	listener.WireToInstance(inst)
 
 	// Fire EventExited — the gate should stop processing immediately.
@@ -865,7 +865,7 @@ func TestBacklogLifecycleListener_ProcessesEventsWhenEnabled(t *testing.T) {
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(true)
 
-	inst := &instance.Instance{UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{UUID: sessionUUID})
 	listener.WireToInstance(inst)
 
 	// Fire EventExited — the listener must process it and transition the item.
@@ -4152,7 +4152,7 @@ func TestReviewGateSpawn_should_FireForReviewToPrPending_When_AutomatedReviewGat
 	})
 	require.NoError(t, err)
 
-	reviewInstance := &instance.Instance{UUID: uuid.New().String()}
+	reviewInstance := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	spawner := &blktest.MockReviewGateSpawner{Instance: reviewInstance}
 	listener := NewBacklogLifecycleListenerWithSpawner(storage, spawner)
 	// Explicitly confirm the nil-workflowEngine default this test relies on —

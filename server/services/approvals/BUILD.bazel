@@ -119,6 +119,7 @@ go_test(
         "//session/domain",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/launch",
         "//session/sshremote",
         "//session/sshtransport",

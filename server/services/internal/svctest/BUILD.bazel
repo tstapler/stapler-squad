@@ -152,6 +152,7 @@ go_test(
         "//session/domain",
         "//session/driver",
         "//session/instance",
+        "//session/instance/fields",
         "@com_github_stretchr_testify//assert",
     ],
 )

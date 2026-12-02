@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -28,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -566,7 +568,7 @@ func TestHandlePermissionRequest_SessionIdleMinutes_PopulatedFromLiveInstance(t 
 
 	const uuid = "eeeeeeee-1111-2222-3333-ffffffffffff"
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "idle-session",
 		UUID:      uuid,
 		Path:      "/projects/idle",
@@ -574,7 +576,7 @@ func TestHandlePermissionRequest_SessionIdleMinutes_PopulatedFromLiveInstance(t 
 		Program:   "claude",
 		CreatedAt: now.Add(-75 * time.Minute), // no meaningful output recorded — falls back to time since creation
 		UpdatedAt: now,
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	h.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: inst})
 

@@ -9,8 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 )
@@ -50,7 +52,7 @@ func TestBuildLaunchCommand_should_KeepProofOutOfArgvAndEnv_When_ClaudeSessionLa
 	envtest.NewIsolatedStateDir(t)
 	installMCPProofProvider(t, true)
 	// The env var also puts a --settings override into the command asserted below.
-	inst := &Instance{Program: "claude", UUID: "uuid-nonleak", EnvVars: map[string]string{"K": "v"}}
+	inst := NewWithData(fields.Data{Program: "claude", UUID: "uuid-nonleak", EnvVars: map[string]string{"K": "v"}})
 	inst.SetMCPServerURLProvider(func() string { return testMCPURL })
 
 	for _, resume := range []string{"", "resumed-conversation"} {
@@ -68,7 +70,7 @@ func TestBuildLaunchCommand_should_KeepProofOutOfArgvAndEnv_When_ClaudeSessionLa
 func TestBuildLaunchCommand_should_DeliverOpenCodeProofByFile_When_ProofFilePresent(t *testing.T) {
 	dir := envtest.NewIsolatedStateDir(t)
 	installMCPProofProvider(t, true)
-	inst := &Instance{Program: "opencode", UUID: "uuid-oc"}
+	inst := NewWithData(fields.Data{Program: "opencode", UUID: "uuid-oc"})
 	inst.SetMCPServerURLProvider(func() string { return testMCPURL })
 
 	cmd := inst.buildLaunchCommand("")
@@ -87,7 +89,7 @@ func TestBuildLaunchCommand_should_DeliverOpenCodeProofByFile_When_ProofFilePres
 
 func TestBuildLaunchCommand_should_FailClosedForOpenCode_When_NoProofFileOrProvider(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	inst := &Instance{Program: "opencode", UUID: "uuid-oc2"}
+	inst := NewWithData(fields.Data{Program: "opencode", UUID: "uuid-oc2"})
 	inst.SetMCPServerURLProvider(func() string { return testMCPURL })
 	assert.Equal(t, "opencode", inst.buildLaunchCommand(""), "no provider")
 
@@ -102,7 +104,7 @@ func TestBuildLaunchCommand_should_MintNothing_When_HarnessIsNotProofCapable(t *
 	calls := installMCPProofProvider(t, true)
 
 	for _, program := range []string{"pi", "gemini", "agy", "aider", "sleep 300"} {
-		inst := &Instance{Program: program, UUID: "uuid-" + strings.Fields(program)[0]}
+		inst := NewWithData(fields.Data{Program: program, UUID: "uuid-" + strings.Fields(program)[0]})
 		inst.SetMCPServerURLProvider(func() string { return testMCPURL })
 		cmd := inst.buildLaunchCommand("")
 		assert.NotContains(t, cmd, "--mcp-config", program)

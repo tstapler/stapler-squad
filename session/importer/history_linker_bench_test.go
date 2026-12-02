@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
@@ -42,7 +44,7 @@ func BenchmarkHistoryLinker_CorrelateParallel(b *testing.B) {
 	insts := make([]*instance.Instance, 0, n)
 	for i := 0; i < n; i++ {
 		title := "bench-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
-		inst := &instance.Instance{Title: title, Path: b.TempDir(), Status: domain.Active}
+		inst := instance.NewWithData(fields.Data{Title: title, Path: b.TempDir(), Status: domain.Active})
 		inst.SetProcessManagerForTest(slowPanePM{delay: 200 * time.Microsecond, calls: &calls})
 		inst.SetHistoryInfo("uuid-"+title, "/projects/p/uuid-"+title+".jsonl")
 		insts = append(insts, inst)

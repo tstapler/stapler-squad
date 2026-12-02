@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
@@ -56,7 +57,7 @@ func TestInstanceStartControlMode_should_NeverProduceTwoOwners_When_100Goroutine
 		t.Fatalf("failed to start real tmux session %s: %v", name, err)
 	}
 
-	inst := &instance.Instance{Title: name}
+	inst := instance.NewWithData(fields.Data{Title: name})
 	_ = inst.PMForTest() // lazily initializes processManager as *procbackend.TmuxBackend before SetTmuxSession
 	inst.SetTmuxSession(tmuxSession)
 	t.Cleanup(func() { _ = inst.Terminal().StopControlMode() })

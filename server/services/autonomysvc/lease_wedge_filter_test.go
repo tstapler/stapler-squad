@@ -10,6 +10,7 @@ import (
 
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -34,7 +35,7 @@ func TestScanLeaseWedges_ShouldWarnForAnyHolderButNotifyOnlySessions_WhenInclude
 	other, ok := slot.Try(holder, writelease.LeaseWriterOther)
 	require.True(t, ok)
 	t.Cleanup(other.Release)
-	inst := &instance.Instance{Title: "wedged", UUID: "uuid-nil-include"}
+	inst := instance.NewWithData(fields.Data{Title: "wedged", UUID: "uuid-nil-include"})
 	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 	t.Cleanup(lease.Release)

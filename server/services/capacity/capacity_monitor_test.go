@@ -9,12 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/credkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -64,12 +66,12 @@ func TestCapacityMonitor_PollAndEvaluate(t *testing.T) {
 	eventBus := events.NewEventBus(10)
 	poller := &svctest.MockInstancePoller{
 		Instances: []*instance.Instance{
-			{
+			instance.NewWithData(fields.Data{
 				Title:   "test-session",
 				UUID:    "session-uuid-1",
 				Program: "claude",
 				Status:  domain.Active,
-			},
+			}),
 		},
 	}
 	// set mock conversation uuid
@@ -164,12 +166,12 @@ func TestCapacityMonitor_AutoTransition(t *testing.T) {
 	eventBus := events.NewEventBus(10)
 	poller := &svctest.MockInstancePoller{
 		Instances: []*instance.Instance{
-			{
+			instance.NewWithData(fields.Data{
 				Title:   "test-session-auto",
 				UUID:    "session-uuid-auto",
 				Program: "claude",
 				Status:  domain.Active,
-			},
+			}),
 		},
 	}
 	poller.Instances[0].SetClaudeConversationUUID("session-uuid-auto")
@@ -236,12 +238,12 @@ func TestCapacityMonitor_RateLimitWarning(t *testing.T) {
 	eventBus := events.NewEventBus(10)
 	poller := &svctest.MockInstancePoller{
 		Instances: []*instance.Instance{
-			{
+			instance.NewWithData(fields.Data{
 				Title:   "test-session-rl",
 				UUID:    "session-uuid-rl",
 				Program: "claude",
 				Status:  domain.Active,
-			},
+			}),
 		},
 	}
 	poller.Instances[0].SetClaudeConversationUUID("session-uuid-rl")
@@ -411,7 +413,7 @@ func newIdleWaitTestMonitor(t *testing.T, ceiling int, parseRes *tokens.ParseRes
 	eventBus := events.NewEventBus(10)
 	poller := &svctest.MockInstancePoller{
 		Instances: []*instance.Instance{
-			{Title: "idle-wait-session", UUID: "sess-uuid-1", Program: "claude", Status: domain.Active},
+			instance.NewWithData(fields.Data{Title: "idle-wait-session", UUID: "sess-uuid-1", Program: "claude", Status: domain.Active}),
 		},
 	}
 	poller.Instances[0].SetClaudeConversationUUID("conv-uuid-1")

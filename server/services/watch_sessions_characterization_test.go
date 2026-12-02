@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
@@ -98,7 +99,7 @@ func (w *watchStream) take(n int) []string {
 }
 
 func watchInstance(title, category string, st domain.Status, hidden bool) *instance.Instance {
-	inst := &instance.Instance{Title: title, UUID: uuid.NewString(), Category: category, Status: st, Hidden: hidden, Program: "claude", Path: "/tmp/test"}
+	inst := instance.NewWithData(fields.Data{Title: title, UUID: uuid.NewString(), Category: category, Status: st, Hidden: hidden, Program: "claude", Path: "/tmp/test"})
 	instance.FinishInstanceForTest(inst)
 	return inst
 }

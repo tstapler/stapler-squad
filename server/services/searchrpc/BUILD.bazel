@@ -78,6 +78,7 @@ go_test(
         "//session/git",
         "//session/git/backend",
         "//session/instance",
+        "//session/instance/fields",
         "//session/search",
         "//session/vc",
         "//testutil/gitfake",

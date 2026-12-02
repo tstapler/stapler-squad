@@ -12,6 +12,7 @@ import (
 	connect "connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -22,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/secretscan"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -307,7 +309,7 @@ func TestHandlePermissionRequest_DeniesBasedOnSessionIdleTime_EndToEnd(t *testin
 
 	const uuid = "ffffffff-1111-2222-3333-ffffffffffff"
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "idle-45",
 		UUID:      uuid,
 		Path:      "/projects/idle-45",
@@ -315,7 +317,7 @@ func TestHandlePermissionRequest_DeniesBasedOnSessionIdleTime_EndToEnd(t *testin
 		Program:   "claude",
 		CreatedAt: now.Add(-45 * time.Minute), // no meaningful output recorded — falls back to time since creation
 		UpdatedAt: now,
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	h.SetLiveInstanceFinder(fixedLiveInstance{inst})
 

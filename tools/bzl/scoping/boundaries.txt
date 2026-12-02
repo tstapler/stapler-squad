@@ -64,6 +64,9 @@ session/panereply !server
 session/writelease !server
 session/writelease !github
 session/writelease !session/instance
+session/instance/fields !server
+session/instance/fields !github
+session/instance/fields !session/instance/internal
 session/programkind !server
 session/programkind !github
 session/programkind !session/instance

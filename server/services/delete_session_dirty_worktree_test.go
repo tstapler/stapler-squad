@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
 
@@ -35,7 +36,7 @@ func attachDirtyWorktree(t *testing.T, inst *instance.Instance, name string) str
 // Destroy() is skipped for an unstarted session, but a shell can already exist; deleting it must stop it.
 func TestCleanupPartialCreation_should_StopShells_When_SessionNeverStarted(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "cleanup-shells"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-shells"})
 	inst.Shells().AddShellInMemory(&shells.Shell{ID: "a", Status: shells.ShellStatusRunning})
 
 	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, false))
@@ -47,7 +48,7 @@ func TestCleanupPartialCreation_should_StopShells_When_SessionNeverStarted(t *te
 
 func TestCleanupPartialCreation_should_KeepDirtyWorktree_When_NotForced(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "cleanup-dirty-keep"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-dirty-keep"})
 	precious := attachDirtyWorktree(t, inst, "cleanup-dirty-keep")
 
 	err := sessioncreate.CleanupPartialCreation(inst, false)
@@ -58,7 +59,7 @@ func TestCleanupPartialCreation_should_KeepDirtyWorktree_When_NotForced(t *testi
 
 func TestCleanupPartialCreation_should_RemoveDirtyWorktree_When_Forced(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "cleanup-dirty-force"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-dirty-force"})
 	precious := attachDirtyWorktree(t, inst, "cleanup-dirty-force")
 
 	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, true))

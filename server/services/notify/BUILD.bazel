@@ -102,6 +102,7 @@ go_test(
         "//session/domain",
         "//session/git",
         "//session/instance",
+        "//session/instance/fields",
         "//session/panereply",
         "//session/queue",
         "//session/statusmgr",

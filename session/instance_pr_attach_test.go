@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/prset"
 
@@ -64,10 +65,10 @@ func (f *fakePRPersister) callCount() int {
 
 func newPRTestInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "multi-pr", UUID: "uuid-multi-pr", Path: t.TempDir(), Program: "echo", Branch: "feat/x",
 		GitHubOwner: "acme", GitHubRepo: "app",
-	}
+	})
 	instance.FinishInstanceConstruction(inst)
 	return inst
 }

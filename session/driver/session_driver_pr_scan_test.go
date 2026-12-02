@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/prset"
 
@@ -73,11 +74,11 @@ func TestScanAndLinkPRURL_ShouldAttachAndClearTerminal_WhenNumberChanges(t *test
 
 func legacyOnlyScanInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "legacy-scan", Path: t.TempDir(), Program: "echo", Branch: "feat/x",
 		GitHubOwner: "acme", GitHubRepo: "app",
 		GitHubPRURL: "https://github.com/acme/app/pull/11", GitHubPRNumber: 11, GitHubPRStatusTerminal: true,
-	}
+	})
 	instance.FinishInstanceConstruction(inst)
 	return inst
 }
@@ -98,7 +99,7 @@ func TestScanAndLinkPRURL_ShouldNotAttach_WhenRepoMismatchOrBareMention(t *testi
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h := fixturetest.InstallRecordingHandler(t)
-			inst := &instance.Instance{Title: "scan-mismatch", UUID: "u-mismatch", Path: t.TempDir(), Program: "echo", GitHubOwner: "acme", GitHubRepo: "app"}
+			inst := instance.NewWithData(fields.Data{Title: "scan-mismatch", UUID: "u-mismatch", Path: t.TempDir(), Program: "echo", GitHubOwner: "acme", GitHubRepo: "app"})
 			if tt.configure != nil {
 				tt.configure(inst)
 			}

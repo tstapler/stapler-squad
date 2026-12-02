@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tcc"
@@ -242,7 +243,7 @@ type adminSpawner struct{ prompt string }
 
 func (s *adminSpawner) SpawnDiagnosticSession(_ context.Context, _ *backlogdto.BacklogItemData, prompt string) (*instance.Instance, error) {
 	s.prompt = prompt
-	return &instance.Instance{UUID: "diag-uuid"}, nil
+	return instance.NewWithData(fields.Data{UUID: "diag-uuid"}), nil
 }
 
 func goldenDiagnose(t *testing.T, g *adminGolden) {
@@ -355,7 +356,7 @@ func TestAdminRPCGolden(t *testing.T) {
 
 	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
-	svc.ReviewQueuePoller.SetInstances([]*instance.Instance{{UUID: "golden-uuid", Title: "golden-session", Status: domain.Paused, Program: "claude"}})
+	svc.ReviewQueuePoller.SetInstances([]*instance.Instance{instance.NewWithData(fields.Data{UUID: "golden-uuid", Title: "golden-session", Status: domain.Paused, Program: "claude"})})
 	logPath := filepath.Join(state, "logs", "staplersquad.log")
 	require.NoError(t, os.MkdirAll(filepath.Dir(logPath), 0o700))
 

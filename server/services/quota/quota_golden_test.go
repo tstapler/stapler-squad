@@ -30,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tokens"
 )
 
@@ -253,10 +254,10 @@ func goldenGateCases() []goldenCase {
 	sessions := map[string][]*instance.Instance{
 		"none":          nil,
 		"nil-entry":     {nil},
-		"active":        {{Category: "", Status: domain.Active}},
-		"backlog":       {{Category: instance.CategoryBacklog, Status: domain.Active}},
-		"paused":        {{Category: "", Status: domain.Paused}},
-		"backlog+human": {{Category: instance.CategoryBacklog, Status: domain.Active}, nil, {Category: "work", Status: domain.Active}},
+		"active":        {instance.NewWithData(fields.Data{Category: "", Status: domain.Active})},
+		"backlog":       {instance.NewWithData(fields.Data{Category: instance.CategoryBacklog, Status: domain.Active})},
+		"paused":        {instance.NewWithData(fields.Data{Category: "", Status: domain.Paused})},
+		"backlog+human": {instance.NewWithData(fields.Data{Category: instance.CategoryBacklog, Status: domain.Active}), nil, instance.NewWithData(fields.Data{Category: "work", Status: domain.Active})},
 	}
 	for _, name := range []string{"none", "nil-entry", "active", "backlog", "paused", "backlog+human"} {
 		for _, left := range []time.Duration{0, time.Hour, -time.Hour} {

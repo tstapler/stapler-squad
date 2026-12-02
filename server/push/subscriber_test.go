@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -57,10 +59,10 @@ func TestShouldNotifyTable(t *testing.T) {
 
 // UT-2.4 — URL uses session.ID not session.Title [R6]
 func TestNotificationURLUsesSessionID(t *testing.T) {
-	notification := buildNotificationForSession(&instance.Instance{
+	notification := buildNotificationForSession(instance.NewWithData(fields.Data{
 		ID:    "session-abc-123",
 		Title: "My Session (renamed)",
-	}, events.EventSessionUpdated)
+	}), events.EventSessionUpdated)
 
 	url, ok := notification.Data["url"].(string)
 	assert.True(t, ok, "url must be a string in Data")
@@ -70,10 +72,10 @@ func TestNotificationURLUsesSessionID(t *testing.T) {
 
 // UT-2.5 — Tag uses session.ID not session.Title [R6]
 func TestNotificationTagUsesSessionID(t *testing.T) {
-	notification := buildNotificationForSession(&instance.Instance{
+	notification := buildNotificationForSession(instance.NewWithData(fields.Data{
 		ID:    "session-abc-123",
 		Title: "Renamed Title",
-	}, events.EventSessionUpdated)
+	}), events.EventSessionUpdated)
 
 	assert.Contains(t, notification.Tag, "session-abc-123")
 	assert.NotContains(t, notification.Tag, "Renamed Title")
@@ -81,7 +83,7 @@ func TestNotificationTagUsesSessionID(t *testing.T) {
 
 // UT-5.1 — Payload data map includes notificationType and timestamp [R12]
 func TestPayloadDataMapFields(t *testing.T) {
-	notif := buildApprovalNotification(&instance.Instance{ID: "s1", Title: "S1"})
+	notif := buildApprovalNotification(instance.NewWithData(fields.Data{ID: "s1", Title: "S1"}))
 
 	assert.Equal(t, "APPROVAL_NEEDED", notif.Data["notificationType"])
 	ts, ok := notif.Data["timestamp"].(int64)
@@ -91,14 +93,14 @@ func TestPayloadDataMapFields(t *testing.T) {
 
 // UT-5.2 — Payload data map includes sessionId using session.ID [R12, R6]
 func TestPayloadDataSessionID(t *testing.T) {
-	notif := buildApprovalNotification(&instance.Instance{ID: "abc-123", Title: "Changed Title"})
+	notif := buildApprovalNotification(instance.NewWithData(fields.Data{ID: "abc-123", Title: "Changed Title"}))
 	assert.Equal(t, "abc-123", notif.Data["sessionId"])
 }
 
 // "actions" (the review/later buttons) belongs only on approval notifications,
 // not on plain completion ones.
 func TestActionsOnlyOnApprovalDataMap(t *testing.T) {
-	inst := &instance.Instance{ID: "s1", Title: "S1"}
+	inst := instance.NewWithData(fields.Data{ID: "s1", Title: "S1"})
 	_, hasActions := buildDataMap(inst, "SESSION_COMPLETE")["actions"]
 	assert.False(t, hasActions, "buildDataMap must not include actions")
 
@@ -108,23 +110,23 @@ func TestActionsOnlyOnApprovalDataMap(t *testing.T) {
 
 // UT-5.3 — RequireInteraction=true on approval_needed [R13]
 func TestRequireInteractionApproval(t *testing.T) {
-	notif := buildApprovalNotification(&instance.Instance{ID: "s1", Title: "S1"})
+	notif := buildApprovalNotification(instance.NewWithData(fields.Data{ID: "s1", Title: "S1"}))
 	assert.True(t, notif.RequireInteraction)
 }
 
 func TestRequireInteractionSessionComplete(t *testing.T) {
-	notif := buildCompletedNotification(&instance.Instance{ID: "s1", Title: "S1"})
+	notif := buildCompletedNotification(instance.NewWithData(fields.Data{ID: "s1", Title: "S1"}))
 	assert.False(t, notif.RequireInteraction)
 }
 
 // UT-5.4 — Renotify=true on approval_needed, false on session-complete [R14]
 func TestRenotifyApproval(t *testing.T) {
-	notif := buildApprovalNotification(&instance.Instance{ID: "s1", Title: "S1"})
+	notif := buildApprovalNotification(instance.NewWithData(fields.Data{ID: "s1", Title: "S1"}))
 	assert.True(t, notif.Renotify)
 }
 
 func TestRenotifyComplete(t *testing.T) {
-	notif := buildCompletedNotification(&instance.Instance{ID: "s1", Title: "S1"})
+	notif := buildCompletedNotification(instance.NewWithData(fields.Data{ID: "s1", Title: "S1"}))
 	assert.False(t, notif.Renotify)
 }
 
@@ -134,7 +136,7 @@ func TestRenotifyComplete(t *testing.T) {
 // internal title (e.g. "diagnose:e32264b0:...") whose deep link has nowhere
 // useful to go. The delivery gate, not the push builder, drops it.
 func TestDeliverEvent_should_NotPush_When_HiddenSessionCompletesAndGateOn(t *testing.T) {
-	inst := &instance.Instance{ID: "diagnose-1", Title: "diagnose:abc123:1", Status: domain.Stopped, Hidden: true}
+	inst := instance.NewWithData(fields.Data{ID: "diagnose-1", Title: "diagnose:abc123:1", Status: domain.Stopped, Hidden: true})
 	event := &events.Event{
 		Type:          events.EventSessionUpdated,
 		Session:       inst,
@@ -153,7 +155,7 @@ func TestDeliverEvent_should_NotPush_When_HiddenSessionCompletesAndGateOn(t *tes
 }
 
 func TestBuildStatusChangeNotification_should_Deliver_When_SessionNotHidden(t *testing.T) {
-	inst := &instance.Instance{ID: "normal-1", Title: "My Session", Status: domain.Stopped, Hidden: false}
+	inst := instance.NewWithData(fields.Data{ID: "normal-1", Title: "My Session", Status: domain.Stopped, Hidden: false})
 	event := &events.Event{
 		Type:          events.EventSessionUpdated,
 		Session:       inst,
@@ -362,7 +364,7 @@ func assertPushGateCase(t *testing.T, status domain.Status, updatedFields []stri
 	defer cancel()
 	StartDeliverySubscriber(ctx, bus, []Notifier{n})
 
-	inst := &instance.Instance{ID: "sess-1", Title: "Session", Status: status}
+	inst := instance.NewWithData(fields.Data{ID: "sess-1", Title: "Session", Status: status})
 	bus.Publish(&events.Event{
 		Type:          events.EventSessionUpdated,
 		Session:       inst,
@@ -426,7 +428,7 @@ func TestInlineNotificationURL_ShouldAppendNotificationId_WhenEventHasNotificati
 
 func TestInlineNotificationURL_ShouldKeepTwoParameterForm_WhenStatusChangeOrApproval(t *testing.T) {
 	want := "/?session=session-abc-123&tab=terminal"
-	sess := &instance.Instance{ID: "session-abc-123", Title: "t"}
+	sess := instance.NewWithData(fields.Data{ID: "session-abc-123", Title: "t"})
 	assert.Equal(t, want, buildApprovalNotification(sess).Data["url"])
 	assert.Equal(t, want, buildCompletedNotification(sess).Data["url"])
 }
@@ -446,7 +448,7 @@ func TestInlinePush_ShouldTitleFailureNotSessionCompleted_WhenHiddenFailure(t *t
 	})
 	require.True(t, ok)
 	assert.Equal(t, "Review failed: my-review", n.Title)
-	assert.NotEqual(t, buildCompletedNotification(&instance.Instance{ID: "x", Title: "t"}).Title, n.Title)
+	assert.NotEqual(t, buildCompletedNotification(instance.NewWithData(fields.Data{ID: "x", Title: "t"})).Title, n.Title)
 	assert.Equal(t, "notification-n-fail-1", n.Tag)
 }
 

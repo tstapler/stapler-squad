@@ -39,6 +39,7 @@ go_test(
         "//session",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/memory/memorytest",
         "//session/procbackend",
         "//session/proccontract",

@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
 
@@ -91,7 +92,7 @@ func TestSetupFirstTimeWorktree_NewWorktree_should_ClearCreationWarning_When_Ret
 func TestUpdateDiffStats_should_PauseSession_When_WorktreeDirectoryIsGone(t *testing.T) {
 	t.Parallel()
 	gone := filepath.Join(t.TempDir(), "gone")
-	inst := &Instance{Title: "pause-on-missing-worktree", UUID: "sess-pause-missing-wt", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "pause-on-missing-worktree", UUID: "sess-pause-missing-wt", Status: domain.Active})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage("/fake/repo", gone, "pause-on-missing-worktree", "b", "abc")) // marks started
 
 	require.NoError(t, inst.UpdateDiffStats())

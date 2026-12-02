@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/stretchr/testify/assert"
@@ -26,13 +27,16 @@ func startedWorktreeInstance(t *testing.T, name string) *Instance {
 	require.NoError(t, wt.Setup())
 	t.Cleanup(func() { _ = wt.Cleanup() })
 
-	inst := &Instance{
-		Title:       name,
-		Status:      domain.Active,
-		IsWorktree:  true,
-		Permissions: domain.GetManagedPermissions(),
-		gitManager:  gitwt.Manager{Worktree: wt},
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       name,
+			Status:      domain.Active,
+			IsWorktree:  true,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.gitManager = gitwt.Manager{Worktree: wt}
+		return built
+	}()
 	inst.started.Store(true)
 	return inst
 }
@@ -69,16 +73,17 @@ func TestCheckWorktreeRemovable(t *testing.T) {
 
 	t.Run("worktree gone from disk is removable", func(t *testing.T) {
 		t.Parallel()
-		inst := &Instance{
-			IsWorktree: true,
-			gitManager: gitwt.Manager{Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), filepath.Join(t.TempDir(), "gone"), "s", "b", "")},
-		}
+		inst := func() *Instance {
+			built := NewWithData(fields.Data{IsWorktree: true})
+			built.gitManager = gitwt.Manager{Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), filepath.Join(t.TempDir(), "gone"), "s", "b", "")}
+			return built
+		}()
 		assert.NoError(t, inst.CheckWorktreeRemovable())
 	})
 
 	t.Run("session without a worktree is removable", func(t *testing.T) {
 		t.Parallel()
-		inst := &Instance{IsWorktree: true}
+		inst := NewWithData(fields.Data{IsWorktree: true})
 		assert.NoError(t, inst.CheckWorktreeRemovable())
 	})
 }

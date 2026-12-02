@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
@@ -18,7 +19,7 @@ func TestDestroy_should_StopTheSessionsShells(t *testing.T) {
 	for name, started := range map[string]bool{"started": true, "never started": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "destroy-shells"}
+			inst := NewWithData(fields.Data{Title: "destroy-shells"})
 			inst.started.Store(started)
 			inst.Shells().AddShellInMemory(&shells.Shell{ID: "a", Status: shells.ShellStatusRunning})
 			// AddShellInMemory stores the shell as given, with no tmux handle to close.
@@ -64,7 +65,11 @@ func (p closeRecordingPM) Close() error     { p.log.add("pm.Close"); return nil 
 func TestDestroy_should_StopShellsAfterKillingTheAgent(t *testing.T) {
 	t.Parallel()
 	log := &callLog{}
-	inst := &Instance{Title: "destroy-order", processManager: closeRecordingPM{log: log}}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{Title: "destroy-order"})
+		built.processManager = closeRecordingPM{log: log}
+		return built
+	}()
 	inst.started.Store(true)
 	inst.Shells().SetShellRepository(recordingShellRepo{log: log})
 
@@ -81,7 +86,12 @@ func TestDestroy_should_NotWaitForeverOnShells(t *testing.T) {
 			t.Parallel()
 			hold := make(chan struct{})
 			t.Cleanup(func() { close(hold) })
-			inst := &Instance{Title: "destroy-bounded", shellStopTimeout: 50 * time.Millisecond, processManager: closeRecordingPM{log: &callLog{}}}
+			inst := func() *Instance {
+				built := NewWithData(fields.Data{Title: "destroy-bounded"})
+				built.shellStopTimeout = 50 * time.Millisecond
+				built.processManager = closeRecordingPM{log: &callLog{}}
+				return built
+			}()
 			inst.started.Store(started)
 			inst.Shells().SetShellRepository(recordingShellRepo{log: &callLog{}, hold: hold})
 
@@ -101,7 +111,7 @@ func TestDestroy_should_NotWaitForeverOnShells(t *testing.T) {
 // Kill keeps the record, and an explicit restart must work again.
 func TestReopenAfterKill_should_UndoDestroysRefusals(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "reopen"}
+	inst := NewWithData(fields.Data{Title: "reopen"})
 	inst.started.Store(true)
 	require.NoError(t, inst.Destroy())
 	require.False(t, piHost{inst}.MayRun(), "a destroyed session may not run")
@@ -114,7 +124,7 @@ func TestReopenAfterKill_should_UndoDestroysRefusals(t *testing.T) {
 // The refusals come back when the restart or resume that reopened them fails.
 func TestReopenAfterKill_should_PutTheRefusalsBack_When_TheRestartFails(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "reopen-undo"}
+	inst := NewWithData(fields.Data{Title: "reopen-undo"})
 	inst.started.Store(true)
 	require.NoError(t, inst.Destroy())
 
@@ -131,7 +141,11 @@ func TestReopenAfterKill_should_PutTheRefusalsBack_When_TheRestartFails(t *testi
 func TestReopenAfterKill_should_KeepTheReopening_When_ARestartLeftALivePane(t *testing.T) {
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
-	inst := &Instance{Title: "reopen-live-pane", processManager: pm}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{Title: "reopen-live-pane"})
+		built.processManager = pm
+		return built
+	}()
 	inst.started.Store(true)
 	require.NoError(t, inst.Destroy())
 	undo := inst.ReopenAfterKill()
@@ -147,7 +161,7 @@ func TestReopenAfterKill_should_KeepTheReopening_When_ARestartLeftALivePane(t *t
 // An archived session is deliberately retired; reopening is for a record that was only killed.
 func TestReopenAfterKill_should_RefuseAnArchivedSession(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "reopen-archived"}
+	inst := NewWithData(fields.Data{Title: "reopen-archived"})
 	inst.started.Store(true)
 	require.NoError(t, inst.Destroy())
 	inst.SetArchivedAt(ptrTime(time.Now()))
@@ -163,7 +177,11 @@ func TestReopenAfterKill_should_RefuseWhileADestroyIsRunning(t *testing.T) {
 	t.Parallel()
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
-	inst := &Instance{Title: "reopen-racing", shellStopTimeout: 5 * time.Second}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{Title: "reopen-racing"})
+		built.shellStopTimeout = 5 * time.Second
+		return built
+	}()
 	inst.Shells().SetShellRepository(recordingShellRepo{log: &callLog{}, hold: hold})
 	done := make(chan struct{})
 	go func() {
@@ -183,7 +201,7 @@ func TestStopShellsWithin_should_WaitForTheListing_When_ItOutlastsTheBound(t *te
 	t.Parallel()
 	hold := make(chan struct{})
 	log := &callLog{}
-	inst := &Instance{Title: "list-slow"}
+	inst := NewWithData(fields.Data{Title: "list-slow"})
 	inst.Shells().SetShellRepository(recordingShellRepo{log: log, hold: hold})
 	time.AfterFunc(200*time.Millisecond, func() { close(hold) })
 
@@ -258,7 +276,15 @@ func revivalPaths() map[string]revivalPath {
 func killedInstance(t *testing.T, name string, status domain.Status) (*Instance, *startPathProcessManager) {
 	t.Helper()
 	pm := newStartPathProcessManager(t)
-	inst := &Instance{Title: "revive-" + name, Status: status, Path: t.TempDir(), processManager: pm}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:  "revive-" + name,
+			Status: status,
+			Path:   t.TempDir(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	inst.started.Store(true)
 	FinishInstanceConstruction(inst)
 	require.NoError(t, inst.Destroy())
@@ -269,7 +295,7 @@ func killedInstance(t *testing.T, name string, status domain.Status) (*Instance,
 // An archived record was retired on purpose; reviving machinery must not undo Destroy's refusals.
 func TestRecoverFromStopped_should_NotReopenAnArchivedRecord(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "revive-archived", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "revive-archived", Status: domain.Stopped})
 	inst.started.Store(true)
 	FinishInstanceConstruction(inst)
 	require.NoError(t, inst.Destroy())
@@ -347,7 +373,15 @@ func TestRestoreProcess_should_Refuse_When_TheRecordIsDestroyedOrDeleted(t *test
 func TestRestoreProcess_should_Restore_When_TheRecordIsLive(t *testing.T) {
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
-	inst := &Instance{Title: "restore-live", Status: domain.Active, Path: t.TempDir(), processManager: pm}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:  "restore-live",
+			Status: domain.Active,
+			Path:   t.TempDir(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	FinishInstanceConstruction(inst)
 
 	require.NoError(t, inst.RestoreProcess(t.TempDir()))
@@ -359,7 +393,16 @@ func TestRestoreProcess_should_Restore_When_TheRecordIsLive(t *testing.T) {
 func TestResume_should_Refuse_When_TheRecordIsBeingDeleted(t *testing.T) {
 	t.Parallel()
 	pm := newStartPathProcessManager(t)
-	inst := &Instance{Title: "resume-deleted", Status: domain.Paused, Path: t.TempDir(), Permissions: domain.GetManagedPermissions(), processManager: pm}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "resume-deleted",
+			Status:      domain.Paused,
+			Path:        t.TempDir(),
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.processManager = pm
+		return built
+	}()
 	FinishInstanceConstruction(inst)
 	require.True(t, inst.Permissions.CanResume, "test setup: the record must pass the permission check")
 	inst.MarkDeleted()

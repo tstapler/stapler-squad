@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/pkg/classifier"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
@@ -12,7 +13,7 @@ import (
 // if such a rule reached the engine.
 func TestApplyMatches_should_DropReservedTags(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "s"}
+	inst := NewWithData(fields.Data{Title: "s"})
 	inst.tagState().ApplyMatches([]classifier.TagMatch{
 		{Tag: tagging.TagBacklogWork, RuleID: "r1"},
 		{Tag: "backlog:triage", RuleID: "r2"},

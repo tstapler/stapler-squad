@@ -2,8 +2,10 @@ package instance
 
 import (
 	"errors"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"testing"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestInstanceRename(t *testing.T) {
@@ -47,9 +49,7 @@ func TestInstanceRename(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			// Create a new instance
-			inst := &Instance{
-				Title: tt.currentTitle,
-			}
+			inst := NewWithData(fields.Data{Title: tt.currentTitle})
 
 			// Attempt to rename
 			err := inst.Rename(tt.newTitle)
@@ -112,10 +112,10 @@ func TestInstanceRestart(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			// Create instance with test state
-			inst := &Instance{
+			inst := NewWithData(fields.Data{
 				Title:  "test-session",
 				Status: tt.status,
-			}
+			})
 			inst.started.Store(tt.started)
 
 			// Attempt restart

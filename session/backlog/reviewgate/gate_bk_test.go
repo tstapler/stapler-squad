@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/internal/blktest"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -26,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -98,7 +100,7 @@ func TestReviewGateRunner_SpawnsReviewSession_Success(t *testing.T) {
 		RepoPath: createdItemData.RepoPath,
 	}
 
-	reviewInstance := &instance.Instance{UUID: uuid.New().String()}
+	reviewInstance := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	spawner := &blktest.MockReviewGateSpawner{Instance: reviewInstance}
 	getAutoReopener := func() AutoReopenSpawner { return nil }
 	getSessionCreator := func() ReviewGateSpawner { return spawner }
@@ -176,7 +178,7 @@ func TestReviewGateRunner_RoutesPromptThroughPipelineEngine_When_ItemHasCustomPi
 		PipelineMode: "quick",
 	}
 
-	spawner := &blktest.MockReviewGateSpawner{Instance: &instance.Instance{UUID: uuid.New().String()}}
+	spawner := &blktest.MockReviewGateSpawner{Instance: instance.NewWithData(fields.Data{UUID: uuid.New().String()})}
 	getAutoReopener := func() AutoReopenSpawner { return nil }
 	getSessionCreator := func() ReviewGateSpawner { return spawner }
 
@@ -734,7 +736,7 @@ func TestReviewGateRunner_EmptyCommittedDiff_DuplicateClaimSpawnsRealReview(t *t
 	item, workIS := newEmptyDiffFixture(t, ctx, storage, "Duplicate claim, empty diff test")
 	workIS.VerificationNotes = "duplicate_ref=https://github.com/tstapler/stapler-squad/pull/372 reason=already merged in #372"
 
-	spawner := &blktest.MockReviewGateSpawner{Instance: &instance.Instance{UUID: uuid.New().String()}}
+	spawner := &blktest.MockReviewGateSpawner{Instance: instance.NewWithData(fields.Data{UUID: uuid.New().String()})}
 	getAutoReopener := func() AutoReopenSpawner { return nil }
 	getSessionCreator := func() ReviewGateSpawner { return spawner }
 	notifier := &sessiontest.FakeNotifier{}
@@ -778,7 +780,7 @@ func TestReviewGateRunner_EmptyCommittedDiff_TwoConsecutiveDuplicateClaims(t *te
 	getNotifier := func() domain.Notifier { return nil }
 
 	for i := 0; i < 2; i++ {
-		spawner := &blktest.MockReviewGateSpawner{Instance: &instance.Instance{UUID: uuid.New().String()}}
+		spawner := &blktest.MockReviewGateSpawner{Instance: instance.NewWithData(fields.Data{UUID: uuid.New().String()})}
 		getSessionCreator := func() ReviewGateSpawner { return spawner }
 		runner := NewReviewGateRunner(storage, getAutoReopener, getNotifier, getSessionCreator, nil)
 
@@ -1643,7 +1645,7 @@ func TestReviewGateRunner_BranchDrift_SyncsAutomaticallyAndProceeds_When_NoConfl
 
 	item := &backlogdto.BacklogItemData{ID: createdItemData.ID, RepoPath: origin}
 
-	reviewInstance := &instance.Instance{UUID: uuid.New().String()}
+	reviewInstance := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	spawner := &blktest.MockReviewGateSpawner{Instance: reviewInstance}
 	getSessionCreator := func() ReviewGateSpawner { return spawner }
 	getAutoReopener := func() AutoReopenSpawner { return nil }
@@ -1706,7 +1708,7 @@ func TestReviewGateRunner_should_SkipDiffWorktreeBranchDriftChecks_When_GateCont
 
 	item := &backlogdto.BacklogItemData{ID: createdItemData.ID, RepoPath: createdItemData.RepoPath}
 
-	reviewInstance := &instance.Instance{UUID: uuid.New().String()}
+	reviewInstance := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	spawner := &blktest.MockReviewGateSpawner{Instance: reviewInstance}
 	getSessionCreator := func() ReviewGateSpawner { return spawner }
 	getAutoReopener := func() AutoReopenSpawner { return nil }

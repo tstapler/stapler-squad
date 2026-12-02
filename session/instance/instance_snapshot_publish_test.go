@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // A publisher that stores after unlocking can overwrite a newer setter's snapshot.
@@ -22,7 +23,7 @@ func TestSnapshotPublish_should_NeverGoBackwards_When_PublishersRace(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "publish-race", Tags: []string{"a", "b", "c"}}
+			inst := NewWithData(fields.Data{Title: "publish-race", Tags: []string{"a", "b", "c"}})
 			FinishInstanceConstruction(inst)
 			stop := make(chan struct{})
 			var wg sync.WaitGroup
@@ -64,7 +65,7 @@ func (i *Instance) setWorkingDirForPublishTest(path string) {
 
 func TestRename_should_PublishTheSnapshot(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "before"}
+	inst := NewWithData(fields.Data{Title: "before"})
 	FinishInstanceConstruction(inst)
 
 	require.NoError(t, inst.Rename("after-rename"))
@@ -74,7 +75,7 @@ func TestRename_should_PublishTheSnapshot(t *testing.T) {
 
 func TestMarkWorkingDirTrusted_should_NotRace_When_TitleAndProgramChange(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "trust-race", Program: "claude", Path: t.TempDir()}
+	inst := NewWithData(fields.Data{Title: "trust-race", Program: "claude", Path: t.TempDir()})
 	FinishInstanceConstruction(inst)
 	done := make(chan struct{})
 	go func() {
@@ -108,7 +109,7 @@ func TestClaudeSessionAccess_should_NotRace_When_ConversationChanges(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "claude-race", Program: "claude", Path: t.TempDir()}
+			inst := NewWithData(fields.Data{Title: "claude-race", Program: "claude", Path: t.TempDir()})
 			inst.claudeSession = &domain.ClaudeSessionData{
 				ConversationUUID: "seed",
 				Settings:         domain.ClaudeSettings{AutoReattach: true, SessionTimeoutMinutes: 1},

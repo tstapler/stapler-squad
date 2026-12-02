@@ -12,28 +12,29 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func seedHiddenAndVisible(t *testing.T, fix *forkTestFixture, hidden, visible int) {
 	t.Helper()
 	for i := 0; i < hidden; i++ {
-		fix.poller.AddInstance(&instance.Instance{
+		fix.poller.AddInstance(instance.NewWithData(fields.Data{
 			Title:   fmt.Sprintf("hidden-%03d", i),
 			UUID:    fmt.Sprintf("a1000000-0000-0000-0000-%012d", i),
 			Status:  domain.Active,
 			Program: "claude",
 			Path:    "/tmp/test",
 			Hidden:  true,
-		})
+		}))
 	}
 	for i := 0; i < visible; i++ {
-		fix.poller.AddInstance(&instance.Instance{
+		fix.poller.AddInstance(instance.NewWithData(fields.Data{
 			Title:   fmt.Sprintf("visible-%03d", i),
 			UUID:    fmt.Sprintf("b2000000-0000-0000-0000-%012d", i),
 			Status:  domain.Active,
 			Program: "claude",
 			Path:    "/tmp/test",
-		})
+		}))
 	}
 }
 

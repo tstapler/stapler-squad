@@ -39,6 +39,7 @@ go_test(
         "//session/domain",
         "//session/headless",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/fixturetest",
         "//session/tagging",
         "@com_github_stretchr_testify//assert",

@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 type blockedCommand struct {
@@ -150,7 +152,7 @@ func TestSendCtxValue_should_NotEnqueue_When_CallerCtxAlreadyCancelled(t *testin
 
 func TestSendSyncValue_should_RunInline_When_NoLiveInstance(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "no-actor"}
+	inst := NewWithData(fields.Data{Title: "no-actor"})
 
 	v, err := sendSyncValue(inst, func(*instanceState) (int, error) { return 7, nil })
 

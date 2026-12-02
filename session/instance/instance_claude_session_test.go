@@ -12,6 +12,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/vcs"
 )
 
@@ -52,7 +53,7 @@ func fakeClaudeHome(t *testing.T, sessionID, workDir string) {
 
 func claudeSessionInstance(t *testing.T, session domain.ClaudeSessionData) *Instance {
 	t.Helper()
-	inst := &Instance{Title: "claude-session", Program: "claude", Path: t.TempDir()}
+	inst := NewWithData(fields.Data{Title: "claude-session", Program: "claude", Path: t.TempDir()})
 	inst.claudeSession = &session
 	FinishInstanceConstruction(inst)
 	return inst
@@ -196,7 +197,7 @@ func TestResolveRestartWorktreePath_should_ForgetBothThePiSessionAndTheClaudeUUI
 
 func TestRecordLaunchCommand_should_PublishTheCommandInTheSnapshot(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "launch-record"}
+	inst := NewWithData(fields.Data{Title: "launch-record"})
 	FinishInstanceConstruction(inst)
 
 	inst.recordLaunchCommand("claude --resume x")
@@ -209,7 +210,7 @@ func TestRecordLaunchCommand_should_PublishTheCommandInTheSnapshot(t *testing.T)
 // builders read under i.mu.
 func TestRecordLaunchCommand_should_HoldTheInstanceLockWhileReadersRun(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "launch-record-race"}
+	inst := NewWithData(fields.Data{Title: "launch-record-race"})
 	FinishInstanceConstruction(inst)
 	stop := make(chan struct{})
 	wg := readersWhile(inst, stop)
@@ -273,7 +274,7 @@ func TestSnapshotFieldWrites_should_HoldTheInstanceLockAndPublish(t *testing.T) 
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "snapshot-writes", Path: t.TempDir()}
+			inst := NewWithData(fields.Data{Title: "snapshot-writes", Path: t.TempDir()})
 			FinishInstanceConstruction(inst)
 			stop := make(chan struct{})
 			var viewer sync.WaitGroup

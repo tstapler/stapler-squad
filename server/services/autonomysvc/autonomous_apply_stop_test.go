@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func newApplyStopFixture(t *testing.T) (*AutonomousOrchestrationService, *instance.Instance, *instance.LiveInstance, <-chan *events.Event) {
@@ -20,7 +21,7 @@ func newApplyStopFixture(t *testing.T) (*AutonomousOrchestrationService, *instan
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	ch, _ := bus.Subscribe(ctx)
-	inst := &instance.Instance{Title: "apply-stop", UUID: "apply-stop-uuid", Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "apply-stop", UUID: "apply-stop-uuid", Status: domain.Paused, Program: "claude"})
 	li := instance.NewLiveInstance(inst)
 	t.Cleanup(li.Stop)
 	inst.SetAutonomousMode(true, "")

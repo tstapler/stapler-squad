@@ -549,6 +549,16 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/telemetry$
+        # session/instance/fields is the exported data block of a session (fields.Data); it holds values
+        # only and never imports session, session/instance or server.
+        isolate_fields:
+          list-mode: strict
+          files:
+            - "**/session/instance/fields/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
         # session/tagging is a session's tag vocabulary, tag list and the rules for applying classifier and
         # LLM results to it; it holds no lock and never imports session, session/instance or server.
         isolate_tagging:

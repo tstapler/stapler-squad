@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // fakeProgramExtension is a pointer-receiver programExtension test double
@@ -70,7 +72,7 @@ func TestStartController_RoutesToRegisteredExtensionWhenSupported(t *testing.T) 
 	RegisterProgramExtension(fake)
 	t.Cleanup(func() { UnregisterProgramExtension(fake) })
 
-	inst := &Instance{Title: "start-controller-registered-ext-test"}
+	inst := NewWithData(fields.Data{Title: "start-controller-registered-ext-test"})
 
 	err := inst.StartController()
 
@@ -97,7 +99,7 @@ func TestStopController_StopsRegisteredExtensionRunningButUnsupported(t *testing
 	RegisterProgramExtension(fake)
 	t.Cleanup(func() { UnregisterProgramExtension(fake) })
 
-	inst := &Instance{Title: "stop-controller-unsupported-running-ext-test"}
+	inst := NewWithData(fields.Data{Title: "stop-controller-unsupported-running-ext-test"})
 
 	inst.StopController()
 
@@ -113,7 +115,7 @@ func TestStopController_StopsRegisteredExtensionRunningButUnsupported(t *testing
 // programExtensionsMu guards all three functions; it would trip
 // `WARNING: DATA RACE` against the pre-fix, unguarded code.
 func TestControllerExtensions_ConcurrentRegisterUnregisterRace(t *testing.T) {
-	inst := &Instance{Title: "controller-extensions-race-test"}
+	inst := NewWithData(fields.Data{Title: "controller-extensions-race-test"})
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -157,7 +159,7 @@ func TestControllerExtensions_MostRecentlyRegisteredWins(t *testing.T) {
 	RegisterProgramExtension(second)
 	t.Cleanup(func() { UnregisterProgramExtension(second) })
 
-	inst := &Instance{Title: "controller-extensions-precedence-test"}
+	inst := NewWithData(fields.Data{Title: "controller-extensions-precedence-test"})
 
 	extensions := inst.controllerExtensions()
 

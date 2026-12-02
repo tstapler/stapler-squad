@@ -8,9 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestCreateCheckpoint_LegitimateTitle_WritesUnderConfigDir is the control
@@ -29,7 +31,7 @@ func TestCreateCheckpoint_LegitimateTitle_WritesUnderConfigDir(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(projectDir, convUUID+".jsonl"), []byte{}, 0o644))
 
 	const legitTitle = "checkpoint-legit-title"
-	inst := &instance.Instance{Title: legitTitle, Program: "claude", Path: workspace}
+	inst := instance.NewWithData(fields.Data{Title: legitTitle, Program: "claude", Path: workspace})
 	inst.MarkStarted()
 	inst.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: convUUID})
 

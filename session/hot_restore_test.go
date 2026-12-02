@@ -9,8 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 )
 
@@ -38,11 +40,11 @@ func TestHotRestoreIfLive_Outcomes(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			inst := (&instance.Instance{
+			inst := (instance.NewWithData(fields.Data{
 				Title:      "t",
 				Status:     tc.status,
 				ArchivedAt: tc.archivedAt,
-			}).WithProcessManagerForTest(&procbackendtest.FakeLivenessProcessManager{Alive: tc.live})
+			})).WithProcessManagerForTest(&procbackendtest.FakeLivenessProcessManager{Alive: tc.live})
 			probed := false
 			got, err := instance.HotRestoreIfLive(inst, func() bool {
 				probed = true
@@ -82,7 +84,7 @@ func TestHotRestoreIfLive_FailedAttachNeverKillsTheLiveSession(t *testing.T) {
 	t.Run("tmux-like backend without a releaser", func(t *testing.T) {
 		t.Parallel()
 		pm := &failingAttachPM{FakeLivenessProcessManager: procbackendtest.FakeLivenessProcessManager{Alive: true}}
-		inst := (&instance.Instance{Title: "t", Status: domain.PermanentlyFailed}).WithProcessManagerForTest(pm)
+		inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.PermanentlyFailed})).WithProcessManagerForTest(pm)
 		got, err := instance.HotRestoreIfLive(inst, func() bool { return true })
 		require.Error(t, err)
 		assert.Equal(t, instance.HotRestoreError, got)
@@ -92,7 +94,7 @@ func TestHotRestoreIfLive_FailedAttachNeverKillsTheLiveSession(t *testing.T) {
 	t.Run("tymux-like backend with a releaser", func(t *testing.T) {
 		t.Parallel()
 		pm := &releasingFailingAttachPM{failingAttachPM: failingAttachPM{FakeLivenessProcessManager: procbackendtest.FakeLivenessProcessManager{Alive: true}}}
-		inst := (&instance.Instance{Title: "t", Status: domain.Failed}).WithProcessManagerForTest(pm)
+		inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.Failed})).WithProcessManagerForTest(pm)
 		_, err := instance.HotRestoreIfLive(inst, func() bool { return true })
 		require.Error(t, err)
 		assert.Zero(t, pm.closeCalls.Load(), "failed hot attach must not kill the pre-existing pane")
@@ -106,7 +108,7 @@ func TestHotRestoreIfLive_ConcurrentCallsAttachOnce(t *testing.T) {
 	release := make(chan struct{})
 	var restores atomic.Int32
 	pm := &procbackendtest.FakeLivenessProcessManager{Alive: true, RestoreRelease: release, OnRestore: func() { restores.Add(1) }}
-	inst := (&instance.Instance{Title: "t", Status: domain.Failed}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.Failed})).WithProcessManagerForTest(pm)
 
 	var wg sync.WaitGroup
 	outcomes := make(chan instance.HotRestoreOutcome, 2)
@@ -136,7 +138,7 @@ func TestHotRestoreIfLive_ConcurrentCallsAttachOnce(t *testing.T) {
 func TestHotRestoreIfLive_FailedAttachRestoresStartedFlag(t *testing.T) {
 	t.Parallel()
 	pm := &failingAttachPM{FakeLivenessProcessManager: procbackendtest.FakeLivenessProcessManager{Alive: true}}
-	inst := (&instance.Instance{Title: "t", Status: domain.PermanentlyFailed}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.PermanentlyFailed})).WithProcessManagerForTest(pm)
 	inst.MarkStarted() // a runtime failure: the session had started
 	_, err := instance.HotRestoreIfLive(inst, func() bool { return true })
 	require.Error(t, err)
@@ -146,7 +148,7 @@ func TestHotRestoreIfLive_FailedAttachRestoresStartedFlag(t *testing.T) {
 
 func TestHotRestoreIfLive_ClearedDropsPendingRetryState(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{Title: "t", Status: domain.Failed}).WithProcessManagerForTest(&procbackendtest.FakeLivenessProcessManager{Alive: true})
+	inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.Failed})).WithProcessManagerForTest(&procbackendtest.FakeLivenessProcessManager{Alive: true})
 	inst.MutateForTest(func(i *instance.Instance) {
 		i.NextRetryAt = time.Now().Add(time.Hour)
 		i.RetryAttempt = 2
@@ -175,7 +177,7 @@ func (m *closeCountingPM) Close() error       { m.closes.Add(1); return nil }
 func TestHotRestoreIfLive_NeverColdLaunchesWhenProcessDiedAfterProbe(t *testing.T) {
 	t.Parallel()
 	pm := &closeCountingPM{FakeLivenessProcessManager: procbackendtest.FakeLivenessProcessManager{Alive: false}}
-	inst := (&instance.Instance{Title: "t", Status: domain.Failed}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.Failed})).WithProcessManagerForTest(pm)
 	got, err := instance.HotRestoreIfLive(inst, func() bool { return true })
 	require.Error(t, err)
 	assert.Equal(t, instance.HotRestoreError, got)
@@ -191,7 +193,7 @@ func (m *panickingAttachPM) RestoreWithWorkDir(string) error { panic("attach exp
 
 func TestStartHotAttach_ClearsFlagWhenStartPanics(t *testing.T) {
 	t.Parallel()
-	inst := (&instance.Instance{Title: "t", Status: domain.Creating}).WithProcessManagerForTest(&panickingAttachPM{procbackendtest.FakeLivenessProcessManager{Alive: true}})
+	inst := (instance.NewWithData(fields.Data{Title: "t", Status: domain.Creating})).WithProcessManagerForTest(&panickingAttachPM{procbackendtest.FakeLivenessProcessManager{Alive: true}})
 	assert.Panics(t, func() { _ = inst.StartHotAttachForTest() })
 	assert.False(t, inst.HotAttachingForTest(), "a panic must not leave the release-only flag stuck")
 }

@@ -9,6 +9,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
@@ -25,7 +26,7 @@ func (p exitedPM) CapturePaneContent() (string, error) {
 }
 
 func TestInstance_Preview_ShouldStillShowTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
-	inst := &Instance{Title: "exited-preview", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "exited-preview", Status: domain.Active})
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
@@ -36,7 +37,7 @@ func TestInstance_Preview_ShouldStillShowTheFinalGrid_WhenThePaneHasExited(t *te
 }
 
 func TestInstance_CapturePaneContent_ShouldFailWithPaneExited_ButFinalVariantReturnsTheGrid(t *testing.T) {
-	inst := &Instance{Title: "exited-capture", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "exited-capture", Status: domain.Active})
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
@@ -49,7 +50,7 @@ func TestInstance_CapturePaneContent_ShouldFailWithPaneExited_ButFinalVariantRet
 }
 
 func TestInstance_CapturePaneContentPriority_ShouldReturnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
-	inst := &Instance{Title: "exited-priority", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "exited-priority", Status: domain.Active})
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
