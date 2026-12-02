@@ -1,0 +1,21 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "credfiles",
+    srcs = ["credfiles.go"],
+    importpath = "github.com/tstapler/stapler-squad/pkg/credfiles",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":credfiles",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "credfiles_test",
+    srcs = ["credfiles_test.go"],
+    embed = [":credfiles"],
+)

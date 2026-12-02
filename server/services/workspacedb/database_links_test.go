@@ -51,7 +51,7 @@ func TestMergeDatabase_ShouldJudgeTheSourceFileByWhereItResolves(t *testing.T) {
 	t.Parallel()
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
-	source := filepath.Join(home, ".stapler-squad", "ws-with-linked-db")
+	source := filepath.Join(home, ".stapler-squad", "workspaces", "ws-with-linked-db")
 	require.NoError(t, os.MkdirAll(source, 0o750))
 	t.Cleanup(func() { _ = os.RemoveAll(source) })
 	elsewhere := filepath.Join(t.TempDir(), "other.db")
@@ -91,4 +91,26 @@ func TestFileMatchesPath_ShouldNoticeASwappedFile(t *testing.T) {
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, os.WriteFile(path, []byte("b"), 0o600))
 	assert.False(t, fileMatchesPath(f, path))
+}
+
+// Only the places a workspace's state lives can be switched to or merged from; other
+// directories under the base directory (session worktrees) cannot.
+func TestDatabaseRPCs_ShouldAcceptOnlyWorkspaceDirectories(t *testing.T) {
+	home := svctest.WithFakeHome(t)
+	baseDir := filepath.Join(home, ".stapler-squad")
+	worktree := filepath.Join(baseDir, "worktrees", "session-1")
+	require.NoError(t, os.MkdirAll(worktree, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "sessions.db"), nil, 0o600))
+	svc := &DatabaseService{restart: func() {}}
+
+	_, err := svc.SwitchDatabase(context.Background(), connect.NewRequest(&sessionv1.SwitchDatabaseRequest{ConfigDir: worktree}))
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "switch, session worktree")
+	assert.Equal(t, connect.CodeInvalidArgument, mergeCode(worktree), "merge, session worktree")
+
+	for _, ok := range []string{"workspaces/w1", "instances/i1"} {
+		dir := filepath.Join(baseDir, filepath.FromSlash(ok))
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		_, err := svc.SwitchDatabase(context.Background(), connect.NewRequest(&sessionv1.SwitchDatabaseRequest{ConfigDir: dir}))
+		assert.NoError(t, err, ok)
+	}
 }

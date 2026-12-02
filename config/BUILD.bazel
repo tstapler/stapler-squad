@@ -32,6 +32,7 @@ go_library(
         "//executor",
         "//executor/safeexec",
         "//log",
+        "//pkg/credfiles",
         "//session/domain",
         "//telemetry",
         "@com_github_gofrs_flock//:flock",

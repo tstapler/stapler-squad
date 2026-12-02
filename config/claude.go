@@ -12,6 +12,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/xeipuuv/gojsonschema"
+
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
 
 // Common errors for Claude config operations
@@ -58,6 +60,9 @@ type ClaudeConfigManager struct {
 	// home is the user's home directory, where the other sensitive files live and the
 	// dotfiles roots are.
 	home string
+	// creds is the credential set of home, loaded on first use.
+	creds     *credfiles.Set
+	credsOnce sync.Once
 	// locker replaces the package lock in tests.
 	locker readWriteLocker
 }
@@ -91,8 +96,13 @@ func (m *ClaudeConfigManager) editablePath(filename string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
-	if target, err := filepath.EvalSymlinks(path); err == nil && strings.HasPrefix(filepath.Base(target), ".") {
-		return "", fmt.Errorf("%w: %q links to a hidden file", ErrInvalidConfig, filename)
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		if strings.HasPrefix(filepath.Base(target), ".") {
+			return "", fmt.Errorf("%w: %q links to a hidden file", ErrInvalidConfig, filename)
+		}
+		if credfiles.SecretName([]string{filepath.Base(target)}) {
+			return "", fmt.Errorf("%w: %q links to a file named like a credential", ErrInvalidConfig, filename)
+		}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -416,15 +426,9 @@ func replaceFile(path string, data []byte, mode os.FileMode) (err error) {
 	return os.Rename(tmp.Name(), path)
 }
 
-// sensitiveHomePaths are home-relative files (and directories, whose files count) that
-// must not appear in the editor under another name.
-var sensitiveHomePaths = []string{ //nolint:gochecknoglobals
-	".claude.json", ".netrc", ".git-credentials", ".npmrc", ".pypirc", ".pgpass", ".vault-token",
-	".bash_history", ".zsh_history", ".ssh", ".gnupg", ".aws", ".kube", ".docker",
-}
-
 // isSensitiveFile reports whether info is one of claudeDir's hidden files, or a
-// sensitive file of the home directory, under another name (a symlink or hard link).
+// credential file of the home directory (one of the shared credfiles locations), under
+// another name (a symlink or hard link).
 func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo) bool {
 	if entries, err := os.ReadDir(m.claudeDir); err == nil {
 		for _, entry := range entries {
@@ -436,20 +440,8 @@ func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo) bool {
 	if m.home == "" {
 		return false
 	}
-	for _, rel := range sensitiveHomePaths {
-		path := filepath.Join(m.home, rel)
-		if sameFileAt(info, path) {
-			return true
-		}
-		if entries, err := os.ReadDir(path); err == nil { // a directory: its files count
-			for _, entry := range entries {
-				if sameFileAt(info, filepath.Join(path, entry.Name())) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	m.credsOnce.Do(func() { m.creds = credfiles.Load(m.home, ".claude") })
+	return m.creds.Has(info)
 }
 
 func sameFileAt(info os.FileInfo, path string) bool {

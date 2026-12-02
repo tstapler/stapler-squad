@@ -154,7 +154,7 @@ server/services/contentsearch files=5 loc=1329 imports=3
 server/services/autonomysvc files=5 loc=1984 imports=17
 server/services/sessiondefaults files=2 loc=956 imports=5
 server/services/claudeconfig files=1 loc=131 imports=2
-server/services/workspacedb files=1 loc=474 imports=6
+server/services/workspacedb files=1 loc=479 imports=6
 server/services/capacity files=1 loc=862 imports=10
 server/services/julesrpc files=3 loc=882 imports=10
 server/services/updatecheck files=1 loc=157 imports=5

@@ -155,8 +155,8 @@ func (ds *DatabaseService) SwitchDatabase(
 	// Security: target must be under baseDir
 	targetDir = filepath.Clean(targetDir)
 	resolved, ok := resolveUnder(baseDir, targetDir)
-	if !ok {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be under %s", baseDir))
+	if !ok || !isWorkspaceDir(baseDir, resolved) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be a workspace under %s", baseDir))
 	}
 	targetDir = resolved // what is stored is where the workspace is now, not a name that can be re-pointed
 
@@ -201,8 +201,8 @@ func (ds *DatabaseService) MergeDatabase(
 
 	// Security: source must be under baseDir
 	sourceDir = filepath.Clean(sourceDir)
-	if _, ok := resolveUnder(baseDir, sourceDir); !ok {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source config_dir must be under %s", baseDir))
+	if resolvedDir, ok := resolveUnder(baseDir, sourceDir); !ok || !isWorkspaceDir(baseDir, resolvedDir) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source config_dir must be a workspace under %s", baseDir))
 	}
 	// The database file is judged too, and its resolved path is what gets attached.
 	sourceDB, ok := resolveUnder(baseDir, filepath.Join(sourceDir, "sessions.db"))
@@ -271,6 +271,25 @@ func resolveUnder(baseDir, path string) (string, bool) {
 		return "", false
 	}
 	return resolved, true
+}
+
+// isWorkspaceDir reports whether dir (resolved) is one of the places a workspace's
+// state lives: baseDir itself, or a directory directly in its workspaces or instances
+// folders. Other directories below baseDir (session worktrees among them) are not.
+func isWorkspaceDir(baseDir, dir string) bool {
+	realBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return false
+	}
+	if dir == realBase {
+		return true
+	}
+	for _, group := range []string{"workspaces", "instances"} {
+		if filepath.Dir(dir) == filepath.Join(realBase, group) {
+			return true
+		}
+	}
+	return false
 }
 
 func within(dir, path string) bool {
