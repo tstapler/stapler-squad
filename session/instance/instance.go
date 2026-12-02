@@ -215,7 +215,7 @@ type Instance struct {
 	RuleTagProvenance map[string]string
 	// SuppressedRuleTags records tags the user explicitly removed while they
 	// carried rule provenance (ADR-002). The fixpoint/LLM apply paths
-	// (filterSuppressedTags) never re-add a tag present here until the user
+	// (tagging.FilterSuppressed) never re-add a tag present here until the user
 	// re-adds it explicitly via AddTag/SetTags, which clears its entry.
 	// Guarded by i.mu, same as Tags.
 	SuppressedRuleTags map[string]bool
@@ -1026,7 +1026,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 		instance.ExecutionTarget = proccontract.LocalTarget{}
 	}
 
-	// Initialize TagManager backed by the Instance.Tags slice
+	// Initialize tagManager backed by the Instance.Tags slice
 	instance.tagManager = tagging.NewManager(&instance.Tags)
 
 	// Sync atomic shadow fields from the just-set ReviewState time.Time values.

@@ -3,7 +3,7 @@ package instance
 import "github.com/tstapler/stapler-squad/session/tagging"
 
 // instance_tags.go contains tag management delegation methods for Instance.
-// All methods delegate to TagManager with stateMutex protection.
+// All methods delegate to tagging.Manager under i.mu.
 
 // ensureTagManager lazily initializes the tagManager if it was not set up
 // (e.g., when Instance is created via struct literal in tests).
@@ -19,8 +19,8 @@ func (i *Instance) tagState() tagging.State {
 	return tagging.State{Tags: &i.Tags, Provenance: &i.RuleTagProvenance, Suppressed: &i.SuppressedRuleTags}
 }
 
-// AddTag adds a tag to the instance. Delegates to TagManager.Add.
-// Returns ErrTagTooLong if the tag exceeds MaxTagLength, or ErrDuplicateTag if it already exists.
+// AddTag adds a tag to the instance. Delegates to tagging.Manager.Add.
+// Returns tagging.ErrTagTooLong if the tag exceeds tagging.MaxTagLength, or tagging.ErrDuplicateTag if it already exists.
 func (i *Instance) AddTag(tag string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -33,7 +33,7 @@ func (i *Instance) AddTag(tag string) error {
 	return err
 }
 
-// RemoveTag removes a tag from the instance. Delegates to TagManager.Remove.
+// RemoveTag removes a tag from the instance. Delegates to tagging.Manager.Remove.
 func (i *Instance) RemoveTag(tag string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -43,7 +43,7 @@ func (i *Instance) RemoveTag(tag string) {
 	i.snapshot.Store(BuildSnapshot(i))
 }
 
-// HasTag returns true if the instance has the specified tag. Delegates to TagManager.Has.
+// HasTag returns true if the instance has the specified tag. Delegates to tagging.Manager.Has.
 func (i *Instance) HasTag(tag string) bool {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
@@ -59,7 +59,7 @@ func (i *Instance) HasTag(tag string) bool {
 	return i.tagManager.Has(tag)
 }
 
-// GetTags returns a copy of the instance's tags. Delegates to TagManager.All.
+// GetTags returns a copy of the instance's tags. Delegates to tagging.Manager.All.
 func (i *Instance) GetTags() []string {
 	i.mu.RLock()
 	defer i.mu.RUnlock()
@@ -72,14 +72,10 @@ func (i *Instance) GetTags() []string {
 	return i.tagManager.All()
 }
 
-// SetTags replaces all tags with a new deduplicated set. Delegates to TagManager.Set.
-// Returns ErrTagTooLong on the first tag that exceeds MaxTagLength.
-//
-// This is the Tag Editor Modal's actual save path (TagEditor.tsx's handleSave -> UpdateSession
-// RPC -> instance.SetTags) — see plan.md Story 3.2.1's Blocker 2 lineage. Diffs old vs. new
-// tags and applies the exact same suppression/provenance bookkeeping as RemoveTag/AddTag,
-// via the shared suppressIfProvenanced/clearSuppression helpers, all under this one lock
-// acquisition (no separate lock, no calling the public RemoveTag/AddTag methods themselves).
+// SetTags replaces all tags with a new deduplicated set. Delegates to tagging.Manager.Set.
+// Returns tagging.ErrTagTooLong on the first tag that exceeds tagging.MaxTagLength.
+// This is the Tag Editor's save path; it applies the same suppression bookkeeping as
+// RemoveTag/AddTag under one lock acquisition.
 func (i *Instance) SetTags(tags []string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -93,18 +89,8 @@ func (i *Instance) SetTags(tags []string) error {
 	return nil
 }
 
-// ApplyLLMTagResult applies tags produced by the Phase 4 LLM fallback poller
-// (headless.GenerateSessionTags), attributing each surviving tag to ruleID (llmSentinelRuleID
-// in production) and otherwise following the exact same suppression/coexistence rules as the
-// sync fixpoint path (reclassifyTagsLocked, instance_actor_setters.go) — see Story 4.3.2. The
-// poller is an external caller rather than an actor setter, so this takes i.mu itself, the
-// same direct-lock pattern AddTag/RemoveTag/SetTags already use.
-//
-// Also retracts any tag this same ruleID previously applied but that is absent from this
-// round's result — mirroring retractStaleTagsLocked's removal pattern, since that function
-// deliberately skips LLM-sentinel-owned tags (nothing else retracts them). Without this, a
-// session's classification drifting across poll ticks (e.g. Frontend -> Backend) would
-// accumulate tags forever instead of replacing the old one.
+// ApplyLLMTagResult applies the LLM tag poller's result under i.mu (see
+// tagging.State.ApplyLLMResult); the poller is not an actor setter, so it locks directly.
 func (i *Instance) ApplyLLMTagResult(tags []string, ruleID string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()

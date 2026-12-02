@@ -71,6 +71,20 @@ func TestRetractStale_should_DropARuleOwnedTagOnlyWhenItsRuleNoLongerHolds(t *te
 	assert.Equal(t, map[string]string{"Keep": "holds", "FromLLM": LlmSentinelRuleID}, f.provenance)
 }
 
+func TestRetractStale_should_RetractATag_When_ItsOwningRuleIsDisabled(t *testing.T) {
+	t.Parallel()
+	f := &fields{
+		tags:       []string{"Off"},
+		provenance: map[string]string{"Off": "disabled"},
+	}
+	rules := []classifier.TaggingRule{{RuleMeta: classifier.RuleMeta{ID: "disabled", Enabled: false}}}
+
+	f.state().RetractStale(rules, classifier.SessionTaggingContext{Name: "sess"}, "sess")
+
+	assert.Empty(t, f.tags)
+	assert.Empty(t, f.provenance)
+}
+
 func TestDropUnclassified_should_RemoveItOnlyAlongsideAnotherTag(t *testing.T) {
 	t.Parallel()
 	alone := &fields{tags: []string{UnclassifiedTag}, provenance: map[string]string{UnclassifiedTag: LlmSentinelRuleID}}

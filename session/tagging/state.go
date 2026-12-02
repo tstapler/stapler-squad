@@ -17,12 +17,9 @@ type State struct {
 	Suppressed *map[string]bool
 }
 
-// SuppressIfProvenanced records tag's removal into Suppressed and clears its Provenance
-// entry, unless tag is UnclassifiedTag (never suppressible, ADR-002/Task 3.2.1a) or tag
-// has no provenance (a plain user tag — nothing to suppress). Lazily initializes the
-// suppressed map. Shared by RemoveTag and SetTags so the two mutation paths (and the Tag
-// Editor Modal's actual save path, SetTags) cannot drift — see plan.md Story 3.2.1's
-// Blocker 2 lineage.
+// SuppressIfProvenanced records tag's removal in Suppressed and clears its Provenance
+// entry. UnclassifiedTag is never suppressed, and a tag without provenance is a plain
+// user tag with nothing to suppress.
 func (s State) SuppressIfProvenanced(tag string) {
 	if tag == UnclassifiedTag {
 		if *s.Provenance != nil {
@@ -83,10 +80,8 @@ func (s State) Replace(manager *Manager, tags []string) error {
 	return nil
 }
 
-// FilterSuppressed drops any candidate present in suppressed. Pure and receiver-less so
-// both apply paths — the sync fixpoint (ApplyMatches) and the Phase 4 LLM poller
-// (ApplyLLMResult) — call the exact same choke point and cannot drift apart
-// (architecture-review.md Blocker 4).
+// FilterSuppressed drops any candidate present in suppressed. Both apply paths
+// (ApplyMatches and ApplyLLMResult) go through it so they cannot drift apart.
 func FilterSuppressed(candidates []string, suppressed map[string]bool) []string {
 	if len(suppressed) == 0 {
 		return candidates
@@ -124,12 +119,9 @@ func (s State) ApplyMatches(matches []classifier.TagMatch) {
 	}
 }
 
-// RetractStale removes any rule-owned tag whose owning rule no longer matches ctx —
-// including a rule deleted via CRUD, treated identically to "condition no longer holds"
-// (pre-mortem.md Failure #4, P2: not a separate branch). LLM-provenanced entries
-// (RuleID == LlmSentinelRuleID) are skipped entirely: the sync engine has no authority over
-// LLM-owned tags (pre-mortem.md Failure #1, P1) — only ApplyLLMResult ever retracts those.
-// session names the session in the log line.
+// RetractStale removes any rule-owned tag whose rule no longer matches ctx; a deleted rule
+// counts as no longer matching. LLM-owned tags are skipped (only ApplyLLMResult retracts
+// those). session names the session in the log line.
 func (s State) RetractStale(rules []classifier.TaggingRule, ctx classifier.SessionTaggingContext, session string) {
 	rulesByID := make(map[string]classifier.TaggingRule, len(rules))
 	for _, rule := range rules {
@@ -149,12 +141,9 @@ func (s State) RetractStale(rules []classifier.TaggingRule, ctx classifier.Sessi
 	}
 }
 
-// ruleConditionHolds reports whether rule's own condition matches ctx right now, independent
-// of whether ctx.Tags already contains rule.OutputTag (unlike EvalOnce, which deliberately
-// skips a rule once its tag is already present — the wrong behavior for a retraction check,
-// which must ask "does this rule still apply" and not "would EvalOnce emit a new match").
-// Mirrors pkg/classifier's unexported matchesTaggingRule (duplicated rather than exported
-// solely for this one caller, per pitfalls.md #1 — one ~15-line function).
+// ruleConditionHolds reports whether rule still matches ctx, ignoring whether ctx.Tags
+// already holds rule.OutputTag (EvalOnce skips such rules). Mirrors pkg/classifier's
+// unexported matchesTaggingRule.
 func ruleConditionHolds(rule classifier.TaggingRule, ctx classifier.SessionTaggingContext) bool {
 	if !rule.Enabled {
 		return false
@@ -214,15 +203,10 @@ func (s State) DropUnclassified() {
 	}
 }
 
-// ApplyLLMResult applies tags produced by the Phase 4 LLM fallback poller, attributing each
-// surviving tag to ruleID (LlmSentinelRuleID in production) and otherwise following the exact
-// same suppression/coexistence rules as the sync fixpoint path — see Story 4.3.2.
-//
-// Also retracts any tag this same ruleID previously applied but that is absent from this
-// round's result — mirroring RetractStale's removal pattern, since that function
-// deliberately skips LLM-sentinel-owned tags (nothing else retracts them). Without this, a
-// session's classification drifting across poll ticks (e.g. Frontend -> Backend) would
-// accumulate tags forever instead of replacing the old one.
+// ApplyLLMResult applies the LLM poller's tags, attributing each to ruleID
+// (LlmSentinelRuleID in production) under the same suppression and coexistence rules as
+// ApplyMatches. It also retracts tags ruleID applied earlier but omitted now, so a
+// reclassification replaces the old tag instead of accumulating.
 func (s State) ApplyLLMResult(tags []string, ruleID string) {
 	if *s.Provenance == nil {
 		*s.Provenance = make(map[string]string)

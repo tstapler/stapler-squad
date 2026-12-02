@@ -159,7 +159,7 @@ func TestTagManager_Set(t *testing.T) {
 
 func TestTagManager_BackingSliceMutation(t *testing.T) {
 	t.Parallel()
-	// Verify that mutations through TagManager are visible via the backing slice
+	// Verify that mutations through Manager are visible via the backing slice
 	tags := []string{}
 	tm := NewManager(&tags)
 

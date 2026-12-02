@@ -77,13 +77,9 @@ func HasActiveJulesSession(sessions []backlogdto.ItemSessionSummary) bool {
 	return false
 }
 
-// Session tag constants for backlog-spawned sessions.
-const (
-	TagBacklogWork     = "backlog:work"
-	TagBacklogRevision = "backlog:revision"
-	TagBacklogReview   = "backlog:review"
-	TagAutonomous      = "autonomous"
-)
+// TagAutonomous marks a session run in autonomous mode. The backlog work, revision and
+// review tags live in session/tagging.
+const TagAutonomous = "autonomous"
 
 // IsBacklogOriginatedSession reports whether inst was spawned by the backlog
 // automation pipeline (work, revision, or review role) rather than being a

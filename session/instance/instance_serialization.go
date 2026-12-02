@@ -535,7 +535,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		instance.UUID = uuid.New().String()
 	}
 
-	// Initialize TagManager backed by the Instance.Tags slice
+	// Initialize tagManager backed by the Instance.Tags slice
 	instance.tagManager = tagging.NewManager(&instance.Tags)
 
 	// Shell registry is not part of InstanceData and defaults to nil; initialize
