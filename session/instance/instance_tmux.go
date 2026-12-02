@@ -249,7 +249,13 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 
 // RestoreProcess is the backend-agnostic replacement for reaching into a
 // concrete *tmux.TmuxSession's RestoreWithWorkDir().
+//
+// A destroyed or deleted record is refused: the backend would recreate a pane the delete just
+// killed, and nothing would destroy it again.
 func (i *Instance) RestoreProcess(workDir string) error {
+	if i.IsDestroyed() || i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 	return i.pm().RestoreWithWorkDir(workDir)
 }
 

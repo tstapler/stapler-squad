@@ -51,6 +51,7 @@ type AutonomousOrchestrationService struct {
 	// lifecycleCtx is the server's root context. Set via SetLifecycleContext.
 	// Autonomous driver goroutines are bound to this so they exit with the server.
 	lifecycleCtx context.Context
+	lifecycleMu  sync.RWMutex // guards lifecycleCtx, which is set late and read by boot goroutines
 
 	// instanceFinder resolves a session title to a live in-memory instance.
 	// Wired via SessionService.SetReviewQueuePoller once the poller is available.
@@ -73,6 +74,17 @@ type AutonomousOrchestrationService struct {
 	// readoptionEnabled reads the autonomous_driver_readoption flag at the instant
 	// of a shutdown stop. Nil means OFF, the shipped default.
 	readoptionEnabled func() bool
+	// readoptionGate defers boot re-adoption while the account-wide quota gate pauses work.
+	readoptionGate func() (allow bool, reason string)
+	// readoptStart replaces the real driver start in tests of the boot re-adoption pass.
+	readoptStart func(*instance.Instance) bool
+	// readoptLive replaces the real backend-process probe in tests of the boot re-adoption pass.
+	readoptLive func(*instance.Instance) bool
+	// gateWired is closed by SetReadoptionGate so the boot pass can wait for the quota gate.
+	gateWired       chan struct{}
+	gateWiredClosed bool // guarded by mu
+	// readoptRetryAfter overrides readoptRetryDelay (tests).
+	readoptRetryAfter time.Duration
 
 	// Stall nudge seams; nil values fall back to the config-backed / real ones.
 	stallNudger          StallNudger
@@ -118,8 +130,9 @@ func (a *AutonomousOrchestrationService) TriggerReviewForSession(sessionUUID str
 // pool may be nil when the claude binary is not found; methods degrade gracefully.
 func NewAutonomousOrchestrationService(pool *headless.Pool, bus *events.EventBus) *AutonomousOrchestrationService {
 	a := &AutonomousOrchestrationService{
-		bus:     bus,
-		drivers: make(map[string]*autonomous.AutonomousDriver),
+		bus:       bus,
+		drivers:   make(map[string]*autonomous.AutonomousDriver),
+		gateWired: make(chan struct{}),
 	}
 	a.SetPool(pool) // nil *Pool must stay an untyped-nil interface
 	return a
@@ -128,7 +141,9 @@ func NewAutonomousOrchestrationService(pool *headless.Pool, bus *events.EventBus
 // SetLifecycleContext binds the server's root context.
 // Must be called once during server startup, before any sessions are created.
 func (a *AutonomousOrchestrationService) SetLifecycleContext(ctx context.Context) {
+	a.lifecycleMu.Lock()
 	a.lifecycleCtx = ctx
+	a.lifecycleMu.Unlock()
 }
 
 // SetPool updates the headless pool after construction.
@@ -158,6 +173,8 @@ func (a *AutonomousOrchestrationService) SetStorageGetter(fn func() *session.Sto
 
 // DriverContext returns the lifecycle context, falling back to Background() if not set.
 func (a *AutonomousOrchestrationService) DriverContext() context.Context {
+	a.lifecycleMu.RLock()
+	defer a.lifecycleMu.RUnlock()
 	if a.lifecycleCtx != nil {
 		return a.lifecycleCtx
 	}
@@ -816,7 +833,7 @@ func (a *AutonomousOrchestrationService) respawnStalledWork(ctx context.Context,
 		if due {
 			dispatched = true
 			go func() {
-				if respawnErr := respawner.AutoRespawnAutonomousWork(a.lifecycleCtx, itemID); respawnErr != nil {
+				if respawnErr := respawner.AutoRespawnAutonomousWork(a.DriverContext(), itemID); respawnErr != nil {
 					log.Warn("[AutonomousDriver] AutoRespawnAutonomousWork failed", "item", itemID, "err", respawnErr)
 					a.notifyAutonomousRespawnAttemptFailed(itemID, itemTitle, respawnErr)
 				}

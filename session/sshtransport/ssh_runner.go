@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -159,7 +160,28 @@ type SSHRunner struct {
 	config  ssh.ClientConfig
 	pool    *SSHClientPool
 	backoff *sshBackoff
+	// resolve, when set, supplies the target and client config afresh for every dial, so a
+	// long-lived runner follows a rotated identity or re-pinned host key instead of the
+	// values it was built with. The target's Name must stay the runner's Name.
+	resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error)
+	// lastGood is the target and config the resolver last returned successfully; a resolver
+	// error reuses it rather than dialing with a different pool key (guarded by resolveMu).
+	resolveMu sync.Mutex
+	lastGood  *resolvedDial
+	lastWarn  time.Time // when a resolver error reusing lastGood was last logged (guarded by resolveMu)
 }
+
+type resolvedDial struct {
+	target SSHTarget
+	config ssh.ClientConfig
+}
+
+// resolveWarnEvery rate-limits the warning logged when a resolver error reuses the last good target.
+const resolveWarnEvery = time.Minute
+
+// ErrDialTargetGone is returned by a dial resolver when the remote no longer exists; the
+// runner then stops dialing and forgets its last good target.
+var ErrDialTargetGone = errors.New("ssh: the remote no longer exists")
 
 // SSHRunnerOption configures an SSHRunner at construction time.
 type SSHRunnerOption func(*SSHRunner)
@@ -171,11 +193,40 @@ func WithSSHClientPool(pool *SSHClientPool) SSHRunnerOption {
 	return func(r *SSHRunner) { r.pool = pool }
 }
 
+// WithDialResolver makes the runner resolve its SSHTarget and ssh.ClientConfig at dial
+// time. Use it for runners that outlive an identity rotation or a host-key re-pin (the
+// remote health prober), so they keep sharing one pool entry with freshly built runners.
+//
+// A resolver error (a locked keychain, say) must not change the pool key: the runner dials
+// with the last good target and config, and only fails when it has none (or the remote is
+// gone), so a transient failure cannot retire a healthy shared connection.
+func WithDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error)) SSHRunnerOption {
+	return func(r *SSHRunner) { r.resolve = resolve }
+}
+
+// WithSeededDialResolver is WithDialResolver for a runner whose first target and config
+// already resolved: they become the last good pair, so the runner keeps dialing with them if
+// the resolver fails right away (a keystore that is locked at boot) instead of staying dark.
+func WithSeededDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error), target SSHTarget, config ssh.ClientConfig) SSHRunnerOption {
+	return func(r *SSHRunner) {
+		r.resolve = resolve
+		r.lastGood = &resolvedDial{target: target, config: prepareClientConfig(config)}
+	}
+}
+
 // withSSHBackoffConfig overrides the reconnect backoff/circuit-open
 // schedule. Unexported: only same-package tests need a faster-than-
 // production schedule to keep test runtime bounded.
 func withSSHBackoffConfig(config sshBackoffConfig) SSHRunnerOption {
 	return func(r *SSHRunner) { r.backoff = newSSHBackoff(config) }
+}
+
+// prepareClientConfig wraps the host-key callback and pins the algorithm allowlist.
+func prepareClientConfig(config ssh.ClientConfig) ssh.ClientConfig {
+	cfg := config
+	cfg.HostKeyCallback = wrapHostKeyCallback(config.HostKeyCallback)
+	pinModernAlgorithms(&cfg)
+	return cfg
 }
 
 // NewSSHRunner constructs an SSHRunner for target, using config as the base
@@ -186,13 +237,9 @@ func withSSHBackoffConfig(config sshBackoffConfig) SSHRunnerOption {
 // them explicitly -- not trusting either the package default or a caller's
 // possibly-stale choice -- is the whole point of Task 2.1.1d.
 func NewSSHRunner(target SSHTarget, config ssh.ClientConfig, opts ...SSHRunnerOption) *SSHRunner {
-	cfg := config
-	cfg.HostKeyCallback = wrapHostKeyCallback(config.HostKeyCallback)
-	pinModernAlgorithms(&cfg)
-
 	r := &SSHRunner{
 		target:  target,
-		config:  cfg,
+		config:  prepareClientConfig(config),
 		pool:    defaultSSHClientPool,
 		backoff: newSSHBackoff(defaultSSHBackoffConfig()),
 	}
@@ -246,7 +293,7 @@ func (r *SSHRunner) Dial(ctx context.Context) error {
 // target (dialing through the pool if not already pooled) and returns it.
 // Every successful call increments the pool's reference count for
 // target.Name by one -- callers own exactly one reference per successful
-// client() call and must pool.Release(r.target.Name) exactly once when done
+// client() call and must pool.ReleaseClient(r.target.Name, client) exactly once when done
 // with it (Run/Start do this around each SSH channel they open), matching
 // the Design Decision's "reference-counted... last channel closing does not
 // tear down the client" framing: one reference per open channel, not one
@@ -267,12 +314,43 @@ func (r *SSHRunner) client(ctx context.Context) (*ssh.Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 
-	client, err := r.pool.GetOrDial(dialCtx, r.target, &r.config)
+	target, cfg, err := r.dialTarget(dialCtx)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: resolve %s: %w", r.target.Name, err)
+	}
+	client, err := r.pool.GetOrDial(dialCtx, target, &cfg)
 	r.backoff.recordResult(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("ssh: dial %s (%s): %w", r.target.Name, r.target.Addr, err)
 	}
 	return client, nil
+}
+
+// dialTarget returns the target and config to dial: the fixed ones, or the resolver's
+// (bounded by the caller's dial context), falling back to the last good pair on error.
+func (r *SSHRunner) dialTarget(ctx context.Context) (SSHTarget, ssh.ClientConfig, error) {
+	if r.resolve == nil {
+		return r.target, r.config, nil
+	}
+	t, c, err := r.resolve(ctx)
+	r.resolveMu.Lock()
+	defer r.resolveMu.Unlock()
+	switch {
+	case err == nil:
+		t.Name = r.target.Name
+		r.lastGood = &resolvedDial{target: t, config: prepareClientConfig(c)}
+	case errors.Is(err, ErrDialTargetGone):
+		r.lastGood = nil
+		return SSHTarget{}, ssh.ClientConfig{}, err
+	case r.lastGood == nil:
+		return SSHTarget{}, ssh.ClientConfig{}, err
+	default:
+		if time.Since(r.lastWarn) >= resolveWarnEvery {
+			r.lastWarn = time.Now()
+			log.Warn("ssh: dial target resolve failed; reusing the last good target", "remote", r.target.Name, "err", err)
+		}
+	}
+	return r.lastGood.target, r.lastGood.config, nil
 }
 
 // newSession opens a new SSH session (channel) on client, bounded by ctx.
@@ -347,7 +425,7 @@ func (r *SSHRunner) Run(ctx context.Context, dir, name string, args ...string) (
 	if err != nil {
 		return nil, err
 	}
-	defer r.pool.Release(r.target.Name)
+	defer r.pool.ReleaseClient(r.target.Name, client)
 
 	session, err := r.newSession(ctx, client)
 	if err != nil {
@@ -372,7 +450,7 @@ func (r *SSHRunner) Run(ctx context.Context, dir, name string, args ...string) (
 		return res.out, res.err
 	case <-ctx.Done():
 		_ = session.Close() // force-close to unblock the goroutine and abort the remote command
-		return nil, fmt.Errorf("ssh: run %q on %s: %w", cmd, r.target.Name, ctx.Err())
+		return nil, fmt.Errorf("ssh: run on %s: %w", r.target.Name, ctx.Err())
 	}
 }
 
@@ -408,7 +486,7 @@ func (r *SSHRunner) Start(ctx context.Context, dir, name string, args ...string)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	release := func() { r.pool.Release(r.target.Name) }
+	release := func() { r.pool.ReleaseClient(r.target.Name, client) }
 
 	session, err := r.newSession(ctx, client)
 	if err != nil {
@@ -444,7 +522,7 @@ func (r *SSHRunner) Start(ctx context.Context, dir, name string, args ...string)
 	case <-ctx.Done():
 		release()
 		_ = session.Close()
-		return nil, nil, nil, fmt.Errorf("ssh: start %q on %s: %w", cmd, r.target.Name, ctx.Err())
+		return nil, nil, nil, fmt.Errorf("ssh: start on %s: %w", r.target.Name, ctx.Err())
 	}
 
 	var releaseOnce sync.Once
@@ -508,7 +586,7 @@ func (f *SSHPtyFactory) StartPty(ctx context.Context, ws *pty.Winsize, dir, name
 	if err != nil {
 		return nil, err
 	}
-	release := func() { f.runner.pool.Release(f.runner.target.Name) }
+	release := func() { f.runner.pool.ReleaseClient(f.runner.target.Name, client) }
 
 	sshSession, err := f.runner.newSession(ctx, client)
 	if err != nil {
@@ -553,12 +631,12 @@ func (f *SSHPtyFactory) StartPty(ctx context.Context, ws *pty.Winsize, dir, name
 		if startErr != nil {
 			release()
 			_ = sshSession.Close()
-			return nil, fmt.Errorf("ssh: start pty %q on %s: %w", cmd, f.runner.target.Name, startErr)
+			return nil, fmt.Errorf("ssh: start pty on %s: %w", f.runner.target.Name, startErr)
 		}
 	case <-ctx.Done():
 		release()
 		_ = sshSession.Close()
-		return nil, fmt.Errorf("ssh: start pty %q on %s: %w", cmd, f.runner.target.Name, ctx.Err())
+		return nil, fmt.Errorf("ssh: start pty on %s: %w", f.runner.target.Name, ctx.Err())
 	}
 
 	var releaseOnce sync.Once

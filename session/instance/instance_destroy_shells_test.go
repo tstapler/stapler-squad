@@ -322,6 +322,39 @@ func TestReopenAfterKill_should_LoseToADeleteThatLandsFirst(t *testing.T) {
 	assert.Error(t, err, "a deleted record must refuse shells")
 }
 
+// A client reconnecting after the delete killed the pane must not make the backend recreate it:
+// RestoreProcess is a pane start that bypasses Start, so it refuses a destroyed or deleted record.
+func TestRestoreProcess_should_Refuse_When_TheRecordIsDestroyedOrDeleted(t *testing.T) {
+	t.Parallel()
+	cases := map[string]func(*Instance){
+		"destroyed": func(*Instance) {},
+		"deleted":   func(i *Instance) { i.MarkDeleted() },
+	}
+	for name, mark := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst, pm := killedInstance(t, "restore-"+name, domain.Stopped)
+			mark(inst)
+
+			err := inst.RestoreProcess(t.TempDir())
+
+			require.ErrorIs(t, err, ErrSessionDeleted)
+			assert.False(t, pm.ptyAttached, "the backend must not be asked to restore a pane")
+		})
+	}
+}
+
+func TestRestoreProcess_should_Restore_When_TheRecordIsLive(t *testing.T) {
+	t.Parallel()
+	pm := newStartPathProcessManager(t)
+	inst := &Instance{Title: "restore-live", Status: domain.Active, Path: t.TempDir(), processManager: pm}
+	FinishInstanceConstruction(inst)
+
+	require.NoError(t, inst.RestoreProcess(t.TempDir()))
+
+	assert.True(t, pm.ptyAttached)
+}
+
 // A paused record's resume starts a pane without going through Start, so it checks the mark itself.
 func TestResume_should_Refuse_When_TheRecordIsBeingDeleted(t *testing.T) {
 	t.Parallel()

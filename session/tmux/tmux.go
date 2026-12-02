@@ -498,7 +498,7 @@ func (t *TmuxSession) ResetExitOnce() {
 	t.controlModeSubMu.Lock()
 	t.controlModeRefCount = 0
 	t.controlModeCmd = nil
-	t.controlModeRemoteProc = nil
+	t.dropRemoteProcLocked()
 	t.controlModeExited = false
 	t.controlModeSubMu.Unlock()
 }

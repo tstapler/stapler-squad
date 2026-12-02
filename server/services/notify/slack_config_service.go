@@ -60,7 +60,13 @@ func (s *SlackConfigService) UpdateSlackConfig(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateSlackConfigRequest],
 ) (*connect.Response[sessionv1.UpdateSlackConfigResponse], error) {
-	cfg := config.LoadConfig()
+	// GetOrCreateEncryptionKey on the config BeginUpdate returns generates in memory and
+	// leaves the save to Commit; it never takes the (non-reentrant) update lock again.
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	switch {
 	case req.Msg.ClearWebhookUrl:
@@ -105,7 +111,7 @@ func (s *SlackConfigService) UpdateSlackConfig(
 	cfg.Slack.ApprovalEnabled = req.Msg.ApprovalEnabled
 	cfg.Slack.DashboardBaseURL = req.Msg.DashboardBaseUrl
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
