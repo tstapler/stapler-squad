@@ -40,6 +40,10 @@ func TestBrowsedPathOpenFile_ShouldRefuseWhatChangedAfterTheDecision(t *testing.
 			require.NoError(t, os.Symlink(filepath.Join(root, "other"), filepath.Join(root, "dir")))
 		},
 		"the file is replaced": func(t *testing.T, root, _ string) {
+			// The old file stays alive under another name while the new one is made, so the
+			// two cannot share an inode (file systems reuse a freed one at once). A same-inode
+			// replacement cannot be told apart by identity; that is not claimed.
+			require.NoError(t, os.Link(filepath.Join(root, "dir", "f.txt"), filepath.Join(root, "dir", "f.txt.kept")))
 			require.NoError(t, os.Remove(filepath.Join(root, "dir", "f.txt")))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "dir", "f.txt"), []byte("replaced"), 0o600))
 		},

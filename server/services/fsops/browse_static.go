@@ -11,7 +11,10 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
 
-const staticTTL = 2 * time.Second
+const (
+	staticTTL = 2 * time.Second
+	linkWait  = 150 * time.Millisecond
+)
 
 // homeStatics are the parts of a view that cost the most to learn and hardly change:
 // the links directly under home and the files inside the credential directories. They
@@ -34,7 +37,7 @@ var (
 // resolveCreds describes the credential locations of home that exist, for the request.
 func (v *view) resolveCreds(rawHome string, home entry) []entry {
 	var out []entry
-	for _, c := range credfiles.Paths {
+	for _, c := range credfiles.Paths() {
 		for _, base := range []string{filepath.Clean(rawHome), home.path} {
 			if e, ok := v.resolveEntry(filepath.Join(base, filepath.FromSlash(c))); ok && !sameAsAny(e.info, out) {
 				out = append(out, e)
@@ -106,4 +109,12 @@ func paths(entries []entry) []string {
 // state directory. The directories are read once per cache entry, and only when a file
 // with several names is asked about; a file added deeper in them is noticed once the
 // entry expires (staticTTL).
-func (s *homeStatics) isCredentialFile(info os.FileInfo) bool { return s.files.Has(info) }
+// The first such file in a request may wait briefly for the directories to be read; the
+// rest do not, so a listing of a directory full of linked files cannot add up the waits.
+func (v *view) isCredentialFile(info os.FileInfo) bool {
+	wait := time.Duration(0)
+	if !v.waitedForLinks {
+		wait, v.waitedForLinks = linkWait, true
+	}
+	return v.statics.files.HasWithin(info, wait)
+}

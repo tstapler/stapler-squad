@@ -168,6 +168,7 @@ type view struct {
 	owned                func(os.FileInfo) bool
 	system, media        []string
 	creds                []entry // the credential locations that exist
+	waitedForLinks       bool
 }
 
 func newView(p BrowsePolicy) (*view, error) {
@@ -383,7 +384,7 @@ func (v *view) denied(real string, anc []entry) bool {
 		return true
 	}
 	if n := len(anc); n > 0 && anc[n-1].path == real && anc[n-1].info.Mode().IsRegular() {
-		return v.statics.isCredentialFile(anc[n-1].info)
+		return v.isCredentialFile(anc[n-1].info)
 	}
 	return false
 }
@@ -464,11 +465,27 @@ func (v *view) listing(dir string) (ListedDir, error) {
 	return ListedDir{Dir: resolved, Show: show, info: anc[len(anc)-1].info}, nil
 }
 
-// strict reports whether the resolved path lies under a dot-directory of home, where
-// every credential-looking name is secret rather than only the ones that are in a project.
+// strict reports whether the resolved path lies under a credential dot-directory of home
+// (not a session worktree kept below the state directory), where every credential-looking
+// name is secret rather than only the ones that are in a project.
 func (v *view) strict(real string) bool {
 	rest, ok := strings.CutPrefix(real, v.home[0].path+string(filepath.Separator))
-	return ok && strings.HasPrefix(rest, ".")
+	return ok && strings.HasPrefix(rest, ".") && !sessionWorktreeTree(splitPathParts(rest))
+}
+
+// sessionWorktreeTree reports whether a path below home (as components) lies in the worktrees
+// of sessions kept below the state directory: those are projects, not credential directories.
+func sessionWorktreeTree(comps []string) bool {
+	if len(comps) < 2 || comps[0] != stateDirName {
+		return false
+	}
+	switch comps[1] {
+	case "worktrees":
+		return true
+	case "workspaces", "instances":
+		return len(comps) >= 4 && comps[3] == "worktrees"
+	}
+	return false
 }
 
 // showUnder filters what a listing of dir shows: credential locations and files named
@@ -488,6 +505,12 @@ func (v *view) showUnder(dir string) func(string) bool {
 			return false
 		}
 		fi := v.stat(filepath.Join(dir, name))
-		return fi == nil || !sameAsAny(fi, v.creds)
+		if fi == nil {
+			return true
+		}
+		if sameAsAny(fi, v.creds) {
+			return false
+		}
+		return !fi.Mode().IsRegular() || !v.isCredentialFile(fi)
 	}
 }

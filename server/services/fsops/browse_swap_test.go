@@ -143,10 +143,12 @@ func TestBrowsePolicy_ShouldFindHardLinksWhateverTheSizeDepthOrPlaceOfTheFile(t 
 	deep := filepath.Join(home, ".gnupg", "a", "b", "c", "d", "e", "f", "g", "h", "i")
 	require.NoError(t, os.MkdirAll(deep, 0o750))
 	targets := map[string]string{
-		"last":  filepath.Join(big, "f5199"),
-		"deep":  filepath.Join(deep, "key"),
-		"state": filepath.Join(home, ".stapler-squad", "config.json"),
-		"git":   filepath.Join(home, ".config", "git", "credentials"),
+		"last":       filepath.Join(big, "f5199"),
+		"deep":       filepath.Join(deep, "key"),
+		"state":      filepath.Join(home, ".stapler-squad", "config.json"),
+		"git":        filepath.Join(home, ".config", "git", "credentials"),
+		"state-deep": filepath.Join(home, ".stapler-squad", "a", "b", "c", "d", "e", "f", "state.json"),
+		"state-logs": filepath.Join(home, ".stapler-squad", "instances", "x", "workspaces", "h", "logs", "l.log"),
 	}
 	for _, target := range targets {
 		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))
@@ -448,4 +450,65 @@ func TestMediaTreesFor_ShouldRefuseNamesThatAreNotOneDirectoryName(t *testing.T)
 		assert.Emptyf(t, mediaTreesFor(name), "%q", name)
 	}
 	assert.Equal(t, []string{"/run/media/me", "/media/me"}, mediaTreesFor("me"))
+}
+
+// Session worktrees kept below the state directory are projects, not credential directories:
+// only true secrets are hidden there, as in any project, while a credential dot-directory
+// keeps every credential-looking name closed.
+func TestBrowsePolicy_ShouldNotApplyTheCredentialTierToSessionWorktrees(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	state := filepath.Join(home, ".stapler-squad")
+	trees := []string{
+		filepath.Join(state, "worktrees", "s1"),
+		filepath.Join(state, "workspaces", "h", "worktrees", "s2"),
+		filepath.Join(state, "instances", "i", "worktrees", "s3"),
+		filepath.Join(home, ".config", "app"),
+	}
+	names := []string{"credentials.go", "credentials_test.go", "kubeconfig.go", "server.pem", "testdata.key", "keystore.jks", ".envrc", "credentials/x.go"}
+	for _, tree := range trees {
+		for _, n := range names {
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(tree, n)), 0o750))
+			require.NoError(t, os.WriteFile(filepath.Join(tree, n), []byte("x"), 0o600))
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(tree, ".env"), []byte("x"), 0o600))
+	}
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return trees }}
+
+	for _, tree := range trees[:3] {
+		listed, err := policy.Listing(tree)
+		require.NoError(t, err)
+		for _, n := range names {
+			allowed(t, policy, filepath.Join(tree, n))
+			assert.Truef(t, listed.Show(strings.Split(n, "/")[0]), "%s is hidden in %s", n, tree)
+		}
+		refused(t, policy, filepath.Join(tree, ".env"))
+	}
+	for _, n := range names {
+		refused(t, policy, filepath.Join(trees[3], n))
+	}
+}
+
+// A listing hides a hard link to a credential file, as a path to it is refused.
+func TestBrowsePolicyListing_ShouldHideHardLinksToCredentialFiles(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home, root := filepath.Join(base, "home"), filepath.Join(base, "project")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".aws"), 0o750))
+	require.NoError(t, os.MkdirAll(root, 0o750))
+	token := filepath.Join(home, ".aws", "token")
+	require.NoError(t, os.WriteFile(token, []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ok.txt"), []byte("x"), 0o600))
+	require.NoError(t, os.Link(token, filepath.Join(root, "copy")))
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+
+	listed, err := policy.Listing(root)
+	require.NoError(t, err)
+
+	refused(t, policy, filepath.Join(root, "copy"))
+	assert.False(t, listed.Show("copy"))
+	assert.True(t, listed.Show("ok.txt"))
 }
