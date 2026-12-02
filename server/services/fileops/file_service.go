@@ -449,45 +449,56 @@ func searchFilesInWorktree(ctx context.Context, basePath, query string, includeI
 // collectAllGitignorePatterns walks rootPath to collect gitignore patterns from all
 // .gitignore files found in the tree, building them with correct domain prefixes.
 func collectAllGitignorePatterns(rootPath string) []gitignore.Pattern {
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
 	var patterns []gitignore.Pattern
 
-	_ = filepath.WalkDir(rootPath, func(path string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
-		if path != rootPath && fsops.IsHardSkipDir(d.Name()) {
-			return filepath.SkipDir
+		if path != "." && fsops.IsHardSkipDir(d.Name()) {
+			return fs.SkipDir
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
 
-		giPath := filepath.Join(path, ".gitignore")
-		// #nosec G304 -- path is enumerated by filepath.WalkDir(rootPath, ...) above, so
-		// it never escapes the trusted rootPath tree, and ".gitignore" is a literal suffix.
-		f, openErr := os.Open(giPath)
-		if openErr != nil {
-			return nil
-		}
-
-		relDir, relErr := filepath.Rel(rootPath, path)
 		var domain []string
-		if relErr == nil && relDir != "." && relDir != "" {
-			domain = strings.Split(filepath.ToSlash(relDir), "/")
+		if path != "." {
+			domain = strings.Split(path, "/")
 		}
 
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			patterns = append(patterns, gitignore.ParsePattern(line, domain))
-		}
-		_ = f.Close()
+		patterns = append(patterns, readIgnoreFile(root, path, domain)...)
 		return nil
 	})
 
+	return patterns
+}
+
+// readIgnoreFile returns the patterns of the .gitignore in dir (a slash path below
+// root). As git does, it reads only a regular file.
+func readIgnoreFile(root *os.Root, dir string, domain []string) []gitignore.Pattern {
+	// Opened without following a link or waiting for a writer, then checked on the open
+	// file; a directory swapped for a link out of root is refused by the root itself.
+	f, err := fsops.OpenRegularIn(root, filepath.Join(filepath.FromSlash(dir), ".gitignore"))
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+
+	var patterns []gitignore.Pattern
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		patterns = append(patterns, gitignore.ParsePattern(line, domain))
+	}
 	return patterns
 }
 
@@ -501,47 +512,28 @@ func loadGitignorePatterns(rootPath, targetDir string) []gitignore.Pattern {
 	if err != nil {
 		return nil
 	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
 
-	// Build the chain of directories from root to targetDir.
-	var dirChain []string
-	dirChain = append(dirChain, rootPath)
+	// Build the chain of directories from root to targetDir, as slash paths below root.
+	dirChain := []string{"."}
 	if relPath != "." {
 		parts := strings.Split(filepath.ToSlash(relPath), "/")
 		for i := range parts {
-			dirChain = append(dirChain, filepath.Join(rootPath, strings.Join(parts[:i+1], string(filepath.Separator))))
+			dirChain = append(dirChain, strings.Join(parts[:i+1], "/"))
 		}
 	}
 
 	var patterns []gitignore.Pattern
 	for _, dir := range dirChain {
-		rel, relErr := filepath.Rel(rootPath, dir)
-		if relErr != nil {
-			continue
-		}
-
 		var domain []string
-		if rel != "." && rel != "" {
-			domain = strings.Split(filepath.ToSlash(rel), "/")
+		if dir != "." {
+			domain = strings.Split(dir, "/")
 		}
-
-		gitignorePath := filepath.Join(dir, ".gitignore")
-		// #nosec G304 -- dir is built from rootPath/targetDir's own dirChain (both already
-		// resolved/cleaned by the caller), and ".gitignore" is a literal suffix.
-		f, openErr := os.Open(gitignorePath)
-		if openErr != nil {
-			continue
-		}
-
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			line := scanner.Text()
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			patterns = append(patterns, gitignore.ParsePattern(line, domain))
-		}
-		_ = f.Close()
+		patterns = append(patterns, readIgnoreFile(root, dir, domain)...)
 	}
 
 	return patterns
@@ -637,16 +629,14 @@ func (fs *FileService) ServeFileRaw(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("Content-Type", contentType)
-
-	// Sandbox SVG to prevent XSS via embedded scripts.
-	if strings.Contains(contentType, "svg") {
-		w.Header().Set("Content-Security-Policy", "sandbox")
+	isHTML := strings.HasPrefix(contentType, "text/html") || ext == ".html" || ext == ".htm"
+	if isHTML {
+		contentType = "text/html; charset=utf-8"
 	}
+	// PDF gets no CSP sandbox (it breaks Chrome's PDFium renderer).
+	fsops.SetUserContentHeaders(w.Header(), contentType)
 
-	// PDF: prevent MIME-sniffing; do NOT apply CSP sandbox (it breaks Chrome's PDFium renderer).
 	if isPDF {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
 		cd := mime.FormatMediaType("inline", map[string]string{
 			"filename": absName,
 		})
@@ -665,7 +655,6 @@ func (fs *FileService) ServeFileRaw(w http.ResponseWriter, r *http.Request) {
 	// URLs. A <base href> tag doesn't work here: this endpoint identifies the file via a
 	// query parameter, and per URL resolution rules a relative reference discards the
 	// base's query string entirely, so the browser would request the wrong URL.
-	isHTML := strings.HasPrefix(contentType, "text/html") || ext == ".html" || ext == ".htm"
 	if isHTML && !download {
 		dir := ""
 		if idx := strings.LastIndex(relPath, "/"); idx >= 0 {
@@ -684,7 +673,6 @@ func (fs *FileService) ServeFileRaw(w http.ResponseWriter, r *http.Request) {
 		}
 
 		body := []byte(rewriteRelativeHTMLLinks(string(rawContent), sessionID, dir))
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
 		_, _ = w.Write(body)
 		return

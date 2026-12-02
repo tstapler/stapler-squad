@@ -389,7 +389,7 @@ func goldenLocalFiles(t *testing.T, g *goldenRec, root string) {
 	home, err := os.UserHomeDir()
 	require.NoError(t, err)
 	require.NoError(t, os.Chtimes(filepath.Join(home, ".claude"), mt, mt))
-	svc := NewLocalFileService()
+	svc := NewLocalFileService(unconfinedBrowsePolicy)
 
 	paths := []string{
 		tree, tree + "/", tree + "/dir1", tree + "/dir1/../dir2", tree + "/../tree", tree + "/nope", tree + "/a.txt",
