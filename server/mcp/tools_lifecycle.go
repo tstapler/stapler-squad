@@ -557,6 +557,7 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 			return blockErr, nil
 		}
 		warnings = openPRWarnings(inst, "stop_session")
+		inst.MarkDeleted() // stop_session removes the record: no stale revival may reopen it after Destroy
 		// Hydrate for tmux access if the session is not paused (paused sessions have no tmux session).
 		if inst.Status != domain.Paused && !inst.Started() {
 			if startErr := inst.Start(false); startErr != nil {

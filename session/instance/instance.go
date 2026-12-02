@@ -644,6 +644,9 @@ type Instance struct {
 	// cancellation. Zero-value safe (false) so the many `&Instance{}`
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
+	// deleted is set, never cleared, once the record is on its way out (DeleteSession, a cancelled
+	// creation, MCP stop_session); no revival path reopens a deleted record.
+	deleted atomic.Bool
 
 	// lifecycleMu orders Destroy's mark against ReopenAfterKill; destroying is true while a
 	// Destroy is running.
@@ -1655,17 +1658,19 @@ func (i *Instance) Destroy() error {
 // ReopenAfterKill undoes Destroy's refusals (controller, pi status source, new shells) for a
 // record that was killed but kept, just before the user restarts or resumes it on purpose. It
 // returns a function that puts the refusals back, for the caller to run if the restart or
-// resume then fails. Nothing is reopened for an archived session (deliberately retired) or while
-// a Destroy is still running; the returned function is then a no-op.
+// resume then fails. Nothing is reopened for an archived session (deliberately retired), one
+// marked deleted, or while a Destroy is still running; the returned function is then a no-op.
 func (i *Instance) ReopenAfterKill() (undo func()) {
 	i.lifecycleMu.Lock()
-	defer i.lifecycleMu.Unlock()
-	if !i.destroyed.Load() || i.destroying || i.IsArchived() {
+	if !i.destroyed.Load() || i.destroying || i.deleted.Load() || i.IsArchived() {
+		i.lifecycleMu.Unlock()
 		return func() {}
 	}
 	i.destroyed.Store(false)
-	i.Shells().Reopen()
 	i.piSaves.reopen()
+	i.lifecycleMu.Unlock()
+	// Outside lifecycleMu: Reopen waits for spawnMu, which a RestartShell or StopAll can hold for seconds.
+	i.Shells().Reopen()
 	return func() {
 		i.lifecycleMu.Lock()
 		defer i.lifecycleMu.Unlock()
@@ -1680,10 +1685,19 @@ func (i *Instance) ReopenAfterKill() (undo func()) {
 	}
 }
 
+// MarkDeleted marks the record as being deleted, for the caller about to Destroy it and then
+// remove its row. Unlike a kill that keeps the record, nothing may reopen it afterwards: a stale
+// revival between Destroy and the row delete would leave a live session that nothing destroys again.
+func (i *Instance) MarkDeleted() {
+	i.deleted.Store(true)
+}
+
 // reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
-// resume paths, RetryNow): a record Kill kept must not come back refusing its controller, pi
-// status source and shells. An archived record stays refused. There is no undo: a revival that
-// then fails leaves the record not started, where the open flags change nothing.
+// resume paths, Restart, RetryNow): a record Kill kept must not come back refusing its controller,
+// pi status source and shells. An archived or deleted record stays refused. There is no undo: a
+// revival that then fails leaves the record not started, where the open flags change nothing.
+// The health checker and the MCP stop hydration start sessions without it: the first only
+// recovers a pane that is still alive, the second is followed by Destroy.
 func (i *Instance) reopenForRevival() {
 	_ = i.ReopenAfterKill()
 }
@@ -2199,6 +2213,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	if err := validateBackendOverride(backendOverride); err != nil {
 		return err
 	}
+	i.reopenForRevival()
 
 	// A PermanentlyFailed/Failed session that never started this process (boot Start
 	// rejected the transition) is still an explicit-user restart target; reset it the

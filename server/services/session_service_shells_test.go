@@ -372,8 +372,14 @@ func TestStopShellsBeforeDelete_should_CloseThePersistedShells_When_TheSessionIs
 // updateRecordingRepo records the statuses written through it.
 type updateRecordingRepo struct {
 	shells.ShellRepository
-	mu      sync.Mutex
-	updated map[string]string
+	listDelay time.Duration // a slow listing, as under SQLite writer contention
+	mu        sync.Mutex
+	updated   map[string]string
+}
+
+func (r *updateRecordingRepo) ListShellsForSession(ctx context.Context, title, uuid string) ([]domain.ShellData, error) {
+	<-time.After(r.listDelay) // stands in for a slow database read; it must outlast the budget
+	return r.ShellRepository.ListShellsForSession(ctx, title, uuid)
 }
 
 func (r *updateRecordingRepo) UpdateShellStatus(ctx context.Context, id, status string, code *int) error {
@@ -404,7 +410,8 @@ func TestStopStoredShells_should_StopTheShellsInTheBackground_When_TheRebuildOut
 		TmuxServerSocket: "ssq-test-no-such-server",
 	}
 	require.NoError(t, fix.storage.AddInstance(inst))
-	repo := &updateRecordingRepo{ShellRepository: fix.storage.ShellRepository()}
+	// The listing outlasts the budget too: it is waited for, not bounded by it.
+	repo := &updateRecordingRepo{ShellRepository: fix.storage.ShellRepository(), listDelay: 200 * time.Millisecond}
 	require.NoError(t, repo.CreateShell(context.Background(), "shells-slow-rebuild", domain.ShellData{
 		ID: "sh-1", Name: "sh", Command: "sh", TmuxSessionName: "shells-slow-rebuild_shell_sh-1",
 	}))

@@ -335,6 +335,42 @@ func TestStopAll_should_StopTheListedShells_When_TheRowsAreGoneByTheTimeItGetsTh
 	assert.True(t, fake.ran("kill-session -t s_shell_orphan"))
 }
 
+// A StopAll queued behind spawnMu when the record is reopened belongs to the kill that came
+// first; running it after the reopen would close the revived session's shells.
+func TestStopAll_should_Skip_When_TheSessionIsReopenedWhileItWaits(t *testing.T) {
+	t.Parallel()
+	state, fake := newFakeTmux(t)
+	repo := &statusRepo{rowsUUID: "uuid-1", rows: []domain.ShellData{
+		{ID: "theirs", TmuxSessionName: "s_shell_theirs", Status: string(ShellStatusRunning)},
+	}}
+	view := state.View(fakeHost{title: "s", tmuxName: "s", uuid: "uuid-1"})
+	view.SetShellRepository(repo)
+	state.spawnMu.Lock() // a RestartShell in progress
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		view.StopAll(context.Background())
+	}()
+	require.Eventually(t, func() bool {
+		repo.mu.Lock()
+		defer repo.mu.Unlock()
+		return repo.listCalls == 1
+	}, 5*time.Second, time.Millisecond)
+	reopened := make(chan struct{})
+	go func() {
+		defer close(reopened)
+		view.Reopen()
+	}()
+	require.Eventually(t, func() bool { return state.epoch.Load() == 1 }, 5*time.Second, time.Millisecond)
+	state.spawnMu.Unlock()
+	<-stopped
+	<-reopened
+
+	assert.False(t, fake.ran("kill-session -t s_shell_theirs"), "the stale stop closed a revived session's shell")
+	_, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})
+	assert.NoError(t, err, "the reopened session takes shells")
+}
+
 // A session re-created under the same title has its own shells; destroying the old one must not touch them.
 func TestStopAll_should_LeaveAnotherSessionsShells_When_TheTitleIsReused(t *testing.T) {
 	t.Parallel()
