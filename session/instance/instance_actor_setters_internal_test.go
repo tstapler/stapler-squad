@@ -48,9 +48,9 @@ func TestAllTagRelevantSetters_should_CallReclassifyTagsLocked_When_SourceScanne
 }
 
 // mutatesTagRelevantFieldOnInst reports whether body contains an assignment to
-// s.inst.<Field> for one of fields — an AST-based replacement for the former
+// s.inst.<Field> for one of names — an AST-based replacement for the former
 // `s\.inst\.(Branch|Path|Program|Title)\s*=` regex, which broke on reformatting.
-func mutatesTagRelevantFieldOnInst(body ast.Node, fields map[string]bool) bool {
+func mutatesTagRelevantFieldOnInst(body ast.Node, names map[string]bool) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		assign, ok := n.(*ast.AssignStmt)
@@ -59,7 +59,7 @@ func mutatesTagRelevantFieldOnInst(body ast.Node, fields map[string]bool) bool {
 		}
 		for _, lhs := range assign.Lhs {
 			sel, ok := lhs.(*ast.SelectorExpr)
-			if !ok || !fields[sel.Sel.Name] {
+			if !ok || !names[sel.Sel.Name] {
 				continue
 			}
 			inst, ok := sel.X.(*ast.SelectorExpr)

@@ -142,6 +142,7 @@ go_test(
         "instance_components_wiring_test.go",
         "instance_concurrency_test.go",
         "instance_controller_test.go",
+        "instance_data_test.go",
         "instance_destroy_shells_test.go",
         "instance_epoch_test.go",
         "instance_fork_internal_test.go",

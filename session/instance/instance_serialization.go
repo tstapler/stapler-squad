@@ -429,7 +429,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		built := NewWithData(fields.Data{
 			Title:               data.Title,
 			UUID:                data.UUID,
-			Path:                migratedPath,
+			Path:                migratedPath, // the corrected path
 			WorkingDir:          data.WorkingDir,
 			Branch:              data.Branch,
 			Status:              data.Status,
@@ -438,7 +438,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 			CreatedAt:           data.CreatedAt,
 			UpdatedAt:           data.UpdatedAt,
 			Program:             data.Program,
-			AutoYes:             data.AutoYes,
+			AutoYes:             data.AutoYes, // pre-existing bug: was never restored on load, losing auto_yes across every restart
 			AutoApprove:         data.AutoApprove,
 			Prompt:              data.Prompt,
 			InitialPrompt:       data.InitialPrompt,
@@ -446,14 +446,15 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 			Category:            data.Category,
 			Note:                data.Note,
 			IsExpanded:          data.IsExpanded,
-			Tags:                tags,
-			RuleTagProvenance:   data.RuleTagProvenance,
-			SuppressedRuleTags:  data.SuppressedRuleTags,
-			SessionType:         data.SessionType,
-			TmuxPrefix:          data.TmuxPrefix,
-			TmuxTitle:           data.TmuxTitle,
-			TmuxServerSocket:    data.TmuxServerSocket,
-			Backend:             data.Backend,
+			Tags:                tags, // migrated tags (includes the old category if needed)
+			// Tag provenance and suppression (ADR-002).
+			RuleTagProvenance:  data.RuleTagProvenance,
+			SuppressedRuleTags: data.SuppressedRuleTags,
+			SessionType:        data.SessionType,
+			TmuxPrefix:         data.TmuxPrefix,
+			TmuxTitle:          data.TmuxTitle,
+			TmuxServerSocket:   data.TmuxServerSocket,
+			Backend:            data.Backend,
 			ReviewState: domain.ReviewState{
 				LastTerminalUpdate:   data.LastTerminalUpdate,
 				LastMeaningfulOutput: data.LastMeaningfulOutput,
@@ -466,9 +467,9 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 				LastUserResponse:     data.LastUserResponse,
 				ProcessingGraceUntil: data.ProcessingGraceUntil,
 			},
-			InstanceType:               domain.InstanceTypeManaged,
+			InstanceType:               domain.InstanceTypeManaged, // restored instances are always managed
 			IsManaged:                  true,
-			ExternalMetadata:           nil,
+			ExternalMetadata:           nil, // external instances are not persisted
 			Permissions:                domain.GetManagedPermissions(),
 			GitHubPRNumber:             data.GitHubPRNumber,
 			GitHubPRURL:                data.GitHubPRURL,
@@ -510,7 +511,9 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 			WorkflowID:                 data.WorkflowID,
 			ArchivedAt:                 data.ArchivedAt,
 		})
+		// No exported setter for the timestamp; ToInstanceData mirrors the write.
 		built.creationProgressUpdatedAt = data.CreationProgressUpdatedAt
+		// Restored so terminal writes after a restart still match the row's fence.
 		built.creationEpoch = data.CreationEpoch
 		return built
 	}()

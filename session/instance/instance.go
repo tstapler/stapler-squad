@@ -678,34 +678,36 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 			TmuxPrefix:       opts.TmuxPrefix,
 			TmuxServerSocket: opts.TmuxServerSocket,
 			Backend:          opts.Backend,
-			IsExpanded:       true,
+			IsExpanded:       true, // expanded by default for newly created instances
 			InstanceType:     domain.InstanceTypeManaged,
 			IsManaged:        true,
-			ExternalMetadata: nil,
-			Permissions:      domain.GetManagedPermissions(),
+			ExternalMetadata: nil,                            // only set for external instances
+			Permissions:      domain.GetManagedPermissions(), // full permissions for managed instances
 			ReviewState: domain.ReviewState{
 				LastTerminalUpdate:   t, // Initialize to creation time
 				LastMeaningfulOutput: t, // Initialize to creation time
 			},
-			GitHubOwner:            opts.GitHubOwner,
-			GitHubRepo:             opts.GitHubRepo,
-			GitHubHost:             opts.GitHubHost,
-			GitHubSourceRef:        opts.GitHubSourceRef,
-			ClonedRepoPath:         opts.ClonedRepoPath,
-			OneShot:                opts.OneShot,
-			Hidden:                 opts.Hidden,
-			ProjectID:              opts.ProjectID,
-			WorkflowID:             opts.WorkflowID,
-			MCPServerURL:           opts.MCPServerURL,
-			AppendSystemPrompt:     opts.AppendSystemPrompt,
-			AllowedTools:           opts.AllowedTools,
-			PermissionMode:         opts.PermissionMode,
-			AutonomousMode:         opts.AutonomousMode,
-			CreateIfMissing:        opts.CreateIfMissing,
-			RequestedNewWorktree:   opts.RequestedNewWorktree,
-			EnvVars:                opts.EnvVars,
-			CLIFlags:               opts.CLIFlags,
-			ExtraArgs:              opts.ExtraArgs,
+			GitHubOwner:        opts.GitHubOwner,
+			GitHubRepo:         opts.GitHubRepo,
+			GitHubHost:         opts.GitHubHost,
+			GitHubSourceRef:    opts.GitHubSourceRef,
+			ClonedRepoPath:     opts.ClonedRepoPath,
+			OneShot:            opts.OneShot,
+			Hidden:             opts.Hidden,
+			ProjectID:          opts.ProjectID,
+			WorkflowID:         opts.WorkflowID,
+			MCPServerURL:       opts.MCPServerURL,
+			AppendSystemPrompt: opts.AppendSystemPrompt,
+			AllowedTools:       opts.AllowedTools,
+			PermissionMode:     opts.PermissionMode,
+			AutonomousMode:     opts.AutonomousMode,
+			// Directory creation on a missing path.
+			CreateIfMissing:      opts.CreateIfMissing,
+			RequestedNewWorktree: opts.RequestedNewWorktree,
+			EnvVars:              opts.EnvVars,
+			CLIFlags:             opts.CLIFlags,
+			ExtraArgs:            opts.ExtraArgs,
+			// Restart-from-session lineage.
 			RestartedFromSessionID: opts.RestartedFromSessionID,
 		})
 		built.ExecutionTarget = opts.ExecutionTarget
