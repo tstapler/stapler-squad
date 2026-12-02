@@ -29,8 +29,11 @@ type Files struct {
 	// read, and then only read.
 	sets []*rootSet
 	done chan struct{}
-	// complete is written before done is closed and only read after.
-	complete bool
+	// complete and finishedAt are written before done is closed and only read after.
+	complete   bool
+	finishedAt time.Time
+	// waited is set by the first WaitOnce, so only one request pays the wait.
+	waited atomic.Bool
 }
 
 type rootSet struct {
@@ -64,6 +67,9 @@ const (
 	maxBackoff = 10 * time.Minute
 	// defaultWait is how long a request waits for a walk that is still running.
 	defaultWait = 150 * time.Millisecond
+	// seedMaxAge is how old a finished walk may be and still stand in for directories that
+	// have not changed identity; older than that, they are read again.
+	seedMaxAge = 10 * time.Minute
 )
 
 // stateSkip are the directories of the state directory that hold user content (session
@@ -245,6 +251,21 @@ func (f *Files) Ready(wait time.Duration) bool {
 // StartFiles is NewFiles without the shared cache and with explicit options.
 func StartFiles(roots, state []string, o Options) *Files { return startFiles(roots, state, o) }
 
+// WaitOnce is Ready for the first caller only: the first request that finds the walk unknown
+// gives it a bounded moment, later ones go straight on (the link-count rule applies to them),
+// so a slow walk costs one request the wait, not every request.
+func (f *Files) WaitOnce(wait time.Duration) bool {
+	select {
+	case <-f.done:
+		return f.complete
+	default:
+	}
+	if f.waited.Swap(true) {
+		return false
+	}
+	return f.Ready(wait)
+}
+
 // Has is HasWithin with the default wait.
 func (f *Files) Has(info os.FileInfo) bool { return f.HasWithin(info, defaultWait) }
 
@@ -277,9 +298,11 @@ func (f *Files) hit(info os.FileInfo) bool {
 // setFor returns the finished set of a directory, if this walk has read that very directory
 // (not another one made at the same path).
 func (f *Files) setFor(path string, info os.FileInfo) *rootSet {
-	if f == nil || info == nil {
+	if f == nil || info == nil || time.Since(f.finishedAt) > seedMaxAge {
 		return nil
 	}
+	// A directory that keeps its identity is taken to be unchanged. A deleted file whose
+	// inode number is reused (ext4 reuses numbers at once) can only add a refusal.
 	for _, rs := range f.sets {
 		if rs.path == path && rs.done.Load() && rs.info != nil && os.SameFile(rs.info, info) {
 			return rs
@@ -346,6 +369,7 @@ func (f *Files) walkAll(roots int) {
 		rs.done.Store(true) // published: from here the directory answers for itself
 	}
 	f.complete = !w.exceeded
+	f.finishedAt = time.Now()
 }
 
 type walker struct {

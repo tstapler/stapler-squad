@@ -21,8 +21,12 @@ import (
 type ConfigService struct{}
 
 // NewConfigService creates a ConfigService.
-func NewConfigService() *ConfigService {
-	go config.PrewarmClaudeCredentials()
+func NewConfigService() *ConfigService { return newConfigService(config.PrewarmClaudeCredentials) }
+
+// newConfigService starts prewarm in the background, so that the first request finds the
+// credential files being read.
+func newConfigService(prewarm func()) *ConfigService {
+	go prewarm()
 	return &ConfigService{}
 }
 

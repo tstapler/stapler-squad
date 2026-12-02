@@ -155,7 +155,7 @@ server/services/prs files=9 loc=894 imports=14
 server/services/contentsearch files=5 loc=1329 imports=3
 server/services/autonomysvc files=6 loc=2209 imports=17
 server/services/sessiondefaults files=2 loc=975 imports=5
-server/services/claudeconfig files=1 loc=131 imports=2
+server/services/claudeconfig files=1 loc=132 imports=2
 server/services/workspacedb files=3 loc=518 imports=6
 server/services/capacity files=1 loc=866 imports=10
 server/services/julesrpc files=3 loc=894 imports=10

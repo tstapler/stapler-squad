@@ -132,6 +132,9 @@ func (s *Set) Has(info os.FileInfo) bool {
 // reports whether they are (exactly, within the walk's budget).
 func (s *Set) Ready(wait time.Duration) bool { return s.files.Ready(wait) }
 
+// WaitOnce is Files.WaitOnce for the credential files of a home directory.
+func (s *Set) WaitOnce(wait time.Duration) bool { return s.files.WaitOnce(wait) }
+
 // Covers reports whether path (resolved) is, or lies below, a credential location.
 func (s *Set) Covers(path string) bool {
 	volume := filepath.VolumeName(path)

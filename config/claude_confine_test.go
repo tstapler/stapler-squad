@@ -360,3 +360,30 @@ func TestEditTargetRead_ShouldKeepOneNameAroundTheOpenWhileTheCredentialFilesAre
 		})
 	}
 }
+
+// The first request that finds the credential files unknown waits a bounded time for them,
+// before the lock; the ones after it do not, and are judged by the link-count rule meanwhile.
+func TestClaudeConfigManager_ShouldLetOnlyTheFirstRequestWaitForTheCredentialWalk(t *testing.T) {
+	t.Parallel()
+	f := newEditorFixture(t)
+	gate := make(chan struct{})
+	defer close(gate)
+	f.mgr.creds = credfiles.LoadWith(f.home, credfiles.Options{Gate: gate}, ".claude")
+	f.mgr.credsOnce.Do(func() {})
+	ok := filepath.Join(f.home, "dotfiles", "ok.md")
+	writeFile(t, ok, "fine")
+	require.NoError(t, os.Symlink(ok, filepath.Join(f.claude, "x.md")))
+
+	start := time.Now()
+	_, err := f.mgr.GetConfig("x.md")
+	first := time.Since(start)
+	start = time.Now()
+	_, err2 := f.mgr.GetConfig("x.md")
+	second := time.Since(start)
+
+	require.NoError(t, err)
+	require.NoError(t, err2)
+	assert.GreaterOrEqual(t, first, credentialWait-200*time.Millisecond, "the first request must give the walk its moment")
+	assert.Less(t, first, credentialWait+3*time.Second, "and no more than that")
+	assert.Less(t, second, credentialWait/2, "later requests must not pay it again")
+}

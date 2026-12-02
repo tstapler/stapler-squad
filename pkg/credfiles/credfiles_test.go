@@ -400,3 +400,48 @@ func TestCachedFiles_ShouldDoubleTheWaitAfterEachExhaustedWalkUpToTheCap(t *test
 		}
 	}
 }
+
+// Only the first caller waits for a walk that is not done; and a finished walk answers at once.
+func TestFiles_WaitOnceShouldLetOnlyTheFirstCallerWait(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "cred")
+	treeWithFiles(t, dir, 3)
+	gate := make(chan struct{})
+	files := startFiles([]string{dir}, nil, Options{Gate: gate})
+
+	start := time.Now()
+	files.WaitOnce(300 * time.Millisecond)
+	first := time.Since(start)
+	start = time.Now()
+	files.WaitOnce(300 * time.Millisecond)
+	second := time.Since(start)
+	close(gate)
+
+	if first < 250*time.Millisecond || second > 100*time.Millisecond {
+		t.Errorf("first waited %v, second %v; want about 300ms and about none", first, second)
+	}
+	if !files.Ready(10*time.Second) || !files.WaitOnce(time.Second) {
+		t.Error("a finished walk must answer at once with its result")
+	}
+}
+
+// A finished walk stands in for a directory that has not changed identity only for a limited time.
+func TestFiles_ShouldNotReuseAWalkOlderThanTheSeedAge(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "cred")
+	treeWithFiles(t, dir, 3)
+	before := startFiles([]string{dir}, nil, Options{})
+	<-before.done
+	fresh := startFiles([]string{dir}, nil, Options{Seed: before})
+	<-fresh.done
+	if fresh.sets[0] != before.sets[0] {
+		t.Fatal("a recent walk should be reused")
+	}
+
+	before.finishedAt = time.Now().Add(-seedMaxAge - time.Minute)
+	stale := startFiles([]string{dir}, nil, Options{Seed: before})
+	<-stale.done
+	if stale.sets[0] == before.sets[0] {
+		t.Error("a walk older than the seed age must be read again")
+	}
+}
