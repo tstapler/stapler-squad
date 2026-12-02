@@ -56,6 +56,7 @@ go_test(
     name = "fsops_test",
     srcs = [
         "dir_cache_test.go",
+        "dup_fd_deadline_test.go",
         "expand_tilde_test.go",
         "file_atomic_test.go",
         "file_backend_test.go",

@@ -114,9 +114,10 @@ func TestConfigSurfaceProof_CrossHostClaimDedup_ChangesClaimLookup(t *testing.T)
 func TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders(t *testing.T) {
 	set := bkfFlagWriter(t)
 	for name, reader := range map[string]func(*config.Config) bool{
-		config.TriageGuidanceHaltFeatureFlag:   config.EffectiveTriageGuidanceHaltEnabled,
-		config.DiagnoseNudgeFeatureFlag:        config.EffectiveDiagnoseNudgeEnabled,
-		config.AutonomousStallNudgeFeatureFlag: config.EffectiveAutonomousStallNudgeEnabled,
+		config.TriageGuidanceHaltFeatureFlag:         config.EffectiveTriageGuidanceHaltEnabled,
+		config.DiagnoseNudgeFeatureFlag:              config.EffectiveDiagnoseNudgeEnabled,
+		config.AutonomousStallNudgeFeatureFlag:       config.EffectiveAutonomousStallNudgeEnabled,
+		config.AutonomousDriverReadoptionFeatureFlag: config.EffectiveAutonomousDriverReadoption,
 	} {
 		t.Run(name, func(t *testing.T) {
 			svctest.AssertConfigChangesBehavior(t, func(setting any) any {
