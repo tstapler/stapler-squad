@@ -51,8 +51,9 @@ func openRegularIn(root *os.Root, rel string, between func()) (*os.File, error) 
 	return f, nil
 }
 
-// openWait is how long opening a file waits for the credential directories to be read when
-// they are not yet known (a server just started); then the link-count rule applies.
+// openWait is how long the first open waits for the credential directories to be read when
+// they are not yet known (a server just started); later opens do not wait, and the
+// link-count rule applies until they are known.
 const openWait = 2 * time.Second
 
 // OpenFile opens the file the policy decided on. The allowed root is opened first and
@@ -82,7 +83,10 @@ func (b BrowsedPath) OpenFile() (*os.File, os.FileInfo, error) {
 	}
 	// A name made or removed since the decision may have turned this into a credential
 	// file under another name; the open file is judged again, by identity.
-	if b.files.HasWithin(info, openWait) {
+	if b.files != nil {
+		b.files.WaitOnce(openWait) // the first open after a start pays the wait, not every one
+	}
+	if b.files.HasWithin(info, 0) {
 		_ = f.Close()
 		return nil, nil, ErrNotBrowsable
 	}

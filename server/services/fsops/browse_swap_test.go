@@ -606,3 +606,35 @@ func TestBrowsedPathOpenFile_ShouldRefuseTheCredentialFileUnderAnyNameOrLinkCoun
 
 	assert.ErrorIs(t, err, ErrNotBrowsable)
 }
+
+// The first open after the walk starts gives it a bounded moment; the ones after do not wait again.
+func TestBrowsedPathOpenFile_ShouldLetOnlyTheFirstOpenWaitForTheCredentialWalk(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home, root := filepath.Join(base, "home"), filepath.Join(base, "project")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".aws"), 0o750))
+	require.NoError(t, os.MkdirAll(root, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ok.txt"), []byte("x"), 0o600))
+	gate := make(chan struct{})
+	defer close(gate)
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+	policy.newFiles = func(roots, state []string) *credfiles.Files {
+		return credfiles.StartFiles(roots, state, credfiles.Options{Gate: gate})
+	}
+	decided, err := policy.Resolve(filepath.Join(root, "ok.txt"))
+	require.NoError(t, err)
+
+	open := func() time.Duration {
+		start := time.Now()
+		f, _, openErr := decided.OpenFile()
+		require.NoError(t, openErr)
+		_ = f.Close()
+		return time.Since(start)
+	}
+	first, second := open(), open()
+
+	assert.GreaterOrEqual(t, first, openWait-200*time.Millisecond, "the first open must give the walk its moment")
+	assert.Less(t, first, openWait+3*time.Second, "and no more than that")
+	assert.Less(t, second, openWait/2, "later opens must not pay it again")
+}

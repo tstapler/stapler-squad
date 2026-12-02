@@ -51,6 +51,7 @@ go_test(
         "golden_symlink_windows_test.go",
         "history_service_test.go",
         "local_file_confinement_test.go",
+        "local_file_prewarm_test.go",
         "local_file_service_test.go",
         "local_file_swap_test.go",
         "path_matcher_test.go",
