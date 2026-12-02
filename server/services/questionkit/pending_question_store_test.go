@@ -186,3 +186,42 @@ func TestPendingCount_ShouldNotCountClaimedQuestions(t *testing.T) {
 	require.Equal(t, ClaimOK, res)
 	assert.Equal(t, 0, s.PendingCount("s1"))
 }
+
+// A claim whose holder never came back must not block the question until a restart.
+func TestClaim_ShouldExpire_WhenTheHolderNeverSettlesIt(t *testing.T) {
+	t.Parallel()
+	clock := newStoreTestClock()
+	s := NewPendingQuestionStore(clock.Now)
+	key := QuestionKey{SessionUUID: "s1", QuestionID: "q1"}
+	s.Register(testQuestion("s1", "q1"))
+	stale, res := s.Claim(key)
+	require.Equal(t, ClaimOK, res)
+
+	clock.Advance(ClaimTTL + time.Second)
+	s.Register(testQuestion("s1", "q1"))
+
+	_, ok := s.Peek(key)
+	assert.True(t, ok, "the question is offered again")
+	assert.True(t, stale.Deleted(), "the lapsed holder no longer owns it")
+	s.Consume(stale) // a late settle must not remove the new entry
+	_, ok = s.Peek(key)
+	assert.True(t, ok)
+}
+
+// A rehydration of the same question while it is claimed must not hand it to a second writer.
+func TestRegister_ShouldLeaveAClaimedQuestionClaimed_WhenItIsRegisteredAgain(t *testing.T) {
+	t.Parallel()
+	s := NewPendingQuestionStore(nil)
+	key := QuestionKey{SessionUUID: "s1", QuestionID: "q1"}
+	s.Register(testQuestion("s1", "q1"))
+	claim, res := s.Claim(key)
+	require.Equal(t, ClaimOK, res)
+
+	s.Register(testQuestion("s1", "q1"))
+
+	_, again := s.Claim(key)
+	assert.Equal(t, ClaimNoPending, again)
+	assert.False(t, claim.Deleted(), "the holder's claim stays valid")
+	s.Consume(claim)
+	assert.Zero(t, s.Len())
+}

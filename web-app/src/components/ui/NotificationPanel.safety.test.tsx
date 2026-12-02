@@ -267,6 +267,21 @@ describe("a pending action dies with the decision it was made for", () => {
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
+  it("sends no held Send back once the same record moves to a newer backlog decision", () => {
+    const decision = (itemId: string) => ({ ...pendingApprovals(1)[0], metadata: { item_id: itemId }, actions: makeDecisionDescriptors(itemId) });
+    panelState.history = [decision("item-1")];
+    const { container, refreshPanel } = renderPanel();
+    fireEvent.pointerEnter(rowOf(container));
+    act(() => screen.getByRole("button", { name: "Send back" }).click());
+    expect(screen.getByTestId("action-undo")).toBeInTheDocument();
+
+    panelState.history = [decision("item-2")];
+    refreshPanel();
+    advance(10_000);
+
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("remounts a row that is not a question card when it changes tier, so no local state carries over", () => {
     const { container, refreshPanel } = renderPanel();
     const before = rowOf(container).querySelector('[data-testid="action-row"]');
@@ -277,6 +292,24 @@ describe("a pending action dies with the decision it was made for", () => {
     const after = rowOf(container).querySelector('[data-testid="action-row"]');
     expect(after).not.toBeNull();
     expect(after).not.toBe(before);
+  });
+
+  it("shows the applied result, not Approve again, once the approved row remounts in Recent", async () => {
+    setTimingForTests({ settleMs: 0, commitDelayMs: 0 });
+    const { container, refreshPanel } = renderPanel();
+    await act(async () => approveOf(0).click());
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+
+    // The acknowledgement reads the record locally; nothing holds the card, so it moves to Recent and remounts.
+    panelState.history = [readElsewhere(panelState.history[0])];
+    refreshPanel();
+    advance(GRACE);
+
+    const row = container.querySelector('[data-testid="action-row"]') as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(within(row).queryByTestId("action-approve")).toBeNull();
+    expect(within(row).getByText(/Approved/)).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 
   it("drops a settled result when the same record moves to a new approval", async () => {
@@ -292,6 +325,30 @@ describe("a pending action dies with the decision it was made for", () => {
 
     expect(within(rowOf(container)).queryByText("Approved")).toBeNull();
     expect(approveOf(0)).toBeInTheDocument();
+  });
+});
+
+describe("a card pinned again is engaged again", () => {
+  it("holds the list still under a focused card whose earlier retirement was cleared by a new pending decision", () => {
+    panelState.history = questionCard();
+    const { container, refreshPanel } = renderPanel();
+    const pending = panelState.history[0];
+    const row = container.querySelector('[data-tray-row="q0"]') as HTMLElement;
+    fireEvent.pointerEnter(row);
+    panelState.history = [resolvedElsewhere(pending)];
+    refreshPanel();
+    panelState.history = [pending];
+    refreshPanel();
+    fireEvent.pointerLeave(row);
+    operatorFocus(optionOf(container));
+    // The pointer's grace window passes; only the focus can hold the list now.
+    advance(GRACE * 2);
+
+    panelState.history = [...pendingQuestions(1, 9).map((q) => ({ ...q, metadata: { guidance_request_id: "g9" } })), pending];
+    refreshPanel();
+
+    expect(rowKeys(container).filter((k) => k?.startsWith("q"))).toEqual(["q0"]);
+    expect(screen.getByTestId("tray-new-pill")).toBeInTheDocument();
   });
 });
 

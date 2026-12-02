@@ -136,7 +136,7 @@ func TestReopenAfterKill_should_KeepTheReopening_When_ARestartLeftALivePane(t *t
 	require.NoError(t, inst.Destroy())
 	undo := inst.ReopenAfterKill()
 	pm.attached, pm.alive = true, true
-	require.True(t, inst.TmuxAlive())
+	require.True(t, inst.Terminal().TmuxAlive())
 
 	undo()
 

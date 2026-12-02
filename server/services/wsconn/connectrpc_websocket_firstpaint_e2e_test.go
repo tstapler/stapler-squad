@@ -120,7 +120,7 @@ func TestFirstPaint_should_RestoreTerminalStateInXterm_EndToEnd(t *testing.T) {
 		AltScreen: true, Title: "vim", ScrollTop: 1, ScrollBottom: 3, CursorRow: 2, CursorCol: 4,
 	}}
 	inst := instance.NewStartedInstanceForTest(t, "e2e", procbackend.NewTymuxBackend(pane))
-	hub := streamhub.NewStreamHub("e2e", inst, streamhub.WithTeardownGrace(time.Hour),
+	hub := streamhub.NewStreamHub("e2e", newInstanceHubController(inst), streamhub.WithTeardownGrace(time.Hour),
 		streamhub.WithQuiescenceTimeout(5*time.Millisecond), streamhub.WithQuiescenceQuietPeriod(time.Millisecond))
 	stream, conn, cleanup := createTestWebSocketPair(t)
 	defer cleanup()

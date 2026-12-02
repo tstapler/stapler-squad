@@ -89,6 +89,7 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	data.ExitReason = sess.ExitReason
 	data.WorkflowID = sess.WorkflowID
 	data.ArchivedAt = sess.ArchivedAt
+	data.CreationEpoch = sess.CreationEpoch
 	if sess.CreationProgressUpdatedAt != nil {
 		data.CreationProgressUpdatedAt = *sess.CreationProgressUpdatedAt
 	}

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -434,6 +435,12 @@ func (s *Storage) FindInstanceDataByID(id string) (*domain.InstanceData, error) 
 	return s.Repo.FindByIDWithOptions(context.Background(), id, domain.LoadMinimal)
 }
 
+// ConversationIDsFor resolves just the named sessions' Claude conversation UUIDs,
+// for a caller that prices a few sessions and must not read them all.
+func (s *Storage) ConversationIDsFor(ctx context.Context, ids []string) (map[string]string, error) {
+	return s.Repo.ConversationIDsFor(ctx, ids)
+}
+
 // ListInstanceIDs returns the stable ID (UUID if set, else Title) for every stored
 // InstanceData. Used by Registry.AcquireAll to seed the initial live-handle set.
 func (s *Storage) ListInstanceIDs() ([]string, error) {
@@ -451,19 +458,22 @@ func (s *Storage) ListInstanceIDs() ([]string, error) {
 // ListSessionRecords returns a snapshot of all sessions as SessionRecords,
 // for use by the tokens.Associator to match JSONL files to stapler-squad sessions.
 //
-// Uses domain.LoadMinimal.WithTags() rather than plain ListInstanceData() (domain.LoadMinimal):
-// Tags is an eager-loaded ent edge (session/ent/schema/session.go), not a plain
-// column, so it comes back empty under domain.LoadMinimal — see domain.LoadOptions.LoadTags's
-// doc comment and TestStorage_UpdateInstance's identical note.
+// Tags, the worktree and the Claude session are eager-loaded ent edges, so all
+// three must be requested or their fields come back empty.
 func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 	// LoadWorktree so ActiveDir() below can resolve to the worktree path —
 	// Claude's JSONL ProjectPath is derived from the process cwd (the
 	// worktree), so matching against the identity Path orphans every
 	// worktree session's token records.
-	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{LoadTags: true, LoadWorktree: true})
+	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{
+		LoadTags: true, LoadWorktree: true, LoadClaudeSession: true, SkipClaudeMetadata: true,
+	})
 	if err != nil {
 		return nil
 	}
+	// A consumer takes the first record that matches, and sessions can share a
+	// conversation or a path.
+	slices.SortFunc(data, preferredSessionFirst)
 	records := make([]tokens.SessionRecord, 0, len(data))
 	for _, d := range data {
 		sessionID := d.UUID
@@ -479,6 +489,21 @@ func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 		})
 	}
 	return records
+}
+
+// preferredSessionFirst orders unarchived before archived, then newest first,
+// then by title (unique).
+func preferredSessionFirst(a, b domain.InstanceData) int {
+	if aArchived, bArchived := a.ArchivedAt != nil, b.ArchivedAt != nil; aArchived != bArchived {
+		if aArchived {
+			return 1
+		}
+		return -1
+	}
+	if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Title, b.Title)
 }
 
 // DeleteInstance removes an instance from storage.
@@ -823,6 +848,27 @@ func (s *Storage) UpdateInstanceIfEpoch(ctx context.Context, id string, captured
 		return false, fmt.Errorf("failed to conditionally update instance %s: %w", id, err)
 	}
 	return n == 1, nil
+}
+
+// AdvanceCreationEpoch persists a bumped creation_epoch, the fence
+// UpdateInstanceIfEpoch conditions on. It never lowers the stored value;
+// applied is false when no row matched id with an older epoch.
+func (s *Storage) AdvanceCreationEpoch(ctx context.Context, id string, epoch uint64) (applied bool, err error) {
+	client := s.GetEntClient()
+	if client == nil {
+		return false, fmt.Errorf("AdvanceCreationEpoch not supported by this backend")
+	}
+	n, err := client.Session.Update().
+		Where(
+			entsession.Or(entsession.UUID(id), entsession.Title(id)),
+			entsession.Or(entsession.CreationEpochIsNil(), entsession.CreationEpochLT(epoch)),
+		).
+		SetCreationEpoch(epoch).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("failed to advance creation epoch of instance %s: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 // GetAllInstanceArtifacts returns a map of title → raw artifacts JSON for all sessions

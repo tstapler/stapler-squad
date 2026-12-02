@@ -40,7 +40,7 @@ func resizeExternalCapturePaneSession(p ExternalPaneTarget, targetCols, targetRo
 		log.Warn("[streamViaTmuxCapture] failed to resize tmux pane for external session", "tmux_session", p.TmuxSession, "err", err)
 	}
 
-	actualCols, actualRows, verifyErr := p.Instance.GetPaneDimensions()
+	actualCols, actualRows, verifyErr := p.Instance.Terminal().GetPaneDimensions()
 	if verifyErr != nil {
 		log.Warn("[streamViaTmuxCapture] failed to verify external resize", "session", p.SessionID, "err", verifyErr)
 	} else if actualCols != targetCols || actualRows != targetRows {

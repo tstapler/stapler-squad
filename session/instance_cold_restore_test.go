@@ -56,7 +56,7 @@ func TestColdRestore_WithUUID(t *testing.T) {
 	})
 
 	// tmux session does NOT exist at this point (simulates post-reboot state).
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold restore")
 
 	// Cold restore: Start(false) must not error.
 	startCleanup, err := startWithCleanup(inst, false)
@@ -73,7 +73,7 @@ func TestColdRestore_WithUUID(t *testing.T) {
 	assert.Equal(t, domain.Active, inst.Status, "instance status must be Running after cold restore")
 	// DoesSessionExist slow path has a 3s timeout; deadline must exceed that to guarantee
 	// at least one successful check before the Eventually deadline fires.
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
 }
 
 // TestColdRestore_WithoutUUID verifies that when the tmux session is dead and
@@ -105,7 +105,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 	}()
 
 	// No claudeSession set — instance.claudeSession remains nil.
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold start")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold start")
 
 	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold start without UUID should not error")
@@ -119,7 +119,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 
 	assert.True(t, inst.Started(), "instance must be marked as started after cold start")
 	assert.Equal(t, domain.Active, inst.Status, "instance status must be Running after cold start")
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold start")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold start")
 }
 
 // writeJSONLFixture writes a fake conversation JSONL fixture under
@@ -185,7 +185,7 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 	writeJSONLFixture(t, fakeHome, inst.Path, fixtureUUID, time.Time{})
 
 	// No claudeSession set — instance.claudeSession remains nil, tmux dead.
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold restore")
 
 	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold restore with recoverable JSONL should not error")
@@ -199,7 +199,7 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 
 	assert.True(t, inst.Started(), "instance must be marked as started after cold restore")
 	assert.Equal(t, domain.Active, inst.Status, "instance status must be Running after cold restore")
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
 
 	assert.Contains(t, inst.LaunchCommand, "--resume", "launch command must embed --resume when a same-path JSONL was recoverable")
 	assert.Contains(t, inst.LaunchCommand, fixtureUUID)
@@ -255,7 +255,7 @@ func TestHotRestore_ExistingSession(t *testing.T) {
 		}
 	}()
 
-	wait.RequireEventually(t, inst1.TmuxAlive, 10*time.Second, 50*time.Millisecond, "inst1 tmux session must be alive before hot restore")
+	wait.RequireEventually(t, inst1.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "inst1 tmux session must be alive before hot restore")
 
 	// Second instance: same title/socket — simulates an instance reloaded from storage
 	// while the original tmux session is still alive.
@@ -323,7 +323,7 @@ func assertStoppedReloadOutcome(t *testing.T, tags []string, wantStatus domain.S
 	t.Helper()
 	inst, title, tmpDir, prefix, socket := newLiveSleepInstance(t)
 
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive before restore")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive before restore")
 
 	data := domain.InstanceData{
 		Title:            title,

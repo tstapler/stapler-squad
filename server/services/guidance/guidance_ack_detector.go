@@ -137,6 +137,27 @@ func (a *GuidanceAckDetector) Restore(ctx context.Context) {
 	}
 }
 
+// FailInterruptedDeliveries moves rows a previous process left in state pending
+// to delivery_failed: no attempt survives a restart, and a keystroke may or may
+// not have been typed, which the card words without claiming either. Call it
+// once at boot, before anything can start an attempt; later it would fail live rows.
+func FailInterruptedDeliveries(ctx context.Context, store ackStore) {
+	rows, err := store.ListGuidanceByDelivery(ctx, domain.DeliveryRouteLiveKeystroke, domain.DeliveryStatePending)
+	if err != nil {
+		log.Warn("[AckDetector] could not list interrupted deliveries", "err", err)
+		return
+	}
+	for _, row := range rows {
+		id, perr := uuid.Parse(row.ID)
+		if perr != nil {
+			continue
+		}
+		if _, serr := store.SetGuidanceDelivery(ctx, id, domain.DeliveryRouteLiveKeystroke, domain.DeliveryStateFailed, 0); serr != nil {
+			log.Warn("[AckDetector] could not fail an interrupted delivery", "row", row.ID, "err", serr)
+		}
+	}
+}
+
 // Tick samples or decides every tracked answer that is due.
 func (a *GuidanceAckDetector) Tick(ctx context.Context) {
 	for _, e := range a.snapshot() {
