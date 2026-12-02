@@ -67,6 +67,12 @@ func (b BrowsedPath) OpenFile() (*os.File, os.FileInfo, error) {
 		_ = f.Close()
 		return nil, nil, ErrChanged
 	}
+	// A name made or removed since the decision may have turned this into a credential
+	// file under another name; the open file is judged again, by identity.
+	if b.files.HasWithin(info, 0) {
+		_ = f.Close()
+		return nil, nil, ErrNotBrowsable
+	}
 	return f, info, nil
 }
 

@@ -72,7 +72,7 @@ func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
 			delete(staticsCache, k)
 		}
 	}
-	s := &homeStatics{at: time.Now(), home: home.info, dirs: all, files: credfiles.NewFiles(paths(dirs), paths(state)...)}
+	s := &homeStatics{at: time.Now(), home: home.info, dirs: all, files: v.newFiles(paths(dirs), paths(state))}
 	if entries, err := os.ReadDir(home.path); err == nil {
 		for _, de := range entries {
 			if de.Type()&os.ModeSymlink != 0 && !strings.HasPrefix(de.Name(), ".") {
@@ -111,6 +111,18 @@ func paths(entries []entry) []string {
 // entry expires (staticTTL).
 // The first such file in a request may wait briefly for the directories to be read; the
 // rest do not, so a listing of a directory full of linked files cannot add up the waits.
+// knownCredentialFile reports whether info is known to be a credential file. While the
+// directories are still being read nothing is known, and nothing is hidden: a listing of a
+// tree of linked files (a package store) stays whole; reading one that could be a link is
+// refused instead.
+func (v *view) knownCredentialFile(info os.FileInfo) bool {
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	found, known := v.statics.files.Contains(info)
+	return known && found
+}
+
 func (v *view) isCredentialFile(info os.FileInfo) bool {
 	wait := time.Duration(0)
 	if !v.waitedForLinks {

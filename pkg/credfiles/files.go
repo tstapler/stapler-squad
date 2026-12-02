@@ -199,6 +199,9 @@ func (f *Files) Ready(wait time.Duration) bool {
 	}
 }
 
+// StartFiles is NewFiles without the shared cache and with explicit options.
+func StartFiles(roots, state []string, o Options) *Files { return startFiles(roots, state, o) }
+
 // Has is HasWithin with the default wait.
 func (f *Files) Has(info os.FileInfo) bool { return f.HasWithin(info, defaultWait) }
 

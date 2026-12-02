@@ -44,6 +44,7 @@ type BrowsePolicy struct {
 	ExtraRoots func() []string
 
 	// Set by tests.
+	newFiles  func(roots, state []string) *credfiles.Files
 	userTrees []string
 	owned     func(os.FileInfo) bool
 	system    []string
@@ -71,6 +72,7 @@ type BrowsedPath struct {
 
 	rootInfo os.FileInfo
 	info     os.FileInfo // nil when the path did not exist
+	files    *credfiles.Files
 }
 
 // Abs returns the resolved absolute path.
@@ -169,6 +171,7 @@ type view struct {
 	system, media        []string
 	creds                []entry // the credential locations that exist
 	waitedForLinks       bool
+	newFiles             func(roots, state []string) *credfiles.Files
 }
 
 func newView(p BrowsePolicy) (*view, error) {
@@ -181,6 +184,10 @@ func newView(p BrowsePolicy) (*view, error) {
 		rawHome = h
 	}
 	v := &view{stats: map[string]os.FileInfo{}, userTrees: p.userTrees, owned: p.owned, system: p.system, media: p.media}
+	v.newFiles = p.newFiles
+	if v.newFiles == nil {
+		v.newFiles = func(roots, state []string) *credfiles.Files { return credfiles.NewFiles(roots, state...) }
+	}
 	if v.system == nil {
 		v.system = systemTrees
 	}
@@ -429,7 +436,7 @@ func (v *view) browse(path string) (BrowsedPath, error) {
 	if err != nil {
 		return BrowsedPath{}, ErrNotBrowsable
 	}
-	b := BrowsedPath{Root: anc[match].path, Rel: rel, rootInfo: anc[match].info}
+	b := BrowsedPath{Root: anc[match].path, Rel: rel, rootInfo: anc[match].info, files: v.statics.files}
 	if last := anc[len(anc)-1]; last.path == resolved {
 		b.info = last.info
 	}
@@ -511,6 +518,6 @@ func (v *view) showUnder(dir string) func(string) bool {
 		if sameAsAny(fi, v.creds) {
 			return false
 		}
-		return !fi.Mode().IsRegular() || !v.isCredentialFile(fi)
+		return !v.knownCredentialFile(fi) // a listing hides what is known; opening refuses what could be
 	}
 }

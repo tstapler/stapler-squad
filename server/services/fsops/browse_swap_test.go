@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
 
 // promptly fails the test when f does not return promptly: opening a FIFO waits for a writer.
@@ -158,7 +160,7 @@ func TestBrowsePolicy_ShouldFindHardLinksWhateverTheSizeDepthOrPlaceOfTheFile(t 
 	for name, target := range targets {
 		require.NoError(t, os.Link(target, filepath.Join(root, "copy-"+name)))
 	}
-	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}.withReadyWalk()
 
 	for name := range targets {
 		refused(t, policy, filepath.Join(root, "copy-"+name))
@@ -177,7 +179,7 @@ func TestBrowsePolicy_ShouldKeepWorktreesBelowTheStateDirectoryBrowsable(t *test
 	require.NoError(t, os.MkdirAll(worktree, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(worktree, "main.go"), []byte("x"), 0o600))
 	require.NoError(t, os.Link(filepath.Join(worktree, "main.go"), filepath.Join(worktree, "main-copy.go")))
-	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{worktree} }}
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{worktree} }}.withReadyWalk()
 
 	allowed(t, policy, filepath.Join(worktree, "main.go"))
 	allowed(t, policy, filepath.Join(worktree, "main-copy.go"))
@@ -503,7 +505,7 @@ func TestBrowsePolicyListing_ShouldHideHardLinksToCredentialFiles(t *testing.T) 
 	require.NoError(t, os.WriteFile(token, []byte("x"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "ok.txt"), []byte("x"), 0o600))
 	require.NoError(t, os.Link(token, filepath.Join(root, "copy")))
-	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}.withReadyWalk()
 
 	listed, err := policy.Listing(root)
 	require.NoError(t, err)
@@ -511,4 +513,96 @@ func TestBrowsePolicyListing_ShouldHideHardLinksToCredentialFiles(t *testing.T) 
 	refused(t, policy, filepath.Join(root, "copy"))
 	assert.False(t, listed.Show("copy"))
 	assert.True(t, listed.Show("ok.txt"))
+}
+
+// withReadyWalk makes the policy wait for the credential walk, so every answer is exact.
+func (p BrowsePolicy) withReadyWalk() BrowsePolicy {
+	p.newFiles = func(roots, state []string) *credfiles.Files {
+		files := credfiles.StartFiles(roots, state, credfiles.Options{})
+		files.Ready(30 * time.Second)
+		return files
+	}
+	return p
+}
+
+// A package store makes every file of a tree have several names. While the credential
+// directories are still being read, its listing stays whole; a hard link to a credential file
+// stays closed before, during and after.
+func TestBrowsePolicy_ShouldListAWholeTreeOfLinkedFilesWhileTheWalkIsPending(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home, root := filepath.Join(base, "home"), filepath.Join(base, "project")
+	store, modules := filepath.Join(root, ".store"), filepath.Join(root, "node_modules")
+	for _, d := range []string{filepath.Join(home, ".aws"), store, modules} {
+		require.NoError(t, os.MkdirAll(d, 0o750))
+	}
+	token := filepath.Join(home, ".aws", "token")
+	require.NoError(t, os.WriteFile(token, []byte("x"), 0o600))
+	require.NoError(t, os.Link(token, filepath.Join(root, "cred-copy")))
+	const files = 20000
+	for i := 0; i < files; i++ {
+		name := "f" + strconv.Itoa(i)
+		require.NoError(t, os.WriteFile(filepath.Join(store, name), nil, 0o600))
+		require.NoError(t, os.Link(filepath.Join(store, name), filepath.Join(modules, name)))
+	}
+	gate := make(chan struct{})
+	var walk *credfiles.Files
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+	policy.newFiles = func(roots, state []string) *credfiles.Files {
+		walk = credfiles.StartFiles(roots, state, credfiles.Options{Gate: gate})
+		return walk
+	}
+
+	listed, err := policy.Listing(modules)
+	require.NoError(t, err)
+	shown := 0
+	for i := 0; i < files; i++ {
+		if listed.Show("f" + strconv.Itoa(i)) {
+			shown++
+		}
+	}
+	assert.Equal(t, files, shown, "the listing lost entries while the walk was pending")
+	refused(t, policy, filepath.Join(root, "cred-copy"))
+	refused(t, policy, filepath.Join(modules, "f0")) // could be a link: refused until known
+
+	close(gate)
+	require.True(t, walk.Ready(60*time.Second))
+	allowed(t, policy, filepath.Join(modules, "f0"))
+	refused(t, policy, filepath.Join(root, "cred-copy"))
+	rootListed, err := policy.Listing(root)
+	require.NoError(t, err)
+	assert.False(t, rootListed.Show("cred-copy"))
+	assert.True(t, rootListed.Show("node_modules"))
+}
+
+// The file that is opened is judged again by identity, so a credential file that has one
+// name when it is looked at (a name made or removed meanwhile) is still refused.
+func TestBrowsedPathOpenFile_ShouldRefuseTheCredentialFileUnderAnyNameOrLinkCount(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home, root := filepath.Join(base, "home"), filepath.Join(base, "project")
+	require.NoError(t, os.MkdirAll(filepath.Join(home, ".ssh"), 0o750))
+	require.NoError(t, os.MkdirAll(root, 0o750))
+	idk := filepath.Join(home, ".ssh", "idk")
+	require.NoError(t, os.WriteFile(idk, []byte("CRED"), 0o600))
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}.withReadyWalk()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ok.md"), []byte("fine"), 0o600))
+	decided, err := policy.Resolve(filepath.Join(root, "ok.md"))
+	require.NoError(t, err)
+
+	// The judged name now is the credential file itself, with one name: no link count to see.
+	require.NoError(t, os.Remove(filepath.Join(root, "ok.md")))
+	require.NoError(t, os.Rename(idk, filepath.Join(root, "ok.md")))
+	info, err := os.Stat(filepath.Join(root, "ok.md"))
+	require.NoError(t, err)
+	decided.info = info // as when the judgement itself saw the same inode
+
+	f, _, err := decided.OpenFile()
+	if f != nil {
+		_ = f.Close()
+	}
+
+	assert.ErrorIs(t, err, ErrNotBrowsable)
 }
