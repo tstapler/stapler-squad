@@ -68,7 +68,6 @@ session/instance/fields !server
 session/instance/fields !github
 session/instance/fields !session/instance/internal
 session/instance/internal/record !server
-session/instance/internal/record !github
 session/programkind !server
 session/programkind !github
 session/programkind !session/instance

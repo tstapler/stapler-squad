@@ -63,7 +63,7 @@ func (i *Instance) transitionTo(ctx context.Context, to domain.Status) error {
 	}
 	i.loadStatus(to)
 	if to == domain.Creating {
-		i.creationProgressUpdatedAt = time.Now() // see transitionToLocked
+		*i.creationProgressUpdatedAt() = time.Now() // see transitionToLocked
 	}
 	i.touchUpdatedAt()
 	i.touchLocked(sessionevents.SessionEventStatusChanged, i.UpdatedAt)
@@ -108,7 +108,7 @@ func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status)
 	// actor entirely (a direct i.mu.Lock()-protected write, not routed through
 	// sendCtx/the mailbox), so it can genuinely run concurrently with an
 	// in-flight actor command. Reading i.Status without the lock raced with
-	// RecoverFromStopped's protected write under -race. See runActor's doc
+	// RecoverFromStopped's protected write under -race. See record.Attach's doc
 	// comment in actor.go for the full explanation.
 	i.mu().RLock()
 	status := i.Status
@@ -131,14 +131,14 @@ func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status)
 	// the full-struct copy. An unlocked write here raced with those i.mu-locked
 	// readers under -race even though the write itself is otherwise safely
 	// confined to the actor goroutine relative to OTHER actor commands. See
-	// runActor's doc comment in actor.go for the full explanation.
+	// record.Attach's doc comment for the full explanation.
 	i.mu().Lock()
 	from := i.Status
 	i.loadStatus(to)
 	if to == domain.Creating {
 		// Re-entering Creating (e.g. a retry) starts a new episode: without this the stale-creation
 		// sweeper reads the previous attempt's old timestamp and fails the session within a minute.
-		i.creationProgressUpdatedAt = time.Now()
+		*i.creationProgressUpdatedAt() = time.Now()
 	}
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
@@ -248,7 +248,7 @@ func (i *Instance) CreationProgressUpdatedAt() time.Time {
 	t, _ := sendSyncValue(i, func(s *instanceState) (time.Time, error) {
 		s.inst.mu().Lock()
 		defer s.inst.mu().Unlock()
-		return s.inst.creationProgressUpdatedAt, nil
+		return *s.inst.creationProgressUpdatedAt(), nil
 	})
 	return t
 }
@@ -541,7 +541,7 @@ func (i *Instance) Started() bool {
 //
 // Routes through the actor mailbox (sendSyncErr), so it fully serializes
 // with any Start()/Resume()/Restart() actor command already in flight on
-// this instance: runActor drains the mailbox on a single goroutine, so this
+// this instance: the record actor loop drains the mailbox on a single goroutine, so this
 // command can only run strictly before or strictly after a concurrent
 // Start() — never interleaved with it. If Start() is still mid-flight when
 // this is called, this call blocks until Start() finishes (success or
@@ -692,7 +692,7 @@ func (i *Instance) RecoverFromStopped() {
 	if i.Status == domain.Stopped || i.Status == domain.PermanentlyFailed || i.Status == domain.Failed {
 		i.loadStatus(domain.Creating)
 		// A new Creating episode starts now; the stale-creation sweeper measures from this.
-		i.creationProgressUpdatedAt = time.Now()
+		*i.creationProgressUpdatedAt() = time.Now()
 		i.touchUpdatedAt()
 		i.started().Store(false)
 		i.snapshot().Store(BuildSnapshot(i))
@@ -720,7 +720,7 @@ func (i *Instance) RecoverFromStopped() {
 // caller goroutines. Calling buildSnapshot() after releasing the lock left a
 // window where one of those setters could mutate fields concurrently with
 // this unguarded read — caught by -race via a concurrent MarkViewed()/
-// ForceStatus() pairing during CreateSession. See runActor's doc comment in
+// ForceStatus() pairing during CreateSession. See record.Attach's doc comment in
 // actor.go for the matching fix on the read side.
 func (i *Instance) ForceStatus(s domain.Status) {
 	_ = i.sendCtx(context.Background(), func(_ *instanceState) {

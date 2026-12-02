@@ -2,12 +2,17 @@ load("@rules_go//go:def.bzl", "go_library")
 
 go_library(
     name = "record",
-    srcs = ["record.go"],
+    srcs = [
+        "mailbox.go",
+        "record.go",
+        "snapshot.go",
+    ],
     importpath = "github.com/tstapler/stapler-squad/session/instance/internal/record",
     visibility = ["//session/instance:__subpackages__"],
     deps = [
         "//session/domain",
         "//session/instance/fields",
+        "//session/prset",
     ],
 )
 

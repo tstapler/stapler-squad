@@ -10,6 +10,7 @@ package record
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
@@ -39,6 +40,9 @@ type core struct {
 	// started is read and written from many call sites (tmux lifecycle, hibernation, teardown,
 	// serialization restore) that do not all hold mu; the atomic makes every access race-free.
 	started atomic.Bool
+	// creationProgressUpdatedAt records when CreationProgress was last set, so the stale-creation
+	// sweeper can judge how far a killed process got. Persisted, unlike CreationProgress itself.
+	creationProgressUpdatedAt time.Time
 }
 
 // WithData sets r's data block. Like a struct literal it publishes no snapshot.
@@ -55,3 +59,6 @@ func StatusMirrorRef(r *Record) *atomic.Int32 { return &r.core.statusMirror }
 
 // StartedRef returns r's started flag.
 func StartedRef(r *Record) *atomic.Bool { return &r.core.started }
+
+// CreationProgressUpdatedAtRef returns r's creation-progress timestamp.
+func CreationProgressUpdatedAtRef(r *Record) *time.Time { return &r.core.creationProgressUpdatedAt }

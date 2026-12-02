@@ -97,7 +97,7 @@ func TestSetArchivedAtIfNilCtx_should_NotRaceWithRunningCommand_When_CtxCancelle
 		}{set, err}
 	}()
 	// Cancel only once the caller's command is enqueued behind the busy actor.
-	require.Eventually(t, func() bool { return len(li.mailbox) == 1 }, 10*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return li.mb.Pending() == 1 }, 10*time.Second, time.Millisecond)
 	cancel()
 	// Release before receiving the caller's result: the caller's read of its
 	// return value then has no happens-before edge to the command's write, which
@@ -122,7 +122,7 @@ func TestSendSyncValue_should_ReturnActorErrAndZero_When_ActorStopsWhileCommandR
 		got <- valueResult{v, err}
 	}()
 	<-cmd.started
-	li.cancel() // Stop() would wait for the blocked command; cancel only signals
+	li.mb.Cancel() // Stop() would wait for the blocked command; cancel only signals
 	r := <-got
 	assert.ErrorIs(t, r.err, context.Canceled)
 	assert.Zero(t, r.val)
@@ -172,6 +172,10 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
+	recordFiles, err := filepath.Glob("internal/record/*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, recordFiles, "the record sources must be visible to this scan (Bazel data), or it passes vacuously")
+	files = append(files, recordFiles...)
 	fset := token.NewFileSet()
 	var offenders []string
 	for _, f := range files {
@@ -206,6 +210,9 @@ func isActorHelperDefinitionSite(file string) bool { return file == "actor.go" }
 func isActorHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
+		if id, ok := f.X.(*ast.Ident); ok && id.Name == "record" {
+			return f.Sel.Name == "Call" || f.Sel.Name == "Send" || f.Sel.Name == "SendSync"
+		}
 		return f.Sel.Name == "sendSyncErr" || f.Sel.Name == "sendCtx"
 	case *ast.IndexExpr: // explicit instantiation: sendSyncValue[T](...)
 		return isActorHelper(f.X)

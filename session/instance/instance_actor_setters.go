@@ -42,7 +42,7 @@ import (
 // buildSnapshot read can race with one of those legacy writers even though
 // neither side is wrong by its own local contract — caught by -race via a
 // concurrent MarkViewed()/ForceStatus() call during CreateSession. See
-// runActor's doc comment in actor.go for the matching read-side fix.
+// record.Attach's doc comment for the matching read-side fix.
 
 func setMCPServerURLLocked(s *instanceState, url string) {
 	s.inst.mu().Lock()
@@ -88,7 +88,7 @@ func setCreationProgressLocked(s *instanceState, msg string) {
 	// Bumped in the same actor command as the progress-text write (not a second
 	// mailbox round-trip) so CreationProgressUpdatedAt always reflects the most
 	// recent SetCreationProgress call — see its doc comment in instance.go.
-	s.inst.creationProgressUpdatedAt = time.Now()
+	*s.inst.creationProgressUpdatedAt() = time.Now()
 	s.inst.mu().Unlock()
 	// CreationProgress is not included in InstanceSnapshot (it is published via
 	// the event bus directly from the live Instance pointer), so we do not call

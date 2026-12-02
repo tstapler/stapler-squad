@@ -3,6 +3,7 @@ package instance
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
@@ -23,6 +24,10 @@ func (i *Instance) snapshot() *atomic.Pointer[domain.InstanceSnapshot] {
 func (i *Instance) statusMirror() *atomic.Int32 { return record.StatusMirrorRef(&i.rec) }
 
 func (i *Instance) started() *atomic.Bool { return record.StartedRef(&i.rec) }
+
+func (i *Instance) creationProgressUpdatedAt() *time.Time {
+	return record.CreationProgressUpdatedAtRef(&i.rec)
+}
 
 // NewWithData returns an Instance holding d. Like a bare struct literal it publishes no snapshot
 // and starts no actor, and a keyed literal cannot set promoted fields, so literals go through this.
