@@ -22,6 +22,7 @@ type ConfigService struct{}
 
 // NewConfigService creates a ConfigService.
 func NewConfigService() *ConfigService {
+	go config.PrewarmClaudeCredentials()
 	return &ConfigService{}
 }
 

@@ -32,6 +32,11 @@ type editTarget struct {
 	// judging and the open can turn what looked like an ordinary file into a credential
 	// file, so the open file is looked at again, by identity.
 	sensitive func(os.FileInfo) bool
+	// walkKnown says whether the credential files are known, so that sensitive is exact;
+	// when they are not, the open file is also checked to keep one name around the open.
+	walkKnown func() bool
+	// between is called between the checks around an open (tests).
+	between func(step int)
 }
 
 // resolveTarget resolves filename to one of the files ListConfigs offers: a non-hidden
@@ -84,7 +89,7 @@ func (m *ClaudeConfigManager) resolveTarget(filename string) (string, editTarget
 	}
 	return path, editTarget{
 		root: root, rootInfo: rootInfo, rel: rel, info: info, viaLink: named.Mode()&os.ModeSymlink != 0,
-		sensitive: m.isSensitiveInfo,
+		sensitive: m.isSensitiveInfo, walkKnown: m.credentialsKnown,
 	}, nil
 }
 
@@ -169,8 +174,34 @@ func (t editTarget) read() ([]byte, os.FileInfo, error) {
 	if t.sensitive != nil && t.sensitive(opened) {
 		return nil, nil, fmt.Errorf("%w: it is another name for a sensitive file", ErrInvalidConfig)
 	}
+	if t.walkKnown != nil && !t.walkKnown() && !t.keepsOneName(f, root, opened) {
+		return nil, nil, fmt.Errorf("%w: it is another name for a sensitive file", ErrInvalidConfig)
+	}
 	data, err := io.ReadAll(f)
 	return data, opened, err
+}
+
+// keepsOneName is the check for a file judged without the credential files being known: it has
+// one name, that name is this file, and it still has one name afterwards. A name made or removed
+// between the checks shows up in one of them.
+func (t editTarget) keepsOneName(f *os.File, root *os.Root, first os.FileInfo) bool {
+	if !credfiles.SingleName(first) {
+		return false
+	}
+	t.step(1)
+	named, err := root.Lstat(t.rel)
+	if err != nil || !os.SameFile(named, first) {
+		return false
+	}
+	t.step(2)
+	again, err := f.Stat()
+	return err == nil && os.SameFile(again, first) && credfiles.SingleName(again)
+}
+
+func (t editTarget) step(n int) {
+	if t.between != nil {
+		t.between(n)
+	}
 }
 
 // write replaces the file that was judged (or creates it) with data, through its root.

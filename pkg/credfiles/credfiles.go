@@ -80,7 +80,12 @@ type Set struct {
 // Load describes the credential locations below home that exist, following links, and
 // the application state directory. skip lists entries of Paths to leave out. The files
 // below them are read only when a hard link needs checking, and shared between callers.
-func Load(home string, skip ...string) *Set {
+func Load(home string, skip ...string) *Set { return load(home, nil, skip) }
+
+// LoadWith is Load without the shared cache and with explicit options (tests).
+func LoadWith(home string, o Options, skip ...string) *Set { return load(home, &o, skip) }
+
+func load(home string, o *Options, skip []string) *Set {
 	s := &Set{}
 	var dirs, state []string
 	for _, rel := range append(Paths(), StateDirs()...) {
@@ -101,9 +106,20 @@ func Load(home string, skip ...string) *Set {
 			}
 		}
 	}
-	s.files = NewFiles(dirs, state...)
+	if o != nil {
+		s.files = startFiles(dirs, state, *o)
+	} else {
+		s.files = NewFiles(dirs, state...)
+	}
 	return s
 }
+
+// Known reports whether the files below the credential locations are known, so that
+// answers about a file do not depend on its link count.
+func (s *Set) Known() bool { return s.files.Known() }
+
+// SingleName reports whether the file has exactly one name (where link counts are read).
+func SingleName(info os.FileInfo) bool { return !multiplyLinked(info) }
 
 // Has reports whether info is a credential location, or a hard link to a file below one.
 // It never waits for the files to be read: a file with several names is refused until

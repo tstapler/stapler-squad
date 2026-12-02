@@ -167,6 +167,7 @@ func resolveConfigPath(claudeDir, filename string) (string, error) {
 // GetConfig reads a specific Claude configuration file by name
 // Common file names include "CLAUDE.md", "settings.json", "agents.md"
 func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
+	m.warm()
 	m.lock().RLock()
 	defer m.lock().RUnlock()
 
@@ -189,6 +190,7 @@ func (m *ClaudeConfigManager) GetConfig(filename string) (*ConfigFile, error) {
 
 // ListConfigs returns all configuration files in the ~/.claude directory
 func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
+	m.warm()
 	m.lock().RLock()
 	defer m.lock().RUnlock()
 
@@ -231,6 +233,7 @@ func (m *ClaudeConfigManager) ListConfigs() ([]ConfigFile, error) {
 // It creates a .bak file before writing, and uses a temporary file for atomicity.
 // JSON files are validated before writing to prevent corrupt settings files.
 func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) error {
+	m.warm()
 	m.lock().Lock()
 	defer m.lock().Unlock()
 
@@ -256,8 +259,11 @@ func (m *ClaudeConfigManager) UpdateConfig(filename string, content string) erro
 	}
 
 	if target.rootInfo == nil {
+		// A directory made just now is the one the file is created in. The identity is taken
+		// by path: nothing else decides what a missing claudeDir is, and the file is created
+		// below it with an exclusive open and a rename.
 		if dir, err := os.Stat(m.claudeDir); err == nil {
-			target.rootInfo = dir // a directory made just now is the one the file is created in
+			target.rootInfo = dir
 		}
 	}
 
@@ -353,6 +359,32 @@ func (m *ClaudeConfigManager) isSensitiveInfo(info os.FileInfo) bool {
 		}
 	}
 	return m.home != "" && m.credentials().Has(info)
+}
+
+// credentialsKnown reports whether the credential files are known (or there are none to know).
+func (m *ClaudeConfigManager) credentialsKnown() bool {
+	return m.home == "" || m.credentials().Known()
+}
+
+// credentialWait is how long a request waits for the credential files to be read, once, before
+// it takes the lock; later requests find them known.
+const credentialWait = 2 * time.Second
+
+// warm gives the credential walk a bounded moment to finish. It is called before the lock is
+// taken, so a slow walk cannot hold up the writers; when it is not done, files are judged by
+// the link-count rule instead.
+func (m *ClaudeConfigManager) warm() {
+	if m.home != "" {
+		m.credentials().Ready(credentialWait)
+	}
+}
+
+// PrewarmClaudeCredentials starts reading the credential directories of the home directory
+// so that the first request finds them known.
+func PrewarmClaudeCredentials() {
+	if home, err := os.UserHomeDir(); err == nil {
+		credfiles.Load(home, ".claude")
+	}
 }
 
 func (m *ClaudeConfigManager) credentials() *credfiles.Set {
