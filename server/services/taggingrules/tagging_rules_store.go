@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -85,7 +86,10 @@ func (s *TaggingRulesStore) All() []TaggingRuleSpec {
 func (s *TaggingRulesStore) ToRules() []classifier.TaggingRule {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return taggingSpecsToRules(s.specs)
+	// A rule stored before reserved output tags were refused is ignored, not applied.
+	return taggingSpecsToRules(slices.DeleteFunc(slices.Clone(s.specs), func(spec TaggingRuleSpec) bool {
+		return instance.IsReservedTag(spec.OutputTag)
+	}))
 }
 
 // validateTaggingRuleSpec checks the required fields and every pattern's regex

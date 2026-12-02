@@ -32,3 +32,19 @@ func TestUpsertTaggingRule_should_RefuseAReservedOutputTag(t *testing.T) {
 	_, err := svc.UpsertTaggingRule(context.Background(), TaggingRuleSpec{ID: "ok", Name: "ok", NamePattern: ".", OutputTag: "Hotfix", Enabled: true})
 	require.NoError(t, err)
 }
+
+// A rule stored before reserved output tags were refused is ignored when the engine is built.
+func TestTaggingRulesStore_ToRules_should_IgnoreAStoredRuleWithAReservedOutputTag(t *testing.T) {
+	t.Parallel()
+	svc, _ := newTestTaggingRulesService(t, nil)
+	svc.rulesStore.mu.Lock()
+	svc.rulesStore.specs = append(svc.rulesStore.specs,
+		TaggingRuleSpec{ID: "old", Name: "old", NamePattern: ".", OutputTag: "backlog:work", Enabled: true, Source: "user"},
+		TaggingRuleSpec{ID: "fine", Name: "fine", NamePattern: ".", OutputTag: "Hotfix", Enabled: true, Source: "user"})
+	svc.rulesStore.mu.Unlock()
+
+	rules := svc.rulesStore.ToRules()
+
+	require.Len(t, rules, 1)
+	assert.Equal(t, "Hotfix", rules[0].OutputTag)
+}

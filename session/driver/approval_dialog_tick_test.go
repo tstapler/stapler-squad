@@ -12,7 +12,7 @@ import (
 // their role tag, one-shot sessions run claude -p.
 func TestHandleApprovalDialogTick_should_AnswerADirectoryDialog_When_TheSessionRunsUnattended(t *testing.T) {
 	t.Parallel()
-	const dialog = "Read file\n  Allow reading from /work/repo/docs?\n❯ 1. Yes\n  2. No"
+	dialog := readScreen("/work/repo/docs/a.png", readOption)
 	for name, tc := range map[string]struct {
 		autonomousMode bool
 		workflowID     string
@@ -57,7 +57,7 @@ func TestHandleApprovalDialogTick_should_StillRefuseAnotherPath_When_TheSessionR
 	sends := 0
 	var latch dialogAnswerState
 
-	handleApprovalDialogTick(inst, true, "Allow reading from /etc?\n❯ 1. Yes", "/work/repo", &latch, func() error { sends++; return nil })
+	handleApprovalDialogTick(inst, true, readScreen("/etc/passwd", readOption), "/work/repo", &latch, func() error { sends++; return nil })
 
 	if sends != 0 {
 		t.Fatalf("answers sent = %d, want 0 for a path outside the session", sends)

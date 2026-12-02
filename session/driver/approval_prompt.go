@@ -9,75 +9,88 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
-// dialogLine is the whole of a directory-access dialog's line: one clean absolute path
-// and nothing else. The wording comes from the "Allow reading in /home/user/myrepo" shapes
-// in session_driver_test.go and the "Yes, allow reading/writing" options recorded in
-// session/detection/input_required_test.go; no complete capture of the real dialog is in
-// the repo, so the match is as narrow as those shapes allow.
-var dialogLine = regexp.MustCompile(`^(?:Allow|Yes, allow) (?:reading|writing|executing)(?: (?:from|to|in|of))? (/[A-Za-z0-9._+@%-]+(?:/[A-Za-z0-9._+@%-]+)*)/?\??$`)
-
+// The permission screen Claude Code draws for a file read, as captured from real sessions
+// (the pane_content of ~/.stapler-squad/logs/debug-snapshot-20260517-012253.json):
+//
+//	──────────────────────────────────────
+//	 Read file
+//
+//	  Read(/tmp/section_1_visible.png)
+//
+//	 Do you want to proceed?
+//	 ❯ 1. Yes
+//	   2. Yes, allow reading from tmp/ during this session
+//	   3. No
+//
+//	 Esc to cancel · Tab to amend
 var (
-	mentionsAllow = regexp.MustCompile(`(?i)allow (?:reading|writing|executing)\b`)
-	otherPrompt   = regexp.MustCompile(`(?i)do you want to\b|^(?:bash command|fetch|webfetch|edit file|write file|create file)\b`)
+	separatorLine = regexp.MustCompile(`^─{10,}$`)
+	readToolLine  = regexp.MustCompile(`^Read\((/[A-Za-z0-9._+@%/-]+)\)$`)
+	firstOption   = regexp.MustCompile(`^(?:❯\s*)?1\.\s*Yes$`)
+	optionLine    = regexp.MustCompile(`^(?:❯\s*)?\d+\.\s*\S`)
+	cancelFooter  = regexp.MustCompile(`^Esc to cancel(?: · .*)?$`)
+	// cursorControl is a control that makes the stripped text differ from what is displayed:
+	// a carriage return not part of a line ending, a backspace, or a CSI other than colours.
+	cursorControl = regexp.MustCompile("\r|\x08|\x1b\\[[0-9;?]*[@-ln-~]")
 )
 
-// directoryDialogTailLines is how far from the bottom of the screen the dialog's own
-// line may sit; older text is scrollback.
-const directoryDialogTailLines = 12
+const (
+	proceedQuestion = "Do you want to proceed?"
+	readHeader      = "Read file"
+	// dialogWindowLines bounds how much of the screen's end is read.
+	dialogWindowLines = 24
+)
 
-// shouldApprovePrompt reports whether the screen shows a directory-access dialog for a
-// path inside allowedPath. It is strict and fails closed: after terminal escapes are
-// removed, the screen's tail must hold exactly one line that mentions allowing
-// reading, writing or executing, that line (or it joined with the next, where the
-// terminal wrapped the path) must be the whole dialog line (see dialogLine), and no other
-// question or command prompt may appear in the tail. The path is cleaned, symlink-resolved
-// and compared on a segment boundary; the filesystem root is never allowed.
+// shouldApprovePrompt reports whether the screen's last dialog is the file-read permission
+// screen for a path inside allowedPath, and nothing else. It answers no other tool's
+// prompt (Bash command, Fetch, Edit, Write, Create) and no "allow all edits" variant.
+// The screen must end with that dialog: separator line, "Read file" header, one
+// "Read(<absolute path>)" line, the question, numbered options starting with "1. Yes", and
+// the "Esc to cancel" footer as the last line. Text anywhere else on screen, an earlier
+// dialog, or a dialog followed by more output is not approved, and neither is a region
+// holding cursor controls, so what was checked is what is displayed. The path is cleaned,
+// symlink-resolved and compared on a segment boundary; the filesystem root is never allowed.
+// It cannot tell a dialog the agent printed to look identical from the real one: the caller
+// also requires the pane to be in the needs-approval state.
 func shouldApprovePrompt(output, allowedPath string) bool {
 	root := resolvePath(allowedPath)
 	if !filepath.IsAbs(allowedPath) || root == "/" {
 		return false
 	}
+	raw := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	raw = raw[max(0, len(raw)-dialogWindowLines):]
+	if cursorControl.MatchString(strings.Join(raw, "\n")) {
+		return false
+	}
 	var lines []string
-	for _, line := range strings.Split(ansiSequence.ReplaceAllString(output, ""), "\n") {
-		if text := strings.TrimSpace(line); text != "" {
+	for _, line := range raw {
+		if text := strings.TrimSpace(ansiSequence.ReplaceAllString(line, "")); text != "" {
 			lines = append(lines, text)
 		}
 	}
-	lines = lines[max(0, len(lines)-directoryDialogTailLines):]
-	mentions := -1
+	question := -1
 	for i, line := range lines {
-		if otherPrompt.MatchString(line) {
+		if line == proceedQuestion {
+			question = i
+		}
+	}
+	if question < 3 || !cancelFooter.MatchString(lines[len(lines)-1]) {
+		return false
+	}
+	m := readToolLine.FindStringSubmatch(lines[question-1])
+	if m == nil || lines[question-2] != readHeader || !separatorLine.MatchString(lines[question-3]) {
+		return false
+	}
+	options := lines[question+1 : len(lines)-1]
+	if len(options) == 0 || !firstOption.MatchString(options[0]) {
+		return false
+	}
+	for _, o := range options {
+		if !optionLine.MatchString(o) { // a wrapped option line is refused too
 			return false
 		}
-		if mentionsAllow.MatchString(line) {
-			if mentions >= 0 {
-				return false
-			}
-			mentions = i
-		}
 	}
-	if mentions < 0 {
-		return false
-	}
-	path, ok := dialogPath(lines, mentions)
-	if !ok || path != filepath.Clean(path) {
-		return false
-	}
-	return pathWithin(resolvePath(path), root)
-}
-
-// dialogPath returns the path of the dialog line at lines[i], reading a path the terminal
-// wrapped onto the next line as one.
-func dialogPath(lines []string, i int) (string, bool) {
-	if i+1 < len(lines) && !strings.HasSuffix(lines[i], "?") {
-		if m := dialogLine.FindStringSubmatch(lines[i] + lines[i+1]); m != nil {
-			return m[1], true // the first line alone would be a shorter, wrong path
-		}
-	}
-	if m := dialogLine.FindStringSubmatch(lines[i]); m != nil {
-		return m[1], true
-	}
-	return "", false
+	return pathWithin(resolvePath(m[1]), root)
 }
 
 // resolvePath cleans p and resolves symlinks in its longest existing prefix.
