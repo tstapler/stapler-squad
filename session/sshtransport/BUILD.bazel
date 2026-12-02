@@ -11,6 +11,7 @@ go_library(
     importpath = "github.com/tstapler/stapler-squad/session/sshtransport",
     visibility = ["//visibility:public"],
     deps = [
+        "//log",
         "//session/tmux",
         "@com_github_creack_pty//:pty",
         "@org_golang_x_crypto//ssh",

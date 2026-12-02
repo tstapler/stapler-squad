@@ -89,6 +89,59 @@ func TestSSHRunner_WithDialResolver_should_NotRetirePooledEntry_When_ResolverFai
 	}
 }
 
+// A removed remote drops the last good target: later transient resolver errors must not
+// bring it back, and the dial fails.
+func TestSSHRunner_WithDialResolver_should_DropLastGood_When_TargetIsGone(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	base := SSHTarget{Name: "deleted-remote", Addr: srv.Addr}
+	var step atomic.Int32
+	resolve := func(context.Context) (SSHTarget, ssh.ClientConfig, error) {
+		switch step.Load() {
+		case 0:
+			return base, cfg, nil
+		case 1:
+			return SSHTarget{}, ssh.ClientConfig{}, ErrDialTargetGone
+		default:
+			return SSHTarget{}, ssh.ClientConfig{}, errors.New("keychain locked")
+		}
+	}
+	runner := NewSSHRunner(base, cfg, WithSSHClientPool(pool), WithDialResolver(resolve))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if _, err := runner.client(ctx); err != nil {
+		t.Fatal(err)
+	}
+	step.Store(1)
+	if _, err := runner.client(ctx); !errors.Is(err, ErrDialTargetGone) {
+		t.Fatalf("a removed remote must fail the dial, got %v", err)
+	}
+	step.Store(2)
+	if _, err := runner.client(ctx); err == nil {
+		t.Fatal("a transient error after the remote was removed reused the dropped last good target")
+	}
+}
+
+// A runner seeded with its boot-time resolve keeps dialing when the resolver fails at once.
+func TestSSHRunner_WithSeededDialResolver_should_DialWithSeed_When_ResolverFailsImmediately(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	seed := SSHTarget{Name: "locked-at-boot", Addr: srv.Addr, Fingerprint: "seed"}
+	runner := NewSSHRunner(seed, cfg, WithSSHClientPool(pool), WithSeededDialResolver(
+		func(context.Context) (SSHTarget, ssh.ClientConfig, error) {
+			return SSHTarget{}, ssh.ClientConfig{}, errors.New("keychain locked")
+		}, seed, cfg))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := runner.Dial(ctx); err != nil {
+		t.Fatalf("a seeded runner must dial through a failing resolver: %v", err)
+	}
+}
+
 // With no last good target, a resolver failure fails the dial without touching the pool;
 // a removed remote stops the dials.
 func TestSSHRunner_WithDialResolver_should_FailWithoutDialing_When_NothingResolved(t *testing.T) {

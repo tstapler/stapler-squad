@@ -649,13 +649,19 @@ func BuildRemoteHealthProber(
 		return sshtransport.SSHTarget{Name: name, Addr: addr, Fingerprint: id.Fingerprint},
 			ssh.ClientConfig{User: current.User, Auth: id.Auth, HostKeyCallback: knownHosts.HostKeyCallback()}, nil
 	}
+	// A boot-time resolve that succeeds seeds the runner's last good target, so the prober
+	// keeps dialing through a keystore that is briefly unavailable. If it fails, the runner
+	// starts with only its name and the resolver supplies everything at the first dial that
+	// can resolve; until then probes fail (they never dial a half-built target).
+	runnerOpts := []sshtransport.SSHRunnerOption{sshtransport.WithSSHClientPool(pool)}
 	target, clientConfig, err := resolve(ctx)
 	if err != nil {
-		// Boot-time record not in config (or keystore unavailable): start from the record we were given.
-		addr := RemoteAddr(remote.Host)
-		target = sshtransport.SSHTarget{Name: name, Addr: addr}
-		clientConfig = ssh.ClientConfig{User: remote.User, HostKeyCallback: knownHosts.HostKeyCallback()}
+		log.Warn("remote health prober: boot-time resolve failed; probing starts once it succeeds", "remote", name, "err", err)
+		target, clientConfig = sshtransport.SSHTarget{Name: name}, ssh.ClientConfig{}
+		runnerOpts = append(runnerOpts, sshtransport.WithDialResolver(resolve))
+	} else {
+		runnerOpts = append(runnerOpts, sshtransport.WithSeededDialResolver(resolve, target, clientConfig))
 	}
-	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(pool), sshtransport.WithDialResolver(resolve))
+	runner := sshtransport.NewSSHRunner(target, clientConfig, runnerOpts...)
 	return sshremote.NewRemoteHealthProber(pool, runner, remote.Name, publisher)
 }

@@ -4,14 +4,17 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"testing"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session/sshremote"
 )
 
 // A CreateRemote that loses the race for a name must not leave the identity it just
@@ -67,6 +70,20 @@ func TestResolveDialIdentity_should_ChangeFingerprint_When_HostKeyPinChanges(t *
 	require.NotEqual(t, none, first)
 	require.NotEqual(t, first, second)
 	require.Equal(t, second, fp(), "an unchanged pin must keep the fingerprint")
+}
+
+// A keystore failure other than "not found" (a locked keychain) is an error. It must not
+// be folded into the fingerprint, or one blip would look like a rotated key and retire a
+// healthy pooled connection.
+func TestResolveDialIdentity_should_ReturnError_When_KeystoreFailsForAnotherReason(t *testing.T) {
+	_, knownHosts, keyStore := newTestRemoteService(t, &config.Config{})
+	t.Cleanup(keyring.MockInit)
+	keyring.MockInitWithError(errors.New("keychain is locked"))
+
+	_, err := ResolveDialIdentity(context.Background(), keyStore, knownHosts, "any-identity", "h.example.test:22")
+	require.Error(t, err)
+	require.ErrorContains(t, err, "keychain is locked")
+	require.NotErrorIs(t, err, sshremote.ErrIdentityNotFound)
 }
 
 // A missing identity is a stable answer; the auth methods and fingerprint come from one read.

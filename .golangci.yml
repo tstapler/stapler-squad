@@ -540,7 +540,7 @@ linters:
             - $gostd
             - github.com/creack/pty
             - golang.org/x/crypto/ssh
-            - golang.org/x/sync/singleflight
+            - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.

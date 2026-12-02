@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -167,12 +168,16 @@ type SSHRunner struct {
 	// error reuses it rather than dialing with a different pool key (guarded by resolveMu).
 	resolveMu sync.Mutex
 	lastGood  *resolvedDial
+	lastWarn  time.Time // when a resolver error reusing lastGood was last logged (guarded by resolveMu)
 }
 
 type resolvedDial struct {
 	target SSHTarget
 	config ssh.ClientConfig
 }
+
+// resolveWarnEvery rate-limits the warning logged when a resolver error reuses the last good target.
+const resolveWarnEvery = time.Minute
 
 // ErrDialTargetGone is returned by a dial resolver when the remote no longer exists; the
 // runner then stops dialing and forgets its last good target.
@@ -197,6 +202,16 @@ func WithSSHClientPool(pool *SSHClientPool) SSHRunnerOption {
 // gone), so a transient failure cannot retire a healthy shared connection.
 func WithDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error)) SSHRunnerOption {
 	return func(r *SSHRunner) { r.resolve = resolve }
+}
+
+// WithSeededDialResolver is WithDialResolver for a runner whose first target and config
+// already resolved: they become the last good pair, so the runner keeps dialing with them if
+// the resolver fails right away (a keystore that is locked at boot) instead of staying dark.
+func WithSeededDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error), target SSHTarget, config ssh.ClientConfig) SSHRunnerOption {
+	return func(r *SSHRunner) {
+		r.resolve = resolve
+		r.lastGood = &resolvedDial{target: target, config: prepareClientConfig(config)}
+	}
 }
 
 // withSSHBackoffConfig overrides the reconnect backoff/circuit-open
@@ -329,6 +344,11 @@ func (r *SSHRunner) dialTarget(ctx context.Context) (SSHTarget, ssh.ClientConfig
 		return SSHTarget{}, ssh.ClientConfig{}, err
 	case r.lastGood == nil:
 		return SSHTarget{}, ssh.ClientConfig{}, err
+	default:
+		if time.Since(r.lastWarn) >= resolveWarnEvery {
+			r.lastWarn = time.Now()
+			log.Warn("ssh: dial target resolve failed; reusing the last good target", "remote", r.target.Name, "err", err)
+		}
 	}
 	return r.lastGood.target, r.lastGood.config, nil
 }

@@ -46,11 +46,24 @@ func (a *AutonomousOrchestrationService) WaitReadoptionGate(ctx context.Context,
 	a.mu.Unlock()
 	select {
 	case <-wired:
-		return true
+		return ctx.Err() == nil
 	case <-ctx.Done():
 		return false
 	case <-time.After(timeout):
 		return false
+	}
+}
+
+// sleepUnlessDone waits d and reports whether ctx is still live afterwards. When the timer
+// and the cancellation are both ready, select picks either, so the context is checked again.
+func sleepUnlessDone(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
 	}
 }
 
@@ -70,12 +83,7 @@ func (a *AutonomousOrchestrationService) ReadoptDriversWithRetry(ctx context.Con
 		delay = readoptRetryDelay
 	}
 	go func() {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(delay):
-		}
-		if ctx.Err() != nil {
+		if !sleepUnlessDone(ctx, delay) {
 			return // shutting down: never start drivers on a stopping server
 		}
 		final, _ := a.readopt(retry, true)

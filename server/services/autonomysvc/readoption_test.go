@@ -143,6 +143,20 @@ func TestReadoptDriversWithRetry_should_StartNothing_When_ContextIsCancelledBefo
 	assert.True(t, e.f.inst.Snapshot().Autonomous.AutonomousMode, "nor end the mode")
 }
 
+// When the timer and the cancellation are both ready, select may pick either; the helper
+// must still report "cancelled". Many rounds make a missing re-check fail.
+func TestSleepUnlessDone_should_ReportCancelled_When_TimerAndContextAreBothReady(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 500; i++ {
+		if sleepUnlessDone(ctx, 0) {
+			t.Fatalf("round %d: sleepUnlessDone reported live for a cancelled context", i)
+		}
+	}
+	assert.True(t, sleepUnlessDone(context.Background(), time.Millisecond))
+}
+
 func TestWaitReadoptionGate_should_ReturnAtOnce_When_ContextIsCancelled(t *testing.T) {
 	t.Parallel()
 	e := newReadoptEnv(t, "ro-gatecancel", true)
