@@ -77,13 +77,13 @@ get after rehearsal: bytes=12020801
 == unwritable config
 get: bytes=
   persisted overrides=[] global=false/false rehearsed=false
-rehearsal: code=internal err="internal: failed to rename config: rename <dir>/config.json.tmp-N <dir>/config.json: file exists"
+rehearsal: code=internal err="internal: refusing to update <dir>/config.json because it cannot be read or parsed (read <dir>/config.json: is a directory); fix the JSON, or move the file aside to start from defaults, then retry"
   persisted overrides=[] global=false/false rehearsed=false
-session set: code=internal err="internal: failed to rename config: rename <dir>/config.json.tmp-N <dir>/config.json: file exists"
+session set: code=internal err="internal: refusing to update <dir>/config.json because it cannot be read or parsed (read <dir>/config.json: is a directory); fix the JSON, or move the file aside to start from defaults, then retry"
   persisted overrides=[] global=false/false rehearsed=false
-session clear: code=internal err="internal: failed to rename config: rename <dir>/config.json.tmp-N <dir>/config.json: file exists"
+session clear: code=internal err="internal: refusing to update <dir>/config.json because it cannot be read or parsed (read <dir>/config.json: is a directory); fix the JSON, or move the file aside to start from defaults, then retry"
   persisted overrides=[] global=false/false rehearsed=false
-global set: code=internal err="internal: failed to rename config: rename <dir>/config.json.tmp-N <dir>/config.json: file exists"
+global set: code=internal err="internal: refusing to update <dir>/config.json because it cannot be read or parsed (read <dir>/config.json: is a directory); fix the JSON, or move the file aside to start from defaults, then retry"
   persisted overrides=[] global=false/false rehearsed=false
-global clear: code=internal err="internal: failed to rename config: rename <dir>/config.json.tmp-N <dir>/config.json: file exists"
+global clear: code=internal err="internal: refusing to update <dir>/config.json because it cannot be read or parsed (read <dir>/config.json: is a directory); fix the JSON, or move the file aside to start from defaults, then retry"
   persisted overrides=[] global=false/false rehearsed=false
