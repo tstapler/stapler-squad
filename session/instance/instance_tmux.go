@@ -140,11 +140,11 @@ func (i *Instance) updateProcessManagerForRestart(migrating bool, backendOverrid
 	newPM.ResetExitOnce()
 	newPM.SetOnExitCallback(instanceOnExitCallback(i))
 
-	i.mu.Lock()
+	i.mu().Lock()
 	i.Backend = backendOverride
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.mu().Unlock()
+	i.snapshot().Store(snap)
 	return nil
 }
 
@@ -281,5 +281,5 @@ func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
 	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.wiredManager()); ok {
 		a.SetTmuxSession(session)
 	}
-	i.started.Store(session != nil)
+	i.started().Store(session != nil)
 }

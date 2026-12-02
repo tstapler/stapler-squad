@@ -27,7 +27,7 @@ func (p exitedPM) CapturePaneContent() (string, error) {
 
 func TestInstance_Preview_ShouldStillShowTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
 	inst := NewWithData(fields.Data{Title: "exited-preview", Status: domain.Active})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
 	content, err := inst.Preview()
@@ -38,7 +38,7 @@ func TestInstance_Preview_ShouldStillShowTheFinalGrid_WhenThePaneHasExited(t *te
 
 func TestInstance_CapturePaneContent_ShouldFailWithPaneExited_ButFinalVariantReturnsTheGrid(t *testing.T) {
 	inst := NewWithData(fields.Data{Title: "exited-capture", Status: domain.Active})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
 	_, err := inst.CapturePaneContent()
@@ -51,7 +51,7 @@ func TestInstance_CapturePaneContent_ShouldFailWithPaneExited_ButFinalVariantRet
 
 func TestInstance_CapturePaneContentPriority_ShouldReturnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
 	inst := NewWithData(fields.Data{Title: "exited-priority", Status: domain.Active})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
 	got, err := inst.Terminal().CapturePaneContentPriority()

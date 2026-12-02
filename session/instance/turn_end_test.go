@@ -24,9 +24,9 @@ func (f *lockCheckingFake) observe() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	f.lockFree = f.inst.mu.TryLock()
+	f.lockFree = f.inst.mu().TryLock()
 	if f.lockFree {
-		f.inst.mu.Unlock()
+		f.inst.mu().Unlock()
 	}
 }
 

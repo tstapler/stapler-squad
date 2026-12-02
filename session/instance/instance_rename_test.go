@@ -116,7 +116,7 @@ func TestInstanceRestart(t *testing.T) {
 				Title:  "test-session",
 				Status: tt.status,
 			})
-			inst.started.Store(tt.started)
+			inst.started().Store(tt.started)
 
 			// Attempt restart
 			err := inst.Restart(tt.preserveOutput, "")

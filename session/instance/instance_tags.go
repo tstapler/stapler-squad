@@ -22,31 +22,31 @@ func (i *Instance) tagState() tagging.State {
 // AddTag adds a tag to the instance. Delegates to tagging.Manager.Add.
 // Returns tagging.ErrTagTooLong if the tag exceeds tagging.MaxTagLength, or tagging.ErrDuplicateTag if it already exists.
 func (i *Instance) AddTag(tag string) error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.ensureTagManager()
 	err := i.tagManager.Add(tag)
 	if err == nil {
 		i.tagState().ClearSuppression(tag)
-		i.snapshot.Store(BuildSnapshot(i))
+		i.snapshot().Store(BuildSnapshot(i))
 	}
 	return err
 }
 
 // RemoveTag removes a tag from the instance. Delegates to tagging.Manager.Remove.
 func (i *Instance) RemoveTag(tag string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.ensureTagManager()
 	i.tagState().SuppressIfProvenanced(tag)
 	i.tagManager.Remove(tag)
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // HasTag returns true if the instance has the specified tag. Delegates to tagging.Manager.Has.
 func (i *Instance) HasTag(tag string) bool {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	if !i.tagManager.Bound() {
 		// Fallback for struct-literal created instances (read-only path, no init needed)
 		for _, t := range i.Tags {
@@ -61,8 +61,8 @@ func (i *Instance) HasTag(tag string) bool {
 
 // GetTags returns a copy of the instance's tags. Delegates to tagging.Manager.All.
 func (i *Instance) GetTags() []string {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	if !i.tagManager.Bound() {
 		// Fallback for struct-literal created instances (read-only path)
 		result := make([]string, len(i.Tags))
@@ -77,27 +77,27 @@ func (i *Instance) GetTags() []string {
 // This is the Tag Editor's save path; it applies the same suppression bookkeeping as
 // RemoveTag/AddTag under one lock acquisition.
 func (i *Instance) SetTags(tags []string) error {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.ensureTagManager()
 
 	if err := i.tagState().Replace(&i.tagManager, tags); err != nil {
 		return err
 	}
 
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 	return nil
 }
 
 // ApplyLLMTagResult applies the LLM tag poller's result under i.mu (see
 // tagging.State.ApplyLLMResult); the poller is not an actor setter, so it locks directly.
 func (i *Instance) ApplyLLMTagResult(tags []string, ruleID string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 
 	i.tagState().ApplyLLMResult(tags, ruleID)
 
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // IsOneShot returns true for sessions that should NOT be auto-retried.

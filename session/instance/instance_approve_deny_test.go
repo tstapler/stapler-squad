@@ -17,7 +17,7 @@ func TestApprove_FromActive_Fails(t *testing.T) {
 		Title:  "test-approve-active",
 		Status: domain.Active,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err == nil {
@@ -40,7 +40,7 @@ func TestApprove_FromPaused(t *testing.T) {
 		Title:  "test-approve-paused",
 		Status: domain.Paused,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err != nil {
@@ -59,7 +59,7 @@ func TestDeny_FromActive(t *testing.T) {
 		Title:  "test-deny-active",
 		Status: domain.Active,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err != nil {
@@ -78,7 +78,7 @@ func TestDeny_FromPaused_Fails(t *testing.T) {
 		Title:  "test-deny-paused",
 		Status: domain.Paused,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err == nil {
@@ -98,7 +98,7 @@ func TestApprove_FromStopped_Succeeds(t *testing.T) {
 		Title:  "test-approve-stopped",
 		Status: domain.Stopped,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err != nil {
@@ -116,7 +116,7 @@ func TestDeny_FromStopped_Fails(t *testing.T) {
 		Title:  "test-deny-stopped",
 		Status: domain.Stopped,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err == nil {
@@ -136,7 +136,7 @@ func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 		Title:  "test-approve-hibernated",
 		Status: domain.Hibernated,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	// transitionToLocked dispatches resumeFromHibernationLocked in a background
 	// goroutine that calls Start()/StartController()/StartSessionDriver — real,
 	// long-lived work this test isn't exercising or able to await. Pre-set
@@ -167,7 +167,7 @@ func TestApprove_ErrorMessageFormat(t *testing.T) {
 		Title:  "test-err-format",
 		Status: domain.Active,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err == nil {
@@ -187,7 +187,7 @@ func TestDeny_ErrorMessageFormat(t *testing.T) {
 		Title:  "test-err-format",
 		Status: domain.Stopped,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err == nil {
@@ -223,7 +223,7 @@ func TestApprove_AllSourceStatuses(t *testing.T) {
 				Title:  "test",
 				Status: tt.from,
 			})
-			inst.started.Store(true)
+			inst.started().Store(true)
 			// See TestApprove_FromHibernated_Succeeds: suppresses the real
 			// StartSessionDriver goroutine that Hibernated->Active's resume
 			// path would otherwise leak past this test's lifetime.
@@ -272,7 +272,7 @@ func TestDeny_AllSourceStatuses(t *testing.T) {
 				Title:  "test",
 				Status: tt.from,
 			})
-			inst.started.Store(true)
+			inst.started().Store(true)
 			err := inst.Deny()
 			if tt.expectPass && err != nil {
 				t.Errorf("expected Deny to succeed from %s, got: %v", tt.from, err)

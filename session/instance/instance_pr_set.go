@@ -44,18 +44,18 @@ type attachOutcome struct {
 }
 
 func attachPRLocked(inst *Instance, ref domain.PRRef, source domain.AttachSource, initial domain.PRInitial) (domain.PRView, bool, error) {
-	inst.mu.Lock()
+	inst.mu().Lock()
 	now := time.Now() // taken under the lock so AttachedAt order matches slice order
 	if inst.UUID == "" {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return domain.PRView{}, false, domain.ErrNoSessionUUID
 	}
 	if existing, ok := prset.FindPR(inst.PRs, ref); ok {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return existing, false, nil
 	}
 	if len(inst.PRs) >= domain.MaxSessionPRLinks {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return domain.PRView{}, false, domain.ErrSessionPRLinkCap
 	}
 	before := activePRNumber(inst)
@@ -128,9 +128,9 @@ func (i *Instance) MarkPRTerminal(ref domain.PRRef, state domain.PRState) bool {
 func (i *Instance) PinPR(ref domain.PRRef, pinned bool) bool {
 	found, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
 		inst := s.inst
-		inst.mu.Lock()
+		inst.mu().Lock()
 		if prset.IndexOfPR(inst.PRs, ref) < 0 {
-			inst.mu.Unlock()
+			inst.mu().Unlock()
 			return false, nil
 		}
 		before := activePRNumber(inst)
@@ -154,10 +154,10 @@ func (i *Instance) DetachPR(ref domain.PRRef) bool {
 }
 
 func detachPRLocked(inst *Instance, ref domain.PRRef) bool {
-	inst.mu.Lock()
+	inst.mu().Lock()
 	idx := prset.IndexOfPR(inst.PRs, ref)
 	if idx < 0 {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return false
 	}
 	before := activePRNumber(inst)
@@ -177,10 +177,10 @@ func detachPRLocked(inst *Instance, ref domain.PRRef) bool {
 func (i *Instance) mutatePR(ref domain.PRRef, mutate func(*domain.PRView)) bool {
 	found, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
 		inst := s.inst
-		inst.mu.Lock()
+		inst.mu().Lock()
 		idx := prset.IndexOfPR(inst.PRs, ref)
 		if idx < 0 {
-			inst.mu.Unlock()
+			inst.mu().Unlock()
 			return false, nil
 		}
 		before := activePRNumber(inst)
@@ -199,8 +199,8 @@ func publishPRSetLocked(inst *Instance, before int) {
 	}
 	after, title := inst.GitHubPRNumber, inst.Title
 	snap := BuildSnapshot(inst)
-	inst.snapshot.Store(snap)
-	inst.mu.Unlock()
+	inst.snapshot().Store(snap)
+	inst.mu().Unlock()
 	if after != before {
 		log.Info("session active pr changed", "session", title, "from", before, "to", after)
 	}
@@ -251,15 +251,15 @@ func (i *Instance) AttachScannedPR(prURL string, number int) {
 	}
 	changed, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
 		inst := s.inst
-		inst.mu.Lock()
+		inst.mu().Lock()
 		changed := inst.GitHubPRNumber != number
 		inst.GitHubPRURL, inst.GitHubPRNumber = prURL, number
 		if changed {
 			inst.GitHubPRStatusTerminal = false
 		}
 		snap := BuildSnapshot(inst)
-		inst.snapshot.Store(snap)
-		inst.mu.Unlock()
+		inst.snapshot().Store(snap)
+		inst.mu().Unlock()
 		return changed, nil
 	})
 	if changed {
@@ -284,14 +284,14 @@ func (i *Instance) ReconcilePRMirror(stored *prset.PRMirror, p prset.PrMirrorPer
 }
 
 func reconcilePRMirrorLocked(inst *Instance, stored *prset.PRMirror) prset.MirrorOutcome {
-	inst.mu.Lock()
+	inst.mu().Lock()
 	if inst.LegacyPRUnrepresented && inst.GitHubPRNumber > 0 {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return prset.MirrorUnrepresentedSkipped
 	}
 	m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch)
 	if !ok {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return prset.MirrorInSync
 	}
 	want := prset.PRMirror{URL: m.URL, Number: m.Number, Terminal: m.Terminal}
@@ -303,7 +303,7 @@ func reconcilePRMirrorLocked(inst *Instance, stored *prset.PRMirror) prset.Mirro
 	if rawDrift {
 		publishPRSetLocked(inst, inst.GitHubPRNumber)
 	} else {
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 	}
 	if drift {
 		return prset.MirrorCorrected

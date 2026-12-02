@@ -92,18 +92,18 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 		// i.mu guards buildSnapshot here too: legacy setters (MarkViewed & co.)
 		// mutate fields directly under i.mu.Lock() from outside the actor — see
 		// runActor's doc comment in actor.go.
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
+		s.inst.mu().Unlock()
 		return snap, nil
 	})
 	if err != nil {
 		// The actor was stopped (session deleted/cancelled) before it ran the
 		// command, so the closure never ran. Callers such as the creation
 		// pipeline's setPhase can still legitimately persist after that.
-		i.mu.Lock()
+		i.mu().Lock()
 		snap = BuildSnapshot(i)
-		i.mu.Unlock()
+		i.mu().Unlock()
 	}
 
 	data := domain.InstanceData{
@@ -376,7 +376,7 @@ func restoreStoppedInstance(instance *Instance, deferStart bool) {
 	// ArchivedAt was nil (set only by archiveItemWorkSessions, which this old
 	// session predates) so only this check protects it.
 	if instance.ArchivedAt != nil || IsOneShot(instance) {
-		instance.started.Store(true)
+		instance.started().Store(true)
 	} else {
 		paneExited := false
 		if r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](instance.processManager); ok {
@@ -391,10 +391,10 @@ func restoreStoppedInstance(instance *Instance, deferStart bool) {
 			} else if err := instance.Start(false); err != nil {
 				log.Warn("recovery start failed, keeping stopped", "session", instance.Title, "err", err)
 				instance.loadStatus(domain.Stopped)
-				instance.started.Store(true)
+				instance.started().Store(true)
 			}
 		} else {
-			instance.started.Store(true)
+			instance.started().Store(true)
 		}
 	}
 }
@@ -578,7 +578,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	pauseIfWorktreeMissing(instance)
 
 	if instance.Paused() {
-		instance.started.Store(true)
+		instance.started().Store(true)
 		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 	} else if instance.Status == domain.Stopped {
 		restoreStoppedInstance(instance, deferStart)
@@ -586,7 +586,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// Wire the tmux session object (for IsAlive checks at resume time)
 		// but do NOT call Start — hibernated sessions resume only on explicit request.
 		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
-		instance.started.Store(true)
+		instance.started().Store(true)
 	} else if instance.Status == domain.Crashed {
 		// Wire the tmux session object (for IsAlive checks) but do NOT call Start --
 		// like Hibernated, a Crashed session resumes only on explicit request
@@ -598,7 +598,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// restart, exactly what the new Crashed status is designed to prevent
 		// (see session/autonomous/health.go's "must not be silently respawned" comment).
 		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
-		instance.started.Store(true)
+		instance.started().Store(true)
 	} else {
 		// Wire the tmux session object first (mirrors the Paused/Stopped/Hibernated
 		// branches above) so initTmuxSession()'s HasSession() check correctly detects
@@ -622,7 +622,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 			if instance.Status == domain.Active || instance.Status == domain.Creating {
 				instance.loadStatus(domain.Stopped)
 			}
-			instance.started.Store(true)
+			instance.started().Store(true)
 		} else if deferStart {
 			// Leave started=false: the async Step 6 loop in BuildRuntimeDeps calls
 			// Start(false) later, off the startup critical path. That loop already

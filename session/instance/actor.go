@@ -174,10 +174,10 @@ func runActor(li *LiveInstance) {
 			return
 		case cmd := <-li.mailbox:
 			cmd(li.Instance)
-			li.mu.RLock()
+			li.mu().RLock()
 			snap := BuildSnapshot(li.Instance)
-			li.snapshot.Store(snap)
-			li.mu.RUnlock()
+			li.snapshot().Store(snap)
+			li.mu().RUnlock()
 		}
 	}
 }
@@ -191,10 +191,10 @@ func runActor(li *LiveInstance) {
 // Takes i.mu.RLock() around the initial buildSnapshot() for the same reason
 // runActor does — see its comment above.
 func finishLiveInstanceConstruction(li *LiveInstance) {
-	li.mu.RLock()
+	li.mu().RLock()
 	snap := BuildSnapshot(li.Instance)
-	li.snapshot.Store(snap)
-	li.mu.RUnlock()
+	li.snapshot().Store(snap)
+	li.mu().RUnlock()
 	go runActor(li)
 }
 

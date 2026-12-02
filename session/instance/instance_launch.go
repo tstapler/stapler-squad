@@ -91,10 +91,10 @@ func (i *Instance) buildExtraEnv() []string {
 
 // recordLaunchCommand stores and publishes the command the session was last launched with.
 func (i *Instance) recordLaunchCommand(command string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.LaunchCommand = command
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // markWorkingDirTrusted pre-trusts the effective working directory for claude sessions.

@@ -24,7 +24,7 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 		PermissionMode: "in-mode", AppendSystemPrompt: "in-system", AllowedTools: "in-tools",
 		AutoYes: true, AutoApprove: true, OneShot: true,
 	})
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst.snapshot().Store(BuildSnapshot(inst))
 	inst.Title, inst.UUID, inst.Prompt = "raw-title", "raw-uuid", "raw-prompt"
 	inst.Program, inst.CLIFlags, inst.MCPServerURL = "/raw/program", "--raw-flag", "http://raw/mcp"
 	inst.EnvVars, inst.ExtraArgs = map[string]string{"RAW": "1"}, []string{"raw-extra"}

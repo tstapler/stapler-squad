@@ -33,8 +33,8 @@ func awaitUnseen(flag *bool) bool {
 // loadStatus: with the mirror's atomic store after the write, the detector was observed to stop
 // reporting an unlocked read in the mid-start test.
 func writeStatusUnderMu(i *Instance, status domain.Status) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.Status = status
 }
 
@@ -89,7 +89,7 @@ func TestInstanceIOGates_should_NotBlock_When_MuIsWriteHeld(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "io-gates", Status: domain.Active, Path: t.TempDir(), IsManaged: true})
 	inst.processManager = idleIOPM{}
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	gates := map[string]func(){
 		"HasUpdated":                 func() { inst.HasUpdated() },
@@ -107,8 +107,8 @@ func TestInstanceIOGates_should_NotBlock_When_MuIsWriteHeld(t *testing.T) {
 		"RepoName":                   func() { _, _ = inst.RepoName() },
 	}
 
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
+	inst.mu().Lock()
+	defer inst.mu().Unlock()
 	for name, gate := range gates {
 		done := make(chan struct{})
 		go func() {
@@ -184,7 +184,7 @@ func TestInstanceStatusReaders_should_NotRace_When_StatusWrittenOutsideTheReader
 			inst := NewWithData(fields.Data{Title: "status-reader-" + name, Status: domain.Creating, Path: t.TempDir(), IsManaged: true})
 			inst.Permissions.CanPause = true
 			inst.processManager = hotRestorablePM{}
-			inst.started.Store(true)
+			inst.started().Store(true)
 			var written bool
 			done := make(chan struct{})
 			go func() {

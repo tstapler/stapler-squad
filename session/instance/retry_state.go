@@ -41,18 +41,18 @@ var ErrRetryInFlight = errors.New("a retry is already in progress for this sessi
 // on the same goroutine (handleDriverFailure takes inst.mu.Lock() internally;
 // a deferred RUnlock held past that call would self-deadlock).
 func (i *Instance) retryExhausted() bool {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return i.RetryMaxAttempts > 0 && i.RetryAttempt >= i.RetryMaxAttempts
 }
 
 // SetRetryProgress applies update to the retry state under the instance lock and
 // republishes the snapshot, so Snapshot().Retry never lags a driver write.
 func (i *Instance) SetRetryProgress(update func(rs *domain.RetryState)) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	update(&i.RetryState)
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // RetrySnapshot returns a race-free copy of RetryState for wire-boundary
@@ -60,8 +60,8 @@ func (i *Instance) SetRetryProgress(update func(rs *domain.RetryState)) {
 // mirroring how GitHubPRState and its siblings are read directly rather than
 // through the InstanceSnapshot atomic pointer.
 func (i *Instance) RetrySnapshot() domain.RetryState {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	rs := i.RetryState
 	rs.RetryHistory = append([]domain.RetryAttemptRecord(nil), i.RetryHistory...)
 	return rs
@@ -73,8 +73,8 @@ func (i *Instance) RetrySnapshot() domain.RetryState {
 // poll loop's gate can check this without racing a concurrent RetryNow()
 // call mutating RetryState from another goroutine.
 func (i *Instance) RetryPendingElapsed(now time.Time) (pending, elapsed bool) {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	if i.NextRetryAt.IsZero() {
 		return false, false
 	}
@@ -91,8 +91,8 @@ func (i *Instance) ClearNextRetryAt() {
 // used to build the continuation prompt at the moment a scheduled retry's
 // backoff delay elapses.
 func (i *Instance) LastRetryFailureReason() string {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return i.LastFailureReason
 }
 
@@ -140,8 +140,8 @@ func (i *Instance) IsRetryPending() bool {
 	if i.retryInFlight.Load() {
 		return true
 	}
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return !i.NextRetryAt.IsZero()
 }
 
@@ -192,7 +192,7 @@ func (i *Instance) RetryPolicyOverride() *config.RetryPolicyConfig {
 // already-PermanentlyFailed session never re-fires either. Only RetryNow()
 // re-arms the one-shot by transitioning back to Active.
 func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
-	inst.mu.Lock()
+	inst.mu().Lock()
 	alreadyFailed := inst.Status == domain.PermanentlyFailed
 	if !alreadyFailed {
 		inst.loadStatus(domain.PermanentlyFailed)
@@ -205,11 +205,11 @@ func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
 		// mutator happened to rebuild the snapshot, which broke both the UI's
 		// status display and restartForRetry's branch decision for a manual
 		// RetryNow() on this instance.
-		inst.snapshot.Store(BuildSnapshot(inst))
+		inst.snapshot().Store(BuildSnapshot(inst))
 	}
 	attempt := inst.RetryAttempt
 	maxAttempts := inst.RetryMaxAttempts
-	inst.mu.Unlock()
+	inst.mu().Unlock()
 
 	if alreadyFailed {
 		return

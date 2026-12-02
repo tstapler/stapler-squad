@@ -109,7 +109,7 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	result := &WorkspaceSwitchResult{}
 
 	// Validate session state
-	if !i.started.Load() {
+	if !i.started().Load() {
 		return nil, fmt.Errorf("cannot switch workspace for session that has not been started")
 	}
 	if i.liveStatus() == domain.Paused {
@@ -126,10 +126,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		}
 		result.Success = true
 		result.ChangesHandled = "none (directory change only)"
-		i.mu.Lock()
+		i.mu().Lock()
 		snap := BuildSnapshot(i)
-		i.snapshot.Store(snap)
-		i.mu.Unlock()
+		i.snapshot().Store(snap)
+		i.mu().Unlock()
 		return result, nil
 	}
 
@@ -154,22 +154,22 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	if err != nil {
 		if i.SessionType == domain.SessionTypeDirectory {
 			log.Info("no vcs detected, falling back to simple directory change", "path", repoPath)
-			i.mu.Lock()
+			i.mu().Lock()
 			i.Path = repoPath
-			i.snapshot.Store(BuildSnapshot(i))
-			i.mu.Unlock()
+			i.snapshot().Store(BuildSnapshot(i))
+			i.mu().Unlock()
 
 			log.Info("stopping tmux session for directory change")
 			if err := killSessionLocked(s); err != nil {
 				return nil, fmt.Errorf("failed to stop session: %w", err)
 			}
-			i.started.Store(false)
+			i.started().Store(false)
 
 			log.Info("restarting session in new directory", "path", repoPath)
-			i.mu.Lock()
+			i.mu().Lock()
 			snap := BuildSnapshot(i)
-			i.snapshot.Store(snap)
-			i.mu.Unlock()
+			i.snapshot().Store(snap)
+			i.mu().Unlock()
 			if err := startLocked(s, false); err != nil {
 				result.Error = fmt.Errorf("failed to restart session: %w", err)
 				return result, result.Error
@@ -198,7 +198,7 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	if err := killSessionLocked(s); err != nil {
 		return nil, fmt.Errorf("failed to stop session: %w", err)
 	}
-	i.started.Store(false)
+	i.started().Store(false)
 
 	var switchErr error
 	switch req.Type {
@@ -210,10 +210,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 
 	if switchErr != nil {
 		log.Warn("switch failed, attempting recovery", "err", switchErr)
-		i.mu.Lock()
+		i.mu().Lock()
 		snap := BuildSnapshot(i)
-		i.snapshot.Store(snap)
-		i.mu.Unlock()
+		i.snapshot().Store(snap)
+		i.mu().Unlock()
 		if err := startLocked(s, false); err != nil {
 			log.Error("recovery failed", "err", err)
 		}
@@ -222,10 +222,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	}
 
 	log.Info("restarting session with claude --resume")
-	i.mu.Lock()
+	i.mu().Lock()
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	if err := startLocked(s, false); err != nil {
 		result.Error = fmt.Errorf("failed to restart session: %w", err)
 		return result, result.Error
@@ -263,10 +263,10 @@ func (i *Instance) switchRevision(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance branch
-	i.mu.Lock()
+	i.mu().Lock()
 	i.Branch = req.Target
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	return nil
 }
@@ -310,13 +310,13 @@ func (i *Instance) switchWorktree(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance to point to new worktree
-	i.mu.Lock()
+	i.mu().Lock()
 	i.Path = targetWorktree.Path
 	if targetWorktree.Bookmark != "" {
 		i.Branch = targetWorktree.Bookmark
 	}
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	// Try to create GitWorktree wrapper for compatibility
 	if gitWt, err := git.NewGitWorktreeFromExisting(targetWorktree.Path, i.Title); err == nil {
@@ -371,11 +371,11 @@ func (i *Instance) changeDirectory(newDir string) error {
 	}
 
 	// Update instance state
-	i.mu.Lock()
+	i.mu().Lock()
 	i.WorkingDir = absPath
 	i.UpdatedAt = timeNow()
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	log.Info("changed directory", "path", absPath)
 	return nil

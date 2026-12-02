@@ -127,7 +127,7 @@ func (i *Instance) ResumeFromHibernation(ctx context.Context) error {
 func resumeFromHibernationLocked(s *instanceState, _ context.Context) {
 	i := s.inst
 	i.terminalViewClosedAt.Store(time.Now().UnixNano())
-	i.started.Store(false)
+	i.started().Store(false)
 	i.hibernateWG.Add(1)
 	go func() {
 		defer i.hibernateWG.Done()
@@ -186,16 +186,16 @@ func (i *Instance) resumeAfterTeardown(start func() error) error {
 // instance on -- an unconditional revert would clobber that later status.
 func rollbackFailedResume(s *instanceState) {
 	i := s.inst
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.Status != domain.Active {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return
 	}
 	i.loadStatus(domain.Hibernated)
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 }
 
 // stopJoinTimeout bounds how long Stop() waits for monitorLoop to exit.

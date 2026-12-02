@@ -15,7 +15,7 @@ import (
 func TestCaptureCurrentState_Paused_IsNoOp(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.Status = domain.Paused
 
 	err := inst.CaptureCurrentState()
@@ -30,7 +30,7 @@ func TestCaptureCurrentState_Paused_IsNoOp(t *testing.T) {
 func TestCaptureCurrentState_TmuxSessionDead_IsNoOp(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	// processManager is nil (zero-value interface) → CaptureCurrentState nil guard returns nil.
 
 	err := inst.CaptureCurrentState()

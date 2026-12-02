@@ -235,11 +235,11 @@ func TestSetupFirstTimeWorktree_should_PublishUpdatedSnapshot_When_SessionTypeDi
 	// baseline snapshot carries it -- lets the assertion below distinguish a
 	// stale, pre-call snapshot from the SessionTypeDirectory case's own
 	// clear-Branch-to-empty write, correctly republished.
-	inst.mu.Lock()
+	inst.mu().Lock()
 	inst.Branch = "stale-pre-call-branch"
 	staleSnap := BuildSnapshot(inst)
-	inst.mu.Unlock()
-	inst.snapshot.Store(staleSnap)
+	inst.mu().Unlock()
+	inst.snapshot().Store(staleSnap)
 	require.Equal(t, "stale-pre-call-branch", inst.Snapshot().Branch)
 
 	require.NoError(t, inst.setupFirstTimeWorktree())
