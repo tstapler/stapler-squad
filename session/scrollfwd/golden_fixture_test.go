@@ -1,4 +1,4 @@
-package instance
+package scrollfwd
 
 import (
 	"context"
@@ -29,10 +29,9 @@ func TestClaudeScrollAdapter_ForwardScroll_should_ReturnDeliveredOutcome_When_Go
 	// match -- before, then after, after (the second after-poll confirms the
 	// redraw settled), mirroring a genuine mid-redraw poll landing on the
 	// partial "before" frame before the pane finishes repainting.
-	fakePM := &fakeScrollForwardProcessManager{captureSeq: []string{string(before), string(after), string(after)}}
-	inst := newForwardScrollTestInstance(t, fakePM)
+	host := &fakeHost{program: "claude", altScreen: true, captureSeq: []string{string(before), string(after), string(after)}}
 
-	outcome, blockedReason, content, err := inst.ForwardScroll(context.Background(), 1, nil)
+	outcome, blockedReason, content, err := New(&State{}, host).ForwardScroll(context.Background(), 1, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll() returned unexpected error: %v", err)
 	}
@@ -46,7 +45,7 @@ func TestClaudeScrollAdapter_ForwardScroll_should_ReturnDeliveredOutcome_When_Go
 		t.Fatalf("content = %q, want the golden after-fixture content", content)
 	}
 
-	sent := fakePM.sentSequences()
+	sent := host.sent
 	if len(sent) != 1 || string(sent[0]) != string(pageUpBytes) {
 		t.Fatalf("sent sequences = %x, want exactly one PageUp write %x", sent, pageUpBytes)
 	}

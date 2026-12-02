@@ -4,7 +4,7 @@
 # so none was applied (all 52 re-verified with `buf lint`; `buf breaking` flags each fix). Needs a versioned migration, not an in-place edit:
 #   RPC_*_STANDARD_NAME / RPC_REQUEST_RESPONSE_UNIQUE: rename/split shared messages (PRActionResponse, StreamHubRolloutStatus, TymuxRolloutStatus,
 #     TerminalData, *Event stream types). Binary wire/Connect paths are unaffected, but Go/TS/mobile generated type names change.
-#   events.proto ENUM_VALUE_PREFIX (7): renames JSON enum names; ScrollForwardOutcome/ScrollBlockedReason are used by session/instance_scroll_forward.go,
+#   events.proto ENUM_VALUE_PREFIX (7): renames JSON enum names; ScrollForwardOutcome/ScrollBlockedReason are used by session/scrollfwd/forward.go,
 #     the websocket path and web-app TerminalOutput.tsx.
 #   types.proto ENUM_NO_ALLOW_ALIAS: SessionStatus aliases (RUNNING/READY/LOADING/NEEDS_APPROVAL) preserve legacy wire values 1,2,3,5.
 proto/session/v1/backlog.proto RPC_RESPONSE_STANDARD_NAME RPC response type \"BacklogItemEvent\" should be named \"WatchBacklogItemsResponse\" or \"BacklogServiceWatchBacklogItemsResponse\".
