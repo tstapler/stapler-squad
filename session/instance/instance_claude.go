@@ -270,11 +270,11 @@ func (i *Instance) forgetResumeConversation() {
 	if i.claudeSession == nil {
 		return
 	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.claudeSession.ConversationUUID = ""
 	i.HistoryFilePath = ""
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // SetClaudeSession sets the Claude session data for this instance.
@@ -314,7 +314,7 @@ func (i *Instance) ClearConversationState() {
 	// Take i.mu too (nested inside claudeSessionMu, the only lock order used
 	// anywhere for these two locks) around the writes AND the buildSnapshot
 	// call, not just the read — see runActor's doc comment in actor.go.
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.claudeSession != nil {
 		i.claudeSession.ConversationUUID = ""
 	}
@@ -322,8 +322,8 @@ func (i *Instance) ClearConversationState() {
 	i.EverHadConversationHistory = false
 	i.conversationClearedAt = time.Now()
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 }
 
 // TryExtractConversationUUID attempts to detect the Claude conversation UUID.
@@ -392,7 +392,7 @@ func (i *Instance) TryExtractConversationUUID() {
 	// snapshot reflects the recovered UUID immediately rather than staying
 	// stale until an unrelated mutation rebuilds it.
 	i.claudeSessionMu.Lock()
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.claudeSession == nil {
 		i.claudeSession = &domain.ClaudeSessionData{}
 	}
@@ -400,8 +400,8 @@ func (i *Instance) TryExtractConversationUUID() {
 	i.HistoryFilePath = info.HistoryFilePath
 	i.EverHadConversationHistory = true
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	i.claudeSessionMu.Unlock()
 	log.ForSession(snap.Title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
 }
@@ -583,7 +583,7 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 	// around the writes AND the buildSnapshot call, so this is ordered against
 	// legacy direct-lock setters (MarkViewed & co.) that mutate fields under
 	// i.mu.Lock() from outside the actor.
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.claudeSession == nil {
 		i.claudeSession = &domain.ClaudeSessionData{}
 	}
@@ -593,8 +593,8 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 		i.EverHadConversationHistory = true
 	}
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 
 	cb := i.claudeSessionIDSavedCallback
 	i.claudeSessionMu.Unlock()

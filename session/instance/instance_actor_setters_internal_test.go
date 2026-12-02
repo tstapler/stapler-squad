@@ -153,11 +153,11 @@ func TestSetArchivedAtIfNilWhenCtx_should_ReCheckInsideTheActor_When_InstanceIsR
 	t.Parallel()
 	notActive := func(i *Instance) bool { return !i.IsActive() }
 	revive := func(s *instanceState) {
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		s.inst.Status = domain.Active
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
-		s.inst.snapshot.Store(snap)
+		s.inst.mu().Unlock()
+		s.inst.snapshot().Store(snap)
 	}
 	run := func(archive func(*Instance)) *Instance {
 		inst := NewWithData(fields.Data{Title: "revived", Status: domain.Stopped})

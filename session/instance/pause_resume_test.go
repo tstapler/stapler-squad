@@ -95,7 +95,7 @@ func TestPause_should_ReturnErrPauseNotPermitted_When_PermissionDenied(t *testin
 		Status:      domain.Active,
 		Permissions: domain.GetExternalPermissions(false),
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Pause()
 

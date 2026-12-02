@@ -103,7 +103,7 @@ func newForwardScrollTestInstance(t *testing.T, fakePM *fakeScrollForwardProcess
 	t.Helper()
 	inst := NewWithData(fields.Data{Title: t.Name(), Program: "claude", AltScreenActive: true})
 	inst.processManager = fakePM
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	src := pisession.NewPiStatusSource(inst.Title, nil)
 	src.SetStatusForTest(detection.StatusIdle)

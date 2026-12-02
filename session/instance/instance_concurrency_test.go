@@ -27,7 +27,7 @@ func TestPause_should_skipGitOps_When_IsWorktreeIsFalse(t *testing.T) {
 		Permissions: domain.GetManagedPermissions(),
 		// gitManager left as zero value — IsDirty() returns error if called,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Pause()
 
@@ -49,7 +49,7 @@ func TestPause_should_returnGitError_When_IsWorktreeIsTrueAndGitUninitialized(t 
 		Permissions: domain.GetManagedPermissions(),
 		// gitManager.worktree == nil → IsDirty returns "git worktree not initialized",
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.Pause()
 
@@ -70,7 +70,7 @@ func TestTransitionTo_ConcurrentPause(t *testing.T) {
 		Title:  "test-concurrent",
 		Status: domain.Active,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	const numGoroutines = 10
 	var wg sync.WaitGroup
@@ -82,9 +82,9 @@ func TestTransitionTo_ConcurrentPause(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// Use the public-facing mutex pattern matching Approve/Deny
-			inst.mu.Lock()
+			inst.mu().Lock()
 			err := inst.transitionTo(context.Background(), domain.Paused)
-			inst.mu.Unlock()
+			inst.mu().Unlock()
 
 			if err == nil {
 				atomic.AddInt32(&successCount, 1)
@@ -116,7 +116,7 @@ func TestTransitionTo_ConcurrentApprove(t *testing.T) {
 		Title:  "test-concurrent-approve",
 		Status: domain.Paused,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 
@@ -163,7 +163,7 @@ func TestTransitionTo_ConcurrentMixed(t *testing.T) {
 		Title:  "test-concurrent-mixed",
 		Status: domain.Paused,
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 

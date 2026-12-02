@@ -32,9 +32,9 @@ func TestHotRestoreIfLive_ArchivedDuringAttachWindowIsRolledBack(t *testing.T) {
 	// The probe runs after the first archival check and before the status flip.
 	got, err := HotRestoreIfLive(inst, func() bool {
 		now := time.Now()
-		inst.mu.Lock()
+		inst.mu().Lock()
 		inst.ArchivedAt = &now
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return true
 	})
 	require.NoError(t, err)
@@ -57,12 +57,12 @@ func TestHotRestoreIfLive_BusyWhenRestartInFlight(t *testing.T) {
 func TestHotRestoreIfLive_ArchivedRaceRestoresStartedFlag(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "t", Status: domain.Failed})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	got, _ := HotRestoreIfLive(inst, func() bool {
 		now := time.Now()
-		inst.mu.Lock()
+		inst.mu().Lock()
 		inst.ArchivedAt = &now
-		inst.mu.Unlock()
+		inst.mu().Unlock()
 		return true
 	})
 	assert.Equal(t, HotRestoreArchived, got)

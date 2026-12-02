@@ -26,7 +26,7 @@ func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 	pm := meaningfulPM{}
 	inst := NewWithData(fields.Data{Title: "the-title", UUID: "the-uuid", AutoYes: true, Status: domain.Paused})
 	inst.processManager = pm
-	inst.started.Store(true)
+	inst.started().Store(true)
 	host := paneHost{inst}
 
 	assert.Equal(t, proccontract.ProcessManager(pm), host.Manager())
@@ -39,7 +39,7 @@ func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 	assert.Equal(t, "the-uuid", host.Snapshot().UUID)
 	assert.Equal(t, proccontract.LocalTarget{}, host.ExecutionTarget())
 
-	inst.started.Store(false)
+	inst.started().Store(false)
 	assert.False(t, host.Started())
 
 	plain := NewWithData(fields.Data{Title: "plain"})
@@ -109,7 +109,7 @@ func TestPaneHost_should_RecordOutputAndAltScreenOnTheInstance(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "recording", Status: domain.Active})
 	inst.processManager = meaningfulPM{}
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	host := paneHost{inst}
 
@@ -126,7 +126,7 @@ func TestHasUpdated_should_RecordTimestamps_When_TheForwarderSeesNewContent(t *t
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "forwarded", Status: domain.Active})
 	inst.processManager = meaningfulPM{}
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 
 	updated, _ := inst.HasUpdated()

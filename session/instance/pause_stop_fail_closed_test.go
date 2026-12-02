@@ -37,7 +37,7 @@ func brokenWorktreeInstance(t *testing.T) (*Instance, string) {
 		}
 		return built
 	}()
-	inst.started.Store(true)
+	inst.started().Store(true)
 	return inst, precious
 }
 
@@ -211,7 +211,7 @@ func TestForceStopByUser_should_CommitDirtyTree_When_DirtyStateIsKnown(t *testin
 		built.gitManager = gitwt.Manager{Worktree: wt}
 		return built
 	}()
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.processManager = &fakeStopByUserProcessManager{hasSession: true}
 	require.NoError(t, os.WriteFile(filepath.Join(wt.GetWorktreePath(), "work.txt"), []byte("w"), 0o644))
 

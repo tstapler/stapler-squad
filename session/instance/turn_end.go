@@ -55,12 +55,12 @@ func (i *Instance) collaborators() (TurnEndSink, sessionevents.SessionEventRecor
 func (i *Instance) RecordTurnEnd(text string, source domain.TurnEndSource) {
 	turn := domain.TurnEnded{Excerpt: text, Source: source, At: time.Now()}
 	title, err := sendSyncValue(i, func(s *instanceState) (string, error) {
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		s.inst.TurnEnded = turn
 		s.inst.touchLocked(sessionevents.SessionEventTurnEnded, turn.At)
 		snap := BuildSnapshot(s.inst)
-		s.inst.snapshot.Store(snap)
-		s.inst.mu.Unlock()
+		s.inst.snapshot().Store(snap)
+		s.inst.mu().Unlock()
 		return snap.Title, nil
 	})
 	if err != nil {

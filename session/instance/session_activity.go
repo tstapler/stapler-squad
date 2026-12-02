@@ -16,11 +16,11 @@ func (i *Instance) touchLocked(_ sessionevents.SessionEventKind, at time.Time) {
 // Touch advances LastMeaningfulChangeAt for callers that do not hold i.mu.
 func (i *Instance) Touch(kind sessionevents.SessionEventKind, at time.Time) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		s.inst.touchLocked(kind, at)
 		snap := BuildSnapshot(s.inst)
-		s.inst.snapshot.Store(snap)
-		s.inst.mu.Unlock()
+		s.inst.snapshot().Store(snap)
+		s.inst.mu().Unlock()
 		return nil
 	})
 }

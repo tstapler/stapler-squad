@@ -115,16 +115,16 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		// is ordered against legacy direct-lock setters (MarkViewed & co.) that
 		// read these same fields via buildSnapshot under i.mu.Lock() from outside
 		// the actor. See runActor's doc comment in actor.go.
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		prevMeaningful := s.inst.LastMeaningfulOutput
 		changed := updateReviewTimestamps(&s.inst.ReviewState, content, filteredContent, shouldUpdateMeaningful, s.inst.Title)
 		if changed && !s.inst.LastMeaningfulOutput.Equal(prevMeaningful) {
 			s.inst.touchLocked(sessionevents.SessionEventOutput, s.inst.LastMeaningfulOutput)
 		}
 		if changed {
-			s.inst.snapshot.Store(BuildSnapshot(s.inst))
+			s.inst.snapshot().Store(BuildSnapshot(s.inst))
 		}
-		s.inst.mu.Unlock()
+		s.inst.mu().Unlock()
 	})
 }
 

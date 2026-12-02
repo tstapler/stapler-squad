@@ -74,7 +74,7 @@ func newControllerRaceTestInstance(t *testing.T, title string) *Instance {
 	t.Helper()
 	inst := NewWithData(fields.Data{Title: title})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
-	inst.started.Store(true)
+	inst.started().Store(true)
 	return inst
 }
 
@@ -199,7 +199,7 @@ func TestStartController_PiStatusSourceNoDoubleStart(t *testing.T) {
 
 			inst := NewWithData(fields.Data{Title: fmt.Sprintf("pi-start-race-%d", iter), Program: fakePi})
 			inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
-			inst.started.Store(true)
+			inst.started().Store(true)
 			require.True(t, inst.piState.Supported(inst.Program), "test setup: pi must be supported to exercise the race")
 
 			var wg sync.WaitGroup

@@ -33,7 +33,7 @@ func (r *recordingLaunchPM) WireLaunch(spec proccontract.LaunchSpec) { r.wired =
 func TestRename_should_PinOnlyTheFirstTitle_When_SessionHasStarted(t *testing.T) {
 	t.Parallel()
 	started := NewWithData(fields.Data{Title: "first"})
-	started.started.Store(true)
+	started.started().Store(true)
 	assert.NoError(t, started.Rename("second"))
 	assert.NoError(t, started.Rename("third"))
 	assert.Equal(t, "first", started.Snapshot().TmuxTitle)

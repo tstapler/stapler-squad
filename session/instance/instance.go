@@ -96,8 +96,10 @@ const MaxSteerMessageLength = 10000
 
 // Instance is a running instance of claude code.
 type Instance struct {
-	// data holds the exported session fields; i.mu guards them like the rest of the struct.
-	data
+	// rec holds the exported data block and the private core (lock, snapshot, status mirror,
+	// started flag); see internal/record. Reach the core through mu(), snapshot(), statusMirror()
+	// and started().
+	rec
 
 	// prState is the PR persist lock, storage seams and pending marks; use PRTracker().
 	prState prset.State
@@ -194,16 +196,6 @@ type Instance struct {
 
 	// The below fields are initialized upon calling Start().
 
-	// started is read and written from many call sites across this package
-	// (tmux lifecycle, hibernation, worktree/workspace teardown, serialization
-	// restore) that don't all go through stateMutex — atomic.Bool makes every
-	// access race-free without auditing each site's lock discipline. See
-	// BUG-025 follow-up: a stateMutex-guarded bool caught a real -race failure
-	// at exactly two of these ~30+ access sites; the rest were equally unsafe.
-	started atomic.Bool
-	// statusMirror holds Status+1 for the terminal I/O gates (see gateStatus); zero means
-	// Status has not been written since the struct literal.
-	statusMirror atomic.Int32
 	// processManager abstracts the terminal process lifecycle and I/O.
 	// Initialized to a TmuxBackend by default; future backends implement the ProcessManager interface.
 	pmMu           sync.Mutex
@@ -259,14 +251,9 @@ type Instance struct {
 	// to this instance instead. nil is a valid value and means "no ownership check configured."
 	conversationOwnershipGuard func(candidateUUID, path string) (ownerUUID string, ownedByOther bool)
 
-	// snapshot is a lock-free atomic copy of all mutable Instance fields, published
-	// by every mutator before it releases mu. Readers can call Snapshot()
-	// without acquiring any lock. Load() is guaranteed non-nil after construction.
 	// -1 reserves automatic hibernation; nonnegative values count attached streams.
 	terminalViewers      atomic.Int64
 	terminalViewClosedAt atomic.Int64
-
-	snapshot atomic.Pointer[domain.InstanceSnapshot]
 
 	// collabMu guards the registration-time collaborators below; nil means no-op.
 	collabMu      sync.RWMutex
@@ -278,11 +265,6 @@ type Instance struct {
 	// commands through the mailbox without holding any other lock.
 	liveInstance atomic.Pointer[LiveInstance]
 
-	// mu protects Instance's mutable data fields (Status, started, Tags,
-	// Checkpoints, ReviewState timestamps, GitHub PR fields, Artifacts, etc.).
-	// Use sendSyncErr / send for writes and Snapshot() for reads.
-	// Not reentrant: fn passed to sendSyncErr must not call sendSyncErr or Snapshot.
-	mu sync.RWMutex
 	// retryInFlight guards every restart path (automated backoff-expiry,
 	// restart-grace, manual RetryNow) against running concurrently for the
 	// same instance. Claimed inside restartForRetry via CAS; the only other
@@ -782,15 +764,15 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 // (e.g. struct literals in tests), the snapshot is built lazily under stateMutex
 // and stored via CAS so concurrent first-callers converge on one value.
 func (i *Instance) Snapshot() *domain.InstanceSnapshot {
-	if snap := i.snapshot.Load(); snap != nil {
+	if snap := i.snapshot().Load(); snap != nil {
 		return snap
 	}
 	// Rare slow path: publish an initial snapshot.
-	i.mu.RLock()
+	i.mu().RLock()
 	snap := BuildSnapshot(i)
-	i.mu.RUnlock()
-	i.snapshot.CompareAndSwap(nil, snap)
-	return i.snapshot.Load()
+	i.mu().RUnlock()
+	i.snapshot().CompareAndSwap(nil, snap)
+	return i.snapshot().Load()
 }
 
 // FinishInstanceConstruction publishes the initial snapshot so that Load() is
@@ -801,11 +783,11 @@ func (i *Instance) Snapshot() *domain.InstanceSnapshot {
 // at construction time rather than being deferred until a user scrolls.
 func FinishInstanceConstruction(i *Instance) {
 	// Only if nothing wrote Status yet: a concurrent transition's value must not be overwritten.
-	i.statusMirror.CompareAndSwap(0, int32(i.Status)+1)
+	i.statusMirror().CompareAndSwap(0, int32(i.Status)+1)
 	// Locked: a restore may already have started goroutines that publish.
-	i.mu.RLock()
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.RUnlock()
+	i.mu().RLock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().RUnlock()
 	i.Scroll().KickOffVersionCheck()
 }
 
@@ -868,12 +850,12 @@ func (i *Instance) SetConversationOwnershipGuard(guard func(candidateUUID, path 
 // wrapper rather than reusing reclassifyTagsLocked's convention of assuming the lock is
 // already held by the caller.
 func (i *Instance) ReclassifyTagsAfterCreate() {
-	i.mu.Lock()
+	i.mu().Lock()
 	s := &instanceState{inst: i}
 	reclassifyTagsLocked(s, i.taggingEngine)
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 }
 
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
@@ -898,10 +880,10 @@ func (i *Instance) HasGitHubPR() bool {
 // SetArtifacts atomically updates the in-memory Artifacts cache.
 func (i *Instance) SetArtifacts(blob *domain.SessionArtifactsBlob) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
-		s.inst.mu.Lock()
-		defer s.inst.mu.Unlock()
+		s.inst.mu().Lock()
+		defer s.inst.mu().Unlock()
 		s.inst.Artifacts = blob
-		s.inst.snapshot.Store(BuildSnapshot(s.inst))
+		s.inst.snapshot().Store(BuildSnapshot(s.inst))
 		return nil
 	})
 }
@@ -1233,7 +1215,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 		setupErr = fmt.Errorf("failed to transition to Active: %w", err)
 		return setupErr
 	}
-	i.started.Store(true)
+	i.started().Store(true)
 	// buildSnapshot reads every mutable field; take i.mu here (even though this
 	// runs inside an actor command with no OTHER actor writers to worry about)
 	// because legacy setters (MarkViewed & co.) mutate fields directly under
@@ -1242,11 +1224,11 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	// around the LastReviveOutcome write too, matching SetHistoryInfo/
 	// ClearConversationState/TryExtractConversationUUID's lock order.
 	i.claudeSessionMu.Lock()
-	i.mu.Lock()
+	i.mu().Lock()
 	i.LastReviveOutcome = reviveOutcome
 	snap := BuildSnapshot(i)
-	i.snapshot.Store(snap)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	i.claudeSessionMu.Unlock()
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
 
@@ -1460,7 +1442,7 @@ func (i *Instance) destroy(force bool) error {
 	i.StopController()
 	i.joinPiSaves()
 
-	if !i.started.Load() {
+	if !i.started().Load() {
 		// If instance was never started, only shells can be left to stop
 		i.StopShells()
 		return nil
@@ -1593,7 +1575,7 @@ func pauseLocked(s *instanceState) error {
 	if i.liveStatus() == domain.Paused {
 		return fmt.Errorf("instance is already paused")
 	}
-	if !i.started.Load() {
+	if !i.started().Load() {
 		// Never actually started (e.g. an async CreateSession failure before
 		// Start() completed). There's no real tmux session or git worktree to
 		// tear down, so just perform the state transition — transitionToLocked
@@ -1602,7 +1584,7 @@ func pauseLocked(s *instanceState) error {
 		if err := transitionToLocked(s, context.Background(), domain.Paused); err != nil {
 			return fmt.Errorf("failed to transition to Paused: %w", err)
 		}
-		i.started.Store(true)
+		i.started().Store(true)
 		return nil
 	}
 
@@ -1764,13 +1746,13 @@ func (i *Instance) Resume() error {
 		i.attachPTYAfterStart(worktreePath)
 	}
 
-	i.mu.Lock()
+	i.mu().Lock()
 	if err := i.transitionTo(context.Background(), domain.Active); err != nil {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return fmt.Errorf("failed to transition to Active on resume: %w", err)
 	}
-	i.mu.Unlock()
-	i.started.Store(true)
+	i.mu().Unlock()
+	i.started().Store(true)
 	i.gitManager.InvalidateDirtyCache()
 	log.ForSession(i.Title).Info("session resumed")
 
@@ -1934,7 +1916,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	// way RetryNow does. Stopped (deliberate) and Active/Paused with started=false
 	// stay rejected.
 	recovered := false
-	if !i.started.Load() {
+	if !i.started().Load() {
 		prev := i.GetLifecycleStatus()
 		if prev != domain.PermanentlyFailed && prev != domain.Failed {
 			return ErrCannotRestart
@@ -2027,7 +2009,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 
 	// The new process is live; a controller refuses to start for an unstarted instance.
 	if recovered {
-		i.started.Store(true)
+		i.started().Store(true)
 	}
 
 	// Restart the controller
@@ -2038,17 +2020,17 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 
 	// For paused sessions, transition to Active now that the new tmux session is live.
 	// For already-active sessions, preserve the existing status.
-	i.mu.Lock()
+	i.mu().Lock()
 	if waspaused || recovered {
 		if err := i.transitionTo(context.Background(), domain.Active); err != nil {
 			log.Warn("restart: failed to transition to active", "session", i.Title, "err", err)
 			i.setStatus(domain.Active)
 		}
-		i.started.Store(true)
+		i.started().Store(true)
 	}
 	i.UpdatedAt = time.Now()
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	log.Info("successfully restarted session", "session", i.Title)
 	return nil
@@ -2057,13 +2039,13 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 // restoreTerminalStatus undoes RecoverFromStopped after a failed restart so the
 // session stays a restart/retry candidate instead of stranding in Creating.
 func (i *Instance) restoreTerminalStatus(prev domain.Status) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.Status != domain.Creating || i.started.Load() {
+	i.mu().Lock()
+	defer i.mu().Unlock()
+	if i.Status != domain.Creating || i.started().Load() {
 		return // a concurrent restart/retry already moved it on; don't clobber
 	}
 	i.loadStatus(prev)
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // RecreateWorktreeIfMissing re-creates the session's worktree when its directory

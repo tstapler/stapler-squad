@@ -28,7 +28,7 @@ func startablePiInstance(t *testing.T, title string) (*Instance, *statusmgr.Inst
 	manager := statusmgr.NewInstanceStatusManager()
 	inst := NewWithData(fields.Data{Title: title, Program: fakePi})
 	inst.SetStatusManager(manager)
-	inst.started.Store(true)
+	inst.started().Store(true)
 	t.Cleanup(inst.StopController)
 	return inst, manager
 }
@@ -36,7 +36,7 @@ func startablePiInstance(t *testing.T, title string) (*Instance, *statusmgr.Inst
 func TestStartController_should_NotStartPi_When_SessionMayNotRun(t *testing.T) {
 	for name, retire := range map[string]func(*Instance){
 		"destroyed":   func(i *Instance) { i.destroyed.Store(true) },
-		"not started": func(i *Instance) { i.started.Store(false) },
+		"not started": func(i *Instance) { i.started().Store(false) },
 		"archived": func(i *Instance) {
 			now := time.Now()
 			i.ArchivedAt = &now
@@ -58,7 +58,7 @@ func TestDestroy_should_StopThePiSource_When_InstanceWasNeverStarted(t *testing.
 	inst, manager := startablePiInstance(t, "pi-destroy-unstarted")
 	require.NoError(t, inst.StartController())
 	require.True(t, inst.piState.Running())
-	inst.started.Store(false)
+	inst.started().Store(false)
 
 	require.NoError(t, inst.Destroy())
 
@@ -219,7 +219,7 @@ func TestRestart_should_StartThePiSource_When_RecoveringAFailedSession(t *testin
 	t.Cleanup(f.inst.StopController)
 	require.NoError(t, f.inst.Start(false))
 	f.inst.ForceStatus(domain.PermanentlyFailed)
-	f.inst.started.Store(false)
+	f.inst.started().Store(false)
 
 	require.NoError(t, f.inst.Restart(false, ""))
 

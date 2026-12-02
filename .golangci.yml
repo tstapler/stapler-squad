@@ -559,6 +559,17 @@ linters:
           allow:
             - $gostd
             - github.com/tstapler/stapler-squad/session/domain$
+        # session/instance/internal/record is a session's private core (lock, snapshot, status mirror,
+        # started flag) next to its exported data block; it never imports session, session/instance or server.
+        isolate_record:
+          list-mode: strict
+          files:
+            - "**/session/instance/internal/record/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/instance/fields$
         # session/tagging is a session's tag vocabulary, tag list and the rules for applying classifier and
         # LLM results to it; it holds no lock and never imports session, session/instance or server.
         isolate_tagging:

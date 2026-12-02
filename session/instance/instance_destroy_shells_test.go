@@ -20,7 +20,7 @@ func TestDestroy_should_StopTheSessionsShells(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inst := NewWithData(fields.Data{Title: "destroy-shells"})
-			inst.started.Store(started)
+			inst.started().Store(started)
 			inst.Shells().AddShellInMemory(&shells.Shell{ID: "a", Status: shells.ShellStatusRunning})
 			// AddShellInMemory stores the shell as given, with no tmux handle to close.
 
@@ -70,7 +70,7 @@ func TestDestroy_should_StopShellsAfterKillingTheAgent(t *testing.T) {
 		built.processManager = closeRecordingPM{log: log}
 		return built
 	}()
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.Shells().SetShellRepository(recordingShellRepo{log: log})
 
 	require.NoError(t, inst.Destroy())
@@ -92,7 +92,7 @@ func TestDestroy_should_NotWaitForeverOnShells(t *testing.T) {
 				built.processManager = closeRecordingPM{log: &callLog{}}
 				return built
 			}()
-			inst.started.Store(started)
+			inst.started().Store(started)
 			inst.Shells().SetShellRepository(recordingShellRepo{log: &callLog{}, hold: hold})
 
 			done := make(chan error, 1)
@@ -112,7 +112,7 @@ func TestDestroy_should_NotWaitForeverOnShells(t *testing.T) {
 func TestReopenAfterKill_should_UndoDestroysRefusals(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "reopen"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	require.NoError(t, inst.Destroy())
 	require.False(t, piHost{inst}.MayRun(), "a destroyed session may not run")
 
@@ -125,7 +125,7 @@ func TestReopenAfterKill_should_UndoDestroysRefusals(t *testing.T) {
 func TestReopenAfterKill_should_PutTheRefusalsBack_When_TheRestartFails(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "reopen-undo"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	require.NoError(t, inst.Destroy())
 
 	undo := inst.ReopenAfterKill()
@@ -146,7 +146,7 @@ func TestReopenAfterKill_should_KeepTheReopening_When_ARestartLeftALivePane(t *t
 		built.processManager = pm
 		return built
 	}()
-	inst.started.Store(true)
+	inst.started().Store(true)
 	require.NoError(t, inst.Destroy())
 	undo := inst.ReopenAfterKill()
 	pm.attached, pm.alive = true, true
@@ -162,7 +162,7 @@ func TestReopenAfterKill_should_KeepTheReopening_When_ARestartLeftALivePane(t *t
 func TestReopenAfterKill_should_RefuseAnArchivedSession(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "reopen-archived"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	require.NoError(t, inst.Destroy())
 	inst.SetArchivedAt(ptrTime(time.Now()))
 
@@ -241,7 +241,7 @@ func TestRevival_should_StayRefused_When_TheRecordIsBeingDeleted(t *testing.T) {
 			t.Parallel()
 			inst, pm := killedInstance(t, name, tc.status)
 			inst.MarkDeleted()
-			inst.started.Store(false) // so a revival that slipped through would really start a pane
+			inst.started().Store(false) // so a revival that slipped through would really start a pane
 			before := inst.GetLifecycleStatus()
 
 			tc.revive(inst)
@@ -285,7 +285,7 @@ func killedInstance(t *testing.T, name string, status domain.Status) (*Instance,
 		built.processManager = pm
 		return built
 	}()
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	require.NoError(t, inst.Destroy())
 	require.True(t, inst.IsDestroyed())
@@ -296,7 +296,7 @@ func killedInstance(t *testing.T, name string, status domain.Status) (*Instance,
 func TestRecoverFromStopped_should_NotReopenAnArchivedRecord(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "revive-archived", Status: domain.Stopped})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	require.NoError(t, inst.Destroy())
 	inst.SetArchivedAt(ptrTime(time.Now()))
@@ -311,7 +311,7 @@ func TestRecoverFromStopped_should_NotReopenAnArchivedRecord(t *testing.T) {
 func TestRestart_should_NotReopenAKilledRecord_When_ItIsRejected(t *testing.T) {
 	t.Parallel()
 	inst, _ := killedInstance(t, "restart-rejected", domain.Stopped)
-	inst.started.Store(false)
+	inst.started().Store(false)
 
 	err := inst.Restart(false, "")
 

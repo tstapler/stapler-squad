@@ -28,7 +28,7 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.Proc
 	tb.Helper()
 	inst := NewWithData(fields.Data{Title: title})
 	inst.processManager = pm
-	inst.started.Store(true)
+	inst.started().Store(true)
 	return inst
 }
 
@@ -79,20 +79,20 @@ func HoldHibernationTeardownForTest(tb testing.TB, inst *Instance) func() {
 // retry) on a zero-valued Instance. archivedAt, when non-nil, also marks it archived.
 func SetStatusForTest(tb testing.TB, inst *Instance, status domain.Status, archivedAt *time.Time) {
 	tb.Helper()
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
+	inst.mu().Lock()
+	defer inst.mu().Unlock()
 	inst.loadStatus(status)
 	inst.ArchivedAt = archivedAt
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst.snapshot().Store(BuildSnapshot(inst))
 }
 
 // SetHiddenForTest flips inst's Hidden flag and republishes its snapshot.
 func SetHiddenForTest(tb testing.TB, inst *Instance, hidden bool) {
 	tb.Helper()
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
+	inst.mu().Lock()
+	defer inst.mu().Unlock()
 	inst.Hidden = hidden
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst.snapshot().Store(BuildSnapshot(inst))
 }
 
 // hotRestorablePM is a live backing process whose attach succeeds; the embedded nil
@@ -132,7 +132,7 @@ func NewPausedTestInstance(title string) *Instance {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	return inst
 }
 
@@ -154,7 +154,7 @@ func (i *Instance) WithProcessManagerForTest(pm proccontract.ProcessManager) *In
 func (i *Instance) ProcessManagerForTest() proccontract.ProcessManager { return i.processManager }
 
 // SetStartedForTest sets the started flag; MarkStarted covers the true case.
-func (i *Instance) SetStartedForTest(v bool) { i.started.Store(v) }
+func (i *Instance) SetStartedForTest(v bool) { i.started().Store(v) }
 
 // WithReviewQueueForTest sets the review queue and returns i, for seeding a struct literal inline.
 func (i *Instance) WithReviewQueueForTest(q *queue.ReviewQueue) *Instance {
@@ -196,11 +196,11 @@ func (i *Instance) UpdateProcessManagerForRestartForTest(migrating bool, backend
 // MutateForTest runs fn under i.mu and republishes the snapshot, so a test can edit exported fields
 // the way an actor setter would without reaching the unexported lock and snapshot.
 func (i *Instance) MutateForTest(fn func(*Instance)) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	fn(i)
 	i.loadStatus(i.Status) // fn may have assigned Status directly
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // RecoverFromStaleResumeForTest runs the stale-resume recovery a failed resume exit triggers.
@@ -239,8 +239,8 @@ func (i *Instance) HoldPMLockForTest() (release func()) {
 
 // InstanceLockFreeForTest reports whether i.mu can be taken right now.
 func (i *Instance) InstanceLockFreeForTest() bool {
-	if i.mu.TryLock() {
-		i.mu.Unlock()
+	if i.mu().TryLock() {
+		i.mu().Unlock()
 		return true
 	}
 	return false
@@ -251,7 +251,7 @@ func (l *LiveInstance) ContextErrForTest() error { return l.ctx.Err() }
 
 // PublishSnapshotForTest republishes the snapshot without taking i.mu, for a test that edits fields
 // before the instance is shared.
-func (i *Instance) PublishSnapshotForTest() { i.snapshot.Store(BuildSnapshot(i)) }
+func (i *Instance) PublishSnapshotForTest() { i.snapshot().Store(BuildSnapshot(i)) }
 
 // PMForTest calls the lock-taking pm() accessor, so a test can observe pmMu contention.
 func (i *Instance) PMForTest() proccontract.ProcessManager { return i.pm() }

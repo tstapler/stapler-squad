@@ -128,7 +128,7 @@ func TestCreateCheckpoint_UnstartedInstance_ReturnsError(t *testing.T) {
 func TestCreateCheckpoint_StartedInstance_AllFieldsPopulated(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	// Set conversation UUID so it gets captured.
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "conv-uuid-123"}
 
@@ -161,7 +161,7 @@ func TestForkFromCheckpoint_HonorsSessionNameOverrideMap(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", testDir)
 
 	inst := NewWithData(fields.Data{Title: "checkpoint-fork-source"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	cp, err := inst.CreateCheckpoint("before-fork", 0)
 	require.NoError(t, err)
 	require.NotNil(t, cp)
@@ -182,7 +182,7 @@ func TestForkFromCheckpoint_HonorsSessionNameOverrideMap(t *testing.T) {
 func TestCreateCheckpoint_IdIsValidUUID(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	cp, err := inst.CreateCheckpoint("label", 0)
 
@@ -194,7 +194,7 @@ func TestCreateCheckpoint_IdIsValidUUID(t *testing.T) {
 func TestCreateCheckpoint_MultipleCheckpoints_AppendCorrectly(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	cp1, err := inst.CreateCheckpoint("first", 10)
 	require.NoError(t, err)
@@ -211,7 +211,7 @@ func TestCreateCheckpoint_MultipleCheckpoints_AppendCorrectly(t *testing.T) {
 func TestCreateCheckpoint_ActiveCheckpointUpdated(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	cp1, _ := inst.CreateCheckpoint("first", 0)
 	assert.Equal(t, cp1.ID, inst.ActiveCheckpoint)
@@ -223,7 +223,7 @@ func TestCreateCheckpoint_ActiveCheckpointUpdated(t *testing.T) {
 func TestCreateCheckpoint_NoConversationUUID_EmptyField(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-session"})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	// claudeSession is nil — no UUID available yet.
 
 	cp, err := inst.CreateCheckpoint("early-checkpoint", 5)
@@ -255,7 +255,7 @@ func TestCreateCheckpoint_TitleEscapingConfigDir_RejectsContainment(t *testing.T
 
 	const maliciousTitle = "../ssq-checkpoint-escape-poc"
 	inst := NewWithData(fields.Data{Title: maliciousTitle, Program: "claude", Path: workspace})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: convUUID}
 
 	cp, err := inst.CreateCheckpoint("escape-attempt", 0)
@@ -279,7 +279,7 @@ func TestForkFromCheckpoint_NewTitleEscapingConfigDir_SkipsScrollbackFork(t *tes
 
 	const srcTitle = "checkpoint-fork-escape-src"
 	inst := NewWithData(fields.Data{Title: srcTitle})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	cp, err := inst.CreateCheckpoint("before-fork", 7)
 	require.NoError(t, err)
 	require.NotNil(t, cp)

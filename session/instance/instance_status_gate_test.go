@@ -116,18 +116,18 @@ func newStaleSnapshotInstance(t *testing.T, pm proccontract.ProcessManager, old,
 	t.Helper()
 	inst := NewWithData(fields.Data{Title: "stale-snapshot", Status: old, Path: t.TempDir(), IsManaged: true})
 	inst.processManager = pm
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	delayed := inst.Snapshot()
 	inst.ForceStatus(current)
-	inst.snapshot.Store(delayed)
+	inst.snapshot().Store(delayed)
 	return inst
 }
 
 func TestFinishInstanceConstruction_should_KeepMirror_When_StatusAlreadyWritten(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "already-written", Status: domain.Creating})
-	inst.statusMirror.Store(int32(domain.Active) + 1) // a transition that landed first
+	inst.statusMirror().Store(int32(domain.Active) + 1) // a transition that landed first
 
 	FinishInstanceConstruction(inst)
 
@@ -143,11 +143,11 @@ func TestGateStatus_should_MatchStatus_When_BuiltByEachConstructionPath(t *testi
 
 	finished := NewWithData(fields.Data{Title: "finished", Status: domain.Hibernated})
 	FinishInstanceConstruction(finished)
-	assert.Equal(t, int32(domain.Hibernated)+1, finished.statusMirror.Load())
+	assert.Equal(t, int32(domain.Hibernated)+1, finished.statusMirror().Load())
 
 	loaded, err := FromInstanceData(domain.InstanceData{Title: "loaded", Status: domain.Paused, Path: t.TempDir()})
 	require.NoError(t, err)
-	assert.Equal(t, int32(domain.Paused)+1, loaded.statusMirror.Load())
+	assert.Equal(t, int32(domain.Paused)+1, loaded.statusMirror().Load())
 }
 
 // Status writes outside loadStatus would leave the mirror the I/O gates read behind. The check

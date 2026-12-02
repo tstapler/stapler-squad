@@ -83,7 +83,7 @@ func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 		}
 		return built
 	}()
-	instance.started.Store(true)
+	instance.started().Store(true)
 
 	// Test 1: Worktree exists - instance should not be paused
 	checkInstanceStatus(t, instance, worktreePath, false)
@@ -120,7 +120,7 @@ func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 		}
 		return built
 	}()
-	instance.started.Store(true)
+	instance.started().Store(true)
 
 	// Test 2: Apply our fix - check if worktree exists and update status.
 	// Use ForceStatus, not a bare `instance.Status = Paused` field write: the
@@ -525,7 +525,7 @@ func TestInstance_UpdateDiffStats_should_SetHasCommitsAhead_When_BranchHasNewCom
 func TestInstance_GetHasCommitsAhead_should_ReturnFalse_When_NoWorktree(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "dir-session-no-worktree-test", UUID: "sess-dir-no-worktree", Status: domain.Active, Path: t.TempDir()})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	if err := inst.UpdateDiffStats(); err != nil {
 		t.Fatalf("UpdateDiffStats(): %v", err)

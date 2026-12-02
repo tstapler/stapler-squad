@@ -62,7 +62,7 @@ func TestMarkStartedIfTmuxAlive_should_OnlySetStarted_When_AlreadyActive(t *test
 func TestMarkStartedIfTmuxAlive_should_BeNoOp_When_AlreadyStarted(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-mark-started-noop", Status: domain.Active})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	recorder := &fixturetest.MarkStartedRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
