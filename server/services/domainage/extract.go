@@ -5,9 +5,12 @@ import (
 	"net/netip"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
+	"golang.org/x/net/idna"
 	"golang.org/x/net/publicsuffix"
+	"golang.org/x/text/unicode/norm"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -16,26 +19,22 @@ import (
 const Unverified = "$unverified"
 
 // ExtractDomainsFromCommand returns the registered domain of every host a command
-// contacts, or Unverified when it cannot say. It is built to fail closed: only commands
-// in a small grammar (simple commands joined by && || ; | and &, with plain or quoted
-// words) yield a host list, and a client invoked with any option, wrapper or word the
-// tables below do not classify makes the whole command Unverified. A command outside
-// the grammar is Unverified when it can run code the reader cannot see, or when it
-// mentions a network client at all.
+// contacts, or Unverified when it cannot say. It is a best-effort gate that asks when
+// unsure, not a security boundary: it fails closed by judging a command only when every
+// simple command in it is either a known local program (localPrograms, a few git and go
+// subcommands) or a network client whose options it fully reads (clients, git network
+// subcommands). Any other program, wrapper, construct or host spelling makes the command
+// Unverified, so a command it returns nothing for is one it has read in full.
 func ExtractDomainsFromCommand(command string) []string {
 	r := &reader{hosts: &hostSet{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
-		r.urlHost(raw[strings.Index(raw, "://")+3:])
+		r.hostOf(raw)
 	}
 	file, err := syntax.NewParser().Parse(strings.NewReader(command), "")
 	if err != nil {
-		r.unsupported = true
+		r.hosts.unverify()
 	} else {
 		syntax.Walk(file, r.visit)
-	}
-	mentioned := mentionsClient.MatchString(command)
-	if r.opaque || (r.unsupported || r.interpreter) && mentioned {
-		r.hosts.unverify()
 	}
 	return r.hosts.list
 }
@@ -58,66 +57,138 @@ func (s *hostSet) addRegistered(registered string) {
 	}
 }
 
-// add records host. Loopback, private and link-local addresses have no registration to
+// addIP skips loopback, private and link-local addresses, which have no registration to
 // age; any other address cannot be judged and is Unverified.
+func (s *hostSet) addIP(ip netip.Addr) {
+	ip = ip.Unmap()
+	if !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
+		s.unverify()
+	}
+}
+
+// add records host after the normalisation clients apply: Unicode compatibility forms,
+// IDNA dots and labels, case, and the numeric spellings of an address. A name with no
+// dot (other than localhost) resolves through the search domains, so it is Unverified.
 func (s *hostSet) add(host string) {
-	host = strings.ToLower(strings.TrimRight(strings.Trim(host, "[]"), ".:"))
+	host = strings.TrimRight(strings.Trim(host, "[]"), ".:")
 	if host == "" {
 		return
 	}
-	if ip, err := netip.ParseAddr(host); err == nil {
-		if !ip.IsLoopback() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() {
-			s.unverify()
-		}
+	if ip, err := netip.ParseAddr(strings.ToLower(host)); err == nil {
+		s.addIP(ip)
 		return
 	}
-	if net.ParseIP(host) != nil { // forms netip rejects, such as zone-less legacy spellings
+	ascii, err := idna.Lookup.ToASCII(norm.NFKC.String(host))
+	if err != nil {
 		s.unverify()
 		return
 	}
-	registered, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil || registered == "" {
-		registered = host
+	host = strings.ToLower(strings.TrimRight(ascii, "."))
+	switch {
+	case host == "":
+	case numericLabel.MatchString(host[strings.LastIndex(host, ".")+1:]):
+		if ip, ok := legacyIPv4(host); ok {
+			s.addIP(ip)
+		} else {
+			s.unverify()
+		}
+	case strings.Contains(host, ":") || (!strings.Contains(host, ".") && host != "localhost"):
+		s.unverify()
+	default:
+		registered, err := publicsuffix.EffectiveTLDPlusOne(host)
+		if err != nil || registered == "" {
+			registered = host
+		}
+		s.addRegistered(registered)
 	}
-	s.addRegistered(registered)
 }
 
-var (
-	// rawURL finds URLs anywhere in a command text, including strings handed to other programs.
-	rawURL         = regexp.MustCompile("(?i)(?:https?|ssh|git|ftps?|sftp|rsync)://[^\\s'\"`<>]+")
-	mentionsClient = regexp.MustCompile(`(?i)\b(?:curl|wget|ssh|scp|sftp|rsync|nc|ncat|telnet|git|http|https|ftp|xh)\b`)
-)
+var numericLabel = regexp.MustCompile(`^(?:0[xX][0-9a-fA-F]*|[0-9]+)$`)
+
+// legacyIPv4 reads a host as inet_aton does: one to four parts, each decimal, octal
+// (leading 0) or hex (0x), the last filling the remaining bytes.
+func legacyIPv4(host string) (netip.Addr, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var value uint64
+	for i, p := range parts {
+		n, ok := legacyNumber(p)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		if i < len(parts)-1 {
+			if n > 255 {
+				return netip.Addr{}, false
+			}
+			value = value<<8 | n
+			continue
+		}
+		shift := 8 * (4 - i)
+		if n >= uint64(1)<<shift {
+			return netip.Addr{}, false
+		}
+		value = value<<shift | n
+	}
+	return netip.AddrFrom4([4]byte{byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)}), true
+}
+
+func legacyNumber(p string) (uint64, bool) {
+	var n uint64
+	var err error
+	switch {
+	case strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X"):
+		n, err = strconv.ParseUint(p[2:], 16, 32)
+	case len(p) > 1 && p[0] == '0':
+		n, err = strconv.ParseUint(p[1:], 8, 32)
+	default:
+		n, err = strconv.ParseUint(p, 10, 32)
+	}
+	return n, err == nil
+}
+
+// rawURL finds URLs anywhere in a command text, including strings handed to other programs.
+var rawURL = regexp.MustCompile("(?i)(?:https?|ssh|git|ftps?|sftp|rsync|wss?)://[^\\s'\"`<>]+")
 
 // reader walks one command's syntax tree and records what it finds.
 type reader struct {
 	hosts *hostSet
-	// opaque: the command can run code the reader cannot see, whatever it mentions.
-	opaque bool
-	// unsupported: outside the grammar, so only a mention of a client makes it Unverified.
-	unsupported bool
-	// interpreter: the command runs a program that can start clients from its own text.
-	interpreter bool
 }
 
+// visit accepts the node types whose contents are judged through their own simple
+// commands (Walk reaches every command inside a substitution, clause or function body);
+// any other node leaves the command Unverified.
 func (r *reader) visit(node syntax.Node) bool {
 	switch n := node.(type) {
 	case nil: // Walk calls back with nil after a node's children
-	case *syntax.File, *syntax.Comment, *syntax.Lit, *syntax.DblQuoted, *syntax.Word, *syntax.Assign, *syntax.ParamExp, *syntax.TimeClause:
+	case *syntax.File, *syntax.Comment, *syntax.Lit, *syntax.DblQuoted, *syntax.Word, *syntax.ParamExp, *syntax.TimeClause,
+		*syntax.Subshell, *syntax.Block, *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.WordIter,
+		*syntax.CaseClause, *syntax.CaseItem, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.FuncDecl, *syntax.Assign,
+		*syntax.ArithmExp, *syntax.ArithmCmd, *syntax.BinaryArithm, *syntax.UnaryArithm, *syntax.ParenArithm,
+		*syntax.TestClause, *syntax.BinaryTest, *syntax.UnaryTest, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
 	case *syntax.Stmt:
-		r.opaque = r.opaque || n.Coprocess
+		if n.Coprocess {
+			r.hosts.unverify()
+		}
 	case *syntax.BinaryCmd:
-		r.unsupported = r.unsupported || (n.Op != syntax.AndStmt && n.Op != syntax.OrStmt && n.Op != syntax.Pipe && n.Op != syntax.PipeAll)
-	case *syntax.SglQuoted:
-		r.unsupported = r.unsupported || n.Dollar // $'\x65vil': escapes the reader does not decode
+		if n.Op != syntax.AndStmt && n.Op != syntax.OrStmt && n.Op != syntax.Pipe && n.Op != syntax.PipeAll {
+			r.hosts.unverify()
+		}
 	case *syntax.Redirect:
-		r.unsupported = r.unsupported || n.Op == syntax.Hdoc || n.Op == syntax.DashHdoc || n.Op == syntax.WordHdoc
+		if n.Word != nil && socketPath.MatchString(newWord(n.Word).text) {
+			r.hosts.unverify()
+		}
 	case *syntax.CallExpr:
 		r.call(n)
 	default:
-		r.unsupported = true // clauses, subshells, functions, substitutions, declarations, arithmetic
+		r.hosts.unverify() // declarations, let, coproc, extended globs and the like
 	}
 	return true
 }
+
+// socketPath is bash's /dev/tcp and /dev/udp, which open a connection from a redirection.
+var socketPath = regexp.MustCompile(`/dev/(?:tcp|udp)\b`)
 
 // word is a shell word after quote removal.
 type word struct {
@@ -139,11 +210,12 @@ func writeWord(b *strings.Builder, parts []syntax.WordPart, quoted bool, out *wo
 		switch p := part.(type) {
 		case *syntax.Lit:
 			b.WriteString(unescape(p.Value, quoted))
-			if !quoted && strings.ContainsAny(p.Value, "*?[{~") {
+			if !quoted && p.Value != "[" && strings.ContainsAny(p.Value, "*?[{~") { // "[" alone is the test command
 				out.dynamic, out.bare = true, true
 			}
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
+			out.dynamic = out.dynamic || p.Dollar // $'\x65vil': escapes this reader does not decode
 		case *syntax.DblQuoted:
 			writeWord(b, p.Parts, true, out)
 		case *syntax.ParamExp:
@@ -174,26 +246,31 @@ func unescape(s string, quoted bool) string {
 }
 
 var (
-	// opaquePrograms run other code, or change what later commands mean.
-	opaquePrograms = map[string]bool{
-		"eval": true, "source": true, ".": true, "trap": true, "exec": true, "command": true, "builtin": true,
-		"xargs": true, "coproc": true, "alias": true, "declare": true, "typeset": true, "local": true,
-		"sh": true, "bash": true, "zsh": true, "dash": true, "ksh": true, "fish": true, "ash": true,
-	}
-	// interpreters start clients from their own text.
-	interpreters = map[string]bool{
-		"python": true, "python3": true, "perl": true, "ruby": true, "node": true, "php": true, "lua": true,
-		"awk": true, "gawk": true, "find": true, "make": true, "osascript": true,
+	// localPrograms never reach a network on their own. find, rg, sort, go and git also
+	// have options that run other programs; localArguments refuses those.
+	localPrograms = map[string]bool{
+		"ls": true, "cat": true, "echo": true, "pwd": true, "cd": true, "grep": true, "rg": true,
+		"mkdir": true, "touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true,
+		"wc": true, "sort": true, "uniq": true, "find": true, "printf": true, "true": true, "false": true,
+		"test": true, "[": true,
 	}
 	// wrappers run the program that follows; the value is the options they accept, with
-	// the number of arguments each takes.
+	// the number of arguments each takes. Any other wrapper is an unknown program.
 	wrappers = map[string]map[string]int{
 		"sudo": {"-n": 0, "-E": 0, "-H": 0, "-S": 0, "-k": 0, "-u": 1, "-g": 1}, "doas": {"-n": 0, "-u": 1},
 		"env": {"-i": 0, "-u": 1}, "time": {"-p": 0}, "nohup": {}, "nice": {"-n": 1}, "timeout": {"--foreground": 0, "-s": 1, "-k": 1},
 	}
+	// riskyEnvironment names variables that redirect or load network code: proxies, git's
+	// ssh and proxy commands, curl and rsync settings, and the loader.
+	riskyEnvironment = regexp.MustCompile(`(?i)proxy|^(?:git_|ssh_|curl_|rsync_|ld_|dyld_)|^(?:path|bash_env|env)$`)
 )
 
 func (r *reader) call(c *syntax.CallExpr) {
+	for _, a := range c.Assigns {
+		if a.Name != nil {
+			r.environment(a.Name.Value)
+		}
+	}
 	if len(c.Args) == 0 {
 		return
 	}
@@ -204,30 +281,32 @@ func (r *reader) call(c *syntax.CallExpr) {
 	i := 0
 	for i < len(words) {
 		if words[i].dynamic {
-			r.opaque = true // the program itself is chosen by the shell
+			r.hosts.unverify() // the program itself is chosen by the shell
 			return
 		}
 		name := filepath.Base(words[i].text)
-		if opaquePrograms[name] {
-			r.opaque = true
-			return
-		}
 		options, wrapper := wrappers[name]
 		if !wrapper {
 			r.program(name, words[i+1:])
 			return
 		}
 		var ok bool
-		if i, ok = skipWrapper(words, i+1, name, options); !ok {
-			r.opaque = true
+		if i, ok = r.skipWrapper(words, i+1, name, options); !ok {
+			r.hosts.unverify()
 			return
 		}
 	}
 }
 
+func (r *reader) environment(name string) {
+	if riskyEnvironment.MatchString(name) {
+		r.hosts.unverify()
+	}
+}
+
 // skipWrapper returns the index of the program a wrapper runs, or false when it is
 // given an option it does not know.
-func skipWrapper(words []word, i int, name string, options map[string]int) (int, bool) {
+func (r *reader) skipWrapper(words []word, i int, name string, options map[string]int) (int, bool) {
 	for i < len(words) {
 		w := words[i]
 		switch {
@@ -240,6 +319,7 @@ func skipWrapper(words []word, i int, name string, options map[string]int) (int,
 			}
 			i += 1 + arity
 		case name == "env" && strings.Contains(w.text, "="):
+			r.environment(w.text[:strings.Index(w.text, "=")])
 			i++
 		case name == "timeout" && duration.MatchString(w.text):
 			return i + 1, true
@@ -252,31 +332,58 @@ func skipWrapper(words []word, i int, name string, options map[string]int) (int,
 
 var duration = regexp.MustCompile(`^[0-9.]+[smhd]?$`)
 
-// program handles the program a call runs, with the words after it.
+// program handles the program a call runs, with the words after it. Anything that is
+// neither a known client nor a known local program is Unverified.
 func (r *reader) program(name string, args []word) {
-	if interpreters[name] {
-		r.interpreter = true
-		return
-	}
-	if name == "printf" {
-		for _, a := range args {
-			if strings.HasPrefix(a.text, "-v") {
-				r.opaque = true // writes a variable the later words may read
-			}
-		}
-		return
-	}
-	switch name {
-	case "git":
+	switch {
+	case name == "git":
 		r.git(args)
-	case "curl", "wget":
-		r.hostArgs(args, clients[name], urlArgs)
-	case "ssh", "telnet", "nc", "ncat":
-		r.hostArgs(args, clients[name], firstArg)
-	case "scp", "sftp", "rsync":
-		r.hostArgs(args, clients[name], remoteArgs)
-	case "http", "https", "xh", "ftp":
-		r.hostArgs(args, clients[name], itemArgs)
+	case name == "go":
+		r.goTool(args)
+	case clients[name] != nil:
+		r.hostArgs(args, clients[name], clientModes[name])
+	case localPrograms[name]:
+		r.localProgram(name, args)
+	default:
+		r.hosts.unverify()
+	}
+}
+
+// riskyLocalOptions are the options of local programs that run other programs.
+var riskyLocalOptions = map[string]*regexp.Regexp{
+	"find": regexp.MustCompile(`^-(?:exec|execdir|ok|okdir)$`),
+	"rg":   regexp.MustCompile(`^--(?:pre|hostname-bin)`),
+	"sort": regexp.MustCompile(`^--compress-program`),
+}
+
+// localProgram accepts a known local program unless an option can run another program.
+// Where such options exist, a word the shell decides could be one, so it is refused too.
+func (r *reader) localProgram(name string, args []word) {
+	risky, guarded := riskyLocalOptions[name]
+	for _, a := range args {
+		if guarded && (a.dynamic || risky.MatchString(a.text)) {
+			r.hosts.unverify()
+			return
+		}
+	}
+}
+
+var (
+	goSubcommands   = map[string]bool{"build": true, "test": true, "vet": true, "fmt": true}
+	goRunnerOptions = regexp.MustCompile(`^-{1,2}(?:exec|toolexec|vettool|overlay|modfile)\b`)
+)
+
+// goTool accepts go build, test, vet and fmt, without the options that run another program.
+func (r *reader) goTool(args []word) {
+	if len(args) == 0 || args[0].dynamic || !goSubcommands[args[0].text] {
+		r.hosts.unverify()
+		return
+	}
+	for _, a := range args[1:] {
+		if a.dynamic && strings.HasPrefix(a.text, "-") || goRunnerOptions.MatchString(a.text) {
+			r.hosts.unverify()
+			return
+		}
 	}
 }
 
@@ -286,7 +393,13 @@ const (
 	firstArg          // the first is the host
 	remoteArgs        // those written host:path or user@host:path
 	itemArgs          // every one that is not a method or a key=value item
+	sftpArgs          // the first is host, user@host or user@host:path
 )
+
+var clientModes = map[string]int{
+	"curl": urlArgs, "wget": urlArgs, "ssh": firstArg, "telnet": firstArg, "nc": firstArg, "ncat": firstArg,
+	"scp": remoteArgs, "rsync": remoteArgs, "sftp": sftpArgs, "http": itemArgs, "https": itemArgs, "xh": itemArgs, "ftp": itemArgs,
+}
 
 // options maps each option a client accepts, short ("-s") or long ("--silent"), to the
 // number of arguments it takes. An option not listed makes the command Unverified.
@@ -349,7 +462,7 @@ func (r *reader) hostArgs(args []word, known options, mode int) {
 		switch {
 		case w.dynamic || strings.HasPrefix(w.text, "@"):
 			r.hosts.unverify() // a variable, glob or file decides the destination
-		case mode == firstArg && n > 0:
+		case (mode == firstArg || mode == sftpArgs) && n > 0:
 		case mode == remoteArgs && !remoteSpec(w.text):
 		case mode == itemArgs && (strings.ContainsAny(w.text, "=") || isMethod(w.text)):
 		default:
@@ -430,16 +543,21 @@ func isMethod(w string) bool {
 	return w != "" && strings.ToUpper(w) == w && strings.Trim(w, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
 }
 
-// hostOf records the host of a URL or a scheme-less host argument.
+// schemeColon is a URL scheme written without its slashes, as in http:host.
+var schemeColon = regexp.MustCompile(`(?i)^(?:https?|ftps?|sftp|ssh|scp|rsync|git|wss?):`)
+
+// hostOf records the host of a URL or a scheme-less host argument. Clients accept a
+// scheme with fewer or more slashes than usual, or none ("//host"), so all are read.
 func (r *reader) hostOf(w string) {
 	if i := strings.Index(w, "://"); i >= 0 {
-		r.urlHost(w[i+3:])
-		return
+		w = w[i+3:]
+	} else {
+		w = schemeColon.ReplaceAllString(w, "")
 	}
-	r.urlHost(w)
+	r.urlHost(strings.TrimLeft(w, "/"))
 }
 
-// urlHost reads the text after "scheme://" (or a scheme-less host argument). A
+// urlHost reads the text after the scheme (or a scheme-less host argument). A
 // backslash is a path separator to some clients and an escape to others, so both
 // readings are kept.
 func (r *reader) urlHost(rest string) {
@@ -452,9 +570,13 @@ func (r *reader) urlHost(rest string) {
 	}
 	for _, authority := range readings {
 		host := authority[strings.LastIndex(authority, "@")+1:] // userinfo is not the host
+		if _, err := netip.ParseAddr(host); err == nil {      // an IPv6 address written without brackets
+			r.hosts.add(host)
+			continue
+		}
 		if strings.HasPrefix(host, "[") {
 			host, _, _ = strings.Cut(strings.TrimPrefix(host, "["), "]")
-		} else if h, _, found := strings.Cut(host, ":"); found && !strings.Contains(h, "::") {
+		} else if h, _, found := strings.Cut(host, ":"); found {
 			host = h
 		}
 		if end := strings.IndexFunc(host, func(c rune) bool { return !isHostRune(c) }); end >= 0 {
@@ -470,11 +592,13 @@ func isHostRune(c rune) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c >= 0x80 || strings.ContainsRune(".-_:$%*{}", c)
 }
 
-var networkSubcommands = map[string]bool{"clone": true, "fetch": true, "pull": true, "push": true, "ls-remote": true, "remote": true, "submodule": true}
-
-var gitOptions = flags("q", "v", "f", "u", "n", "d", "b", "C").
-	with(0, "quiet", "verbose", "force", "tags", "set-upstream", "all", "prune", "recursive", "single-branch", "no-tags", "bare", "mirror",
-		"progress", "no-recurse-submodules", "rebase", "ff-only", "no-ff", "dry-run", "follow-tags", "delete")
+var (
+	// localGit never contacts a remote. Any subcommand in neither list is Unverified.
+	localGit        = map[string]bool{"status": true, "diff": true, "log": true, "add": true, "commit": true, "branch": true, "checkout": true, "show": true}
+	networkGit      = map[string]bool{"clone": true, "fetch": true, "pull": true, "push": true, "ls-remote": true}
+	gitOptions      = flags("q", "v", "f", "u", "n", "d", "b", "C").with(0, "quiet", "verbose", "force", "tags", "set-upstream", "all", "prune", "recursive", "single-branch", "no-tags", "bare", "mirror", "progress", "no-recurse-submodules", "rebase", "ff-only", "no-ff", "dry-run", "follow-tags", "delete")
+	gitValueOptions = map[string]bool{"--depth": true, "--branch": true, "--jobs": true, "--origin": true, "-j": true}
+)
 
 // git reads the options before the subcommand, then, for a subcommand that contacts a
 // remote, its words. A remote named in git's configuration is not visible here.
@@ -488,12 +612,25 @@ func (r *reader) git(args []word) {
 			return
 		}
 	}
-	if i >= len(args) || !networkSubcommands[args[i].text] {
+	if i >= len(args) {
 		return
 	}
-	for _, w := range args[i+1:] {
+	sub := args[i]
+	switch {
+	case sub.dynamic:
+		r.hosts.unverify()
+	case localGit[sub.text]:
+	case networkGit[sub.text]:
+		r.gitRemotes(args[i+1:])
+	default:
+		r.hosts.unverify() // archive, lfs, svn, send-email, bundle, remote, submodule, config and the rest
+	}
+}
+
+func (r *reader) gitRemotes(words []word) {
+	for _, w := range words {
 		switch {
-		case w.dynamic:
+		case w.dynamic, strings.Contains(w.text, "::"): // "ext::ssh host" runs a helper
 			r.hosts.unverify()
 		case strings.HasPrefix(w.text, "-"):
 			if name, _, _ := strings.Cut(w.text, "="); !isGitOption(name) {
@@ -506,14 +643,8 @@ func (r *reader) git(args []word) {
 }
 
 func isGitOption(name string) bool {
-	if _, ok := gitOptions[name]; ok {
-		return true
-	}
-	switch name {
-	case "--depth", "--branch", "--jobs", "--origin", "-j":
-		return true
-	}
-	return false
+	_, ok := gitOptions[name]
+	return ok || gitValueOptions[name]
 }
 
 // legacyURLPattern and ExtractDomainsLegacy are the extraction used before the

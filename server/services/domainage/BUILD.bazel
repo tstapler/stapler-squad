@@ -12,7 +12,9 @@ go_library(
     deps = [
         "//log",
         "@cc_mvdan_sh_v3//syntax",
+        "@org_golang_x_net//idna",
         "@org_golang_x_net//publicsuffix",
+        "@org_golang_x_text//unicode/norm",
     ],
 )
 
@@ -31,10 +33,12 @@ go_test(
         "hardening_test.go",
         "queue_test.go",
         "round3_test.go",
+        "round5_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":domainage"],
     deps = [
+        "@cc_mvdan_sh_v3//syntax",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

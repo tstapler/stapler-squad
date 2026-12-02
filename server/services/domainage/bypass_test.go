@@ -86,7 +86,7 @@ func TestExtractDomainsFromCommand_should_ReturnOnlyTheHosts_When_CommandIsPlain
 	for command, want := range map[string][]string{
 		`curl -sS -o out.json -H "Accept: json" https://api.vendor.xyz/v1 && echo done`: {"vendor.xyz"},
 		`curl -XPOST -d @body.json https://api.vendor.xyz/v1`:                           {"vendor.xyz"},
-		`wget -q -O - https://files.vendor.xyz/a.tgz | tar xz`:                          {"vendor.xyz"},
+		`wget -q -O - https://files.vendor.xyz/a.tgz | tar xz`:                          {"vendor.xyz", Unverified},
 		`ssh -p 2222 deploy@box.vendor.xyz uptime`:                                      {"vendor.xyz"},
 		`scp ./a deploy@box.vendor.xyz:/tmp/a`:                                          {"vendor.xyz"},
 		`git clone git@vendor.xyz:org/repo.git && cd repo`:                              {"vendor.xyz"},

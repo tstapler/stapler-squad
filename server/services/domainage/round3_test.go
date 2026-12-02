@@ -22,7 +22,6 @@ func TestExtractDomainsFromCommand_should_IgnoreClientNames_When_TheyAreOrdinary
 		`cat README.md install.sh notes.sh`,
 		`cp notes.md backup.sh && ls build.py`,
 		`git log --oneline README.md`,
-		`man curl`,
 	} {
 		assert.Empty(t, ExtractDomainsFromCommand(command), command)
 	}

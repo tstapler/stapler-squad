@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/tstapler/stapler-squad/log"
 )
 
@@ -145,6 +147,9 @@ func (d *DomainAgeChecker) IsNewlyRegistered(ctx context.Context, domain string)
 	if !validHostname(domain) {
 		return false, fmt.Errorf("%q is not a hostname that can be looked up", domain)
 	}
+	if underSharedSuffix(domain) {
+		return false, fmt.Errorf("%q is a name under a shared suffix, which has no registration of its own to age", domain)
+	}
 	regDate, err := d.lookupRegistrationDate(ctx, domain)
 	if err != nil {
 		return false, fmt.Errorf("look up registration date of %q: %w", domain, err)
@@ -156,6 +161,9 @@ func (d *DomainAgeChecker) IsNewlyRegistered(ctx context.Context, domain string)
 func (d *DomainAgeChecker) Cached(domain string) (isNew, known bool) {
 	if d.exempt(domain) {
 		return false, true
+	}
+	if underSharedSuffix(domain) {
+		return false, false
 	}
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -170,7 +178,7 @@ func (d *DomainAgeChecker) Cached(domain string) (isNew, known bool) {
 // most one lookup per domain, and at most maxPending lookups overall, run at a time,
 // each bounded by the HTTP client's timeout.
 func (d *DomainAgeChecker) Prefetch(domain string) {
-	if d.exempt(domain) || !validHostname(domain) {
+	if d.exempt(domain) || !validHostname(domain) || underSharedSuffix(domain) {
 		return
 	}
 	d.mu.Lock()
@@ -271,6 +279,15 @@ func (d *DomainAgeChecker) exempt(domain string) bool {
 	return slices.ContainsFunc(privateSuffixes, func(s string) bool { return strings.HasSuffix(domain, s) })
 }
 
+// underSharedSuffix reports whether domain is a name under a suffix from the public suffix
+// list's private section (github.io, ngrok.io, herokuapp.com): whoever claims the name
+// there owns it, RDAP has no record of it, and the registered parent's age says nothing
+// about it, so its age cannot be established.
+func underSharedSuffix(domain string) bool {
+	suffix, icann := publicsuffix.PublicSuffix(domain)
+	return !icann && strings.Contains(suffix, ".") && domain != suffix
+}
+
 // validHostname accepts letters (including IDN), digits, "-", "_" and ".".
 func validHostname(domain string) bool {
 	return domain != "" && !strings.ContainsFunc(domain, func(r rune) bool {
@@ -320,17 +337,26 @@ func (d *DomainAgeChecker) lookupRegistrationDate(ctx context.Context, domain st
 			}
 			return running.date, running.err
 		}
-		own := &flight{done: make(chan struct{})}
+		own := &flight{done: make(chan struct{}), err: errLookupUnfinished}
 		d.flights[domain] = own
 		d.mu.Unlock()
+		d.runFlight(ctx, domain, own)
+		return own.date, own.err
+	}
+}
 
-		own.date, own.err = d.fetchAndStore(ctx, domain)
+// errLookupUnfinished is what waiters see if a lookup ended without an answer, as a panic would.
+var errLookupUnfinished = errors.New("the lookup did not finish")
+
+// runFlight does the lookup; a deferred cleanup always releases the waiters.
+func (d *DomainAgeChecker) runFlight(ctx context.Context, domain string, own *flight) {
+	defer func() {
 		d.mu.Lock()
 		delete(d.flights, domain)
 		d.mu.Unlock()
 		close(own.done)
-		return own.date, own.err
-	}
+	}()
+	own.date, own.err = d.fetchAndStore(ctx, domain)
 }
 
 func gaveUp(err error) bool {
