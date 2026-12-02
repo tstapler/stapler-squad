@@ -612,12 +612,21 @@ func BuildRemoteHealthProber(
 	keyStore *sshremote.KeyStore,
 	publisher sshremote.HealthEventPublisher,
 ) (*sshremote.RemoteHealthProber, error) {
-	target := sshtransport.SSHTarget{Name: remote.Name, Addr: RemoteAddr(remote.Host), Fingerprint: ConnectionFingerprint(ctx, keyStore, knownHosts, remote.IdentityRef, RemoteAddr(remote.Host))}
-	clientConfig := ssh.ClientConfig{
-		User:            remote.User,
-		Auth:            ResolveIdentityAuthMethods(ctx, keyStore, remote.IdentityRef),
-		HostKeyCallback: knownHosts.HostKeyCallback(),
+	// The prober outlives identity rotations and host-key re-pins, so the target and
+	// config are rebuilt at every dial. Built once, its fingerprint would differ from the
+	// one session creation computes and the two would retire each other's pool entry.
+	resolve := func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig) {
+		return sshtransport.SSHTarget{
+				Name:        remote.Name,
+				Addr:        RemoteAddr(remote.Host),
+				Fingerprint: ConnectionFingerprint(ctx, keyStore, knownHosts, remote.IdentityRef, RemoteAddr(remote.Host)),
+			}, ssh.ClientConfig{
+				User:            remote.User,
+				Auth:            ResolveIdentityAuthMethods(ctx, keyStore, remote.IdentityRef),
+				HostKeyCallback: knownHosts.HostKeyCallback(),
+			}
 	}
-	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(pool))
+	target, clientConfig := resolve(ctx)
+	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(pool), sshtransport.WithDialResolver(resolve))
 	return sshremote.NewRemoteHealthProber(pool, runner, remote.Name, publisher)
 }

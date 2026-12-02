@@ -159,6 +159,10 @@ type SSHRunner struct {
 	config  ssh.ClientConfig
 	pool    *SSHClientPool
 	backoff *sshBackoff
+	// resolve, when set, supplies the target and client config afresh for every dial, so a
+	// long-lived runner follows a rotated identity or re-pinned host key instead of the
+	// values it was built with. The target's Name must stay the runner's Name.
+	resolve func(context.Context) (SSHTarget, ssh.ClientConfig)
 }
 
 // SSHRunnerOption configures an SSHRunner at construction time.
@@ -171,11 +175,26 @@ func WithSSHClientPool(pool *SSHClientPool) SSHRunnerOption {
 	return func(r *SSHRunner) { r.pool = pool }
 }
 
+// WithDialResolver makes the runner resolve its SSHTarget and ssh.ClientConfig at dial
+// time. Use it for runners that outlive an identity rotation or a host-key re-pin (the
+// remote health prober), so they keep sharing one pool entry with freshly built runners.
+func WithDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig)) SSHRunnerOption {
+	return func(r *SSHRunner) { r.resolve = resolve }
+}
+
 // withSSHBackoffConfig overrides the reconnect backoff/circuit-open
 // schedule. Unexported: only same-package tests need a faster-than-
 // production schedule to keep test runtime bounded.
 func withSSHBackoffConfig(config sshBackoffConfig) SSHRunnerOption {
 	return func(r *SSHRunner) { r.backoff = newSSHBackoff(config) }
+}
+
+// prepareClientConfig wraps the host-key callback and pins the algorithm allowlist.
+func prepareClientConfig(config ssh.ClientConfig) ssh.ClientConfig {
+	cfg := config
+	cfg.HostKeyCallback = wrapHostKeyCallback(config.HostKeyCallback)
+	pinModernAlgorithms(&cfg)
+	return cfg
 }
 
 // NewSSHRunner constructs an SSHRunner for target, using config as the base
@@ -186,13 +205,9 @@ func withSSHBackoffConfig(config sshBackoffConfig) SSHRunnerOption {
 // them explicitly -- not trusting either the package default or a caller's
 // possibly-stale choice -- is the whole point of Task 2.1.1d.
 func NewSSHRunner(target SSHTarget, config ssh.ClientConfig, opts ...SSHRunnerOption) *SSHRunner {
-	cfg := config
-	cfg.HostKeyCallback = wrapHostKeyCallback(config.HostKeyCallback)
-	pinModernAlgorithms(&cfg)
-
 	r := &SSHRunner{
 		target:  target,
-		config:  cfg,
+		config:  prepareClientConfig(config),
 		pool:    defaultSSHClientPool,
 		backoff: newSSHBackoff(defaultSSHBackoffConfig()),
 	}
@@ -267,7 +282,13 @@ func (r *SSHRunner) client(ctx context.Context) (*ssh.Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 
-	client, err := r.pool.GetOrDial(dialCtx, r.target, &r.config)
+	target, cfg := r.target, r.config
+	if r.resolve != nil {
+		t, c := r.resolve(ctx)
+		t.Name = r.target.Name
+		target, cfg = t, prepareClientConfig(c)
+	}
+	client, err := r.pool.GetOrDial(dialCtx, target, &cfg)
 	r.backoff.recordResult(err == nil)
 	if err != nil {
 		return nil, fmt.Errorf("ssh: dial %s (%s): %w", r.target.Name, r.target.Addr, err)

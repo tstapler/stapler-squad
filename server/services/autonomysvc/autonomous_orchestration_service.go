@@ -79,6 +79,11 @@ type AutonomousOrchestrationService struct {
 	readoptStart func(*instance.Instance) bool
 	// readoptLive replaces the real backend-process probe in tests of the boot re-adoption pass.
 	readoptLive func(*instance.Instance) bool
+	// gateWired is closed by SetReadoptionGate so the boot pass can wait for the quota gate.
+	gateWired       chan struct{}
+	gateWiredClosed bool // guarded by mu
+	// readoptRetryAfter overrides readoptRetryDelay (tests).
+	readoptRetryAfter time.Duration
 
 	// Stall nudge seams; nil values fall back to the config-backed / real ones.
 	stallNudger          StallNudger
@@ -124,8 +129,9 @@ func (a *AutonomousOrchestrationService) TriggerReviewForSession(sessionUUID str
 // pool may be nil when the claude binary is not found; methods degrade gracefully.
 func NewAutonomousOrchestrationService(pool *headless.Pool, bus *events.EventBus) *AutonomousOrchestrationService {
 	a := &AutonomousOrchestrationService{
-		bus:     bus,
-		drivers: make(map[string]*autonomous.AutonomousDriver),
+		bus:       bus,
+		drivers:   make(map[string]*autonomous.AutonomousDriver),
+		gateWired: make(chan struct{}),
 	}
 	a.SetPool(pool) // nil *Pool must stay an untyped-nil interface
 	return a

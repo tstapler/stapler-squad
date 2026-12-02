@@ -431,9 +431,16 @@ func (s *SessionService) SetReadoptionGate(fn func() (bool, string)) {
 }
 
 // ReadoptAutonomousDrivers runs the boot re-adoption pass over every poller-tracked
-// instance (see AutonomousOrchestrationService.ReadoptDrivers). Call once after boot wiring.
+// instance (see AutonomousOrchestrationService.ReadoptDriversWithRetry). Call once, as the
+// last boot-init step. It waits (bounded) for the quota gate to be wired and does nothing
+// without it, so wiring that runs after the boot goroutine started cannot be bypassed.
 func (s *SessionService) ReadoptAutonomousDrivers() {
-	res := s.AutonomousSvc.ReadoptDrivers(s.allInstances())
+	ctx := s.AutonomousSvc.DriverContext()
+	if !s.AutonomousSvc.WaitReadoptionGate(ctx, 30*time.Second) {
+		log.Error("[Readoption] skipped: the quota gate was not wired in time; autonomous sessions keep their mode but are not re-adopted until the next restart")
+		return
+	}
+	res := s.AutonomousSvc.ReadoptDriversWithRetry(ctx, s.allInstances())
 	log.Info("[Readoption] boot pass finished", "adopted", res.Adopted, "cleared", res.Cleared, "skipped", res.Skipped)
 }
 

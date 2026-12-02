@@ -110,6 +110,7 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		defer func() {
 			if r := recover(); r != nil {
 				log.ErrorLog().Printf("[startup] panic in background init goroutine: %v", r)
+				log.Error("[startup] boot init stopped early; autonomous driver re-adoption did not run, so autonomous sessions keep their mode without a driver until the next restart")
 			}
 		}()
 		if gate != nil {

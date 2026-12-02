@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,4 +85,49 @@ func TestBeginUpdate_should_StartFromDefaults_When_ConfigIsZeroBytes(t *testing.
 		return nil
 	}))
 	require.True(t, LoadConfig().GetFeatureFlag("zero_byte_probe"))
+}
+
+// The generate-on-first-use helpers must not wait on the update lock their caller holds.
+func TestBeginUpdate_should_NotHang_When_FirstUseKeyAndHostIDAreCreatedUnderTheLock(t *testing.T) {
+	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
+
+	type result struct {
+		key    []byte
+		hostID string
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		txn, cfg, err := BeginUpdate()
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		defer txn.Close()
+		key, err := cfg.GetOrCreateEncryptionKey()
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		id, err := cfg.GetOrCreateClaimantHostID()
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		done <- result{key: key, hostID: id, err: txn.Commit()}
+	}()
+
+	var res result
+	select {
+	case res = <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("GetOrCreate* under BeginUpdate deadlocked on the update lock")
+	}
+	require.NoError(t, res.err)
+
+	reloaded := LoadConfig()
+	got, err := reloaded.GetOrCreateEncryptionKey()
+	require.NoError(t, err)
+	assert.Equal(t, res.key, got, "Commit must have persisted the key generated under the lock")
+	assert.Equal(t, res.hostID, reloaded.ClaimantHostID)
 }

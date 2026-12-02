@@ -34,6 +34,7 @@ go_test(
         "ssh_pool_test.go",
         "ssh_pty_factory_test.go",
         "ssh_runner_backoff_test.go",
+        "ssh_runner_resolver_test.go",
         "ssh_runner_test.go",
         "ssh_test_server_test.go",
         "testmain_test.go",

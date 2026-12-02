@@ -228,6 +228,10 @@ type Config struct {
 	// ClaimantHostID) against concurrent first-callers racing to generate and
 	// persist their own value — see GetOrCreateEncryptionKey/GetOrCreateClaimantHostID.
 	lazyMu sync.Mutex
+	// inUpdate marks a config handed out by BeginUpdate: its holder owns the per-path update
+	// lock, so the generate-on-first-use helpers must not persist through UpdateConfig (that
+	// would wait on the lock the caller holds) and leave the save to Commit.
+	inUpdate bool
 	// slackWebhookURLOverride holds the SLACK_WEBHOOK_URL env var value, if
 	// set at load time. Never persisted to config.json — see ADR-001. Not
 	// serialized since the field is unexported; read via SlackWebhookURLOverride().
@@ -1850,8 +1854,11 @@ var updateConfigMu sync.Map //nolint:gochecknoglobals // per-configPath *sync.Mu
 
 // UpdateConfig is an atomic read-modify-write of config.json: it holds a per-path
 // lock across LoadConfig, fn and the save, so two UpdateConfig callers cannot lose
-// each other's change. Callers that still do an unlocked LoadConfig+SaveConfig can
-// race with it; migrate them here. fn may call setters that save on their own.
+// each other's change. fn must not call anything that saves through UpdateConfig on its
+// own (SetFeatureFlag and the other persisting setters, a fresh UpdateConfig): the
+// per-path lock is not reentrant, so that waits forever. Use the in-memory Apply* methods;
+// GetOrCreateEncryptionKey and GetOrCreateClaimantHostID are safe on fn's config because
+// they defer the save to this call.
 func UpdateConfig(fn func(*Config) error) error {
 	txn, cfg, err := BeginUpdate()
 	if err != nil {
@@ -1913,6 +1920,7 @@ func BeginUpdate() (*ConfigUpdate, *Config, error) {
 		}
 		cfg = DefaultConfig()
 	}
+	cfg.inUpdate = true
 	return &ConfigUpdate{mu: mu, configPath: configPath, cfg: cfg}, cfg, nil
 }
 
@@ -1938,6 +1946,7 @@ func (u *ConfigUpdate) Close() {
 		return
 	}
 	u.done = true
+	u.cfg.inUpdate = false
 	u.mu.Unlock()
 }
 
@@ -2166,6 +2175,9 @@ func (c *Config) GetOrCreateEncryptionKey() ([]byte, error) {
 
 	c.MachineEncryptionKey = base64.StdEncoding.EncodeToString(key)
 
+	if c.inUpdate {
+		return key, nil // BeginUpdate's Commit saves it
+	}
 	// Persist to disk; non-fatal if it fails. A valid key another writer stored
 	// first wins, so data encrypted by either process stays readable.
 	if err := UpdateConfig(func(f *Config) error {
@@ -2195,6 +2207,9 @@ func (c *Config) GetOrCreateClaimantHostID() (string, error) {
 	}
 
 	c.ClaimantHostID = uuid.New().String()
+	if c.inUpdate {
+		return c.ClaimantHostID, nil // BeginUpdate's Commit saves it
+	}
 
 	// Persist to disk; non-fatal if it fails. An ID another writer stored first wins.
 	if err := UpdateConfig(func(f *Config) error {

@@ -1,6 +1,8 @@
 package autonomysvc
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,6 +97,40 @@ func TestReadoptDrivers_should_StartOnce_When_RunTwice(t *testing.T) {
 	assert.Equal(t, []string{"ro-adopt"}, e.started, "the second pass must not start another driver")
 	assert.Zero(t, second.Adopted)
 	assert.Equal(t, 1, second.Skipped["already_running"])
+}
+
+func TestReadoptDriversWithRetry_should_KeepModeAndAdoptLater_When_SessionIsOnlySlowToStart(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-slow", true)
+	var live, starts atomic.Int32
+	e.f.svc.readoptRetryAfter = 30 * time.Millisecond
+	e.f.svc.readoptLive = func(*instance.Instance) bool { return live.Load() == 1 }
+	e.f.svc.readoptStart = func(*instance.Instance) bool { starts.Add(1); return true }
+
+	res := e.f.svc.ReadoptDriversWithRetry(context.Background(), []*instance.Instance{e.f.inst})
+	assert.Equal(t, 1, res.Skipped["not_live_retry"])
+	assert.True(t, e.f.inst.Snapshot().Autonomous.AutonomousMode, "a transient not-live must not end the mode")
+
+	live.Store(1)
+	require.Eventually(t, func() bool { return starts.Load() == 1 }, 3*time.Second, 10*time.Millisecond)
+}
+
+func TestReadoptDriversWithRetry_should_EndMode_When_SessionIsStillNotLiveAfterRetry(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-dead-retry", true)
+	e.f.svc.readoptRetryAfter = 30 * time.Millisecond
+	e.f.svc.readoptLive = func(*instance.Instance) bool { return false }
+
+	e.f.svc.ReadoptDriversWithRetry(context.Background(), []*instance.Instance{e.f.inst})
+	require.Eventually(t, func() bool { return !e.f.inst.Snapshot().Autonomous.AutonomousMode }, 3*time.Second, 10*time.Millisecond)
+}
+
+func TestWaitReadoptionGate_should_ReportWhetherTheGateWasWired(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-gatewait", true)
+	assert.False(t, e.f.svc.WaitReadoptionGate(context.Background(), 20*time.Millisecond))
+	e.f.svc.SetReadoptionGate(func() (bool, string) { return true, "" })
+	assert.True(t, e.f.svc.WaitReadoptionGate(context.Background(), time.Second))
 }
 
 func TestReadoptDrivers_should_EndMode_When_RecordSaysActiveButPaneIsDead(t *testing.T) {

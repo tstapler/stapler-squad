@@ -1,6 +1,9 @@
 package autonomysvc
 
 import (
+	"context"
+	"time"
+
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -21,7 +24,61 @@ type ReadoptionResult struct {
 func (a *AutonomousOrchestrationService) SetReadoptionGate(fn func() (allow bool, reason string)) {
 	a.mu.Lock()
 	a.readoptionGate = fn
+	if a.gateWired == nil {
+		a.gateWired = make(chan struct{})
+	}
+	if !a.gateWiredClosed {
+		a.gateWiredClosed = true
+		close(a.gateWired)
+	}
 	a.mu.Unlock()
+}
+
+// WaitReadoptionGate blocks until SetReadoptionGate has run, or timeout/ctx ends, and
+// reports whether the gate is wired. The boot goroutine starts before all wiring is done;
+// re-adopting without the quota gate would bypass it.
+func (a *AutonomousOrchestrationService) WaitReadoptionGate(ctx context.Context, timeout time.Duration) bool {
+	a.mu.Lock()
+	if a.gateWired == nil {
+		a.gateWired = make(chan struct{})
+	}
+	wired := a.gateWired
+	a.mu.Unlock()
+	select {
+	case <-wired:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// readoptRetryDelay is how long a not-live candidate gets to come up before its mode is ended.
+const readoptRetryDelay = 60 * time.Second
+
+// ReadoptDriversWithRetry is the production entry point. A session that is not live at boot
+// may only be slow to start, so its mode is kept and it is checked once more after
+// readoptRetryDelay (ctx cancels that check); only then is a still-not-live session ended.
+func (a *AutonomousOrchestrationService) ReadoptDriversWithRetry(ctx context.Context, candidates []*instance.Instance) ReadoptionResult {
+	res, retry := a.readopt(candidates, false)
+	if len(retry) == 0 {
+		return res
+	}
+	delay := a.readoptRetryAfter
+	if delay <= 0 {
+		delay = readoptRetryDelay
+	}
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		final, _ := a.readopt(retry, true)
+		log.Info("[Readoption] retry pass finished", "adopted", final.Adopted, "cleared", final.Cleared, "skipped", final.Skipped)
+	}()
+	return res
 }
 
 // ReadoptDrivers is the boot half of autonomous_driver_readoption. A shutdown stop keeps
@@ -36,7 +93,15 @@ func (a *AutonomousOrchestrationService) SetReadoptionGate(fn func() (allow bool
 // With the flag off it only logs what it would do (a dry run). It is idempotent: a session
 // that already has a driver is skipped, and an archived session is never revived.
 func (a *AutonomousOrchestrationService) ReadoptDrivers(candidates []*instance.Instance) ReadoptionResult {
+	res, _ := a.readopt(candidates, true)
+	return res
+}
+
+// readopt runs one pass. With final=false a not-live session keeps its mode and is returned
+// for a later pass instead of being ended.
+func (a *AutonomousOrchestrationService) readopt(candidates []*instance.Instance, final bool) (ReadoptionResult, []*instance.Instance) {
 	res := ReadoptionResult{Skipped: map[string]int{}}
+	var retry []*instance.Instance
 	enabled := a.readoptionOn()
 	for _, inst := range candidates {
 		if inst == nil || !inst.Snapshot().Autonomous.AutonomousMode {
@@ -57,6 +122,10 @@ func (a *AutonomousOrchestrationService) ReadoptDrivers(candidates []*instance.I
 			} else {
 				res.Skipped["start_failed"]++
 			}
+		case reason == "not_live" && !final && enabled:
+			res.Skipped["not_live_retry"]++
+			retry = append(retry, inst)
+			log.Info("[Readoption] not live yet; will check again", "session", title)
 		case definitive && enabled:
 			if err := inst.SetAutonomousStopped(domain.StopReasonCancelledShutdown); err != nil {
 				log.Warn("[Readoption] could not end autonomous mode", "session", title, "reason", reason, "err", err)
@@ -70,7 +139,7 @@ func (a *AutonomousOrchestrationService) ReadoptDrivers(candidates []*instance.I
 			log.Info("[Readoption] skipped", "session", title, "reason", reason, "enabled", enabled)
 		}
 	}
-	return res
+	return res, retry
 }
 
 // startForReadoption starts a driver and reports whether one is now registered.
