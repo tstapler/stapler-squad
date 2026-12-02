@@ -25,6 +25,7 @@ go_test(
     srcs = [
         "config_service_names_test.go",
         "config_service_test.go",
+        "prewarm_test.go",
         "testmain_test.go",
     ],
     embed = [":claudeconfig"],

@@ -366,16 +366,16 @@ func (m *ClaudeConfigManager) credentialsKnown() bool {
 	return m.home == "" || m.credentials().Known()
 }
 
-// credentialWait is how long a request waits for the credential files to be read, once, before
-// it takes the lock; later requests find them known.
+// credentialWait is how long the first request that finds the credential files unknown waits
+// for them, before it takes the lock; other requests do not wait, and files are judged by the
+// link-count rule until they are known.
 const credentialWait = 2 * time.Second
 
 // warm gives the credential walk a bounded moment to finish. It is called before the lock is
-// taken, so a slow walk cannot hold up the writers; when it is not done, files are judged by
-// the link-count rule instead.
+// taken, so a slow walk cannot hold up the writers.
 func (m *ClaudeConfigManager) warm() {
 	if m.home != "" {
-		m.credentials().Ready(credentialWait)
+		m.credentials().WaitOnce(credentialWait)
 	}
 }
 
