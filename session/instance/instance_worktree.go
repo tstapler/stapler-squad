@@ -88,14 +88,16 @@ func (i *Instance) setupFirstTimeWorktree() error {
 
 // applyProvision records a Provision result and republishes the snapshot, all under i.mu: the
 // legacy setters that bypass the actor build snapshots on other goroutines, and a snapshot
-// reads Branch and CreationWarning. CreationWarning is assigned every time, so a retried setup
-// that no longer diverges clears a stale warning.
+// reads Branch and CreationWarning. A new_worktree setup assigns the warning even when empty, so a
+// retry that no longer diverges clears a stale one; the other types keep what CreateSession set.
 func (i *Instance) applyProvision(res gitwt.ProvisionResult) {
 	i.mu().Lock()
 	defer i.mu().Unlock()
 	i.gitManager.SetWorktree(res.Worktree)
 	i.Branch = res.Branch
-	i.CreationWarning = res.CreationWarning
+	if res.SetsCreationWarning {
+		i.CreationWarning = res.CreationWarning
+	}
 	i.snapshot().Store(BuildSnapshot(i))
 }
 

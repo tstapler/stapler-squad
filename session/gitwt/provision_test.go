@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -261,4 +262,60 @@ func TestEnsureDirectorySessionPath_NoopWhenPathIsAnExistingFile(t *testing.T) {
 	info, statErr := os.Stat(target)
 	require.NoError(t, statErr)
 	require.False(t, info.IsDir(), "the existing file must be left untouched, not replaced with a directory")
+}
+
+func TestProvision_should_NotClaimTheCreationWarning_When_NoDivergenceWasEvaluated(t *testing.T) {
+	t.Parallel()
+	remote := remoteInput(&fakeBackend{sha: "abc", branch: "main"})
+
+	res, err := Provision(remote)
+
+	require.NoError(t, err)
+	assert.False(t, res.SetsCreationWarning, "a remote attach never evaluates divergence")
+
+	dir := remoteInput(&fakeBackend{})
+	dir.SessionType = domain.SessionTypeDirectory
+	res, err = Provision(dir)
+	require.NoError(t, err)
+	assert.False(t, res.SetsCreationWarning, "a directory session never evaluates divergence")
+}
+
+// Only new_worktree evaluates divergence from the default branch, so only it may replace a
+// warning CreateSession recorded; new_project (with and without a branch) and a local
+// existing_worktree attach must not.
+func TestProvision_should_SetTheCreationWarningOnlyForNewWorktree(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+
+	withBranch, err := Provision(ProvisionInput{SessionType: domain.SessionTypeNewProject, Title: "np-branch", Path: filepath.Join(base, "np-branch"), Branch: "np-branch", Runner: tmux.LocalRunner{}})
+	require.NoError(t, err)
+	assert.False(t, withBranch.SetsCreationWarning, "new_project with a branch")
+
+	noBranch, err := Provision(ProvisionInput{SessionType: domain.SessionTypeNewProject, Title: "np-plain", Path: filepath.Join(base, "np-plain"), Runner: tmux.LocalRunner{}})
+	require.NoError(t, err)
+	assert.False(t, noBranch.SetsCreationWarning, "new_project without a branch")
+
+	repoDir := filepath.Join(base, "main-repo")
+	runGit(t, base, "init", "-q", "-b", "main", repoDir)
+	runGit(t, repoDir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init")
+	wtDir := filepath.Join(base, "linked")
+	runGit(t, repoDir, "worktree", "add", "-q", "-b", "linked-branch", wtDir)
+	existing, err := Provision(ProvisionInput{SessionType: domain.SessionTypeExistingWorktree, Title: "linked", Path: repoDir, ExistingWorktree: wtDir, Runner: tmux.LocalRunner{}})
+	require.NoError(t, err)
+	assert.False(t, existing.SetsCreationWarning, "local existing_worktree")
+
+	repo := filepath.Join(base, "nw")
+	_, err = Provision(ProvisionInput{SessionType: domain.SessionTypeNewProject, Title: "nw", Path: repo, Runner: tmux.LocalRunner{}})
+	require.NoError(t, err)
+	newWT, err := Provision(ProvisionInput{SessionType: domain.SessionTypeNewWorktree, Title: "nw", Path: repo, Branch: "nw-branch", Runner: tmux.LocalRunner{}})
+	require.NoError(t, err)
+	assert.True(t, newWT.SetsCreationWarning, "new_worktree")
+}
+
+func runGit(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	cmd := safeexec.CommandContext(context.Background(), "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	require.NoErrorf(t, err, "git %v: %s", args, out)
 }

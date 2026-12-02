@@ -78,3 +78,24 @@ func TestSetupFirstTimeWorktree_RemoteAttach_DetachedHeadKeepsUnknownBranch(t *t
 	inst, _ := attachRemoteWorktree(t, &attachRecorder{branchErr: backend.ErrDetachedHead})
 	assert.Equal(t, "unknown", inst.Branch)
 }
+
+// CreateSession records the remote new_worktree divergence warning on the instance before the async
+// start attaches the worktree; the attach must not clear it.
+func TestSetupFirstTimeWorktree_RemoteAttach_should_KeepTheWarningCreateSessionRecorded(t *testing.T) {
+	t.Parallel()
+	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
+	inst := NewWithData(fields.Data{
+		Title:            "remote-warning",
+		Path:             "/srv/repo",
+		SessionType:      domain.SessionTypeExistingWorktree,
+		ExistingWorktree: "/srv/wt",
+		CreationWarning:  "branched from main, not the ambient branch",
+	})
+	inst.ExecutionTarget = target
+	inst.GitBackend = &attachRecorder{}
+
+	require.NoError(t, inst.setupFirstTimeWorktree())
+
+	assert.Equal(t, "branched from main, not the ambient branch", inst.GetCreationWarning())
+}
