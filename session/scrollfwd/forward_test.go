@@ -7,6 +7,7 @@ import (
 	"time"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session/streamhub"
 )
 
 func TestWaitForRedrawQuiescence_should_ReturnSettledContent_When_TwoConsecutivePollsMatch(t *testing.T) {
@@ -117,4 +118,137 @@ func TestForwardScroll_should_ReleaseTheLease_When_AForwardCompletes(t *testing.
 	if err != nil || second != sessionv1.ScrollForwardOutcome_AT_TOP || reason == sessionv1.ScrollBlockedReason_LEASE_CONTENTION {
 		t.Fatalf("second ForwardScroll() = %v, %v, %v, want AT_TOP (identical capture) and a released lease", second, reason, err)
 	}
+}
+
+// fakeResizeCapableController drives StreamHub.RequestResize quickly: SubscribeControlModeUpdates
+// never sends, so the resize settles through the hub's short quiescence timeout.
+type fakeResizeCapableController struct{}
+
+func (fakeResizeCapableController) SetWindowSizeContext(context.Context, int, int) error { return nil }
+func (fakeResizeCapableController) ResizePTY(int, int) error                             { return nil }
+func (fakeResizeCapableController) CapturePaneContentRawContext(context.Context) (streamhub.RawPaneContent, error) {
+	return streamhub.RawPaneContent("resized pane"), nil
+}
+func (fakeResizeCapableController) GetPaneCursorPosition() (int, int, error) { return 0, 0, nil }
+func (fakeResizeCapableController) StartControlMode() error                  { return nil }
+func (fakeResizeCapableController) StopControlMode() error                   { return nil }
+func (fakeResizeCapableController) SubscribeControlModeUpdates() (string, <-chan []byte) {
+	return "fake-sub", make(chan []byte)
+}
+func (fakeResizeCapableController) UnsubscribeControlModeUpdates(string) {}
+
+func newLeafTestHub(t *testing.T) *streamhub.StreamHub {
+	t.Helper()
+	hub := streamhub.NewStreamHub(t.Name(), fakeResizeCapableController{},
+		streamhub.WithTeardownGrace(time.Hour),
+		streamhub.WithQuiescenceTimeout(20*time.Millisecond),
+		streamhub.WithQuiescenceQuietPeriod(5*time.Millisecond),
+	)
+	t.Cleanup(func() { _ = hub.ForceTeardown() })
+	return hub
+}
+
+// assertLeaseAndBarrierReleased fails if a returned ForwardScroll left the lease held or the hub's
+// attach barrier closed: the next forward must not see LEASE_CONTENTION and an attach must not block.
+func assertLeaseAndBarrierReleased(t *testing.T, scroll Scroll, hub *streamhub.StreamHub) {
+	t.Helper()
+	if _, reason, _, _ := scroll.ForwardScroll(context.Background(), 1, nil); reason == sessionv1.ScrollBlockedReason_LEASE_CONTENTION {
+		t.Fatalf("scroll lease still held after ForwardScroll returned")
+	}
+	attached := make(chan struct{})
+	go func() {
+		hub.AttachSubscriber(streamhub.NewMemoryTransport(), streamhub.SubscriberCapability{})
+		close(attached)
+	}()
+	select {
+	case <-attached:
+	case <-time.After(time.Second):
+		t.Fatalf("hub.AttachSubscriber blocked after ForwardScroll returned: the attach barrier was not released")
+	}
+}
+
+func assertZeroForwardResult(t *testing.T, outcome sessionv1.ScrollForwardOutcome, reason sessionv1.ScrollBlockedReason, content []byte) {
+	t.Helper()
+	if outcome != 0 || reason != 0 || content != nil {
+		t.Fatalf("error path returned (%v, %v, %v), want all zero values", outcome, reason, content)
+	}
+}
+
+func TestForwardScroll_should_ReleaseLeaseAndBarrier_When_SendErrors(t *testing.T) {
+	t.Parallel()
+	sendErr := errors.New("fake: send failed")
+	host := &fakeHost{program: "claude", altScreen: true, sendErr: sendErr, captureSeq: []string{"a"}}
+	scroll := New(&State{}, host)
+	hub := newLeafTestHub(t)
+
+	outcome, reason, content, err := scroll.ForwardScroll(context.Background(), 1, hub)
+
+	if !errors.Is(err, sendErr) {
+		t.Fatalf("ForwardScroll() error = %v, want it to wrap %v", err, sendErr)
+	}
+	assertZeroForwardResult(t, outcome, reason, content)
+	assertLeaseAndBarrierReleased(t, scroll, hub)
+}
+
+func TestForwardScroll_should_ReleaseLeaseAndBarrier_When_CaptureErrors(t *testing.T) {
+	t.Parallel()
+	captureErr := errors.New("fake: capture failed")
+	host := &fakeHost{program: "claude", altScreen: true, captureErr: captureErr, captureSeq: []string{"a"}}
+	scroll := New(&State{}, host)
+	hub := newLeafTestHub(t)
+
+	outcome, reason, content, err := scroll.ForwardScroll(context.Background(), 1, hub)
+
+	if !errors.Is(err, captureErr) {
+		t.Fatalf("ForwardScroll() error = %v, want it to wrap %v", err, captureErr)
+	}
+	assertZeroForwardResult(t, outcome, reason, content)
+	assertLeaseAndBarrierReleased(t, scroll, hub)
+}
+
+// A resize does not take the attach barrier, so one can complete while the capture is in flight;
+// the before/after diff would then misread a reflow as scrolled content and must be discarded.
+func TestForwardScroll_should_DiscardOutcomeAndRelease_When_ResizeRacesCaptureWindow(t *testing.T) {
+	t.Parallel()
+	block := &captureBlock{started: make(chan struct{}), release: make(chan struct{})}
+	host := &fakeHost{program: "claude", altScreen: true, captureSeq: []string{"a"}, blockCapture: block}
+	scroll := New(&State{}, host)
+	hub := newLeafTestHub(t)
+	resizeSub := hub.AttachSubscriber(streamhub.NewMemoryTransport(), streamhub.SubscriberCapability{CanResize: true})
+
+	type result struct {
+		outcome sessionv1.ScrollForwardOutcome
+		reason  sessionv1.ScrollBlockedReason
+		content []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		var r result
+		r.outcome, r.reason, r.content, r.err = scroll.ForwardScroll(context.Background(), 1, hub)
+		done <- r
+	}()
+	select {
+	case <-block.started:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ForwardScroll never reached its capture wait")
+	}
+	size, err := streamhub.NewTerminalSize(100, 30)
+	if err != nil {
+		t.Fatalf("NewTerminalSize() returned unexpected error: %v", err)
+	}
+	hub.RequestResize(context.Background(), resizeSub, size)
+	close(block.release)
+
+	var r result
+	select {
+	case r = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ForwardScroll never returned after its capture was released")
+	}
+	if !errors.Is(r.err, ErrScrollForwardResizeRaced) {
+		t.Fatalf("ForwardScroll() error = %v, want it to wrap ErrScrollForwardResizeRaced", r.err)
+	}
+	assertZeroForwardResult(t, r.outcome, r.reason, r.content)
+	assertLeaseAndBarrierReleased(t, scroll, hub)
 }

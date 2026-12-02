@@ -58,6 +58,7 @@ go_test(
         "//session/internal/fixturetest",
         "//session/internal/sessiontest",
         "//session/programkind",
+        "//session/streamhub",
         "@com_github_stretchr_testify//assert",
     ],
 )

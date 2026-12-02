@@ -127,7 +127,7 @@ code; items marked (name) were classified from the file name and constant only.
 | `session/ptydiscovery/pty_discovery.go:459` (5 s), `external_tmux_streamer.go:426` (100 ms, control-mode-unavailable fallback only), `session/workspace/notify.go:51` (5 s, a no-op body), `daemon/daemon.go:107,210` (3 s / 5 s) | short | Discovery and fallbacks | n/a | Cheap-enough; `workspace/notify.go` ticker does nothing today |
 | Telemetry: `server/analytics/escape_event_batch_writer.go:47` (500 ms), `profiling/profiling.go:201`, `log/service_log_rotation.go:34`, `server/auth/session.go:233`, `scrollback/manager.go:53`, `workflow_engine_shadow.go:622`, `gitwiring/soak.go:83`, `tmux/fork_metrics.go:197`, `server/server_gatestats.go:22` | 500 ms to 10 m | Flush and metrics | n/a | Cheap-enough |
 
-Not ticker-based but polling by sleep or timer: `session/instance_scroll_forward.go:238`,
+Not ticker-based but polling by sleep or timer: `session/scrollfwd/forward.go:239`,
 `session/writelease/pane_submit.go:294`, `session/procbackend/tmux_process_manager.go:561`, `session/tmux/server_registry.go:633`,
 `session/cdp/manager.go:476` (all bounded waits).
 

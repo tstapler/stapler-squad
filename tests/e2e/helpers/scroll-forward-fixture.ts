@@ -8,7 +8,7 @@
  * Every scenario needs a Claude Code stand-in: a session whose `program`
  * resolves via session/instance_tmux.go's isClaude (so
  * session/scroll_adapter.go's resolveScrollAdapter and
- * session/claude_scroll_adapter.go wire up) but that runs a scripted fixture
+ * session/scrollfwd/claude.go wire up) but that runs a scripted fixture
  * script instead of a real `claude` binary
  * (tests/e2e/fixtures/alt-screen-scroll-fixture.sh) — mirroring REQ-4's
  * "golden fixture, no live CLI in CI" strategy. isClaude matches on a
@@ -268,7 +268,7 @@ export async function scrollDownOnTerminal(page: Page, detail: SessionDetailPage
  *
  * Retry-safety guard: a naive retry here would re-dispatch the wheel
  * gesture even while a previous ForwardScroll round trip is still
- * genuinely in flight (session/instance_scroll_forward.go's
+ * genuinely in flight (session/scrollfwd/forward.go's
  * waitForRedrawQuiescence can legitimately take up to its documented ~2s
  * worst case, longer than any one `check()`'s own timeout) — silently
  * turning one intended scroll into two real ones and producing outcomes
