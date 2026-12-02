@@ -61,7 +61,7 @@ type httpHandlers struct {
 	caPath        string
 	primaryDomain string
 	remotePort    int
-	// requireLocalAuth disables the loopback-RemoteAddr shortcut in status.
+	// requireLocalAuth makes status report the real auth state on every listener, local included.
 	requireLocalAuth bool
 	listener         ListenerResolver
 	headerHint       string
@@ -74,8 +74,8 @@ type httpHandlers struct {
 // RouteOption customizes RegisterRoutes.
 type RouteOption func(*httpHandlers)
 
-// RequireLocalAuth makes /auth/status report the real auth state to loopback
-// callers too.
+// RequireLocalAuth makes /auth/status report the real auth state on the local
+// listener too, instead of treating every caller it admits as authenticated.
 func RequireLocalAuth(on bool) RouteOption {
 	return func(h *httpHandlers) { h.requireLocalAuth = on }
 }

@@ -142,7 +142,8 @@ go_library(
 
 # TypeScript half of buf.gen.yaml as a tree artifact equal to web-app/src/gen (bazel-bin/proto/session/v1/ts).
 # protoc-gen-es comes from the pinned Bun install (ADR-003). The consuming web actions carry
-# no-remote-cache because that install is not proven byte-reproducible (Story 7.7); the action carries it too.
+# no-remote-cache because that install is not proven byte-reproducible (Story 7.7); the BufGenTs action itself matched
+# in every scheduled determinism run (bazel-determinism.yml, 2026-11-27 to 2026-12-01) and carries no tag.
 buf_gen_ts(
     name = "session_ts",
     srcs = [":protos"],
