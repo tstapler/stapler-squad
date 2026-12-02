@@ -28,7 +28,8 @@ const Unverified = "$unverified"
 // repo code, git commit runs hooks and git log may run a configured pager, none of which
 // is visible here; go build/test/vet can fetch modules, git clone --recursive reads
 // .gitmodules, and curl -L follows redirects. URLs handed to other tools, such as an MCP
-// tool or WebFetch, are not examined.
+// tool or WebFetch, are not examined. The silent set is kept small on purpose: sed, find,
+// sort, uniq, git rebase/merge/tag/restore/worktree and arithmetic on variables ask.
 func ExtractDomainsFromCommand(command string) []string {
 	r := &reader{hosts: &hostSet{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
@@ -169,8 +170,7 @@ func (r *reader) visit(node syntax.Node) bool {
 	case *syntax.File, *syntax.Comment, *syntax.Lit, *syntax.DblQuoted, *syntax.Word, *syntax.ParamExp, *syntax.TimeClause,
 		*syntax.Subshell, *syntax.Block, *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.WordIter,
 		*syntax.CaseClause, *syntax.CaseItem, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.FuncDecl, *syntax.Assign,
-		*syntax.ArithmExp, *syntax.ArithmCmd, *syntax.BinaryArithm, *syntax.UnaryArithm, *syntax.ParenArithm,
-		*syntax.CStyleLoop, *syntax.TestClause, *syntax.BinaryTest, *syntax.UnaryTest, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
+		*syntax.BinaryArithm, *syntax.UnaryArithm, *syntax.ParenArithm, *syntax.TestClause, *syntax.UnaryTest, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
 	case *syntax.Stmt:
 		if n.Coprocess {
 			r.hosts.unverify()
@@ -180,11 +180,17 @@ func (r *reader) visit(node syntax.Node) bool {
 			r.hosts.unverify()
 		}
 	case *syntax.Redirect:
-		if n.Word != nil && (opensSocket(newWord(n.Word)) || targetsRepoCode.MatchString(newWord(n.Word).text)) {
+		if n.Word != nil && (opensSocket(newWord(n.Word)) || targetsRepoCode(newWord(n.Word))) {
 			r.hosts.unverify()
 		}
 	case *syntax.DeclClause:
 		r.declaration(n)
+	case *syntax.ArithmExp, *syntax.ArithmCmd, *syntax.CStyleLoop:
+		r.numericOnly(n)
+	case *syntax.BinaryTest:
+		if arithmeticTest[n.Op] {
+			r.numericOnly(n)
+		}
 	case *syntax.CallExpr:
 		r.call(n)
 	default:
@@ -194,17 +200,40 @@ func (r *reader) visit(node syntax.Node) bool {
 }
 
 // opensSocket reports whether a redirection target is, or could expand to, bash's
-// /dev/tcp or /dev/udp: a dynamic word that starts under /dev or with an expansion.
+// /dev/tcp or /dev/udp. A target the shell expands is judged by its text: a /tcp or /udp
+// segment anywhere, an ANSI-C quoted string, a path starting under /dev, or an expansion
+// used as a path component after a leading slash. A bare $OUT or $TMPDIR/x.log is fine.
 func opensSocket(w word) bool {
-	return socketPath.MatchString(w.text) || (w.dynamic && (strings.HasPrefix(w.text, "/dev") || expandedSocketPath.MatchString(w.text)))
+	if socketPath.MatchString(w.text) {
+		return true
+	}
+	return w.dynamic && (w.ansiC || strings.HasPrefix(w.text, "/dev") || socketSegment.MatchString(w.text) || leadingExpansion.MatchString(w.text))
 }
 
-// expandedSocketPath is an expansion straight followed by the socket directory, as in $d/tcp.
-var expandedSocketPath = regexp.MustCompile(`^\$\w*/(?:tcp|udp)\b`)
+var (
+	socketSegment    = regexp.MustCompile(`/(?:tcp|udp)\b`)
+	leadingExpansion = regexp.MustCompile(`^/\$`)
+)
 
-// targetsRepoCode matches a path inside .git (hooks, config) or a Go test file, which a
-// later git or go command runs.
-var targetsRepoCode = regexp.MustCompile(`(?:^|/)\.git(?:/|$)|_test\.go$`)
+// arithmeticTest are the [[ ]] operators that evaluate their operands as arithmetic.
+var arithmeticTest = map[syntax.BinTestOperator]bool{
+	syntax.TsEql: true, syntax.TsNeq: true, syntax.TsLss: true, syntax.TsGtr: true, syntax.TsLeq: true, syntax.TsGeq: true,
+}
+
+var numberLiteral = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9a-fA-F]+)$`)
+
+// numericOnly leaves the command alone only when every operand in node is a number: bash
+// evaluates a variable named in arithmetic as an expression, which can run a substitution.
+func (r *reader) numericOnly(node syntax.Node) {
+	syntax.Walk(node, func(n syntax.Node) bool {
+		if w, ok := n.(*syntax.Word); ok {
+			if t := newWord(w); t.dynamic || !numberLiteral.MatchString(t.text) {
+				r.hosts.unverify()
+			}
+		}
+		return true
+	})
+}
 
 // socketPath is bash's /dev/tcp and /dev/udp, which open a connection from a redirection.
 var socketPath = regexp.MustCompile(`/dev/(?:tcp|udp)\b`)
@@ -214,6 +243,7 @@ type word struct {
 	text    string
 	dynamic bool // the shell decides part of it: a variable, substitution, glob or brace
 	bare    bool // dynamic and not inside double quotes, so it can split into several words
+	ansiC   bool // contains a $'...' string, whose escapes are not decoded
 }
 
 func newWord(w *syntax.Word) word {
@@ -228,13 +258,16 @@ func writeWord(b *strings.Builder, parts []syntax.WordPart, quoted bool, out *wo
 	for _, part := range parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
+			atStart := b.Len() == 0
 			b.WriteString(unescape(p.Value, quoted))
-			if !quoted && p.Value != "[" && strings.ContainsAny(p.Value, "*?[{~") { // "[" alone is the test command
+			tilde := atStart && strings.HasPrefix(p.Value, "~")                               // ~ expands only at the start of a word
+			if !quoted && p.Value != "[" && (tilde || strings.ContainsAny(p.Value, "*?[{")) { // "[" alone is the test command
 				out.dynamic, out.bare = true, true
 			}
 		case *syntax.SglQuoted:
 			b.WriteString(p.Value)
 			out.dynamic = out.dynamic || p.Dollar // $'\x65vil': escapes this reader does not decode
+			out.ansiC = out.ansiC || p.Dollar
 		case *syntax.DblQuoted:
 			writeWord(b, p.Parts, true, out)
 		case *syntax.ParamExp:
@@ -270,8 +303,8 @@ var (
 	localPrograms = map[string]bool{
 		"ls": true, "cat": true, "echo": true, "pwd": true, "cd": true, "grep": true, "rg": true,
 		"mkdir": true, "touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true,
-		"wc": true, "sort": true, "uniq": true, "find": true, "printf": true, "true": true, "false": true,
-		"test": true, "[": true, "sed": true, "jq": true, "sleep": true, "chmod": true,
+		"wc": true, "printf": true, "true": true, "false": true,
+		"test": true, "[": true, "jq": true, "sleep": true, "chmod": true,
 	}
 	// wrappers run the program that follows; the value is the options they accept, with
 	// the number of arguments each takes. Any other wrapper is an unknown program.
@@ -297,9 +330,11 @@ func (r *reader) declaration(d *syntax.DeclClause) {
 
 // assignment checks a variable assignment's name, and refuses a value that points under /dev.
 func (r *reader) assignment(a *syntax.Assign) {
-	if a.Name != nil {
-		r.environment(a.Name.Value)
+	if a.Name == nil {
+		r.hosts.unverify() // the variable's name is chosen by the shell
+		return
 	}
+	r.environment(a.Name.Value)
 	if a.Value != nil && strings.Contains(newWord(a.Value).text, "/dev") {
 		r.hosts.unverify()
 	}
@@ -404,41 +439,32 @@ func (r *reader) program(name string, args []word) {
 }
 
 // riskyLocalOptions are the options of local programs that run other programs.
-var riskyLocalOptions = map[string]func(string) bool{
-	"find": regexp.MustCompile(`^-(?:exec|execdir|ok|okdir)$`).MatchString,
-	"rg":   regexp.MustCompile(`^--(?:pre|hostname-bin)`).MatchString,
-	"sort": abbreviatesCompressProgram,
-	"sed":  sedRunsCode,
-	"cp":   targetsRepoCode.MatchString,
-	"mv":   targetsRepoCode.MatchString,
+var riskyLocalOptions = map[string]func(word) bool{
+	"rg": func(w word) bool {
+		return w.dynamic || regexp.MustCompile(`^--(?:pre|hostname-bin)`).MatchString(w.text)
+	},
+	"cp": targetsRepoCode, "mv": targetsRepoCode, "touch": targetsRepoCode, "mkdir": targetsRepoCode,
+	"cd": func(w word) bool { return strings.Contains(strings.ToLower(w.text), ".git") },
 }
 
-// sedRunsCode matches a sed script that executes commands: an "e" command, or an
-// s command with the "e" or "w" flag.
-func sedRunsCode(script string) bool {
-	if strings.HasPrefix(script, "e") || strings.Contains(script, ";e") || strings.Contains(script, "\ne") {
-		return true
+// targetsRepoCode is true for a path inside .git (hooks, config), in any letter case, or a
+// Go test file, which a later git or go command runs; a word the shell expands is judged by
+// whether its text mentions .git at all.
+func targetsRepoCode(w word) bool {
+	if w.dynamic {
+		return strings.Contains(strings.ToLower(w.text), ".git")
 	}
-	if len(script) < 3 || script[0] != 's' {
-		return false
-	}
-	parts := strings.Split(script[2:], string(script[1]))
-	flags := parts[len(parts)-1]
-	return len(parts) >= 3 && strings.ContainsAny(flags, "ew")
+	return repoCodePath.MatchString(w.text)
 }
 
-// abbreviatesCompressProgram matches --compress-program and the shorter forms getopt accepts.
-func abbreviatesCompressProgram(arg string) bool {
-	name, _, _ := strings.Cut(arg, "=")
-	return len(name) >= 4 && strings.HasPrefix("--compress-program", name)
-}
+var repoCodePath = regexp.MustCompile(`(?i)(?:^|/)\.git(?:/|$)|_test\.go$`)
 
 // localProgram accepts a known local program unless an option can run another program.
 // Where such options exist, a word the shell decides could be one, so it is refused too.
 func (r *reader) localProgram(name string, args []word) {
 	risky, guarded := riskyLocalOptions[name]
 	for _, a := range args {
-		if guarded && (a.dynamic || risky(a.text)) {
+		if guarded && risky(a) {
 			r.hosts.unverify()
 			return
 		}
@@ -679,7 +705,7 @@ func isHostRune(c rune) bool {
 var (
 	// localGit never contacts a remote. Any subcommand in neither list is Unverified.
 	localGit = map[string]bool{"status": true, "diff": true, "log": true, "add": true, "commit": true, "branch": true, "checkout": true, "show": true,
-		"rebase": true, "stash": true, "rev-parse": true, "merge": true, "restore": true, "tag": true, "worktree": true}
+		"stash": true, "rev-parse": true}
 	networkGit      = map[string]bool{"clone": true, "fetch": true, "pull": true, "push": true, "ls-remote": true}
 	gitOptions      = flags("q", "v", "f", "u", "n", "d", "b", "C").with(0, "quiet", "verbose", "force", "tags", "set-upstream", "all", "prune", "recursive", "single-branch", "no-tags", "bare", "mirror", "progress", "no-recurse-submodules", "rebase", "ff-only", "no-ff", "dry-run", "follow-tags", "delete")
 	gitValueOptions = map[string]bool{"--depth": true, "--branch": true, "--jobs": true, "--origin": true, "-j": true}
@@ -705,6 +731,11 @@ func (r *reader) git(args []word) {
 	case sub.dynamic:
 		r.hosts.unverify()
 	case localGit[sub.text]:
+		for _, w := range args[i+1:] {
+			if w.dynamic || w.text == "-o" || strings.HasPrefix(w.text, "--output") {
+				r.hosts.unverify() // writes the result to a path of the command's choosing
+			}
+		}
 	case networkGit[sub.text]:
 		r.gitRemotes(args[i+1:])
 	default:

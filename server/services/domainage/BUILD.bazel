@@ -36,6 +36,7 @@ go_test(
         "round5_test.go",
         "round6_test.go",
         "round7_test.go",
+        "round8_test.go",
     ],
     data = glob(["testdata/**"]),
     embed = [":domainage"],

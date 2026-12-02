@@ -44,7 +44,7 @@ no registration event #1: new=false err=look up registration date of "none.xyz":
 404 #0: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=2
 404 #1: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=2
   cached=true zero=true
-  expired: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=4
+  expired: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=3
   request GET https://rdap.org/domain/gone.xyz [Accept=application/json User-Agent=claude-squad-domain-checker/1.0]
 500 #0: new=false err=look up registration date of "err.xyz": RDAP returned HTTP 500 for err.xyz calls=1
 500 #1: new=false err=look up registration date of "err.xyz": RDAP returned HTTP 500 for err.xyz calls=1

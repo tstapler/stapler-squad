@@ -107,8 +107,8 @@ func TestExtractDomainsFromCommand_should_StaySilent_When_EveryCommandIsKnownLoc
 		`ls -la && pwd`, `cd src && go build ./... && go test ./...`, `go vet ./... ; go fmt ./...`,
 		`git status`, `git diff HEAD~1`, `git log --oneline -5`, `git add -A && git commit -m "fix"`,
 		`git branch -a`, `git checkout -b topic`, `git show HEAD`,
-		`mkdir -p out && touch out/a && cp a b && mv b c && rm c`, `cat a | head -3 | wc -l | sort | uniq`,
-		`find . -name '*.go'`, `grep -rn foo . | head`, `rg foo src`, `echo "$HOME"`, `printf '%s\n' hi`,
+		`mkdir -p out && touch out/a && cp a b && mv b c && rm c`, `cat a | head -3 | wc -l`,
+		`grep -rn foo . | head`, `rg foo src`, `echo "$HOME"`, `printf '%s\n' hi`,
 		`for f in *.go; do cat "$f"; done`, `if [ -f x ]; then echo y; fi`, `echo $(pwd)`, `(cd a && ls)`,
 		"cat <<EOF\nhello\nEOF", `echo hi > out.txt`,
 	} {
@@ -133,9 +133,9 @@ func TestExtractDomainsFromCommand_should_Ask_When_AKnownLocalProgramCanRunOther
 // so the property below does not depend on the extractor's own table.
 var localAllowlist = map[string]bool{
 	"ls": true, "cat": true, "echo": true, "pwd": true, "cd": true, "grep": true, "rg": true, "mkdir": true,
-	"touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true, "wc": true, "sort": true,
-	"uniq": true, "find": true, "go": true, "git": true, "printf": true, "true": true, "false": true,
-	"test": true, "[": true, "sed": true, "jq": true, "sleep": true, "chmod": true,
+	"touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true, "wc": true,
+	"go": true, "git": true, "printf": true, "true": true, "false": true,
+	"test": true, "[": true, "jq": true, "sleep": true, "chmod": true,
 }
 
 var knownClients = map[string]bool{

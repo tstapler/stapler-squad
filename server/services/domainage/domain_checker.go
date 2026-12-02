@@ -107,9 +107,10 @@ type DomainAgeChecker struct {
 	backoff    time.Time          // no requests before this, after a 429
 	flights    map[string]*flight // lookups in progress, one per domain
 
-	bootstrapMu   sync.Mutex
-	servedTLDs    map[string]bool // from the IANA bootstrap list; nil until read
-	bootstrapTime time.Time
+	bootstrapMu     sync.Mutex
+	servedTLDs      map[string]bool // from the IANA bootstrap list; nil until read
+	bootstrapTime   time.Time
+	bootstrapFailed time.Time // when the list last failed to load
 }
 
 // flight is one lookup in progress; everyone asking for the domain waits on it.
@@ -381,14 +382,7 @@ func (d *DomainAgeChecker) fetchAndStore(ctx context.Context, domain string) (ti
 	if wait := d.backoffRemaining(); wait > 0 {
 		return time.Time{}, fmt.Errorf("%w; not asking again for %s", errPaused, wait.Round(time.Second))
 	}
-	select {
-	case d.slots <- struct{}{}:
-		defer func() { <-d.slots }()
-	case <-ctx.Done():
-		return time.Time{}, ctx.Err() // gave up waiting for a turn: not a failure of the domain
-	}
-
-	regDate, err := fetchRDAPRegistrationDate(ctx, d.httpClient, domain)
+	regDate, err := d.fetchInSlot(ctx, domain)
 	var limited *rateLimitedError
 	switch {
 	case err == nil:
@@ -408,6 +402,18 @@ func (d *DomainAgeChecker) fetchAndStore(ctx context.Context, domain string) (ti
 		d.store(domain, domainCacheEntry{failure: err})
 		return time.Time{}, err
 	}
+}
+
+// fetchInSlot asks RDAP while holding one of the lookup slots, and releases it before any
+// other work (such as reading the bootstrap list) is done on the answer.
+func (d *DomainAgeChecker) fetchInSlot(ctx context.Context, domain string) (time.Time, error) {
+	select {
+	case d.slots <- struct{}{}:
+		defer func() { <-d.slots }()
+	case <-ctx.Done():
+		return time.Time{}, ctx.Err() // gave up waiting for a turn: not a failure of the domain
+	}
+	return fetchRDAPRegistrationDate(ctx, d.httpClient, domain)
 }
 
 func (d *DomainAgeChecker) backoffRemaining() time.Duration {
@@ -490,17 +496,30 @@ const ianaBootstrapURL = "https://data.iana.org/rdap/dns.json"
 // tldServed reports whether domain's TLD has an RDAP service. When the list cannot be
 // read it says true, so the answer is retried after the short window rather than kept.
 func (d *DomainAgeChecker) tldServed(ctx context.Context, domain string) bool {
+	tld := domain[strings.LastIndex(domain, ".")+1:]
+	d.bootstrapMu.Lock()
+	switch {
+	case d.servedTLDs != nil && d.now().Sub(d.bootstrapTime) < bootstrapTTL:
+		defer d.bootstrapMu.Unlock()
+		return d.servedTLDs[tld]
+	case !d.bootstrapFailed.IsZero() && d.now().Sub(d.bootstrapFailed) < failureTTL:
+		d.bootstrapMu.Unlock()
+		return true
+	}
+	d.bootstrapMu.Unlock()
+
+	served, err := fetchServedTLDs(ctx, d.httpClient)
 	d.bootstrapMu.Lock()
 	defer d.bootstrapMu.Unlock()
-	if d.servedTLDs == nil || d.now().Sub(d.bootstrapTime) >= bootstrapTTL {
-		served, err := fetchServedTLDs(ctx, d.httpClient)
-		if err != nil {
-			log.Debug("[DomainAgeChecker] RDAP bootstrap list unavailable", "err", err)
-			return true
+	if err != nil {
+		log.Debug("[DomainAgeChecker] RDAP bootstrap list unavailable", "err", err)
+		if ctx.Err() == nil {
+			d.bootstrapFailed = d.now()
 		}
-		d.servedTLDs, d.bootstrapTime = served, d.now()
+		return true
 	}
-	return d.servedTLDs[domain[strings.LastIndex(domain, ".")+1:]]
+	d.servedTLDs, d.bootstrapTime = served, d.now()
+	return served[tld]
 }
 
 func fetchServedTLDs(ctx context.Context, client *http.Client) (map[string]bool, error) {
@@ -533,7 +552,7 @@ func fetchServedTLDs(ctx context.Context, client *http.Client) (map[string]bool,
 	return served, nil
 }
 
-// errNoRDAPRecord is a 404, or an answer with no registration event.
+// errNoRDAPRecord is a 404 from RDAP.
 var errNoRDAPRecord = errors.New("RDAP has no registration record")
 
 // rdapDateLayouts are the forms a registration date comes in, date-only included.
