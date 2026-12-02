@@ -247,8 +247,11 @@ func TestPinPersisted_should_PinInMemoryOnlyAfterTheRepositoryAccepts(t *testing
 	assert.Empty(t, host.pinned)
 
 	store.editErr = nil
+	pinsBefore, unpinsBefore := PRPinCount("pin"), PRPinCount("unpin")
 	require.NoError(t, tr.PinPersisted(context.Background(), v.Ref, true))
 	assert.Equal(t, []domain.PRRef{v.Ref}, host.pinned)
+	assert.Equal(t, pinsBefore+1, PRPinCount("pin"), "a successful pin is counted")
+	assert.Equal(t, unpinsBefore, PRPinCount("unpin"))
 
 	assert.ErrorIs(t, tr.PinPersisted(context.Background(), view(t, 8).Ref, true), ErrPRNotAttached)
 }

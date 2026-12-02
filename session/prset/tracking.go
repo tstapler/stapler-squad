@@ -46,8 +46,8 @@ func (realPRActions) GetPRDiff(ctx context.Context, r github.RepoRef, n int) (st
 	return github.GetPRDiff(ctx, r, n)
 }
 
-// SetActionClient replaces the GitHub client the PR actions use. Call it before
-// the instance serves requests.
+// SetActionClient replaces the GitHub client the PR actions use. It takes no lock: call it before
+// the instance serves requests (wiring and tests only).
 func (t Tracker) SetActionClient(c ActionClient) { t.state.actions = c }
 
 func (t Tracker) actionClient() ActionClient {

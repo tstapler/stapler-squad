@@ -22,7 +22,7 @@ Checked with `ls -d` against this PR's base, `origin/main` (2026-11-20). "Embedd
 | Leaf | Holds | Notes |
 |---|---|---|
 | `session/webhookstore`, `guidancestore`, `wakestore`, `markerstore`, `shellstore`, `projectstore`, `rulestore`, `analyticsstore`, `instancestore`, `credentialstore` | one persistence store each (`instancestore.Instances`: instance create, read, update, delete; `credentialstore.Credentials`: integration-credential issue, authenticate, revoke) | embedded |
-| `session/sessionpr` | pull-request rows (`PRStore`) | embedded; its depguard row allows `github` and `session/instance` |
+| `session/sessionpr` | pull-request rows (`PRStore`) | embedded; its depguard row allows `github` and `session/prset` |
 | `session/backlogstore` | backlog item, source, activity and status-event persistence (30 non-test files) | embedded; owns the status writers (ADR-007 D1) |
 | `session/flowstore` | flow reader | not embedded by design |
 | `session/stagecfg`, `session/workflowengine` | stage, gate, workflow and pipeline-mode repositories; the workflow engine | consumed through narrow interfaces |
