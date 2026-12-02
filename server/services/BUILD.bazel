@@ -484,6 +484,7 @@ go_test(
         "//session/scanqueue:go_sources",
         "//session/scanstate:go_sources",
         "//session/scrollback:go_sources",
+        "//session/scrollfwd:go_sources",
         "//session/search:go_sources",
         "//session/sendkeysguard:go_sources",
         "//session/sessionevents:go_sources",

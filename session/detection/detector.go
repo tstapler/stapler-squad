@@ -9,11 +9,12 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/ansi"
 	"github.com/tstapler/stapler-squad/session/detection/binaries"
 	"github.com/tstapler/stapler-squad/session/detection/dtypes"
-	"gopkg.in/yaml.v3"
 )
 
 // autoModeFooterRegex matches Claude Code's persistent auto-mode footer bar, e.g.
@@ -103,6 +104,11 @@ const (
 	// approaching-threshold indicator, which is StatusExecuting).
 	StatusCompacting
 )
+
+// IsIdleStatus reports whether s is an idle-equivalent status: the session is waiting for input.
+func IsIdleStatus(s DetectedStatus) bool {
+	return s == StatusIdle || s == StatusReady || s == StatusSuccess
+}
 
 // StatusPattern represents a regex pattern for detecting a specific status.
 // This is a type alias for dtypes.StatusPattern to avoid import cycles while

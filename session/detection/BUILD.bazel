@@ -52,6 +52,7 @@ go_test(
         "detector_snapshot_test.go",
         "detector_test.go",
         "event_sink_test.go",
+        "idle_status_test.go",
         "idle_test.go",
         "input_required_test.go",
         "normalizer_test.go",

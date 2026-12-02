@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/scrollfwd"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 )
@@ -116,7 +117,7 @@ func TestForwardScroll_should_SendKeySequencesInOrderAndReturnDelivered_When_Gat
 	fakePM := &fakeScrollForwardProcessManager{captureSeq: []string{"settled", "settled"}}
 	inst := newForwardScrollTestInstance(t, fakePM)
 
-	outcome, blockedReason, content, err := inst.ForwardScroll(context.Background(), 1, nil)
+	outcome, blockedReason, content, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll() returned unexpected error: %v", err)
 	}
@@ -134,8 +135,8 @@ func TestForwardScroll_should_SendKeySequencesInOrderAndReturnDelivered_When_Gat
 	if len(sent) != 1 {
 		t.Fatalf("expected exactly one SendInputViaControlMode call (ClaudeScrollAdapter's single-element KeySequences), got %d", len(sent))
 	}
-	if string(sent[0]) != string(pageUpBytes) {
-		t.Fatalf("sent[0] = %x, want PageUp bytes %x", sent[0], pageUpBytes)
+	if string(sent[0]) != "\x1b[5~" {
+		t.Fatalf("sent[0] = %x, want PageUp bytes ESC [ 5 ~", sent[0])
 	}
 }
 
@@ -143,7 +144,7 @@ func TestForwardScroll_should_ReturnBlockedWithoutPTYWrite_When_AppScrollGateFai
 	fakePM := &fakeScrollForwardProcessManager{}
 	inst := newForwardScrollTestInstance(t, fakePM)
 
-	outcome, blockedReason, content, err := inst.ForwardScroll(context.Background(), 2, nil)
+	outcome, blockedReason, content, err := inst.Scroll().ForwardScroll(context.Background(), 2, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll() returned unexpected error: %v", err)
 	}
@@ -171,7 +172,7 @@ func TestForwardScroll_should_ReturnBlockedWithoutPTYWrite_When_AppScrollGateFai
 // subscriberCount it already has, rather than widening that shared string.
 func TestForwardScroll_should_ReturnDistinctBlockedReason_When_SubscriberCountIsNegativeVsGreaterThanOne(t *testing.T) {
 	legacySentinelInst := newForwardScrollTestInstance(t, &fakeScrollForwardProcessManager{})
-	_, legacyReason, _, err := legacySentinelInst.ForwardScroll(context.Background(), -1, nil)
+	_, legacyReason, _, err := legacySentinelInst.Scroll().ForwardScroll(context.Background(), -1, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll(-1) returned unexpected error: %v", err)
 	}
@@ -180,7 +181,7 @@ func TestForwardScroll_should_ReturnDistinctBlockedReason_When_SubscriberCountIs
 	}
 
 	multiViewerInst := newForwardScrollTestInstance(t, &fakeScrollForwardProcessManager{})
-	_, multiReason, _, err := multiViewerInst.ForwardScroll(context.Background(), 2, nil)
+	_, multiReason, _, err := multiViewerInst.Scroll().ForwardScroll(context.Background(), 2, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll(2) returned unexpected error: %v", err)
 	}
@@ -207,7 +208,7 @@ func TestForwardScroll_should_ReturnBlockedLeaseContention_When_CalledConcurrent
 
 	first := startBlockedFirstForwardScroll(t, inst, captureStarted)
 
-	_, blockedReason, content, err := inst.ForwardScroll(context.Background(), 1, nil)
+	_, blockedReason, content, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 	close(releaseCapture)
 	first.wg.Wait()
 
@@ -246,7 +247,7 @@ func startBlockedFirstForwardScroll(t *testing.T, inst *Instance, captureStarted
 	result.wg.Add(1)
 	go func() {
 		defer result.wg.Done()
-		result.outcome, _, _, result.err = inst.ForwardScroll(context.Background(), 1, nil)
+		result.outcome, _, _, result.err = inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 	}()
 
 	select {
@@ -285,7 +286,7 @@ func TestForwardScroll_should_ReleaseLeaseAndAttachBarrier_When_SendInputViaCont
 	hub := streamhub.NewStreamHub(t.Name(), nil, streamhub.WithTeardownGrace(time.Hour))
 	defer hub.ForceTeardown()
 
-	outcome, blockedReason, content, err := inst.ForwardScroll(context.Background(), 1, hub)
+	outcome, blockedReason, content, err := inst.Scroll().ForwardScroll(context.Background(), 1, hub)
 	if err == nil {
 		t.Fatalf("ForwardScroll() returned nil error, want the forced send error")
 	}
@@ -310,7 +311,7 @@ func TestForwardScroll_should_ReleaseLeaseAndAttachBarrier_When_WaitForRedrawQui
 	hub := streamhub.NewStreamHub(t.Name(), nil, streamhub.WithTeardownGrace(time.Hour))
 	defer hub.ForceTeardown()
 
-	outcome, blockedReason, content, err := inst.ForwardScroll(context.Background(), 1, hub)
+	outcome, blockedReason, content, err := inst.Scroll().ForwardScroll(context.Background(), 1, hub)
 	if err == nil {
 		t.Fatalf("ForwardScroll() returned nil error, want the forced capture error")
 	}
@@ -332,10 +333,9 @@ func TestForwardScroll_should_ReleaseLeaseAndAttachBarrier_When_WaitForRedrawQui
 func assertLeaseAndBarrierReleased(t *testing.T, inst *Instance, hub *streamhub.StreamHub) {
 	t.Helper()
 
-	if !inst.scrollLease.tryAcquire() {
-		t.Fatalf("scrollLease still held after ForwardScroll returned an error")
+	if _, reason, _, _ := inst.Scroll().ForwardScroll(context.Background(), 1, nil); reason == sessionv1.ScrollBlockedReason_LEASE_CONTENTION {
+		t.Fatalf("scroll lease still held after ForwardScroll returned an error")
 	}
-	inst.scrollLease.release()
 
 	attachReturned := make(chan streamhub.SubscriberID, 1)
 	go func() {
@@ -346,99 +346,6 @@ func assertLeaseAndBarrierReleased(t *testing.T, inst *Instance, hub *streamhub.
 	case <-attachReturned:
 	case <-time.After(time.Second):
 		t.Fatalf("hub.AttachSubscriber blocked after ForwardScroll returned an error -- ScrollForwardAttachBarrier was not released")
-	}
-}
-
-func TestWaitForRedrawQuiescence_should_ReturnSettledContent_When_TwoConsecutivePollsMatch(t *testing.T) {
-	seq := []string{"partial-a", "partial-b", "settled", "settled"}
-	idx := 0
-	paneContent := func() (string, error) {
-		v := seq[idx]
-		if idx < len(seq)-1 {
-			idx++
-		}
-		return v, nil
-	}
-
-	start := time.Now()
-	content, deadlineExceeded, err := waitForRedrawQuiescence(context.Background(), paneContent, 10*time.Millisecond, 2*time.Second)
-	elapsed := time.Since(start)
-
-	if err != nil {
-		t.Fatalf("waitForRedrawQuiescence() returned unexpected error: %v", err)
-	}
-	if deadlineExceeded {
-		t.Fatalf("deadlineExceeded = true, want false")
-	}
-	if content != "settled" {
-		t.Fatalf("content = %q, want %q", content, "settled")
-	}
-	if elapsed >= 2*time.Second {
-		t.Fatalf("waitForRedrawQuiescence waited out the full deadline (%v) instead of returning once polls matched", elapsed)
-	}
-}
-
-func TestWaitForRedrawQuiescence_should_ReturnErrorImmediately_When_PaneContentPollFails(t *testing.T) {
-	pollErr := errors.New("fake: pane content poll failed")
-	calls := 0
-	paneContent := func() (string, error) {
-		calls++
-		return "", pollErr
-	}
-
-	_, deadlineExceeded, err := waitForRedrawQuiescence(context.Background(), paneContent, 10*time.Millisecond, time.Second)
-	if err == nil {
-		t.Fatalf("waitForRedrawQuiescence() returned nil error, want the forced poll error")
-	}
-	if !errors.Is(err, pollErr) {
-		t.Fatalf("waitForRedrawQuiescence() error = %v, want it to wrap %v", err, pollErr)
-	}
-	if deadlineExceeded {
-		t.Fatalf("deadlineExceeded = true, want false (a poll error is not a deadline-exceeded case)")
-	}
-	if calls != 1 {
-		t.Fatalf("paneContent was called %d times, want exactly 1 (no retry on error)", calls)
-	}
-}
-
-func TestWaitForRedrawQuiescence_should_ReturnLastSeenContentWithDeadlineExceeded_When_ContentNeverStabilizes(t *testing.T) {
-	call := 0
-	paneContent := func() (string, error) {
-		call++
-		return "content-" + time.Now().String() + "-" + string(rune('a'+call%26)), nil
-	}
-
-	content, deadlineExceeded, err := waitForRedrawQuiescence(context.Background(), paneContent, 20*time.Millisecond, 150*time.Millisecond)
-	if err != nil {
-		t.Fatalf("waitForRedrawQuiescence() returned unexpected error: %v", err)
-	}
-	if !deadlineExceeded {
-		t.Fatalf("deadlineExceeded = false, want true")
-	}
-	if content == "" {
-		t.Fatalf("content = %q, want the last-seen (non-empty) content, not an empty capture", content)
-	}
-}
-
-func TestForwardScroll_should_CaptureViaNativeScrollbackDelegate_When_AdapterDeclaresThatMode(t *testing.T) {
-	fakePM := &fakeScrollForwardProcessManager{scrollbackContent: "native scrollback dump"}
-	inst := newForwardScrollTestInstance(t, fakePM)
-
-	outcome, blockedReason, content, err := inst.captureViaNativeScrollbackDelegate()
-	if err != nil {
-		t.Fatalf("captureViaNativeScrollbackDelegate() returned unexpected error: %v", err)
-	}
-	if outcome != sessionv1.ScrollForwardOutcome_DELIVERED {
-		t.Fatalf("outcome = %v, want DELIVERED", outcome)
-	}
-	if blockedReason != sessionv1.ScrollBlockedReason_SCROLL_BLOCKED_REASON_UNSPECIFIED {
-		t.Fatalf("blockedReason = %v, want unspecified", blockedReason)
-	}
-	if string(content) != "native scrollback dump" {
-		t.Fatalf("content = %q, want %q", content, "native scrollback dump")
-	}
-	if len(fakePM.scrollbackCalls) != 1 {
-		t.Fatalf("expected exactly one CapturePaneContentWithOptions call, got %d", len(fakePM.scrollbackCalls))
 	}
 }
 
@@ -481,7 +388,7 @@ func (fakeResizeCapableController) UnsubscribeControlModeUpdates(string) {}
 // is still blocked mid-capture, then asserts ForwardScroll surfaces this as
 // an error (which the caller, scrollbackResultForRequest, already treats the
 // same as any other gate miss -- falling back to tmux-native scrollback --
-// see errScrollForwardResizeRaced's doc comment) instead of silently
+// see scrollfwd.ErrScrollForwardResizeRaced's doc comment) instead of silently
 // trusting a possibly pane-reflowed DELIVERED/AT_TOP diff.
 func TestForwardScroll_should_DiscardOutcomeWithError_When_ResizeRacesCaptureWindow(t *testing.T) {
 	captureStarted := make(chan struct{})
@@ -510,7 +417,7 @@ func TestForwardScroll_should_DiscardOutcomeWithError_When_ResizeRacesCaptureWin
 	var err error
 	go func() {
 		defer close(forwardDone)
-		outcome, blockedReason, content, err = inst.ForwardScroll(context.Background(), 1, hub)
+		outcome, blockedReason, content, err = inst.Scroll().ForwardScroll(context.Background(), 1, hub)
 	}()
 
 	select {
@@ -540,8 +447,8 @@ func TestForwardScroll_should_DiscardOutcomeWithError_When_ResizeRacesCaptureWin
 	if err == nil {
 		t.Fatalf("ForwardScroll() returned nil error, want an error discarding the resize-raced outcome")
 	}
-	if !errors.Is(err, errScrollForwardResizeRaced) {
-		t.Fatalf("ForwardScroll() error = %v, want it to wrap errScrollForwardResizeRaced", err)
+	if !errors.Is(err, scrollfwd.ErrScrollForwardResizeRaced) {
+		t.Fatalf("ForwardScroll() error = %v, want it to wrap scrollfwd.ErrScrollForwardResizeRaced", err)
 	}
 	if outcome != 0 || blockedReason != 0 || content != nil {
 		t.Fatalf("ForwardScroll() on resize-raced path = (%v, %v, %v), want all zero values", outcome, blockedReason, content)
