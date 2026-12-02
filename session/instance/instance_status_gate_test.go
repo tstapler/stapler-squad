@@ -30,6 +30,10 @@ func (p recordingIOPM) CapturePaneContent() (string, error) {
 	p.calls["CapturePaneContent"]++
 	return "", nil
 }
+func (p recordingIOPM) CapturePaneContentRaw() (string, error) {
+	p.calls["CapturePaneContentRaw"]++
+	return "", nil
+}
 func (p recordingIOPM) SetDetachedSize(int, int, string) error {
 	p.calls["SetDetachedSize"]++
 	return nil
@@ -52,15 +56,15 @@ func TestInstanceIOGates_should_FollowStatus_When_OlderSnapshotStoredLast(t *tes
 		"SendKeys":  {"SendKeys", func(i *Instance) error { return i.SendKeys("x") }},
 		"SendKeysN": {"SendKeys", func(i *Instance) error { _, err := i.SendKeysN("x"); return err }},
 		"SendInputViaControlMode": {"SendInputViaControlMode", func(i *Instance) error {
-			return i.SendInputViaControlMode(context.Background(), []byte("x"))
+			return i.Terminal().SendInputViaControlMode(context.Background(), []byte("x"))
 		}},
 		"CapturePaneContent": {"CapturePaneContent", func(i *Instance) error { _, err := i.CapturePaneContent(); return err }},
 		"CapturePaneContentPriority": {"CapturePaneContent", func(i *Instance) error {
-			_, err := i.CapturePaneContentPriority()
+			_, err := i.Terminal().CapturePaneContentPriority()
 			return err
 		}},
-		"SetWindowSize":  {"SetWindowSize", func(i *Instance) error { return i.SetWindowSize(80, 24) }},
-		"SetPreviewSize": {"SetDetachedSize", func(i *Instance) error { return i.SetPreviewSize(80, 24) }},
+		"SetWindowSize":  {"SetWindowSize", func(i *Instance) error { return i.Terminal().SetWindowSize(80, 24) }},
+		"SetPreviewSize": {"SetDetachedSize", func(i *Instance) error { return i.Terminal().SetPreviewSize(80, 24) }},
 		"HasUpdated":     {"HasUpdated", func(i *Instance) error { i.HasUpdated(); return nil }},
 	}
 	for name, gate := range gates {
@@ -79,11 +83,12 @@ func TestInstanceStatusQueries_should_FollowStatus_When_OlderSnapshotStoredLast(
 	t.Parallel()
 	inst := newStaleSnapshotInstance(t, recordingIOPM{calls: map[string]int{}}, domain.Paused, domain.Active)
 
-	assert.True(t, inst.TmuxAlive())
-	assert.True(t, inst.terminalScreenReady())
-	assert.False(t, inst.PreviewBlocked())
+	assert.True(t, inst.Terminal().TmuxAlive())
+	_, err := inst.Terminal().CapturePaneContentRaw()
+	assert.NoError(t, err, "the screen gate must let the capture through")
+	assert.False(t, inst.Terminal().PreviewBlocked())
 	assert.Equal(t, "●", inst.GetStatusIconForType())
-	_, err := inst.RepoName()
+	_, err = inst.RepoName()
 	assert.ErrorContains(t, err, "gitWorktree is nil", "must get past the paused gate")
 }
 

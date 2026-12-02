@@ -56,7 +56,7 @@ const ProgramCLIFlagProbeGatedMethod = "ProbeProgram"
 // this package (server/services already imports github, so the reverse would
 // be a cycle), so github/http_client.go duplicates this same string literal
 // under its own constant of the same name rather than importing it — mirrors
-// session/instance_tmux.go's terminalResyncExecGateFastLaneFlagName
+// session/pane/capture.go's terminalResyncExecGateFastLaneFlagName
 // precedent. Keep both constants' values in sync if this flag is ever
 // renamed.
 const GithubPriorityAdmissionFlagName = "github:priority-admission-control"

@@ -140,10 +140,14 @@ func (s *ClassifierService) UpdateTaggingClassifierConfig(
 			fmt.Errorf("%d fallback models exceeds the limit of %d", len(fallbacks), maxTaggingClassifierFallbacks))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 	cfg.TaggingClassifier.Model = model
 	cfg.TaggingClassifier.FallbackModels = fallbacks
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("save tagging classifier config: %w", err))
 	}
 	// Env overrides win over the saved config, so the poller and response report the

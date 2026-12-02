@@ -243,7 +243,7 @@ func (s *SessionService) findConfirmedLiveInstance(sessionUUID string) *instance
 	if err != nil {
 		return nil
 	}
-	if !shadow.IsLiveOrStoredSessionLive() {
+	if !shadow.Terminal().IsLiveOrStoredSessionLive() {
 		return nil
 	}
 	log.Warn("findConfirmedLiveInstance: session missing from live poller map but tmux/process truth check confirms it is still alive", "uuid", sessionUUID)
@@ -305,10 +305,10 @@ func (s *SessionService) OtherLiveSessionInsideWorktree(excludeUUID, worktreePat
 	}
 	for _, inst := range s.ReviewQueuePoller.GetInstances() {
 		// Not IsLiveOrStoredSessionLive: a pane-less view has no cwd to compare, so its probe is a wasted RPC.
-		if inst == nil || inst.UUID == excludeUUID || !inst.IsBackendProcessAlive() {
+		if inst == nil || inst.UUID == excludeUUID || !inst.Terminal().IsBackendProcessAlive() {
 			continue
 		}
-		cwd, cwdErr := inst.GetCurrentWorkingDirectory()
+		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
 		if cwdErr != nil || cwd == "" {
 			continue
 		}
@@ -354,13 +354,13 @@ func (s *SessionService) ConversationOwnedByOtherLiveSession(q conversationOwner
 	}
 	for _, inst := range s.ReviewQueuePoller.GetInstances() {
 		// Not IsLiveOrStoredSessionLive: the cwd check below needs a live pane, which a pane-less view lacks.
-		if inst == nil || inst.UUID == q.selfUUID || !inst.IsBackendProcessAlive() {
+		if inst == nil || inst.UUID == q.selfUUID || !inst.Terminal().IsBackendProcessAlive() {
 			continue
 		}
 		if inst.GetClaudeConversationUUID() != q.conversationUUID {
 			continue
 		}
-		cwd, cwdErr := inst.GetCurrentWorkingDirectory()
+		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
 		if cwdErr != nil || cwd == "" {
 			continue
 		}

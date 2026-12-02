@@ -108,6 +108,12 @@ session/pisession !session/instance
 session/launch !server
 session/launch !github
 session/launch !session/instance
+session/pane !server
+session/pane !github
+session/pane !session/instance
+session/scrollfwd !server
+session/scrollfwd !github
+session/scrollfwd !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server

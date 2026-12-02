@@ -204,11 +204,11 @@ func parseWindowActivity(out []byte) map[string]time.Time {
 // stopped, hibernated, not started) always goes through PreviewContext so it gets its "" and the
 // gate forgets any cached content.
 func driverPreview(ctx context.Context, gate *paneActivityGate, inst *instance.Instance) (string, error) {
-	if inst.PreviewBlocked() {
+	if inst.Terminal().PreviewBlocked() {
 		gate.reset()
-		return inst.PreviewContext(ctx)
+		return inst.Terminal().PreviewContext(ctx)
 	}
-	return gate.preview(ctx, inst.GetTmuxSessionName(), inst.PreviewContext)
+	return gate.preview(ctx, inst.GetTmuxSessionName(), inst.Terminal().PreviewContext)
 }
 
 // NewDriverPreview returns inst's per-tick gated preview source for a session driver. The gate is

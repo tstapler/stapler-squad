@@ -35,10 +35,10 @@ func TestIsBackendProcessAlive_UsesNoCacheCheck_UnlikeTmuxAlive(t *testing.T) {
 	// started deliberately left false: TmuxAlive() would report false here,
 	// but IsBackendProcessAlive() must not gate on it.
 
-	if !inst.IsBackendProcessAlive() {
+	if !inst.Terminal().IsBackendProcessAlive() {
 		t.Error("IsBackendProcessAlive() = false, want true (must use the no-cache check, and must not gate on Status/started like TmuxAlive())")
 	}
-	if inst.TmuxAlive() {
+	if inst.Terminal().TmuxAlive() {
 		t.Error("test setup invalid: TmuxAlive() should be false here (started==false) to prove the two diverge")
 	}
 }
@@ -58,7 +58,7 @@ func TestIsBackendProcessAlive_ColdStart_HasSessionFalse(t *testing.T) {
 		Status: domain.Creating,
 	}).WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
-	if inst.IsBackendProcessAlive() {
+	if inst.Terminal().IsBackendProcessAlive() {
 		t.Error("IsBackendProcessAlive() = true, want false when HasSession() is false (no backend session object exists yet)")
 	}
 }
@@ -161,6 +161,6 @@ func TestInstance_CanFallBackToTmuxSendKeys_OnlyForATmuxBackend(t *testing.T) {
 	tmuxInst := (&instance.Instance{Title: "t"}).WithProcessManagerForTest(procbackend.NewTmuxBackend(&procbackend.TmuxProcessManager{}))
 	tymuxInst := (&instance.Instance{Title: "t"}).WithProcessManagerForTest(procbackend.NewTymuxBackend(nil))
 
-	assert.True(t, tmuxInst.CanFallBackToTmuxSendKeys())
-	assert.False(t, tymuxInst.CanFallBackToTmuxSendKeys())
+	assert.True(t, tmuxInst.Terminal().CanFallBackToTmuxSendKeys())
+	assert.False(t, tymuxInst.Terminal().CanFallBackToTmuxSendKeys())
 }

@@ -31,7 +31,7 @@ func (w *SessionWaiter) WaitForTmuxAlive() error {
 	config.Description = fmt.Sprintf("session '%s' tmux to be alive", w.getSessionTitle())
 
 	return WaitForCondition(func() bool {
-		return w.instance.TmuxAlive()
+		return w.instance.Terminal().TmuxAlive()
 	}, config)
 }
 
@@ -107,7 +107,7 @@ func (w *SessionWaiter) WaitForFullyReadyWithTimeout(config WaitConfig) error {
 	// Wait for tmux to be alive
 	aliveConfig := config
 	aliveConfig.Description = fmt.Sprintf("session '%s' tmux to be alive", w.getSessionTitle())
-	if err := WaitForCondition(func() bool { return w.instance.TmuxAlive() }, aliveConfig); err != nil {
+	if err := WaitForCondition(func() bool { return w.instance.Terminal().TmuxAlive() }, aliveConfig); err != nil {
 		return fmt.Errorf("tmux never became alive: %v", err)
 	}
 

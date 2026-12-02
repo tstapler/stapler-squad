@@ -33,7 +33,7 @@ func RunDaemon(cfg *config.Config) error {
 		return fmt.Errorf("failed to initialize storage: %w", err)
 	}
 
-	instances, err := storage.LoadInstances()
+	instances, err := storage.LoadInstances() //nolint:forbidigo // the daemon owns every instance and must hydrate them all
 	if err != nil {
 		return fmt.Errorf("failed to load instances: %w", err)
 	}
@@ -72,7 +72,7 @@ func RunDaemon(cfg *config.Config) error {
 				// We only store started instances, but check anyway.
 				if instance.Started() && !instance.Paused() {
 					if _, hasPrompt := instance.HasUpdated(); hasPrompt {
-						instance.TapEnter()
+						instance.Terminal().TapEnter()
 						if err := instance.UpdateDiffStats(); err != nil {
 							if everyN.ShouldLog() {
 								log.Warn("could not update diff stats", "session", instance.Title, "err", err)
@@ -288,7 +288,7 @@ func detectAndAddNewSessions(currentInstances *[]*instance.Instance, storage *se
 	// State refreshing is now handled automatically in GetInstances()
 
 	// Load the latest instances from the refreshed state
-	newlyLoadedInstances, err := storage.LoadInstances()
+	newlyLoadedInstances, err := storage.LoadInstances() //nolint:forbidigo // the daemon owns every instance and must hydrate them all
 	if err != nil {
 		return fmt.Errorf("failed to load instances from state: %w", err)
 	}

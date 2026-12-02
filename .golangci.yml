@@ -486,6 +486,45 @@ linters:
             - github.com/tstapler/stapler-squad/session/launchcmd$
             - github.com/tstapler/stapler-squad/session/programkind$
             - github.com/tstapler/stapler-squad/session/writelease$
+        # session/pane is one session's terminal surface over a Host port; it never imports session,
+        # session/instance or server.
+        isolate_pane:
+          list-mode: strict
+          files:
+            - "**/session/pane/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/creack/pty$
+            - github.com/tstapler/stapler-squad/config$
+            - github.com/tstapler/stapler-squad/internal/qos$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/proccontract$
+            - github.com/tstapler/stapler-squad/session/sshtransport$
+            - github.com/tstapler/stapler-squad/session/streamhub$
+            - github.com/tstapler/stapler-squad/session/tmux$
+            - github.com/tstapler/stapler-squad/session/tymux$
+            - github.com/tstapler/stapler-squad/session/writelease$
+        # session/scrollfwd forwards a viewer's scroll gesture into the session's own CLI over a Host
+        # port; it never imports session, session/instance or server.
+        isolate_scrollfwd:
+          list-mode: strict
+          files:
+            - "**/session/scrollfwd/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/streamhub$
+            - github.com/tstapler/stapler-squad/telemetry$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -519,7 +558,7 @@ linters:
             - $gostd
             - github.com/creack/pty
             - golang.org/x/crypto/ssh
-            - golang.org/x/sync/singleflight
+            - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.
@@ -1021,6 +1060,7 @@ linters:
             - github.com/google/uuid
             - google.golang.org/protobuf/types/known/timestamppb
             - gopkg.in/yaml.v3
+            - github.com/tstapler/stapler-squad/config$
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier
@@ -1601,6 +1641,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/writelease$
+            - github.com/tstapler/stapler-squad/session/ptyio$
             - github.com/tstapler/stapler-squad/session/markerstore$
             - github.com/tstapler/stapler-squad/session/sshremote$
             - github.com/tstapler/stapler-squad/session/statusmgr$
@@ -2096,7 +2137,8 @@ linters:
           msg: "use exec.CommandContext with context.WithTimeout; raw exec.Command can hang indefinitely"
         - pattern: 'log\.(InfoLog|WarningLog|ErrorLog|DebugLog)\.Printf'
           msg: "use slog.InfoContext(ctx, ...) in new code; legacy log.XxxLog.Printf is being migrated"
-        - pattern: '^LoadInstances$'
+        # analyze-types is off, so the pattern sees source text: a selector call reads `storage.LoadInstances`.
+        - pattern: '(^|\.)LoadInstances$'
           msg: "LoadInstances() re-hydrates all sessions from disk and spawns PTY/tmux subprocesses — use FindLiveInstance fast path instead (see PerfFix-1)"
         - pattern: 'ent\.IsNotFound'
           msg: "use errors.Is(err, session.ErrNotFound) in server/services — wrap ent errors at the storage layer"
