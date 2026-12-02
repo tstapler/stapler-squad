@@ -452,7 +452,7 @@ func TestPTYDiscovery_Stop_JoinsMonitorLoop(t *testing.T) {
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(lister.releaseCh) }) })
 
-	pd := NewPTYDiscoveryWithConfig(instance.PTYDiscoveryConfig{DiscoveryInterval: time.Millisecond}, WithSessionLister(lister))
+	pd := NewPTYDiscoveryWithConfig(PTYDiscoveryConfig{DiscoveryInterval: time.Millisecond}, WithSessionLister(lister))
 	pd.Start()
 
 	// Block until monitorLoop's initial Refresh() call reaches

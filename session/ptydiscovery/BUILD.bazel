@@ -3,7 +3,10 @@ load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "ptydiscovery",
-    srcs = ["pty_discovery.go"],
+    srcs = [
+        "discovery_config.go",
+        "pty_discovery.go",
+    ],
     importpath = "github.com/tstapler/stapler-squad/session/ptydiscovery",
     visibility = ["//visibility:public"],
     deps = [
@@ -27,6 +30,7 @@ alias(
 go_test(
     name = "ptydiscovery_test",
     srcs = [
+        "discovery_config_test.go",
         "pty_discovery_process_test.go",
         "pty_discovery_stopped_unix_test.go",
         "pty_discovery_test.go",

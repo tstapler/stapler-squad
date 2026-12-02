@@ -182,7 +182,7 @@ func (e *ExternalSessionDiscovery) handleNewSession(discovered *mux.DiscoveredSe
 			TmuxSessionName: discovered.Metadata.TmuxSession, // For unified tmux control
 		},
 		// Use mux permissions which enable destroy (unified architecture)
-		Permissions: instance.GetMuxExternalPermissions(),
+		Permissions: domain.GetMuxExternalPermissions(),
 	})
 
 	// Initialize the process manager for external instances. An unrecognized

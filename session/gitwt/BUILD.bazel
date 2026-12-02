@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "gitwt",
     srcs = [
+        "diffstats.go",
         "manager.go",
         "provision.go",
         "watcher.go",
@@ -47,6 +48,7 @@ alias(
 go_test(
     name = "gitwt_test",
     srcs = [
+        "diffstats_test.go",
         "manager_diffstatsfresh_test.go",
         "manager_test.go",
         "provision_test.go",
@@ -61,6 +63,7 @@ go_test(
         "//session/domain",
         "//session/git",
         "//session/git/backend",
+        "//session/internal/sessiontest",
         "//session/tmux",
         "@com_github_go_git_go_git_v5//:go-git",
         "@com_github_go_git_go_git_v5//plumbing/object",

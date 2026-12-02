@@ -263,9 +263,9 @@ type PTYDiscovery struct {
 	stopOnce      sync.Once
 	monitorWG     sync.WaitGroup // tracks monitorLoop, joined by Stop()
 	refreshRate   time.Duration
-	config        instance.PTYDiscoveryConfig // Discovery configuration
-	sessionLister tmux.SessionLister          // nil = use exec fallback
-	refreshing    atomic.Bool                 // true while a Refresh() from monitorLoop is in flight
+	config        PTYDiscoveryConfig // Discovery configuration
+	sessionLister tmux.SessionLister // nil = use exec fallback
+	refreshing    atomic.Bool        // true while a Refresh() from monitorLoop is in flight
 }
 
 // NewPTYDiscovery creates a new PTY discovery service with default configuration.
@@ -276,7 +276,7 @@ func NewPTYDiscovery(opts ...PTYDiscoveryOption) *PTYDiscovery {
 		sessionMap:  make(map[string]*instance.Instance),
 		stopCh:      make(chan struct{}),
 		refreshRate: 5 * time.Second,
-		config:      instance.DefaultPTYDiscoveryConfig(),
+		config:      DefaultPTYDiscoveryConfig(),
 	}
 	for _, opt := range opts {
 		opt(pd)
@@ -294,7 +294,7 @@ func NewPTYDiscovery(opts ...PTYDiscoveryOption) *PTYDiscovery {
 
 // NewPTYDiscoveryWithConfig creates a new PTY discovery service with custom configuration.
 // Optional PTYDiscoveryOption values are applied after initialization.
-func NewPTYDiscoveryWithConfig(config instance.PTYDiscoveryConfig, opts ...PTYDiscoveryOption) *PTYDiscovery {
+func NewPTYDiscoveryWithConfig(config PTYDiscoveryConfig, opts ...PTYDiscoveryOption) *PTYDiscovery {
 	pd := &PTYDiscovery{
 		connections: make([]*PTYConnection, 0),
 		sessionMap:  make(map[string]*instance.Instance),

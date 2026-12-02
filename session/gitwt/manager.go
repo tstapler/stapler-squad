@@ -33,6 +33,9 @@ type Manager struct {
 	dirBaseSHA      string
 	hasCommitsAhead bool
 
+	// computeDiff replaces ComputeDiffIfReady in tests so a failing git diff can be simulated.
+	computeDiff func() (*git.DiffStats, bool)
+
 	// lastRequestedAt is the last time either GetSessionDiff or GetVCSStatus
 	// actually asked for this worktree's state (hit or miss) -- see
 	// hasRecentActivity/touchRequestedAt.

@@ -215,3 +215,22 @@ type Workspace struct {
 	// share an ExistingDir without being in the same place, so never compare it.
 	ExistingDir string
 }
+
+// GetMuxExternalPermissions returns permissions for mux-enabled external instances.
+// Mux instances support full bidirectional terminal access and can be destroyed
+// since they're explicitly opted-in by launching through ssq-mux with tmux session.
+func GetMuxExternalPermissions() InstancePermissions {
+	return InstancePermissions{
+		CanView:        true,
+		CanAttach:      true,
+		CanSendCommand: true,
+		CanPause:       false, // Can't pause external process
+		CanResume:      false, // Can't resume external process
+		CanDestroy:     true,  // Can kill tmux session (unified architecture)
+		CanModifyGit:   false, // No git worktree management
+		CanAddToQueue:  true,  // Can add to review queue for approvals
+		RequiresConfirmation: map[string]bool{
+			"destroy": true, // Require confirmation for killing external sessions
+		},
+	}
+}
