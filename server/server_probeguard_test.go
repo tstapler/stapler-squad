@@ -327,6 +327,7 @@ func TestLocalWriteGuard_ShouldKeepProbeProgramByteForByteAndListOnlyRegisteredP
 		writeFileProcedurePath:   middleware.ProfileRebinding,
 
 		"/api" + sessionv1connect.SessionServiceContinueTCCEnrichmentProcedure: middleware.ProfileRebinding,
+		"/api" + sessionv1connect.SessionServiceUpdateClaudeConfigProcedure:    middleware.ProfileRebinding,
 		"/api" + sessionv1connect.SessionServiceRestartTmuxServerProcedure:     middleware.ProfileRebinding,
 		"/api" + sessionv1connect.SessionServiceInstallHooksProcedure:          middleware.ProfileRebinding,
 	}

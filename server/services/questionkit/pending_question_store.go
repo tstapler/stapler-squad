@@ -18,6 +18,10 @@ const (
 	pendingQuestionMaxTotal      = 256
 	pendingQuestionMaxPerSession = 8
 	pendingQuestionTTL           = 30 * time.Minute // INFERRED
+	// ClaimTTL bounds a claim whose holder never settled it. A holder must give up
+	// well before it (see qareply's attempt deadline), or a second writer could
+	// claim the question while the first is still typing. INFERRED.
+	ClaimTTL = 5 * time.Minute
 	// pendingParallelWindow bounds how far apart two questions may be and still
 	// count as asked in the same turn. INFERRED: parallel tool-call hooks fire together.
 	pendingParallelWindow        = 30 * time.Second
@@ -141,13 +145,17 @@ func NewQuestionID() string {
 
 // Register stores q (stamping CreatedAt). A live entry of the same session with
 // the same question text and labels is replaced; the oldest entry goes when a
-// bound is hit. It returns the session's PendingCount including q, taken in the
+// bound is hit. A claimed question id is left as it is: replacing it would let
+// a second writer claim the same question. It returns the session's PendingCount including q, taken in the
 // same critical section so a concurrent Register cannot split the two.
 func (s *PendingQuestionStore) Register(q PendingQuestion) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	s.expireLocked(now)
+	if e := s.entries[q.QuestionID]; e != nil && e.state != pendingRegistered {
+		return s.pendingCountLocked(q.SessionUUID, now)
+	}
 	q.CreatedAt = now
 	for _, id := range s.bySession[q.SessionUUID] {
 		if e := s.entries[id]; e != nil && e.state == pendingRegistered && sameDialog(e.q.Dialog, q.Dialog) {
@@ -279,7 +287,7 @@ func (s *PendingQuestionStore) Claim(k QuestionKey) (PendingQuestionClaim, Claim
 		return PendingQuestionClaim{}, ClaimNoPending
 	}
 	s.nextClaim++
-	e.state, e.claim = pendingClaimed, s.nextClaim
+	e.state, e.claim, e.expiry = pendingClaimed, s.nextClaim, s.now().Add(ClaimTTL)
 	return PendingQuestionClaim{store: s, q: e.q, token: e.claim}, ClaimOK
 }
 
@@ -296,7 +304,7 @@ func (s *PendingQuestionStore) Release(c PendingQuestionClaim) {
 		s.removeLocked(c.q.QuestionID)
 		return
 	}
-	e.state, e.claim = pendingRegistered, 0
+	e.state, e.claim, e.expiry = pendingRegistered, 0, s.now().Add(pendingQuestionTTL)
 }
 
 // Consume removes a claimed entry after the digit was handed to the pane.
@@ -342,7 +350,7 @@ func (s *PendingQuestionStore) claimDeleted(c PendingQuestionClaim) bool {
 
 func (s *PendingQuestionStore) expireLocked(now time.Time) {
 	for id, e := range s.entries {
-		if e.state == pendingRegistered && !now.Before(e.expiry) {
+		if !now.Before(e.expiry) {
 			s.removeLocked(id)
 		}
 	}

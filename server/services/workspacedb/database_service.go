@@ -4,6 +4,7 @@ package workspacedb
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,11 +25,14 @@ import (
 
 // DatabaseService implements the database/workspace switcher RPC methods.
 // It is stateless: each call reads the filesystem directly.
-type DatabaseService struct{}
+type DatabaseService struct {
+	// restart replaces the server process after a workspace switch; tests swap it out.
+	restart func()
+}
 
 // NewDatabaseService creates a DatabaseService.
 func NewDatabaseService() *DatabaseService {
-	return &DatabaseService{}
+	return &DatabaseService{restart: execRestart}
 }
 
 // ListDatabases returns all discovered workspace databases with metadata.
@@ -57,7 +61,7 @@ func (ds *DatabaseService) ListDatabases(
 
 	for _, ws := range workspaces {
 		sessionCount := countSessionsInDB(ws.ConfigDir)
-		isCurrent := ws.ConfigDir == currentDir
+		isCurrent := sameDir(ws.ConfigDir, currentDir)
 		if isCurrent {
 			currentWorkspaceID = ws.WorkspaceID
 		}
@@ -149,9 +153,12 @@ func (ds *DatabaseService) SwitchDatabase(
 	baseDir := filepath.Join(homeDir, ".stapler-squad")
 
 	// Security: target must be under baseDir
-	if targetDir != baseDir && !strings.HasPrefix(targetDir, baseDir+string(filepath.Separator)) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be under %s", baseDir))
+	targetDir = filepath.Clean(targetDir)
+	resolved, ok := resolveUnder(baseDir, targetDir)
+	if !ok || !isWorkspaceDir(baseDir, resolved) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target config_dir must be a workspace under %s", baseDir))
 	}
+	targetDir = resolved // what is stored is where the workspace is now, not a name that can be re-pointed
 
 	// Verify target directory exists
 	if _, err := os.Stat(targetDir); err != nil {
@@ -166,7 +173,7 @@ func (ds *DatabaseService) SwitchDatabase(
 	// Schedule exec-restart after a short delay so the response can be sent first
 	go func() {
 		time.Sleep(150 * time.Millisecond)
-		execRestart()
+		ds.restart()
 	}()
 
 	return connect.NewResponse(&sessionv1.SwitchDatabaseResponse{
@@ -193,13 +200,24 @@ func (ds *DatabaseService) MergeDatabase(
 	baseDir := filepath.Join(homeDir, ".stapler-squad")
 
 	// Security: source must be under baseDir
-	if sourceDir != baseDir && !strings.HasPrefix(sourceDir, baseDir+string(filepath.Separator)) {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source config_dir must be under %s", baseDir))
+	sourceDir = filepath.Clean(sourceDir)
+	if resolvedDir, ok := resolveUnder(baseDir, sourceDir); !ok || !isWorkspaceDir(baseDir, resolvedDir) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source config_dir must be a workspace under %s", baseDir))
 	}
-
-	sourceDB := filepath.Join(sourceDir, "sessions.db")
-	if _, err := os.Stat(sourceDB); err != nil {
+	// The database file is judged too, and its resolved path is what gets attached.
+	sourceDB, ok := resolveUnder(baseDir, filepath.Join(sourceDir, "sessions.db"))
+	if !ok {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database must be under %s", baseDir))
+	}
+	// Held open so that, once attached, the file can be checked to still be this one.
+	// #nosec G304 -- sourceDB passed resolveUnder above.
+	held, err := os.Open(sourceDB)
+	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("source database not found: %s", sourceDB))
+	}
+	defer held.Close()
+	if !fileMatchesPath(held, sourceDB) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database changed while it was opened"))
 	}
 
 	currentDir, err := config.GetConfigDir()
@@ -207,13 +225,13 @@ func (ds *DatabaseService) MergeDatabase(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get current config dir: %w", err))
 	}
 
-	if sourceDir == currentDir {
+	if sameDir(sourceDir, currentDir) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source and current workspace are the same"))
 	}
 
 	destDB := filepath.Join(currentDir, "sessions.db")
 
-	imported, skipped, err := mergeSessions(ctx, destDB, sourceDB)
+	imported, skipped, err := mergeSessionsChecked(ctx, destDB, sourceDB, func() bool { return fileMatchesPath(held, sourceDB) })
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("merge failed: %w", err))
 	}
@@ -233,9 +251,76 @@ func (ds *DatabaseService) MergeDatabase(
 	}), nil
 }
 
+// resolveUnder requires the cleaned path to be baseDir or below it, both as written
+// and with symlinks resolved, and returns the resolved form. A path that does not
+// exist is returned as is, for the caller's NotFound; a dangling link is refused.
+func resolveUnder(baseDir, path string) (string, bool) {
+	if !within(baseDir, path) {
+		return "", false
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, lerr := os.Lstat(path)
+		return path, errors.Is(lerr, os.ErrNotExist)
+	}
+	if err != nil {
+		return "", false
+	}
+	realBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil || !within(realBase, resolved) {
+		return "", false
+	}
+	return resolved, true
+}
+
+// isWorkspaceDir reports whether dir (resolved) is one of the places a workspace's
+// state lives: baseDir itself, or a directory directly in its workspaces or instances
+// folders. Other directories below baseDir (session worktrees among them) are not.
+func isWorkspaceDir(baseDir, dir string) bool {
+	realBase, err := filepath.EvalSymlinks(baseDir)
+	if err != nil {
+		return false
+	}
+	if dir == realBase {
+		return true
+	}
+	for _, group := range []string{"workspaces", "instances"} {
+		if filepath.Dir(dir) == filepath.Join(realBase, group) {
+			return true
+		}
+	}
+	return false
+}
+
+func within(dir, path string) bool {
+	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
+}
+
+func sameDir(a, b string) bool {
+	ai, aerr := os.Stat(a)
+	bi, berr := os.Stat(b)
+	return a == b || (aerr == nil && berr == nil && os.SameFile(ai, bi))
+}
+
+// fileMatchesPath reports whether f is still the file at path.
+func fileMatchesPath(f *os.File, path string) bool {
+	held, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	named, err := os.Stat(path)
+	return err == nil && os.SameFile(held, named)
+}
+
 // mergeSessions copies sessions from sourceDB into destDB.
 // Returns (imported, skipped, error).
 func mergeSessions(ctx context.Context, destDB, sourceDB string) (int, int, error) {
+	return mergeSessionsChecked(ctx, destDB, sourceDB, nil)
+}
+
+// mergeSessionsChecked is mergeSessions that calls stillSource, when set, right after the
+// ATTACH and merges only if it says the attached file is the one that was checked.
+func mergeSessionsChecked(ctx context.Context, destDB, sourceDB string, stillSource func() bool) (int, int, error) {
 	db, err := sql.Open("sqlite", sqlitedsn.New(destDB).WithBusyTimeout(5000*time.Millisecond).Build()) //nolint:norawdb merge/restore destination is a user-supplied file
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to open destination database: %w", err)
@@ -271,7 +356,7 @@ func mergeSessions(ctx context.Context, destDB, sourceDB string) (int, int, erro
 	defer conn.Close()
 
 	// ATTACH takes sourceDB (a client-controlled path from MergeDatabaseRequest.ConfigDir,
-	// only prefix-checked against baseDir above) as a bound parameter in its own statement,
+	// checked by resolveUnder above) as a bound parameter in its own statement,
 	// never interpolated into SQL text — sqlite's ATTACH DATABASE fully supports parameter
 	// binding for the filename argument, so this isn't a functionality trade-off, just the
 	// injection-safe way to pass it.
@@ -279,6 +364,9 @@ func mergeSessions(ctx context.Context, destDB, sourceDB string) (int, int, erro
 		return 0, 0, fmt.Errorf("failed to attach source database: %w", err)
 	}
 	defer func() { _, _ = conn.ExecContext(context.Background(), "DETACH src") }()
+	if stillSource != nil && !stillSource() {
+		return 0, 0, fmt.Errorf("source database changed while it was attached")
+	}
 
 	// Run migration. No interpolated values remain in this script.
 	mergeSQL := `

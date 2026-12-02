@@ -93,6 +93,7 @@ go_test(
         "pipeline_wiring_test.go",
         "remote_hooks_test.go",
         "remote_target_proto_test.go",
+        "retry_epoch_test.go",
         "spawn_test.go",
         "stale_creation_sweeper_test.go",
         "terminal_write_test.go",

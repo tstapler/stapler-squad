@@ -761,6 +761,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	var guidanceRequestSvc *guidance.GuidanceRequestService
 	var wakeTriggerSvc *wakerpc.WakeTriggerService
 	if deps.Storage != nil {
+		failInterruptedGuidanceDeliveries(deps) // before any attempt can start
 		guidanceRequestSvc = newGuidanceRequestService(deps)
 		wakeTriggerSvc = registerWakeTriggerService(srv, deps, guidanceRequestSvc)
 		if deps.SessionService != nil {

@@ -31,7 +31,8 @@ import (
 // use, so a rename or workspace change is seen by later calls.
 type Host interface {
 	Title() string
-	Path() string
+	// ActiveDir is where the session works: its worktree, or the repository root.
+	ActiveDir() string
 	WorkingDir() string
 	TmuxServerSocket() string
 	TmuxSessionName() string
@@ -101,6 +102,54 @@ func (c Shells) GetShellTmuxSessionName(shellID string) (string, bool) {
 	return shell.TmuxSessionName, true
 }
 
+// workingDirFor picks a shell's directory (SEC-2): the requested one when it is a
+// directory inside the session's active directory (its worktree, if it has one),
+// otherwise that directory. A relative path is relative to it. The result has
+// symlinks resolved. A session without a directory gets "" (tmux's default).
+func (c Shells) workingDirFor(requested string) (string, error) {
+	active := c.host.ActiveDir()
+	if active == "" {
+		return "", nil
+	}
+	workspace, ok := resolvedDir(active)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrWorkspaceUnavailable, active)
+	}
+	workDir := requested
+	if workDir == "" {
+		workDir = c.host.WorkingDir()
+	}
+	if workDir == "" {
+		return workspace, nil
+	}
+	if !filepath.IsAbs(workDir) {
+		workDir = workspace + string(filepath.Separator) + workDir
+	}
+	resolved, ok := resolvedDir(workDir)
+	if !ok || !within(workspace, resolved) {
+		log.Warn("shell working_dir is not a directory in the session workspace; using the workspace",
+			"session", c.host.Title(), "requested", workDir, "workspace", workspace)
+		return workspace, nil
+	}
+	return resolved, nil
+}
+
+// resolvedDir resolves symlinks in path and reports whether it names a directory.
+func resolvedDir(path string) (string, bool) {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", false
+	}
+	info, err := os.Stat(target)
+	return target, err == nil && info.IsDir()
+}
+
+// within reports whether path is dir or below it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 // SpawnShell creates and starts a new shell as an independent sibling tmux session.
 // It persists the shell to the ent repository, registers it in memory, and launches
 // the watchShellExit goroutine.
@@ -109,26 +158,9 @@ func (c Shells) SpawnShell(ctx context.Context, req SpawnShellRequest) (*Shell, 
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
 
-	// Resolve working directory.
-	workDir := req.WorkingDir
-	if workDir == "" {
-		workDir = c.host.WorkingDir()
-		if workDir == "" {
-			workDir = c.host.Path()
-		}
-	}
-
-	// Validate working dir is within session workspace (SEC-2).
-	if workDir != "" {
-		absWork, err := filepath.Abs(workDir)
-		if err == nil {
-			absPath := c.host.Path()
-			if absPath != "" && !strings.HasPrefix(absWork, absPath) {
-				log.Warn("shell working_dir outside session workspace; using session path",
-					"session", c.host.Title(), "requested", workDir, "workspace", absPath)
-				workDir = absPath
-			}
-		}
+	workDir, err := c.workingDirFor(req.WorkingDir)
+	if err != nil {
+		return nil, fmt.Errorf("SpawnShell: %w", err)
 	}
 
 	// Resolve command.
@@ -309,7 +341,12 @@ func (c Shells) RestartShell(ctx context.Context, shellID string) error {
 		return fmt.Errorf("RestartShell: shell %q not found", shellID)
 	}
 	command := sh.Command
-	workDir := sh.WorkingDir
+	// Checked again: the stored directory may predate this rule or no longer qualify.
+	// Done before stopping, so a refused restart leaves the running shell alone.
+	workDir, err := c.workingDirFor(sh.WorkingDir)
+	if err != nil {
+		return fmt.Errorf("RestartShell: %w", err)
+	}
 	exitCh := make(chan struct{})
 	watcherDone := make(chan struct{})
 

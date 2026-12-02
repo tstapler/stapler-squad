@@ -6,6 +6,8 @@ go_library(
     srcs = [
         "backlog_attachment_upload_handler.go",
         "image_upload_handler.go",
+        "paste_dir_unix.go",
+        "paste_dir_windows.go",
         "session_image_upload_handler.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/services/uploads",
@@ -28,8 +30,12 @@ go_test(
     srcs = [
         "backlog_attachment_upload_handler_test.go",
         "image_upload_handler_test.go",
+        "paste_dir_test.go",
         "session_image_upload_handler_test.go",
         "upload_golden_test.go",
+        "upload_limits_test.go",
+        "upload_targets_test.go",
+        "upload_uploads_dir_test.go",
         "uploads_branches_test.go",
         "uploads_hardening_test.go",
     ],
@@ -38,6 +44,8 @@ go_test(
     deps = [
         "//session/domain",
         "//session/instance",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )
 
