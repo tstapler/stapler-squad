@@ -163,6 +163,10 @@ func (i *Instance) IsRetryPending() bool {
 // restartForRetry actually takes (Start()'s Creating→Active transition, or
 // Restart()'s own handling), mirroring the automated entry points exactly.
 func (i *Instance) RetryNow(allowedPath string) error {
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
+	i.reopenForRevival()
 	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, i.retryPolicyOverride)
 
 	i.SetRetryProgress(func(rs *domain.RetryState) {
@@ -268,7 +272,7 @@ func BuildContinuationPrompt(inst *Instance) string {
 // promptSource feeds retrypolicy the same fields, snapshot or live, as before.
 type promptSource struct{ i *Instance }
 
-func (p promptSource) Title() string           { return p.i.Title }
+func (p promptSource) Title() string           { return p.i.Snapshot().Title }
 func (p promptSource) HistoryFilePath() string { return p.i.Snapshot().HistoryFilePath }
 func (p promptSource) InitialPrompt() string   { return p.i.InitialPrompt }
 func (p promptSource) RetryAttempt() int       { return p.i.Snapshot().Retry.RetryAttempt }

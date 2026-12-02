@@ -55,7 +55,8 @@ func fullCreateData(t *testing.T) domain.InstanceData {
 			Settings: domain.ClaudeSettings{AutoReattach: true, PreferredSessionName: "pref", CreateNewOnMissing: true, ShowSessionSelector: true, SessionTimeoutMinutes: 15},
 			Metadata: map[string]string{"k1": "v1", "k2": "v2"},
 		},
-		PRs: []domain.PRView{{Ref: ref, Role: domain.PRRolePrimary, AttachSource: domain.AttachSourceCreatedFromURL, AttachedAt: at(11)}},
+		PiSession: domain.PiSessionData{SessionID: "pi-1", LastAttached: at(15)},
+		PRs:       []domain.PRView{{Ref: ref, Role: domain.PRRolePrimary, AttachSource: domain.AttachSourceCreatedFromURL, AttachedAt: at(11)}},
 	}
 }
 

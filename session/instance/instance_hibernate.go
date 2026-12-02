@@ -105,9 +105,17 @@ func (i *Instance) scrollbackPath() string {
 // ResumeFromHibernation transitions a Hibernated session back to Active.
 // The actual process re-launch happens asynchronously via resumeFromHibernationLocked.
 func (i *Instance) ResumeFromHibernation(ctx context.Context) error {
+	// Before the actor closure: reopening can wait seconds on the shells' spawn lock, and the
+	// actor must not stall on it. An archived session is refused by the reopen itself.
+	if i.liveStatus() == domain.Hibernated {
+		i.reopenForRevival()
+	}
 	return i.sendSyncErr(func(s *instanceState) error {
 		if s.inst.ArchivedAt != nil || s.inst.liveStatus() != domain.Hibernated {
 			return fmt.Errorf("session is not an unarchived hibernated session")
+		}
+		if s.inst.IsDeleted() {
+			return ErrSessionDeleted
 		}
 		return transitionToLocked(s, ctx, domain.Active)
 	})

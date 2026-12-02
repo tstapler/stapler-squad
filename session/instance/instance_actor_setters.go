@@ -353,6 +353,9 @@ func setArchivedAtLocked(s *instanceState, t *time.Time) {
 func (i *Instance) SetArchivedAt(t *time.Time) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
 		setArchivedAtLocked(s, t)
+		if t != nil {
+			stopPiOnArchive(s)
+		}
 		return nil
 	})
 }
@@ -379,7 +382,7 @@ func archiveAtIfNilLocked(s *instanceState, t time.Time) bool {
 // use SetArchivedAtIfNilCtx instead.
 func (i *Instance) SetArchivedAtIfNil(t time.Time) bool {
 	set, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
-		return archiveAtIfNilLocked(s, t), nil
+		return archiveIfNilStoppingPi(s, t), nil
 	})
 	return set
 }
@@ -391,7 +394,7 @@ func (i *Instance) SetArchivedAtIfNil(t time.Time) bool {
 // afterwards; that is harmless because the write is an idempotent CAS.
 func (i *Instance) SetArchivedAtIfNilCtx(ctx context.Context, t time.Time) (bool, error) {
 	return sendCtxValue(ctx, i, func(s *instanceState) (bool, error) {
-		return archiveAtIfNilLocked(s, t), nil
+		return archiveIfNilStoppingPi(s, t), nil
 	})
 }
 
@@ -426,6 +429,7 @@ func stopIfNotStoppedLocked(s *instanceState, ctx context.Context) error {
 func (i *Instance) ArchiveWithStop(t time.Time) error {
 	return i.sendSyncErr(func(s *instanceState) error {
 		setArchivedAtLocked(s, &t)
+		stopPiOnArchive(s)
 		return stopIfNotStoppedLocked(s, context.Background())
 	})
 }
@@ -436,7 +440,7 @@ func (i *Instance) ArchiveWithStop(t time.Time) error {
 // No-ops the status transition if already Stopped.
 func (i *Instance) SetArchivedAtIfNilAndStop(t time.Time) bool {
 	set, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
-		if !archiveAtIfNilLocked(s, t) {
+		if !archiveIfNilStoppingPi(s, t) {
 			return false, nil
 		}
 		return true, stopIfNotStoppedLocked(s, context.Background())
@@ -580,12 +584,15 @@ func (i *Instance) SetAutoYes(v bool) {
 func setTitleDirectLocked(s *instanceState, title string) {
 	s.inst.mu.Lock()
 	s.inst.pinTmuxTitleLocked()
+	oldTitle := s.inst.Title
 	s.inst.Title = title
 	reclassifyTagsLocked(s, s.inst.taggingEngine)
 	snap := BuildSnapshot(s.inst)
 	s.inst.mu.Unlock()
 	s.inst.snapshot.Store(snap)
 	s.inst.syncProcessLabel(title)
+	s.inst.piState.Rekey(piHost{s.inst})
+	s.inst.controllerManager.Retitle(oldTitle, title)
 }
 
 // SetTitleDirect sets the Title field directly without tmux-session constraints.

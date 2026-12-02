@@ -42,6 +42,30 @@ func TestShells_should_ListInOrderIndexOrderScopedToSession_When_Created(t *test
 	assert.Equal(t, domain.ShellStatusRunning, got[0].Status)
 }
 
+// A title that now belongs to another session, or to none, has none of the asking session's
+// shells: the answer is an empty list, not an error.
+func TestShells_should_ListNothingQuietly_When_TheTitleBelongsToAnotherSession(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	client := entdbtest.NewClient(t)
+	_, err := client.Session.Create().SetTitle("reused").SetUUID("uuid-new").SetPath("/tmp/x").SetStatus(0).SetProgram("claude").Save(ctx)
+	require.NoError(t, err)
+	s := New(client)
+	require.NoError(t, s.CreateShell(ctx, "reused", shell("theirs", 0)))
+
+	mine, err := s.ListShellsForSession(ctx, "reused", "uuid-new")
+	require.NoError(t, err)
+	assert.Len(t, mine, 1)
+
+	other, err := s.ListShellsForSession(ctx, "reused", "uuid-old")
+	assert.NoError(t, err)
+	assert.Empty(t, other)
+
+	gone, err := s.ListShellsForSession(ctx, "never-existed", "uuid-old")
+	assert.NoError(t, err)
+	assert.Empty(t, gone)
+}
+
 func TestShells_should_StoreWorkingDirOnlyWhenNonEmpty_When_Created(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

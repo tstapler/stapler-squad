@@ -159,6 +159,12 @@ func setSessionCreateActivityFields(sessionCreate *ent.SessionCreate, data domai
 	if !data.LastAcknowledged.IsZero() {
 		sessionCreate.SetLastAcknowledged(data.LastAcknowledged)
 	}
+	if data.PiSession.SessionID != "" {
+		sessionCreate.SetPiSessionID(data.PiSession.SessionID)
+	}
+	if !data.PiSession.LastAttached.IsZero() {
+		sessionCreate.SetPiLastAttached(data.PiSession.LastAttached)
+	}
 	if data.MCPServerURL != "" {
 		sessionCreate.SetMcpServerURL(data.MCPServerURL)
 	}

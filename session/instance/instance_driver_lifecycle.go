@@ -12,11 +12,11 @@ func (i *Instance) Driver() driverrun.Driver {
 	return i.driverState.View(driverHost{i})
 }
 
-// driverHost feeds driverrun the live title (a raw read, as before) and the join timeout
+// driverHost feeds driverrun the current title (from the snapshot) and the join timeout
 // shared with hibernation.
 type driverHost struct{ i *Instance }
 
-func (h driverHost) Title() string              { return h.i.Title }
+func (h driverHost) Title() string              { return h.i.Snapshot().Title }
 func (h driverHost) JoinTimeout() time.Duration { return StopJoinTimeout }
 
 // IsDestroyed reports whether Destroy has run, so a driver goroutine that outlives

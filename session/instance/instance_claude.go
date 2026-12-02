@@ -60,8 +60,8 @@ func (i *Instance) recoverFromStaleResume() {
 	// (ADR-001, superseded-rework-session-retirement). KillTmuxPaneOnly closes
 	// the pane without stopping the controller, so the archive's own kill is
 	// what delivers the PTY EOF that gets here.
-	if i.IsArchived() {
-		log.Info("stale --resume uuid on an archived session; not restarting", "session", i.Title)
+	if i.IsArchived() || i.IsDeleted() {
+		log.Info("stale --resume uuid on an archived or deleted session; not restarting", "session", i.Title)
 		return
 	}
 
@@ -500,9 +500,9 @@ func (i *Instance) RecordPortedClaudeSession(uuidStr, workspace string) {
 	}
 }
 
-// SetClaudeSessionIDSavedCallback registers a callback that fires when
-// SetClaudeConversationUUID is called. Used by the service layer to trigger
-// a storage save when the session_id is discovered.
+// SetClaudeSessionIDSavedCallback registers a callback that fires when a
+// claude conversation UUID is discovered. Used by the service layer to trigger
+// a storage save.
 func (i *Instance) SetClaudeSessionIDSavedCallback(fn func()) {
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()
