@@ -33,7 +33,7 @@ session/sessionevents files=1 loc=85 imports=2
 session/repopath files=5 loc=1271 imports=9
 session/claudeproc files=6 loc=1204 imports=3
 session/proccontract files=5 loc=612 imports=9
-session/shells files=3 loc=1085 imports=4
+session/shells files=3 loc=1076 imports=4
 session/sessiongoal files=1 loc=183 imports=1
 session/display files=3 loc=294 imports=4
 session/retrypolicy files=2 loc=284 imports=4
