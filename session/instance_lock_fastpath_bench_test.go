@@ -1,9 +1,11 @@
 package session
 
 import (
-	"github.com/tstapler/stapler-squad/session/instance"
-	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"testing"
+
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // BenchmarkStopController_NoOpFastPath benchmarks the common case where no
@@ -14,7 +16,7 @@ import (
 // load even uncontended.
 func BenchmarkStopController_NoOpFastPath(b *testing.B) {
 	b.ReportAllocs()
-	inst := &instance.Instance{Title: "bench-stop-controller"}
+	inst := instance.NewWithData(fields.Data{Title: "bench-stop-controller"})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	b.ResetTimer()

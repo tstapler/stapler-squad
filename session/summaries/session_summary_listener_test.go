@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
@@ -39,7 +40,7 @@ func TestOnLifecycleEvent_should_DispatchGenerateAndPersist_When_EventExitedOrEv
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			gen := newFakeSummaryGenerator()
-			inst := &instance.Instance{Title: "test-session", UUID: "sess-123", CreatedAt: time.Now()}
+			inst := instance.NewWithData(fields.Data{Title: "test-session", UUID: "sess-123", CreatedAt: time.Now()})
 			l := &sessionSummaryListener{generator: gen, instance: inst}
 
 			l.OnLifecycleEvent(event, "pty-eof")
@@ -59,7 +60,7 @@ func TestOnLifecycleEvent_should_DispatchGenerateAndPersist_When_EventExitedOrEv
 func TestOnLifecycleEvent_should_NotDispatch_When_ReasonIsReconcileSessionMissing(t *testing.T) {
 	t.Parallel()
 	gen := newFakeSummaryGenerator()
-	inst := &instance.Instance{Title: "test-session", UUID: "sess-456", CreatedAt: time.Now()}
+	inst := instance.NewWithData(fields.Data{Title: "test-session", UUID: "sess-456", CreatedAt: time.Now()})
 	l := &sessionSummaryListener{generator: gen, instance: inst}
 
 	l.OnLifecycleEvent(domain.EventExited, reasonReconcileSessionMissing)
@@ -75,7 +76,7 @@ func TestOnLifecycleEvent_should_NotDispatch_When_ReasonIsReconcileSessionMissin
 func TestOnLifecycleEvent_should_NotDispatch_When_EventStarted(t *testing.T) {
 	t.Parallel()
 	gen := newFakeSummaryGenerator()
-	inst := &instance.Instance{Title: "test-session", UUID: "sess-789", CreatedAt: time.Now()}
+	inst := instance.NewWithData(fields.Data{Title: "test-session", UUID: "sess-789", CreatedAt: time.Now()})
 	l := &sessionSummaryListener{generator: gen, instance: inst}
 
 	l.OnLifecycleEvent(domain.EventStarted, "")

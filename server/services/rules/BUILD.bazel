@@ -66,6 +66,7 @@ go_test(
         "//server/services/secretscan",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//testutil/wait",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",

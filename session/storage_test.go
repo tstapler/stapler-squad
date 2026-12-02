@@ -14,11 +14,13 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"entgo.io/ent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -107,7 +109,7 @@ func TestStorage_UUID_PersistedThroughAddAndLoad(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "uuid-roundtrip",
 		UUID:      "my-stable-uuid",
 		Path:      "/tmp/test",
@@ -115,7 +117,7 @@ func TestStorage_UUID_PersistedThroughAddAndLoad(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	// Paused sets started=true internally, which is required for SaveInstances.
 	// We use the same fast-path that FromInstanceData takes.
 	inst.MarkStarted()
@@ -141,7 +143,7 @@ func TestStorage_Backend_PersistedThroughAddAndLoad(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "backend-roundtrip",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
@@ -149,7 +151,7 @@ func TestStorage_Backend_PersistedThroughAddAndLoad(t *testing.T) {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 		Backend:   domain.BackendTymux,
-	}
+	})
 	inst.MarkStarted()
 
 	require.NoError(t, storage.AddInstance(inst))
@@ -169,7 +171,7 @@ func TestStorage_UUID_StableAcrossMultipleLoads(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "multi-load",
 		UUID:      "consistent-uuid",
 		Path:      "/tmp/test",
@@ -177,7 +179,7 @@ func TestStorage_UUID_StableAcrossMultipleLoads(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 
@@ -204,7 +206,7 @@ func TestStorage_UUID_MigrationAssignsAndPersists(t *testing.T) {
 	defer cleanup()
 
 	// Insert a legacy session with no UUID (simulating pre-UUID schema data).
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "legacy-no-uuid",
 		UUID:      "", // explicitly empty — legacy session
 		Path:      "/tmp/test",
@@ -212,7 +214,7 @@ func TestStorage_UUID_MigrationAssignsAndPersists(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 
@@ -245,12 +247,12 @@ func TestReviewQueuePoller_FindInstanceByUUID(t *testing.T) {
 	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusMgr, nil)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "my-session-title",
 		UUID:    "test-uuid-lookup",
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	inst.MarkStarted()
 	poller.SetInstances([]*instance.Instance{inst})
 
@@ -268,21 +270,21 @@ func TestReviewQueuePoller_AddInstanceByUUID(t *testing.T) {
 	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusMgr, nil)
 
-	existing := &instance.Instance{
+	existing := instance.NewWithData(fields.Data{
 		Title:   "existing-session",
 		UUID:    "existing-uuid",
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	existing.MarkStarted()
 	poller.SetInstances([]*instance.Instance{existing})
 
-	newcomer := &instance.Instance{
+	newcomer := instance.NewWithData(fields.Data{
 		Title:   "new-session",
 		UUID:    "new-uuid",
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	newcomer.MarkStarted()
 	poller.AddInstance(newcomer)
 
@@ -439,14 +441,14 @@ func TestInstanceDataLoadWithDiffContent(t *testing.T) {
 
 // newTestInstance returns a minimal Paused Instance ready for AddInstance.
 func newTestInstance(title string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.MarkStarted()
 	return inst
 }
@@ -1095,7 +1097,7 @@ func TestSaveInstances_SkipsNotYetStartedInstance(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{Title: "not-started", Path: "/tmp/test", UUID: "22222222-2222-2222-2222-222222222222"}
+	inst := instance.NewWithData(fields.Data{Title: "not-started", Path: "/tmp/test", UUID: "22222222-2222-2222-2222-222222222222"})
 	require.False(t, inst.Started())
 
 	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
@@ -1278,7 +1280,7 @@ func TestUpdateInstanceIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T)
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "epoch-match",
 		UUID:      "uuid-epoch-match",
 		Path:      "/tmp/test",
@@ -1286,7 +1288,7 @@ func TestUpdateInstanceIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T)
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
 	applied, err := storage.UpdateInstanceIfEpoch(context.Background(), "uuid-epoch-match", 0, domain.Active, "")
@@ -1308,7 +1310,7 @@ func TestUpdateInstanceIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "epoch-stale",
 		UUID:      "uuid-epoch-stale",
 		Path:      "/tmp/test",
@@ -1316,7 +1318,7 @@ func TestUpdateInstanceIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
 	// The persisted row's creation_epoch defaults to 0; present a stale
@@ -1533,7 +1535,7 @@ func TestSaveInstances_should_PersistSelfHealedStoppedStatus_When_ArchivedActive
 	defer cleanup()
 
 	archivedAt := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:      "archived-active-roundtrip",
 		Path:       "/tmp/test",
 		Status:     domain.Active,
@@ -1541,7 +1543,7 @@ func TestSaveInstances_should_PersistSelfHealedStoppedStatus_When_ArchivedActive
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
 		ArchivedAt: &archivedAt,
-	}
+	})
 	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 

@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/server/services/domainage"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -42,14 +43,14 @@ const testSessionUUID = "11111111-1111-4111-8111-111111111111"
 
 // interactiveFinder resolves every id to a TUI session.
 func interactiveFinder() liveSessionFinder {
-	return &fakeApprovalLiveInstanceFinder{inst: &instance.Instance{Title: "s", UUID: testSessionUUID}}
+	return &fakeApprovalLiveInstanceFinder{inst: instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID})}
 }
 
 // headlessFinders are the sessions whose domain handling must not change.
 func headlessFinders() map[string]liveSessionFinder {
 	return map[string]liveSessionFinder{
-		"one-shot":     &fakeApprovalLiveInstanceFinder{inst: &instance.Instance{Title: "s", UUID: testSessionUUID, OneShot: true}},
-		"review role":  &fakeApprovalLiveInstanceFinder{inst: &instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{"backlog:review"}}},
+		"one-shot":     &fakeApprovalLiveInstanceFinder{inst: instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID, OneShot: true})},
+		"review role":  &fakeApprovalLiveInstanceFinder{inst: instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID, Tags: []string{"backlog:review"}})},
 		"unidentified": &fakeApprovalLiveInstanceFinder{},
 	}
 }

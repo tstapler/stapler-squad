@@ -22,10 +22,12 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
 
@@ -92,14 +94,14 @@ func (f *shellsFixture) addLiveSession(t *testing.T, title string) *instance.Ins
 // simulating a session that exists in the DB but has no live running instance.
 func (f *shellsFixture) addStorageOnlySession(t *testing.T, title string) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	err := f.storage.AddInstance(inst)
 	require.NoErrorf(t, err, "addStorageOnlySession: failed to persist %q", title)
 }
@@ -350,11 +352,11 @@ func TestResolveSessionTitle_LiveInstanceSkipsStorage(t *testing.T) {
 func TestStopShellsBeforeDelete_should_CloseThePersistedShells_When_TheSessionIsNotLive(t *testing.T) {
 	t.Parallel()
 	fix := setupShellsFixture(t)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "shells-not-live", UUID: "uuid-shells-not-live", Path: "/tmp/test", Status: domain.Paused,
 		Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
-		TmuxServerSocket: "ssq-test-no-such-server", // an isolated socket, so tmux touches no live server
-	}
+		TmuxServerSocket: "ssq-test-no-such-server", // an isolated socket, so tmux touches no live server,
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	repo := fix.storage.ShellRepository()
 	require.NoError(t, repo.CreateShell(context.Background(), "shells-not-live", domain.ShellData{
@@ -405,11 +407,11 @@ func (r *updateRecordingRepo) status(id string) string {
 func TestStopStoredShells_should_StopTheShellsInTheBackground_When_TheRebuildOutlastsTheBudget(t *testing.T) {
 	t.Parallel()
 	fix := setupShellsFixture(t)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "shells-slow-rebuild", UUID: "uuid-shells-slow-rebuild", Path: "/tmp/test", Status: domain.Paused,
 		Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
 		TmuxServerSocket: "ssq-test-no-such-server",
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	// The listing outlasts the budget too: it is waited for, not bounded by it.
 	repo := &updateRecordingRepo{ShellRepository: fix.storage.ShellRepository(), listDelay: 200 * time.Millisecond}

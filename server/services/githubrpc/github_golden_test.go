@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 var updateGitHubGolden = flag.Bool("update-github-golden", false, "rewrite testdata/github.golden")
@@ -210,7 +211,7 @@ func goldenPanelCases(t *testing.T, o *goldenOut) {
 func goldenSessionPRCases(t *testing.T, o *goldenOut) {
 	ctx := context.Background()
 	for _, n := range []int{0, 2} {
-		inst := &instance.Instance{Title: "multi", UUID: "uuid-multi", GitHubOwner: "acme", GitHubRepo: "app"}
+		inst := instance.NewWithData(fields.Data{Title: "multi", UUID: "uuid-multi", GitHubOwner: "acme", GitHubRepo: "app"})
 		if n > 0 {
 			for _, num := range []int{11, 12} {
 				ref, err := domain.NewPRRef("", "acme", "app", num)

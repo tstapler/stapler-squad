@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -20,9 +22,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent"
 	entsession "github.com/tstapler/stapler-squad/session/ent/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
-	"google.golang.org/protobuf/proto"
 )
 
 // mockScheduler is a test double for WorkflowSchedulerInterface.
@@ -966,8 +968,8 @@ func TestArchiveWorkflowSessions_should_PublishSnapshotSoIsArchivedIsTrue_When_A
 
 	workflowID := uuid.New().String()
 
-	stopped := &instance.Instance{Title: "wf-archive-stopped", Status: domain.Stopped, WorkflowID: workflowID}
-	active := &instance.Instance{Title: "wf-archive-active", Status: domain.Active, WorkflowID: workflowID}
+	stopped := instance.NewWithData(fields.Data{Title: "wf-archive-stopped", Status: domain.Stopped, WorkflowID: workflowID})
+	active := instance.NewWithData(fields.Data{Title: "wf-archive-active", Status: domain.Active, WorkflowID: workflowID})
 
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
 	poller.SetInstances([]*instance.Instance{stopped, active})
@@ -993,10 +995,10 @@ func TestDeleteWorkflowFailedSessions_should_PublishSnapshotSoIsArchivedIsTrue_W
 
 	workflowID := uuid.New().String()
 
-	failed := &instance.Instance{Title: "wf-delete-failed", Status: domain.Stopped, WorkflowID: workflowID}
-	productive := &instance.Instance{Title: "wf-delete-productive", Status: domain.Stopped, WorkflowID: workflowID}
+	failed := instance.NewWithData(fields.Data{Title: "wf-delete-failed", Status: domain.Stopped, WorkflowID: workflowID})
+	productive := instance.NewWithData(fields.Data{Title: "wf-delete-productive", Status: domain.Stopped, WorkflowID: workflowID})
 	productive.SetLastMeaningfulOutput(time.Now())
-	active := &instance.Instance{Title: "wf-delete-active", Status: domain.Active, WorkflowID: workflowID}
+	active := instance.NewWithData(fields.Data{Title: "wf-delete-active", Status: domain.Active, WorkflowID: workflowID})
 
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
 	poller.SetInstances([]*instance.Instance{failed, productive, active})
@@ -1076,8 +1078,8 @@ func TestBulkArchiveRPCs_should_LeaveTheDBRowUnarchived_When_TheLiveInstanceIsNo
 			wf := uuid.New().String()
 			seedWorkflowRow(t, svc, "wf-stopped", wf)
 			seedWorkflowRow(t, svc, "wf-revived", wf)
-			stopped := &instance.Instance{Title: "wf-stopped", Status: domain.Stopped, WorkflowID: wf}
-			revived := &instance.Instance{Title: "wf-revived", Status: domain.Active, WorkflowID: wf}
+			stopped := instance.NewWithData(fields.Data{Title: "wf-stopped", Status: domain.Stopped, WorkflowID: wf})
+			revived := instance.NewWithData(fields.Data{Title: "wf-revived", Status: domain.Active, WorkflowID: wf})
 			poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), nil, nil)
 			poller.SetInstances([]*instance.Instance{stopped, revived})
 			svc.SetPoller(poller)

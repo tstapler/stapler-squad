@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/pkg/events"
@@ -18,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 const (
@@ -159,7 +161,7 @@ func (e *matrixEnv) publishEveryType(t *testing.T) {
 	e.bus.Publish(&events.Event{
 		Type: events.EventSessionUpdated,
 		// The instance is Hidden: the gate (not a check in the push builder) drops it.
-		Session:       &instance.Instance{ID: "id-h", UUID: "u-h", Title: hiddenTitle, Status: domain.Stopped, Hidden: true},
+		Session:       instance.NewWithData(fields.Data{ID: "id-h", UUID: "u-h", Title: hiddenTitle, Status: domain.Stopped, Hidden: true}),
 		UpdatedFields: []string{events.FieldStatus},
 	})
 	e.bus.Publish(notifEvent(visibleTitle, sessionv1.NotificationType_NOTIFICATION_TYPE_INFO, sentinelID))

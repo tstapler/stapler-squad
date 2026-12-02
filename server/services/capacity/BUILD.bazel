@@ -46,6 +46,7 @@ go_test(
         "//server/services/internal/svctest",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/proccontract",
         "//session/tokens",
         "//session/writelease",

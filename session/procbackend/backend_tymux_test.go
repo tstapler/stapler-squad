@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -143,13 +144,13 @@ func TestInstanceRestart_MigratesBackendWhenOverrideDiffersFromCurrent(t *testin
 		return tymux.TymuxdReady{}, nil
 	})()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "migrate-test",
 		Path:    t.TempDir(),
 		Program: "bash",
 		Status:  domain.Active,
 		Backend: domain.BackendTmux,
-	}
+	})
 	inst.MarkStarted()
 	require.NoError(t, initializeBaselineForRestartTest(inst))
 
@@ -187,14 +188,14 @@ func TestInstanceRestart_NoMigration_KeepsExistingBackend(t *testing.T) {
 	fixturetest.CheckTmuxAvailable(t)
 	// A private server socket means this respawn hits a real but
 	// test-isolated tmux server rather than the host's default one.
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:            "no-migrate-test",
 		Path:             t.TempDir(),
 		Program:          "bash",
 		Status:           domain.Active,
 		Backend:          domain.BackendTmux,
 		TmuxServerSocket: testTmuxSocket(t),
-	}
+	})
 	inst.MarkStarted()
 	require.NoError(t, initializeBaselineForRestartTest(inst))
 	defer func() { _ = inst.KillSession() }()
@@ -249,13 +250,13 @@ func TestInstanceRestart_NoMigration_ExistingTymuxBackend_AppliesProgramViaSetCo
 		return tymux.TymuxdReady{}, nil
 	})()
 	fake := &procbackendtest.FakeTymuxManagerForSetCommand{}
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "already-tymux-test",
 		Path:    t.TempDir(),
 		Program: "bash",
 		Status:  domain.Active,
 		Backend: domain.BackendTymux,
-	}
+	})
 	inst.MarkStarted()
 	inst.SetProcessManagerForTest(NewTymuxBackend(fake))
 

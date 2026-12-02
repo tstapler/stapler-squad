@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/prset"
 )
 
@@ -25,7 +26,7 @@ func TestCreatePullRequest_should_KeepExistingPRColumns_When_ShortCircuiting(t *
 	t.Parallel()
 	mock := &fakePRGitExecutor{createOut: "https://github.com/tstapler/stapler-squad/pull/1000\n"}
 	wt := newFakePRWorktree(t, "sess-legacy-shortcircuit", "feature/legacy", mock)
-	inst := &instance.Instance{Title: "Legacy short-circuit", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Legacy short-circuit", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 	inst.GitHubPRURL = "https://github.com/tstapler/stapler-squad/pull/999"
 	inst.GitHubPRNumber = 999
@@ -53,7 +54,7 @@ func TestCreatePullRequest_ShouldAttachAsPRCreationService_WhenSessionHasResolve
 	t.Parallel()
 	mock := &fakePRGitExecutor{createOut: "https://github.com/tstapler/stapler-squad/pull/1000\n"}
 	wt := newFakePRWorktree(t, "sess-attach", "feature/attach", mock)
-	inst := &instance.Instance{Title: "Attach via service", UUID: uuid.New().String(), GitHubOwner: "tstapler", GitHubRepo: "stapler-squad"}
+	inst := instance.NewWithData(fields.Data{Title: "Attach via service", UUID: uuid.New().String(), GitHubOwner: "tstapler", GitHubRepo: "stapler-squad"})
 	inst.SetGitWorktree(wt)
 	svc := NewPRCreationService(&fakePRInstanceStore{}, events.NewEventBus(1), nil, nil, findInstanceFunc("sess-attach", inst))
 
@@ -76,7 +77,7 @@ func TestCreatePullRequest_ShouldCreateAndAttach_WhenPriorPRMerged(t *testing.T)
 	t.Parallel()
 	mock := &fakePRGitExecutor{createOut: "https://github.com/tstapler/stapler-squad/pull/1000\n"}
 	wt := newFakePRWorktree(t, "sess-after-merge", "feat-b", mock)
-	inst := &instance.Instance{Title: "After merge", UUID: uuid.New().String(), GitHubOwner: "tstapler", GitHubRepo: "stapler-squad"}
+	inst := instance.NewWithData(fields.Data{Title: "After merge", UUID: uuid.New().String(), GitHubOwner: "tstapler", GitHubRepo: "stapler-squad"})
 	inst.SetGitWorktree(wt)
 	r11, err := domain.NewPRRef("", "tstapler", "stapler-squad", 11)
 	require.NoError(t, err)
@@ -99,7 +100,7 @@ func TestCreatePullRequest_ShouldReturnExistingPR_WhenOpenPROnCurrentBranch(t *t
 	t.Parallel()
 	mock := &fakePRGitExecutor{createOut: "https://github.com/tstapler/stapler-squad/pull/1000\n"}
 	wt := newFakePRWorktree(t, "sess-open-here", "feat-b", mock)
-	inst := &instance.Instance{Title: "Open here", UUID: uuid.New().String(), GitHubOwner: "tstapler", GitHubRepo: "stapler-squad"}
+	inst := instance.NewWithData(fields.Data{Title: "Open here", UUID: uuid.New().String(), GitHubOwner: "tstapler", GitHubRepo: "stapler-squad"})
 	inst.SetGitWorktree(wt)
 	r12, err := domain.NewPRRef("", "tstapler", "stapler-squad", 12)
 	require.NoError(t, err)

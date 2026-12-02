@@ -5,16 +5,18 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestApprove_FromActive_Fails(t *testing.T) {
 	t.Parallel()
 	// Active→Active is a self-transition and is not allowed.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-active",
 		Status: domain.Active,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Approve()
@@ -34,10 +36,10 @@ func TestApprove_FromActive_Fails(t *testing.T) {
 func TestApprove_FromPaused(t *testing.T) {
 	t.Parallel()
 	// Paused→Active is valid.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-paused",
 		Status: domain.Paused,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Approve()
@@ -53,10 +55,10 @@ func TestApprove_FromPaused(t *testing.T) {
 func TestDeny_FromActive(t *testing.T) {
 	t.Parallel()
 	// Active→Paused is valid, so Deny from Active should succeed.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-deny-active",
 		Status: domain.Active,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Deny()
@@ -72,10 +74,10 @@ func TestDeny_FromActive(t *testing.T) {
 func TestDeny_FromPaused_Fails(t *testing.T) {
 	t.Parallel()
 	// Paused→Paused is NOT a valid transition (self-transition not allowed).
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-deny-paused",
 		Status: domain.Paused,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Deny()
@@ -92,10 +94,10 @@ func TestDeny_FromPaused_Fails(t *testing.T) {
 func TestApprove_FromStopped_Succeeds(t *testing.T) {
 	t.Parallel()
 	// Stopped→Active is valid for session revival.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-stopped",
 		Status: domain.Stopped,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Approve()
@@ -110,10 +112,10 @@ func TestApprove_FromStopped_Succeeds(t *testing.T) {
 func TestDeny_FromStopped_Fails(t *testing.T) {
 	t.Parallel()
 	// Stopped→Paused is not a valid transition.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-deny-stopped",
 		Status: domain.Stopped,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Deny()
@@ -130,10 +132,10 @@ func TestDeny_FromStopped_Fails(t *testing.T) {
 func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 	t.Parallel()
 	// Hibernated→Active is valid (resume from hibernation).
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-hibernated",
 		Status: domain.Hibernated,
-	}
+	})
 	inst.started.Store(true)
 	// transitionToLocked dispatches resumeFromHibernationLocked in a background
 	// goroutine that calls Start()/StartController()/StartSessionDriver — real,
@@ -161,10 +163,10 @@ func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 
 func TestApprove_ErrorMessageFormat(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-err-format",
 		Status: domain.Active,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Approve()
@@ -181,10 +183,10 @@ func TestApprove_ErrorMessageFormat(t *testing.T) {
 
 func TestDeny_ErrorMessageFormat(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-err-format",
 		Status: domain.Stopped,
-	}
+	})
 	inst.started.Store(true)
 
 	err := inst.Deny()
@@ -217,10 +219,10 @@ func TestApprove_AllSourceStatuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{
+			inst := NewWithData(fields.Data{
 				Title:  "test",
 				Status: tt.from,
-			}
+			})
 			inst.started.Store(true)
 			// See TestApprove_FromHibernated_Succeeds: suppresses the real
 			// StartSessionDriver goroutine that Hibernated->Active's resume
@@ -266,10 +268,10 @@ func TestDeny_AllSourceStatuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{
+			inst := NewWithData(fields.Data{
 				Title:  "test",
 				Status: tt.from,
-			}
+			})
 			inst.started.Store(true)
 			err := inst.Deny()
 			if tt.expectPass && err != nil {

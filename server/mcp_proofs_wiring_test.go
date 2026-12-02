@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -40,7 +41,7 @@ func TestWireMCPProofs_should_InstallProviderSweepStaleAndCleanOnDelete(t *testi
 
 	ctx, cancel := context.WithCancel(context.Background())
 	bus := events.NewEventBus(16)
-	deps := &ServerDependencies{EventBus: bus, Instances: []*instance.Instance{{UUID: "kept"}}}
+	deps := &ServerDependencies{EventBus: bus, Instances: []*instance.Instance{instance.NewWithData(fields.Data{UUID: "kept"})}}
 	done := make(chan struct{})
 	wireMCPProofs(ctx, deps, func(fn func()) { go func() { fn(); close(done) }() })
 
@@ -86,7 +87,7 @@ type fakeLiveFinder struct{ live map[string]bool }
 
 func (f fakeLiveFinder) FindLiveInstance(id string) *instance.Instance {
 	if f.live[id] {
-		return &instance.Instance{UUID: id}
+		return instance.NewWithData(fields.Data{UUID: id})
 	}
 	return nil
 }

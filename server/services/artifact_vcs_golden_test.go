@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/workspacerpc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/search"
 )
 
@@ -45,7 +46,7 @@ func goldenArtifactInstances() []*instance.Instance {
 		return domain.PRRecord{Host: "github.com", Owner: owner, Repo: repo, Number: n, Source: domain.PRSourceCreated, FirstSeenAt: at(m)}
 	}
 	mk := func(uuid, title string, age int, state domain.ScanState, recs ...domain.ArtifactRecord) *instance.Instance {
-		in := &instance.Instance{UUID: uuid, Title: title, UpdatedAt: at(age), Status: domain.Paused}
+		in := instance.NewWithData(fields.Data{UUID: uuid, Title: title, UpdatedAt: at(age), Status: domain.Paused})
 		if state != "" {
 			in.Artifacts = &domain.SessionArtifactsBlob{Records: recs, ScanState: state}
 		}
@@ -188,7 +189,7 @@ func goldenVCSStatus(t *testing.T, o *goldenOut) {
 		return ws
 	}
 	mk := func(path, base string) *instance.Instance {
-		inst := &instance.Instance{Title: "golden", Path: path, Status: domain.Paused, Program: "claude"}
+		inst := instance.NewWithData(fields.Data{Title: "golden", Path: path, Status: domain.Paused, Program: "claude"})
 		if base != "" {
 			inst.SetDirBaseSHA(base)
 		}

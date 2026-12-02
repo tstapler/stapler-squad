@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 
@@ -38,14 +39,17 @@ func attachRemoteWorktree(t *testing.T, rec *attachRecorder) (*Instance, proccon
 	t.Helper()
 	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
 	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
-	inst := &Instance{
-		Title:            "remote-attach",
-		Path:             "/srv/repo",
-		SessionType:      domain.SessionTypeExistingWorktree,
-		ExistingWorktree: "/srv/wt",
-		ExecutionTarget:  target,
-		GitBackend:       rec,
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:            "remote-attach",
+			Path:             "/srv/repo",
+			SessionType:      domain.SessionTypeExistingWorktree,
+			ExistingWorktree: "/srv/wt",
+		})
+		built.ExecutionTarget = target
+		built.GitBackend = rec
+		return built
+	}()
 	require.NoError(t, inst.setupFirstTimeWorktree())
 	return inst, target
 }

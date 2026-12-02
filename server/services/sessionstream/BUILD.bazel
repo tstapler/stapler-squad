@@ -76,6 +76,7 @@ go_test(
         "//session/detection",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/sendkeysguard",
         "//session/sshremote",
         "//session/writelease",

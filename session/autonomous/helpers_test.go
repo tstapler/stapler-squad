@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -321,16 +322,16 @@ func (m *mockTmuxManager) PaneExitStatus() (code int, signal string, dead bool) 
 
 // makeTestInstance creates a minimal Instance for testing (no tmux, not started).
 func makeTestInstance(title string) *instance.Instance {
-	return &instance.Instance{
+	return instance.NewWithData(fields.Data{
 		Title:  title,
 		Status: domain.Active,
-	}
+	})
 }
 
 // minimalInstance builds a bare Instance safe for unit tests (no tmux, no disk I/O).
 func minimalInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	i := &instance.Instance{
+	i := instance.NewWithData(fields.Data{
 		Title:       t.Name(),
 		Status:      domain.Creating,
 		Program:     "echo",
@@ -338,7 +339,7 @@ func minimalInstance(t *testing.T) *instance.Instance {
 		UpdatedAt:   time.Now(),
 		IsManaged:   true,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	i.InitTagManagerForTest()
 	instance.FinishInstanceConstruction(i)
 	return i

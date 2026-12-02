@@ -5,6 +5,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 
 	"github.com/stretchr/testify/assert"
 
@@ -14,7 +15,7 @@ import (
 
 func healthTestInstance(t *testing.T, uuid string) *instance.Instance {
 	t.Helper()
-	li := instance.NewLiveInstance(&instance.Instance{Title: "s-" + uuid})
+	li := instance.NewLiveInstance(instance.NewWithData(fields.Data{Title: "s-" + uuid}))
 	t.Cleanup(li.Stop)
 	if uuid != "" {
 		li.SetClaudeConversationUUID(uuid)

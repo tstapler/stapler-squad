@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
@@ -20,10 +21,10 @@ func TestHandlePermissionRequest_should_ReadTheSessionType_When_ADomainCannotBeC
 		inst      *instance.Instance
 		wantAsked bool
 	}{
-		"workflow run":         {&instance.Instance{Title: "s", UUID: testSessionUUID, WorkflowID: "wf-1"}, true},
-		"backlog work session": {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{tagging.TagBacklogWork}}, true},
-		"one-shot session":     {&instance.Instance{Title: "s", UUID: testSessionUUID, OneShot: true}, false},
-		"review session":       {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{tagging.TagBacklogReview}}, false},
+		"workflow run":         {instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID, WorkflowID: "wf-1"}), true},
+		"backlog work session": {instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID, Tags: []string{tagging.TagBacklogWork}}), true},
+		"one-shot session":     {instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID, OneShot: true}), false},
+		"review session":       {instance.NewWithData(fields.Data{Title: "s", UUID: testSessionUUID, Tags: []string{tagging.TagBacklogReview}}), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

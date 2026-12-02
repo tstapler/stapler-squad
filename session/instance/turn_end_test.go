@@ -6,7 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
@@ -39,7 +41,7 @@ func (f *fakeRecorder) RecordTurnEnded(string, domain.TurnEnded) { f.observe() }
 
 func TestRecordTurnEnd_Should_SetSnapshotFactAndNotPanic_When_InstanceIsBareLiteral(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "bare", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "bare", Status: domain.Active})
 
 	inst.RecordTurnEnd("finished", domain.TurnEndSourceHook)
 
@@ -59,7 +61,7 @@ func TestRecordTurnEnd_Should_SetSnapshotFactAndNotPanic_When_InstanceFromInstan
 
 func TestRecordTurnEnd_Should_CallSinkAndRecorderOnceAfterReleasingLock_When_CollaboratorsSet(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "wired", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "wired", Status: domain.Active})
 	sink := &lockCheckingFake{inst: inst}
 	rec := &fakeRecorder{lockCheckingFake: lockCheckingFake{inst: inst}}
 	inst.SetTurnEndSink(sink)
@@ -75,7 +77,7 @@ func TestRecordTurnEnd_Should_CallSinkAndRecorderOnceAfterReleasingLock_When_Col
 
 func TestRecordTurnEnd_Should_SkipSinkAndRecorder_When_ActorStopped(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "stopped", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "stopped", Status: domain.Active})
 	sink := &lockCheckingFake{inst: inst}
 	rec := &fakeRecorder{lockCheckingFake: lockCheckingFake{inst: inst}}
 	inst.SetTurnEndSink(sink)
@@ -90,7 +92,7 @@ func TestRecordTurnEnd_Should_SkipSinkAndRecorder_When_ActorStopped(t *testing.T
 
 func TestSetTurnEndSink_Should_KeepNoopDefault_When_TypedNilPassed(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "typednil", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "typednil", Status: domain.Active})
 	var sink *lockCheckingFake
 	inst.SetTurnEndSink(sink)
 

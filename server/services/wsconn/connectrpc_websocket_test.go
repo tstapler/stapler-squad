@@ -29,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -2850,7 +2851,7 @@ func TestWaitForEvent_should_ReturnFalse_When_BusIsNil(t *testing.T) {
 // state, PR URL, ...). An event for the right instance whose Session isn't actually
 // Started() must not be treated as the started signal.
 func TestWaitForInstanceStartedEvent_should_Ignore_UnrelatedUpdateOnSameInstance(t *testing.T) {
-	inst := &instance.Instance{UUID: "same-uuid"}
+	inst := instance.NewWithData(fields.Data{UUID: "same-uuid"})
 	bus := events.NewEventBus(1)
 	go func() {
 		wait.RequireEventually(t, func() bool { return bus.SubscriberCount() >= 1 }, 2*time.Second, time.Millisecond, "waitForInstanceStartedEvent never subscribed")
@@ -2867,7 +2868,7 @@ func TestWaitForInstanceStartedEvent_should_Ignore_UnrelatedUpdateOnSameInstance
 // TestWaitForInstanceStartedEvent_should_ReturnFalse_When_BusIsNil covers the fallback path
 // for an unwired event bus — falls back to instance.Started() rather than hanging.
 func TestWaitForInstanceStartedEvent_should_ReturnFalse_When_BusIsNil(t *testing.T) {
-	inst := &instance.Instance{UUID: "some-uuid"}
+	inst := instance.NewWithData(fields.Data{UUID: "some-uuid"})
 
 	if waitForInstanceStartedEvent(nil, inst, 50*time.Millisecond) {
 		t.Error("expected false: nil bus falls back to instance.Started(), which is false for a never-started Instance")

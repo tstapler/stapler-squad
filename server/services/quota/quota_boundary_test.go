@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestQuotaGateReconcile_should_NotPause_When_HeadroomEqualsThreshold(t *testing.T) {
@@ -43,7 +44,7 @@ func TestQuotaGateReconcile_should_LogThrottleCleared_When_DelayNoLongerExtendsT
 	cfg := goldenCfg(0)
 	cfg.ForegroundThrottleDelaySeconds = 0
 	g := newTestQuotaGate(cfg, &svctest.FakeTokenStore{},
-		&svctest.MockInstancePoller{Instances: []*instance.Instance{{Status: domain.Active}}},
+		&svctest.MockInstancePoller{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Status: domain.Active})}},
 		&svctest.CountingFeatureController{Enabled: true}, events.NewEventBus(1))
 	g.foregroundThrottleUntil = time.Now().Add(time.Hour)
 

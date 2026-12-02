@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
@@ -24,7 +25,7 @@ func TestMaybeAutoArchive_ArchivesBacklogOriginatedSession(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	defer fix.cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "backlog-work-session",
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
@@ -32,7 +33,7 @@ func TestMaybeAutoArchive_ArchivesBacklogOriginatedSession(t *testing.T) {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 		Tags:      []string{tagging.TagBacklogWork, instance.TagAutonomous},
-	}
+	})
 
 	fix.svc.maybeAutoArchive(inst)
 
@@ -48,14 +49,14 @@ func TestMaybeAutoArchive_IgnoresPlainSession(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	defer fix.cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "plain-session",
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 
 	fix.svc.maybeAutoArchive(inst)
 

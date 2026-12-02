@@ -8,6 +8,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -46,10 +47,10 @@ func TestReactiveQueueManager_StatusChange_AddsToQueue(t *testing.T) {
 
 	poller := NewReviewQueuePollerWithConfig(queue, statusProvider, nil, cfg)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "reactive-test",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-10 * time.Second)
 
@@ -92,10 +93,10 @@ func TestReactiveQueueManager_ActiveSession_RemovedFromQueue(t *testing.T) {
 	cfg.PollInterval = 50 * time.Millisecond
 	poller := NewReviewQueuePollerWithConfig(queue, statusProvider, nil, cfg)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "active-test",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now()
 

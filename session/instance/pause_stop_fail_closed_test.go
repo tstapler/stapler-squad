@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -24,15 +25,18 @@ func brokenWorktreeInstance(t *testing.T) (*Instance, string) {
 	precious := filepath.Join(wtDir, "precious.txt")
 	require.NoError(t, os.WriteFile(precious, []byte("uncommitted work"), 0o644))
 
-	inst := &Instance{
-		Title:       "dirty-check-fails",
-		Status:      domain.Active,
-		IsWorktree:  true,
-		Permissions: domain.GetManagedPermissions(),
-		gitManager: gitwt.Manager{
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "dirty-check-fails",
+			Status:      domain.Active,
+			IsWorktree:  true,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.gitManager = gitwt.Manager{
 			Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), wtDir, "dirty-check-fails", "branch", ""),
-		},
-	}
+		}
+		return built
+	}()
 	inst.started.Store(true)
 	return inst, precious
 }
@@ -71,7 +75,11 @@ func TestWorktreeNeedsCommit_should_PreserveUntrackedFile_When_WorktreeRemoved(t
 	require.NoError(t, wt.Setup())
 	t.Cleanup(func() { _ = wt.Cleanup() })
 
-	inst := &Instance{IsWorktree: true, gitManager: gitwt.Manager{Worktree: wt}}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{IsWorktree: true})
+		built.gitManager = gitwt.Manager{Worktree: wt}
+		return built
+	}()
 	require.NoError(t, os.WriteFile(filepath.Join(wt.GetWorktreePath(), "untracked.txt"), []byte("keep me"), 0o644))
 
 	needs, err := inst.worktreeNeedsCommit()
@@ -96,10 +104,11 @@ func TestWorktreeNeedsCommit_should_PreserveUntrackedFile_When_WorktreeRemoved(t
 
 func TestWorktreeNeedsCommit_should_BeFalse_When_WorktreeDirMissing(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
-		IsWorktree: true,
-		gitManager: gitwt.Manager{Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), filepath.Join(t.TempDir(), "gone"), "s", "b", "")},
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{IsWorktree: true})
+		built.gitManager = gitwt.Manager{Worktree: git.NewGitWorktreeFromStorage(t.TempDir(), filepath.Join(t.TempDir(), "gone"), "s", "b", "")}
+		return built
+	}()
 
 	needs, err := inst.worktreeNeedsCommit()
 
@@ -117,7 +126,11 @@ func TestWorktreeNeedsCommit_should_ReachCommit_When_DirtyCacheIsStaleClean(t *t
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
 	t.Cleanup(func() { _ = wt.Cleanup() })
-	inst := &Instance{IsWorktree: true, gitManager: gitwt.Manager{Worktree: wt}}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{IsWorktree: true})
+		built.gitManager = gitwt.Manager{Worktree: wt}
+		return built
+	}()
 
 	dirty, err := inst.GitManager().IsDirty() // primes the clean cache
 	require.NoError(t, err)
@@ -188,11 +201,16 @@ func TestForceStopByUser_should_CommitDirtyTree_When_DirtyStateIsKnown(t *testin
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
 	t.Cleanup(func() { _ = wt.Cleanup() })
-	inst := &Instance{
-		Title: "force-known-dirty", Status: domain.Active, IsWorktree: true,
-		Permissions: domain.GetManagedPermissions(),
-		gitManager:  gitwt.Manager{Worktree: wt},
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "force-known-dirty",
+			Status:      domain.Active,
+			IsWorktree:  true,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.gitManager = gitwt.Manager{Worktree: wt}
+		return built
+	}()
 	inst.started.Store(true)
 	inst.processManager = &fakeStopByUserProcessManager{hasSession: true}
 	require.NoError(t, os.WriteFile(filepath.Join(wt.GetWorktreePath(), "work.txt"), []byte("w"), 0o644))

@@ -79,6 +79,7 @@ go_test(
         "//session/driverrun",
         "//session/git",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/fixturetest",
         "//session/internal/sessiontest",
         "//session/pisession",

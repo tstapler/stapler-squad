@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // recordingProvider captures all Record calls for assertion.
@@ -59,7 +60,7 @@ func TestSubscriber_SessionCreated(t *testing.T) {
 
 	StartAnalyticsSubscriber(ctx, bus, provider)
 
-	inst := &instance.Instance{Title: "test-session"}
+	inst := instance.NewWithData(fields.Data{Title: "test-session"})
 	bus.Publish(events.NewSessionCreatedEvent(inst))
 
 	if !provider.waitForCount(1, 500*time.Millisecond) {
@@ -112,7 +113,7 @@ func TestSubscriber_StatusChanged(t *testing.T) {
 
 	StartAnalyticsSubscriber(ctx, bus, provider)
 
-	inst := &instance.Instance{ID: "sess-status", Title: "status-session", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{ID: "sess-status", Title: "status-session", Status: domain.Active})
 
 	// First event: seeds lastStatusByID — no transition recorded.
 	bus.Publish(events.NewSessionUpdatedEvent(inst, []string{"status"}))
@@ -120,7 +121,7 @@ func TestSubscriber_StatusChanged(t *testing.T) {
 	// The subscriber drains a single FIFO channel, so the second event is
 	// always processed after the first; no wait needed in between.
 	// Second event: status changes Active → Stopped — transition should be recorded.
-	inst2 := &instance.Instance{ID: "sess-status", Title: "status-session", Status: domain.Stopped}
+	inst2 := instance.NewWithData(fields.Data{ID: "sess-status", Title: "status-session", Status: domain.Stopped})
 	bus.Publish(events.NewSessionUpdatedEvent(inst2, []string{"status"}))
 
 	if !provider.waitForCount(1, 500*time.Millisecond) {

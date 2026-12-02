@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
@@ -25,7 +26,7 @@ func startablePiInstance(t *testing.T, title string) (*Instance, *statusmgr.Inst
 	fakePi := writeFakePiBinary(t)
 	t.Setenv("PID_LOG_FILE", fakePi+".pids")
 	manager := statusmgr.NewInstanceStatusManager()
-	inst := &Instance{Title: title, Program: fakePi}
+	inst := NewWithData(fields.Data{Title: title, Program: fakePi})
 	inst.SetStatusManager(manager)
 	inst.started.Store(true)
 	t.Cleanup(inst.StopController)
@@ -93,7 +94,7 @@ func TestPiSessionID_should_SurviveSerialization_When_ReloadedAfterRestart(t *te
 	t.Parallel()
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	inst := &Instance{Title: "pi-roundtrip", Program: "pi", Path: dir}
+	inst := NewWithData(fields.Data{Title: "pi-roundtrip", Program: "pi", Path: dir})
 	inst.piState.SetSessionID("pi-abc123")
 
 	restored, err := FromInstanceDataDeferred(inst.ToInstanceData())
@@ -106,7 +107,7 @@ func TestPiSessionID_should_SurviveSerialization_When_ReloadedAfterRestart(t *te
 // save still finds it; later launches reuse it and save nothing.
 func TestLaunch_should_SaveTheChosenPiSessionID_Once(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-first-launch", Program: "pi"}
+	inst := NewWithData(fields.Data{Title: "pi-first-launch", Program: "pi"})
 	inst.piState.SetSupportedForTest(true)
 	saved := make(chan domain.PiSessionData, 4)
 	inst.SetPiSessionSavedCallback(func(d domain.PiSessionData) { saved <- d })
@@ -139,7 +140,7 @@ func TestPiStatusRun_should_NotRecordOrSaveItsHeaderID(t *testing.T) {
 
 func TestSessionIDChanged_should_SkipTheSave_When_InstanceIsDestroyed(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-save-destroyed"}
+	inst := NewWithData(fields.Data{Title: "pi-save-destroyed"})
 	inst.piState.SetSessionID("abc123")
 	saved := make(chan struct{}, 1)
 	inst.SetPiSessionSavedCallback(func(domain.PiSessionData) { saved <- struct{}{} })
@@ -154,7 +155,7 @@ func TestSessionIDChanged_should_SkipTheSave_When_InstanceIsDestroyed(t *testing
 // Add must not race Wait: once Destroy has begun to join the saves, a late one is refused.
 func TestSessionIDChanged_should_StartNoSave_When_DestroyHasJoined(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-save-late"}
+	inst := NewWithData(fields.Data{Title: "pi-save-late"})
 	inst.piState.SetSessionID("abc123")
 	saved := make(chan struct{}, 1)
 	inst.SetPiSessionSavedCallback(func(domain.PiSessionData) { saved <- struct{}{} })
@@ -168,7 +169,7 @@ func TestSessionIDChanged_should_StartNoSave_When_DestroyHasJoined(t *testing.T)
 
 func TestDestroy_should_WaitForAnInFlightPiSave(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "pi-save-join"}
+	inst := NewWithData(fields.Data{Title: "pi-save-join"})
 	inst.piState.SetSessionID("abc123")
 	release, entered := make(chan struct{}), make(chan struct{})
 	inst.SetPiSessionSavedCallback(func(domain.PiSessionData) {
@@ -234,7 +235,7 @@ func TestRename_should_MoveTheClaudeControllerRegistration(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			manager := statusmgr.NewInstanceStatusManager()
-			inst := &Instance{Title: "ctrl-old-title", Program: "claude"}
+			inst := NewWithData(fields.Data{Title: "ctrl-old-title", Program: "claude"})
 			inst.SetStatusManager(manager)
 			ctrl := &claudectl.ClaudeController{}
 			manager.RegisterController("ctrl-old-title", ctrl)

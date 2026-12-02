@@ -47,6 +47,7 @@ go_test(
         "//session/domain/backlogdto",
         "//session/git",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/sessiontest",
         "//session/stagecfg",
         "//session/workflowengine",

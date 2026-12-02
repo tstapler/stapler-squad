@@ -63,6 +63,7 @@ go_test(
         "//session",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/prset",
         "//testutil/wait",
         "@com_github_stretchr_testify//assert",

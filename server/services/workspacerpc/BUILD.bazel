@@ -55,6 +55,7 @@ go_test(
         "//session/git",
         "//session/git/backend",
         "//session/instance",
+        "//session/instance/fields",
         "//session/vc",
         "//testutil/gitfake",
         "@com_connectrpc_connect//:connect",

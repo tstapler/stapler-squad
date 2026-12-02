@@ -9,6 +9,7 @@ import (
 	connect "connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
@@ -19,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // ─── ResolveApproval — event bus broadcasting ────────────────────────────────
@@ -256,12 +258,12 @@ func TestResolveApproval_MarksNotificationRead(t *testing.T) {
 
 // failingCIInstance is a shared fixture: PR #42, CI failing.
 func failingCIInstance(sessionID string) *instance.Instance {
-	return &instance.Instance{
+	return instance.NewWithData(fields.Data{
 		Title:                 sessionID,
 		UUID:                  sessionID,
 		GitHubPRNumber:        42,
 		GitHubCheckConclusion: ciConclusionFailure,
-	}
+	})
 }
 
 func TestResolveApproval_BlocksOnFailingCI_WhenFlagEnabled(t *testing.T) {
@@ -314,12 +316,12 @@ func TestResolveApproval_UnaffectedWhenNoPR(t *testing.T) {
 	svc := NewApprovalService(store)
 	// GitHubPRNumber == 0: no PR, so even a "failure" conclusion (which shouldn't occur
 	// in practice without a PR) must not trigger the block.
-	svc.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: &instance.Instance{
+	svc.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: instance.NewWithData(fields.Data{
 		Title:                 "session-X",
 		UUID:                  "session-X",
 		GitHubPRNumber:        0,
 		GitHubCheckConclusion: ciConclusionFailure,
-	}})
+	})})
 
 	a := newTestPendingApproval("appr-nopr", "session-X", "Bash")
 	require.NoError(t, store.Create(a))
@@ -544,10 +546,10 @@ func TestIsApprovalPending_ReflectsStoreState(t *testing.T) {
 
 func multiPRInstance(t *testing.T, sessionID, scalarConclusion string, prs ...domain.PRView) *instance.Instance {
 	t.Helper()
-	return &instance.Instance{
+	return instance.NewWithData(fields.Data{
 		Title: sessionID, UUID: sessionID, PRs: prs, HasPRLinks: true,
 		GitHubPRNumber: 12, GitHubCheckConclusion: scalarConclusion,
-	}
+	})
 }
 
 func prViewFor(t *testing.T, number int, state domain.PRState, conclusion string) domain.PRView {
@@ -602,7 +604,7 @@ func TestApprovalGate_ShouldNotBlock_WhenOnlyANonActivePRIsFailing(t *testing.T)
 }
 
 func TestActivePRCIStatus_ShouldFallBackToScalars_WhenNoLinks(t *testing.T) {
-	inst := &instance.Instance{GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure}
+	inst := instance.NewWithData(fields.Data{GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure})
 	number, conclusion := activePRCIStatus(inst.Snapshot())
 	assert.Equal(t, 42, number)
 	assert.Equal(t, ciConclusionFailure, conclusion)

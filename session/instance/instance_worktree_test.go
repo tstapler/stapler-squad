@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/repopath"
@@ -201,11 +202,11 @@ func TestSetupFirstTimeWorktree_NewProject_NoWorktree_When_BranchEmpty(t *testin
 // this test exercises setupFirstTimeWorktree's own default: arm directly.
 func TestSetupFirstTimeWorktree_should_ReturnError_When_SessionTypeUnrecognized(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "bogus-session-type",
 		Path:        t.TempDir(),
 		SessionType: domain.SessionType("bogus"),
-	}
+	})
 
 	err := inst.setupFirstTimeWorktree()
 
@@ -265,7 +266,7 @@ func TestGetEffectiveRootDir_ReturnsWorktreePath_EvenWhenMissingFromDisk(t *test
 	repoPath := t.TempDir()
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	require.Equal(t, worktreePath, inst.GetEffectiveRootDir())
@@ -284,7 +285,7 @@ func TestWorkspace_FallsBackToRepoRoot_WhenWorktreePathMissingFromDisk(t *testin
 	repoPath := t.TempDir()
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	ws := inst.Workspace()
@@ -305,7 +306,7 @@ func TestWorkspace_UsesWorktreePath_WhenPresentOnDisk(t *testing.T) {
 	// to /private/var (see #558).
 	worktreePath := git.CanonicalizeWorktreePath(t.TempDir())
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	// NewGitWorktreeFromStorage canonicalizes worktreePath via
@@ -332,7 +333,7 @@ func TestWorkspace_ActiveDirAndExistingDir_Diverge_WhenWorktreeMissing(t *testin
 	goneWorktrees := t.TempDir()
 
 	newSession := func(name string) domain.Workspace {
-		inst := &Instance{Title: name, Path: repoPath, Status: domain.Active}
+		inst := NewWithData(fields.Data{Title: name, Path: repoPath, Status: domain.Active})
 		inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, filepath.Join(goneWorktrees, name)))
 		return inst.Workspace()
 	}
@@ -352,7 +353,7 @@ func TestWorkspace_ActiveDir_KeepsWorktreeDir_WhenMissingFromDisk(t *testing.T) 
 	repoPath := t.TempDir()
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	ws := inst.Workspace()
@@ -368,7 +369,7 @@ func TestWorkspace_NoWorktree_CollapsesToRepoRoot(t *testing.T) {
 	t.Parallel()
 	repoPath := t.TempDir()
 
-	ws := (&Instance{Title: "directory-session", Path: repoPath, Status: domain.Active}).Workspace()
+	ws := (NewWithData(fields.Data{Title: "directory-session", Path: repoPath, Status: domain.Active})).Workspace()
 
 	require.Equal(t, repoPath, ws.RepoRoot)
 	require.Equal(t, repoPath, ws.ActiveDir)
@@ -385,7 +386,7 @@ func TestGetWorkingDirectory_MatchesGetEffectiveRootDir_WhenWorktreePathEmpty(t 
 	t.Parallel()
 	repoPath := t.TempDir()
 
-	inst := &Instance{Title: "empty-worktree-path", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "empty-worktree-path", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, ""))
 
 	require.Equal(t, repoPath, inst.GetWorkingDirectory())
@@ -411,7 +412,7 @@ func TestGetWorkingDirectory_MatchesGetEffectiveRootDir_WhenWorktreePathEmpty(t 
 // times to make detection deterministic rather than probabilistic.
 func TestGetEffectiveRootDir_ConcurrentWithSetGitHubResolution_NoRace(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "race-regression", Path: "/tmp/initial-path", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "race-regression", Path: "/tmp/initial-path", Status: domain.Creating})
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 
@@ -454,7 +455,7 @@ func TestGetEffectiveRootDir_ConcurrentWithSetGitHubResolution_NoRace(t *testing
 // method's separate, still-unfixed i.Path read (see its doc comment).
 func TestApplyWorktreeDetectionLocked_ConcurrentWithSetGitHubResolution_NoRace(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "worktree-detect-write-race", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "worktree-detect-write-race", Status: domain.Creating})
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 

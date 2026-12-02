@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // recordingSessionRPC is the second SessionRPC implementation (the first is the composition
@@ -168,7 +169,7 @@ func resultErrCode(t *testing.T, res *mcpgo.CallToolResult) string {
 
 func liveCreated(t *testing.T) *instance.Instance {
 	t.Helper()
-	return &instance.Instance{Title: "created-title", UUID: "created-id", Path: t.TempDir(), Status: domain.Active}
+	return instance.NewWithData(fields.Data{Title: "created-title", UUID: "created-id", Path: t.TempDir(), Status: domain.Active})
 }
 
 func lifecycleOver(f *recordingSessionRPC) *lifecycleHandlers {
@@ -311,7 +312,7 @@ func TestCreateSession_should_WarnOnUnknownProgramOnly_When_ProgramListIsAvailab
 func TestStopSession_should_RefuseBeforeRemovingFromPollers_When_WorktreeIsShared(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
-	f.live = &instance.Instance{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused}
+	f.live = instance.NewWithData(fields.Data{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused})
 	f.refuseErr = connect.NewError(connect.CodeFailedPrecondition, errors.New("sibling still running"))
 
 	res, err := lifecycleOver(f).stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
@@ -325,7 +326,7 @@ func TestStopSession_should_RefuseBeforeRemovingFromPollers_When_WorktreeIsShare
 func TestStopSession_should_RemoveFromPollersUnderTheCanonicalTitle_When_Allowed(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
-	f.live = &instance.Instance{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused}
+	f.live = instance.NewWithData(fields.Data{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused})
 
 	res, err := lifecycleOver(f).stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
 	require.NoError(t, err)
@@ -343,7 +344,7 @@ func (failingDeleteStore) DeleteInstance(string) error { return errors.New("dele
 func TestStopSession_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
-	f.live = &instance.Instance{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused}
+	f.live = instance.NewWithData(fields.Data{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused})
 	lh := &lifecycleHandlers{store: failingDeleteStore{&mcptest.StubStore{}}, svc: f}
 
 	res, err := lh.stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
@@ -415,7 +416,7 @@ func TestCreateSessionForPR_should_ReturnUIURL_When_PublicURLConfigured(t *testi
 
 func TestCreateSessionForPR_should_LinkTheExistingSessionByStableID_When_PRAlreadyHasOne(t *testing.T) {
 	t.Parallel()
-	existing := &instance.Instance{Title: "pr-existing", UUID: "existing-uuid", Path: t.TempDir(), Status: domain.Active}
+	existing := instance.NewWithData(fields.Data{Title: "pr-existing", UUID: "existing-uuid", Path: t.TempDir(), Status: domain.Active})
 	cache := &fakeUserPRSource{prs: []githubpkg.UserPR{{Owner: "tstapler", Repo: "stapler-squad", Number: 16, SessionIDs: []string{"pr-existing"}}}}
 	gh := &githubHandlers{cache: cache, store: &mcptest.StubStore{Instances: []*instance.Instance{existing}}, svc: newRecordingSessionRPC(), publicURL: "https://workspace.example.com"}
 

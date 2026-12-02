@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/qareply"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -46,7 +47,7 @@ func TestConfigSurfaceProof_HiddenSessionReply_ChangesReplyOutcome(t *testing.T)
 func TestConfigSurfaceProof_TerminalWriteLease_ChangesLeaseExclusivity(t *testing.T) {
 	resetDefaultLeaseFlag(t)
 	svc := newGatedFlagService(t)
-	inst := &instance.Instance{UUID: "bkf-lease"}
+	inst := instance.NewWithData(fields.Data{UUID: "bkf-lease"})
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		require.NoError(t, flagUpdateCtx(t.Context(), svc.featureFlagSvc, featureflags.TerminalWriteLeaseFlagName, setting.(bool)))
