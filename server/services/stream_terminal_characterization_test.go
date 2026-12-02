@@ -168,7 +168,9 @@ func newCharEnv(t *testing.T, withPoller bool) *charEnv {
 func pollablePipe(t *testing.T) (r, w *os.File) {
 	t.Helper()
 	var fds [2]int
-	require.NoError(t, syscall.Pipe(fds[:]))
+	// O_CLOEXEC: a child forked by a parallel test must not inherit the write end,
+	// or closing it would not deliver EOF until that child exits.
+	require.NoError(t, syscall.Pipe2(fds[:], syscall.O_CLOEXEC))
 	require.NoError(t, syscall.SetNonblock(fds[0], true))
 	return os.NewFile(uintptr(fds[0]), "pane-out"), os.NewFile(uintptr(fds[1]), "pane-in")
 }
@@ -667,4 +669,14 @@ func TestStreamTerminalChar_ShouldPreferThePollerInstance_When_StorageHasTheSame
 	s := e.open(t, id)
 	p.emit(t, "live")
 	assert.Equal(t, "live", s.nextOutput(id, 4))
+}
+
+func TestPollablePipe_ShouldNotLeakDescriptorsToChildren(t *testing.T) {
+	t.Parallel()
+	r, w := pollablePipe(t)
+	for _, f := range []*os.File{r, w} {
+		flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, f.Fd(), syscall.F_GETFD, 0)
+		require.Zero(t, errno)
+		assert.NotZero(t, flags&syscall.FD_CLOEXEC, "%s must be close-on-exec", f.Name())
+	}
 }
