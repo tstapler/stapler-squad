@@ -128,3 +128,42 @@ func TestListedDirOpen_ShouldRefuseALinkWhereAnAncestorWasDecided(t *testing.T) 
 		t.Fatal("listed a directory that was swapped for a link")
 	}
 }
+
+// OpenRegularIn is the only protection against a link where a caller has no judged file (the
+// ignore-file loaders): it refuses a link at the name, and a file that is not the one the name
+// showed. Each guard has a case only it catches.
+func TestOpenRegularIn_ShouldRefuseALinkAndAFileThatIsNotTheOneTheNameShowed(t *testing.T) {
+	t.Parallel()
+	t.Run("a link at the name", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "real"), []byte("x"), 0o600))
+		require.NoError(t, os.Symlink("real", filepath.Join(dir, "link")))
+		root, err := os.OpenRoot(dir)
+		require.NoError(t, err)
+		defer root.Close()
+
+		_, err = OpenRegularIn(root, "link")
+
+		assert.ErrorIs(t, err, ErrNotRegular)
+	})
+	t.Run("another file by the time it is opened", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "f"), []byte("one"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "g"), []byte("two"), 0o600))
+		root, err := os.OpenRoot(dir)
+		require.NoError(t, err)
+		defer root.Close()
+
+		f, err := openRegularIn(root, "f", func() {
+			require.NoError(t, os.Rename(filepath.Join(dir, "f"), filepath.Join(dir, "f.kept")))
+			require.NoError(t, os.Rename(filepath.Join(dir, "g"), filepath.Join(dir, "f")))
+		})
+		if f != nil {
+			_ = f.Close()
+		}
+
+		assert.ErrorIs(t, err, ErrNotRegular)
+	})
+}

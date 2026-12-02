@@ -134,6 +134,12 @@ func (d ListedDir) openInside() (*os.File, error) {
 	return root.OpenFile(rel, os.O_RDONLY|openDirFlags, 0)
 }
 
+// Prewarm starts reading the credential directories, so that the first request finds them
+// known.
+func (p BrowsePolicy) Prewarm() {
+	_, _ = newView(p)
+}
+
 // Resolve returns where path really is, or ErrNotBrowsable. path may not exist yet
 // and may not contain "..".
 func (p BrowsePolicy) Resolve(path string) (BrowsedPath, error) {

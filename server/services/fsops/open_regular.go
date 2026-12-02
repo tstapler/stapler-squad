@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 )
 
 // ErrNotRegular is returned when the file opened turned out not to be a regular file.
@@ -17,6 +18,11 @@ var ErrChanged = fmt.Errorf("%w: it changed while it was opened", ErrNotBrowsabl
 // to be the regular file that the name showed. Links in the path are followed only
 // inside root, which refuses any that lead out.
 func OpenRegularIn(root *os.Root, rel string) (*os.File, error) {
+	return openRegularIn(root, rel, nil)
+}
+
+// openRegularIn is OpenRegularIn with a hook between the look at the name and the open (tests).
+func openRegularIn(root *os.Root, rel string, between func()) (*os.File, error) {
 	// os.Root follows links inside the root even with O_NOFOLLOW, so the name is
 	// looked at first, and the open file must be that very file.
 	named, err := root.Lstat(rel)
@@ -25,6 +31,9 @@ func OpenRegularIn(root *os.Root, rel string) (*os.File, error) {
 	}
 	if !named.Mode().IsRegular() {
 		return nil, ErrNotRegular
+	}
+	if between != nil {
+		between()
 	}
 	f, err := root.OpenFile(rel, os.O_RDONLY|openReadFlags, 0)
 	if err != nil {
@@ -41,6 +50,10 @@ func OpenRegularIn(root *os.Root, rel string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// openWait is how long opening a file waits for the credential directories to be read when
+// they are not yet known (a server just started); then the link-count rule applies.
+const openWait = 2 * time.Second
 
 // OpenFile opens the file the policy decided on. The allowed root is opened first and
 // must still be the directory that was judged; whatever is then opened below it must be
@@ -69,7 +82,7 @@ func (b BrowsedPath) OpenFile() (*os.File, os.FileInfo, error) {
 	}
 	// A name made or removed since the decision may have turned this into a credential
 	// file under another name; the open file is judged again, by identity.
-	if b.files.HasWithin(info, 0) {
+	if b.files.HasWithin(info, openWait) {
 		_ = f.Close()
 		return nil, nil, ErrNotBrowsable
 	}

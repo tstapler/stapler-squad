@@ -27,6 +27,7 @@ type LocalFileService struct {
 
 // NewLocalFileService creates a LocalFileService; the zero policy allows the home directory only.
 func NewLocalFileService(policy fsops.BrowsePolicy) *LocalFileService {
+	go policy.Prewarm()
 	return &LocalFileService{policy: policy}
 }
 

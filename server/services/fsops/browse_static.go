@@ -105,12 +105,6 @@ func paths(entries []entry) []string {
 	return out
 }
 
-// isCredentialFile reports whether info is a hard link to a file below a credential or
-// state directory. The directories are read once per cache entry, and only when a file
-// with several names is asked about; a file added deeper in them is noticed once the
-// entry expires (staticTTL).
-// The first such file in a request may wait briefly for the directories to be read; the
-// rest do not, so a listing of a directory full of linked files cannot add up the waits.
 // knownCredentialFile reports whether info is known to be a credential file. While the
 // directories are still being read nothing is known, and nothing is hidden: a listing of a
 // tree of linked files (a package store) stays whole; reading one that could be a link is
@@ -123,6 +117,10 @@ func (v *view) knownCredentialFile(info os.FileInfo) bool {
 	return known && found
 }
 
+// isCredentialFile reports whether info may be a hard link to a file below a credential or
+// state directory, for refusing a read. The first such file in a request may wait briefly for
+// the directories to be read; the rest do not, so a directory full of linked files cannot add
+// up the waits. A file added deeper in them is noticed when the walk is refreshed.
 func (v *view) isCredentialFile(info os.FileInfo) bool {
 	wait := time.Duration(0)
 	if !v.waitedForLinks {
