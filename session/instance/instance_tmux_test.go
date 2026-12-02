@@ -779,7 +779,7 @@ func TestInstance_SetWindowSize_should_Delegate_When_Started(t *testing.T) {
 		built.processManager = pm
 		return built
 	}()
-	instance.started.Store(true)
+	instance.started().Store(true)
 
 	if err := instance.Terminal().SetWindowSize(100, 30); err != nil {
 		t.Fatalf("SetWindowSize() unexpected error: %v", err)
@@ -887,7 +887,7 @@ func TestBuildLaunchCommand_should_ApplyCustomProgramFlagsOnce_When_ProgramIsCus
 	require.NoError(t, config.SaveConfig(cfg))
 
 	inst := NewWithData(fields.Data{Program: "my-agent"})
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst.snapshot().Store(BuildSnapshot(inst))
 
 	assert.Equal(t, 1, strings.Count(inst.buildLaunchCommand(""), "--unique-flag-xyz"))
 }
@@ -901,7 +901,7 @@ func TestInstance_ResizePTY_should_RejectNonPositiveDimensions_WithoutReachingSe
 			built.processManager = pm
 			return built
 		}()
-		instance.started.Store(true)
+		instance.started().Store(true)
 
 		err := instance.Terminal().ResizePTY(dims[0], dims[1])
 

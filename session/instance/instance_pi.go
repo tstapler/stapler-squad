@@ -49,7 +49,7 @@ func (h piHost) Program() string { return h.i.Snapshot().Program }
 func (h piHost) Path() string    { return h.i.Snapshot().Path }
 
 func (h piHost) MayRun() bool {
-	return !h.i.destroyed.Load() && h.i.started.Load() && !h.i.IsArchived()
+	return !h.i.destroyed.Load() && h.i.started().Load() && !h.i.IsArchived()
 }
 
 // SessionIDChanged persists the pi session on its own goroutine, because launches run inside the

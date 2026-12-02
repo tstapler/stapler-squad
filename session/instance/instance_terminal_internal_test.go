@@ -24,7 +24,7 @@ import (
 func TestInstance_Preview_DoesNotReturnStaleUnboundedHistory(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "stale-preview-session", Status: domain.Active})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	buf := ptyio.NewCircularBuffer(1024 * 1024)
 	dialogText := "Do you trust the files in this folder?\n1. Yes, proceed\n2. No, exit"

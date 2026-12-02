@@ -419,6 +419,7 @@ go_test(
         "//session/importer:go_sources",
         "//session/instance:go_sources",
         "//session/instance/fields:go_sources",
+        "//session/instance/internal/record:go_sources",
         "//session/instancestore:go_sources",
         "//session/internal/entdbtest:go_sources",
         "//session/internal/fixturetest:go_sources",

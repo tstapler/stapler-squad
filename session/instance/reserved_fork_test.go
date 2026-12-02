@@ -14,7 +14,7 @@ import (
 func TestForkFromCheckpoint_should_DropReservedTags(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	inst := NewWithData(fields.Data{Title: "fork-reserved-source", Tags: []string{tagging.TagBacklogWork, "backlog:triage", "mine"}})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	cp, err := inst.CreateCheckpoint("before-fork", 0)
 	require.NoError(t, err)
 

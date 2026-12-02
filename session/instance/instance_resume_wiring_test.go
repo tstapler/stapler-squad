@@ -35,7 +35,7 @@ func TestStartController_should_ClearConversation_When_PTYExitTailReportsStaleRe
 	inst := NewWithData(fields.Data{Title: "stale-resume-eof", Program: "claude"})
 	inst.SetProcessManagerForTest(pipePM{pty: reader})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "dead-uuid"}
 	// The recovery's restart is refused at once, so the test never launches anything.
 	for range restartguard.Threshold {

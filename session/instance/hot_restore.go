@@ -50,14 +50,14 @@ func HotRestoreIfLive(inst *Instance, isLive func() bool) (HotRestoreOutcome, er
 	}
 	prev := inst.GetLifecycleStatus()
 	wasStarted := inst.Started()
-	inst.mu.RLock()
+	inst.mu().RLock()
 	progressAt := inst.creationProgressUpdatedAt
-	inst.mu.RUnlock()
+	inst.mu().RUnlock()
 	rollback := func() {
-		inst.mu.Lock()
+		inst.mu().Lock()
 		inst.creationProgressUpdatedAt = progressAt
-		inst.mu.Unlock()
-		inst.started.Store(wasStarted)
+		inst.mu().Unlock()
+		inst.started().Store(wasStarted)
 		inst.ForceStatus(prev) // rebuilds the snapshot after started/progress are restored
 	}
 	inst.RecoverFromStopped()
@@ -79,9 +79,9 @@ func HotRestoreIfLive(inst *Instance, isLive func() bool) (HotRestoreOutcome, er
 	}
 	// The session is healthy again: drop pending backoff state exactly as RetryNow
 	// does, or the driver's retry tick would restart the live pane.
-	inst.mu.Lock()
+	inst.mu().Lock()
 	inst.ResetEpisode()
-	inst.mu.Unlock()
+	inst.mu().Unlock()
 	if ctrlErr := inst.StartController(); ctrlErr != nil {
 		log.Warn("HotRestoreIfLive: failed to start controller after attach", "session", inst.Title, "err", ctrlErr)
 	}

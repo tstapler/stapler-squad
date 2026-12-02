@@ -37,7 +37,7 @@ func startedWorktreeInstance(t *testing.T, name string) *Instance {
 		built.gitManager = gitwt.Manager{Worktree: wt}
 		return built
 	}()
-	inst.started.Store(true)
+	inst.started().Store(true)
 	return inst
 }
 

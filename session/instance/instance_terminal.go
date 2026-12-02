@@ -97,14 +97,14 @@ func (i *Instance) Rename(newTitle string) error {
 	}
 
 	// Use mutex for thread safety
-	i.mu.Lock()
+	i.mu().Lock()
 	// Update the title
 	i.pinTmuxTitleLocked()
 	oldTitle := i.Title
 	i.Title = newTitle
 	i.UpdatedAt = time.Now()
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	// After releasing i.mu: pm() takes pmMu, and updateProcessManagerForRestart nests i.mu inside
 	// pmMu, so calling it with i.mu held would be an ABBA deadlock.
@@ -118,7 +118,7 @@ func (i *Instance) Rename(newTitle string) error {
 // pinTmuxTitleLocked remembers, before a rename, the title a started session's tmux
 // session was named after. Caller holds i.mu.
 func (i *Instance) pinTmuxTitleLocked() {
-	if i.started.Load() && i.TmuxTitle == "" {
+	if i.started().Load() && i.TmuxTitle == "" {
 		i.TmuxTitle = i.Title
 	}
 }
@@ -155,7 +155,7 @@ func (i *Instance) combineErrors(errs []error) error {
 // later used unguarded. Gating the write itself closes the gap at its source
 // instead of only defending against it on read.
 func (i *Instance) CaptureCurrentState() error {
-	if !i.started.Load() || i.gateStatus() == domain.Paused {
+	if !i.started().Load() || i.gateStatus() == domain.Paused {
 		return nil
 	}
 	if !i.pm().IsAlive() {
@@ -180,10 +180,10 @@ func (i *Instance) CaptureCurrentState() error {
 			return nil
 		}
 	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.WorkingDir = path
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 	return nil
 }
 
@@ -311,7 +311,7 @@ func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
 		// i.mu guards the writes + buildSnapshot together: legacy setters
 		// (MarkViewed & co.) mutate other fields directly under i.mu.Lock() from
 		// outside the actor — see runActor's doc comment in actor.go.
-		inst.mu.Lock()
+		inst.mu().Lock()
 		result.PriorityChanged = update.Priority != inst.GitHubPRPriority
 		result.CheckConclusionChanged = update.CheckConclusion != inst.GitHubCheckConclusion
 		inst.GitHubPRState = update.State
@@ -327,8 +327,8 @@ func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
 		inst.LastPRStatusCheck = time.Now()
 		applyLegacyUpdateToActivePR(inst, update)
 		snap := BuildSnapshot(inst)
-		inst.mu.Unlock()
-		inst.snapshot.Store(snap)
+		inst.mu().Unlock()
+		inst.snapshot().Store(snap)
 		return result, nil
 	})
 	return result

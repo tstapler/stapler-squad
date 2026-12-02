@@ -36,11 +36,11 @@ func TestLaunchPaths_should_PreTrustTheFolder_When_ProgramIsClaude(t *testing.T)
 		"cold restore": func(i *Instance) error { return i.Start(false) },
 		"restart":      func(i *Instance) error { return i.Restart(false, "") },
 		"resume": func(i *Instance) error {
-			i.mu.Lock()
+			i.mu().Lock()
 			i.Status = domain.Paused
 			snap := BuildSnapshot(i)
-			i.mu.Unlock()
-			i.snapshot.Store(snap)
+			i.mu().Unlock()
+			i.snapshot().Store(snap)
 			return i.Resume()
 		},
 	} {

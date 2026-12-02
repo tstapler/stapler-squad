@@ -21,7 +21,7 @@ func TestCapturePaneContent_PausedOrUnstartedReturnsNotStarted(t *testing.T) {
 	}
 
 	paused := NewWithData(fields.Data{Title: "paused", Status: domain.Paused})
-	paused.started.Store(true)
+	paused.started().Store(true)
 	if _, err := paused.CapturePaneContent(); !errors.Is(err, streamhub.ErrSessionNotStarted) {
 		t.Errorf("paused: expected ErrSessionNotStarted, got %v", err)
 	}

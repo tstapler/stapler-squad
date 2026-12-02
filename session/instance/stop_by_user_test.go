@@ -47,7 +47,7 @@ func TestStopByUser_should_KillTmuxAndTransitionToStopped_When_SessionIsActive(t
 		IsWorktree:  false,
 		Permissions: domain.GetManagedPermissions(),
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	err := inst.StopByUser()
 
@@ -74,7 +74,7 @@ func TestStopByUser_should_RejectTransition_When_SessionIsRestoring(t *testing.T
 		Path:        repoPath,
 		Permissions: domain.GetManagedPermissions(),
 	})
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.GitManager().SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	pm := &fakeStopByUserProcessManager{hasSession: true}

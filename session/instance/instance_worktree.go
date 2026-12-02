@@ -46,7 +46,7 @@ func (i *Instance) location(path string) backend.RepoLocation {
 // RepoName returns the name of the git repository.
 // Returns an error if the instance has not been started or has no worktree.
 func (i *Instance) RepoName() (string, error) {
-	if !i.started.Load() {
+	if !i.started().Load() {
 		return "", fmt.Errorf("cannot get repo name for instance that has not been started")
 	}
 	if i.gateStatus() == domain.Paused {
@@ -64,7 +64,7 @@ func (i *Instance) setupFirstTimeWorktree() error {
 	target := i.executionTarget()
 	// Read under i.mu, not Snapshot(): the snapshot is only republished by setters, and callers
 	// (tests, raw-literal instances) may have written these fields since it was last built.
-	i.mu.RLock()
+	i.mu().RLock()
 	in := gitwt.ProvisionInput{
 		SessionType:      i.SessionType,
 		Title:            i.Title,
@@ -77,7 +77,7 @@ func (i *Instance) setupFirstTimeWorktree() error {
 		Backend:          i.gitBackend(),
 		Location:         i.location,
 	}
-	i.mu.RUnlock()
+	i.mu().RUnlock()
 	res, err := gitwt.Provision(in)
 	if err != nil {
 		return err
@@ -91,12 +91,12 @@ func (i *Instance) setupFirstTimeWorktree() error {
 // reads Branch and CreationWarning. CreationWarning is assigned every time, so a retried setup
 // that no longer diverges clears a stale warning.
 func (i *Instance) applyProvision(res gitwt.ProvisionResult) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.gitManager.SetWorktree(res.Worktree)
 	i.Branch = res.Branch
 	i.CreationWarning = res.CreationWarning
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // BacklogBranchPrefix is the git branch prefix every backlog work session's
@@ -360,7 +360,7 @@ func (i *Instance) CleanupWorktree() error {
 
 // GetGitWorktree returns the git worktree for the instance.
 func (i *Instance) GetGitWorktree() (*git.GitWorktree, error) {
-	if !i.started.Load() {
+	if !i.started().Load() {
 		return nil, fmt.Errorf("cannot get git worktree for instance that has not been started")
 	}
 	return i.gitManager.GetWorktree(), nil
@@ -386,7 +386,7 @@ func (i *Instance) GetBaseCommitSHA() string {
 // SetGitWorktree sets the git worktree for testing purposes.
 func (i *Instance) SetGitWorktree(worktree *git.GitWorktree) {
 	i.gitManager.SetWorktree(worktree)
-	i.started.Store(worktree != nil)
+	i.started().Store(worktree != nil)
 }
 
 // RecordVCSStatusRequest marks this instance's worktree as recently active
@@ -418,14 +418,14 @@ func (i *Instance) RefreshDiffStatsIfStale() error {
 // Performs I/O (git diff) outside the lock, then updates state under the write lock.
 func (i *Instance) UpdateDiffStats() error {
 	// Read lock for initial state checks
-	i.mu.RLock()
-	if !i.started.Load() {
+	i.mu().RLock()
+	if !i.started().Load() {
 		i.gitManager.ClearDiffStats()
-		i.mu.RUnlock()
+		i.mu().RUnlock()
 		return nil
 	}
 	if i.Status == domain.Paused {
-		i.mu.RUnlock()
+		i.mu().RUnlock()
 		return nil
 	}
 	if !i.gitManager.HasWorktree() {
@@ -434,18 +434,18 @@ func (i *Instance) UpdateDiffStats() error {
 		if workingDir == "" {
 			workingDir = i.Path
 		}
-		i.mu.RUnlock()
+		i.mu().RUnlock()
 		if dirBase == "" {
 			return nil
 		}
 		// Directory session with a known base SHA — compute diff outside the lock.
 		stats := computeDirDiffStats(workingDir, dirBase)
-		i.mu.Lock()
+		i.mu().Lock()
 		i.gitManager.SetDiffStats(stats)
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return nil
 	}
-	i.mu.RUnlock()
+	i.mu().RUnlock()
 
 	// I/O outside lock: check worktree existence and compute diff
 	stats, needsPause := i.gitManager.ComputeDiffIfReady()
@@ -473,7 +473,7 @@ func (i *Instance) UpdateDiffStats() error {
 	}
 
 	// Write lock to update state — keep non-logging work only to minimise hold time.
-	i.mu.Lock()
+	i.mu().Lock()
 	var transitionErr error
 	var didTransitionToPaused bool
 	if needsPause {
@@ -482,7 +482,7 @@ func (i *Instance) UpdateDiffStats() error {
 			transitionErr = i.transitionTo(context.Background(), domain.Paused)
 		}
 		i.gitManager.ClearDiffStats()
-		i.mu.Unlock()
+		i.mu().Unlock()
 		if didTransitionToPaused {
 			log.Warn("worktree directory doesn't exist, marking as paused", "session", i.Title)
 		}
@@ -494,22 +494,22 @@ func (i *Instance) UpdateDiffStats() error {
 	if stats != nil && stats.Error != nil {
 		if strings.Contains(stats.Error.Error(), "base commit SHA not set") {
 			i.gitManager.ClearDiffStats()
-			i.mu.Unlock()
+			i.mu().Unlock()
 			return nil
 		}
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return fmt.Errorf("failed to get diff stats: %w", stats.Error)
 	}
 	i.gitManager.SetDiffStats(stats)
 	i.gitManager.SetHasCommitsAhead(hasCommits)
-	i.mu.Unlock()
+	i.mu().Unlock()
 	return nil
 }
 
 // GetDiffStats returns the current git diff statistics.
 func (i *Instance) GetDiffStats() *git.DiffStats {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return i.gitManager.GetDiffStats()
 }
 
@@ -517,16 +517,16 @@ func (i *Instance) GetDiffStats() *git.DiffStats {
 // branch currently has commits ahead of its base branch (see UpdateDiffStats,
 // which refreshes it on the same cadence as diff stats).
 func (i *Instance) GetHasCommitsAhead() bool {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
+	i.mu().RLock()
+	defer i.mu().RUnlock()
 	return i.gitManager.GetHasCommitsAhead()
 }
 
 // SetDirBaseSHA sets the base commit SHA used to compute diff stats for
 // directory-mode sessions (sessions without an isolated git worktree).
 func (i *Instance) SetDirBaseSHA(sha string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.gitManager.SetDirBaseSHA(sha)
 }
 

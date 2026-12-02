@@ -57,10 +57,10 @@ func TestSnapshotPublish_should_NeverGoBackwards_When_PublishersRace(t *testing.
 
 // setWorkingDirForPublishTest is a setter that publishes under the lock, as setters must.
 func (i *Instance) setWorkingDirForPublishTest(path string) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.WorkingDir = path
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 func TestRename_should_PublishTheSnapshot(t *testing.T) {
@@ -83,8 +83,8 @@ func TestMarkWorkingDirTrusted_should_NotRace_When_TitleAndProgramChange(t *test
 		for n := range 200 {
 			assert.NoError(t, inst.Rename("title-"+strconv.Itoa(n)))
 			_ = inst.sendSyncErr(func(s *instanceState) error {
-				s.inst.mu.Lock()
-				defer s.inst.mu.Unlock()
+				s.inst.mu().Lock()
+				defer s.inst.mu().Unlock()
 				s.inst.Program = "claude"
 				return nil
 			})

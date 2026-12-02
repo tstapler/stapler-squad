@@ -262,9 +262,9 @@ func TestTransitionTo_Touch_Should_AdvanceLastMeaningfulChangeBeforeSnapshot_Whe
 	inst := NewWithData(fields.Data{Title: "touch-transition", Status: domain.Creating})
 	before := inst.Snapshot().LastMeaningfulChangeAt
 
-	inst.mu.Lock()
+	inst.mu().Lock()
 	err := inst.transitionTo(context.Background(), domain.Failed)
-	inst.mu.Unlock()
+	inst.mu().Unlock()
 
 	require.NoError(t, err)
 	got := inst.Snapshot().LastMeaningfulChangeAt
