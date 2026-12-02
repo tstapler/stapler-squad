@@ -1,28 +1,28 @@
 package credfiles
 
 import (
-	"regexp"
 	"slices"
 	"strings"
 )
 
 // Two tiers of names. In an ordinary project only the files that are secrets by name
 // are hidden (an environment file, a private key, a package-manager login); under a
-// dot-directory of home every credential-looking name is.
-var (
-	privateKeys   = []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"}
-	loginFiles    = []string{".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials"}
-	strictNames   = []string{".envrc", "credentials", "kubeconfig", ".pgpass"}
-	backupSuffix  = []string{".bak", ".old", ".orig", ".save", ".swp", ".tmp", ".backup", "~"}
-	exampleSuffix = []string{".example", ".sample", ".template", ".dist", ".defaults", ".tmpl"}
-	keyExtensions = []string{".pem", ".key", ".p12", ".pfx", ".ppk", ".jks", ".keystore", ".kdbx"}
-	shortName     = regexp.MustCompile(`^([^~.]{1,6})~[0-9]+(\.[^.]*)?$`)
-	allShortStems = stems(append(append(slices.Clone(privateKeys), loginFiles...), ".env"))
-	strictStems   = stems(strictNames)
-)
+// credential dot-directory of home every credential-looking name is.
+
+func privateKeys() []string { return []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"} }
+
+func loginFiles() []string {
+	return []string{".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials"}
+}
+
+func strictNames() []string { return []string{".envrc", "credentials", "kubeconfig", ".pgpass"} }
+
+func keyExtensions() []string {
+	return []string{".pem", ".key", ".p12", ".pfx", ".ppk", ".jks", ".keystore", ".kdbx"}
+}
 
 // Secret reports whether one path component names a secret file. strict is for paths
-// under a dot-directory of home, where every credential-looking name counts.
+// under a credential dot-directory of home, where every credential-looking name counts.
 func Secret(component string, strict bool) bool {
 	f := Fold(component)
 	if f == "" {
@@ -32,22 +32,14 @@ func Secret(component string, strict bool) bool {
 	if isExample(base) {
 		return false
 	}
-	if isEnv(base) || isPrivateKey(base) || slices.Contains(loginFiles, base) || shortStem(f, allShortStems) {
+	if isEnv(base) || isPrivateKey(base) || slices.Contains(loginFiles(), base) || shortStem(f, shortStems(false)) {
 		return true
 	}
 	if !strict {
 		return privateByName(base)
 	}
-	return hasStrictName(base) || strings.HasSuffix(base, ".kubeconfig") ||
-		slices.ContainsFunc(keyExtensions, func(e string) bool { return strings.HasSuffix(base, e) }) ||
-		shortStem(f, strictStems)
-}
-
-// hasStrictName matches a strict name alone or followed by a suffix (credentials.json, kubeconfig-prod).
-func hasStrictName(base string) bool {
-	return slices.ContainsFunc(strictNames, func(n string) bool {
-		return base == n || (strings.HasPrefix(base, n) && strings.ContainsRune("._-", rune(base[len(n)])))
-	})
+	return hasStrictName(base) || strings.HasSuffix(base, ".kubeconfig") || hasKeyExtension(base) ||
+		shortStem(f, shortStems(true))
 }
 
 // SecretPath reports whether any component of a path names a secret file, so what is
@@ -56,10 +48,14 @@ func SecretPath(components []string, strict bool) bool {
 	return slices.ContainsFunc(components, func(c string) bool { return Secret(c, strict) })
 }
 
+func hasKeyExtension(base string) bool {
+	return slices.ContainsFunc(keyExtensions(), func(e string) bool { return strings.HasSuffix(base, e) })
+}
+
 func stripBackups(f string) string {
 	for {
 		trimmed := f
-		for _, s := range backupSuffix {
+		for _, s := range []string{".bak", ".old", ".orig", ".save", ".swp", ".tmp", ".backup", "~"} {
 			trimmed = strings.TrimSuffix(trimmed, s)
 		}
 		if trimmed == f || trimmed == "" {
@@ -70,7 +66,8 @@ func stripBackups(f string) string {
 }
 
 func isExample(base string) bool {
-	return slices.ContainsFunc(exampleSuffix, func(s string) bool { return strings.HasSuffix(base, s) })
+	return slices.ContainsFunc([]string{".example", ".sample", ".template", ".dist", ".defaults", ".tmpl"},
+		func(s string) bool { return strings.HasSuffix(base, s) })
 }
 
 // isEnv reports whether the name is an environment file: .env, .env.local, .env_local,
@@ -85,30 +82,49 @@ func isEnv(base string) bool {
 // isPrivateKey reports whether the name is a private key of the id_* family, with a
 // backup or per-account suffix (id_rsa.bak, id_rsa_work), but not its public half.
 func isPrivateKey(base string) bool {
-	for _, k := range privateKeys {
-		if base == k || (strings.HasPrefix(base, k) && len(base) > len(k) && strings.ContainsRune(".-_", rune(base[len(k)])) &&
-			!strings.HasSuffix(base, ".pub")) {
+	for _, k := range privateKeys() {
+		if base == k || hasSeparatedSuffix(base, k, ".-_") && !strings.HasSuffix(base, ".pub") {
 			return true
 		}
 	}
 	return false
 }
 
+func hasSeparatedSuffix(base, name, separators string) bool {
+	return strings.HasPrefix(base, name) && len(base) > len(name) && strings.ContainsRune(separators, rune(base[len(name)]))
+}
+
+// hasStrictName matches a strict name alone or followed by a suffix (credentials.json, kubeconfig-prod).
+func hasStrictName(base string) bool {
+	return slices.ContainsFunc(strictNames(), func(n string) bool {
+		return base == n || hasSeparatedSuffix(base, n, "._-")
+	})
+}
+
 // privateByName reports a key or certificate file that says it is private.
 func privateByName(base string) bool {
-	if !slices.ContainsFunc(keyExtensions, func(e string) bool { return strings.HasSuffix(base, e) }) {
+	if !hasKeyExtension(base) {
 		return false
 	}
 	return strings.Contains(base, "private") || strings.Contains(base, "privkey") || strings.Contains(base, "_priv")
 }
 
+// shortStem recognises an 8.3 short name (NPMRC~1, ID_RSA~1.BAK) whose stem is in list.
 func shortStem(f string, list []string) bool {
-	m := shortName.FindStringSubmatch(f)
-	return m != nil && slices.Contains(list, m[1])
+	stem, rest, ok := strings.Cut(f, "~")
+	if !ok || stem == "" || len(stem) > 6 || strings.Contains(stem, ".") || !slices.Contains(list, stem) {
+		return false
+	}
+	digits := strings.TrimLeft(rest, "0123456789")
+	return len(digits) < len(rest) && (digits == "" || strings.HasPrefix(digits, ".") && strings.Count(digits, ".") == 1)
 }
 
-// stems are what the 8.3 short names of names start with.
-func stems(names []string) []string {
+// shortStems are what the 8.3 short names of the secret names start with.
+func shortStems(strict bool) []string {
+	names := slices.Concat(privateKeys(), loginFiles(), []string{".env"})
+	if strict {
+		names = strictNames()
+	}
 	out := make([]string, 0, len(names))
 	for _, n := range names {
 		s := strings.ReplaceAll(strings.TrimLeft(n, "._"), ".", "")
