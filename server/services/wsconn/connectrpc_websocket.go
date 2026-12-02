@@ -47,6 +47,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/pane"
 	"github.com/tstapler/stapler-squad/session/resize"
 	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/scrollfwd"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -3381,11 +3382,11 @@ func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, er
 		flags = flagsvc.FlagRegistry()
 	}
 	if p.writer != nil && flags.Enabled(config.LoadConfig(), featureflags.TerminalAppScrollForwardingClaudeFlagName) {
-		_, gateFailure, _ := instance.AppScrollGate(p.instance, p.subscriberCount)
-		tooManyViewers = gateFailure == instance.ScrollGateTooManyViewers && p.subscriberCount > 1
+		_, gateFailure, _ := p.instance.Scroll().AppScrollGate(p.subscriberCount)
+		tooManyViewers = gateFailure == scrollfwd.ScrollGateTooManyViewers && p.subscriberCount > 1
 		if !silentScrollGateFallback(gateFailure) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			outcome, blockedReason, content, ferr := p.instance.ForwardScroll(ctx, p.subscriberCount, p.hub)
+			outcome, blockedReason, content, ferr := p.instance.Scroll().ForwardScroll(ctx, p.subscriberCount, p.hub)
 			cancel()
 			if ferr != nil {
 				log.Error(p.logPrefix+" ForwardScroll failed, falling back to tmux-native scrollback", "session", p.instance.GetTmuxSessionName(), "err", ferr)
@@ -3407,11 +3408,11 @@ func scrollbackResultForRequest(p scrollbackRequestParams) (ScrollbackResult, er
 
 // silentScrollGateFallback reports whether a gate failure should answer from
 // tmux capture-pane without ever reaching ForwardScroll (and its BLOCKED toast).
-func silentScrollGateFallback(f instance.ScrollGateFailure) bool {
+func silentScrollGateFallback(f scrollfwd.ScrollGateFailure) bool {
 	switch f {
-	case instance.ScrollGateNoCapability, instance.ScrollGateTooManyViewers,
-		instance.ScrollGateNotAltScreen, instance.ScrollGateUnsafeStatus,
-		instance.ScrollGateNoActiveController, instance.ScrollGateUnsupportedPath:
+	case scrollfwd.ScrollGateNoCapability, scrollfwd.ScrollGateTooManyViewers,
+		scrollfwd.ScrollGateNotAltScreen, scrollfwd.ScrollGateUnsafeStatus,
+		scrollfwd.ScrollGateNoActiveController, scrollfwd.ScrollGateUnsupportedPath:
 		return true
 	}
 	return false

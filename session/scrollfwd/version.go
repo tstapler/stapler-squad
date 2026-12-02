@@ -1,4 +1,4 @@
-package instance
+package scrollfwd
 
 import (
 	"context"
@@ -94,8 +94,8 @@ func normalizeClaudeVersion(raw string) string {
 	return trimmed
 }
 
-// kickOffClaudeVersionMismatchCheck triggers scrollForwardVersionMismatchCheck
-// for i's resolved claude binary, if any. Called from
+// KickOffVersionCheck triggers scrollForwardVersionMismatchCheck
+// for the session's resolved claude binary, if any. Called from
 // FinishInstanceConstruction so the check runs independent of whether the
 // user ever scrolls, and again from ForwardScroll as a fallback for
 // test-only bare struct literals that bypass that constructor -- harmless
@@ -103,8 +103,8 @@ func normalizeClaudeVersion(raw string) string {
 // goroutine with a detached context (not ctx, which may already be canceled
 // by the time the one-time shell-out completes) so it never adds latency to
 // its caller.
-func (i *Instance) kickOffClaudeVersionMismatchCheck() {
-	binaryPath := claudeBinaryPathFromProgram(i.GetProgram())
+func (s Scroll) KickOffVersionCheck() {
+	binaryPath := claudeBinaryPathFromProgram(s.host.Program())
 	if binaryPath == "" {
 		return
 	}

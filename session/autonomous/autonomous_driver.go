@@ -648,7 +648,7 @@ func waitForIdle(ctx context.Context, statusCh <-chan detection.DetectedStatus, 
 			case <-ctx.Done():
 				return false
 			case status := <-statusCh:
-				if instance.IsIdleStatus(status) || isImmediateStatus(status) {
+				if detection.IsIdleStatus(status) || isImmediateStatus(status) {
 					return true
 				}
 			}
@@ -679,7 +679,7 @@ func waitForIdle(ctx context.Context, statusCh <-chan detection.DetectedStatus, 
 			switch {
 			case isImmediateStatus(status):
 				return true
-			case instance.IsIdleStatus(status):
+			case detection.IsIdleStatus(status):
 				if idleSince.IsZero() {
 					idleSince = time.Now()
 				}

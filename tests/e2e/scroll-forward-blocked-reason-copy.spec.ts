@@ -10,7 +10,7 @@
  * PathLegacyPerConnection via forceLegacyStreamingPath (config.
  * EffectiveStreamHubEnabled's global default is hub-owned, not legacy, so
  * this can no longer be assumed unconditionally) — every scroll is BLOCKED
- * regardless of viewer count (session/scroll_gate.go passes a -1
+ * regardless of viewer count (session/scrollfwd/gate.go passes a -1
  * subscriberCount sentinel on that path) — fixed copy, no program
  * interpolation, no badge pulse.
  */

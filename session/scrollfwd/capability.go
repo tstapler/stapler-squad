@@ -1,4 +1,4 @@
-package instance
+package scrollfwd
 
 // ScrollForwardCapability describes what a ScrollAdapter's scroll-forward
 // strategy has been verified to do. Pure value object populated by each
