@@ -91,7 +91,7 @@ func TestColdRestore_SignalsFreshLostHistory_When_RecoveryFailsButEverHadHistory
 	recorder := &reviveOutcomeRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold restore")
 
 	require.NoError(t, inst.Start(false), "cold start with lost history should not error")
 
@@ -133,7 +133,7 @@ func TestColdRestore_NoSignal_When_GenuinelyNeverHadHistory(t *testing.T) {
 	recorder := &reviveOutcomeRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold start")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold start")
 
 	require.NoError(t, inst.Start(false), "cold start with no prior history should not error")
 
@@ -180,7 +180,7 @@ func TestColdRestore_LastReviveOutcomeClears_When_LaterCycleIsHotRestore(t *test
 	inst.EverHadConversationHistory = true
 	require.NoError(t, inst.Start(false), "cold start with lost history should not error")
 	require.Equal(t, domain.ReviveOutcomeFreshLostHistory, inst.LastReviveOutcome, "sanity: first cycle must record lost history")
-	require.True(t, inst.TmuxAlive(), "sanity: tmux must be alive after the first cycle's pm().Start()")
+	require.True(t, inst.Terminal().TmuxAlive(), "sanity: tmux must be alive after the first cycle's pm().Start()")
 
 	recorder := &reviveOutcomeRecorder{}
 	inst.RegisterLifecycleListener(recorder)

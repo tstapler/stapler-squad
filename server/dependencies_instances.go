@@ -267,7 +267,7 @@ func bootHotRestoreLive(instances []*instance.Instance, eventBus *events.EventBu
 			continue
 		}
 		title, status := inst.Title, inst.GetLifecycleStatus()
-		outcome, err := instance.HotRestoreIfLive(inst, inst.IsLiveOrStoredSessionLive)
+		outcome, err := instance.HotRestoreIfLive(inst, inst.Terminal().IsLiveOrStoredSessionLive)
 		switch {
 		case err != nil:
 			log.Warn("Reconcile: hot-restore failed", "session", title, "err", err)

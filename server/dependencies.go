@@ -999,11 +999,11 @@ type registryInstanceChecker interface {
 func newSessionLivenessChecker(findLive func(sessionUUID string) *instance.Instance, registry registryInstanceChecker) func(sessionUUID string) bool {
 	return func(sessionUUID string) bool {
 		if live := findLive(sessionUUID); live != nil {
-			return live.TmuxSessionExists()
+			return live.Terminal().TmuxSessionExists()
 		}
 		alive := false
 		_ = registry.WithInstance(context.Background(), sessionUUID, func(li *instance.LiveInstance) error {
-			alive = li.TmuxSessionExists()
+			alive = li.Terminal().TmuxSessionExists()
 			return nil
 		})
 		return alive

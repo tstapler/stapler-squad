@@ -169,7 +169,7 @@ func (h *Handler) StreamTerminal(
 	var readFile *os.File         // set only for a local session; exact pre-4.4.1d behavior
 	var remotePTY tmux.PtySession // set only for a remote session
 	if instance.IsRemote() {
-		remotePTY, err = instance.GetPTYSession(streamCtx, fallbackPTYCols, fallbackPTYRows)
+		remotePTY, err = instance.Terminal().GetPTYSession(streamCtx, fallbackPTYCols, fallbackPTYRows)
 		if err != nil {
 			log.Error("[StreamSession] failed to get remote PTY session", "session", instance.Title, "err", err)
 			return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get remote PTY session: %w", err))
@@ -541,7 +541,7 @@ func (h *Handler) StreamTerminal(
 					cols := int(data.Resize.Cols)
 					rows := int(data.Resize.Rows)
 
-					if resizeErr := instance.ResizePTY(cols, rows); resizeErr != nil {
+					if resizeErr := instance.Terminal().ResizePTY(cols, rows); resizeErr != nil {
 						// Send error back to client
 						errorMsg := &sessionv1.TerminalData{
 							SessionId: msg.SessionId,
