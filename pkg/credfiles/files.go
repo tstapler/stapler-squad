@@ -35,6 +35,7 @@ type Files struct {
 
 type rootSet struct {
 	path string
+	info os.FileInfo // the directory as it was when the set was made
 	ids  idSet
 	done atomic.Bool
 }
@@ -86,10 +87,11 @@ func startFiles(roots, state []string, o Options) *Files {
 		}
 	}
 	for _, d := range slices.Concat(roots, state) {
-		if known := o.Seed.setFor(d); known != nil {
+		info, _ := os.Stat(d)
+		if known := o.Seed.setFor(d, info); known != nil {
 			f.sets = append(f.sets, known)
 		} else {
-			f.sets = append(f.sets, &rootSet{path: d})
+			f.sets = append(f.sets, &rootSet{path: d, info: info})
 		}
 	}
 	go func() {
@@ -272,13 +274,14 @@ func (f *Files) hit(info os.FileInfo) bool {
 	return slices.ContainsFunc(f.sets, func(rs *rootSet) bool { return rs.done.Load() && rs.ids.has(info) })
 }
 
-// setFor returns the finished set of a directory, if this walk has read it.
-func (f *Files) setFor(path string) *rootSet {
-	if f == nil {
+// setFor returns the finished set of a directory, if this walk has read that very directory
+// (not another one made at the same path).
+func (f *Files) setFor(path string, info os.FileInfo) *rootSet {
+	if f == nil || info == nil {
 		return nil
 	}
 	for _, rs := range f.sets {
-		if rs.path == path && rs.done.Load() {
+		if rs.path == path && rs.done.Load() && rs.info != nil && os.SameFile(rs.info, info) {
 			return rs
 		}
 	}
