@@ -149,11 +149,14 @@ func TestStart_should_ForgetTheStaleConversation_When_ColdRestoring(t *testing.T
 	f := newDisplayFixture(t)
 	f.inst.SetClaudeSession(&domain.ClaudeSessionData{ConversationUUID: "stale"})
 	f.inst.HistoryFilePath = "/history/stale.jsonl"
+	require.True(t, f.inst.piState.SetSessionID("kept-pi-session"))
 
 	require.NoError(t, f.inst.Start(false))
 
 	assert.Empty(t, f.inst.GetConversationUUID())
 	assert.Empty(t, f.inst.Snapshot().HistoryFilePath)
+	assert.Equal(t, "kept-pi-session", f.inst.piState.SessionID(),
+		"a cold restore in the same worktree resumes pi's session; only a recreated worktree forgets it")
 }
 
 // A paused session's worktree is recreated at a new path, so history recorded under the old one
@@ -243,6 +246,12 @@ func TestSnapshotFieldWrites_should_HoldTheInstanceLockAndPublish(t *testing.T) 
 			check: func(t *testing.T, i *Instance) {
 				require.NotNil(t, i.Snapshot().Artifacts)
 				assert.EqualValues(t, 7, i.Snapshot().Artifacts.ScanOffsetBytes)
+			},
+		},
+		"SetLastAddedToQueue": {
+			write: func(i *Instance) error { i.SetLastAddedToQueue(time.Unix(1700000000, 0)); return nil },
+			check: func(t *testing.T, i *Instance) {
+				assert.Equal(t, time.Unix(1700000000, 0), i.Snapshot().LastAddedToQueue, "published, not just written")
 			},
 		},
 		"switchRevision": {

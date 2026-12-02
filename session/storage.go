@@ -292,7 +292,7 @@ func (s *Storage) applyBulkArtifacts(instances []*instance.Instance) {
 		return
 	}
 	for _, inst := range instances {
-		raw := allArtifacts[inst.Title]
+		raw := allArtifacts[inst.Snapshot().Title]
 		if raw == "" {
 			continue
 		}

@@ -312,18 +312,40 @@ func validSessionID(id string) bool {
 
 // FindSessionFile returns the path of pi's session file for id, or false when pi has none (pi
 // writes the file only once the session has an assistant message). The ID is the one in the
-// file's header, which pi also puts after the "_" in the file name.
-func FindSessionFile(id string) (string, bool) {
+// file's header, which pi also puts after the "_" in the file name. `pi --session-id` searches
+// only the working directory's project dir, so a match there wins; otherwise the newest file.
+func FindSessionFile(id, cwd string) (string, bool) {
 	if !validSessionID(id) {
 		return "", false
 	}
+	projectDir := projectDirName(cwd)
+	var best string
+	var bestTime time.Time
 	for _, dir := range piSessionDirs() {
 		matches, err := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
-		if err == nil && len(matches) > 0 {
-			return matches[0], true
+		if err != nil {
+			continue
+		}
+		for _, match := range matches {
+			if projectDir != "" && filepath.Base(filepath.Dir(match)) == projectDir {
+				return match, true
+			}
+			if info, err := os.Stat(match); err == nil && (best == "" || info.ModTime().After(bestTime)) {
+				best, bestTime = match, info.ModTime()
+			}
 		}
 	}
-	return "", false
+	return best, best != ""
+}
+
+// projectDirName is the directory pi keeps cwd's sessions in (session-manager's safePath):
+// "--" + cwd without its leading separator and with separators and ':' as '-' + "--".
+func projectDirName(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	cwd = strings.TrimPrefix(strings.TrimPrefix(cwd, "/"), `\`)
+	return "--" + strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(cwd) + "--"
 }
 
 // Forget drops the pi session, for a restart that cannot reuse it (its project directory

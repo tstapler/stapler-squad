@@ -265,7 +265,6 @@ func (i *Instance) historyFile() string {
 // starts without --resume. Unlike ClearConversationState it keeps
 // EverHadConversationHistory and allows the history file to be adopted again.
 func (i *Instance) forgetResumeConversation() {
-	i.piState.Forget() // pi's history is keyed to the old worktree too
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()
 	if i.claudeSession == nil {

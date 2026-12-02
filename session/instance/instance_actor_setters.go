@@ -473,8 +473,11 @@ func setAltScreenActiveLocked(s *instanceState, active bool) {
 // ---- LastAddedToQueue -----------------------------------------------------------
 
 func setLastAddedToQueueLocked(s *instanceState, t time.Time) {
+	s.inst.mu.Lock()
+	defer s.inst.mu.Unlock()
 	s.inst.LastAddedToQueue = t
-	// LastAddedToQueue is not included in InstanceSnapshot; no snapshot.Store needed.
+	// Published: the snapshot embeds ReviewState, and persistence and the suppression check read it.
+	s.inst.snapshot.Store(BuildSnapshot(s.inst))
 }
 
 // SetLastAddedToQueue records when this session was last added to the review queue.

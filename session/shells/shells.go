@@ -52,6 +52,11 @@ type State struct {
 	closed bool
 	// allStopped is set once StopAll has finished, so a repeat call returns at once; guarded by spawnMu.
 	allStopped bool
+	// listMu guards stopRows and stopListed: StopAll's one listing of the persisted running
+	// shells, taken before spawnMu so that waiting for it cannot lose them. Never held with spawnMu.
+	listMu     deadlock.Mutex
+	stopRows   []domain.ShellData
+	stopListed bool
 	// ptyFactory and cmdExec run tmux; nil means the real ones (tests substitute them).
 	ptyFactory tmux.PtyFactory
 	cmdExec    executor.Executor
@@ -400,13 +405,15 @@ func waitForWatcher(shellID string, done <-chan struct{}) {
 // the rest return at once, until Reopen. The persisted rows are read before anything is
 // stopped, so a caller that deletes the session's row soon after still finds them.
 func (c Shells) StopAll(ctx context.Context) {
+	// Read before waiting for spawnMu, which a RestartShell can hold for seconds: a caller that
+	// stops waiting and deletes the rows must still have them stopped.
+	persisted := c.persistedForStop(ctx)
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
 	if c.state.allStopped {
 		return
 	}
 	c.state.closed = true
-	persisted := c.runningPersisted(ctx)
 
 	inMemory := map[string]bool{}
 	for _, sh := range c.state.registry.List() {
@@ -441,26 +448,44 @@ func (c Shells) Reopen() {
 	defer c.state.spawnMu.Unlock()
 	c.state.closed = false
 	c.state.allStopped = false
+	c.state.listMu.Lock()
+	defer c.state.listMu.Unlock()
+	c.state.stopListed, c.state.stopRows = false, nil
 }
 
-// runningPersisted lists the repository's running shells of this session. Rows are matched on
-// the session's UUID as well as its title, so a same-title session created later keeps its own.
-func (c Shells) runningPersisted(ctx context.Context) []domain.ShellData {
+// persistedForStop returns the running persisted shells for StopAll, listing them once until
+// Reopen: concurrent and repeat calls reuse the first listing, and a failed listing is retried.
+func (c Shells) persistedForStop(ctx context.Context) []domain.ShellData {
+	c.state.listMu.Lock()
+	defer c.state.listMu.Unlock()
+	if c.state.stopListed {
+		return c.state.stopRows
+	}
+	rows, ok := c.runningPersisted(ctx)
+	if ok {
+		c.state.stopRows, c.state.stopListed = rows, true
+	}
+	return rows
+}
+
+// runningPersisted lists the repository's running shells of this session; ok is false when the
+// listing failed. Rows are matched on the session's UUID as well as its title, so a same-title
+// session created later keeps its own.
+func (c Shells) runningPersisted(ctx context.Context) (running []domain.ShellData, ok bool) {
 	if c.state.repo == nil {
-		return nil
+		return nil, true
 	}
 	rows, err := c.state.repo.ListShellsForSession(ctx, c.host.Title(), c.host.SessionUUID())
 	if err != nil {
 		log.Warn("StopAll: failed to list shells", "session", c.host.Title(), "err", err)
-		return nil
+		return nil, false
 	}
-	running := rows[:0:0]
 	for _, row := range rows {
 		if row.Status == string(ShellStatusRunning) {
 			running = append(running, row)
 		}
 	}
-	return running
+	return running, true
 }
 
 // closePersisted closes the persisted running shells that are not already in memory.

@@ -126,6 +126,24 @@ func TestReopenAfterKill_should_PutTheRefusalsBack_When_TheRestartFails(t *testi
 	assert.False(t, inst.piSaves.begin(), "no pi save may start for a destroyed session")
 }
 
+// A restart that fails after its new pane came up leaves a usable session: marking it destroyed
+// would leave a live pane behind an instance that refuses its shells and pi status.
+func TestReopenAfterKill_should_KeepTheReopening_When_ARestartLeftALivePane(t *testing.T) {
+	t.Parallel()
+	pm := newStartPathProcessManager(t)
+	inst := &Instance{Title: "reopen-live-pane", processManager: pm}
+	inst.started.Store(true)
+	require.NoError(t, inst.Destroy())
+	undo := inst.ReopenAfterKill()
+	pm.attached, pm.alive = true, true
+	require.True(t, inst.TmuxAlive())
+
+	undo()
+
+	assert.False(t, inst.IsDestroyed(), "a live pane keeps its instance usable")
+	assert.True(t, piHost{inst}.MayRun())
+}
+
 // An archived session is deliberately retired; reopening is for a record that was only killed.
 func TestReopenAfterKill_should_RefuseAnArchivedSession(t *testing.T) {
 	t.Parallel()

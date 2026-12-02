@@ -323,14 +323,46 @@ func TestPiStatusSource_ExhaustedRetriesReportUnavailable(t *testing.T) {
 	}
 }
 
-// A subprocess that prints its session header and exits on every launch must hit the retry cap:
-// the header is printed before anything runs, so it does not prove the run is healthy.
-func TestPiStatusSource_HeaderOnlyRunsStopRelaunchingAtTheCap(t *testing.T) {
-	// Serial: asserts real-time relaunch backoff.
+// Real pi (0.84.4) run as `pi --mode json` with no prompt prints its session header and exits 0.
+// That is a finished run, not a crash: no relaunch loop, and the source must not report itself
+// unavailable (which the UI shows as an error state).
+func TestPiStatusSource_should_NotRelaunchOrReportUnavailable_When_PiPrintsHeaderAndExitsZero(t *testing.T) {
+	t.Parallel()
 	var launches atomic.Int32
 	factory := func() *exec.Cmd {
 		launches.Add(1)
 		return safeexec.CommandContext(context.Background(), "/bin/sh", "-c", `echo '{"type":"session","id":"throwaway"}'`)
+	}
+	src := NewPiStatusSource("test-session", factory)
+	if err := src.Start(); err != nil {
+		t.Fatalf("Start() failed: %v", err)
+	}
+	defer src.Stop()
+
+	wait.RequireEventually(t, func() bool { return src.exitedCleanly.Load() }, 5*time.Second, 5*time.Millisecond,
+		"the clean exit was never observed")
+	if got := src.retryCount.Load(); got != 0 {
+		t.Errorf("retryCount = %d after a clean exit, want 0 (no relaunch scheduled)", got)
+	}
+	if got := launches.Load(); got != 1 {
+		t.Errorf("launches = %d, want 1", got)
+	}
+	if src.unavailable.Load() || src.CurrentStatus() == detection.StatusError {
+		t.Errorf("status = %v unavailable = %v after a clean exit, want neither", src.CurrentStatus(), src.unavailable.Load())
+	}
+	if src.StatusContext() != "" {
+		t.Errorf("StatusContext() = %q, want empty", src.StatusContext())
+	}
+}
+
+// A subprocess that prints its session header and then fails on every launch must still hit the
+// retry cap: the header is printed before anything runs, so it does not prove the run is healthy.
+func TestPiStatusSource_HeaderThenFailureStopsRelaunchingAtTheCap(t *testing.T) {
+	// Serial: asserts real-time relaunch backoff.
+	var launches atomic.Int32
+	factory := func() *exec.Cmd {
+		launches.Add(1)
+		return safeexec.CommandContext(context.Background(), "/bin/sh", "-c", `echo '{"type":"session","id":"throwaway"}'; exit 1`)
 	}
 	src := NewPiStatusSource("test-session", factory)
 	if err := src.Start(); err != nil {
