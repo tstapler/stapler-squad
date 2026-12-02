@@ -158,7 +158,7 @@ func (a *AutonomousOrchestrationService) paneAlive(inst *instance.Instance) bool
 	if a.readoptLive != nil {
 		return a.readoptLive(inst)
 	}
-	return inst.IsBackendProcessAlive()
+	return inst.Terminal().IsBackendProcessAlive()
 }
 
 // readoptSkipReason returns why inst must not be re-adopted ("" means adopt it).
