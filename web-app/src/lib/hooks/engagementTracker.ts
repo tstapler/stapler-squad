@@ -143,7 +143,9 @@ export class EngagementTracker {
 
   setSubStep = (id: string, v: boolean) => this.patch(id, { subStep: v });
   setHold = (id: string, v: boolean) => this.patch(id, { hold: v });
-  setResolved = (id: string, v: boolean) => this.patch(id, { resolved: v });
+  setResolved = (id: string, v: boolean) => {
+    if (v || this.cards.has(id)) this.patch(id, { resolved: v });
+  };
 
   expansion(id: string): Expansion {
     return this.cards.get(id)?.expansion ?? "none";

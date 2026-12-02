@@ -648,16 +648,10 @@ func (s *WorkflowService) ListTriggerFireEvents(
 // for its own sendCtx calls.
 const archiveInstanceTimeout = 2 * time.Second
 
-// archiveMatchingInstances marks the in-memory instances of workflowID archived,
-// skipping the ones ArchiveWorkflowSessions' DB predicate also skips.
-//
-// The CAS in SetArchivedAtIfNilCtx makes the ArchivedAt write idempotent — it
-// does not make the whole check atomic: the status predicates below run on the
-// caller's goroutine, so an instance that turns Active mid-round-trip is still
-// archived while Active. That residual is by design, and is repaired by the
-// load-time self-heal in fromInstanceData (see ADR-001,
-// superseded-rework-session-retirement).
-func archiveMatchingInstances(ctx context.Context, instances []*instance.Instance, workflowID string, now time.Time) {
+// archiveMatchingInstances archives the eligible in-memory instances of workflowID before the DB
+// update (eligible is re-checked inside the actor command) and returns the titles it left
+// unarchived: the DB step must skip those rows, or a row is archived while its instance runs.
+func archiveMatchingInstances(ctx context.Context, instances []*instance.Instance, workflowID string, now time.Time, eligible func(*instance.Instance) bool) (kept []string) {
 	for _, inst := range instances {
 		if inst == nil {
 			continue
@@ -666,7 +660,8 @@ func archiveMatchingInstances(ctx context.Context, instances []*instance.Instanc
 		if snap.WorkflowID != workflowID || snap.ArchivedAt != nil {
 			continue
 		}
-		if inst.IsActive() || inst.IsCreating() || inst.IsPaused() {
+		if !eligible(inst) {
+			kept = append(kept, snap.Title)
 			continue
 		}
 		// Actor-routed, not a raw field write: IsArchived() reads the published
@@ -674,13 +669,13 @@ func archiveMatchingInstances(ctx context.Context, instances []*instance.Instanc
 		// guard (ADR-001). Bounded per instance so one busy actor cannot stall
 		// this RPC.
 		archiveCtx, cancel := context.WithTimeout(ctx, archiveInstanceTimeout)
-		_, err := inst.SetArchivedAtIfNilCtx(archiveCtx, now)
+		_, err := inst.SetArchivedAtIfNilWhenCtx(archiveCtx, now, eligible)
 		cancel()
-		if err != nil {
-			log.Warn("[WorkflowService] in-memory archive timed out; DB row is already archived",
-				"session", snap.Title, "workflow_id", workflowID, "err", err)
+		if err != nil || !inst.IsArchived() {
+			kept = append(kept, snap.Title)
 		}
 	}
+	return kept
 }
 
 // +api: session:archive-workflow-sessions
@@ -705,24 +700,24 @@ func (ws *WorkflowService) ArchiveWorkflowSessions(
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("bulk archive requires ent client"))
 	}
 
-	// Query all non-active, non-archived sessions for this workflow.
-	// Status guard: use Go-layer DB values (Creating=0, Active=1, Paused=2), NOT proto wire values.
 	now := time.Now()
-	updated, err := entClient.Session.Update().
+	var kept []string
+	if ws.poller != nil { // in-memory first, so a revived instance's row is skipped
+		kept = archiveMatchingInstances(ctx, ws.poller.GetInstances(), req.Msg.WorkflowId, now, func(i *instance.Instance) bool { return !i.IsActive() && !i.IsCreating() && !i.IsPaused() })
+	}
+	// Status guard: use Go-layer DB values (Creating=0, Active=1, Paused=2), NOT proto wire values.
+	update := entClient.Session.Update().
 		Where(
 			entsession.WorkflowID(req.Msg.WorkflowId),
 			entsession.ArchivedAtIsNil(),
 			entsession.StatusNotIn(int(domain.Active), int(domain.Creating), int(domain.Paused)),
-		).
-		SetArchivedAt(now).
-		Save(ctx)
+		)
+	if len(kept) > 0 {
+		update = update.Where(entsession.TitleNotIn(kept...))
+	}
+	updated, err := update.SetArchivedAt(now).Save(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("bulk archive workflow sessions: %w", err))
-	}
-
-	// Update in-memory instances for any that are still in the poller.
-	if ws.poller != nil {
-		archiveMatchingInstances(ctx, ws.poller.GetInstances(), req.Msg.WorkflowId, now)
 	}
 
 	log.Info("[WorkflowService] ArchiveWorkflowSessions completed",
@@ -756,18 +751,23 @@ func (ws *WorkflowService) DeleteWorkflowFailedSessions(
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("bulk delete requires ent client"))
 	}
 
-	// "Failed" = Stopped sessions with no meaningful output.
-	// last_meaningful_output IS NULL indicates the session never produced useful work.
+	// "Failed" = Stopped, no meaningful output (last_meaningful_output IS NULL); in-memory first.
 	now := time.Now()
-	updated, err := entClient.Session.Update().
+	var kept []string
+	if ws.poller != nil {
+		kept = archiveMatchingInstances(ctx, ws.poller.GetInstances(), req.Msg.WorkflowId, now, func(i *instance.Instance) bool { return i.IsStopped() && i.LastMeaningfulOutputTime().IsZero() })
+	}
+	update := entClient.Session.Update().
 		Where(
 			entsession.WorkflowID(req.Msg.WorkflowId),
 			entsession.StatusIn(int(domain.Stopped)),
 			entsession.ArchivedAtIsNil(),
 			entsession.LastMeaningfulOutputIsNil(),
-		).
-		SetArchivedAt(now).
-		Save(ctx)
+		)
+	if len(kept) > 0 {
+		update = update.Where(entsession.TitleNotIn(kept...))
+	}
+	updated, err := update.SetArchivedAt(now).Save(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("delete workflow failed sessions: %w", err))
 	}
