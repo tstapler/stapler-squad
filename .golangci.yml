@@ -154,6 +154,14 @@ linters:
             - "**/pkg/threatscan/*.go"
           allow:
             - $gostd
+        # pkg/credfiles is the shared credential-location list used by config and the file services; stdlib only,
+        # so config can import it without reaching into server/.
+        isolate_credfiles_stdlib_only:
+          list-mode: strict
+          files:
+            - "**/pkg/credfiles/*.go"
+          allow:
+            - $gostd
         # session/migrations is ent-bound startup-migration infrastructure: session hands it behaviour
         # through Hooks/Env, so it never imports session, github or server (TestNonTestFiles_*, boundaries.txt).
         isolate_migrations:
@@ -525,6 +533,22 @@ linters:
             - github.com/tstapler/stapler-squad/session/programkind$
             - github.com/tstapler/stapler-squad/session/streamhub$
             - github.com/tstapler/stapler-squad/telemetry$
+        # session/prset is a session's PR surface (rules, poller metrics, GitHub actions, persisting the set
+        # and its mirror) over a Host port; it never imports session, session/instance or server.
+        isolate_prset:
+          list-mode: strict
+          files:
+            - "**/session/prset/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/github$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/repopath$
+            - github.com/tstapler/stapler-squad/telemetry$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -686,7 +710,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent/session
             - github.com/tstapler/stapler-squad/session/ent/sessionpr
             - github.com/tstapler/stapler-squad/session/ent/sessionprtombstone
-            - github.com/tstapler/stapler-squad/session/instance
+            - github.com/tstapler/stapler-squad/session/prset$
             - github.com/tstapler/stapler-squad/session/repopath$
         # session/backlogstore persists backlog item sources, sync events and (as E10 proceeds) backlog items; it is
         # embedded by session.EntRepository and never imports session, github or server.
@@ -1092,6 +1116,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/headless
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/prset$
             - github.com/tstapler/stapler-squad/session/steertext
             - github.com/tstapler/stapler-squad/session/unfinished$
         # server/services/autonomysvc runs autonomous drivers, stall recovery and the lease-wedge warning; it never
@@ -1295,6 +1320,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent$
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/prset$
             - github.com/tstapler/stapler-squad/session/markerstore$
         # backlogsvc/triage holds the headless triage, re-review, chat and intent handlers BacklogService embeds; it never imports backlogsvc or the services hub.
         isolate_triage:

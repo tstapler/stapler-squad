@@ -14,7 +14,7 @@ type fakeHost struct{ title, tmuxName, uuid string }
 
 func (h fakeHost) Title() string            { return h.title }
 func (h fakeHost) SessionUUID() string      { return h.uuid }
-func (h fakeHost) Path() string             { return "" }
+func (h fakeHost) ActiveDir() string        { return "" }
 func (h fakeHost) WorkingDir() string       { return "" }
 func (h fakeHost) TmuxServerSocket() string { return "" }
 func (h fakeHost) TmuxSessionName() string  { return h.tmuxName }

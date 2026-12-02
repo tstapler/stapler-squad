@@ -39,6 +39,9 @@ const replyProcedurePath = "/api" + sessionv1connect.SessionServiceReplyToPendin
 // Origin/rebinding verdict like every other write RPC (ADR-031).
 const writeFileProcedurePath = "/api" + sessionv1connect.SessionServiceWriteFileProcedure
 
+// updateClaudeConfigProcedurePath writes agent settings under ~/.claude, guarded like WriteFile.
+const updateClaudeConfigProcedurePath = "/api" + sessionv1connect.SessionServiceUpdateClaudeConfigProcedure
+
 // guardedProcedures is the LocalWriteGuard set. A new member names its profile;
 // ProbeProgram and the nudge keep the original probe verdict byte for byte.
 var guardedProcedures = map[string]middleware.GuardProfile{
@@ -52,6 +55,8 @@ var guardedProcedures = map[string]middleware.GuardProfile{
 	replyProcedurePath:      middleware.ProfileRebinding,
 
 	writeFileProcedurePath: middleware.ProfileRebinding,
+
+	updateClaudeConfigProcedurePath: middleware.ProfileRebinding,
 
 	// Host-changing actions the web UI starts: tmux server restart and hook install.
 	"/api" + sessionv1connect.SessionServiceRestartTmuxServerProcedure: middleware.ProfileRebinding,

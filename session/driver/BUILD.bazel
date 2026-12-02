@@ -83,6 +83,7 @@ go_test(
         "//session/pisession",
         "//session/procbackend",
         "//session/proccontract",
+        "//session/prset",
         "//session/queue",
         "//session/retrypolicy",
         "//session/sendkeysguard",

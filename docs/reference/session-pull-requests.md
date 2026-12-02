@@ -81,7 +81,7 @@ In `proto/session/v1/types.proto`, `Session` carries `repeated SessionPullReques
 
 | Metric | Source |
 |---|---|
-| `ssq_pr_poll_total{state}` | `session/pr_poll_metrics.go` |
+| `ssq_pr_poll_total{state}` | `session/prset/metrics.go` |
 | `ssq_pr_poll_failures_total{reason}` | same |
 | `ssq_session_pr_count` | same |
 | `ssq_pr_discovery_list_calls_total` | same |

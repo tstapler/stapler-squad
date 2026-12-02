@@ -10,11 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // recordingPRClient records the PR number of every GetPRInfoConditional call and
@@ -166,7 +168,7 @@ func TestPoller_ShouldNotRepollMerged_WhenThreeTicks(t *testing.T) {
 	owner := domain.SessionPROwner("u1")
 	seedStateRow(t, storage.Repo, owner, prRefN(t, 11), domain.PRInitial{State: domain.PRStateMerged, Terminal: true})
 	seedStateRow(t, storage.Repo, owner, prRefN(t, 12), domain.PRInitial{State: domain.PRStateOpen})
-	before := instance.PRPollCount(domain.PRStateOpen)
+	before := prset.PRPollCount(domain.PRStateOpen)
 
 	for range 3 {
 		p.checkAllSessions()
@@ -174,7 +176,7 @@ func TestPoller_ShouldNotRepollMerged_WhenThreeTicks(t *testing.T) {
 
 	assert.Equal(t, 0, client.callsFor(11))
 	assert.Equal(t, 3, client.callsFor(12))
-	assert.Equal(t, before+3, instance.PRPollCount(domain.PRStateOpen))
+	assert.Equal(t, before+3, prset.PRPollCount(domain.PRStateOpen))
 }
 
 func TestPoller_ShouldFetchOnceAndRefreshBothSessions_WhenTwoSessionsShareOpenPR(t *testing.T) {
@@ -386,7 +388,7 @@ func discoverySession(t *testing.T, prs ...PRInitialRef) (*PRStatusPoller, *sess
 	p.authState.Store(pollerAuthResult{ok: true, checkedAt: time.Now()})
 	p.multiPRScope = func(string) bool { return true }
 	p.refresherOn = func() bool { return true }
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	inst.Status = domain.Active
 	for _, pr := range prs {
 		require.NoError(t, inst.AttachPR(prRefN(t, pr.N), domain.AttachSourceCreatedFromURL, pr.Initial))
@@ -404,7 +406,7 @@ func TestPoller_ShouldResumeAndClearTerminal_WhenDiscoveryFindsPRBOnBranch(t *te
 	p, storage, inst, client := discoverySession(t, PRInitialRef{11, domain.PRInitial{State: domain.PRStateMerged, Terminal: true}})
 	require.True(t, inst.Snapshot().GitHub.GitHubPRStatusTerminal)
 	client.found = &github.PRInfo{Number: 12, State: "open", HeadRef: "feat/x"}
-	observedBefore := instance.SessionPRCountObservations(2)
+	observedBefore := prset.SessionPRCountObservations(2)
 
 	p.checkAllSessions()
 
@@ -413,7 +415,7 @@ func TestPoller_ShouldResumeAndClearTerminal_WhenDiscoveryFindsPRBOnBranch(t *te
 	assert.Equal(t, 12, snap.PRs[1].Ref.Number())
 	assert.Equal(t, domain.PRRoleFollowup, snap.PRs[1].Role, "#11 stays the primary")
 	assert.False(t, snap.GitHubPRStatusTerminal, "a new open PR resumes the session")
-	assert.Equal(t, observedBefore+1, instance.SessionPRCountObservations(2), "attach observed ssq_session_pr_count")
+	assert.Equal(t, observedBefore+1, prset.SessionPRCountObservations(2), "attach observed ssq_session_pr_count")
 
 	p.checkAllSessions()
 	assert.Equal(t, 1, client.callsFor(12), "the next tick polls #12")

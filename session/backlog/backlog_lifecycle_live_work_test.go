@@ -8,15 +8,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // liveWorkListener builds a listener with reader:backlog on, an injected clock and
 // the given probe, over an item whose only PR (#21) is merged in the rows.
-func liveWorkListener(t *testing.T, probe instance.LiveWorkProbe, clock *time.Time, reader bool) (*BacklogLifecycleListener, *itemPRFixture, *sessiontest.FakeNotifier) {
+func liveWorkListener(t *testing.T, probe prset.LiveWorkProbe, clock *time.Time, reader bool) (*BacklogLifecycleListener, *itemPRFixture, *sessiontest.FakeNotifier) {
 	t.Helper()
 	f := newItemPRFixture(t, 21)
 	f.link(domain.ItemPROwner(f.itemID), 21, domain.PRStateMerged)
@@ -117,7 +118,7 @@ func TestReconcilePRPending_ShouldBehaveAsToday_WhenFlagOffOrProbeNil(t *testing
 	t.Parallel()
 	now := prTestEpoch
 	for name, tc := range map[string]struct {
-		probe  instance.LiveWorkProbe
+		probe  prset.LiveWorkProbe
 		reader bool
 	}{
 		"reader off, probe wired": {&stubLiveAll{live: true}, false},

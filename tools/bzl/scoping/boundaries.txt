@@ -114,6 +114,8 @@ session/pane !session/instance
 session/scrollfwd !server
 session/scrollfwd !github
 session/scrollfwd !session/instance
+session/prset !server
+session/prset !session/instance
 session/claudectl !server
 session/claudectl/claudectltest !server
 session/jules !server
@@ -232,3 +234,4 @@ server/mcp/mcpkit !server/services
 server/mcp/mcpkit !server/web
 server/mcp/backlogtools !server/services
 server/mcp/backlogtools !server/web
+pkg/credfiles !server

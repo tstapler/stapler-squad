@@ -53,7 +53,7 @@ func prTargetService(t *testing.T, prs ...prSpec) (*GitHubService, *recordingPRA
 			domain.PRInitial{State: p.state, Terminal: p.terminal}), "pr %d", i)
 	}
 	rec := &recordingPRActions{}
-	inst.SetPRActionClient(rec)
+	inst.PRTracker().SetActionClient(rec)
 	svc := NewGitHubService(nil)
 	svc.find = func(string) (*instance.Instance, error) { return inst, nil }
 	return svc, rec
@@ -91,7 +91,7 @@ func TestResolveTargetPR_ShouldFallBackToLegacyPR_WhenSessionHasNoLinks(t *testi
 	t.Parallel()
 	inst := &instance.Instance{Title: "legacy", UUID: "uuid-legacy", GitHubOwner: "acme", GitHubRepo: "app", GitHubPRNumber: 7, GitHubPRURL: "https://github.com/acme/app/pull/7"}
 	rec := &recordingPRActions{}
-	inst.SetPRActionClient(rec)
+	inst.PRTracker().SetActionClient(rec)
 	svc := NewGitHubService(nil)
 	svc.find = func(string) (*instance.Instance, error) { return inst, nil }
 
