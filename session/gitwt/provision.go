@@ -34,11 +34,14 @@ type ProvisionInput struct {
 
 // ProvisionResult is what the owner applies under its own lock. Worktree is nil for a
 // session without one. Branch always replaces the session's branch. CreationWarning is
-// empty unless the new worktree's base diverged from the checked-out HEAD.
+// empty unless the new worktree's base diverged from the checked-out HEAD, and it replaces the
+// session's warning only when SetsCreationWarning is true: a remote attach and the other types
+// never evaluate divergence, and CreateSession may already have recorded a warning for them.
 type ProvisionResult struct {
-	Worktree        *git.GitWorktree
-	Branch          string
-	CreationWarning string
+	Worktree            *git.GitWorktree
+	Branch              string
+	CreationWarning     string
+	SetsCreationWarning bool
 }
 
 // Provision creates or attaches the git worktree for a session's first start according to
@@ -75,7 +78,7 @@ func provisionNewWorktree(in ProvisionInput) (ProvisionResult, error) {
 		return ProvisionResult{}, fmt.Errorf("failed to create git worktree: %w", err)
 	}
 	log.Info("git worktree created", "session", in.Title, "branch", branch)
-	return ProvisionResult{Worktree: wt, Branch: branch, CreationWarning: warning}, nil
+	return ProvisionResult{Worktree: wt, Branch: branch, CreationWarning: warning, SetsCreationWarning: true}, nil
 }
 
 func provisionExistingWorktree(in ProvisionInput) (ProvisionResult, error) {
