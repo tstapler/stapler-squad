@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -39,6 +40,9 @@ var knownSafeHosts = map[string]bool{
 	"example.com": true, "localhost": true, "127.0.0.1": true,
 	// The registered (eTLD+1) forms of the hosts above: extraction reduces
 	// registry.npmjs.org to npmjs.org, pkg.go.dev to go.dev, and so on.
+	// Release and CDN hosts under github.com's own shared suffix; nobody can register
+	// a name there, unlike the user-claimable names the shared-suffix rule asks about.
+	"objects.githubusercontent.com": true, "release-assets.githubusercontent.com": true,
 	"npmjs.org": true, "go.dev": true, "docker.com": true, "docker.io": true,
 	"pythonhosted.org": true, "githubusercontent.com": true,
 }
@@ -46,6 +50,14 @@ var knownSafeHosts = map[string]bool{
 const (
 	// failureTTL keeps a failed lookup so a burst of calls does not repeat it.
 	failureTTL = time.Minute
+	// unservedTLDTTL keeps the answer that rdap.org has no service for a TLD.
+	unservedTLDTTL = 6 * time.Hour
+	// bootstrapTTL is how long the IANA list of served TLDs is kept.
+	bootstrapTTL = 24 * time.Hour
+	// maxRDAPBody bounds how much of an RDAP answer is read.
+	maxRDAPBody = 1 << 20
+	// maxPrefetchPause bounds one wait for a rate-limit pause, so a queued slot is not held for long.
+	maxPrefetchPause = 2 * time.Second
 
 	defaultMaxEntries = 4096
 	defaultMaxPending = 16
@@ -66,7 +78,8 @@ const (
 // domainCacheEntry is an in-memory cache entry for a domain registration date.
 type domainCacheEntry struct {
 	registrationDate time.Time
-	failure          error // the lookup failed; registrationDate is meaningless
+	failure          error         // the lookup failed; registrationDate is meaningless
+	ttl              time.Duration // overrides the usual lifetime when set
 	cachedAt         time.Time
 }
 
@@ -93,6 +106,10 @@ type DomainAgeChecker struct {
 	slots      chan struct{}      // one token per RDAP request in flight
 	backoff    time.Time          // no requests before this, after a 429
 	flights    map[string]*flight // lookups in progress, one per domain
+
+	bootstrapMu   sync.Mutex
+	servedTLDs    map[string]bool // from the IANA bootstrap list; nil until read
+	bootstrapTime time.Time
 }
 
 // flight is one lookup in progress; everyone asking for the domain waits on it.
@@ -220,7 +237,7 @@ func (d *DomainAgeChecker) startPrefetchLocked(domain string) {
 			_, err := d.IsNewlyRegistered(context.Background(), domain)
 			if wait := d.backoffRemaining(); err != nil && wait > 0 && retries < maxPauseRetries && d.pausedBy(err) {
 				retries++
-				d.sleep(wait)
+				d.sleep(min(wait, maxPrefetchPause))
 				continue
 			}
 			if err != nil {
@@ -299,6 +316,9 @@ func (d *DomainAgeChecker) expired(entry domainCacheEntry) bool {
 	ttl := d.cacheTTL
 	if entry.failure != nil {
 		ttl = failureTTL
+	}
+	if entry.ttl > 0 {
+		ttl = entry.ttl
 	}
 	return d.now().Sub(entry.cachedAt) >= ttl
 }
@@ -379,6 +399,10 @@ func (d *DomainAgeChecker) fetchAndStore(ctx context.Context, domain string) (ti
 	case errors.As(err, &limited):
 		d.pauseFor(limited.retryAfter)
 		return time.Time{}, err
+	case errors.Is(err, errNoRDAPRecord) && !d.tldServed(ctx, domain):
+		err = fmt.Errorf("%w: rdap.org has no service for the TLD of %s", errUnservedTLD, domain)
+		d.store(domain, domainCacheEntry{failure: err, ttl: unservedTLDTTL})
+		return time.Time{}, err
 	default:
 		log.Warn("[DomainAgeChecker] RDAP lookup failed", "domain", domain, "err", err)
 		d.store(domain, domainCacheEntry{failure: err})
@@ -457,6 +481,58 @@ type rdapResponse struct {
 	ErrorCode int `json:"errorCode"`
 }
 
+// errUnservedTLD is an answer for a TLD that has no RDAP service, so its names cannot be aged.
+var errUnservedTLD = errors.New("TLD is not served by RDAP")
+
+// ianaBootstrapURL lists the TLDs that have an RDAP service.
+const ianaBootstrapURL = "https://data.iana.org/rdap/dns.json"
+
+// tldServed reports whether domain's TLD has an RDAP service. When the list cannot be
+// read it says true, so the answer is retried after the short window rather than kept.
+func (d *DomainAgeChecker) tldServed(ctx context.Context, domain string) bool {
+	d.bootstrapMu.Lock()
+	defer d.bootstrapMu.Unlock()
+	if d.servedTLDs == nil || d.now().Sub(d.bootstrapTime) >= bootstrapTTL {
+		served, err := fetchServedTLDs(ctx, d.httpClient)
+		if err != nil {
+			log.Debug("[DomainAgeChecker] RDAP bootstrap list unavailable", "err", err)
+			return true
+		}
+		d.servedTLDs, d.bootstrapTime = served, d.now()
+	}
+	return d.servedTLDs[domain[strings.LastIndex(domain, ".")+1:]]
+}
+
+func fetchServedTLDs(ctx context.Context, client *http.Client) (map[string]bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ianaBootstrapURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("RDAP bootstrap list: HTTP %d", resp.StatusCode)
+	}
+	var list struct {
+		Services [][][]string `json:"services"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRDAPBody*8)).Decode(&list); err != nil {
+		return nil, err
+	}
+	served := map[string]bool{}
+	for _, service := range list.Services {
+		if len(service) > 0 {
+			for _, tld := range service[0] {
+				served[strings.ToLower(tld)] = true
+			}
+		}
+	}
+	return served, nil
+}
+
 // errNoRDAPRecord is a 404, or an answer with no registration event.
 var errNoRDAPRecord = errors.New("RDAP has no registration record")
 
@@ -503,7 +579,7 @@ func fetchRDAPRegistrationDate(ctx context.Context, client *http.Client, domain 
 	}
 
 	var rdap rdapResponse
-	if err := json.NewDecoder(resp.Body).Decode(&rdap); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxRDAPBody)).Decode(&rdap); err != nil {
 		return time.Time{}, fmt.Errorf("parse RDAP response: %w", err)
 	}
 	if rdap.ErrorCode != 0 {
@@ -519,5 +595,5 @@ func fetchRDAPRegistrationDate(ctx context.Context, client *http.Client, domain 
 		}
 		return t, nil
 	}
-	return time.Time{}, fmt.Errorf("%w for %s: no registration event", errNoRDAPRecord, domain)
+	return time.Time{}, fmt.Errorf("RDAP has no registration event for %s", domain)
 }

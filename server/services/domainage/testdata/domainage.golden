@@ -10,7 +10,7 @@ extract "echo 'https://quoted.dev' \"https://dq.app\\n\"" = []string{"quoted.dev
 extract "curl ftp://nope.com https://user@auth.net/p" = []string{"nope.com", "auth.net"}
 extract "curl https://github.io/x https://foo.github.io/y" = []string{"github.io", "foo.github.io"}
 defaults timeout=3s ttl=24h0m0s thresh=720h0m0s enabled=true getter=720h0m0s transportNil=true
-safe=[127.0.0.1 amazonaws.com azure.com cloudfront.net crates.io docker.com docker.io example.com files.pythonhosted.org github.com githubusercontent.com go.dev golang.org google.com googleapis.com hub.docker.com localhost microsoft.com npmjs.com npmjs.org pkg.go.dev pypi.org pythonhosted.org raw.githubusercontent.com registry-1.docker.io registry.npmjs.org s3.amazonaws.com stackoverflow.com static.crates.io storage.googleapis.com]
+safe=[127.0.0.1 amazonaws.com azure.com cloudfront.net crates.io docker.com docker.io example.com files.pythonhosted.org github.com githubusercontent.com go.dev golang.org google.com googleapis.com hub.docker.com localhost microsoft.com npmjs.com npmjs.org objects.githubusercontent.com pkg.go.dev pypi.org pythonhosted.org raw.githubusercontent.com registry-1.docker.io registry.npmjs.org release-assets.githubusercontent.com s3.amazonaws.com stackoverflow.com static.crates.io storage.googleapis.com]
 new #0: new=true err=<nil> calls=1
 new #1: new=true err=<nil> calls=1
   cached=true zero=false
@@ -36,15 +36,15 @@ bad date #1: new=false err=look up registration date of "bad.xyz": RDAP registra
   cached=true zero=true
   expired: new=false err=look up registration date of "bad.xyz": RDAP registration date "yesterday" for bad.xyz: parsing time "yesterday" as "2006-01-02": cannot parse "yesterday" as "2006" calls=2
   request GET https://rdap.org/domain/bad.xyz [Accept=application/json User-Agent=claude-squad-domain-checker/1.0]
-no registration event #0: new=false err=look up registration date of "none.xyz": RDAP has no registration record for none.xyz: no registration event calls=1
-no registration event #1: new=false err=look up registration date of "none.xyz": RDAP has no registration record for none.xyz: no registration event calls=1
+no registration event #0: new=false err=look up registration date of "none.xyz": RDAP has no registration event for none.xyz calls=1
+no registration event #1: new=false err=look up registration date of "none.xyz": RDAP has no registration event for none.xyz calls=1
   cached=true zero=true
-  expired: new=false err=look up registration date of "none.xyz": RDAP has no registration record for none.xyz: no registration event calls=2
+  expired: new=false err=look up registration date of "none.xyz": RDAP has no registration event for none.xyz calls=2
   request GET https://rdap.org/domain/none.xyz [Accept=application/json User-Agent=claude-squad-domain-checker/1.0]
-404 #0: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=1
-404 #1: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=1
+404 #0: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=2
+404 #1: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=2
   cached=true zero=true
-  expired: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=2
+  expired: new=false err=look up registration date of "gone.xyz": RDAP has no registration record for gone.xyz calls=4
   request GET https://rdap.org/domain/gone.xyz [Accept=application/json User-Agent=claude-squad-domain-checker/1.0]
 500 #0: new=false err=look up registration date of "err.xyz": RDAP returned HTTP 500 for err.xyz calls=1
 500 #1: new=false err=look up registration date of "err.xyz": RDAP returned HTTP 500 for err.xyz calls=1

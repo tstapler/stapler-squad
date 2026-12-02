@@ -46,20 +46,19 @@ func RejectReservedCreation(ctx context.Context, tags []string, workflowID strin
 }
 
 // MergeClientTags returns the tags to set when a client replaces the session's tags with
-// requested: reserved tags the session already has are kept, and asking for one it lacks
-// is an error.
+// requested. Reserved tags are the server's: asking for one the session lacks, or dropping
+// one it has, is an error naming the tag.
 func (i *Instance) MergeClientTags(requested []string) ([]string, error) {
 	held := i.GetTags()
-	merged := slices.Clone(requested)
 	for _, t := range requested {
 		if IsReservedTag(t) && !slices.Contains(held, t) {
 			return nil, fmt.Errorf("tag %q is reserved for server-side session creation", t)
 		}
 	}
 	for _, t := range held {
-		if IsReservedTag(t) && !slices.Contains(merged, t) {
-			merged = append(merged, t)
+		if IsReservedTag(t) && !slices.Contains(requested, t) {
+			return nil, fmt.Errorf("tag %q is set by the server and cannot be removed", t)
 		}
 	}
-	return merged, nil
+	return slices.Clone(requested), nil
 }

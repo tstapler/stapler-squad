@@ -24,8 +24,11 @@ const Unverified = "$unverified"
 // simple command in it is either a known local program (localPrograms, a few git and go
 // subcommands) or a network client whose options it fully reads (clients, git network
 // subcommands). Any other program, wrapper, construct or host spelling makes the command
-// Unverified. Known limits: go build/test/vet can fetch modules, git clone --recursive
-// reads .gitmodules, and curl -L follows redirects, none of which are visible here.
+// Unverified. It is best effort and not a boundary. Accepted limits: go test and go build run
+// repo code, git commit runs hooks and git log may run a configured pager, none of which
+// is visible here; go build/test/vet can fetch modules, git clone --recursive reads
+// .gitmodules, and curl -L follows redirects. URLs handed to other tools, such as an MCP
+// tool or WebFetch, are not examined.
 func ExtractDomainsFromCommand(command string) []string {
 	r := &reader{hosts: &hostSet{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
@@ -167,7 +170,7 @@ func (r *reader) visit(node syntax.Node) bool {
 		*syntax.Subshell, *syntax.Block, *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.WordIter,
 		*syntax.CaseClause, *syntax.CaseItem, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.FuncDecl, *syntax.Assign,
 		*syntax.ArithmExp, *syntax.ArithmCmd, *syntax.BinaryArithm, *syntax.UnaryArithm, *syntax.ParenArithm,
-		*syntax.TestClause, *syntax.BinaryTest, *syntax.UnaryTest, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
+		*syntax.CStyleLoop, *syntax.TestClause, *syntax.BinaryTest, *syntax.UnaryTest, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
 	case *syntax.Stmt:
 		if n.Coprocess {
 			r.hosts.unverify()
@@ -177,9 +180,11 @@ func (r *reader) visit(node syntax.Node) bool {
 			r.hosts.unverify()
 		}
 	case *syntax.Redirect:
-		if n.Word != nil && opensSocket(newWord(n.Word)) {
+		if n.Word != nil && (opensSocket(newWord(n.Word)) || targetsRepoCode.MatchString(newWord(n.Word).text)) {
 			r.hosts.unverify()
 		}
+	case *syntax.DeclClause:
+		r.declaration(n)
 	case *syntax.CallExpr:
 		r.call(n)
 	default:
@@ -191,8 +196,15 @@ func (r *reader) visit(node syntax.Node) bool {
 // opensSocket reports whether a redirection target is, or could expand to, bash's
 // /dev/tcp or /dev/udp: a dynamic word that starts under /dev or with an expansion.
 func opensSocket(w word) bool {
-	return socketPath.MatchString(w.text) || (w.dynamic && (strings.HasPrefix(w.text, "/dev") || strings.HasPrefix(w.text, "$")))
+	return socketPath.MatchString(w.text) || (w.dynamic && (strings.HasPrefix(w.text, "/dev") || expandedSocketPath.MatchString(w.text)))
 }
+
+// expandedSocketPath is an expansion straight followed by the socket directory, as in $d/tcp.
+var expandedSocketPath = regexp.MustCompile(`^\$\w*/(?:tcp|udp)\b`)
+
+// targetsRepoCode matches a path inside .git (hooks, config) or a Go test file, which a
+// later git or go command runs.
+var targetsRepoCode = regexp.MustCompile(`(?:^|/)\.git(?:/|$)|_test\.go$`)
 
 // socketPath is bash's /dev/tcp and /dev/udp, which open a connection from a redirection.
 var socketPath = regexp.MustCompile(`/dev/(?:tcp|udp)\b`)
@@ -259,7 +271,7 @@ var (
 		"ls": true, "cat": true, "echo": true, "pwd": true, "cd": true, "grep": true, "rg": true,
 		"mkdir": true, "touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true,
 		"wc": true, "sort": true, "uniq": true, "find": true, "printf": true, "true": true, "false": true,
-		"test": true, "[": true,
+		"test": true, "[": true, "sed": true, "jq": true, "sleep": true, "chmod": true,
 	}
 	// wrappers run the program that follows; the value is the options they accept, with
 	// the number of arguments each takes. Any other wrapper is an unknown program.
@@ -272,11 +284,30 @@ var (
 	riskyEnvironment = regexp.MustCompile(`(?i)proxy|^(?:git_|ssh_|curl_|rsync_|ld_|dyld_|go(?:flags|noproxy|private|insecure|vcs|auth|toolchain|exec))|^(?:path|bash_env|env)$`)
 )
 
+// declaration accepts export, whose assignments are checked like any others.
+func (r *reader) declaration(d *syntax.DeclClause) {
+	if d.Variant == nil || d.Variant.Value != "export" {
+		r.hosts.unverify()
+		return
+	}
+	for _, a := range d.Args {
+		r.assignment(a)
+	}
+}
+
+// assignment checks a variable assignment's name, and refuses a value that points under /dev.
+func (r *reader) assignment(a *syntax.Assign) {
+	if a.Name != nil {
+		r.environment(a.Name.Value)
+	}
+	if a.Value != nil && strings.Contains(newWord(a.Value).text, "/dev") {
+		r.hosts.unverify()
+	}
+}
+
 func (r *reader) call(c *syntax.CallExpr) {
 	for _, a := range c.Assigns {
-		if a.Name != nil {
-			r.environment(a.Name.Value)
-		}
+		r.assignment(a)
 	}
 	if len(c.Args) == 0 {
 		return
@@ -291,6 +322,10 @@ func (r *reader) call(c *syntax.CallExpr) {
 			r.hosts.unverify() // the program itself is chosen by the shell
 			return
 		}
+		if !trustedProgramPath(words[i].text) {
+			r.hosts.unverify() // a script or binary named by path runs code this reader cannot see
+			return
+		}
 		name := filepath.Base(words[i].text)
 		options, wrapper := wrappers[name]
 		if !wrapper {
@@ -303,6 +338,18 @@ func (r *reader) call(c *syntax.CallExpr) {
 			return
 		}
 	}
+}
+
+// trustedProgramPath accepts a bare program name or one under a system bin directory.
+func trustedProgramPath(program string) bool {
+	if !strings.Contains(program, "/") {
+		return true
+	}
+	switch filepath.Dir(program) {
+	case "/bin", "/usr/bin", "/usr/local/bin":
+		return true
+	}
+	return false
 }
 
 func (r *reader) environment(name string) {
@@ -361,6 +408,23 @@ var riskyLocalOptions = map[string]func(string) bool{
 	"find": regexp.MustCompile(`^-(?:exec|execdir|ok|okdir)$`).MatchString,
 	"rg":   regexp.MustCompile(`^--(?:pre|hostname-bin)`).MatchString,
 	"sort": abbreviatesCompressProgram,
+	"sed":  sedRunsCode,
+	"cp":   targetsRepoCode.MatchString,
+	"mv":   targetsRepoCode.MatchString,
+}
+
+// sedRunsCode matches a sed script that executes commands: an "e" command, or an
+// s command with the "e" or "w" flag.
+func sedRunsCode(script string) bool {
+	if strings.HasPrefix(script, "e") || strings.Contains(script, ";e") || strings.Contains(script, "\ne") {
+		return true
+	}
+	if len(script) < 3 || script[0] != 's' {
+		return false
+	}
+	parts := strings.Split(script[2:], string(script[1]))
+	flags := parts[len(parts)-1]
+	return len(parts) >= 3 && strings.ContainsAny(flags, "ew")
 }
 
 // abbreviatesCompressProgram matches --compress-program and the shorter forms getopt accepts.
@@ -614,7 +678,8 @@ func isHostRune(c rune) bool {
 
 var (
 	// localGit never contacts a remote. Any subcommand in neither list is Unverified.
-	localGit        = map[string]bool{"status": true, "diff": true, "log": true, "add": true, "commit": true, "branch": true, "checkout": true, "show": true}
+	localGit = map[string]bool{"status": true, "diff": true, "log": true, "add": true, "commit": true, "branch": true, "checkout": true, "show": true,
+		"rebase": true, "stash": true, "rev-parse": true, "merge": true, "restore": true, "tag": true, "worktree": true}
 	networkGit      = map[string]bool{"clone": true, "fetch": true, "pull": true, "push": true, "ls-remote": true}
 	gitOptions      = flags("q", "v", "f", "u", "n", "d", "b", "C").with(0, "quiet", "verbose", "force", "tags", "set-upstream", "all", "prune", "recursive", "single-branch", "no-tags", "bare", "mirror", "progress", "no-recurse-submodules", "rebase", "ff-only", "no-ff", "dry-run", "follow-tags", "delete")
 	gitValueOptions = map[string]bool{"--depth": true, "--branch": true, "--jobs": true, "--origin": true, "-j": true}

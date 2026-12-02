@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // ErrTaggingRuleNotFound is returned by Delete when no rule with the given ID exists,
@@ -96,6 +97,9 @@ func validateTaggingRuleSpec(spec TaggingRuleSpec) error {
 	}
 	if spec.OutputTag == "" {
 		return fmt.Errorf("%w: output tag is required", ErrTaggingRuleValidation)
+	}
+	if instance.IsReservedTag(spec.OutputTag) {
+		return fmt.Errorf("%w: output tag %q is reserved for server-side session creation", ErrTaggingRuleValidation, spec.OutputTag)
 	}
 	if isSeedTaggingRuleID(spec.ID) {
 		return fmt.Errorf("%w: rule ID %q collides with a built-in seed rule", ErrTaggingRuleValidation, spec.ID)

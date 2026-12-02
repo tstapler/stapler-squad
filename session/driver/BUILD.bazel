@@ -43,6 +43,7 @@ go_test(
     name = "driver_test",
     srcs = [
         "approval_dialog_tick_test.go",
+        "approval_prompt_strict_test.go",
         "approval_prompt_test.go",
         "driver_control_test.go",
         "driver_prompt_test.go",

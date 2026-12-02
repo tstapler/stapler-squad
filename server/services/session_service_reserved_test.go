@@ -41,19 +41,23 @@ func TestRejectReservedCreation_should_AllowTheServer_When_TheContextIsServerOri
 	assert.NoError(t, instance.RejectReservedCreation(context.Background(), []string{"source:mcp", "pr:x"}, ""))
 }
 
-func TestApplyTagsUpdate_should_KeepReservedTagsAndRefuseNewOnes_When_AClientSetsTags(t *testing.T) {
+func TestApplyTagsUpdate_should_RefuseReservedTagChanges_When_AClientSetsTags(t *testing.T) {
 	t.Parallel()
 	inst := instance.NewScrollGateInstanceForTest(t, "pi", false, 0)
 	require.NoError(t, inst.SetTags([]string{instance.TagBacklogWork, "mine"}))
 
-	changed, err := applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{"other"}}, inst)
+	changed, err := applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{"other", instance.TagBacklogWork}}, inst)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	assert.ElementsMatch(t, []string{"other", instance.TagBacklogWork}, inst.GetTags(), "a replace keeps the server's tag")
+	assert.ElementsMatch(t, []string{"other", instance.TagBacklogWork}, inst.GetTags(), "a replace that keeps the server's tag is fine")
 
-	_, err = applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{""}}, inst)
-	require.NoError(t, err)
-	assert.Equal(t, []string{instance.TagBacklogWork}, inst.GetTags(), "clearing keeps it too")
+	for _, tags := range [][]string{{"other"}, {""}} {
+		_, err = applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: tags}, inst)
+		require.Error(t, err, "dropping the server's tag is refused with a clear error")
+		assertConnectCode(t, err, connect.CodeInvalidArgument)
+		assert.Contains(t, err.Error(), "cannot be removed")
+		assert.Contains(t, inst.GetTags(), instance.TagBacklogWork)
+	}
 
 	plain := instance.NewScrollGateInstanceForTest(t, "pi", false, 0)
 	_, err = applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{"backlog:triage"}}, plain)
