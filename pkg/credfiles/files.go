@@ -248,6 +248,9 @@ func (f *Files) Ready(wait time.Duration) bool {
 	}
 }
 
+// StartFiles is NewFiles without the shared cache and with explicit options.
+func StartFiles(roots, state []string, o Options) *Files { return startFiles(roots, state, o) }
+
 // WaitOnce is Ready for the first caller only: the first request that finds the walk unknown
 // gives it a bounded moment, later ones go straight on (the link-count rule applies to them),
 // so a slow walk costs one request the wait, not every request.
