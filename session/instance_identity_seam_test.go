@@ -181,9 +181,9 @@ func TestSeam_ShadowLivenessUsesStoredDaemonSession(t *testing.T) {
 	shadow, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
-	assert.True(t, shadow.IsLiveOrStoredSessionLive())
+	assert.True(t, shadow.Terminal().IsLiveOrStoredSessionLive())
 	probe.live = false
-	assert.False(t, shadow.IsLiveOrStoredSessionLive())
+	assert.False(t, shadow.Terminal().IsLiveOrStoredSessionLive())
 }
 
 // The stored-session probe is for shadow liveness lookups only; the stream
@@ -199,8 +199,8 @@ func TestSeam_IsBackendProcessAliveIgnoresStoredSessionOfUnrestoredView(t *testi
 	view, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
-	assert.False(t, view.IsBackendProcessAlive())
-	assert.True(t, view.IsLiveOrStoredSessionLive())
+	assert.False(t, view.Terminal().IsBackendProcessAlive())
+	assert.True(t, view.Terminal().IsLiveOrStoredSessionLive())
 }
 
 // failingStartTymux fails every Start, as a transient CreateSession error would.

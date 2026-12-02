@@ -52,7 +52,7 @@ func (s *SessionService) ClearTerminalStatusIfLive(
 			continue
 		}
 		results = append(results, s.clearTerminalStatusOne(id, func(inst *instance.Instance) func() bool {
-			return inst.IsLiveOrStoredSessionLive
+			return inst.Terminal().IsLiveOrStoredSessionLive
 		}))
 	}
 	log.Info("audit: ClearTerminalStatusIfLive batch", "requested", len(ids), "summary", summarizeClearTerminal(results))

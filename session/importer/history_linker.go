@@ -375,7 +375,7 @@ func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool)
 	var err error
 
 	// Fast path: inspect open files of the live tmux pane process.
-	pid, pidErr := inst.GetPanePID()
+	pid, pidErr := inst.Terminal().GetPanePID()
 	if pidErr == nil {
 		info, err = hl.detector.Detect(pid)
 		if err != nil {

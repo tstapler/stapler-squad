@@ -987,7 +987,7 @@ func TestStreamViaHub_should_SendHubStartFailedError_When_HubCreationAndLegacyFa
 // successful attach (no HubStartFailedErrorCode frame), Started() flips
 // true, and a direct capture call no longer reports ErrSessionNotStarted.
 func TestStreamViaHub_should_SelfHealAndStreamSuccessfully_When_StartedFalseButTmuxAlive(t *testing.T) {
-	// Instance.StartControlMode() (session/instance_tmux.go) resolves this
+	// Terminal.StartControlMode() (session/pane) resolves this
 	// session's StreamOwnershipLock via its own effectiveStreamHubFlag()
 	// read, before streamViaHub ever reaches HubRegistry.GetOrCreate's own
 	// AcquireAndResolveExpecting(true, PathHubOwned, ...) call. Without the
@@ -1093,7 +1093,7 @@ func TestStreamViaHub_should_SelfHealAndStreamSuccessfully_When_StartedFalseButT
 
 	// The regression this test guards: before the self-heal branch existed, Started() stayed
 	// false forever, so every capture call returned streamhub.ErrSessionNotStarted.
-	_, captureErr := inst.CapturePaneContentRaw()
+	_, captureErr := inst.Terminal().CapturePaneContentRaw()
 	require.NotErrorIs(t, captureErr, streamhub.ErrSessionNotStarted,
 		"capture must no longer report ErrSessionNotStarted once self-heal has run")
 

@@ -286,7 +286,7 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 	// ctx is cancelled the moment stop closes, so a Preview poll blocked inside
 	// an in-flight capture-pane subprocess is interrupted directly instead of
 	// Driver().Stop only waiting out driverrun.StopTimeout for it to finish on
-	// its own — see PreviewContext's doc comment (instance_terminal.go).
+	// its own — see PreviewContext's doc comment (session/pane).
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -424,7 +424,7 @@ func markInitialPromptIfAlreadySent(ctx context.Context, inst *instance.Instance
 	if attempt.sentInitial {
 		return
 	}
-	if startOutput, err := inst.PreviewContext(ctx); err == nil && outputShowsConversationStarted(startOutput) {
+	if startOutput, err := inst.Terminal().PreviewContext(ctx); err == nil && outputShowsConversationStarted(startOutput) {
 		attempt.sentInitial = true
 		attempt.initialPromptSentAt = time.Now()
 		inst.SetInitialPromptSentAt(attempt.initialPromptSentAt)
@@ -707,7 +707,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 	// Snapshot terminal content immediately before sending so we can verify
 	// that the keystrokes were actually received (read-back confirmation).
-	contentBefore, _ := inst.PreviewContext(ctx)
+	contentBefore, _ := inst.Terminal().PreviewContext(ctx)
 
 	if err := submitInitialPrompt(ctx, inst, lease, initialPrompt); err != nil {
 		if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
@@ -769,7 +769,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	// Only fall back to the exact-content comparison (the real swallow case)
 	// if the pane never reported any change at all within the wait window.
 	if !writelease.WaitForPaneUpdate(ctx, inst, writelease.DefaultPaneSettlePollInterval, 1500*time.Millisecond) {
-		contentAfter, verifyErr := inst.PreviewContext(ctx)
+		contentAfter, verifyErr := inst.Terminal().PreviewContext(ctx)
 		if verifyErr == nil && contentBefore != "" && contentAfter == contentBefore {
 			// Terminal content identical to before the send — the
 			// keystrokes were likely swallowed before readline consumed
@@ -1228,12 +1228,12 @@ func scanTerminalForPushedPRURLs(output string) []string {
 // context.Background()) so this capture-pane subprocess is cancelled the
 // moment Driver().Stop/Destroy() fires, instead of blocking the driver
 // goroutine's defer cancel() from ever running — see PreviewContext's doc
-// comment (instance_terminal.go).
+// comment (session/pane).
 func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 	if !inst.OneShot {
 		return
 	}
-	output, err := inst.PreviewContext(ctx)
+	output, err := inst.Terminal().PreviewContext(ctx)
 	if err != nil || output == "" {
 		return
 	}

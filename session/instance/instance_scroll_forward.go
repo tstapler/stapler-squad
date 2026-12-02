@@ -102,7 +102,7 @@ func (i *Instance) ForwardScroll(ctx context.Context, subscriberCount int, hub *
 	}
 
 	for _, seq := range adapter.KeySequences(ScrollUp) {
-		if sendErr := i.SendInputViaControlMode(ctx, seq); sendErr != nil {
+		if sendErr := i.Terminal().SendInputViaControlMode(ctx, seq); sendErr != nil {
 			return 0, 0, nil, fmt.Errorf("scroll_forward: send key sequence: %w", sendErr)
 		}
 	}
@@ -160,7 +160,7 @@ func (i *Instance) captureForwardedScroll(ctx context.Context, adapter ScrollAda
 // implemented generically since the ScrollAdapter interface allows any
 // future adapter to declare it.
 func (i *Instance) captureViaNativeScrollbackDelegate() (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
-	captured, err := i.GetScrollbackHistory(fmt.Sprintf("-%d", nativeScrollbackDelegateHistoryLimit), "-1")
+	captured, err := i.Terminal().GetScrollbackHistory(fmt.Sprintf("-%d", nativeScrollbackDelegateHistoryLimit), "-1")
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("scroll_forward: native scrollback delegate capture: %w", err)
 	}
@@ -179,7 +179,7 @@ func (i *Instance) captureViaRedrawQuiescence(ctx context.Context, hub *streamhu
 	genBefore, resizingBefore := resizeActivitySnapshot(hub)
 
 	captureStart := time.Now()
-	settled, _, err := waitForRedrawQuiescence(ctx, i.CapturePaneContentPriority, defaultRedrawQuiescencePollInterval, defaultRedrawQuiescenceMaxWait)
+	settled, _, err := waitForRedrawQuiescence(ctx, i.Terminal().CapturePaneContentPriority, defaultRedrawQuiescencePollInterval, defaultRedrawQuiescenceMaxWait)
 	recordScrollForwardCaptureDuration(scrollForwardAdapterLabel(i.GetProgram()), time.Since(captureStart))
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("scroll_forward: redraw quiescence capture: %w", err)

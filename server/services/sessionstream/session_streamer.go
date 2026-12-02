@@ -4,7 +4,7 @@ package sessionstream
 // server/services/wsconn is its consumer; it is declared beside the stream RPCs and kept
 // to what terminal streaming needs.
 //
-// *session.Instance satisfies this interface via delegation methods.
+// pane.Terminal (Instance.Terminal) satisfies this interface.
 type SessionStreamer interface {
 	StartControlMode() error
 	StopControlMode() error
