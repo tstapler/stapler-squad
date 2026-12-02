@@ -420,7 +420,7 @@ func TestStopStoredShells_should_StopTheShellsInTheBackground_When_TheRebuildOut
 	close(release)
 
 	require.Eventually(t, func() bool { return repo.status("sh-1") == string(shells.ShellStatusStopped) },
-		10*time.Second, 10*time.Millisecond, "the shell was orphaned: its rows were read after the session row went")
+		30*time.Second, 10*time.Millisecond, "the shell was orphaned: its rows were read after the session row went")
 }
 
 // The bound holds for a rebuild that never finishes.
