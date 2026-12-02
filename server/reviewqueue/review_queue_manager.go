@@ -16,11 +16,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/queue"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // OneShotPRCreator runs a one-shot LLM prompt against a session's worktree,
@@ -626,7 +628,7 @@ func autoCreateBlockedByExistingPR(inst *instance.Instance) bool {
 		log.Warn("auto-create-PR: branch unknown and session holds PRs, skipping", "session", inst.Title)
 		return true
 	}
-	_, _, hasPR := instance.ExistingPRForCreate(snap, branch)
+	_, _, hasPR := prset.ExistingPRForCreate(snap, branch)
 	return hasPR
 }
 

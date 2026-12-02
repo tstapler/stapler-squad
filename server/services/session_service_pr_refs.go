@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // UI-only RPCs for editing a session's PR set. They are never reachable from the
@@ -80,13 +81,13 @@ func (s *SessionService) livePRInstance(id string) (*instance.Instance, error) {
 
 func prSetError(err error) error {
 	switch {
-	case errors.Is(err, instance.ErrPRNotAttached):
+	case errors.Is(err, prset.ErrPRNotAttached):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
-	case errors.Is(err, instance.ErrPRPersisterUnavailable), errors.Is(err, domain.ErrNoSessionUUID):
+	case errors.Is(err, prset.ErrPRPersisterUnavailable), errors.Is(err, domain.ErrNoSessionUUID):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	case errors.Is(err, domain.ErrSessionPRLinkCap):
 		return connect.NewError(connect.CodeResourceExhausted, err)
-	case errors.Is(err, instance.ErrZeroPRRef):
+	case errors.Is(err, prset.ErrZeroPRRef):
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	return connect.NewError(connect.CodeInternal, err)
@@ -113,7 +114,7 @@ func (s *SessionService) PinSessionPullRequest(
 			if !v.Pinned {
 				continue
 			}
-			if err := inst.PinPRPersisted(ctx, v.Ref, false); err != nil {
+			if err := inst.PRTracker().PinPersisted(ctx, v.Ref, false); err != nil {
 				return nil, prSetError(err)
 			}
 		}
@@ -122,7 +123,7 @@ func (s *SessionService) PinSessionPullRequest(
 		if err != nil {
 			return nil, err
 		}
-		if err := inst.PinPRPersisted(ctx, ref, true); err != nil {
+		if err := inst.PRTracker().PinPersisted(ctx, ref, true); err != nil {
 			return nil, prSetError(err)
 		}
 	}
@@ -144,7 +145,7 @@ func (s *SessionService) DetachSessionPullRequest(
 	if err != nil {
 		return nil, err
 	}
-	found, err := inst.DetachPRPersisted(ctx, ref)
+	found, err := inst.PRTracker().DetachPersisted(ctx, ref)
 	if err != nil {
 		return nil, prSetError(err)
 	}
@@ -187,7 +188,7 @@ func (s *SessionService) AttachSessionPullRequest(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, prs.ClassifyGitHubRateLimitError(fmt.Errorf("could not find %s on GitHub: %w", ref, err)))
 	}
-	if err := inst.AttachPRManual(ctx, ref, prInitialFromInfo(info)); err != nil {
+	if err := inst.PRTracker().AttachManual(ctx, ref, prInitialFromInfo(info)); err != nil {
 		return nil, prSetError(err)
 	}
 	log.Info("session PR attached by user", "session", inst.Snapshot().Title, "pr", ref.String())

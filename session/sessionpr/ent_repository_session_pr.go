@@ -17,7 +17,7 @@ import (
 	entsession "github.com/tstapler/stapler-squad/session/ent/session"
 	entsessionpr "github.com/tstapler/stapler-squad/session/ent/sessionpr"
 	"github.com/tstapler/stapler-squad/session/ent/sessionprtombstone"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // Repository for PullRequestState (one row per PR), SessionPR (links) and
@@ -42,7 +42,7 @@ const (
 
 func checkPRIdentity(owner domain.PROwner, ref domain.PRRef) error {
 	if ref.IsZero() {
-		return instance.ErrZeroPRRef
+		return prset.ErrZeroPRRef
 	}
 	return owner.Validate()
 }
@@ -81,7 +81,7 @@ func RefPredicate(ref domain.PRRef) predicate.PullRequestState {
 // never modifies an existing row.
 func (r *PRStore) EnsureState(ctx context.Context, ref domain.PRRef, initial domain.PRInitial) (int, error) {
 	if ref.IsZero() {
-		return 0, instance.ErrZeroPRRef
+		return 0, prset.ErrZeroPRRef
 	}
 	return clientEnsureState(ctx, r.client.PullRequestState, ref, initial)
 }
@@ -210,12 +210,12 @@ func WithPRTx(ctx context.Context, client *ent.Client, op string, fn func(*ent.T
 // for an empty uuid and ErrSessionNotPersisted when the session row does not exist
 // yet (the first full save then writes the set). A tombstoned PR writes nothing
 // and reports Tombstoned. Failure at any step rolls everything back.
-func (r *PRStore) AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror instance.PRMirror) (domain.PRLinkResult, error) {
+func (r *PRStore) AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror prset.PRMirror) (domain.PRLinkResult, error) {
 	if sessionUUID == "" {
 		return domain.PRLinkResult{}, domain.ErrNoSessionUUID
 	}
 	if ref.IsZero() {
-		return domain.PRLinkResult{}, instance.ErrZeroPRRef
+		return domain.PRLinkResult{}, prset.ErrZeroPRRef
 	}
 	var res domain.PRLinkResult
 	err := WithPRTx(ctx, r.client, "attach session pr", func(tx *ent.Tx) error {
@@ -241,7 +241,7 @@ func (r *PRStore) AttachSessionPR(ctx context.Context, sessionUUID string, ref d
 // PersistPRMirror writes the legacy scalar PR columns of the session with this
 // uuid, including clearing them (number 0, empty URL, terminal false), which the
 // full-save set-only path cannot. It returns ErrSessionNotPersisted when no row matches.
-func (r *PRStore) PersistPRMirror(ctx context.Context, sessionUUID string, mirror instance.PRMirror) error {
+func (r *PRStore) PersistPRMirror(ctx context.Context, sessionUUID string, mirror prset.PRMirror) error {
 	if sessionUUID == "" {
 		return domain.ErrNoSessionUUID
 	}
@@ -256,7 +256,7 @@ func (r *PRStore) PersistPRMirror(ctx context.Context, sessionUUID string, mirro
 	})
 }
 
-func setMirrorTx(ctx context.Context, tx *ent.Tx, rowID int, m instance.PRMirror) error {
+func setMirrorTx(ctx context.Context, tx *ent.Tx, rowID int, m prset.PRMirror) error {
 	err := tx.Session.UpdateOneID(rowID).
 		SetGithubPrURL(m.URL).SetGithubPrNumber(m.Number).SetGithubPrStatusTerminal(m.Terminal).Exec(ctx)
 	if err != nil {
@@ -274,7 +274,7 @@ func UpsertSessionPRSetTx(ctx context.Context, tx *ent.Tx, data domain.InstanceD
 	}
 	owner := domain.SessionPROwner(data.UUID)
 	for _, v := range data.PRs {
-		link := domain.PRLink{Role: v.Role, Source: v.AttachSource, Initial: instance.PrInitialOf(v), AttachedAt: v.AttachedAt}
+		link := domain.PRLink{Role: v.Role, Source: v.AttachSource, Initial: prset.PrInitialOf(v), AttachedAt: v.AttachedAt}
 		if _, err := UpsertSessionPRTx(ctx, tx, owner, v.Ref, link); err != nil {
 			if isDeterministicPRImportError(err) {
 				// A bad link must not roll back the rest of the session save.
@@ -404,7 +404,7 @@ func (r *PRStore) ListBySessionUUIDs(ctx context.Context, uuids []string) (map[s
 // Rows are not checked against live sessions; the caller filters orphans.
 func (r *PRStore) SessionUUIDsByPR(ctx context.Context, ref domain.PRRef) ([]string, error) {
 	if ref.IsZero() {
-		return nil, instance.ErrZeroPRRef
+		return nil, prset.ErrZeroPRRef
 	}
 	stateID, err := r.client.PullRequestState.Query().Where(RefPredicate(ref)).OnlyID(ctx)
 	if ent.IsNotFound(err) {
@@ -516,7 +516,7 @@ func (r *PRStore) ListPollableStates(ctx context.Context) ([]domain.PRView, erro
 // GetPullRequestState returns one PR's state columns (no owner fields).
 func (r *PRStore) GetPullRequestState(ctx context.Context, ref domain.PRRef) (domain.PRView, error) {
 	if ref.IsZero() {
-		return domain.PRView{}, instance.ErrZeroPRRef
+		return domain.PRView{}, prset.ErrZeroPRRef
 	}
 	st, err := r.client.PullRequestState.Query().Where(RefPredicate(ref)).Only(ctx)
 	if err != nil {
@@ -671,7 +671,7 @@ func (r *PRStore) PRObservationDropCounts() domain.PRObservationDrops {
 //	open -> unknown                        only via the 5-counted-failure rule
 func (r *PRStore) UpdatePullRequestState(ctx context.Context, ref domain.PRRef, obs domain.PRObservation) (domain.PRObservationResult, error) {
 	if ref.IsZero() {
-		return domain.PRObservationResult{}, instance.ErrZeroPRRef
+		return domain.PRObservationResult{}, prset.ErrZeroPRRef
 	}
 	if err := validatePRObservation(obs); err != nil {
 		return domain.PRObservationResult{}, err
@@ -896,7 +896,7 @@ func (r *PRStore) ResetVerifyCounters(ctx context.Context) (int, error) {
 
 // ListPRMirrors returns the stored legacy PR columns of every session that has a
 // uuid, keyed by uuid: one narrow query for the mirror reconciler.
-func (r *PRStore) ListPRMirrors(ctx context.Context) (map[string]instance.PRMirror, error) {
+func (r *PRStore) ListPRMirrors(ctx context.Context) (map[string]prset.PRMirror, error) {
 	var rows []struct {
 		UUID     string `json:"uuid"`
 		URL      string `json:"github_pr_url"`
@@ -909,9 +909,9 @@ func (r *PRStore) ListPRMirrors(ctx context.Context) (map[string]instance.PRMirr
 	if err != nil {
 		return nil, fmt.Errorf("list pr mirrors: %w", err)
 	}
-	out := make(map[string]instance.PRMirror, len(rows))
+	out := make(map[string]prset.PRMirror, len(rows))
 	for _, row := range rows {
-		out[row.UUID] = instance.PRMirror{URL: row.URL, Number: row.Number, Terminal: row.Terminal}
+		out[row.UUID] = prset.PRMirror{URL: row.URL, Number: row.Number, Terminal: row.Terminal}
 	}
 	return out, nil
 }

@@ -17,6 +17,7 @@ go_library(
         "//session/detection",
         "//session/domain",
         "//session/instance",
+        "//session/prset",
         "//session/queue",
         "//session/statusmgr",
         "@org_golang_google_protobuf//types/known/timestamppb",

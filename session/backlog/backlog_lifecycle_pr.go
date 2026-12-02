@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
@@ -2076,7 +2077,7 @@ func (l *BacklogLifecycleListener) holdMergedPRPendingItem(ctx context.Context, 
 		log.WarningLog().Printf("[BacklogLifecycle] ReconcilePRPending item=%s verdict unreadable, holding: %v", item.ID, err)
 		return true
 	}
-	if verdict != instance.ItemVerdictDone {
+	if verdict != prset.ItemVerdictDone {
 		log.InfoLog().Printf("[BacklogLifecycle] ReconcilePRPending item=%s: tracked PR #%d merged but the item PR set verdict is %v — staying pr_pending", item.ID, item.PrNumber, verdict)
 		return true
 	}

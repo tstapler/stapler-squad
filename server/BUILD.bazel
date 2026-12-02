@@ -191,6 +191,7 @@ go_library(
         "//session/prmirror",
         "//session/programkind",
         "//session/prpoller",
+        "//session/prset",
         "//session/queue",
         "//session/registry",
         "//session/repopath",

@@ -62,7 +62,7 @@ func TestRefreshPRInfo_should_CallGetPRInfoCtxWithCallersContext_When_ContextTag
 	cancel()
 	ctx = github.WithGitHubCallOrigin(ctx, github.OriginInteractive)
 
-	_, err := inst.RefreshPRInfo(ctx)
+	_, err := inst.PRTracker().RefreshPRInfo(ctx)
 	if err == nil {
 		t.Fatal("expected RefreshPRInfo to fail with a canceled context, got nil error")
 	}

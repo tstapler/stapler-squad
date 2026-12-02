@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // PopulatePRCounts fills each stuck row's pr_count / pr_merged_count from the
@@ -98,10 +99,10 @@ func (s *DeliveryHandlers) liveWorkHolds(ctx context.Context, sessions []backlog
 			continue
 		}
 		kind := sessionv1.PrHold_KIND_SESSION_ACTIVE
-		if start := instance.LiveWorkHoldStart(views, time.Time{}); instance.LiveWorkHoldExpired(now, start, instance.LiveWorkMaxHold) {
+		if start := prset.LiveWorkHoldStart(views, time.Time{}); prset.LiveWorkHoldExpired(now, start, prset.LiveWorkMaxHold) {
 			kind = sessionv1.PrHold_KIND_MAX_HOLD
 		}
-		return []*sessionv1.PrHold{{Kind: kind, OwnerSessionId: is.SessionUUID, IdleWindowSeconds: int32(instance.LiveWorkIdleWindow / time.Second)}}
+		return []*sessionv1.PrHold{{Kind: kind, OwnerSessionId: is.SessionUUID, IdleWindowSeconds: int32(prset.LiveWorkIdleWindow / time.Second)}}
 	}
 	return nil
 }

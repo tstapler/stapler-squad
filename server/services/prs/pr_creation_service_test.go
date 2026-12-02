@@ -8,10 +8,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // Characterization of today's single-PR short-circuit (session-multi-pr-tracking
@@ -123,11 +125,11 @@ func TestOpenPROnBranch_ShouldMatchOnlyNonTerminalPRsWithThatHead(t *testing.T) 
 		return domain.PRView{Ref: ref, State: st, StoredTerminal: st.Terminal(), HeadBranch: head}
 	}
 	prs := []domain.PRView{mk(11, domain.PRStateMerged, "feat-b"), mk(12, domain.PRStateOpen, "feat-a"), mk(13, domain.PRStateOpen, "feat-b")}
-	got, ok := instance.OpenPROnBranch(prs, "feat-b")
+	got, ok := prset.OpenPROnBranch(prs, "feat-b")
 	require.True(t, ok)
 	assert.Equal(t, 13, got.Ref.Number())
-	_, ok = instance.OpenPROnBranch(prs[:1], "feat-b")
+	_, ok = prset.OpenPROnBranch(prs[:1], "feat-b")
 	assert.False(t, ok, "a merged PR on the branch does not count")
-	_, ok = instance.OpenPROnBranch(prs, "")
+	_, ok = prset.OpenPROnBranch(prs, "")
 	assert.False(t, ok, "no current branch, no match")
 }

@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // fakeSweepPRSource wraps the real storage and lets a test replace or break any
@@ -71,10 +73,10 @@ func addArchivedWithUUID(t *testing.T, fix *testFixture, title, uuid string, opt
 // each test uses PR numbers no other test session in the same fixture uses.
 func linkPR(t *testing.T, fix *testFixture, uuid string, number int, state domain.PRState, terminal bool) {
 	t.Helper()
-	linkPRKeepingMirror(t, fix, uuid, number, state, terminal, instance.PRMirror{})
+	linkPRKeepingMirror(t, fix, uuid, number, state, terminal, prset.PRMirror{})
 }
 
-func linkPRKeepingMirror(t *testing.T, fix *testFixture, uuid string, number int, state domain.PRState, terminal bool, mirror instance.PRMirror) {
+func linkPRKeepingMirror(t *testing.T, fix *testFixture, uuid string, number int, state domain.PRState, terminal bool, mirror prset.PRMirror) {
 	t.Helper()
 	ref, err := domain.NewPRRef("", "acme", "app", number)
 	require.NoError(t, err)
@@ -217,9 +219,9 @@ func TestRetentionSweeper_ShouldFailClosed_WhenRepresentationMismatch(t *testing
 		}
 	}
 	addArchivedWithUUID(t, fix, "unrepresented", "u-m", legacy(false))
-	linkPRKeepingMirror(t, fix, "u-m", 31, domain.PRStateMerged, true, instance.PRMirror{Number: 32})
+	linkPRKeepingMirror(t, fix, "u-m", 31, domain.PRStateMerged, true, prset.PRMirror{Number: 32})
 	addArchivedWithUUID(t, fix, "unrepresented-safe", "u-ms", legacy(true))
-	linkPRKeepingMirror(t, fix, "u-ms", 31, domain.PRStateMerged, true, instance.PRMirror{Number: 32, Terminal: true})
+	linkPRKeepingMirror(t, fix, "u-ms", 31, domain.PRStateMerged, true, prset.PRMirror{Number: 32, Terminal: true})
 	addArchivedWithUUID(t, fix, "bad-item-ref", "u-b")
 
 	sweeper, fake := newPRSweeper(fix)

@@ -19,6 +19,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -50,7 +51,7 @@ func TestFullSave_ShouldNotOverwritePolledState_WhenAnyFullSavePath(t *testing.T
 	t.Parallel()
 	ctx := context.Background()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	ref := fixturetest.MustPRRef(t, "", "acme", "app", 12)
 
 	require.NoError(t, inst.AttachPR(ref, domain.AttachSourceBackfill, domain.PRInitial{State: domain.PRStateUnknown, Terminal: true}))
@@ -77,7 +78,7 @@ func TestFullSave_ShouldNotOverwritePolledState_WhenAnyFullSavePath(t *testing.T
 		inst.SetPRPersistPendingForTest(true)
 		storage.saved.reset() // an unchanged row would otherwise skip the write the flush rides on
 		require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
-		require.False(t, inst.PRPersistPending(), "the flush ran")
+		require.False(t, inst.PRTracker().PersistPending(), "the flush ran")
 		stateRowIs(t, storage.Repo, ref, domain.PRStateOpen, false, "pending flush")
 	})
 	t.Run("create path for another session with a stale snapshot", func(t *testing.T) {

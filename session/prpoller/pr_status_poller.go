@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/linkdata/deadlock"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/internal/qos"
@@ -16,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // pollerAuthResult is an immutable snapshot of the auth check state.
@@ -187,7 +189,7 @@ func (p *PRStatusPoller) ETagCache() *github.ETagCache {
 // request-scoped ctx would cancel the fetch as soon as the HTTP response is written.
 func (p *PRStatusPoller) InvalidateAndRefresh(ctx context.Context, ref domain.PRRef, src domain.PRObservationSource) bool {
 	_ = ctx // request-scoped; not used for the dispatched fetch's lifetime, see doc comment
-	if repoRef, err := instance.PRRepoRef(ref); err == nil {
+	if repoRef, err := prset.PRRepoRef(ref); err == nil {
 		p.etagCache.Invalidate(repoRef, ref.Number())
 	}
 

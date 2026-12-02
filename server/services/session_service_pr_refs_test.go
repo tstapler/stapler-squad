@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 type prSpec struct {
@@ -35,7 +36,7 @@ func addLivePRSession(t *testing.T, fix *forkTestFixture, title, uuid string, pr
 		require.NoError(t, err)
 		_, err = fix.storage.AttachSessionPR(context.Background(), uuid, ref,
 			domain.PRLink{Role: domain.PRRolePrimary, Source: domain.AttachSourceBranchDiscovery,
-				Initial: domain.PRInitial{State: p.state, Terminal: p.terminal}}, instance.PRMirror{})
+				Initial: domain.PRInitial{State: p.state, Terminal: p.terminal}}, prset.PRMirror{})
 		require.NoError(t, err)
 	}
 	loaded, err := fix.storage.LoadInstances()
