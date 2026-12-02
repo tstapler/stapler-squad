@@ -44,6 +44,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pane"
 	"github.com/tstapler/stapler-squad/session/resize"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/streamhub"
@@ -237,7 +238,7 @@ func altScreenActiveForSnapshot(inst *instance.Instance) bool {
 	if inst.GetAltScreenBootstrapped() {
 		return false
 	}
-	return inst.IsAlternateScreenActiveBootstrap()
+	return inst.Terminal().IsAlternateScreenActiveBootstrap()
 }
 
 // fullStateCaptureTimeout bounds one full-state redraw capture (a single CapturePane RPC to the
@@ -252,11 +253,12 @@ type snapshotFrame struct {
 
 // fullStateFrame returns pane's full-state redraw when its backend provides one (tymux), else
 // ok=false and the caller builds the legacy text snapshot (tmux, shell tabs, targets that don't
-// implement streamhub.FullStateSnapshotter). The redraw is complete as-is: it resets state,
+// implement streamhub.FullStateSnapshotter). pane is typed so that passing an Instance, which
+// would assert false at runtime, does not compile. The redraw is complete as-is: it resets state,
 // positions the cursor and arms a pending wrap, so none of ansiSnapshotPrefix,
 // prepareSnapshotContent or withCursorSync may be applied on top. A failed capture is logged and
 // reported as ok=false so the connection still gets a (text) paint instead of nothing.
-func fullStateFrame(ctx context.Context, pane any) (snapshotFrame, bool) {
+func fullStateFrame(ctx context.Context, pane panePTY) (snapshotFrame, bool) {
 	f, isCapable := pane.(streamhub.FullStateSnapshotter)
 	if !isCapable {
 		return snapshotFrame{}, false
@@ -550,6 +552,25 @@ func (r *hubRegistry) GetOrCreate(sessionName string, tapName streamhub.TapName,
 	return hub, nil
 }
 
+// instanceHubController is the hub's controller for an instance: its terminal, plus
+// the instance methods the registry and the pump assert for at runtime.
+type instanceHubController struct {
+	pane.Terminal
+	inst *instance.Instance
+}
+
+func newInstanceHubController(inst *instance.Instance) instanceHubController {
+	return instanceHubController{Terminal: inst.Terminal(), inst: inst}
+}
+
+func (c instanceHubController) GetEscapeParser() *analytics.EscapeCodeParser {
+	return c.inst.GetEscapeParser()
+}
+
+func (c instanceHubController) GetTotalBytesWritten() int64 { return c.inst.GetTotalBytesWritten() }
+
+var _ escapeAnalyticsStreamSource = instanceHubController{}
+
 type escapeAnalyticsStreamSource interface {
 	GetEscapeParser() *analytics.EscapeCodeParser
 	GetTotalBytesWritten() int64
@@ -634,12 +655,10 @@ const pumpControlModeResubscribeDelay = 500 * time.Millisecond
 // known gap not acceptable to ship once the streamhub default flipped on;
 // it shipped anyway — this closes it.
 func pumpControlModeOutputIntoHub(hub *streamhub.StreamHub, controller streamhub.SessionController, sessionName string) {
-	// GetOrCreate's caller always passes the *session.Instance itself as
-	// controller (server/services/connectrpc_websocket.go's streamViaHub);
-	// tests pass a fakeSessionController instead, so this assertion fails
-	// (instance stays nil) there rather than panicking -- alt-screen
-	// tracking is simply skipped for those.
-	instance, _ := controller.(*instance.Instance)
+	// GetOrCreate's production caller passes an instanceHubController; tests pass
+	// a fakeSessionController, so inst stays nil there and alt-screen tracking
+	// is simply skipped.
+	inst := hubInstance(controller)
 
 	// Unconditional on every exit path (including a future panic) — this is
 	// the other half of TryStartPump's CAS (session/streamhub/hub.go): a
@@ -666,7 +685,7 @@ func pumpControlModeOutputIntoHub(hub *streamhub.StreamHub, controller streamhub
 		}
 
 		_, updates := controller.SubscribeControlModeUpdates()
-		drainControlModeUpdatesIntoHub(hub, updates, instance)
+		drainControlModeUpdatesIntoHub(hub, updates, inst)
 
 		if hub.State() == streamhub.HubTornDown {
 			log.Info("streamhub raw-output pump exiting: hub torn down", "session", sessionName)
@@ -675,6 +694,12 @@ func pumpControlModeOutputIntoHub(hub *streamhub.StreamHub, controller streamhub
 		log.Warn("streamhub raw-output pump: control mode subscription closed, resubscribing", "session", sessionName)
 		time.Sleep(pumpControlModeResubscribeDelay)
 	}
+}
+
+// hubInstance returns the instance behind controller, or nil for any other controller.
+func hubInstance(controller streamhub.SessionController) *instance.Instance {
+	c, _ := controller.(instanceHubController)
+	return c.inst
 }
 
 // drainControlModeUpdatesIntoHub feeds updates into hub, coalescing every
@@ -787,14 +812,14 @@ var hubCaptureRetryWindow = time.Second
 // transient state (i.e. a concurrent Instance.Resume() may be mid-restore), giving up
 // immediately once the status settles into one that means capture will never succeed.
 func waitForPaneContent(instance *instance.Instance, deadline time.Time) (string, error) {
-	content, err := pollWhileResuming(instanceStatus(instance), deadline, sessionstream.CapturePollEvery, instance.CapturePaneContentRaw)
+	content, err := pollWhileResuming(instanceStatus(instance), deadline, sessionstream.CapturePollEvery, instance.Terminal().CapturePaneContentRaw)
 	return string(content), err
 }
 
 // waitForFullStateFrame is waitForPaneContent for a backend's full-state redraw. ok is false when
 // the backend has none (the caller then runs the legacy text path) or the capture never succeeded.
 func waitForFullStateFrame(instance *instance.Instance, deadline time.Time) (snapshotFrame, bool) {
-	return pollFullStateFrame(instanceStatus(instance), deadline, sessionstream.CapturePollEvery, instance.CapturePaneRedraw)
+	return pollFullStateFrame(instanceStatus(instance), deadline, sessionstream.CapturePollEvery, instance.Terminal().CapturePaneRedraw)
 }
 
 func pollFullStateFrame(status func() domain.Status, deadline time.Time, every time.Duration,
@@ -1324,11 +1349,11 @@ func parseControlModeHandshake(stream *connectWebSocketStream) (*sessionv1.Curre
 // otherwise let control mode attach to a dead session and immediately
 // receive %exit.
 func (h *ConnectRPCWebSocketHandler) ensureControlModeStarted(instance *instance.Instance, sessionID string, streamer sessionstream.SessionStreamer) error {
-	handled, err := instance.PrepareRetainedTerminalView(context.Background())
+	handled, err := instance.Terminal().PrepareRetainedTerminalView(context.Background())
 	if err != nil {
 		return err
 	}
-	if !handled && !instance.IsBackendProcessAlive() {
+	if !handled && !instance.Terminal().IsBackendProcessAlive() {
 		log.Info("[streamViaControlMode] session not alive, restoring before control mode", "session", sessionID)
 		workDir := instance.ActiveDir()
 		if restoreErr := instance.RestoreProcess(workDir); errors.Is(restoreErr, domain.ErrLaunchNotWired) {
@@ -1337,7 +1362,7 @@ func (h *ConnectRPCWebSocketHandler) ensureControlModeStarted(instance *instance
 			return handleTmuxRestoreFailure(instance, restoreErr)
 		}
 		// RestoreProcess returns nil even when the PTY attach failed; only mark a pane that is really attached.
-		if _, ptyErr := instance.RestoredPTY(); ptyErr != nil {
+		if _, ptyErr := instance.Terminal().RestoredPTY(); ptyErr != nil {
 			log.Warn("[streamViaControlMode] restored session but PTY attach failed, not marking started", "session", sessionID, "err", ptyErr)
 		} else {
 			instance.MarkStartedIfTmuxAlive() // a lazily-restored instance is not started; input is refused until it is
@@ -1460,7 +1485,7 @@ func sendFullStateFrame(stream *connectWebSocketStream, sessionID string, frame 
 // garbled output because the positions assume a prior terminal state that no
 // longer exists — colors (SGR) are preserved, only positioning is removed.
 func sendInitialSnapshotContent(stream *connectWebSocketStream, instance *instance.Instance, sessionID, initialContent string) error {
-	fullContent := withCursorSync(ansiSnapshotPrefix+prepareSnapshotContent(streamhub.RawPaneContent(initialContent)), instance)
+	fullContent := withCursorSync(ansiSnapshotPrefix+prepareSnapshotContent(streamhub.RawPaneContent(initialContent)), instance.Terminal())
 	terminalData := newTerminalOutputData(sessionID, fullContent, altScreenActiveForSnapshot(instance))
 
 	dataBytes, err := proto.Marshal(terminalData)
@@ -1576,8 +1601,8 @@ func (h *ConnectRPCWebSocketHandler) streamViaControlMode(stream *connectWebSock
 	// quiescence detection BEFORE the resize nudge below (see its own doc
 	// comment for why the nudge itself needs no separate remote-specific path).
 	// Use the SessionStreamer interface to decouple this handler from the
-	// concrete *tmux.TmuxSession type — *Instance satisfies it via delegation.
-	var streamer sessionstream.SessionStreamer = instance
+	// concrete *tmux.TmuxSession type — the instance's pane.Terminal satisfies it.
+	var streamer sessionstream.SessionStreamer = instance.Terminal()
 	if err := h.ensureControlModeStarted(instance, sessionID, streamer); err != nil {
 		return err
 	}
@@ -1630,7 +1655,7 @@ func (h *ConnectRPCWebSocketHandler) streamViaControlMode(stream *connectWebSock
 	writer := h.writerFor(instance)
 	questionkit.NoteOperatorOpen(instance)
 
-	h.performInitialResizeNudge(writer, instance, sessionID, streamGeneration, currentPaneReq, quiescenceCh)
+	h.performInitialResizeNudge(writer, instance.Terminal(), sessionID, streamGeneration, currentPaneReq, quiescenceCh)
 
 	fullState, err := h.captureAndSendInitialSnapshot(stream, instance, sessionID)
 	if err != nil {
@@ -1714,13 +1739,13 @@ func (h *ConnectRPCWebSocketHandler) streamViaControlMode(stream *connectWebSock
 				startLine:       startLine,
 				endLine:         endLine,
 				logPrefix:       "[streamViaControlMode]",
-				fallback:        instance.GetScrollbackHistory,
+				fallback:        instance.Terminal().GetScrollbackHistory,
 			})
 		},
 		onCurrentPaneRequest: func(ctx context.Context, req *sessionv1.CurrentPaneRequest) (*sessionv1.TerminalOutput, error) {
 			// Handle a mid-stream CurrentPaneRequest (e.g. a client-initiated resync) via the
 			// same shared helper the initial handshake and streamViaTmuxCapturePane use.
-			return h.currentPaneAnswerer(sessionID, instance, func() access.TerminalWriter { return writer })(ctx, req)
+			return h.currentPaneAnswerer(sessionID, instance.Terminal(), func() access.TerminalWriter { return writer })(ctx, req)
 		},
 		resizeSettling: &resizeSettling,
 	})
@@ -1795,7 +1820,7 @@ func (h *ConnectRPCWebSocketHandler) applyOneControlModeResize(p controlModeResi
 		resizeDone()
 		return false
 	}
-	if err := p.instance.SetWindowSize(r.cols, r.rows); err != nil {
+	if err := p.instance.Terminal().SetWindowSize(r.cols, r.rows); err != nil {
 		if errors.Is(err, streamhub.ErrSessionNotStarted) {
 			// Same transient cold-start window StreamHub's applyNegotiatedSize
 			// skips (session/streamhub/hub.go) -- the session actor hasn't
@@ -1865,12 +1890,12 @@ func sendControlModeResizeQuiescence(stream *connectWebSocketStream, sessionID s
 func (h *ConnectRPCWebSocketHandler) sendPostResizeSnapshot(p controlModeResizeCoalescerParams, r resizeReq) {
 	ctx, cancel := context.WithTimeout(context.Background(), fullStateCaptureTimeout)
 	defer cancel()
-	if frame, ok := fullStateFrame(ctx, p.instance); ok {
+	if frame, ok := fullStateFrame(ctx, p.instance.Terminal()); ok {
 		h.markSnapshotDirty(p.sessionID)
 		_ = sendFullStateFrame(p.stream, p.sessionID, frame)
 		return
 	}
-	snapContent, snapErr := p.instance.CapturePaneContentRaw()
+	snapContent, snapErr := p.instance.Terminal().CapturePaneContentRaw()
 	if snapErr != nil || snapContent == "" {
 		return
 	}
@@ -1882,7 +1907,7 @@ func (h *ConnectRPCWebSocketHandler) sendPostResizeSnapshot(p controlModeResizeC
 	// overwriting it — this was the one snapshot send of five that omitted
 	// it, so resizing (the action users take to clear a garbled pane) left
 	// the cursor desynced and made interactive menus billow.
-	fullContent := withCursorSync(ansiSnapshotPrefix+prepareSnapshotContent(snapContent), p.instance)
+	fullContent := withCursorSync(ansiSnapshotPrefix+prepareSnapshotContent(snapContent), p.instance.Terminal())
 	// ResyncId is intentionally left unset: this snapshot is triggered by a
 	// plain TerminalResize frame, which carries no resync_id (only
 	// CurrentPaneRequest does, proto events.proto) — a client-initiated
@@ -2158,13 +2183,13 @@ func (h *ConnectRPCWebSocketHandler) ensureHubBackendAlive(instance *instance.In
 // can be pinned on one of them.
 func (h *ConnectRPCWebSocketHandler) ensureHubBackendAliveCtx(ctx context.Context, instance *instance.Instance, sessionID string, labels termlat.Labels) (processAlive bool, err error) {
 	prepareStart := time.Now()
-	handled, prepErr := instance.PrepareRetainedTerminalView(ctx)
+	handled, prepErr := instance.Terminal().PrepareRetainedTerminalView(ctx)
 	termlat.Default.Record(termlat.StageAttachPrepare, labels, time.Since(prepareStart))
 	if handled {
 		return false, prepErr // Render readiness does not imply process/input readiness.
 	}
 	aliveStart := time.Now()
-	alive := instance.IsBackendProcessAlive()
+	alive := instance.Terminal().IsBackendProcessAlive()
 	termlat.Default.Record(termlat.StageAttachAliveCheck, labels, time.Since(aliveStart))
 	if alive {
 		return true, nil
@@ -2185,7 +2210,7 @@ func (h *ConnectRPCWebSocketHandler) ensureHubBackendAliveCtx(ctx context.Contex
 	}
 	// The multi-second tail of attach_open is this restore, so name it in the log.
 	log.Info("[streamViaHub] restored session before control mode", "session", sessionID, "restore_ms", restoreDur.Milliseconds())
-	if _, ptyErr := instance.RestoredPTY(); ptyErr != nil {
+	if _, ptyErr := instance.Terminal().RestoredPTY(); ptyErr != nil {
 		log.Warn("[streamViaHub] restored session but PTY attach failed, not treating as alive", "session", sessionID, "err", ptyErr)
 		return false, nil
 	}
@@ -2238,7 +2263,7 @@ func (h *ConnectRPCWebSocketHandler) ensureHubInstanceStarted(instance *instance
 // too failed). done=false means ownership resolved hub-owned as expected —
 // hub is the created/retrieved *StreamHub and err is always nil.
 func (h *ConnectRPCWebSocketHandler) resolveHubOrJoinLegacy(stream *connectWebSocketStream, instance *instance.Instance, sessionID, tmuxSessionName string) (hub *streamhub.StreamHub, done bool, err error) {
-	hub, hubErr := HubRegistry.GetOrCreate(tmuxSessionName, streamhub.TapName(sessionID), instance)
+	hub, hubErr := HubRegistry.GetOrCreate(tmuxSessionName, streamhub.TapName(sessionID), newInstanceHubController(instance))
 	if hubErr == nil {
 		return hub, false, nil
 	}
@@ -2373,15 +2398,15 @@ func (h *ConnectRPCWebSocketHandler) sendHubInitialSnapshot(stream *connectWebSo
 func (h *ConnectRPCWebSocketHandler) writeHubInitialSnapshot(stream *connectWebSocketStream, instance *instance.Instance, sessionID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), fullStateCaptureTimeout)
 	defer cancel()
-	if frame, ok := fullStateFrame(ctx, instance); ok {
+	if frame, ok := fullStateFrame(ctx, instance.Terminal()); ok {
 		return sendFullStateFrame(stream, sessionID, frame)
 	}
 	// A capture that keeps failing (e.g. ErrSessionNotStarted mid-resume) must not end the
 	// connection while live output still works: retry briefly, then paint blank. Frames held
 	// during the paint are still replayed after it; only frames dropped before it are lost.
 	content, captureErr := pollWhileResuming(instanceStatus(instance), time.Now().Add(hubCaptureRetryWindow),
-		sessionstream.CapturePollEvery, instance.CapturePaneContentRaw)
-	if definitivelyGone(captureErr, instance.IsBackendProcessAlive) {
+		sessionstream.CapturePollEvery, instance.Terminal().CapturePaneContentRaw)
+	if definitivelyGone(captureErr, instance.Terminal().IsBackendProcessAlive) {
 		// A browser receiving not_found stops reconnecting (isNonRetriableConnectError).
 		logSessionGone("[streamViaHub] initial capture", sessionID, captureErr)
 		return wrapSessionGone(captureErr)
@@ -2394,7 +2419,7 @@ func (h *ConnectRPCWebSocketHandler) writeHubInitialSnapshot(stream *connectWebS
 			"session", sessionID, "err", captureErr)
 		content = ""
 	}
-	fullContent := withCursorSync(ansiSnapshotPrefix+prepareSnapshotContent(content), instance)
+	fullContent := withCursorSync(ansiSnapshotPrefix+prepareSnapshotContent(content), instance.Terminal())
 	altScreenActive := altScreenActiveForSnapshot(instance)
 	initMsg := &sessionv1.TerminalData{
 		SessionId: sessionID,
@@ -2464,11 +2489,11 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 	// StartControlMode is refcounted (session/tmux/control_mode.go), so each
 	// concurrent connection to the same session incrementing/decrementing it
 	// is safe and mirrors streamViaControlMode's own per-connection call.
-	if err := instance.StartControlMode(); err != nil {
+	if err := instance.Terminal().StartControlMode(); err != nil {
 		return fmt.Errorf("failed to start control mode: %w", err)
 	}
 	defer func() {
-		if err := instance.StopControlMode(); err != nil {
+		if err := instance.Terminal().StopControlMode(); err != nil {
 			log.Warn("[streamViaHub] StopControlMode error", "err", err)
 		}
 	}()
@@ -2585,11 +2610,11 @@ func (h *ConnectRPCWebSocketHandler) streamViaHub(stream *connectWebSocketStream
 				startLine:       startLine,
 				endLine:         endLine,
 				logPrefix:       "[streamViaHub]",
-				fallback:        instance.GetScrollbackHistory,
+				fallback:        instance.Terminal().GetScrollbackHistory,
 			})
 		},
 		onCurrentPaneRequest: func(ctx context.Context, req *sessionv1.CurrentPaneRequest) (*sessionv1.TerminalOutput, error) {
-			return h.currentPaneAnswerer(sessionID, instance, upWriter.Writer)(ctx, req)
+			return h.currentPaneAnswerer(sessionID, instance.Terminal(), upWriter.Writer)(ctx, req)
 		},
 		resizeSettling: &resizeSettling,
 	})
@@ -3751,7 +3776,7 @@ func resolveCapturePaneTarget(instance *instance.Instance, snap *domain.Instance
 	// parent Instance's own PTY for the main terminal, or the shell's sibling
 	// tmux session for a shell tab stream — without this, every call would stay
 	// bound to the parent Instance and shell tabs would duplicate its content.
-	var target panePTY = instance
+	var target panePTY = instance.Terminal()
 	if isShellStream {
 		target = shellPanePTY{session: tmux.NewTmuxSessionFromExisting(shellTmuxSessionName), writer: writer}
 	}

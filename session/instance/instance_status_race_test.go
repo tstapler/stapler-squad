@@ -91,16 +91,16 @@ func TestInstanceIOGates_should_NotBlock_When_MuIsWriteHeld(t *testing.T) {
 	FinishInstanceConstruction(inst)
 	gates := map[string]func(){
 		"HasUpdated":                 func() { inst.HasUpdated() },
-		"SetPreviewSize":             func() { _ = inst.SetPreviewSize(80, 24) },
-		"TmuxAlive":                  func() { inst.TmuxAlive() },
+		"SetPreviewSize":             func() { _ = inst.Terminal().SetPreviewSize(80, 24) },
+		"TmuxAlive":                  func() { inst.Terminal().TmuxAlive() },
 		"CapturePaneContent":         func() { _, _ = inst.CapturePaneContent() },
-		"CapturePaneContentPriority": func() { _, _ = inst.CapturePaneContentPriority() },
-		"SetWindowSize":              func() { _ = inst.SetWindowSize(80, 24) },
-		"GetPaneDimensions":          func() { _, _, _ = inst.GetPaneDimensions() },
-		"GetPaneDimensionsPriority":  func() { _, _, _ = inst.GetPaneDimensionsPriority(context.Background()) },
+		"CapturePaneContentPriority": func() { _, _ = inst.Terminal().CapturePaneContentPriority() },
+		"SetWindowSize":              func() { _ = inst.Terminal().SetWindowSize(80, 24) },
+		"GetPaneDimensions":          func() { _, _, _ = inst.Terminal().GetPaneDimensions() },
+		"GetPaneDimensionsPriority":  func() { _, _, _ = inst.Terminal().GetPaneDimensionsPriority(context.Background()) },
 		"SendKeys":                   func() { _ = inst.SendKeys("x") },
 		"SendKeysN":                  func() { _, _ = inst.SendKeysN("x") },
-		"SendInputViaControlMode":    func() { _ = inst.SendInputViaControlMode(context.Background(), []byte("x")) },
+		"SendInputViaControlMode":    func() { _ = inst.Terminal().SendInputViaControlMode(context.Background(), []byte("x")) },
 		"GetStatusIconForType":       func() { inst.GetStatusIconForType() },
 		"RepoName":                   func() { _, _ = inst.RepoName() },
 	}
@@ -161,10 +161,10 @@ func TestInstanceStatusReaders_should_NotRace_When_StatusWrittenOutsideTheReader
 		"stopIfNotStoppedLocked": {domain.Stopped, func(t *testing.T, i *Instance) {
 			assert.NoError(t, stopIfNotStoppedLocked(&instanceState{inst: i}, ctx))
 		}},
-		"TmuxAlive":            {domain.Paused, func(_ *testing.T, i *Instance) { i.TmuxAlive() }},
+		"TmuxAlive":            {domain.Paused, func(_ *testing.T, i *Instance) { i.Terminal().TmuxAlive() }},
 		"HasUpdated":           {domain.Paused, func(_ *testing.T, i *Instance) { i.HasUpdated() }},
 		"SendKeys":             {domain.Paused, func(_ *testing.T, i *Instance) { _ = i.SendKeys("x") }},
-		"SetWindowSize":        {domain.Paused, func(_ *testing.T, i *Instance) { _ = i.SetWindowSize(80, 24) }},
+		"SetWindowSize":        {domain.Paused, func(_ *testing.T, i *Instance) { _ = i.Terminal().SetWindowSize(80, 24) }},
 		"CapturePaneContent":   {domain.Paused, func(_ *testing.T, i *Instance) { _, _ = i.CapturePaneContent() }},
 		"RepoName":             {domain.Paused, func(_ *testing.T, i *Instance) { _, _ = i.RepoName() }},
 		"GetStatusIconForType": {domain.Paused, func(_ *testing.T, i *Instance) { i.GetStatusIconForType() }},

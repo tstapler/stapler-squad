@@ -1523,7 +1523,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.currentPM())
+			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.wiredManager())
 			if !ok {
 				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
 				return setupErr
@@ -1671,13 +1671,21 @@ func (i *Instance) ReopenAfterKill() (undo func()) {
 		defer i.lifecycleMu.Unlock()
 		// Nothing to put back after a Destroy that ran since, and a pane that came up before the
 		// failure is a usable session whose shells and pi status must keep working.
-		if i.destroyed.Load() || i.TmuxAlive() {
+		if i.destroyed.Load() || i.Terminal().TmuxAlive() {
 			return
 		}
 		i.destroyed.Store(true)
 		i.Shells().Close()
 		i.piSaves.closeAndWait(0)
 	}
+}
+
+// reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
+// resume paths, RetryNow): a record Kill kept must not come back refusing its controller, pi
+// status source and shells. An archived record stays refused. There is no undo: a revival that
+// then fails leaves the record not started, where the open flags change nothing.
+func (i *Instance) reopenForRevival() {
+	_ = i.ReopenAfterKill()
 }
 
 // ForceDestroy is Destroy that removes the worktree even if it holds uncommitted changes.

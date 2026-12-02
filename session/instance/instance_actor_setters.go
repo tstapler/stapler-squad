@@ -398,6 +398,18 @@ func (i *Instance) SetArchivedAtIfNilCtx(ctx context.Context, t time.Time) (bool
 	})
 }
 
+// SetArchivedAtIfNilWhenCtx is SetArchivedAtIfNilCtx with an eligibility test that runs inside the
+// actor command, after every earlier command (a retry, resume or recovery) has finished, so a
+// status read taken before the call cannot go stale between the check and the write.
+func (i *Instance) SetArchivedAtIfNilWhenCtx(ctx context.Context, t time.Time, eligible func(*Instance) bool) (bool, error) {
+	return sendCtxValue(ctx, i, func(s *instanceState) (bool, error) {
+		if !eligible(s.inst) {
+			return false, nil
+		}
+		return archiveAtIfNilLocked(s, t), nil
+	})
+}
+
 // stopIfNotStoppedLocked transitions the instance to Stopped from within an
 // actor command, unless it is already Stopped (Stopped→Stopped is not a
 // defined transition edge, so calling transitionToLocked unconditionally

@@ -168,6 +168,11 @@ type InstanceData struct {
 	// last-progress time after a process restart, not just its Creating-onset time.
 	CreationProgressUpdatedAt time.Time `json:"creation_progress_updated_at,omitempty"`
 
+	// CreationEpoch is the creation pipeline's fencing counter (ADR-002). Read-only
+	// here: only Storage.AdvanceCreationEpoch writes it, so a full-row save from an
+	// older snapshot can never move the fence backwards.
+	CreationEpoch uint64 `json:"creation_epoch,omitempty"`
+
 	// Prompt detection and interaction tracking for smart review queue behavior
 	LastPromptDetected   time.Time `json:"last_prompt_detected,omitempty"`
 	LastPromptSignature  string    `json:"last_prompt_signature,omitempty"`

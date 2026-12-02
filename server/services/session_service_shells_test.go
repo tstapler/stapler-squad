@@ -15,6 +15,7 @@ package services
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -368,8 +369,61 @@ func TestStopShellsBeforeDelete_should_CloseThePersistedShells_When_TheSessionIs
 	}, 10*time.Second, 10*time.Millisecond, "the persisted shell was never marked stopped")
 }
 
-// Rebuilding the session from its stored record probes the disk and tmux; that work is inside the
-// delete budget too, so a probe that hangs cannot hold the request.
+// updateRecordingRepo records the statuses written through it.
+type updateRecordingRepo struct {
+	shells.ShellRepository
+	mu      sync.Mutex
+	updated map[string]string
+}
+
+func (r *updateRecordingRepo) UpdateShellStatus(ctx context.Context, id, status string, code *int) error {
+	r.mu.Lock()
+	if r.updated == nil {
+		r.updated = map[string]string{}
+	}
+	r.updated[id] = status
+	r.mu.Unlock()
+	return r.ShellRepository.UpdateShellStatus(ctx, id, status, code)
+}
+
+func (r *updateRecordingRepo) status(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.updated[id]
+}
+
+// Rebuilding the session from its stored record probes the disk and tmux, and can outlast the
+// delete budget. The persisted rows are read before the rebuild, so the stop that carries on in
+// the background still finds them after the delete removes the session row.
+func TestStopStoredShells_should_StopTheShellsInTheBackground_When_TheRebuildOutlastsTheBudget(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := &instance.Instance{
+		Title: "shells-slow-rebuild", UUID: "uuid-shells-slow-rebuild", Path: "/tmp/test", Status: domain.Paused,
+		Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		TmuxServerSocket: "ssq-test-no-such-server",
+	}
+	require.NoError(t, fix.storage.AddInstance(inst))
+	repo := &updateRecordingRepo{ShellRepository: fix.storage.ShellRepository()}
+	require.NoError(t, repo.CreateShell(context.Background(), "shells-slow-rebuild", domain.ShellData{
+		ID: "sh-1", Name: "sh", Command: "sh", TmuxSessionName: "shells-slow-rebuild_shell_sh-1",
+	}))
+	data := inst.ToInstanceData()
+	release := make(chan struct{})
+	slow := func(d domain.InstanceData) (*instance.Instance, error) {
+		<-release
+		return instance.FromInstanceDataDeferred(d)
+	}
+
+	fix.svc.stopStoredShells(data, slow, repo, 50*time.Millisecond)
+	require.NoError(t, fix.storage.DeleteInstance("shells-slow-rebuild")) // the delete goes on without the stop
+	close(release)
+
+	require.Eventually(t, func() bool { return repo.status("sh-1") == string(shells.ShellStatusStopped) },
+		10*time.Second, 10*time.Millisecond, "the shell was orphaned: its rows were read after the session row went")
+}
+
+// The bound holds for a rebuild that never finishes.
 func TestStopStoredShells_should_ReturnWithinTheBudget_When_RebuildingTheSessionHangs(t *testing.T) {
 	t.Parallel()
 	fix := setupShellsFixture(t)
@@ -381,7 +435,7 @@ func TestStopStoredShells_should_ReturnWithinTheBudget_When_RebuildingTheSession
 	}
 
 	start := time.Now()
-	fix.svc.stopStoredShells(domain.InstanceData{Title: "hangs"}, hang, 50*time.Millisecond)
+	fix.svc.stopStoredShells(domain.InstanceData{Title: "hangs"}, hang, fix.storage.ShellRepository(), 50*time.Millisecond)
 
 	assert.Less(t, time.Since(start), 2*time.Second)
 }

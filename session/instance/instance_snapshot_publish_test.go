@@ -62,14 +62,14 @@ func (i *Instance) setWorkingDirForPublishTest(path string) {
 	i.snapshot.Store(BuildSnapshot(i))
 }
 
-func TestSetTitle_should_PublishTheSnapshot(t *testing.T) {
+func TestRename_should_PublishTheSnapshot(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Title: "before"}
 	FinishInstanceConstruction(inst)
 
-	require.NoError(t, inst.SetTitle("after"))
+	require.NoError(t, inst.Rename("after-rename"))
 
-	assert.Equal(t, "after", inst.Snapshot().Title)
+	assert.Equal(t, "after-rename", inst.Snapshot().Title)
 }
 
 func TestMarkWorkingDirTrusted_should_NotRace_When_TitleAndProgramChange(t *testing.T) {
@@ -80,7 +80,7 @@ func TestMarkWorkingDirTrusted_should_NotRace_When_TitleAndProgramChange(t *test
 	go func() {
 		defer close(done)
 		for n := range 200 {
-			assert.NoError(t, inst.SetTitle("t"+strconv.Itoa(n)))
+			assert.NoError(t, inst.Rename("title-"+strconv.Itoa(n)))
 			_ = inst.sendSyncErr(func(s *instanceState) error {
 				s.inst.mu.Lock()
 				defer s.inst.mu.Unlock()

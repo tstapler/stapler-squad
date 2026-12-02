@@ -144,3 +144,46 @@ func TestSetArchivedAtIfNilCtx_should_ApplyCASOnce_When_ActorIsIdle(t *testing.T
 	require.NoError(t, err)
 	assert.False(t, set, "second archive is a no-op (CAS)")
 }
+
+// If this fails, an instance revived between a caller's status check and the archive command is archived
+// while Active (the check-then-act race in DeleteWorkflowFailedSessions and ArchiveWorkflowSessions).
+func TestSetArchivedAtIfNilWhenCtx_should_ReCheckInsideTheActor_When_InstanceIsRevivedAfterTheCallersCheck(t *testing.T) {
+	t.Parallel()
+	notActive := func(i *Instance) bool { return !i.IsActive() }
+	revive := func(s *instanceState) {
+		s.inst.mu.Lock()
+		s.inst.Status = domain.Active
+		snap := BuildSnapshot(s.inst)
+		s.inst.mu.Unlock()
+		s.inst.snapshot.Store(snap)
+	}
+	run := func(archive func(*Instance)) *Instance {
+		inst := &Instance{Title: "revived", Status: domain.Stopped}
+		li := NewLiveInstance(inst)
+		t.Cleanup(li.cancel)
+		require.True(t, notActive(inst), "the caller's check passes while Stopped")
+		release := make(chan struct{})
+		occupied := make(chan struct{})
+		inst.send(func(s *instanceState) {
+			close(occupied)
+			<-release
+			revive(s)
+		})
+		<-occupied
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			archive(inst)
+		}()
+		close(release)
+		<-done
+		return inst
+	}
+
+	old := run(func(i *Instance) { _, _ = i.SetArchivedAtIfNilCtx(context.Background(), time.Now()) })
+	assert.True(t, old.IsArchived() && old.IsActive(), "control: the unconditional CAS archives an Active instance")
+
+	fixed := run(func(i *Instance) { _, _ = i.SetArchivedAtIfNilWhenCtx(context.Background(), time.Now(), notActive) })
+	assert.True(t, fixed.IsActive())
+	assert.False(t, fixed.IsArchived(), "the predicate runs after the revive, inside the command")
+}

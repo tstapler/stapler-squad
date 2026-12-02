@@ -202,6 +202,11 @@ func (p *PiStatusSource) StatusContext() string {
 	if p.unavailable.Load() {
 		return fmt.Sprintf("pi status subprocess unavailable after %d relaunch attempts", piMaxRelaunchAttempts)
 	}
+	if p.exitedCleanly.Load() {
+		// Real pi run without a prompt prints its header and exits, so the status stays at its
+		// initial value: say so rather than let it read as a live observation.
+		return "pi status is not tracked: the status subprocess finished without events"
+	}
 	return ""
 }
 

@@ -163,6 +163,7 @@ func (i *Instance) IsRetryPending() bool {
 // restartForRetry actually takes (Start()'s Creating→Active transition, or
 // Restart()'s own handling), mirroring the automated entry points exactly.
 func (i *Instance) RetryNow(allowedPath string) error {
+	i.reopenForRevival()
 	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, i.retryPolicyOverride)
 
 	i.SetRetryProgress(func(rs *domain.RetryState) {

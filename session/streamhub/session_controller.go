@@ -8,26 +8,17 @@ import (
 // ErrSessionNotStarted is the sentinel a SessionController implementation
 // returns from the methods below when the session simply hasn't finished
 // starting yet (or is paused), as opposed to a dead/crashed controller.
-// *session.Instance returns it during its cold-start window
-// (session/instance_tmux.go). applyNegotiatedSize (hub.go) checks for it via
+// pane.Terminal returns it during the session's cold-start window
+// (session/pane). applyNegotiatedSize (hub.go) checks for it via
 // errors.Is to skip-and-retry instead of tearing the whole hub down for a
 // transient condition that resolves itself.
 var ErrSessionNotStarted = errors.New("session not started or paused")
 
 // SessionController is the narrow interface StreamHub depends on for
-// resize/quiescence/capture/teardown, instead of the concrete
-// *session.Instance type (Task 1.3.2a). session/streamhub never imports
-// package session; *session.Instance satisfies SessionController
-// structurally, which is what keeps package session's own dependency on
-// session/streamhub (for StreamOwnershipLock, Story 3.1.2) a safe one-way
-// edge rather than an import cycle — see plan.md's SessionController
-// Pattern Decisions entry.
-//
-// Scoped to exactly the seven *session.Instance methods it mirrors:
-// session/instance_tmux.go's ResizePTY (:587), CapturePaneContentRawContext,
-// GetPaneCursorPosition (:792), StopControlMode (:727),
-// SubscribeControlModeUpdates (:733), UnsubscribeControlModeUpdates (:738),
-// and SetWindowSizeContext.
+// resize/quiescence/capture/teardown, instead of a concrete session type
+// (Task 1.3.2a). pane.Terminal satisfies it; session/streamhub never imports
+// session/pane, so pane's dependency on streamhub stays a one-way edge — see
+// plan.md's SessionController Pattern Decisions entry.
 //
 // SetWindowSizeContext/CapturePaneContentRawContext take ctx rather than
 // reusing *session.Instance's existing context-less SetWindowSize/

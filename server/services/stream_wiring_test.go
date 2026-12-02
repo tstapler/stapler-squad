@@ -44,7 +44,7 @@ func TestStreamPorts_ShouldReadTheServiceFieldsAtCallTime_When_SettersRunLater(t
 	loaded, err := ports.LoadWired()
 	require.NoError(t, err)
 	require.Len(t, loaded, 1)
-	data, err := ports.ListInstanceData()
+	data, err := ports.ListStored()
 	require.NoError(t, err)
 	require.Len(t, data, 1)
 

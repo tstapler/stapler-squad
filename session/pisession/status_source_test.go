@@ -3,6 +3,7 @@ package pisession
 import (
 	"context"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -350,8 +351,8 @@ func TestPiStatusSource_should_NotRelaunchOrReportUnavailable_When_PiPrintsHeade
 	if src.unavailable.Load() || src.CurrentStatus() == detection.StatusError {
 		t.Errorf("status = %v unavailable = %v after a clean exit, want neither", src.CurrentStatus(), src.unavailable.Load())
 	}
-	if src.StatusContext() != "" {
-		t.Errorf("StatusContext() = %q, want empty", src.StatusContext())
+	if got := src.StatusContext(); !strings.Contains(got, "not tracked") {
+		t.Errorf("StatusContext() = %q, want it to say the status is not tracked", got)
 	}
 }
 
