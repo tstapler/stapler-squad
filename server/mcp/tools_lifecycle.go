@@ -557,13 +557,13 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 			return blockErr, nil
 		}
 		warnings = openPRWarnings(inst, "stop_session")
-		inst.MarkDeleted() // stop_session removes the record: no stale revival may reopen it after Destroy
 		// Hydrate for tmux access if the session is not paused (paused sessions have no tmux session).
 		if inst.Status != domain.Paused && !inst.Started() {
 			if startErr := inst.Start(false); startErr != nil {
 				log.Warn("mcp hydration failed for stop, attempting destroy anyway", "session", sessionID, "err", startErr)
 			}
 		}
+		inst.MarkDeleted() // after the hydration above, which a deleted record refuses; before Destroy so no stale revival can follow it
 		if err := inst.Destroy(); err != nil {
 			log.Warn("mcp destroy session had errors", "session", sessionID, "err", err)
 		}
@@ -581,6 +581,9 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 	lh.svc.RemoveFromAllPollers(sessionTitle)
 
 	if err := lh.store.DeleteInstance(sessionTitle); err != nil {
+		if inst != nil {
+			inst.ClearDeleted() // the row stays, so the record must stay reopenable
+		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("delete from storage: %v", err), ""), nil
 	}
 

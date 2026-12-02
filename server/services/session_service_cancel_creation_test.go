@@ -57,7 +57,7 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
-	newCancelTestInstance(t, svc, storage, "cancel-happy-path", false)
+	inst := newCancelTestInstance(t, svc, storage, "cancel-happy-path", false)
 
 	resp, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
 		Id: "cancel-happy-path",
@@ -67,6 +67,7 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	assert.True(t, resp.Msg.Success)
 
 	assert.Nil(t, svc.ReviewQueuePoller.FindInstance("cancel-happy-path"), "instance should be removed from the live poller")
+	assert.True(t, inst.IsDeleted(), "a cancelled creation's record must be marked deleted before its cleanup")
 
 	_, getErr := svc.GetSession(context.Background(), connect.NewRequest(&sessionv1.GetSessionRequest{
 		Id: "cancel-happy-path",

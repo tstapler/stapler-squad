@@ -205,7 +205,7 @@ func TestRevival_should_ReopenAKilledRecord(t *testing.T) {
 	for name, tc := range revivalPaths() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := killedInstance(t, name, tc.status)
+			inst, _ := killedInstance(t, name, tc.status)
 
 			tc.revive(inst)
 
@@ -221,13 +221,20 @@ func TestRevival_should_StayRefused_When_TheRecordIsBeingDeleted(t *testing.T) {
 	for name, tc := range revivalPaths() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := killedInstance(t, name, tc.status)
+			inst, pm := killedInstance(t, name, tc.status)
 			inst.MarkDeleted()
+			inst.started.Store(false) // so a revival that slipped through would really start a pane
+			before := inst.GetLifecycleStatus()
 
 			tc.revive(inst)
+			// What every caller of RecoverFromStopped does next.
+			startErr := inst.Start(false)
 
 			assert.True(t, inst.IsDestroyed())
 			assert.False(t, piHost{inst}.MayRun())
+			assert.Equal(t, before, inst.GetLifecycleStatus(), "a deleted record's status must not move")
+			assert.Zero(t, pm.starts.Load(), "no pane may be started for a record being deleted")
+			assert.ErrorIs(t, startErr, ErrSessionDeleted)
 		})
 	}
 }
@@ -248,14 +255,15 @@ func revivalPaths() map[string]revivalPath {
 	}
 }
 
-func killedInstance(t *testing.T, name string, status domain.Status) *Instance {
+func killedInstance(t *testing.T, name string, status domain.Status) (*Instance, *startPathProcessManager) {
 	t.Helper()
-	inst := &Instance{Title: "revive-" + name, Status: status}
+	pm := newStartPathProcessManager(t)
+	inst := &Instance{Title: "revive-" + name, Status: status, Path: t.TempDir(), processManager: pm}
 	inst.started.Store(true)
 	FinishInstanceConstruction(inst)
 	require.NoError(t, inst.Destroy())
 	require.True(t, inst.IsDestroyed())
-	return inst
+	return inst, pm
 }
 
 // An archived record was retired on purpose; reviving machinery must not undo Destroy's refusals.
@@ -270,4 +278,51 @@ func TestRecoverFromStopped_should_NotReopenAnArchivedRecord(t *testing.T) {
 	inst.RecoverFromStopped()
 
 	assert.True(t, inst.IsDestroyed())
+}
+
+// A Restart that is rejected (a deliberately stopped record is no restart target) must not have
+// reopened anything on its way to the rejection.
+func TestRestart_should_NotReopenAKilledRecord_When_ItIsRejected(t *testing.T) {
+	t.Parallel()
+	inst, _ := killedInstance(t, "restart-rejected", domain.Stopped)
+	inst.started.Store(false)
+
+	err := inst.Restart(false, "")
+
+	require.ErrorIs(t, err, ErrCannotRestart)
+	assert.True(t, inst.IsDestroyed())
+}
+
+// The mark is cleared when the delete fails and the row stays: the record can then be reopened.
+func TestClearDeleted_should_AllowAReopen_When_TheDeleteFailed(t *testing.T) {
+	t.Parallel()
+	inst, _ := killedInstance(t, "delete-failed", domain.Stopped)
+	inst.MarkDeleted()
+	inst.ReopenAfterKill()
+	require.True(t, inst.IsDestroyed())
+
+	inst.ClearDeleted()
+	inst.ReopenAfterKill()
+
+	assert.False(t, inst.IsDestroyed())
+}
+
+// The race the split reopen had: a delete that lands after the reopen began but before the shells
+// reopened must win, leaving the record destroyed and refusing shells.
+func TestReopenAfterKill_should_LoseToADeleteThatLandsFirst(t *testing.T) {
+	t.Parallel()
+	inst, _ := killedInstance(t, "reopen-vs-delete", domain.Stopped)
+	release := inst.shellState.HoldSpawnLockForTest() // the reopen blocks on the shells' lock, then checks
+	reopened := make(chan struct{})
+	go func() {
+		defer close(reopened)
+		inst.ReopenAfterKill()
+	}()
+	inst.MarkDeleted()
+	release()
+	<-reopened
+
+	assert.True(t, inst.IsDestroyed())
+	_, err := inst.Shells().SpawnShell(context.Background(), shells.SpawnShellRequest{Command: "sh"})
+	assert.Error(t, err, "a deleted record must refuse shells")
 }

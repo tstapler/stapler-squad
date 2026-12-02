@@ -77,6 +77,7 @@ func (h *Handler) CancelSessionCreation(
 
 	h.d.RemoveFromAllPollers(inst.Title)
 	if err := h.d.Store.DeleteInstance(inst.Title); err != nil {
+		inst.ClearDeleted() // the row stays, so the record must stay reopenable
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 

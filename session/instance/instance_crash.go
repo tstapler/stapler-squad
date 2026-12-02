@@ -84,6 +84,9 @@ func (i *Instance) MarkExitedNormally() error {
 // Start(false) takes the cold-restore path and threads --resume automatically
 // when a conversation UUID is known (see ClaudeCommandBuilder).
 func (i *Instance) ResumeFromCrash(ctx context.Context) error {
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 	i.reopenForRevival()
 	return i.sendSyncErr(func(s *instanceState) error {
 		return transitionToLocked(s, ctx, domain.Active)

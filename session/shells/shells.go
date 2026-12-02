@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -53,12 +54,13 @@ type State struct {
 	closed bool
 	// allStopped is set once StopAll has finished, so a repeat call returns at once; guarded by spawnMu.
 	allStopped bool
-	// epoch counts Reopens. A StopAll that began before one belongs to the kill it undid, and
+	// epoch counts committed Reopens (under spawnMu). A StopAll that began before one belongs to the kill it undid, and
 	// must not close the revived session's shells when it finally gets spawnMu.
 	epoch atomic.Uint64
-	// listMu guards stopRows and stopListed: StopAll's one listing of the persisted running
-	// shells, taken before spawnMu so that waiting for it cannot lose them. Never held with spawnMu.
-	listMu     deadlock.Mutex
+	// listLock guards stopRows and stopListed: StopAll's one listing of the persisted running
+	// shells, taken before spawnMu so that waiting for it cannot lose them. Never waited for under spawnMu.
+	listLock   ctxLock
+	listGen    atomic.Uint64 // bumped by a reopen, so a listing begun before it is not cached
 	stopRows   []domain.ShellData
 	stopListed bool
 	// ptyFactory and cmdExec run tmux; nil means the real ones (tests substitute them).
@@ -445,37 +447,60 @@ func (c Shells) StopAll(ctx context.Context) {
 	c.state.allStopped = true
 }
 
-// Close refuses new shells without stopping the running ones, undoing a Reopen whose restart
-// failed.
-func (c Shells) Close() {
+// CloseIf refuses new shells without stopping the running ones, for undoing a reopen whose
+// restart failed. commit runs under spawnMu first and decides: it returns false to leave the shells
+// as they are. It reports whether the shells were closed.
+func (c Shells) CloseIf(commit func() bool) bool {
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
+	if !commit() {
+		return false
+	}
 	c.state.closed = true
+	c.state.allStopped = false
+	return true
 }
 
-// Reopen lets a session that StopAll closed run shells again, for a record that was killed
-// but kept and is now restarted on purpose.
+// Reopen lets a session that StopAll closed run shells again.
 func (c Shells) Reopen() {
-	c.state.epoch.Add(1) // before the lock: a StopAll already waiting for it must see this
+	c.ReopenIf(func() bool { return true })
+}
+
+// ReopenIf is Reopen for a record that was killed but kept and is restarted on purpose. commit
+// runs under spawnMu and decides, so the lifecycle check and the shells' state change are one
+// step that a Destroy (whose StopAll also takes spawnMu) cannot interleave with: it returns false
+// to refuse. It reports whether the shells were reopened.
+func (c Shells) ReopenIf(commit func() bool) bool {
 	c.state.spawnMu.Lock()
 	defer c.state.spawnMu.Unlock()
+	if !commit() {
+		return false
+	}
 	c.state.closed = false
 	c.state.allStopped = false
-	c.state.listMu.Lock()
-	defer c.state.listMu.Unlock()
-	c.state.stopListed, c.state.stopRows = false, nil
+	c.state.epoch.Add(1) // a StopAll already waiting for spawnMu belongs to the kill this undid
+	c.state.listGen.Add(1)
+	if c.state.listLock.tryLock() { // otherwise a listing is in flight: not cached yet, and discarded by listGen
+		c.state.stopListed, c.state.stopRows = false, nil
+		c.state.listLock.unlock()
+	}
+	return true
 }
 
 // persistedForStop returns the running persisted shells for StopAll, listing them once until
 // Reopen: concurrent and repeat calls reuse the first listing, and a failed listing is retried.
+// Waiting for a listing in flight honours ctx.
 func (c Shells) persistedForStop(ctx context.Context) []domain.ShellData {
-	c.state.listMu.Lock()
-	defer c.state.listMu.Unlock()
+	if err := c.state.listLock.lock(ctx); err != nil {
+		return nil
+	}
+	defer c.state.listLock.unlock()
 	if c.state.stopListed {
 		return c.state.stopRows
 	}
+	gen := c.state.listGen.Load()
 	rows, ok := c.runningPersisted(ctx)
-	if ok {
+	if ok && c.state.listGen.Load() == gen {
 		c.state.stopRows, c.state.stopListed = rows, true
 	}
 	return rows
@@ -491,10 +516,41 @@ func (c Shells) PrepareStop(ctx context.Context) {
 // UseListedForStop makes StopAll stop these rows (the session's running shells, read earlier,
 // while the session row still existed) instead of listing them itself.
 func (c Shells) UseListedForStop(rows []domain.ShellData) {
-	c.state.listMu.Lock()
-	defer c.state.listMu.Unlock()
+	_ = c.state.listLock.lock(context.Background())
+	defer c.state.listLock.unlock()
 	c.state.stopRows, c.state.stopListed = rows, true
 }
+
+// ctxLock is a mutex whose wait can be abandoned. The zero value is ready to use.
+type ctxLock struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (l *ctxLock) sem() chan struct{} {
+	l.once.Do(func() { l.ch = make(chan struct{}, 1) })
+	return l.ch
+}
+
+func (l *ctxLock) lock(ctx context.Context) error {
+	select {
+	case l.sem() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (l *ctxLock) tryLock() bool {
+	select {
+	case l.sem() <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *ctxLock) unlock() { <-l.sem() }
 
 // runningPersisted lists the repository's running shells of this session; ok is false when the
 // listing failed. Rows are matched on the session's UUID as well as its title, so a same-title
@@ -716,4 +772,11 @@ func (c Shells) ReconcileShells(ctx context.Context) {
 		c.state.wgAdd(1)
 		go c.watchShellExit(context.WithoutCancel(ctx), w.shellID, w.handle, w.exitCh, w.watcherDone)
 	}
+}
+
+// HoldSpawnLockForTest takes the lock every shell start, stop and reopen waits for, as a
+// RestartShell in progress does, and returns the function that releases it. Test-only.
+func (s *State) HoldSpawnLockForTest() (release func()) {
+	s.spawnMu.Lock()
+	return s.spawnMu.Unlock
 }
