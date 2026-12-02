@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // NewStartedInstanceForTest returns an Instance that reports itself started and
@@ -218,7 +219,7 @@ func (i *Instance) WireTmuxSessionForTest(command launchcmd.LaunchCommand) {
 func (i *Instance) InitTmuxSessionForTest() { i.initTmuxSession() }
 
 // InitTagManagerForTest attaches the tag manager NewInstance would have installed.
-func (i *Instance) InitTagManagerForTest() { i.tagManager = NewTagManager(&i.Tags) }
+func (i *Instance) InitTagManagerForTest() { i.tagManager = tagging.NewManager(&i.Tags) }
 
 // SetPRPersistPendingForTest marks a PR set change as awaiting the next full save.
 func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prState.SetPersistPendingForTest(v) }

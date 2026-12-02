@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
@@ -190,7 +191,7 @@ func TestTaggingClassifierService_should_ReturnTags_When_ReclassifySucceeds(t *t
 	resp, err := svc.ReclassifySessionTags(context.Background(), connect.NewRequest(&sessionv1.ReclassifySessionTagsRequest{SessionId: title}))
 
 	require.NoError(t, err)
-	assert.Contains(t, resp.Msg.GetTags(), instance.UnclassifiedTag)
+	assert.Contains(t, resp.Msg.GetTags(), tagging.UnclassifiedTag)
 }
 
 func TestTaggingClassifierService_should_ReturnUnavailable_When_ReclassifyDegrades(t *testing.T) {

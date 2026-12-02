@@ -122,6 +122,7 @@ go_test(
         "//session/launch",
         "//session/sshremote",
         "//session/sshtransport",
+        "//session/tagging",
         "//testutil",
         "//testutil/socket",
         "//testutil/wait",

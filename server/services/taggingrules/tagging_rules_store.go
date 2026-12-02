@@ -13,7 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // ErrTaggingRuleNotFound is returned by Delete when no rule with the given ID exists,
@@ -88,7 +88,7 @@ func (s *TaggingRulesStore) ToRules() []classifier.TaggingRule {
 	defer s.mu.RUnlock()
 	// A rule stored before reserved output tags were refused is ignored, not applied.
 	return taggingSpecsToRules(slices.DeleteFunc(slices.Clone(s.specs), func(spec TaggingRuleSpec) bool {
-		return instance.IsReservedTag(spec.OutputTag)
+		return tagging.IsReservedTag(spec.OutputTag)
 	}))
 }
 
@@ -102,7 +102,7 @@ func validateTaggingRuleSpec(spec TaggingRuleSpec) error {
 	if spec.OutputTag == "" {
 		return fmt.Errorf("%w: output tag is required", ErrTaggingRuleValidation)
 	}
-	if instance.IsReservedTag(spec.OutputTag) {
+	if tagging.IsReservedTag(spec.OutputTag) {
 		return fmt.Errorf("%w: output tag %q is reserved for server-side session creation", ErrTaggingRuleValidation, spec.OutputTag)
 	}
 	if isSeedTaggingRuleID(spec.ID) {

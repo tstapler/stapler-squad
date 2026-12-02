@@ -5,6 +5,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // Each fixture is a session as its creation path builds it: a workflow run carries a
@@ -23,9 +24,9 @@ func TestHandleApprovalDialogTick_should_AnswerADirectoryDialog_When_TheSessionR
 		"ordinary interactive session": {},
 		"workflow run":                 {workflowID: "wf-1", wantSends: 1},
 		"scheduled workflow run":       {workflowID: "wf-2", tags: []string{"scheduled"}, wantSends: 1},
-		"backlog work session":         {tags: []string{instance.TagBacklogWork}, wantSends: 1},
-		"backlog revision session":     {tags: []string{instance.TagBacklogRevision}, wantSends: 1},
-		"backlog review session":       {tags: []string{instance.TagBacklogReview}, wantSends: 1},
+		"backlog work session":         {tags: []string{tagging.TagBacklogWork}, wantSends: 1},
+		"backlog revision session":     {tags: []string{tagging.TagBacklogRevision}, wantSends: 1},
+		"backlog review session":       {tags: []string{tagging.TagBacklogReview}, wantSends: 1},
 		"triage session":               {tags: []string{"backlog:triage"}, wantSends: 1},
 		"diagnose session":             {tags: []string{"backlog:diagnose"}, wantSends: 1},
 		"one-shot session":             {oneShot: true, wantSends: 1},

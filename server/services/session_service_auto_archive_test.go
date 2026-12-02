@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // TestMaybeAutoArchive_ArchivesBacklogOriginatedSession is the regression test for the
@@ -29,7 +31,7 @@ func TestMaybeAutoArchive_ArchivesBacklogOriginatedSession(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-		Tags:      []string{instance.TagBacklogWork, instance.TagAutonomous},
+		Tags:      []string{tagging.TagBacklogWork, instance.TagAutonomous},
 	}
 
 	fix.svc.maybeAutoArchive(inst)

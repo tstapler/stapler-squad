@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // SessionTagPollerConfig contains configuration for SessionTagClassificationPoller,
@@ -239,14 +240,14 @@ func currentVocabulary(engine *classifier.TaggingEngine) []string {
 	seen := make(map[string]bool)
 	vocabulary := make([]string, 0)
 	for _, rule := range engine.Rules() {
-		if rule.OutputTag == "" || seen[rule.OutputTag] || instance.IsReservedTag(rule.OutputTag) {
+		if rule.OutputTag == "" || seen[rule.OutputTag] || tagging.IsReservedTag(rule.OutputTag) {
 			continue
 		}
 		seen[rule.OutputTag] = true
 		vocabulary = append(vocabulary, rule.OutputTag)
 	}
-	if !seen[instance.UnclassifiedTag] {
-		vocabulary = append(vocabulary, instance.UnclassifiedTag)
+	if !seen[tagging.UnclassifiedTag] {
+		vocabulary = append(vocabulary, tagging.UnclassifiedTag)
 	}
 	return vocabulary
 }
@@ -408,7 +409,7 @@ func (p *SessionTagClassificationPoller) classifyBatch(ctx context.Context, batc
 			continue
 		}
 		log.Info("session tag poller: LLM classification", "session", b.meta.Name, "outcome", "applied", "tags", res.Tags)
-		b.inst.ApplyLLMTagResult(res.Tags, instance.LlmSentinelRuleID)
+		b.inst.ApplyLLMTagResult(res.Tags, tagging.LlmSentinelRuleID)
 		p.cache.Store(b.meta.Name, cachedTagResult{tags: res.Tags, classifiedAt: now, applied: true})
 	}
 	return degraded

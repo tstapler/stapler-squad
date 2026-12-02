@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // The approval hook treats a workflow run or backlog work session as it does any TUI
@@ -20,9 +21,9 @@ func TestHandlePermissionRequest_should_ReadTheSessionType_When_ADomainCannotBeC
 		wantAsked bool
 	}{
 		"workflow run":         {&instance.Instance{Title: "s", UUID: testSessionUUID, WorkflowID: "wf-1"}, true},
-		"backlog work session": {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{instance.TagBacklogWork}}, true},
+		"backlog work session": {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{tagging.TagBacklogWork}}, true},
 		"one-shot session":     {&instance.Instance{Title: "s", UUID: testSessionUUID, OneShot: true}, false},
-		"review session":       {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{instance.TagBacklogReview}}, false},
+		"review session":       {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{tagging.TagBacklogReview}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

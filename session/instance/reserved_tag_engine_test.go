@@ -5,15 +5,16 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/pkg/classifier"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // A tagging rule that outputs a reserved tag never marks the session as server-run, even
 // if such a rule reached the engine.
-func TestApplyTagMatchesLocked_should_DropReservedTags(t *testing.T) {
+func TestApplyMatches_should_DropReservedTags(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{Title: "s"}
-	applyTagMatchesLocked(inst, []classifier.TagMatch{
-		{Tag: TagBacklogWork, RuleID: "r1"},
+	inst.tagState().ApplyMatches([]classifier.TagMatch{
+		{Tag: tagging.TagBacklogWork, RuleID: "r1"},
 		{Tag: "backlog:triage", RuleID: "r2"},
 		{Tag: "Hotfix", RuleID: "r3"},
 	})

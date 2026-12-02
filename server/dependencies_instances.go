@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
@@ -53,7 +54,7 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 		var dirUUIDs []string
 		dirInstMap := make(map[string]*instance.Instance)
 		for _, inst := range instances {
-			if !inst.IsWorktree && inst.HasTag(instance.TagBacklogWork) {
+			if !inst.IsWorktree && inst.HasTag(tagging.TagBacklogWork) {
 				dirUUIDs = append(dirUUIDs, inst.UUID)
 				dirInstMap[inst.UUID] = inst
 			}

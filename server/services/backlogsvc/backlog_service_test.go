@@ -34,6 +34,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -1809,7 +1810,7 @@ func TestSpawnSessionFromItem_Reopen_SetsBacklogCategory(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, creator.calls, 1)
-	assert.Contains(t, creator.calls[0].tags, instance.TagBacklogRevision,
+	assert.Contains(t, creator.calls[0].tags, tagging.TagBacklogRevision,
 		"reopen spawn should carry the revision tag")
 	assert.Equal(t, instance.CategoryBacklog, creator.calls[0].inst.Category,
 		"backlog revision-reopen session should have Category == Backlog")
