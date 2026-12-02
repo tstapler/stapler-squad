@@ -262,3 +262,19 @@ func TestEnsureDirectorySessionPath_NoopWhenPathIsAnExistingFile(t *testing.T) {
 	require.NoError(t, statErr)
 	require.False(t, info.IsDir(), "the existing file must be left untouched, not replaced with a directory")
 }
+
+func TestProvision_should_NotClaimTheCreationWarning_When_NoDivergenceWasEvaluated(t *testing.T) {
+	t.Parallel()
+	remote := remoteInput(&fakeBackend{sha: "abc", branch: "main"})
+
+	res, err := Provision(remote)
+
+	require.NoError(t, err)
+	assert.False(t, res.SetsCreationWarning, "a remote attach never evaluates divergence")
+
+	dir := remoteInput(&fakeBackend{})
+	dir.SessionType = domain.SessionTypeDirectory
+	res, err = Provision(dir)
+	require.NoError(t, err)
+	assert.False(t, res.SetsCreationWarning, "a directory session never evaluates divergence")
+}
