@@ -335,6 +335,43 @@ func TestStopAll_should_StopTheListedShells_When_TheRowsAreGoneByTheTimeItGetsTh
 	assert.True(t, fake.ran("kill-session -t s_shell_orphan"))
 }
 
+// Destroy's bounded stop must not queue behind another caller's unbounded listing.
+func TestPrepareStop_should_GiveUpWaitingForAListingInFlight_When_ItsContextEnds(t *testing.T) {
+	t.Parallel()
+	state, _ := newFakeTmux(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	repo := &blockingListRepo{statusRepo: &statusRepo{}, release: release, started: make(chan struct{})}
+	view := state.View(fakeHost{title: "s", tmuxName: "s"})
+	view.SetShellRepository(repo)
+	go view.PrepareStop(context.Background())
+	<-repo.started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	view.PrepareStop(ctx)
+
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// blockingListRepo's listing waits for release, as a slow database read does.
+type blockingListRepo struct {
+	*statusRepo
+	release chan struct{}
+	started chan struct{}
+	once    sync.Once
+}
+
+func (r *blockingListRepo) ListShellsForSession(ctx context.Context, title, uuid string) ([]domain.ShellData, error) {
+	r.once.Do(func() { close(r.started) })
+	select {
+	case <-r.release:
+	case <-ctx.Done():
+	}
+	return r.statusRepo.ListShellsForSession(ctx, title, uuid)
+}
+
 // A StopAll queued behind spawnMu when the record is reopened belongs to the kill that came
 // first; running it after the reopen would close the revived session's shells.
 func TestStopAll_should_Skip_When_TheSessionIsReopenedWhileItWaits(t *testing.T) {
@@ -356,15 +393,11 @@ func TestStopAll_should_Skip_When_TheSessionIsReopenedWhileItWaits(t *testing.T)
 		defer repo.mu.Unlock()
 		return repo.listCalls == 1
 	}, 5*time.Second, time.Millisecond)
-	reopened := make(chan struct{})
-	go func() {
-		defer close(reopened)
-		view.Reopen()
-	}()
-	require.Eventually(t, func() bool { return state.epoch.Load() == 1 }, 5*time.Second, time.Millisecond)
+	// A reopen commits under spawnMu; the test holds it, so it does the committed step by hand.
+	state.closed = false
+	state.epoch.Add(1)
 	state.spawnMu.Unlock()
 	<-stopped
-	<-reopened
 
 	assert.False(t, fake.ran("kill-session -t s_shell_theirs"), "the stale stop closed a revived session's shell")
 	_, err := view.SpawnShell(context.Background(), SpawnShellRequest{Command: "sh"})

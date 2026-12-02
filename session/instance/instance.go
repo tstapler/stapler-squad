@@ -644,9 +644,10 @@ type Instance struct {
 	// cancellation. Zero-value safe (false) so the many `&Instance{}`
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
-	// deleted is set, never cleared, once the record is on its way out (DeleteSession, a cancelled
-	// creation, MCP stop_session); no revival path reopens a deleted record.
-	deleted atomic.Bool
+	// deleted is set once the record is on its way out (DeleteSession, a cancelled creation, MCP
+	// stop_session) and cleared only if that delete fails; no revival path acts on a deleted
+	// record. Guarded by lifecycleMu, like every write of destroyed.
+	deleted bool
 
 	// lifecycleMu orders Destroy's mark against ReopenAfterKill; destroying is true while a
 	// Destroy is running.
@@ -1328,6 +1329,9 @@ func (i *Instance) recoverConversationBeforeLaunch(firstTimeSetup bool) {
 // *Instance this runs inline with no serialization.
 func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i := actorState.inst
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 
 	log.Info("starting instance", "session", i.Title, "path", i.Path, "program", i.Program, "first_time_setup", firstTimeSetup)
 
@@ -1658,36 +1662,66 @@ func (i *Instance) Destroy() error {
 // resume then fails. Nothing is reopened for an archived session (deliberately retired), one
 // marked deleted, or while a Destroy is still running; the returned function is then a no-op.
 func (i *Instance) ReopenAfterKill() (undo func()) {
-	i.lifecycleMu.Lock()
-	if !i.destroyed.Load() || i.destroying || i.deleted.Load() || i.IsArchived() {
-		i.lifecycleMu.Unlock()
-		return func() {}
-	}
-	i.destroyed.Store(false)
-	i.piSaves.reopen()
-	i.lifecycleMu.Unlock()
-	// Outside lifecycleMu: Reopen waits for spawnMu, which a RestartShell or StopAll can hold for seconds.
-	i.Shells().Reopen()
-	return func() {
+	reopened := i.Shells().ReopenIf(func() bool {
 		i.lifecycleMu.Lock()
 		defer i.lifecycleMu.Unlock()
-		// Nothing to put back after a Destroy that ran since, and a pane that came up before the
-		// failure is a usable session whose shells and pi status must keep working.
-		if i.destroyed.Load() || i.Terminal().TmuxAlive() {
-			return
+		if !i.destroyed.Load() || i.destroying || i.deleted || i.IsArchived() {
+			return false
 		}
-		i.destroyed.Store(true)
-		i.Shells().Close()
-		i.piSaves.closeAndWait(0)
+		i.destroyed.Store(false)
+		i.piSaves.reopen()
+		return true
+	})
+	if !reopened {
+		return func() {}
+	}
+	return func() {
+		retired := i.Shells().CloseIf(func() bool {
+			i.lifecycleMu.Lock()
+			defer i.lifecycleMu.Unlock()
+			// Nothing to put back after a Destroy or delete that ran since, and a pane that came up
+			// before the failure is a usable session whose shells and pi status must keep working.
+			if i.destroyed.Load() || i.deleted || i.Terminal().TmuxAlive() {
+				return false
+			}
+			i.destroyed.Store(true)
+			i.piSaves.closeAndWait(0)
+			return true
+		})
+		if retired {
+			i.Shells().StopAll(context.Background()) // shells a skipped earlier StopAll left running
+		}
 	}
 }
 
 // MarkDeleted marks the record as being deleted, for the caller about to Destroy it and then
-// remove its row. Unlike a kill that keeps the record, nothing may reopen it afterwards: a stale
-// revival between Destroy and the row delete would leave a live session that nothing destroys again.
+// remove its row. Unlike a kill that keeps the record, nothing may reopen or revive it
+// afterwards: a stale revival between Destroy and the row delete would leave a live session that
+// nothing destroys again. The lifecycle (live, destroyed, reopened or deleted) changes only under
+// lifecycleMu, and the shells' side of it under spawnMu (see Shells.ReopenIf).
 func (i *Instance) MarkDeleted() {
-	i.deleted.Store(true)
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	i.deleted = true
 }
+
+// ClearDeleted undoes MarkDeleted when the delete failed and the row stays.
+func (i *Instance) ClearDeleted() {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	i.deleted = false
+}
+
+// IsDeleted reports whether the record is being deleted; revival paths check it where they check
+// IsArchived.
+func (i *Instance) IsDeleted() bool {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	return i.deleted
+}
+
+// ErrSessionDeleted is returned by a revival of a record that is being deleted.
+var ErrSessionDeleted = errors.New("session is being deleted")
 
 // reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
 // resume paths, Restart, RetryNow): a record Kill kept must not come back refusing its controller,
@@ -2216,7 +2250,9 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	if err := validateBackendOverride(backendOverride); err != nil {
 		return err
 	}
-	i.reopenForRevival()
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 
 	// A PermanentlyFailed/Failed session that never started this process (boot Start
 	// rejected the transition) is still an explicit-user restart target; reset it the
@@ -2240,6 +2276,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		}
 	}
 
+	i.reopenForRevival() // after the guard above: a rejected restart reopens nothing
 	migrating := backendOverride != "" && backendOverride != i.Backend
 	if migrating {
 		if old, ok := proccontract.CapabilityOf[proccontract.DaemonReadiness](i.pm()); ok && i.tymuxSessionID() != "" {

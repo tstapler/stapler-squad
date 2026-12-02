@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9509 imports=56
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=61 loc=14293 imports=50
+session/instance files=61 loc=14342 imports=50
 session/sshtransport files=3 loc=1153 imports=1
 session/tmux files=32 loc=9061 imports=8
 session/procbackend files=9 loc=2220 imports=10
@@ -33,7 +33,7 @@ session/sessionevents files=1 loc=85 imports=2
 session/repopath files=5 loc=1271 imports=9
 session/claudeproc files=6 loc=1204 imports=3
 session/proccontract files=5 loc=612 imports=9
-session/shells files=3 loc=1010 imports=4
+session/shells files=3 loc=1073 imports=4
 session/sessiongoal files=1 loc=183 imports=1
 session/display files=3 loc=294 imports=4
 session/retrypolicy files=2 loc=284 imports=4
@@ -68,7 +68,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2080 imports=9
-server/services files=35 loc=8919 imports=104
+server/services files=35 loc=8922 imports=104
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -96,7 +96,7 @@ server/services/secretscan files=3 loc=134 imports=0
 server/services/credkit files=2 loc=589 imports=3
 server/services/anthropicwire files=6 loc=824 imports=7
 server/services/approvalkit files=1 loc=468 imports=2
-session/driver files=5 loc=1637 imports=15
+session/driver files=5 loc=1640 imports=15
 session/external files=3 loc=1228 imports=9
 session/sweeper files=3 loc=892 imports=7
 session/autonomous files=9 loc=2101 imports=12
@@ -175,7 +175,7 @@ server/services/hookinstall files=1 loc=236 imports=4
 server/services/artifactrpc files=3 loc=653 imports=9
 server/services/vcsstatus files=4 loc=853 imports=6
 server/services/sessionstream files=10 loc=1557 imports=20
-server/services/sessioncreate files=16 loc=3308 imports=39
+server/services/sessioncreate files=16 loc=3309 imports=39
 server/services/workspacerpc files=1 loc=569 imports=14
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=392 imports=10

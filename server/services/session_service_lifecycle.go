@@ -335,6 +335,9 @@ func (s *SessionService) DeleteSession(
 
 	// Delete from storage using Title (the storage key), not the client-supplied ID which may be a UUID.
 	if err := s.storage.DeleteInstance(sessionTitle); err != nil {
+		if liveInst != nil {
+			liveInst.ClearDeleted() // the row stays, so the record must stay reopenable
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 

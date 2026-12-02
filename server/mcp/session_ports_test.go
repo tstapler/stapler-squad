@@ -331,6 +331,7 @@ func TestStopSession_should_RemoveFromPollersUnderTheCanonicalTitle_When_Allowed
 
 	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	assert.Equal(t, []string{"stop-me"}, f.removedTitles, "pollers are keyed by title, not the UUID the caller passed")
+	assert.True(t, f.live.IsDeleted(), "stop_session must mark the record deleted before Destroy")
 }
 
 func TestCreateSessionForPR_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut(t *testing.T) {

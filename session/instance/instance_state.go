@@ -683,6 +683,9 @@ func (i *Instance) IsArchived() bool {
 // The status set checked here MUST match IsHotRestoreRecoverable's switch —
 // that method exists so callers never need their own copy of this list.
 func (i *Instance) RecoverFromStopped() {
+	if i.IsDeleted() {
+		return // a record on its way out is never revived (see MarkDeleted)
+	}
 	i.reopenForRevival()
 	i.mu.Lock()
 	defer i.mu.Unlock()

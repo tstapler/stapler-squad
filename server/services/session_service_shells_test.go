@@ -447,6 +447,19 @@ func TestStopStoredShells_should_ReturnWithinTheBudget_When_RebuildingTheSession
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
 
+// DeleteSession marks the live record before anything else can revive it: a stale revival between
+// Destroy and the row delete would leave a live session that nothing destroys again.
+func TestDeleteSession_should_MarkTheLiveRecordDeleted(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := fix.addLiveSession(t, "delete-marks")
+
+	_, err := fix.svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{Id: "delete-marks"}))
+
+	require.NoError(t, err)
+	assert.True(t, inst.IsDeleted())
+}
+
 func TestStopShellsBeforeDelete_should_StopALiveSessionsShells(t *testing.T) {
 	t.Parallel()
 	fix := setupShellsFixture(t)
