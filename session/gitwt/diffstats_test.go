@@ -136,7 +136,7 @@ func TestRefreshDiffStats_should_SetAheadSignal_When_BranchHasCommitsOnTopOfMain
 
 func commitAll(t *testing.T, dir string) {
 	t.Helper()
-	repo, err := gogit.PlainOpen(dir)
+	repo, err := git.OpenRepo(dir)
 	if err != nil {
 		t.Fatalf("PlainOpen: %v", err)
 	}
