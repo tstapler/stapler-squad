@@ -1,0 +1,66 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "pane",
+    srcs = [
+        "capture.go",
+        "io.go",
+        "liveness.go",
+        "pane.go",
+        "preview.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/pane",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//config",
+        "//internal/qos",
+        "//log",
+        "//session/detection",
+        "//session/domain",
+        "//session/proccontract",
+        "//session/sshtransport",
+        "//session/streamhub",
+        "//session/tmux",
+        "//session/tymux",
+        "//session/writelease",
+        "@com_github_creack_pty//:pty",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":pane",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "pane_test",
+    srcs = [
+        "io_test.go",
+        "main_test.go",
+        "pane_test.go",
+    ],
+    data = glob(["*.go"]),
+    embed = [":pane"],
+    deps = [
+        "//session/domain",
+        "//session/internal/sessiontest",
+        "//session/proccontract",
+        "//session/sendkeysguard",
+        "//session/streamhub",
+        "//session/writelease",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

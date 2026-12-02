@@ -208,7 +208,7 @@ func (th *terminalHandlers) readOutputBytes(sessionID string, inst *instance.Ins
 	}
 	capture := th.capturePane
 	if capture == nil {
-		capture = func(i *instance.Instance) (string, error) { return i.CapturePaneContentFinal() }
+		capture = func(i *instance.Instance) (string, error) { return i.Terminal().CapturePaneContentFinal() }
 	}
 	content, err := capture(inst)
 	if err != nil {

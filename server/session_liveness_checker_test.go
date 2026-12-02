@@ -60,7 +60,7 @@ func TestNewSessionLivenessChecker_should_SkipRegistry_When_LiveInstanceIsTracke
 	checker := newSessionLivenessChecker(findLive, registry)
 	got := checker(inst.UUID)
 
-	if want := inst.TmuxSessionExists(); got != want {
+	if want := inst.Terminal().TmuxSessionExists(); got != want {
 		t.Errorf("checker(%q) = %v, want %v (inst.TmuxSessionExists())", inst.UUID, got, want)
 	}
 	if registry.calls != 0 {

@@ -72,7 +72,7 @@ func RunDaemon(cfg *config.Config) error {
 				// We only store started instances, but check anyway.
 				if instance.Started() && !instance.Paused() {
 					if _, hasPrompt := instance.HasUpdated(); hasPrompt {
-						instance.TapEnter()
+						instance.Terminal().TapEnter()
 						if err := instance.UpdateDiffStats(); err != nil {
 							if everyN.ShouldLog() {
 								log.Warn("could not update diff stats", "session", instance.Title, "err", err)

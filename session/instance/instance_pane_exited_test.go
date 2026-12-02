@@ -43,7 +43,7 @@ func TestInstance_CapturePaneContent_ShouldFailWithPaneExited_ButFinalVariantRet
 	_, err := inst.CapturePaneContent()
 	require.ErrorIs(t, err, tymux.ErrPaneExited)
 
-	final, err := inst.CapturePaneContentFinal()
+	final, err := inst.Terminal().CapturePaneContentFinal()
 	require.NoError(t, err)
 	assert.Equal(t, "last output", final)
 }
@@ -53,7 +53,7 @@ func TestInstance_CapturePaneContentPriority_ShouldReturnTheFinalGrid_WhenThePan
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
-	got, err := inst.CapturePaneContentPriority()
+	got, err := inst.Terminal().CapturePaneContentPriority()
 
 	require.NoError(t, err)
 	assert.Equal(t, "last output", got)
@@ -64,7 +64,7 @@ func TestWaitForRedrawQuiescence_ShouldSettleOnTheFinalGrid_WhenThePaneHasExited
 	inst.started.Store(true)
 	inst.processManager = exitedPM{screen: "last output"}
 
-	settled, deadline, err := waitForRedrawQuiescence(context.Background(), inst.CapturePaneContentPriority, time.Millisecond, time.Second)
+	settled, deadline, err := waitForRedrawQuiescence(context.Background(), inst.Terminal().CapturePaneContentPriority, time.Millisecond, time.Second)
 
 	require.NoError(t, err)
 	assert.False(t, deadline)
