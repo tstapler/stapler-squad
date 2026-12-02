@@ -22,6 +22,7 @@ go_test(
     name = "tlscert_test",
     srcs = [
         "testmain_test.go",
+        "tls_rotation_test.go",
         "tls_test.go",
     ],
     embed = [":tlscert"],

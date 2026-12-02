@@ -218,6 +218,11 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Description: "Autonomous stall nudge: when an autonomous work session stops while its pane sits idle at a prompt, type one fixed reminder into the pane and resume supervision instead of respawning it. Also requires Diagnose & Nudge to be on (that flag is the kill switch for every autonomous pane write). Read fresh at each stop. Default: off — every stall respawns as before.",
 	},
 	{
+		Name:        config.AutonomousDriverReadoptionFeatureFlag,
+		Default:     false,
+		Description: "Autonomous driver re-adoption: when the server shuts down while an autonomous session's driver is running, keep the session's autonomous mode on, and at the next boot start a driver again for each such session that is still live and not archived (deferred while the quota gate pauses work; sessions that can no longer be re-adopted have the mode ended). Read fresh at each shutdown stop and at boot. Default: off — a shutdown ends autonomy as before, and the boot pass only logs what it would do.",
+	},
+	{
 		Name:        config.EscapeEventsDBMigrateFeatureFlag,
 		Default:     config.EscapeEventsDBMigrateDefault,
 		Description: "Copy existing escape_events rows from analytics.db into the dedicated db/escape_events.db in small background batches after startup (resumable; the old table is left in place). Turn off to skip the copy: the new database then starts empty. Read once at startup. Default: on.",

@@ -86,7 +86,7 @@ func EnsureNetworkTLSCerts(networks map[string][]string) (caFile string, certs m
 		}
 
 		want := sanHash(sans)
-		if certCurrent(certFile, hashFile, want) {
+		if certCurrent(certFile, hashFile, want, caCert) {
 			log.Info("tls: reusing existing certificate", "network", key, "cert", certFile)
 			cert, loadErr := tls.LoadX509KeyPair(certFile, keyFile)
 			if loadErr != nil {
@@ -259,8 +259,9 @@ func sanHash(hostnames []string) string {
 }
 
 // certCurrent returns true if the cert file exists, is not nearing expiry, and
-// the stored SAN hash matches want.
-func certCurrent(certFile, hashFile, want string) bool {
+// the stored SAN hash matches want, and it was issued by caCert (a leaf left
+// from before a CA rotation that skipped this network fails that last check).
+func certCurrent(certFile, hashFile, want string, caCert *x509.Certificate) bool {
 	// Check stored hash first — cheapest test.
 	// #nosec G304 -- hashFile is configDir+networkHashFileName(key); key is a
 	// locally-detected LAN IP from detectLANIPs() in main.go, never network/RPC input,
@@ -283,6 +284,9 @@ func certCurrent(certFile, hashFile, want string) bool {
 	}
 	cert, err := x509.ParseCertificate(block.Bytes)
 	if err != nil {
+		return false
+	}
+	if cert.CheckSignatureFrom(caCert) != nil {
 		return false
 	}
 	return time.Now().Add(7 * 24 * time.Hour).Before(cert.NotAfter)
