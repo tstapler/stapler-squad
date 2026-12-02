@@ -245,7 +245,7 @@ func TestInstance_IsArchived_should_SeeTheWrite_When_SetViaActorSetter(t *testin
 
 // TestGetDetectedStatusInfo_should_ReturnUnknownAndFalse_When_NoStatusManagerSet
 // covers the mgr == nil early return -- no other scroll_gate_test.go instance
-// hits it, since newScrollGateTestInstance always calls SetStatusManager.
+// hits it, since the scroll test helpers always call SetStatusManager.
 func TestGetDetectedStatusInfo_should_ReturnUnknownAndFalse_When_NoStatusManagerSet(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{}

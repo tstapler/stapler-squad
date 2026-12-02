@@ -3,11 +3,11 @@ package instance
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
@@ -59,14 +59,18 @@ func TestInstance_CapturePaneContentPriority_ShouldReturnTheFinalGrid_WhenThePan
 	assert.Equal(t, "last output", got)
 }
 
-func TestWaitForRedrawQuiescence_ShouldSettleOnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
-	inst := &Instance{Title: "exited-scroll", Status: domain.Active}
-	inst.started.Store(true)
-	inst.processManager = exitedPM{screen: "last output"}
+// scrollExitedPM is exitedPM that also accepts the forwarded scroll keystroke.
+type scrollExitedPM struct{ exitedPM }
 
-	settled, deadline, err := waitForRedrawQuiescence(context.Background(), inst.Terminal().CapturePaneContentPriority, time.Millisecond, time.Second)
+func (scrollExitedPM) SendInputViaControlMode(context.Context, []byte) error { return nil }
+
+func TestForwardScroll_ShouldSettleOnTheFinalGrid_WhenThePaneHasExited(t *testing.T) {
+	inst := newForwardScrollTestInstance(t, &fakeScrollForwardProcessManager{})
+	inst.processManager = scrollExitedPM{exitedPM{screen: "last output"}}
+
+	outcome, _, content, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 
 	require.NoError(t, err)
-	assert.False(t, deadline)
-	assert.Equal(t, "last output", settled)
+	assert.Equal(t, sessionv1.ScrollForwardOutcome_DELIVERED, outcome)
+	assert.Equal(t, "last output", string(content))
 }

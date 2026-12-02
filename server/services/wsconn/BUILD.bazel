@@ -58,6 +58,7 @@ go_library(
         "//session/pane",
         "//session/resize",
         "//session/scrollback",
+        "//session/scrollfwd",
         "//session/streamhub",
         "//session/terminalstate",
         "//session/tmux",

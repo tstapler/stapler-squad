@@ -1,0 +1,73 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "scrollfwd",
+    srcs = [
+        "adapter.go",
+        "canary.go",
+        "capability.go",
+        "claude.go",
+        "forward.go",
+        "gate.go",
+        "gesture.go",
+        "lease.go",
+        "metrics.go",
+        "scrollfwd.go",
+        "version.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/scrollfwd",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//executor/safeexec",
+        "//log",
+        "//proto/session/v1:sessionv1_go",
+        "//session/detection",
+        "//session/programkind",
+        "//session/streamhub",
+        "//telemetry",
+        "@io_opentelemetry_go_otel//attribute",
+        "@io_opentelemetry_go_otel_metric//:metric",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":scrollfwd",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "scrollfwd_test",
+    srcs = [
+        "adapter_test.go",
+        "canary_test.go",
+        "forward_test.go",
+        "gate_test.go",
+        "gesture_test.go",
+        "golden_fixture_test.go",
+        "host_test.go",
+        "main_test.go",
+        "version_test.go",
+    ],
+    data = ["//session/scrollfwd/testdata:all"],
+    embed = [":scrollfwd"],
+    deps = [
+        "//proto/session/v1:sessionv1_go",
+        "//session/detection",
+        "//session/internal/fixturetest",
+        "//session/internal/sessiontest",
+        "//session/programkind",
+        "@com_github_stretchr_testify//assert",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

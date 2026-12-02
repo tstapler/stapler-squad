@@ -1,4 +1,4 @@
-package instance
+package scrollfwd
 
 import (
 	"fmt"
@@ -41,7 +41,7 @@ const (
 )
 
 // AppScrollGate reports whether it is safe to forward a scroll keystroke to
-// inst, composing four checks: (1) a ScrollAdapter exists for inst's program,
+// the session, composing four checks: (1) a ScrollAdapter exists for inst's program,
 // (2) the pane is in the alternate screen buffer, (3) a status controller is
 // active and its DetectedStatus is idle-equivalent, and (4) exactly one
 // subscriber is connected.
@@ -61,18 +61,19 @@ const (
 // check (4) as ScrollGateUnsupportedPath rather than ScrollGateTooManyViewers.
 //
 // reason is for logs only; branch on ScrollGateFailure instead.
-func AppScrollGate(inst *Instance, subscriberCount int) (ok bool, failure ScrollGateFailure, reason string) {
-	if resolveScrollAdapter(inst.GetProgram()) == nil {
-		return false, ScrollGateNoCapability, fmt.Sprintf("no scroll capability for program: %s", inst.GetProgram())
+func (s Scroll) AppScrollGate(subscriberCount int) (ok bool, failure ScrollGateFailure, reason string) {
+	h := s.host
+	if resolveScrollAdapter(h.Program()) == nil {
+		return false, ScrollGateNoCapability, fmt.Sprintf("no scroll capability for program: %s", h.Program())
 	}
-	if !inst.GetAltScreenActive() {
+	if !h.AltScreenActive() {
 		return false, ScrollGateNotAltScreen, "not in alternate screen buffer"
 	}
-	status, controllerActive := inst.GetDetectedStatusInfo()
+	status, controllerActive := h.DetectedStatusInfo()
 	if !controllerActive {
 		return false, ScrollGateNoActiveController, "no active status controller"
 	}
-	if !IsIdleStatus(status) && status != detection.StatusUnknown {
+	if !detection.IsIdleStatus(status) && status != detection.StatusUnknown {
 		return false, ScrollGateUnsafeStatus, "unsafe detected status: " + detectedStatusScrollGateLabel(status)
 	}
 	if subscriberCount != 1 {
