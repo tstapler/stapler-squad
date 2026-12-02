@@ -10,6 +10,7 @@ package services
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -211,7 +212,11 @@ func (e *charEnv) open(t *testing.T, sessionID string) *charStream {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &charStream{t: t, frames: make(chan *sessionv1.TerminalData, 64), errs: make(chan error, 1)}
 	s.stream = e.client.StreamTerminal(ctx)
-	require.NoError(t, s.stream.Send(&sessionv1.TerminalData{SessionId: sessionID}))
+	// A refused attach can close the stream before this write lands; connect then reports io.EOF
+	// from Send and the real status comes from Receive, which the loop below captures.
+	if err := s.stream.Send(&sessionv1.TerminalData{SessionId: sessionID}); err != nil {
+		require.ErrorIs(t, err, io.EOF)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

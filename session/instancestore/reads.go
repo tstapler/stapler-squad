@@ -1,8 +1,10 @@
 package instancestore
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent"
@@ -28,6 +30,62 @@ func (i *Instances) GetClaudeConversationUUIDBySessionUUID(ctx context.Context, 
 		return "", nil
 	}
 	return sess.Edges.ClaudeSession.ClaudeSessionID, nil
+}
+
+// ConversationIDsFor maps each requested id that names a session, by UUID or by
+// title, to that session's Claude conversation UUID. Sessions with no
+// conversation, and ids that match nothing, are left out. When rows share an id
+// the unarchived, then newest, one wins (the order Storage.ListSessionRecords
+// uses), and an older row's conversation never stands in for it.
+func (i *Instances) ConversationIDsFor(ctx context.Context, ids []string) (map[string]string, error) {
+	out := make(map[string]string, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := i.client.Session.Query().
+		Where(session.Or(session.UUIDIn(ids...), session.TitleIn(ids...))).
+		WithClaudeSession().
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ConversationIDsFor: %w", err)
+	}
+	slices.SortFunc(rows, preferredRowFirst)
+	wanted := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	decided := make(map[string]bool, len(ids))
+	for _, row := range rows {
+		conversation := ""
+		if row.Edges.ClaudeSession != nil {
+			conversation = row.Edges.ClaudeSession.ClaudeSessionID
+		}
+		for _, key := range []string{row.UUID, row.Title} {
+			if !wanted[key] || decided[key] {
+				continue
+			}
+			// The preferred row speaks for the id, even with no conversation.
+			decided[key] = true
+			if conversation != "" {
+				out[key] = conversation
+			}
+		}
+	}
+	return out, nil
+}
+
+// preferredRowFirst orders unarchived before archived, then newest first, then by title.
+func preferredRowFirst(a, b *ent.Session) int {
+	if aArchived, bArchived := a.ArchivedAt != nil, b.ArchivedAt != nil; aArchived != bArchived {
+		if aArchived {
+			return 1
+		}
+		return -1
+	}
+	if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Title, b.Title)
 }
 
 // Get retrieves a single session by title
@@ -72,7 +130,9 @@ func applyLoadOptions(q *ent.SessionQuery, options domain.LoadOptions) *ent.Sess
 	q = q.WithProject()
 	if options.LoadClaudeSession {
 		q = q.WithClaudeSession(func(cq *ent.ClaudeSessionQuery) {
-			cq.WithMetadata()
+			if !options.SkipClaudeMetadata {
+				cq.WithMetadata()
+			}
 		})
 	}
 	return q
