@@ -548,15 +548,6 @@ func (l *ctxLock) lock(ctx context.Context) error {
 	}
 }
 
-func (l *ctxLock) tryLock() bool {
-	select {
-	case l.sem() <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
 func (l *ctxLock) unlock() { <-l.sem() }
 
 // runningPersisted lists the repository's running shells of this session; ok is false when the
