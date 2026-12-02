@@ -1,11 +1,9 @@
 package instance
 
-// instance_terminal.go contains terminal content preview methods, identity/title methods,
+// instance_terminal.go contains working-directory capture, identity/title methods,
 // GitHub metadata delegation, permissions, and other display-oriented Instance methods.
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -14,9 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/tymux"
 )
 
 // GetCreatedAt returns the time this instance was created. The field is immutable after creation.
@@ -83,16 +79,6 @@ func (i *Instance) MatchesID(id string) bool {
 	return false
 }
 
-// SetTitle sets the title of the instance. Returns an error if the instance has started.
-// We can't change the title once it's been used for a tmux session etc.
-func (i *Instance) SetTitle(title string) error {
-	if i.started.Load() {
-		return fmt.Errorf("cannot change title of a started instance")
-	}
-	i.Title = title
-	return nil
-}
-
 // Rename renames this session. Validates title constraints and updates UpdatedAt.
 func (i *Instance) Rename(newTitle string) error {
 	// Validate title length
@@ -151,130 +137,6 @@ func (i *Instance) combineErrors(errs []error) error {
 	return fmt.Errorf("%s", errMsg)
 }
 
-// PreviewBlocked reports whether preview capture should be skipped for this instance -
-// either because it hasn't started yet, or because its lifecycle status makes a live
-// terminal capture meaningless (Paused/Stopped/Hibernated).
-//
-// Reads gateStatus(), which never waits on i.mu: StopController holds it across a
-// controller join, and terminal I/O must not stall behind that.
-// Preview() and PreviewFullHistory() share this check so the two can't drift.
-func (i *Instance) PreviewBlocked() bool {
-	status := i.gateStatus()
-	return !i.started.Load() || status == domain.Paused || status == domain.Stopped || status == domain.Hibernated
-}
-
-// Preview returns the current visible terminal content.
-// Prefers tmux's own capture-pane (authoritative rendered screen) for tmux-backed
-// instances; falls back to the in-memory PTY buffer from claudectl.ClaudeController otherwise.
-//
-// Its underlying capture-pane subprocess runs with context.Background() and
-// cannot be cancelled. Driver-loop callers (session_driver.go) MUST use
-// PreviewContext(ctx) with the loop's own cancellable ctx instead — an
-// in-flight Preview() call here previously blocked the driver goroutine from
-// ever reaching its `defer cancel()` on stop, leaking the capture-pane
-// subprocess across Driver().Stop/Destroy().
-func (i *Instance) Preview() (string, error) {
-	if i.PreviewBlocked() {
-		return "", nil
-	}
-
-	// tmux performs real terminal emulation (cursor movement, redraws, screen
-	// clears), so capture-pane returns the actual current screen rather than an
-	// approximation reconstructed from a raw byte stream. CapturePaneContent has
-	// a 1s TTL cache (see TmuxProcessManager), so preferring it here does not add
-	// a subprocess spawn on every poll tick.
-	if _, ok := proccontract.CapabilityOf[proccontract.CachedScreenCapturer](i.processManager); ok {
-		if content, err := i.processManager.CapturePaneContent(); err == nil {
-			return content, nil
-		}
-	}
-
-	// Native backend (capture-pane not yet implemented there) or tmux capture
-	// failed: fall back to the in-memory PTY buffer.
-	// GetRecentOutput(0) would return the ENTIRE 10MB session-lifetime buffer
-	// (PTYAccess.GetRecentOutput treats n<=0 as "give me everything"), not the
-	// current screen — a dialog answered minutes ago would still scan as
-	// "visible" to callers like isStartupDialog/shouldApprovePrompt for as
-	// long as it takes 10MB of subsequent output to evict it. Bound the read
-	// to the same tail window the working status-detection path already uses.
-	if ctrl := i.GetController(); ctrl != nil {
-		raw := ctrl.GetRecentOutput(detection.StatusDetectionTailBytes)
-		return string(raw), nil
-	}
-
-	// No controller at all (e.g. external/attached sessions): try capture-pane
-	// directly. Skip the TmuxAlive() pre-check (which spawns a subprocess); let
-	// CapturePaneContent handle the "session doesn't exist" case via its own error path.
-	content, err := tymux.FinalScreen(i.pm().CapturePaneContent())
-	if err != nil {
-		return "", nil
-	}
-
-	return content, nil
-}
-
-// CapturePaneContentFinal is CapturePaneContent for readers that want what an
-// exited pane last showed (previews, debug dumps) rather than a fail-fast
-// ErrPaneExited. Liveness-sensitive loops keep calling CapturePaneContent.
-func (i *Instance) CapturePaneContentFinal() (string, error) {
-	return tymux.FinalScreen(i.CapturePaneContent())
-}
-
-// PreviewContext is Preview with an external context threaded onto the
-// underlying tmux subprocess call itself (not just the exec-gate wait), so a
-// caller that cancels ctx can kill an already-running capture-pane process
-// rather than only giving up on waiting for it. Used by the SessionDriver
-// polling loop (session_driver.go), whose stop channel needs to interrupt a
-// capture already in flight so Driver().Stop's bounded join can't stall
-// on a stuck subprocess — see runGatedWith's doc comment in
-// session/tmux/exec_gate.go for why the gate's own timeout doesn't cover
-// this. Falls back to the plain, non-cancellable Preview() for backends that
-// don't expose a context-aware capture (native backend, no active tmux
-// session, or no controller).
-func (i *Instance) PreviewContext(ctx context.Context) (string, error) {
-	if i.PreviewBlocked() {
-		return "", nil
-	}
-
-	if c, ok := proccontract.CapabilityOf[proccontract.ContextCapturer](i.processManager); ok {
-		content, err := c.CapturePaneContentContext(ctx)
-		if err == nil {
-			return content, nil
-		}
-		// A cancellation/deadline means the caller no longer wants this
-		// result — falling back to the non-cancellable Preview() here
-		// would silently ignore that and block on a fresh subprocess
-		// call anyway, defeating the whole point of threading ctx
-		// through in the first place (see doc comment above). Only
-		// fall back for genuine capture failures (e.g. subprocess
-		// error, no pane).
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return "", ctx.Err()
-		}
-	}
-
-	return i.Preview()
-}
-
-// PreviewFullHistory captures the entire tmux pane output including full scrollback history.
-func (i *Instance) PreviewFullHistory() (string, error) {
-	if i.PreviewBlocked() {
-		return "", nil
-	}
-
-	// Check if the tmux session is still alive before trying to capture content
-	if !i.TmuxAlive() {
-		return "", nil
-	}
-
-	content, err := i.pm().CapturePaneContentWithOptions("-", "-")
-	if err != nil {
-		return "", err
-	}
-
-	return content, nil
-}
-
 // CaptureCurrentState records the pane's current working directory into WorkingDir.
 // Called during graceful shutdown so cold restore can restart in the right directory.
 // No-op if the session is not started, paused, or the tmux session is dead.
@@ -298,7 +160,7 @@ func (i *Instance) CaptureCurrentState() error {
 		return nil
 	}
 	path, err := func() (string, error) {
-		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.processManager)
+		r, ok := proccontract.CapabilityOf[proccontract.PaneCwdReporter](i.wiredManager())
 		if !ok {
 			return "", nil
 		}

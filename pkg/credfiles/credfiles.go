@@ -4,11 +4,13 @@
 package credfiles
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
 )
 
@@ -18,26 +20,18 @@ var Paths = []string{
 	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".netrc", ".git-credentials",
 	".npmrc", ".pypirc", ".password-store", ".claude", ".claude.json", ".codex", ".gemini",
 	".vault-token", ".pgpass", ".my.cnf", ".terraform.d", ".terraformrc", ".m2/settings.xml",
-	".cargo/credentials", ".cargo/credentials.toml", ".bash_history", ".zsh_history",
+	".cargo/credentials", ".cargo/credentials.toml", ".gem/credentials", ".bash_history", ".zsh_history",
 	".python_history", ".psql_history", ".mysql_history", ".node_repl_history",
 	".config/gcloud", ".config/gh", ".config/op", ".config/1Password", ".config/rclone",
 	".config/sops", ".config/opencode", ".config/google-chrome", ".config/chromium",
+	".config/git/credentials", ".config/containers/auth.json", ".config/helm", ".config/doctl",
+	".config/Slack", ".config/discord", ".config/BraveSoftware",
 	".mozilla", ".local/share/keyrings", "Library/Keychains",
 }
 
-// Names are file names that hold secrets wherever they are found.
-var Names = []string{
-	".npmrc", ".pypirc", ".netrc", ".git-credentials", ".envrc", "credentials",
-	"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "kubeconfig",
-}
-
-var (
-	keyNames       = []string{"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "kubeconfig"}
-	secretSuffixes = []string{".pem", ".key", ".p12", ".pfx", ".ppk", ".jks", ".keystore", ".kdbx"}
-	credExtensions = []string{".json", ".toml", ".yaml", ".yml", ".ini", ".xml"}
-	shortName      = regexp.MustCompile(`^([^~.]{1,6})~[0-9]+(\.[^.]*)?$`)
-	shortStems     = stems()
-)
+// StateDirs are application state directories of home. Their files are never served,
+// but a session may be rooted below them, so they do not close their subtree.
+var StateDirs = []string{".stapler-squad"}
 
 // Fold reduces a file name the way the file systems that treat several spellings as one
 // do: case, invisible format characters, an alternate-data-stream suffix and trailing
@@ -57,139 +51,55 @@ func Fold(name string) string {
 	return strings.TrimRight(folded, ". ")
 }
 
-// IsEnvName reports whether the folded name is an environment file: .env, .env.local, prod.env.
-func IsEnvName(folded string) bool {
-	return folded == ".env" || strings.HasPrefix(folded, ".env.") || strings.HasSuffix(folded, ".env")
+// Files is the set of regular files below some directories, learned on first use. A hard
+// link has no name that points back, so the only way to tell one is to compare file
+// identities; that is only done for files that have another name (link count above one).
+type Files struct {
+	roots []string
+	once  sync.Once
+	ids   idSet
+	// walked is set once the directories have been read.
+	walked atomic.Bool
 }
 
-// SecretName reports whether a path whose components are comps names a secret file: an
-// environment file anywhere along it, or a credential file name (also with a backup or
-// per-account suffix, or a key or certificate extension) at its end.
-func SecretName(comps []string) bool {
-	for i, comp := range comps {
-		folded := Fold(comp)
-		if IsEnvName(folded) || shortEnv(folded) || (i == len(comps)-1 && credentialName(folded)) {
-			return true
+// NewFiles describes the files below roots; nothing is read until Has needs it.
+func NewFiles(roots []string) *Files { return &Files{roots: slices.Clone(roots)} }
+
+// Has reports whether info is one of the files, under any name. It reads the
+// directories (without following links, without a limit) the first time a regular file
+// with several names is asked about.
+func (f *Files) Has(info os.FileInfo) bool {
+	if f == nil || !info.Mode().IsRegular() || !multiplyLinked(info) {
+		return false
+	}
+	f.once.Do(func() {
+		f.walked.Store(true)
+		for _, root := range f.roots {
+			_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
+				if err == nil && d.Type().IsRegular() {
+					if fi, infoErr := d.Info(); infoErr == nil {
+						f.ids.add(fi)
+					}
+				}
+				return nil
+			})
 		}
-	}
-	return false
-}
-
-func credentialName(f string) bool {
-	if slices.Contains(Names, f) || slices.ContainsFunc(secretSuffixes, func(s string) bool { return strings.HasSuffix(f, s) }) {
-		return true
-	}
-	for _, k := range keyNames {
-		if f == k || (strings.HasPrefix(f, k) && len(f) > len(k) && strings.ContainsRune(".-_", rune(f[len(k)])) &&
-			!strings.HasSuffix(f, ".pub")) {
-			return true
-		}
-	}
-	for _, ext := range credExtensions {
-		if f == "credentials"+ext {
-			return true
-		}
-	}
-	if strings.HasSuffix(f, ".kubeconfig") {
-		return true
-	}
-	if m := shortName.FindStringSubmatch(f); m != nil {
-		return slices.Contains(shortStems, m[1])
-	}
-	return false
-}
-
-// shortEnv recognises the 8.3 short name of an environment file (ENV~1, ENV~1.LOC).
-func shortEnv(f string) bool {
-	m := shortName.FindStringSubmatch(f)
-	return m != nil && m[1] == "env"
-}
-
-// stems are what the 8.3 short names of the credential names start with.
-func stems() []string {
-	var out []string
-	for _, n := range Names {
-		s := strings.ReplaceAll(strings.TrimLeft(n, "."), ".", "")
-		out = append(out, s[:min(len(s), 6)])
-	}
-	return out
-}
-
-// WalkLimits bounds Walk.
-type WalkLimits struct {
-	// PerDir is how many files are looked at below each root (shallow ones first).
-	PerDir int
-	// Depth is how many directory levels below a root are entered.
-	Depth int
-}
-
-// DefaultWalk suits credential directories: a browser profile has tens of thousands of
-// files, and its shallow ones are the ones that matter.
-var DefaultWalk = WalkLimits{PerDir: 5000, Depth: 6}
-
-// Walk returns the regular files below the directories in roots, breadth first and
-// without following links. Each root has its own budget, so one large directory cannot
-// hide the files of the next.
-func Walk(roots []string, lim WalkLimits) []os.FileInfo {
-	var out []os.FileInfo
-	for _, root := range roots {
-		out = append(out, walkOne(root, lim)...)
-	}
-	return out
-}
-
-func walkOne(root string, lim WalkLimits) []os.FileInfo {
-	var out []os.FileInfo
-	level := []string{root}
-	for depth := 0; depth <= lim.Depth && len(level) > 0; depth++ {
-		var next []string
-		for _, dir := range level {
-			var subdirs []string
-			out, subdirs = scanDir(dir, out, lim.PerDir)
-			next = append(next, subdirs...)
-			if len(out) >= lim.PerDir {
-				return out
-			}
-		}
-		level = next
-	}
-	return out
-}
-
-// scanDir appends the regular files of dir to files, up to limit, and returns its subdirectories.
-func scanDir(dir string, files []os.FileInfo, limit int) ([]os.FileInfo, []string) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return files, nil
-	}
-	var subdirs []string
-	for _, e := range entries {
-		if e.IsDir() {
-			subdirs = append(subdirs, filepath.Join(dir, e.Name()))
-			continue
-		}
-		if !e.Type().IsRegular() || len(files) >= limit {
-			continue
-		}
-		if fi, err := e.Info(); err == nil {
-			files = append(files, fi)
-		}
-	}
-	return files, subdirs
+	})
+	return f.ids.has(info)
 }
 
 // Set is the identity of a home directory's credential locations.
 type Set struct {
 	locations []os.FileInfo
-	files     []os.FileInfo
+	files     *Files
 }
 
 // Load describes the credential locations below home that exist, following links, and
-// the files below the directories among them. skip lists entries of Paths to leave out.
+// the application state directory. skip lists entries of Paths to leave out.
 func Load(home string, skip ...string) *Set {
 	s := &Set{}
 	var dirs []string
-	for _, rel := range Paths {
+	for _, rel := range append(slices.Clone(Paths), StateDirs...) {
 		if slices.Contains(skip, rel) {
 			continue
 		}
@@ -199,19 +109,26 @@ func Load(home string, skip ...string) *Set {
 			continue
 		}
 		s.locations = append(s.locations, fi)
-		if fi.IsDir() {
-			dirs = append(dirs, path)
+		if real, err := filepath.EvalSymlinks(path); err == nil && fi.IsDir() {
+			dirs = append(dirs, real) // WalkDir does not enter a link
 		}
 	}
-	s.files = Walk(dirs, DefaultWalk)
+	s.files = NewFiles(dirs)
 	return s
 }
 
-// Has reports whether info is a credential location or a file below one, whatever it
-// is called (a link or hard link to it included).
+// Has reports whether info is a credential location, or a hard link to a file below one.
 func (s *Set) Has(info os.FileInfo) bool {
-	for _, group := range [][]os.FileInfo{s.locations, s.files} {
-		if slices.ContainsFunc(group, func(o os.FileInfo) bool { return os.SameFile(info, o) }) {
+	return slices.ContainsFunc(s.locations, func(o os.FileInfo) bool { return os.SameFile(info, o) }) || s.files.Has(info)
+}
+
+// Covers reports whether path (resolved) is, or lies below, a credential location.
+func (s *Set) Covers(path string) bool {
+	volume := filepath.VolumeName(path)
+	cur := volume + string(filepath.Separator)
+	for _, comp := range strings.FieldsFunc(path[len(volume):], func(r rune) bool { return os.IsPathSeparator(uint8(r)) }) {
+		cur = filepath.Join(cur, comp)
+		if fi, err := os.Stat(cur); err == nil && slices.ContainsFunc(s.locations, func(o os.FileInfo) bool { return os.SameFile(fi, o) }) {
 			return true
 		}
 	}

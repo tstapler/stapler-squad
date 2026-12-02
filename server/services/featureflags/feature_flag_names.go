@@ -36,7 +36,7 @@ const TerminalResyncSkipStaleDimensionSlowpathFlagName = "terminal:resync-skip-s
 
 // terminalResyncExecGateFastLaneFlagName is shared between the flag registry (feature_flag_specs.go) below and
 // currentResyncOptions' UseFastLane field (wsconn/connectrpc_websocket.go) so the flag name can't
-// drift between where it's declared and where it's read. session/instance_tmux.go duplicates
+// drift between where it's declared and where it's read. session/pane/capture.go duplicates
 // this literal (as terminalResyncExecGateFastLaneFlagName there too) rather than importing it,
 // since session cannot import server/services without creating an import cycle — keep both
 // in sync if this flag is ever renamed.

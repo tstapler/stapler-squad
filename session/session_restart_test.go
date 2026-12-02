@@ -255,14 +255,14 @@ func testHealthCheckerAutoRestart(t *testing.T) {
 
 	// Verify session is running
 	assert.True(t, inst.Started(), "Instance should be started")
-	assert.True(t, inst.TmuxAlive(), "Tmux session should be alive")
+	assert.True(t, inst.Terminal().TmuxAlive(), "Tmux session should be alive")
 
 	// Simulate tmux crash by killing the session
 	err = inst.KillSession()
 	require.NoError(t, err, "Session should be killable")
 
 	// Verify tmux is dead but instance metadata is still there
-	assert.False(t, inst.TmuxAlive(), "Tmux session should be dead after kill")
+	assert.False(t, inst.Terminal().TmuxAlive(), "Tmux session should be dead after kill")
 	assert.True(t, inst.Started(), "Instance should still be marked as started")
 
 	// Simulate health checker automatic restart (calls Start with false)
@@ -318,7 +318,7 @@ func testLazyRecoveryRestart(t *testing.T) {
 
 	// Simulate lazy recovery (app detects dead tmux before attach)
 	// This would typically happen in ensureSessionHealthy() in app.go
-	if !inst.TmuxAlive() {
+	if !inst.Terminal().TmuxAlive() {
 		// Attempt recovery by restarting
 		err = inst.Start(false)
 		require.NoError(t, err, "Lazy recovery should succeed")
@@ -486,14 +486,14 @@ func testMultipleRestartCycles(t *testing.T) {
 
 		// Verify session is running
 		assert.True(t, inst.Started(), "Cycle %d: Instance should be started", cycle)
-		assert.True(t, inst.TmuxAlive(), "Cycle %d: Tmux should be alive", cycle)
+		assert.True(t, inst.Terminal().TmuxAlive(), "Cycle %d: Tmux should be alive", cycle)
 
 		// Kill the session to simulate crash
 		err = inst.KillSession()
 		require.NoError(t, err, "Cycle %d: Session should be killable", cycle)
 
 		// Verify tmux is dead
-		assert.False(t, inst.TmuxAlive(), "Cycle %d: Tmux should be dead after kill", cycle)
+		assert.False(t, inst.Terminal().TmuxAlive(), "Cycle %d: Tmux should be dead after kill", cycle)
 
 		t.Logf("✓ Cycle %d/%d completed", cycle, numCycles)
 	}
@@ -715,7 +715,7 @@ func TestFromInstanceData_ActiveSession_DetectsAlreadyRunningTmux(t *testing.T) 
 		}
 	}()
 
-	require.True(t, inst.TmuxAlive(), "tmux session should be alive after Start")
+	require.True(t, inst.Terminal().TmuxAlive(), "tmux session should be alive after Start")
 	require.Equal(t, domain.Active, inst.Status, "instance should be Active after Start")
 
 	// A freshly-created tmux server socket can transiently fail "list-sessions"
@@ -733,7 +733,7 @@ func TestFromInstanceData_ActiveSession_DetectsAlreadyRunningTmux(t *testing.T) 
 		return probe.DoesSessionExist()
 	}, 2*time.Second, 10*time.Millisecond, "tmux server should stabilize so a freshly-constructed session object can see it")
 
-	pidBefore, err := inst.GetPanePID()
+	pidBefore, err := inst.Terminal().GetPanePID()
 	require.NoError(t, err, "should be able to read the pane's foreground PID")
 	require.NotZero(t, pidBefore)
 
@@ -742,10 +742,10 @@ func TestFromInstanceData_ActiveSession_DetectsAlreadyRunningTmux(t *testing.T) 
 	restored, err := instance.FromInstanceData(data)
 	require.NoError(t, err, "FromInstanceData should succeed for an Active instance with a live tmux session")
 
-	assert.True(t, restored.TmuxAlive(),
+	assert.True(t, restored.Terminal().TmuxAlive(),
 		"restored instance should detect the already-running tmux session, not report it as dead")
 
-	pidAfter, err := restored.GetPanePID()
+	pidAfter, err := restored.Terminal().GetPanePID()
 	require.NoError(t, err, "restored instance should be able to read the pane's foreground PID")
 	assert.Equal(t, pidBefore, pidAfter,
 		"pane PID must be unchanged — a changed PID means the process was relaunched (cold restore) instead of hot-attached to the still-live session")

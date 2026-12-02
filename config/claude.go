@@ -96,22 +96,24 @@ func (m *ClaudeConfigManager) editablePath(filename string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		if strings.HasPrefix(filepath.Base(target), ".") {
-			return "", fmt.Errorf("%w: %q links to a hidden file", ErrInvalidConfig, filename)
-		}
-		if credfiles.SecretName([]string{filepath.Base(target)}) {
-			return "", fmt.Errorf("%w: %q links to a file named like a credential", ErrInvalidConfig, filename)
-		}
-	}
-	info, err := os.Stat(path)
+	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return path, nil // missing or unreadable: the caller's own access reports it
+	}
+	if strings.HasPrefix(filepath.Base(target), ".") || credfiles.Secret(filepath.Base(target), true) {
+		return "", fmt.Errorf("%w: %q links to a hidden or credential-named file", ErrInvalidConfig, filename)
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return path, nil
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: %q is not a regular file", ErrInvalidConfig, filename)
 	}
-	if m.isSensitiveFile(info) {
+	if !m.confined(target) {
+		return "", fmt.Errorf("%w: %q leads to a place the editor does not use", ErrInvalidConfig, filename)
+	}
+	if m.isSensitiveFile(info, target) {
 		return "", fmt.Errorf("%w: %q is another name for a sensitive file", ErrInvalidConfig, filename)
 	}
 	return path, nil
@@ -369,18 +371,43 @@ func (m *ClaudeConfigManager) writeTarget(path string) (string, os.FileMode, err
 	if !targetInfo.Mode().IsRegular() {
 		return "", 0, refused
 	}
+	if m.confined(target) {
+		return target, targetInfo.Mode().Perm(), nil
+	}
+	return "", 0, refused
+}
+
+// confined reports whether target (resolved) is a place the editor reads and writes:
+// claudeDir, or a dotfiles root that really lies inside the home directory, and never
+// under a neverWritten directory. This is one rule for both directions, so what a link
+// may lead to when saved is also what it may lead to when read (not /proc, /dev or
+// an arbitrary readable file).
+func (m *ClaudeConfigManager) confined(target string) bool {
+	if hasNeverWritten(target) {
+		return false
+	}
 	roots := []string{m.claudeDir}
 	if m.home != "" {
+		realHome, err := filepath.EvalSymlinks(m.home)
+		if err != nil {
+			return false
+		}
 		for _, r := range dotfilesRoots {
-			roots = append(roots, filepath.Join(m.home, filepath.FromSlash(r)))
+			root, err := filepath.EvalSymlinks(filepath.Join(m.home, filepath.FromSlash(r)))
+			if err != nil {
+				continue
+			}
+			if _, inside := relWithin(realHome, root); inside { // a root that leads out of home is no root
+				roots = append(roots, root)
+			}
 		}
 	}
 	for _, root := range roots {
 		if rel, ok := relWithin(root, target); ok && !hasNeverWritten(rel) {
-			return target, targetInfo.Mode().Perm(), nil
+			return true
 		}
 	}
-	return "", 0, refused
+	return false
 }
 
 // relWithin returns path relative to dir (resolved) when the already resolved path is below it.
@@ -429,7 +456,7 @@ func replaceFile(path string, data []byte, mode os.FileMode) (err error) {
 // isSensitiveFile reports whether info is one of claudeDir's hidden files, or a
 // credential file of the home directory (one of the shared credfiles locations), under
 // another name (a symlink or hard link).
-func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo) bool {
+func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo, target string) bool {
 	if entries, err := os.ReadDir(m.claudeDir); err == nil {
 		for _, entry := range entries {
 			if strings.HasPrefix(entry.Name(), ".") && sameFileAt(info, filepath.Join(m.claudeDir, entry.Name())) {
@@ -441,7 +468,7 @@ func (m *ClaudeConfigManager) isSensitiveFile(info os.FileInfo) bool {
 		return false
 	}
 	m.credsOnce.Do(func() { m.creds = credfiles.Load(m.home, ".claude") })
-	return m.creds.Has(info)
+	return m.creds.Has(info) || m.creds.Covers(target)
 }
 
 func sameFileAt(info os.FileInfo, path string) bool {

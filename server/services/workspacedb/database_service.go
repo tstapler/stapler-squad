@@ -206,12 +206,14 @@ func (ds *DatabaseService) MergeDatabase(
 	}
 	// The database file is judged too, and its resolved path is what gets attached.
 	sourceDB, ok := resolveUnder(baseDir, filepath.Join(sourceDir, "sessions.db"))
-	if !ok {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database must be under %s", baseDir))
+	if !ok || !isWorkspaceDir(baseDir, filepath.Dir(sourceDB)) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database must be in a workspace under %s", baseDir))
 	}
 	// Held open so that, once attached, the file can be checked to still be this one.
-	// #nosec G304 -- sourceDB passed resolveUnder above.
-	held, err := os.Open(sourceDB)
+	held, err := openRegularFile(sourceDB)
+	if errors.Is(err, errNotRegular) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("source database is not a regular file"))
+	}
 	if err != nil {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("source database not found: %s", sourceDB))
 	}

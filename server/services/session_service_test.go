@@ -662,12 +662,12 @@ func TestCleanupPartialCreation_should_NotKillTmuxSession_When_ItLooksAliveDespi
 	inst.SetTmuxSession(sess) // sets started=true as a side effect -- see its doc comment
 	inst.RecoverFromStopped()
 	require.False(t, inst.Started(), "test setup must reproduce Started()==false with a live tmux session still attached")
-	require.True(t, inst.TmuxSessionExists(), "test setup must have a genuinely alive tmux session")
+	require.True(t, inst.Terminal().TmuxSessionExists(), "test setup must have a genuinely alive tmux session")
 
 	err := sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.NoError(t, err)
-	assert.True(t, inst.TmuxSessionExists(), "tmux session must NOT be killed: it looks alive, so the guard must skip the destructive KillSession call")
+	assert.True(t, inst.Terminal().TmuxSessionExists(), "tmux session must NOT be killed: it looks alive, so the guard must skip the destructive KillSession call")
 }
 
 // TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted is the
@@ -691,13 +691,13 @@ func TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted(t *test
 	inst.SetTmuxSession(sess)
 	inst.RecoverFromStopped()
 	require.False(t, inst.Started(), "test setup must reproduce Started()==false with a live tmux session still attached")
-	require.True(t, inst.TmuxSessionExists(), "test setup must have a genuinely alive tmux session")
+	require.True(t, inst.Terminal().TmuxSessionExists(), "test setup must have a genuinely alive tmux session")
 
 	driver.StartSessionDriverForTest(t, inst, t.TempDir())
 
 	err := sessioncreate.CleanupPartialCreation(inst, false)
 	require.NoError(t, err)
-	assert.True(t, inst.TmuxSessionExists(), "tmux session must survive: this test isolates the driver, not the defense-in-depth kill guard")
+	assert.True(t, inst.Terminal().TmuxSessionExists(), "tmux session must survive: this test isolates the driver, not the defense-in-depth kill guard")
 
 	// If Driver().Stop's call were removed, the driver goroutine keeps
 	// polling the still-alive tmux session forever, so Driver().Join
