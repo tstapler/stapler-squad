@@ -37,6 +37,7 @@ go_test(
         "tagging_classifier_service_test.go",
         "tagging_rules_conversion_test.go",
         "tagging_rules_fallback_test.go",
+        "tagging_rules_reserved_test.go",
         "tagging_rules_service_test.go",
         "tagging_rules_store_test.go",
         "taggingrules_golden_test.go",

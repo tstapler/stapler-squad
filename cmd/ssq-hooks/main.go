@@ -165,6 +165,13 @@ func classifyViaResident(payload classifier.PermissionRequestPayload, dial hooki
 	if command, ok := payload.ToolInput["command"].(string); ok {
 		selectedEnvironment = classifier.ReferencedEnvironment(command, lookupEnv)
 	}
+	// Names the session this hook runs in, so the server can tell its kind.
+	if uuid, ok := lookupEnv(sessionUUIDEnv); ok && uuid != "" {
+		if selectedEnvironment == nil {
+			selectedEnvironment = map[string]string{}
+		}
+		selectedEnvironment[sessionUUIDEnv] = uuid
+	}
 	envelope := hookipc.ClassificationEnvelope{
 		ProtocolVersion:     endpoint.ProtocolVersion,
 		InstanceFingerprint: endpoint.InstanceFingerprint,

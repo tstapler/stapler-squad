@@ -239,7 +239,7 @@ func currentVocabulary(engine *classifier.TaggingEngine) []string {
 	seen := make(map[string]bool)
 	vocabulary := make([]string, 0)
 	for _, rule := range engine.Rules() {
-		if rule.OutputTag == "" || seen[rule.OutputTag] {
+		if rule.OutputTag == "" || seen[rule.OutputTag] || instance.IsReservedTag(rule.OutputTag) {
 			continue
 		}
 		seen[rule.OutputTag] = true
