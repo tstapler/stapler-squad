@@ -192,6 +192,7 @@ go_test(
         "pause_stop_fail_closed_test.go",
         "pr_set_test.go",
         "pr_tracking_test.go",
+        "reserved_fork_test.go",
         "reserved_llm_tags_test.go",
         "reserved_tag_engine_test.go",
         "retry_state_internal_test.go",

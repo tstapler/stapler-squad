@@ -24,34 +24,43 @@ import (
 //
 //	 Esc to cancel · Tab to amend
 var (
-	separatorLine = regexp.MustCompile(`^─{10,}$`)
-	readToolLine  = regexp.MustCompile(`^Read\((/[A-Za-z0-9._+@%/-]+)\)$`)
-	firstOption   = regexp.MustCompile(`^(?:❯\s*)?1\.\s*Yes$`)
-	optionLine    = regexp.MustCompile(`^(?:❯\s*)?\d+\.\s*\S`)
-	cancelFooter  = regexp.MustCompile(`^Esc to cancel(?: · .*)?$`)
+	separatorLine = regexp.MustCompile(`^─{3,}$`)
+	readHeader    = regexp.MustCompile(`^ Read file$`)
+	readToolLine  = regexp.MustCompile(`^  Read\((/[A-Za-z0-9._+@%/-]+)\)$`)
+	questionLine  = regexp.MustCompile(`^ Do you want to proceed\?$`)
+	firstOption   = regexp.MustCompile(`^ ❯ 1\. Yes$`)
+	otherOption   = regexp.MustCompile(`^   \d\. \S.*$`)
+	cancelFooter  = regexp.MustCompile(`^ Esc to cancel(?: · .*)?$`)
 	// cursorControl is a control that makes the stripped text differ from what is displayed:
 	// a carriage return not part of a line ending, a backspace, or a CSI other than colours.
 	cursorControl = regexp.MustCompile("\r|\x08|\x1b\\[[0-9;?]*[@-ln-~]")
 )
 
-const (
-	proceedQuestion = "Do you want to proceed?"
-	readHeader      = "Read file"
-	// dialogWindowLines bounds how much of the screen's end is read.
-	dialogWindowLines = 24
-)
+// dialogWindowLines bounds how much of the screen's end is read.
+const dialogWindowLines = 24
 
 // shouldApprovePrompt reports whether the screen's last dialog is the file-read permission
 // screen for a path inside allowedPath, and nothing else. It answers no other tool's
 // prompt (Bash command, Fetch, Edit, Write, Create) and no "allow all edits" variant.
-// The screen must end with that dialog: separator line, "Read file" header, one
-// "Read(<absolute path>)" line, the question, numbered options starting with "1. Yes", and
-// the "Esc to cancel" footer as the last line. Text anywhere else on screen, an earlier
-// dialog, or a dialog followed by more output is not approved, and neither is a region
-// holding cursor controls, so what was checked is what is displayed. The path is cleaned,
-// symlink-resolved and compared on a segment boundary; the filesystem root is never allowed.
-// It cannot tell a dialog the agent printed to look identical from the real one: the caller
-// also requires the pane to be in the needs-approval state.
+// The screen must end with exactly the layout Claude Code draws, with its indentation:
+//
+//	────────────────        separator, column 0
+//	 Read file              one space
+//	                        blank
+//	  Read(/abs/path)       two spaces
+//	                        blank
+//	 Do you want to proceed?
+//	 ❯ 1. Yes               one space; further options indented three
+//	   2. ...
+//	                        blank
+//	 Esc to cancel · ...    last line
+//
+// A Bash dialog indents its command and description lines by three spaces, so text inside
+// one cannot reproduce this layout. Text anywhere else on screen, an earlier dialog, a dialog
+// followed by more output, or a region holding cursor controls is not approved. The path is
+// cleaned, symlink-resolved and compared on a segment boundary; the filesystem root is
+// never allowed. The driver cannot see the pending hook approval, so it cannot also check
+// that the tool is Read; the caller requires the pane to be in the needs-approval state.
 func shouldApprovePrompt(output, allowedPath string) bool {
 	root := resolvePath(allowedPath)
 	if !filepath.IsAbs(allowedPath) || root == "/" {
@@ -62,31 +71,35 @@ func shouldApprovePrompt(output, allowedPath string) bool {
 	if cursorControl.MatchString(strings.Join(raw, "\n")) {
 		return false
 	}
-	var lines []string
-	for _, line := range raw {
-		if text := strings.TrimSpace(ansiSequence.ReplaceAllString(line, "")); text != "" {
-			lines = append(lines, text)
-		}
+	lines := make([]string, len(raw))
+	for i, line := range raw {
+		lines[i] = strings.TrimRight(ansiSequence.ReplaceAllString(line, ""), " \t")
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if len(lines) < 10 || !cancelFooter.MatchString(lines[len(lines)-1]) {
+		return false
 	}
 	question := -1
 	for i, line := range lines {
-		if line == proceedQuestion {
+		if questionLine.MatchString(line) {
 			question = i
 		}
 	}
-	if question < 3 || !cancelFooter.MatchString(lines[len(lines)-1]) {
+	if question < 5 || lines[question-1] != "" || lines[question-3] != "" {
 		return false
 	}
-	m := readToolLine.FindStringSubmatch(lines[question-1])
-	if m == nil || lines[question-2] != readHeader || !separatorLine.MatchString(lines[question-3]) {
+	m := readToolLine.FindStringSubmatch(lines[question-2])
+	if m == nil || !readHeader.MatchString(lines[question-4]) || !separatorLine.MatchString(lines[question-5]) {
 		return false
 	}
-	options := lines[question+1 : len(lines)-1]
-	if len(options) == 0 || !firstOption.MatchString(options[0]) {
+	after := lines[question+1:]
+	if len(after) < 3 || !firstOption.MatchString(after[0]) || after[len(after)-2] != "" {
 		return false
 	}
-	for _, o := range options {
-		if !optionLine.MatchString(o) { // a wrapped option line is refused too
+	for _, o := range after[1 : len(after)-2] {
+		if !otherOption.MatchString(o) { // a wrapped option line is refused too
 			return false
 		}
 	}
