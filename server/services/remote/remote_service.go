@@ -2,6 +2,8 @@ package remote
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -13,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 )
@@ -50,14 +53,19 @@ type RemoteService struct {
 	knownHosts *sshremote.KnownHostsStore
 	keyStore   *sshremote.KeyStore
 	loadConfig func() *config.Config
+	// pool is the shared SSH pool; a deleted remote's pooled connection is
+	// closed so a later remote of the same name must re-verify its host key.
+	pool connectionEvictor
 }
+
+type connectionEvictor interface{ Remove(name string) error }
 
 // NewRemoteService constructs a RemoteService. loadConfig is called fresh on
 // every RPC (mirroring the BacklogService feature-flag interceptor's
 // re-read-every-request pattern in server/server.go) so a remote added or
 // edited in Settings is visible immediately, without restarting the server.
 func NewRemoteService(knownHosts *sshremote.KnownHostsStore, keyStore *sshremote.KeyStore, loadConfig func() *config.Config) *RemoteService {
-	return &RemoteService{knownHosts: knownHosts, keyStore: keyStore, loadConfig: loadConfig}
+	return &RemoteService{knownHosts: knownHosts, keyStore: keyStore, loadConfig: loadConfig, pool: sshtransport.DefaultSSHClientPool()}
 }
 
 // +api: remote:test-connection
@@ -314,6 +322,8 @@ func (s *RemoteService) CreateRemote(
 	// via GenerateRemoteIdentity (called from "Test connection"); generate
 	// one on demand here too so CreateRemote can never persist a
 	// RemoteConfig with a dangling IdentityRef.
+	_, _, lookupErr := s.keyStore.GetIdentity(ctx, name)
+	identityExisted := lookupErr == nil
 	if _, err := s.keyStore.GenerateOrDescribeIdentity(ctx, name); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("ensure identity for %q: %w", name, err))
 	}
@@ -326,7 +336,23 @@ func (s *RemoteService) CreateRemote(
 		IdentityRef: name,
 	}
 	cfg.Remotes = append(cfg.Remotes, remote)
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := config.UpdateConfig(func(disk *config.Config) error {
+		if _, ok := disk.RemoteByName(name); ok {
+			return connect.NewError(connect.CodeAlreadyExists, fmt.Errorf("a remote named %q is already configured", name))
+		}
+		disk.Remotes = append(disk.Remotes, remote)
+		return nil
+	}); err != nil {
+		if !identityExisted {
+			// Do not leave behind the identity this call just generated for a remote that was not saved.
+			if delErr := s.keyStore.DeleteIdentity(ctx, name); delErr != nil && !errors.Is(delErr, sshremote.ErrIdentityNotFound) {
+				log.Warn("remove identity of a remote that was not created", "remote", name, "err", delErr)
+			}
+		}
+		var ce *connect.Error
+		if errors.As(err, &ce) {
+			return nil, ce
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -372,11 +398,23 @@ func (s *RemoteService) DeleteRemote(
 
 	if removedFromConfig {
 		cfg.Remotes = kept
-		if err := config.SaveConfig(cfg); err != nil {
+		if err := config.UpdateConfig(func(disk *config.Config) error {
+			onDisk := make([]config.RemoteConfig, 0, len(disk.Remotes))
+			for _, r := range disk.Remotes {
+				if r.Name != name {
+					onDisk = append(onDisk, r)
+				}
+			}
+			disk.Remotes = onDisk
+			return nil
+		}); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 		}
 	}
 
+	if err := s.pool.Remove(name); err != nil {
+		log.Warn("close pooled ssh connection for deleted remote", "remote", name, "err", err)
+	}
 	return connect.NewResponse(&sessionv1.DeleteRemoteResponse{}), nil
 }
 
@@ -455,6 +493,49 @@ func ResolveIdentityAuthMethods(ctx context.Context, keyStore *sshremote.KeyStor
 		return nil
 	}
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}
+}
+
+// DialIdentity is what a dial needs from the keystore and known-hosts pin, resolved together
+// from one identity read so the auth methods and the pool fingerprint cannot disagree.
+type DialIdentity struct {
+	Auth []ssh.AuthMethod
+	// Fingerprint digests the identity (kind and bytes) and the trusted host-key pin for the
+	// address; a pooled SSH connection is reused only while it is unchanged.
+	Fingerprint string
+}
+
+// ResolveDialIdentity reads identityRef once. A missing identity is a stable answer (no
+// auth); any other keystore failure (a locked keychain, a timeout) is returned as an error,
+// never folded into the fingerprint, so a transient failure cannot look like a changed key
+// and retire a healthy pooled connection.
+func ResolveDialIdentity(ctx context.Context, keyStore *sshremote.KeyStore, knownHosts *sshremote.KnownHostsStore, identityRef, addr string) (DialIdentity, error) {
+	sum := sha256.New()
+	sum.Write([]byte(identityRef))
+	sum.Write([]byte{0})
+	var auth []ssh.AuthMethod
+	if identityRef != "" && keyStore != nil {
+		kind, value, err := keyStore.GetIdentity(ctx, identityRef)
+		switch {
+		case err == nil:
+			fmt.Fprint(sum, kind)
+			sum.Write([]byte{0})
+			sum.Write(value)
+			if kind == sshremote.IdentityKindPrivateKey {
+				if signer, perr := ssh.ParsePrivateKey(value); perr == nil {
+					auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+				}
+			}
+		case errors.Is(err, sshremote.ErrIdentityNotFound):
+			sum.Write([]byte("none"))
+		default:
+			return DialIdentity{}, fmt.Errorf("read identity %q: %w", identityRef, err)
+		}
+	}
+	sum.Write([]byte{0})
+	if knownHosts != nil {
+		sum.Write([]byte(knownHosts.PinFingerprint(addr)))
+	}
+	return DialIdentity{Auth: auth, Fingerprint: hex.EncodeToString(sum.Sum(nil))}, nil
 }
 
 // hostKeyAwareErrorMessage renders err for TestRemoteConnectionResponse's
@@ -550,12 +631,37 @@ func BuildRemoteHealthProber(
 	keyStore *sshremote.KeyStore,
 	publisher sshremote.HealthEventPublisher,
 ) (*sshremote.RemoteHealthProber, error) {
-	target := sshtransport.SSHTarget{Name: remote.Name, Addr: RemoteAddr(remote.Host)}
-	clientConfig := ssh.ClientConfig{
-		User:            remote.User,
-		Auth:            ResolveIdentityAuthMethods(ctx, keyStore, remote.IdentityRef),
-		HostKeyCallback: knownHosts.HostKeyCallback(),
+	// The prober outlives identity rotations, host-key re-pins and remote edits, so the
+	// remote record, identity and pin are read afresh at every dial. Built once, its
+	// fingerprint would differ from the one session creation computes and the two would
+	// retire each other's pool entry.
+	name := remote.Name
+	resolve := func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig, error) {
+		current, ok := config.LoadConfig().RemoteByName(name)
+		if !ok {
+			return sshtransport.SSHTarget{}, ssh.ClientConfig{}, sshtransport.ErrDialTargetGone
+		}
+		addr := RemoteAddr(current.Host)
+		id, err := ResolveDialIdentity(ctx, keyStore, knownHosts, current.IdentityRef, addr)
+		if err != nil {
+			return sshtransport.SSHTarget{}, ssh.ClientConfig{}, err
+		}
+		return sshtransport.SSHTarget{Name: name, Addr: addr, Fingerprint: id.Fingerprint},
+			ssh.ClientConfig{User: current.User, Auth: id.Auth, HostKeyCallback: knownHosts.HostKeyCallback()}, nil
 	}
-	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(pool))
+	// A boot-time resolve that succeeds seeds the runner's last good target, so the prober
+	// keeps dialing through a keystore that is briefly unavailable. If it fails, the runner
+	// starts with only its name and the resolver supplies everything at the first dial that
+	// can resolve; until then probes fail (they never dial a half-built target).
+	runnerOpts := []sshtransport.SSHRunnerOption{sshtransport.WithSSHClientPool(pool)}
+	target, clientConfig, err := resolve(ctx)
+	if err != nil {
+		log.Warn("remote health prober: boot-time resolve failed; probing starts once it succeeds", "remote", name, "err", err)
+		target, clientConfig = sshtransport.SSHTarget{Name: name}, ssh.ClientConfig{}
+		runnerOpts = append(runnerOpts, sshtransport.WithDialResolver(resolve))
+	} else {
+		runnerOpts = append(runnerOpts, sshtransport.WithSeededDialResolver(resolve, target, clientConfig))
+	}
+	runner := sshtransport.NewSSHRunner(target, clientConfig, runnerOpts...)
 	return sshremote.NewRemoteHealthProber(pool, runner, remote.Name, publisher)
 }

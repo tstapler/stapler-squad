@@ -71,6 +71,8 @@ go_test(
         "import_session_test.go",
         "launcher_presets_test.go",
         "log_parity_test.go",
+        "save_config_callers_guard_test.go",
+        "save_config_unparsable_backup_test.go",
         "session_multi_pr_flag_test.go",
         "stream_hub_rollout_test.go",
         "tcc_consent_test.go",

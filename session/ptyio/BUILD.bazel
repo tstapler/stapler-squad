@@ -10,6 +10,7 @@ go_library(
         "pty_readwait_other.go",
         "pty_readwait_unix.go",
         "response_stream.go",
+        "wait_readable.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/ptyio",
     visibility = ["//visibility:public"],
@@ -71,6 +72,7 @@ go_test(
         "response_stream_pty_bench_test.go",
         "response_stream_pty_shutdown_test.go",
         "response_stream_test.go",
+        "wait_readable_test.go",
     ],
     embed = [":ptyio"],
     deps = [

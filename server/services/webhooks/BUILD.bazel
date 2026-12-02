@@ -40,6 +40,7 @@ alias(
 go_test(
     name = "webhooks_test",
     srcs = [
+        "callback_config_lock_test.go",
         "callback_config_service_test.go",
         "callback_dispatcher_test.go",
         "support_test.go",

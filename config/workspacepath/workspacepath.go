@@ -20,11 +20,17 @@ func IsTestMode() bool {
 	if os.Getenv("TEST_TMPDIR") != "" && os.Getenv("TEST_SRCDIR") != "" {
 		return true
 	}
-	for _, arg := range os.Args {
-		if strings.Contains(arg, ".test") ||
-			strings.Contains(arg, "-test.") ||
-			strings.HasSuffix(arg, ".test.exe") ||
-			strings.Contains(arg, "-bench") {
+	// Only the compiled Go test binary: its name ends in .test (.test.exe on Windows)
+	// and go test hands it -test.* flags. Looser substring matches let ordinary
+	// production arguments (a path or name containing ".test") flip a process into test mode.
+	if len(os.Args) > 0 {
+		name := filepath.Base(strings.ReplaceAll(os.Args[0], `\`, "/"))
+		if strings.HasSuffix(name, ".test") || strings.HasSuffix(name, ".test.exe") {
+			return true
+		}
+	}
+	for _, arg := range os.Args[1:] {
+		if strings.HasPrefix(arg, "-test.") {
 			return true
 		}
 	}
