@@ -162,8 +162,21 @@ type SSHRunner struct {
 	// resolve, when set, supplies the target and client config afresh for every dial, so a
 	// long-lived runner follows a rotated identity or re-pinned host key instead of the
 	// values it was built with. The target's Name must stay the runner's Name.
-	resolve func(context.Context) (SSHTarget, ssh.ClientConfig)
+	resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error)
+	// lastGood is the target and config the resolver last returned successfully; a resolver
+	// error reuses it rather than dialing with a different pool key (guarded by resolveMu).
+	resolveMu sync.Mutex
+	lastGood  *resolvedDial
 }
+
+type resolvedDial struct {
+	target SSHTarget
+	config ssh.ClientConfig
+}
+
+// ErrDialTargetGone is returned by a dial resolver when the remote no longer exists; the
+// runner then stops dialing and forgets its last good target.
+var ErrDialTargetGone = errors.New("ssh: the remote no longer exists")
 
 // SSHRunnerOption configures an SSHRunner at construction time.
 type SSHRunnerOption func(*SSHRunner)
@@ -178,7 +191,11 @@ func WithSSHClientPool(pool *SSHClientPool) SSHRunnerOption {
 // WithDialResolver makes the runner resolve its SSHTarget and ssh.ClientConfig at dial
 // time. Use it for runners that outlive an identity rotation or a host-key re-pin (the
 // remote health prober), so they keep sharing one pool entry with freshly built runners.
-func WithDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig)) SSHRunnerOption {
+//
+// A resolver error (a locked keychain, say) must not change the pool key: the runner dials
+// with the last good target and config, and only fails when it has none (or the remote is
+// gone), so a transient failure cannot retire a healthy shared connection.
+func WithDialResolver(resolve func(context.Context) (SSHTarget, ssh.ClientConfig, error)) SSHRunnerOption {
 	return func(r *SSHRunner) { r.resolve = resolve }
 }
 
@@ -282,11 +299,9 @@ func (r *SSHRunner) client(ctx context.Context) (*ssh.Client, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 
-	target, cfg := r.target, r.config
-	if r.resolve != nil {
-		t, c := r.resolve(ctx)
-		t.Name = r.target.Name
-		target, cfg = t, prepareClientConfig(c)
+	target, cfg, err := r.dialTarget(dialCtx)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: resolve %s: %w", r.target.Name, err)
 	}
 	client, err := r.pool.GetOrDial(dialCtx, target, &cfg)
 	r.backoff.recordResult(err == nil)
@@ -294,6 +309,28 @@ func (r *SSHRunner) client(ctx context.Context) (*ssh.Client, error) {
 		return nil, fmt.Errorf("ssh: dial %s (%s): %w", r.target.Name, r.target.Addr, err)
 	}
 	return client, nil
+}
+
+// dialTarget returns the target and config to dial: the fixed ones, or the resolver's
+// (bounded by the caller's dial context), falling back to the last good pair on error.
+func (r *SSHRunner) dialTarget(ctx context.Context) (SSHTarget, ssh.ClientConfig, error) {
+	if r.resolve == nil {
+		return r.target, r.config, nil
+	}
+	t, c, err := r.resolve(ctx)
+	r.resolveMu.Lock()
+	defer r.resolveMu.Unlock()
+	switch {
+	case err == nil:
+		t.Name = r.target.Name
+		r.lastGood = &resolvedDial{target: t, config: prepareClientConfig(c)}
+	case errors.Is(err, ErrDialTargetGone):
+		r.lastGood = nil
+		return SSHTarget{}, ssh.ClientConfig{}, err
+	case r.lastGood == nil:
+		return SSHTarget{}, ssh.ClientConfig{}, err
+	}
+	return r.lastGood.target, r.lastGood.config, nil
 }
 
 // newSession opens a new SSH session (channel) on client, bounded by ctx.

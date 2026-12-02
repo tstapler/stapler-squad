@@ -125,6 +125,34 @@ func TestReadoptDriversWithRetry_should_EndMode_When_SessionIsStillNotLiveAfterR
 	require.Eventually(t, func() bool { return !e.f.inst.Snapshot().Autonomous.AutonomousMode }, 3*time.Second, 10*time.Millisecond)
 }
 
+func TestReadoptDriversWithRetry_should_StartNothing_When_ContextIsCancelledBeforeTheRetry(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-shutdown", true)
+	var live, starts atomic.Int32
+	e.f.svc.readoptRetryAfter = 40 * time.Millisecond
+	e.f.svc.readoptLive = func(*instance.Instance) bool { return live.Load() == 1 }
+	e.f.svc.readoptStart = func(*instance.Instance) bool { starts.Add(1); return true }
+	ctx, cancel := context.WithCancel(context.Background())
+
+	e.f.svc.ReadoptDriversWithRetry(ctx, []*instance.Instance{e.f.inst})
+	cancel() // the server is stopping
+	live.Store(1)
+
+	require.Never(t, func() bool { return starts.Load() > 0 }, 300*time.Millisecond, 10*time.Millisecond,
+		"a cancelled boot context must not start drivers from the delayed retry")
+	assert.True(t, e.f.inst.Snapshot().Autonomous.AutonomousMode, "nor end the mode")
+}
+
+func TestWaitReadoptionGate_should_ReturnAtOnce_When_ContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	e := newReadoptEnv(t, "ro-gatecancel", true)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	assert.False(t, e.f.svc.WaitReadoptionGate(ctx, 30*time.Second))
+	assert.Less(t, time.Since(start), time.Second)
+}
+
 func TestWaitReadoptionGate_should_ReportWhetherTheGateWasWired(t *testing.T) {
 	t.Parallel()
 	e := newReadoptEnv(t, "ro-gatewait", true)

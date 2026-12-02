@@ -495,28 +495,47 @@ func ResolveIdentityAuthMethods(ctx context.Context, keyStore *sshremote.KeyStor
 	return []ssh.AuthMethod{ssh.PublicKeys(signer)}
 }
 
-// ConnectionFingerprint digests everything besides address and user that decides whether a
-// pooled SSH connection may be reused: the stored identity behind identityRef (key kind and
-// bytes) and the trusted host-key pin for addr. A change to either re-dials.
-func ConnectionFingerprint(ctx context.Context, keyStore *sshremote.KeyStore, knownHosts *sshremote.KnownHostsStore, identityRef, addr string) string {
+// DialIdentity is what a dial needs from the keystore and known-hosts pin, resolved together
+// from one identity read so the auth methods and the pool fingerprint cannot disagree.
+type DialIdentity struct {
+	Auth []ssh.AuthMethod
+	// Fingerprint digests the identity (kind and bytes) and the trusted host-key pin for the
+	// address; a pooled SSH connection is reused only while it is unchanged.
+	Fingerprint string
+}
+
+// ResolveDialIdentity reads identityRef once. A missing identity is a stable answer (no
+// auth); any other keystore failure (a locked keychain, a timeout) is returned as an error,
+// never folded into the fingerprint, so a transient failure cannot look like a changed key
+// and retire a healthy pooled connection.
+func ResolveDialIdentity(ctx context.Context, keyStore *sshremote.KeyStore, knownHosts *sshremote.KnownHostsStore, identityRef, addr string) (DialIdentity, error) {
 	sum := sha256.New()
 	sum.Write([]byte(identityRef))
 	sum.Write([]byte{0})
+	var auth []ssh.AuthMethod
 	if identityRef != "" && keyStore != nil {
 		kind, value, err := keyStore.GetIdentity(ctx, identityRef)
-		if err != nil {
-			sum.Write([]byte("missing"))
-		} else {
+		switch {
+		case err == nil:
 			fmt.Fprint(sum, kind)
 			sum.Write([]byte{0})
 			sum.Write(value)
+			if kind == sshremote.IdentityKindPrivateKey {
+				if signer, perr := ssh.ParsePrivateKey(value); perr == nil {
+					auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
+				}
+			}
+		case errors.Is(err, sshremote.ErrIdentityNotFound):
+			sum.Write([]byte("none"))
+		default:
+			return DialIdentity{}, fmt.Errorf("read identity %q: %w", identityRef, err)
 		}
 	}
 	sum.Write([]byte{0})
 	if knownHosts != nil {
 		sum.Write([]byte(knownHosts.PinFingerprint(addr)))
 	}
-	return hex.EncodeToString(sum.Sum(nil))
+	return DialIdentity{Auth: auth, Fingerprint: hex.EncodeToString(sum.Sum(nil))}, nil
 }
 
 // hostKeyAwareErrorMessage renders err for TestRemoteConnectionResponse's
@@ -612,21 +631,31 @@ func BuildRemoteHealthProber(
 	keyStore *sshremote.KeyStore,
 	publisher sshremote.HealthEventPublisher,
 ) (*sshremote.RemoteHealthProber, error) {
-	// The prober outlives identity rotations and host-key re-pins, so the target and
-	// config are rebuilt at every dial. Built once, its fingerprint would differ from the
-	// one session creation computes and the two would retire each other's pool entry.
-	resolve := func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig) {
-		return sshtransport.SSHTarget{
-				Name:        remote.Name,
-				Addr:        RemoteAddr(remote.Host),
-				Fingerprint: ConnectionFingerprint(ctx, keyStore, knownHosts, remote.IdentityRef, RemoteAddr(remote.Host)),
-			}, ssh.ClientConfig{
-				User:            remote.User,
-				Auth:            ResolveIdentityAuthMethods(ctx, keyStore, remote.IdentityRef),
-				HostKeyCallback: knownHosts.HostKeyCallback(),
-			}
+	// The prober outlives identity rotations, host-key re-pins and remote edits, so the
+	// remote record, identity and pin are read afresh at every dial. Built once, its
+	// fingerprint would differ from the one session creation computes and the two would
+	// retire each other's pool entry.
+	name := remote.Name
+	resolve := func(ctx context.Context) (sshtransport.SSHTarget, ssh.ClientConfig, error) {
+		current, ok := config.LoadConfig().RemoteByName(name)
+		if !ok {
+			return sshtransport.SSHTarget{}, ssh.ClientConfig{}, sshtransport.ErrDialTargetGone
+		}
+		addr := RemoteAddr(current.Host)
+		id, err := ResolveDialIdentity(ctx, keyStore, knownHosts, current.IdentityRef, addr)
+		if err != nil {
+			return sshtransport.SSHTarget{}, ssh.ClientConfig{}, err
+		}
+		return sshtransport.SSHTarget{Name: name, Addr: addr, Fingerprint: id.Fingerprint},
+			ssh.ClientConfig{User: current.User, Auth: id.Auth, HostKeyCallback: knownHosts.HostKeyCallback()}, nil
 	}
-	target, clientConfig := resolve(ctx)
+	target, clientConfig, err := resolve(ctx)
+	if err != nil {
+		// Boot-time record not in config (or keystore unavailable): start from the record we were given.
+		addr := RemoteAddr(remote.Host)
+		target = sshtransport.SSHTarget{Name: name, Addr: addr}
+		clientConfig = ssh.ClientConfig{User: remote.User, HostKeyCallback: knownHosts.HostKeyCallback()}
+	}
 	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(pool), sshtransport.WithDialResolver(resolve))
 	return sshremote.NewRemoteHealthProber(pool, runner, remote.Name, publisher)
 }

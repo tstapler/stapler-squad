@@ -166,10 +166,16 @@ func (h *Handler) setupRemoteSessionTarget(
 			errors.New("remote session support is not configured on this server"))
 	}
 
-	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: remote.RemoteAddr(resolvedRemote.Host), Fingerprint: remote.ConnectionFingerprint(ctx, keyStore, knownHosts, resolvedRemote.IdentityRef, remote.RemoteAddr(resolvedRemote.Host))}
+	dialAddr := remote.RemoteAddr(resolvedRemote.Host)
+	dialID, idErr := remote.ResolveDialIdentity(ctx, keyStore, knownHosts, resolvedRemote.IdentityRef, dialAddr)
+	if idErr != nil {
+		return nil, "", "", "", "", connect.NewError(connect.CodeUnavailable,
+			fmt.Errorf("failed to read the SSH identity for remote %q: %w", resolvedRemote.Name, idErr))
+	}
+	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: dialAddr, Fingerprint: dialID.Fingerprint}
 	clientConfig := ssh.ClientConfig{
 		User:            resolvedRemote.User,
-		Auth:            remote.ResolveIdentityAuthMethods(ctx, keyStore, resolvedRemote.IdentityRef),
+		Auth:            dialID.Auth,
 		HostKeyCallback: knownHosts.HostKeyCallback(),
 	}
 	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(h.d.SSHClientPool()))

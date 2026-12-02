@@ -210,7 +210,7 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 			return
 		}
 		svc.bootStep("readopt")
-		svc.SessionService.ReadoptAutonomousDrivers()
+		svc.SessionService.ReadoptAutonomousDrivers(ctx)
 	}()
 	return func() {
 		cancel()

@@ -48,18 +48,39 @@ func testPublicKey(t *testing.T) ssh.PublicKey {
 
 // A rotated or re-pinned host key under the same address and identity must change the
 // fingerprint so the pool dials again and re-checks the key.
-func TestConnectionFingerprint_should_Change_When_HostKeyPinChanges(t *testing.T) {
+func TestResolveDialIdentity_should_ChangeFingerprint_When_HostKeyPinChanges(t *testing.T) {
 	_, knownHosts, keyStore := newTestRemoteService(t, &config.Config{})
 	ctx := context.Background()
 	const addr = "pin-change.example.test:22"
+	fp := func() string {
+		id, err := ResolveDialIdentity(ctx, keyStore, knownHosts, "", addr)
+		require.NoError(t, err)
+		return id.Fingerprint
+	}
 
-	none := ConnectionFingerprint(ctx, keyStore, knownHosts, "", addr)
+	none := fp()
 	require.NoError(t, knownHosts.Trust(addr, testPublicKey(t)))
-	first := ConnectionFingerprint(ctx, keyStore, knownHosts, "", addr)
+	first := fp()
 	require.NoError(t, knownHosts.Trust(addr, testPublicKey(t)))
-	second := ConnectionFingerprint(ctx, keyStore, knownHosts, "", addr)
+	second := fp()
 
 	require.NotEqual(t, none, first)
 	require.NotEqual(t, first, second)
-	require.Equal(t, second, ConnectionFingerprint(ctx, keyStore, knownHosts, "", addr), "an unchanged pin must keep the fingerprint")
+	require.Equal(t, second, fp(), "an unchanged pin must keep the fingerprint")
+}
+
+// A missing identity is a stable answer; the auth methods and fingerprint come from one read.
+func TestResolveDialIdentity_should_ReturnAuthAndFingerprintFromOneRead_When_IdentityExists(t *testing.T) {
+	_, knownHosts, keyStore := newTestRemoteService(t, &config.Config{})
+	ctx := context.Background()
+	_, err := keyStore.GenerateOrDescribeIdentity(ctx, "has-identity")
+	require.NoError(t, err)
+
+	id, err := ResolveDialIdentity(ctx, keyStore, knownHosts, "has-identity", "h.example.test:22")
+	require.NoError(t, err)
+	require.Len(t, id.Auth, 1)
+	missing, err := ResolveDialIdentity(ctx, keyStore, knownHosts, "never-generated", "h.example.test:22")
+	require.NoError(t, err)
+	require.Empty(t, missing.Auth)
+	require.NotEqual(t, id.Fingerprint, missing.Fingerprint)
 }

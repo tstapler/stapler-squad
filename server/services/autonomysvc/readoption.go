@@ -75,6 +75,9 @@ func (a *AutonomousOrchestrationService) ReadoptDriversWithRetry(ctx context.Con
 			return
 		case <-time.After(delay):
 		}
+		if ctx.Err() != nil {
+			return // shutting down: never start drivers on a stopping server
+		}
 		final, _ := a.readopt(retry, true)
 		log.Info("[Readoption] retry pass finished", "adopted", final.Adopted, "cleared", final.Cleared, "skipped", final.Skipped)
 	}()

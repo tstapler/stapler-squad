@@ -2,6 +2,7 @@ package sshtransport
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,12 +21,12 @@ func TestSSHRunner_WithDialResolver_should_SharePoolEntryWithFreshRunner_When_Fi
 	fingerprint.Store("pin-1")
 	base := SSHTarget{Name: "shared-remote", Addr: srv.Addr}
 
-	resolve := func(context.Context) (SSHTarget, ssh.ClientConfig) {
+	resolve := func(context.Context) (SSHTarget, ssh.ClientConfig, error) {
 		tgt := base
 		tgt.Fingerprint = fingerprint.Load().(string)
-		return tgt, cfg
+		return tgt, cfg, nil
 	}
-	first, _ := resolve(context.Background())
+	first, _, _ := resolve(context.Background())
 	prober := NewSSHRunner(first, cfg, WithSSHClientPool(pool), WithDialResolver(resolve))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -49,5 +50,63 @@ func TestSSHRunner_WithDialResolver_should_SharePoolEntryWithFreshRunner_When_Fi
 	}
 	if probed != created {
 		t.Fatal("the prober dialed its own connection instead of sharing the entry session creation made")
+	}
+}
+
+// A resolver failure (a locked keychain) must not change the pool key: the runner keeps
+// dialing with its last good target, so the healthy pooled connection is not retired.
+func TestSSHRunner_WithDialResolver_should_NotRetirePooledEntry_When_ResolverFails(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	base := SSHTarget{Name: "flaky-keychain", Addr: srv.Addr, Fingerprint: "good"}
+	var fail atomic.Bool
+	resolve := func(context.Context) (SSHTarget, ssh.ClientConfig, error) {
+		if fail.Load() {
+			return SSHTarget{}, ssh.ClientConfig{}, errors.New("keychain locked")
+		}
+		return base, cfg, nil
+	}
+	runner := NewSSHRunner(base, cfg, WithSSHClientPool(pool), WithDialResolver(resolve))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	before, err := runner.client(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fail.Store(true)
+	after, err := runner.client(ctx)
+	if err != nil {
+		t.Fatalf("a resolver failure with a last good target must not fail the dial: %v", err)
+	}
+	if after != before {
+		t.Fatal("the pooled connection was replaced after a transient resolver failure")
+	}
+	if got, ok := pool.Peek(base.Name); !ok || got != before {
+		t.Fatal("the pooled entry was retired")
+	}
+}
+
+// With no last good target, a resolver failure fails the dial without touching the pool;
+// a removed remote stops the dials.
+func TestSSHRunner_WithDialResolver_should_FailWithoutDialing_When_NothingResolved(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	base := SSHTarget{Name: "never-resolved", Addr: srv.Addr}
+	runner := NewSSHRunner(base, cfg, WithSSHClientPool(pool), WithDialResolver(
+		func(context.Context) (SSHTarget, ssh.ClientConfig, error) {
+			return SSHTarget{}, ssh.ClientConfig{}, ErrDialTargetGone
+		}))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := runner.client(ctx); !errors.Is(err, ErrDialTargetGone) {
+		t.Fatalf("err = %v, want ErrDialTargetGone", err)
+	}
+	if _, ok := pool.Peek(base.Name); ok {
+		t.Fatal("a failed resolve must not dial")
 	}
 }

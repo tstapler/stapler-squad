@@ -51,6 +51,7 @@ type AutonomousOrchestrationService struct {
 	// lifecycleCtx is the server's root context. Set via SetLifecycleContext.
 	// Autonomous driver goroutines are bound to this so they exit with the server.
 	lifecycleCtx context.Context
+	lifecycleMu  sync.RWMutex // guards lifecycleCtx, which is set late and read by boot goroutines
 
 	// instanceFinder resolves a session title to a live in-memory instance.
 	// Wired via SessionService.SetReviewQueuePoller once the poller is available.
@@ -140,7 +141,9 @@ func NewAutonomousOrchestrationService(pool *headless.Pool, bus *events.EventBus
 // SetLifecycleContext binds the server's root context.
 // Must be called once during server startup, before any sessions are created.
 func (a *AutonomousOrchestrationService) SetLifecycleContext(ctx context.Context) {
+	a.lifecycleMu.Lock()
 	a.lifecycleCtx = ctx
+	a.lifecycleMu.Unlock()
 }
 
 // SetPool updates the headless pool after construction.
@@ -170,6 +173,8 @@ func (a *AutonomousOrchestrationService) SetStorageGetter(fn func() *session.Sto
 
 // DriverContext returns the lifecycle context, falling back to Background() if not set.
 func (a *AutonomousOrchestrationService) DriverContext() context.Context {
+	a.lifecycleMu.RLock()
+	defer a.lifecycleMu.RUnlock()
 	if a.lifecycleCtx != nil {
 		return a.lifecycleCtx
 	}
@@ -828,7 +833,7 @@ func (a *AutonomousOrchestrationService) respawnStalledWork(ctx context.Context,
 		if due {
 			dispatched = true
 			go func() {
-				if respawnErr := respawner.AutoRespawnAutonomousWork(a.lifecycleCtx, itemID); respawnErr != nil {
+				if respawnErr := respawner.AutoRespawnAutonomousWork(a.DriverContext(), itemID); respawnErr != nil {
 					log.Warn("[AutonomousDriver] AutoRespawnAutonomousWork failed", "item", itemID, "err", respawnErr)
 					a.notifyAutonomousRespawnAttemptFailed(itemID, itemTitle, respawnErr)
 				}
