@@ -186,7 +186,10 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 		require.NoError(t, err)
 		ast.Inspect(af, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 || !isActorHelper(call.Fun) || isActorHelperDefinitionSite(f) {
+			if !ok || len(call.Args) == 0 || isActorHelperDefinitionSite(f) {
+				return true
+			}
+			if !isActorHelper(call.Fun) && (!strings.HasPrefix(f, "internal/record/") || !isRecordHelper(call.Fun)) {
 				return true
 			}
 			lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
@@ -206,6 +209,18 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 // isActorHelperDefinitionSite exempts actor.go, whose wrappers forward a
 // parameter closure rather than defining a command.
 func isActorHelperDefinitionSite(file string) bool { return file == "actor.go" }
+
+// isRecordHelper matches the unqualified Call, Send and SendSync used inside internal/record
+// itself (outside it they are selectors on the record package; see isActorHelper).
+func isRecordHelper(fun ast.Expr) bool {
+	switch f := fun.(type) {
+	case *ast.IndexExpr: // explicit instantiation: Call[T](...)
+		return isRecordHelper(f.X)
+	case *ast.Ident:
+		return f.Name == "Call" || f.Name == "Send" || f.Name == "SendSync"
+	}
+	return false
+}
 
 func isActorHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {

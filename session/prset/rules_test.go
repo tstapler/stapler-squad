@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 )
@@ -86,10 +87,10 @@ func TestItemPRVerdict_ShouldBeNoPRs_WhenEmptySet(t *testing.T) {
 
 func TestPRsAllTerminal_ShouldBeFalse_WhenEmptyRowsAndLegacyNumberSet(t *testing.T) {
 	t.Parallel()
-	if PRsAllTerminal(nil, 21) {
+	if domain.PRsAllTerminal(nil, 21) {
 		t.Error("empty rows with legacy number 21 must not read as terminal")
 	}
-	if PRsAllTerminal(nil, 0) {
+	if domain.PRsAllTerminal(nil, 0) {
 		t.Error("an empty set is never terminal through PRsAllTerminal")
 	}
 	if !HasNoPRs(nil, 0) || HasNoPRs(nil, 21) {
@@ -113,10 +114,27 @@ func TestPRsAllTerminal_ShouldUseEffectiveTerminal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := PRsAllTerminal(tt.rows, 0); got != tt.want {
+			if got := domain.PRsAllTerminal(tt.rows, 0); got != tt.want {
 				t.Errorf("PRsAllTerminal = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+// domain.PRWebURL must keep matching the canonical form the github package builds, for github.com
+// and for an Enterprise host; domain cannot import github, so the pin lives here.
+func TestPRWebURL_should_MatchGitHubHTMLURL_ForEveryHost(t *testing.T) {
+	t.Parallel()
+	for _, host := range []string{"", "github.com", "ghe.example.com"} {
+		ref := fixturetest.MustPRRef(t, host, "acme", "app", 42)
+		v := domain.PRView{Ref: ref}
+		want := github.ParsedGitHubRef{Type: github.RefTypePR, Host: ref.Host(), Owner: "acme", Repo: "app", PRNumber: 42}
+		if got := domain.PRWebURL(v); got != want.HTMLURL() {
+			t.Errorf("host %q: PRWebURL = %q, want %q", host, got, want.HTMLURL())
+		}
+	}
+	if got := domain.PRWebURL(domain.PRView{URL: "https://stored/x"}); got != "https://stored/x" {
+		t.Errorf("a stored URL must win, got %q", got)
 	}
 }
 

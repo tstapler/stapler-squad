@@ -1,4 +1,5 @@
 load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "record",
@@ -12,7 +13,6 @@ go_library(
     deps = [
         "//session/domain",
         "//session/instance/fields",
-        "//session/prset",
     ],
 )
 
@@ -29,5 +29,16 @@ filegroup(
     visibility = [
         "//server/services:__pkg__",
         "//session:__pkg__",
+        "//session/instance:__pkg__",
+    ],
+)
+
+go_test(
+    name = "record_test",
+    srcs = ["mailbox_test.go"],
+    embed = [":record"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
     ],
 )

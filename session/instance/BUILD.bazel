@@ -208,7 +208,7 @@ go_test(
         "wire_callbacks_concurrency_test.go",
         "worktree_type_mismatch_metrics_test.go",
     ],
-    data = glob(["*.go"]),
+    data = glob(["*.go"]) + ["//session/instance/internal/record:go_sources"],
     embed = [":instance"],
     deps = [
         "//config",

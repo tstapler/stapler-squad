@@ -201,7 +201,7 @@ func OwnPRsBlockReason(d domain.InstanceData, rows []domain.PRView) string {
 		}
 		return "legacy PR number with no link and no terminal flag"
 	}
-	if !prset.PRsAllTerminal(rows, d.GitHubPRNumber) {
+	if !domain.PRsAllTerminal(rows, d.GitHubPRNumber) {
 		return "a linked PR is open, unknown or unverified"
 	}
 	if d.GitHubPRNumber > 0 && !LegacyNumberRepresented(d, rows) && !LegacyOnlyPRSafe(d) {

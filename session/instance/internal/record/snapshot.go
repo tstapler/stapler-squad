@@ -33,7 +33,6 @@ package record
 
 import (
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // BuildSnapshot builds a point-in-time InstanceSnapshot from r.
@@ -139,7 +138,7 @@ func BuildSnapshot(r *Record) *domain.InstanceSnapshot {
 	}
 
 	// With any link, the legacy scalars show the active PR (pure: no config read).
-	if m, ok := prset.ProjectLegacyPRMirror(s.GitHub.PRs, s.Branch); ok {
+	if m, ok := domain.ProjectLegacyPRMirror(s.GitHub.PRs, s.Branch); ok {
 		s.GitHub.GitHubPRNumber = m.Number
 		s.GitHub.GitHubPRURL = m.URL
 		s.GitHub.GitHubPRStatusTerminal = m.Terminal

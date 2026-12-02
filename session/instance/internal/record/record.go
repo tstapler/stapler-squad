@@ -1,10 +1,12 @@
-// Package record holds the part of a session's state that must stay private to the compiler:
-// the instance lock, the lock-free snapshot, the status mirror and the started flag, next to the
-// exported data block.
+// Package record holds the part of a session's state that must stay private to the compiler: the
+// instance lock, the lock-free snapshot pointer, the status mirror, the started flag and the
+// creation-progress timestamp, next to the exported data block, plus the code that works only on
+// them: the actor Mailbox (queue, goroutine and transport) and BuildSnapshot.
 //
 // It is internal to session/instance. Instance embeds Record under the unexported alias rec, and
-// the fields below are reachable only through the package functions (MuRef and friends), so code
-// outside session/instance can neither name the lock nor replace the embedded record wholesale.
+// the core is reachable only through the package functions (MuRef and friends), so code outside
+// session/instance can neither name the lock nor replace the embedded record wholesale. It imports
+// only session/domain and the fields package.
 package record
 
 import (

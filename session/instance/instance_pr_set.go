@@ -194,7 +194,7 @@ func (i *Instance) mutatePR(ref domain.PRRef, mutate func(*domain.PRView)) bool 
 // publishPRSetLocked mirrors the projection into the raw legacy fields, logs an
 // active-PR change, then unlocks and publishes the snapshot. The caller holds inst.mu.
 func publishPRSetLocked(inst *Instance, before int) {
-	if m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
+	if m, ok := domain.ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
 		inst.GitHubPRNumber, inst.GitHubPRURL, inst.GitHubPRStatusTerminal = m.Number, m.URL, m.Terminal
 	}
 	after, title := inst.GitHubPRNumber, inst.Title
@@ -208,7 +208,7 @@ func publishPRSetLocked(inst *Instance, before int) {
 
 // activePRNumber is the number the legacy scalars show now. The caller holds inst.mu.
 func activePRNumber(inst *Instance) int {
-	if m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
+	if m, ok := domain.ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
 		return m.Number
 	}
 	return inst.GitHubPRNumber
@@ -289,7 +289,7 @@ func reconcilePRMirrorLocked(inst *Instance, stored *prset.PRMirror) prset.Mirro
 		inst.mu().Unlock()
 		return prset.MirrorUnrepresentedSkipped
 	}
-	m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch)
+	m, ok := domain.ProjectLegacyPRMirror(inst.PRs, inst.Branch)
 	if !ok {
 		inst.mu().Unlock()
 		return prset.MirrorInSync

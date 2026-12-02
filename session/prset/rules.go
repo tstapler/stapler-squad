@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -40,24 +39,6 @@ func ItemPRVerdict(prs []domain.PRView) ItemVerdict {
 		return ItemVerdictDone
 	}
 	return ItemVerdictAllClosedUnmerged
-}
-
-// PRsAllTerminal reports whether every linked PR is effectively terminal. An
-// empty set is never terminal whatever the legacy number says (a legacy PR with
-// no link must not read as safe); callers that accept "no PRs at all" ask
-// HasNoPRs instead. The legacy number is part of the signature so call sites
-// pass it explicitly, but only the empty-set rule exists today.
-func PRsAllTerminal(prs []domain.PRView, _ int) bool {
-	prs = domain.DistinctPRs(prs)
-	if len(prs) == 0 {
-		return false
-	}
-	for _, v := range prs {
-		if !v.Terminal() {
-			return false
-		}
-	}
-	return true
 }
 
 // HasNoPRs is the explicit empty-set path: no links and no legacy PR number.
@@ -155,32 +136,6 @@ func LiveWorkHoldStart(prs []domain.PRView, firstObserved time.Time) time.Time {
 	return first
 }
 
-// LegacyPRMirror is the value the legacy scalar PR columns carry for a session
-// that has links: its ActivePR, and whether every linked PR is terminal.
-type LegacyPRMirror struct {
-	Number   int
-	URL      string
-	Terminal bool
-}
-
-// ProjectLegacyPRMirror derives the legacy scalars from a non-empty link set.
-// It reads no configuration, so the result is identical under every flag scope.
-func ProjectLegacyPRMirror(prs []domain.PRView, currentBranch string) (LegacyPRMirror, bool) {
-	active := domain.ActivePR(prs, currentBranch)
-	if active == nil {
-		return LegacyPRMirror{}, false
-	}
-	url := active.URL
-	if url == "" {
-		ref := github.ParsedGitHubRef{
-			Type: github.RefTypePR, Host: active.Ref.Host(),
-			Owner: active.Ref.Owner(), Repo: active.Ref.Repo(), PRNumber: active.Ref.Number(),
-		}
-		url = ref.HTMLURL()
-	}
-	return LegacyPRMirror{Number: active.Ref.Number(), URL: url, Terminal: PRsAllTerminal(prs, 0)}, true
-}
-
 // OpenPROnBranch returns the newest non-terminal PR whose head branch is branch.
 // Create-PR short-circuits only on such a PR, so a session whose PRs are all
 // terminal (or sit on other branches) may open another. An empty branch matches
@@ -196,17 +151,6 @@ func OpenPROnBranch(prs []domain.PRView, branch string) (domain.PRView, bool) {
 	return *best, true
 }
 
-// PRWebURL is the stored URL, or the canonical github.com-style URL built from the ref.
-func PRWebURL(v domain.PRView) string {
-	if v.URL != "" {
-		return v.URL
-	}
-	ref := github.ParsedGitHubRef{
-		Type: github.RefTypePR, Host: v.Ref.Host(), Owner: v.Ref.Owner(), Repo: v.Ref.Repo(), PRNumber: v.Ref.Number(),
-	}
-	return ref.HTMLURL()
-}
-
 // ExistingPRForCreate is what create-PR treats as "this branch already has a PR".
 // With links it is OpenPROnBranch; a session with no links keeps the legacy
 // single-PR scalar check, so flag-off behavior is unchanged.
@@ -214,7 +158,7 @@ func ExistingPRForCreate(snap *domain.InstanceSnapshot, branch string) (url stri
 	g := snap.GitHub
 	if len(g.PRs) > 0 {
 		v, found := OpenPROnBranch(g.PRs, branch)
-		return PRWebURL(v), v.Ref.Number(), found
+		return domain.PRWebURL(v), v.Ref.Number(), found
 	}
 	return g.GitHubPRURL, g.GitHubPRNumber, g.GitHubPRURL != ""
 }

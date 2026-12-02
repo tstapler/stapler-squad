@@ -84,7 +84,7 @@ func (h *Handler) CancelSessionCreation(
 	// Release this instance's actor from the SessionService-wide
 	// *registry.Registry -- see DeleteSession's identical comment (Epic 6.2's
 	// goleak hammer test) for why this is required: without it, a cancelled
-	// creation leaks its runActor goroutine exactly like a deleted session
+	// creation leaks its actor goroutine exactly like a deleted session
 	// did. CleanupPartialCreation above already ran synchronously (unlike
 	// DeleteSession's backgrounded version), so it's safe to release here
 	// immediately. No-op if h.d.Registry() has no entry for this ID.
