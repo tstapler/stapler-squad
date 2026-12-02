@@ -3,7 +3,12 @@ load("//tools/bzl:go_test.bzl", "go_test")
 
 go_library(
     name = "credfiles",
-    srcs = ["credfiles.go"],
+    srcs = [
+        "credfiles.go",
+        "idset_unix.go",
+        "idset_windows.go",
+        "names.go",
+    ],
     importpath = "github.com/tstapler/stapler-squad/pkg/credfiles",
     visibility = ["//visibility:public"],
 )
