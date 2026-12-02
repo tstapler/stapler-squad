@@ -34,8 +34,13 @@ const Unverified = "$unverified"
 // "..", "~", absolute paths other than /tmp) ask. What remains is an accepted limit of a
 // best-effort check: obfuscation that needs a deliberately adversarial agent, such as values
 // the shell computes from variables assigned elsewhere, transforms not listed, or other
-// environment spellings, is not chased. A bare-variable target such as $BASH_ENV, and rm,
-// are not judged.
+// environment spellings, is not chased. Also accepted: cp and mv option abbreviations such
+// as --targ=, curl -O with brace globs or -J, a lone variable as a git operand, a bare
+// unassigned variable (such as $BASH_ENV) as a write target, rm, and mv deleting a source
+// that is not judged. The driver's approval-prompt match (session/driver) relies on the Bash
+// dialog's own indentation plus the pane being in the needs-approval state; tmux renders
+// terminal control sequences before capture (not verified here), and the driver cannot
+// cross-check the pending hook approval.
 func ExtractDomainsFromCommand(command string) []string {
 	r := &reader{hosts: &hostSet{}, assigned: map[string]bool{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
@@ -242,6 +247,8 @@ type word struct {
 	ansiC   bool // contains a $'...' string, whose escapes are not decoded
 	// variable names the variable when the word is only that one plain expansion ($A, ${A}, "$A").
 	variable string
+	// plainVariables is true when the only expansions in the word are plain variables.
+	plainVariables bool
 	// tmpdirTail is the literal text after $TMPDIR when the word is $TMPDIR followed by only literal text.
 	tmpdirTail string
 }
@@ -252,6 +259,7 @@ func newWord(w *syntax.Word) word {
 	writeWord(&b, w.Parts, false, &out)
 	out.text = b.String()
 	out.variable, out.tmpdirTail = loneVariable(w.Parts)
+	out.plainVariables = onlyPlainVariables(w.Parts)
 	return out
 }
 
@@ -539,7 +547,7 @@ func (o options) with(arity int, names ...string) options {
 
 var clients = map[string]options{
 	"curl": flags("s", "S", "L", "f", "k", "v", "i", "I", "J", "O", "g", "G", "N", "#", "4", "6", "q").
-		with(0, "silent", "show-error", "location", "fail", "insecure", "verbose", "include", "head", "remote-name", "compressed", "globoff",
+		with(0, "silent", "show-error", "location", "fail", "insecure", "verbose", "include", "head", "remote-name", "remote-name-all", "compressed", "globoff",
 			"no-progress-meter", "fail-with-body", "retry-connrefused", "progress-bar", "no-buffer").
 		with(1, "o", "H", "d", "X", "A", "u", "m", "w", "D", "b", "c", "e", "F", "T", "r", "C", "y", "Y", "z", "E",
 			"output", "output-dir", "header", "data", "data-raw", "data-binary", "data-urlencode", "request", "user", "max-time",

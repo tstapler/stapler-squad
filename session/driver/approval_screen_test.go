@@ -80,6 +80,8 @@ func TestShouldApprovePrompt_should_AnswerOnlyTheReadFileScreen_When_ThePathIsIn
 		"tool line indented three spaces":           {strings.Replace(read, "\n  Read(", "\n   Read(", 1), repo, false},
 		"header indented three spaces":              {strings.Replace(read, "\n Read file", "\n   Read file", 1), repo, false},
 		"separator indented":                        {strings.Replace(read, rule, " "+rule, 1), repo, false},
+		"text above the question line":              {strings.Replace(read, ")\n\n Do you", ")\n note\n Do you", 1), repo, false},
+		"text under the header":                     {strings.Replace(read, " Read file\n\n", " Read file\n note\n", 1), repo, false},
 		"no blank line under the header":            {strings.Replace(read, " Read file\n\n", " Read file\n", 1), repo, false},
 		"no blank line under the tool line":         {strings.Replace(read, ")\n\n Do you", ")\n Do you", 1), repo, false},
 		// Text the agent printed without the dialog around it.

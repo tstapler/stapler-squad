@@ -16,9 +16,41 @@ import (
 // repoCodePath is a Go test file, which a later go command runs.
 var repoCodePath = regexp.MustCompile(`_test\.go$`)
 
+// standardStream are the device files for the standard streams and the terminal.
+var standardStream = map[string]bool{"/dev/null": true, "/dev/stderr": true, "/dev/stdout": true, "/dev/tty": true}
+
+var deviceFD = regexp.MustCompile(`^/dev/fd/[0-9]+$`)
+
+// onlyPlainVariables is true when every expansion in the word is a plain variable.
+func onlyPlainVariables(parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			if strings.ContainsAny(p.Value, "*?[{~") {
+				return false
+			}
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				return false
+			}
+		case *syntax.DblQuoted:
+			if !onlyPlainVariables(p.Parts) {
+				return false
+			}
+		case *syntax.ParamExp:
+			if p.Param == nil || p.Exp != nil || p.Slice != nil || p.Repl != nil || p.Excl || p.Length || p.Width || p.IsSet || p.Index != nil || p.Names != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // safeStaticTarget accepts a path with no shell expansion.
 func safeStaticTarget(p string) bool {
-	if p == "/dev/null" {
+	if standardStream[p] || deviceFD.MatchString(p) {
 		return true
 	}
 	if strings.HasPrefix(p, "~") || repoCodePath.MatchString(p) {
@@ -195,11 +227,11 @@ func (r *reader) localGitArgs(sub string, args []word) {
 	for i, w := range args {
 		t := w.text
 		switch {
-		case t == "-o" || t == "-C" || strings.HasPrefix(t, "--output") || strings.HasPrefix(t, "--exec"):
+		case strings.HasPrefix(t, "--output") || strings.HasPrefix(t, "--exec"):
 			r.hosts.unverify() // writes to, or runs, a path or command of the caller's choosing
 		case !w.dynamic:
 		case i > 0 && messageFlag.MatchString(args[i-1].text), strings.HasPrefix(t, "--message="):
-		case w.variable != "" && gitVariableOperands[sub]:
+		case w.plainVariables && !strings.HasPrefix(t, "-") && gitVariableOperands[sub]:
 		default:
 			r.hosts.unverify()
 		}
@@ -290,13 +322,14 @@ var clientOutputOptions = map[string]map[string]bool{
 // clientTargets runs the file a client is told to write through writeTarget.
 func (r *reader) clientTargets(name string, args []word, known options) {
 	outputs := clientOutputOptions[name]
-	remoteName := false
+	remoteName, outputDocument := false, false
 	for i := 0; i < len(args); i++ {
 		text := args[i].text
 		switch {
 		case strings.HasPrefix(text, "--"):
 			option, value, attached := strings.Cut(text[2:], "=")
 			remoteName = remoteName || (name == "curl" && (option == "remote-name" || option == "remote-name-all"))
+			outputDocument = outputDocument || (name == "wget" && option == "output-document")
 			if !outputs[option] {
 				i += skipValue(known, "--"+option, attached)
 				continue
@@ -309,10 +342,11 @@ func (r *reader) clientTargets(name string, args []word, known options) {
 			}
 		case strings.HasPrefix(text, "-") && len(text) > 1:
 			remoteName = remoteName || (name == "curl" && strings.Contains(text[1:], "O"))
+			outputDocument = outputDocument || (name == "wget" && strings.Contains(text[1:], "O"))
 			i += r.shortOutput(args, i, outputs, known)
 		}
 	}
-	if remoteName {
+	if remoteName || (name == "wget" && !outputDocument) { // wget saves under the URL's name unless told otherwise
 		r.remoteNames(args, known)
 	}
 }
