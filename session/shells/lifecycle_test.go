@@ -148,7 +148,7 @@ func (r *statusRepo) ListShellsForSession(_ context.Context, _, sessionUUID stri
 	if r.fake != nil {
 		r.commandsAtList = r.fake.commandCount()
 	}
-	r.mu.Unlock()
+	defer r.mu.Unlock()
 	if sessionUUID != r.rowsUUID {
 		return nil, nil
 	}
@@ -289,6 +289,37 @@ func TestStopAll_should_ListPersistedShellsBeforeStoppingAny(t *testing.T) {
 	view.StopAll(context.Background())
 
 	assert.Equal(t, before, repo.commandsAtList, "the listing came after tmux commands that stop shells")
+}
+
+// A RestartShell can hold spawnMu for seconds. The persisted rows are read before StopAll waits
+// for it, so a caller that gave up waiting and deleted the rows still has its shells stopped.
+func TestStopAll_should_StopTheListedShells_When_TheRowsAreGoneByTheTimeItGetsTheLock(t *testing.T) {
+	t.Parallel()
+	state, fake := newFakeTmux(t)
+	repo := &statusRepo{rowsUUID: "uuid-1", rows: []domain.ShellData{
+		{ID: "orphan", TmuxSessionName: "s_shell_orphan", Status: string(ShellStatusRunning)},
+	}}
+	view := state.View(fakeHost{title: "s", tmuxName: "s", uuid: "uuid-1"})
+	view.SetShellRepository(repo)
+	state.spawnMu.Lock() // a RestartShell in progress
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		view.StopAll(context.Background())
+	}()
+	require.Eventually(t, func() bool {
+		repo.mu.Lock()
+		defer repo.mu.Unlock()
+		return repo.listCalls == 1
+	}, 5*time.Second, time.Millisecond, "StopAll did not list the rows while waiting for the lock")
+	repo.mu.Lock()
+	repo.rows = nil // DeleteSession removed the rows
+	repo.mu.Unlock()
+	state.spawnMu.Unlock()
+	<-done
+
+	assert.True(t, fake.ran("kill-session -t s_shell_orphan"))
 }
 
 // A session re-created under the same title has its own shells; destroying the old one must not touch them.

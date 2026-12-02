@@ -1666,6 +1666,11 @@ func (i *Instance) ReopenAfterKill() (undo func()) {
 	return func() {
 		i.lifecycleMu.Lock()
 		defer i.lifecycleMu.Unlock()
+		// Nothing to put back after a Destroy that ran since, and a pane that came up before the
+		// failure is a usable session whose shells and pi status must keep working.
+		if i.destroyed.Load() || i.TmuxAlive() {
+			return
+		}
 		i.destroyed.Store(true)
 		i.Shells().Close()
 		i.piSaves.closeAndWait(0)

@@ -42,7 +42,7 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]cano
 		return nil, fmt.Errorf("no pi session ID found")
 	}
 
-	piSessionPath, found := pisession.FindSessionFile(sessionID)
+	piSessionPath, found := pisession.FindSessionFile(sessionID, inst.ActiveDir())
 	if !found {
 		return nil, fmt.Errorf("pi has no session file for session %s", sessionID)
 	}

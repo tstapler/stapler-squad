@@ -177,7 +177,7 @@ func TestFindSessionFile_should_FindTheFileInTheDefaultAgentDir(t *testing.T) {
 	want := writePiSession(t, filepath.Join(home, ".pi", "agent", "sessions"), "--home-u-proj--", "01a0c4e0-269c-77d6-98a4-1a3aa24ac7aa")
 	writePiSession(t, filepath.Join(home, ".pi", "agent", "sessions"), "--home-u-other--", "other-id")
 
-	got, found := FindSessionFile("01a0c4e0-269c-77d6-98a4-1a3aa24ac7aa")
+	got, found := FindSessionFile("01a0c4e0-269c-77d6-98a4-1a3aa24ac7aa", "")
 
 	assert.True(t, found)
 	assert.Equal(t, want, got)
@@ -189,7 +189,7 @@ func TestFindSessionFile_should_HonourTheAgentDirEnv(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
 	want := writePiSession(t, filepath.Join(agent, "sessions"), "--srv-app--", "sess-1")
 
-	got, found := FindSessionFile("sess-1")
+	got, found := FindSessionFile("sess-1", "")
 
 	assert.True(t, found)
 	assert.Equal(t, want, got)
@@ -201,10 +201,42 @@ func TestFindSessionFile_should_HonourTheSessionDirEnv(t *testing.T) {
 	path := filepath.Join(flat, "2026-09-21T16-50-19-420Z_flat-1.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}\n"), 0o644))
 
-	got, found := FindSessionFile("flat-1")
+	got, found := FindSessionFile("flat-1", "")
 
 	assert.True(t, found)
 	assert.Equal(t, path, got)
+}
+
+// `pi --session-id` looks only in the working directory's project dir, so that copy is the one
+// the session resumes; the same ID elsewhere is a different project's file.
+func TestFindSessionFile_should_PreferTheWorkingDirectorysProject(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	sessions := filepath.Join(agent, "sessions")
+	writePiSession(t, sessions, "--aaa-first--", "shared-id")
+	want := writePiSession(t, sessions, "--home-u-proj--", "shared-id")
+
+	got, found := FindSessionFile("shared-id", "/home/u/proj")
+
+	assert.True(t, found)
+	assert.Equal(t, want, got)
+}
+
+// Without a project match the newest file wins, not whichever directory sorts first.
+func TestFindSessionFile_should_TakeTheNewestMatch_When_NoProjectMatches(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	sessions := filepath.Join(agent, "sessions")
+	old := writePiSession(t, sessions, "--aaa-first--", "shared-id")
+	want := writePiSession(t, sessions, "--zzz-last--", "shared-id")
+	require.NoError(t, os.Chtimes(old, time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)))
+
+	got, found := FindSessionFile("shared-id", "/elsewhere")
+
+	assert.True(t, found)
+	assert.Equal(t, want, got)
 }
 
 func TestFindSessionFile_should_FindNothing_When_PiHasNoFileForTheID(t *testing.T) {
@@ -214,7 +246,7 @@ func TestFindSessionFile_should_FindNothing_When_PiHasNoFileForTheID(t *testing.
 	writePiSession(t, filepath.Join(agent, "sessions"), "--srv-app--", "sess-1")
 
 	for _, id := range []string{"", "sess-2", "sess-", "../sess-1", "*"} {
-		_, found := FindSessionFile(id)
+		_, found := FindSessionFile(id, "")
 		assert.False(t, found, "id %q", id)
 	}
 }

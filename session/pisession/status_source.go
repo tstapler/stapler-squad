@@ -116,7 +116,7 @@ type PiStatusSource struct {
 	// (pi without a prompt prints its header and exits), not a crash to relaunch.
 	exitedCleanly atomic.Bool
 
-	cmdMu  sync.Mutex
+	cmdMu   sync.Mutex
 	cmd     *exec.Cmd
 	stopCh  chan struct{}
 	stopped atomic.Bool

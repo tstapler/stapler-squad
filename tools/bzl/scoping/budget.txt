@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9463 imports=56
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=60 loc=15064 imports=50
+session/instance files=60 loc=15069 imports=50
 session/sshtransport files=3 loc=1153 imports=1
 session/tmux files=32 loc=9061 imports=8
 session/procbackend files=9 loc=2220 imports=10
@@ -33,14 +33,14 @@ session/sessionevents files=1 loc=85 imports=2
 session/repopath files=5 loc=1271 imports=9
 session/claudeproc files=6 loc=1204 imports=3
 session/proccontract files=5 loc=612 imports=9
-session/shells files=3 loc=957 imports=4
+session/shells files=3 loc=982 imports=4
 session/sessiongoal files=1 loc=183 imports=1
 session/display files=3 loc=294 imports=4
 session/retrypolicy files=2 loc=284 imports=4
 session/driverrun files=1 loc=200 imports=2
 session/restartguard files=1 loc=85 imports=1
 session/statusmgr files=2 loc=460 imports=4
-session/pisession files=6 loc=1299 imports=8
+session/pisession files=6 loc=1330 imports=8
 session/launch files=7 loc=1177 imports=6
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10
@@ -67,7 +67,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2080 imports=9
-server/services files=35 loc=8864 imports=104
+server/services files=35 loc=8880 imports=104
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3

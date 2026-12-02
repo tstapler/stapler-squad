@@ -14,6 +14,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -365,6 +366,24 @@ func TestStopShellsBeforeDelete_should_CloseThePersistedShells_When_TheSessionIs
 		rows, err := repo.ListShells(context.Background(), "shells-not-live")
 		return err == nil && len(rows) == 1 && rows[0].Status == string(shells.ShellStatusStopped)
 	}, 10*time.Second, 10*time.Millisecond, "the persisted shell was never marked stopped")
+}
+
+// Rebuilding the session from its stored record probes the disk and tmux; that work is inside the
+// delete budget too, so a probe that hangs cannot hold the request.
+func TestStopStoredShells_should_ReturnWithinTheBudget_When_RebuildingTheSessionHangs(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hang := func(domain.InstanceData) (*instance.Instance, error) {
+		<-release
+		return nil, errors.New("released")
+	}
+
+	start := time.Now()
+	fix.svc.stopStoredShells(domain.InstanceData{Title: "hangs"}, hang, 50*time.Millisecond)
+
+	assert.Less(t, time.Since(start), 2*time.Second)
 }
 
 func TestStopShellsBeforeDelete_should_StopALiveSessionsShells(t *testing.T) {
