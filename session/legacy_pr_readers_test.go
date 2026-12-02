@@ -29,9 +29,10 @@ var legacyPRReaders = map[string]string{
 	"server/adapters/instance_adapter.go":                       readsSnapshot,
 	"server/services/approvals/active_pr_status.go":             readsSnapshot,     // reads ActivePR first; scalars only when the session has no links
 	"session/pr_cleanup_gate.go":                                readsInstanceData, // OwnPRsBlockReason (shared with the retention sweeper) reads the link rows; the scalar only decides the no-link and unrepresented cases
-	"session/instance/instance_pr_edit.go":                      readsSnapshot,     // persists the mirror projected from the set
+	"session/prset/edit.go":                                     readsSnapshot,     // persists the mirror projected from the set
+	"session/prset/persist.go":                                  readsSnapshot,     // writes the snapshot's mirror; the scalars follow the active PR
 	"session/pr_legacy_safe.go":                                 readsInstanceData, // the shared rule for a legacy number with no link
-	"session/instance/pr_set_rules.go":                          readsSnapshot,     // ExistingPRForCreate reads the set; scalars only for a link-less session
+	"session/prset/rules.go":                                    readsSnapshot,     // ExistingPRForCreate reads the set; scalars only for a link-less session
 	"server/pr_annotations.go":                                  readsSnapshot,
 	"server/prwatchhost/sessions.go":                            readsSnapshot,
 	"server/reviewqueue/review_queue_manager.go":                readsSnapshot,

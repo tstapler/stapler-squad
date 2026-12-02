@@ -1,12 +1,12 @@
 package instance
 
 import (
-	"context"
 	"errors"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // instance_pr_set.go holds the actor setters for a session's linked pull
@@ -17,54 +17,6 @@ import (
 // from here (invariant I1); ApplyPRUpdate and MarkPRTerminal only mirror an
 // observation the poller already wrote to the state row.
 
-// PRMirror is the legacy scalar PR columns on the session row.
-type PRMirror struct {
-	URL      string
-	Number   int
-	Terminal bool
-}
-
-func prMirrorOf(g domain.GitHubIntegration) PRMirror {
-	return PRMirror{URL: g.GitHubPRURL, Number: g.GitHubPRNumber, Terminal: g.GitHubPRStatusTerminal}
-}
-
-// prSetPersister is the storage seam AttachPR persists through; *Storage is the
-// only implementation.
-type PrSetPersister interface {
-	AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror PRMirror) (domain.PRLinkResult, error)
-	UpdateGitHubPRStatusTerminal(title string, terminal bool) error
-	PersistPRMirror(sessionUUID, url string, number int, terminal bool) error
-}
-
-// SetPRPersister injects the storage backend AttachPR persists through.
-func (i *Instance) SetPRPersister(p PrSetPersister) {
-	i.prPersistMu.Lock()
-	i.prPersister = p
-	i.prPersistMu.Unlock()
-}
-
-// PRPersistPending reports that a PR set change has not reached the database; the
-// next full save writes it.
-func (i *Instance) PRPersistPending() bool { return i.prPersistPending.Load() }
-
-// LockPRPersist takes the per-session PR persist lock and returns its unlock, so
-// Storage can snapshot and write an instance without an AttachPR persist landing
-// an older mirror in between.
-func (i *Instance) LockPRPersist() (unlock func()) {
-	i.prPersistMu.Lock()
-	return i.prPersistMu.Unlock
-}
-
-// MarkPRPersisted clears the pending PR-persist and terminal-clear marks after a
-// full save wrote them. Call it while holding LockPRPersist.
-func (i *Instance) MarkPRPersisted() {
-	i.ClearPRPersistPending()
-	i.terminalClearPending.Store(false)
-}
-
-// ClearPRPersistPending drops the pending-PR-persist mark once Storage has written it.
-func (i *Instance) ClearPRPersistPending() { i.prPersistPending.Store(false) }
-
 // AttachPR upserts ref into the session's PR set. It is idempotent per ref, takes
 // the role from AssignRole, and returns ErrNoSessionUUID (changing nothing) for a
 // session without a uuid so the caller can use the legacy scalar path. The
@@ -72,7 +24,7 @@ func (i *Instance) ClearPRPersistPending() { i.prPersistPending.Store(false) }
 // row only marks the set pending for the next full save.
 func (i *Instance) AttachPR(ref domain.PRRef, source domain.AttachSource, initial domain.PRInitial) error {
 	if ref.IsZero() {
-		return ErrZeroPRRef
+		return prset.ErrZeroPRRef
 	}
 	out, err := sendSyncValue(i, func(s *instanceState) (attachOutcome, error) {
 		view, added, err := attachPRLocked(s.inst, ref, source, initial)
@@ -81,7 +33,7 @@ func (i *Instance) AttachPR(ref domain.PRRef, source domain.AttachSource, initia
 	if err != nil || !out.added {
 		return err
 	}
-	i.persistPRAttach(out.view)
+	i.PRTracker().PersistAttach(out.view)
 	log.Info("session pr attached", "session", i.Snapshot().Title, "pr", ref.String(), "role", out.view.Role, "source", source)
 	return nil
 }
@@ -98,7 +50,7 @@ func attachPRLocked(inst *Instance, ref domain.PRRef, source domain.AttachSource
 		inst.mu.Unlock()
 		return domain.PRView{}, false, domain.ErrNoSessionUUID
 	}
-	if existing, ok := FindPR(inst.PRs, ref); ok {
+	if existing, ok := prset.FindPR(inst.PRs, ref); ok {
 		inst.mu.Unlock()
 		return existing, false, nil
 	}
@@ -115,7 +67,7 @@ func attachPRLocked(inst *Instance, ref domain.PRRef, source domain.AttachSource
 	}
 	inst.PRs = append(inst.PRs, view)
 	inst.HasPRLinks = true
-	prMetrics.observeSessionPRCount(len(inst.PRs))
+	prset.ObserveSessionPRCount(len(inst.PRs))
 	if inst.LegacyPRUnrepresented && inst.GitHubPRNumber == ref.Number() {
 		inst.LegacyPRUnrepresented = false
 	}
@@ -158,7 +110,7 @@ func applyUpdateToView(v *domain.PRView, u PRStatusUpdate) {
 // The caller holds inst.mu.
 func applyLegacyUpdateToActivePR(inst *Instance, u PRStatusUpdate) {
 	if active := domain.ActivePR(inst.PRs, inst.Branch); active != nil {
-		if idx := indexOfPR(inst.PRs, active.Ref); idx >= 0 {
+		if idx := prset.IndexOfPR(inst.PRs, active.Ref); idx >= 0 {
 			applyUpdateToView(&inst.PRs[idx], u)
 		}
 	}
@@ -177,7 +129,7 @@ func (i *Instance) PinPR(ref domain.PRRef, pinned bool) bool {
 	found, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
 		inst := s.inst
 		inst.mu.Lock()
-		if indexOfPR(inst.PRs, ref) < 0 {
+		if prset.IndexOfPR(inst.PRs, ref) < 0 {
 			inst.mu.Unlock()
 			return false, nil
 		}
@@ -203,7 +155,7 @@ func (i *Instance) DetachPR(ref domain.PRRef) bool {
 
 func detachPRLocked(inst *Instance, ref domain.PRRef) bool {
 	inst.mu.Lock()
-	idx := indexOfPR(inst.PRs, ref)
+	idx := prset.IndexOfPR(inst.PRs, ref)
 	if idx < 0 {
 		inst.mu.Unlock()
 		return false
@@ -226,7 +178,7 @@ func (i *Instance) mutatePR(ref domain.PRRef, mutate func(*domain.PRView)) bool 
 	found, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
 		inst := s.inst
 		inst.mu.Lock()
-		idx := indexOfPR(inst.PRs, ref)
+		idx := prset.IndexOfPR(inst.PRs, ref)
 		if idx < 0 {
 			inst.mu.Unlock()
 			return false, nil
@@ -242,7 +194,7 @@ func (i *Instance) mutatePR(ref domain.PRRef, mutate func(*domain.PRView)) bool 
 // publishPRSetLocked mirrors the projection into the raw legacy fields, logs an
 // active-PR change, then unlocks and publishes the snapshot. The caller holds inst.mu.
 func publishPRSetLocked(inst *Instance, before int) {
-	if m, ok := ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
+	if m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
 		inst.GitHubPRNumber, inst.GitHubPRURL, inst.GitHubPRStatusTerminal = m.Number, m.URL, m.Terminal
 	}
 	after, title := inst.GitHubPRNumber, inst.Title
@@ -256,68 +208,10 @@ func publishPRSetLocked(inst *Instance, before int) {
 
 // activePRNumber is the number the legacy scalars show now. The caller holds inst.mu.
 func activePRNumber(inst *Instance) int {
-	if m, ok := ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
+	if m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch); ok {
 		return m.Number
 	}
 	return inst.GitHubPRNumber
-}
-
-func indexOfPR(prs []domain.PRView, ref domain.PRRef) int {
-	for idx := range prs {
-		if prs[idx].Ref == ref {
-			return idx
-		}
-	}
-	return -1
-}
-
-func FindPR(prs []domain.PRView, ref domain.PRRef) (domain.PRView, bool) {
-	if idx := indexOfPR(prs, ref); idx >= 0 {
-		return prs[idx], true
-	}
-	return domain.PRView{}, false
-}
-
-// persistPRAttach writes the new link and the mirror in one repository
-// transaction. Persists of one session are serialized and read Snapshot() inside
-// the lock, so a slower writer can never land an older mirror after a newer one.
-// Crash-loss window: between the actor call returning and this commit the link
-// exists only in memory; the next full save re-writes it (prPersistPending).
-func (i *Instance) persistPRAttach(view domain.PRView) {
-	i.prPersistMu.Lock()
-	defer i.prPersistMu.Unlock()
-	if i.prPersister == nil {
-		i.prPersistPending.Store(true)
-		return
-	}
-	snap := i.Snapshot()
-	link := domain.PRLink{Role: view.Role, Source: view.AttachSource, AttachedAt: view.AttachedAt, Initial: PrInitialOf(view)}
-	res, err := i.prPersister.AttachSessionPR(context.Background(), snap.UUID, view.Ref, link, prMirrorOf(snap.GitHub))
-	switch {
-	case err == nil && res.Tombstoned:
-		_ = i.sendSyncErr(func(s *instanceState) error { detachPRLocked(s.inst, view.Ref); return nil })
-		log.Info("attach skipped: PR was detached earlier", "session", snap.Title, "pr", view.Ref.String())
-		// The tombstoned attach wrote no mirror, but the detach may have changed the
-		// in-memory scalars (down to zero); the stored columns must follow.
-		g := i.Snapshot().GitHub
-		if perr := i.prPersister.PersistPRMirror(snap.UUID, g.GitHubPRURL, g.GitHubPRNumber, g.GitHubPRStatusTerminal); perr != nil {
-			i.prPersistPending.Store(true)
-			log.Warn("persist mirror after tombstoned attach failed", "session", snap.Title, "err", perr)
-		}
-	case err == nil:
-	case errors.Is(err, domain.ErrSessionNotPersisted):
-		i.prPersistPending.Store(true)
-	default:
-		i.prPersistPending.Store(true)
-		log.Warn("persist PR link failed; the next save retries", "session", snap.Title, "pr", view.Ref.String(), "err", err)
-	}
-}
-
-func PrInitialOf(v domain.PRView) domain.PRInitial {
-	return domain.PRInitial{
-		State: v.State, Terminal: v.StoredTerminal, URL: v.URL, Title: v.Title,
-		HeadBranch: v.HeadBranch, BaseBranch: v.BaseBranch, IsDraft: v.IsDraft,
-	}
 }
 
 // attachLegacyPR routes a legacy scalar write through AttachPR and reports
@@ -369,39 +263,8 @@ func (i *Instance) AttachScannedPR(prURL string, number int) {
 		return changed, nil
 	})
 	if changed {
-		i.persistTerminalClear()
+		i.PRTracker().PersistTerminalClear()
 	}
-}
-
-// persistTerminalClear writes terminal=false to the session row at once (title
-// keyed, so it works without a uuid or a link). When that is not possible the
-// terminalClearPending bit makes the next full save write it.
-func (i *Instance) persistTerminalClear() {
-	i.prPersistMu.Lock()
-	defer i.prPersistMu.Unlock()
-	if i.prPersister == nil {
-		i.terminalClearPending.Store(true)
-		return
-	}
-	title := i.Snapshot().Title
-	if err := i.prPersister.UpdateGitHubPRStatusTerminal(title, false); err != nil {
-		i.terminalClearPending.Store(true)
-		log.Warn("clear stored PR terminal flag failed; the next save retries", "session", title, "err", err)
-	}
-}
-
-// mirrorOutcome is the result of reconciling one session's legacy PR scalars.
-type mirrorOutcome int
-
-const (
-	MirrorInSync mirrorOutcome = iota
-	MirrorCorrected
-	MirrorUnrepresentedSkipped
-)
-
-// prMirrorPersister is the storage seam the reconciler persists through.
-type PrMirrorPersister interface {
-	PersistPRMirror(sessionUUID, url string, number int, terminal bool) error
 }
 
 // ReconcilePRMirror makes the legacy scalars equal the ActivePR projection. The
@@ -410,32 +273,32 @@ type PrMirrorPersister interface {
 // projection, or, without a stored value, when the in-memory fields did. A session
 // whose legacy number is unrepresented and untombstoned is left alone (counted by
 // the caller). A stored URL that is merely empty is not drift.
-func (i *Instance) ReconcilePRMirror(stored *PRMirror, p PrMirrorPersister) mirrorOutcome {
-	out, _ := sendSyncValue(i, func(s *instanceState) (mirrorOutcome, error) {
+func (i *Instance) ReconcilePRMirror(stored *prset.PRMirror, p prset.PrMirrorPersister) prset.MirrorOutcome {
+	out, _ := sendSyncValue(i, func(s *instanceState) (prset.MirrorOutcome, error) {
 		return reconcilePRMirrorLocked(s.inst, stored), nil
 	})
-	if out == MirrorCorrected {
-		i.persistPRMirrorFromSnapshot(p)
+	if out == prset.MirrorCorrected {
+		i.PRTracker().PersistMirrorFromSnapshot(p)
 	}
 	return out
 }
 
-func reconcilePRMirrorLocked(inst *Instance, stored *PRMirror) mirrorOutcome {
+func reconcilePRMirrorLocked(inst *Instance, stored *prset.PRMirror) prset.MirrorOutcome {
 	inst.mu.Lock()
 	if inst.LegacyPRUnrepresented && inst.GitHubPRNumber > 0 {
 		inst.mu.Unlock()
-		return MirrorUnrepresentedSkipped
+		return prset.MirrorUnrepresentedSkipped
 	}
-	m, ok := ProjectLegacyPRMirror(inst.PRs, inst.Branch)
+	m, ok := prset.ProjectLegacyPRMirror(inst.PRs, inst.Branch)
 	if !ok {
 		inst.mu.Unlock()
-		return MirrorInSync
+		return prset.MirrorInSync
 	}
-	want := PRMirror{URL: m.URL, Number: m.Number, Terminal: m.Terminal}
-	rawDrift := (PRMirror{URL: inst.GitHubPRURL, Number: inst.GitHubPRNumber, Terminal: inst.GitHubPRStatusTerminal}) != want
+	want := prset.PRMirror{URL: m.URL, Number: m.Number, Terminal: m.Terminal}
+	rawDrift := (prset.PRMirror{URL: inst.GitHubPRURL, Number: inst.GitHubPRNumber, Terminal: inst.GitHubPRStatusTerminal}) != want
 	drift := rawDrift
 	if stored != nil {
-		drift = mirrorDiffers(*stored, want)
+		drift = prset.MirrorDiffers(*stored, want)
 	}
 	if rawDrift {
 		publishPRSetLocked(inst, inst.GitHubPRNumber)
@@ -443,30 +306,7 @@ func reconcilePRMirrorLocked(inst *Instance, stored *PRMirror) mirrorOutcome {
 		inst.mu.Unlock()
 	}
 	if drift {
-		return MirrorCorrected
+		return prset.MirrorCorrected
 	}
-	return MirrorInSync
-}
-
-func mirrorDiffers(stored, want PRMirror) bool {
-	if stored.Number != want.Number || stored.Terminal != want.Terminal {
-		return true
-	}
-	return stored.URL != "" && stored.URL != want.URL
-}
-
-// persistPRMirrorFromSnapshot writes the snapshot's legacy scalars, serialized with
-// AttachPR's persist so an older mirror never lands after a newer one.
-func (i *Instance) persistPRMirrorFromSnapshot(p PrMirrorPersister) {
-	i.prPersistMu.Lock()
-	defer i.prPersistMu.Unlock()
-	snap := i.Snapshot()
-	if snap.UUID == "" {
-		return
-	}
-	g := snap.GitHub
-	err := p.PersistPRMirror(snap.UUID, g.GitHubPRURL, g.GitHubPRNumber, g.GitHubPRStatusTerminal)
-	if err != nil && !errors.Is(err, domain.ErrSessionNotPersisted) {
-		log.Warn("persist reconciled PR mirror failed; the next pass retries", "session", snap.Title, "err", err)
-	}
+	return prset.MirrorInSync
 }

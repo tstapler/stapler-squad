@@ -12,17 +12,18 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 type fakeStore struct {
 	lists   atomic.Int64
 	listErr error
-	stored  map[string]instance.PRMirror
+	stored  map[string]prset.PRMirror
 }
 
 func (f *fakeStore) PersistPRMirror(string, string, int, bool) error { return nil }
 
-func (f *fakeStore) ListPRMirrors(context.Context) (map[string]instance.PRMirror, error) {
+func (f *fakeStore) ListPRMirrors(context.Context) (map[string]prset.PRMirror, error) {
 	f.lists.Add(1)
 	return f.stored, f.listErr
 }
@@ -104,7 +105,7 @@ func inSyncInstance(t *testing.T, uuid string) *instance.Instance {
 
 func TestReconciler_RunOnce_should_IgnoreStoredColumns_When_ReadFailedEvenIfMapIsNonEmpty(t *testing.T) {
 	inst := inSyncInstance(t, "u-sync")
-	wrong := map[string]instance.PRMirror{"u-sync": {Number: 99, URL: "https://github.com/acme/app/pull/99"}}
+	wrong := map[string]prset.PRMirror{"u-sync": {Number: 99, URL: "https://github.com/acme/app/pull/99"}}
 	before := DriftCorrected()
 
 	corrected, skipped := NewReconciler(func() []*instance.Instance { return []*instance.Instance{inst} },
@@ -117,7 +118,7 @@ func TestReconciler_RunOnce_should_IgnoreStoredColumns_When_ReadFailedEvenIfMapI
 
 func TestReconciler_RunOnce_should_CorrectAndPersist_When_StoredColumnsDifferFromProjection(t *testing.T) {
 	inst := inSyncInstance(t, "u-drift")
-	store := &fakeStore{stored: map[string]instance.PRMirror{"u-drift": {Number: 99, URL: "https://github.com/acme/app/pull/99"}}}
+	store := &fakeStore{stored: map[string]prset.PRMirror{"u-drift": {Number: 99, URL: "https://github.com/acme/app/pull/99"}}}
 	before := DriftCorrected()
 
 	corrected, _ := NewReconciler(func() []*instance.Instance { return []*instance.Instance{inst} }, store).RunOnce(context.Background())

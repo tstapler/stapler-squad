@@ -168,7 +168,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 		PRs:                    snap.GitHub.PRs,
 		LegacyPRUnrepresented:  snap.GitHub.LegacyPRUnrepresented,
 		HasPRLinks:             snap.GitHub.HasPRLinks,
-		TerminalClearPending:   i.terminalClearPending.Load(),
+		TerminalClearPending:   i.prState.TerminalClearPending(),
 		// Crew autonomy mode
 		AutonomousMode: snap.Autonomous.AutonomousMode,
 		// Checkpoint metadata

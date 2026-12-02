@@ -9,9 +9,11 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -24,7 +26,7 @@ func TestScanAndLinkPRURL_ShouldAttachAndClearTerminal_WhenNumberChanges(t *test
 	t.Run("session with a uuid attaches #12 as push_scan beside #11 and mirrors terminal=false", func(t *testing.T) {
 		inst := newPRTestInstance(t)
 		fake := &fakePRPersister{}
-		inst.SetPRPersister(fake)
+		inst.PRTracker().SetPersister(fake)
 		require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 11), domain.AttachSourceBranchDiscovery,
 			domain.PRInitial{State: domain.PRStateMerged, Terminal: true}))
 		require.True(t, inst.Snapshot().GitHub.GitHubPRStatusTerminal)
@@ -45,7 +47,7 @@ func TestScanAndLinkPRURL_ShouldAttachAndClearTerminal_WhenNumberChanges(t *test
 	t.Run("session without a uuid clears the stored flag at once through the title-keyed write", func(t *testing.T) {
 		inst := legacyOnlyScanInstance(t)
 		fake := &fakePRPersister{}
-		inst.SetPRPersister(fake)
+		inst.PRTracker().SetPersister(fake)
 
 		scanAndLinkPRURL(inst, true, scannedPRURLs{}, nil, pushLine12)
 
@@ -61,7 +63,7 @@ func TestScanAndLinkPRURL_ShouldAttachAndClearTerminal_WhenNumberChanges(t *test
 
 	t.Run("a failed immediate clear leaves terminalClearPending for the next full save", func(t *testing.T) {
 		inst := legacyOnlyScanInstance(t)
-		inst.SetPRPersister(&fakePRPersister{terminalErr: errors.New("database is locked")})
+		inst.PRTracker().SetPersister(&fakePRPersister{terminalErr: errors.New("database is locked")})
 
 		scanAndLinkPRURL(inst, true, scannedPRURLs{}, nil, pushLine12)
 
@@ -121,7 +123,7 @@ func TestScanAndLinkPRURL_ShouldAttachEachURLOnce_WhenTicksRepeatAndSecondURLApp
 	t.Parallel()
 	inst := newPRTestInstance(t)
 	fake := &fakePRPersister{}
-	inst.SetPRPersister(fake)
+	inst.PRTracker().SetPersister(fake)
 	seen := scannedPRURLs{}
 
 	scanAndLinkPRURL(inst, true, seen, nil, pushLine12)
@@ -138,7 +140,7 @@ func TestScanAndLinkPRURL_ShouldAttachEachURLOnce_WhenTicksRepeatAndSecondURLApp
 func TestScanAndLinkPRURL_ShouldUseCanonicalIdentity_WhenURLCasingDiffers(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 
 	scanAndLinkPRURL(inst, true, scannedPRURLs{}, nil, "remote: https://github.com/Acme/App/pull/12\n")
 	assert.Equal(t, 1, countLinks(t, storage, inst.UUID))
@@ -149,7 +151,7 @@ func TestScanAndLinkPRURL_ShouldUseCanonicalIdentity_WhenURLCasingDiffers(t *tes
 func TestScanAndLinkPRURL_ShouldSkipTombstonedRef_WhenOwnerDetachedItBefore(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	ctx := context.Background()
 	owner := domain.SessionPROwner(inst.UUID)
 	_, err := storage.Repo.UpsertSessionPR(ctx, owner, fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.PRLink{Source: domain.AttachSourceManual})
@@ -182,10 +184,10 @@ func TestScanAndLinkPRURL_ShouldReloadTerminalFalse_WhenSessionHasNoLink(t *test
 	t.Parallel()
 	for _, tt := range []struct {
 		name    string
-		persist func(*session.Storage) instance.PrSetPersister
+		persist func(*session.Storage) prset.PrSetPersister
 	}{
-		{"immediate write", func(s *session.Storage) instance.PrSetPersister { return s }},
-		{"retried by the next full save", func(s *session.Storage) instance.PrSetPersister { return &failingTerminalPersister{Storage: s} }},
+		{"immediate write", func(s *session.Storage) prset.PrSetPersister { return s }},
+		{"retried by the next full save", func(s *session.Storage) prset.PrSetPersister { return &failingTerminalPersister{Storage: s} }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			storage := createTestStorage(t)
@@ -196,7 +198,7 @@ func TestScanAndLinkPRURL_ShouldReloadTerminalFalse_WhenSessionHasNoLink(t *test
 			require.Len(t, loaded, 1)
 			inst := loaded[0]
 			require.True(t, inst.Snapshot().GitHub.GitHubPRStatusTerminal)
-			inst.SetPRPersister(tt.persist(storage))
+			inst.PRTracker().SetPersister(tt.persist(storage))
 
 			scanAndLinkPRURL(inst, true, scannedPRURLs{}, nil, pushLine12)
 			require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))

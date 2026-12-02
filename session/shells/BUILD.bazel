@@ -33,9 +33,11 @@ go_test(
         "lifecycle_test.go",
         "main_test.go",
         "shells_test.go",
+        "workdir_test.go",
     ],
     embed = [":shells"],
     deps = [
+        "//executor/safeexec",
         "//session/domain",
         "//session/internal/sessiontest",
         "@com_github_creack_pty//:pty",

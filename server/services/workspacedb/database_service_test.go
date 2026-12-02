@@ -99,7 +99,7 @@ func TestSwitchDatabase_NonExistentDir(t *testing.T) {
 
 	homeDir, err := os.UserHomeDir()
 	require.NoError(t, err)
-	nonExistent := filepath.Join(homeDir, ".stapler-squad", "non-existent-workspace-xyz")
+	nonExistent := filepath.Join(homeDir, ".stapler-squad", "workspaces", "non-existent-workspace-xyz")
 
 	_, switchErr := svc.SwitchDatabase(context.Background(), connect.NewRequest(&sessionv1.SwitchDatabaseRequest{
 		ConfigDir: nonExistent,
@@ -157,7 +157,7 @@ func TestMergeDatabase_SourceDBNotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	// Create a real dir under the base dir that has no sessions.db file.
-	sourceDir := filepath.Join(homeDir, ".stapler-squad", "test-merge-no-db-xyz")
+	sourceDir := filepath.Join(homeDir, ".stapler-squad", "workspaces", "test-merge-no-db-xyz")
 	require.NoError(t, os.MkdirAll(sourceDir, 0755))
 	t.Cleanup(func() { os.RemoveAll(sourceDir) })
 

@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
 
@@ -39,7 +40,7 @@ type Store interface {
 	HydrateSessionPRs(ctx context.Context, rows []domain.InstanceData)
 	ShellRepository() shells.ShellRepository
 	InitialPromptRepository() instance.InitialPromptRepository
-	instance.PrSetPersister
+	prset.PrSetPersister
 }
 
 type registryEntry struct {
@@ -340,6 +341,6 @@ func newLiveInstance(data domain.InstanceData, storage Store) (*instance.LiveIns
 	// Inject shell repository so shell operations can persist to the DB.
 	inst.Shells().SetShellRepository(storage.ShellRepository())
 	inst.SetInitialPromptRepository(storage.InitialPromptRepository())
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	return instance.NewLiveInstance(inst), nil
 }

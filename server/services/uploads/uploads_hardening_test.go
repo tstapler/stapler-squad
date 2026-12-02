@@ -51,12 +51,15 @@ func TestRejectionBodiesAreSingleMessages(t *testing.T) {
 
 func TestSessionImageUpload_NoPathAndMissingDir_SingleMessage(t *testing.T) {
 	t.Parallel()
-	store, dir := fixtureStore(t)
+	store, _ := fixtureStore(t)
 	store.instances[0].Path = ""
 	rr := httptest.NewRecorder()
 	NewSessionImageUploadHandler(store, nil).HandleUpload(rr, buildUploadRequest(t, "session-123", "a.jpg", jpegMagic()))
 	assertBody(t, rr, http.StatusUnprocessableEntity, "session has no working directory\n")
 
+	// A second store: the handler reads the instance's published snapshot, so a field
+	// poked after the first read would not be seen.
+	store, dir := fixtureStore(t)
 	store.instances[0].Path = filepath.Join(dir, "gone")
 	rr = httptest.NewRecorder()
 	NewSessionImageUploadHandler(store, nil).HandleUpload(rr, buildUploadRequest(t, "session-123", "a.jpg", jpegMagic()))

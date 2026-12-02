@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -18,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/unfinished"
 )
 
@@ -165,7 +167,7 @@ func (s *PRCreationService) DraftPullRequest(
 	}
 
 	// Existing-PR short-circuit (AC4): skip all diff/draft work below entirely.
-	if existingURL, existingNumber, found := instance.ExistingPRForCreate(inst.Snapshot(), wt.GetBranchName()); found {
+	if existingURL, existingNumber, found := prset.ExistingPRForCreate(inst.Snapshot(), wt.GetBranchName()); found {
 		// #nosec G115 -- existingNumber is a GitHub PR number, far below int32 range.
 		return connect.NewResponse(&sessionv1.DraftPullRequestResponse{
 			ExistingPrUrl:    existingURL,
@@ -275,7 +277,7 @@ func (s *PRCreationService) CreatePullRequest(
 	// PR at the gh/findExistingPR level when it does run, but from this
 	// handler's perspective that's still a "create" attempt, not a cache hit,
 	// so don't expect perfect create-vs-reuse fidelity from a single gh race.
-	prURL, prNumber, alreadyExisted := instance.ExistingPRForCreate(inst.Snapshot(), wt.GetBranchName())
+	prURL, prNumber, alreadyExisted := prset.ExistingPRForCreate(inst.Snapshot(), wt.GetBranchName())
 	if alreadyExisted && prNumber <= 0 {
 		alreadyExisted = false
 	}

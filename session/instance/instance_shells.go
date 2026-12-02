@@ -56,7 +56,7 @@ type shellHost struct{ i *Instance }
 
 func (h shellHost) Title() string            { return h.i.Snapshot().Title }
 func (h shellHost) SessionUUID() string      { return h.i.Snapshot().UUID }
-func (h shellHost) Path() string             { return h.i.Snapshot().Path }
+func (h shellHost) ActiveDir() string        { return h.i.Workspace().ActiveDir }
 func (h shellHost) WorkingDir() string       { return h.i.Snapshot().WorkingDir }
 func (h shellHost) TmuxServerSocket() string { return h.i.Snapshot().TmuxServerSocket }
 func (h shellHost) TmuxSessionName() string  { return h.i.GetTmuxSessionName() }

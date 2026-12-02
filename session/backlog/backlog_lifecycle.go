@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
@@ -1753,7 +1754,7 @@ func (l *BacklogLifecycleListener) otherPRsHoldItem(ctx context.Context, er *ses
 	if err != nil {
 		return true, "pr set unreadable: " + err.Error()
 	}
-	if instance.ItemPRVerdict(prs) == instance.ItemVerdictOpen {
+	if prset.ItemPRVerdict(prs) == prset.ItemVerdictOpen {
 		return true, "verdict open"
 	}
 	return false, ""
@@ -1766,7 +1767,7 @@ func (l *BacklogLifecycleListener) liveHoldFromRows(ctx context.Context, er *ses
 		return false
 	}
 	prs, err := er.ItemPRsByID(ctx, itemID)
-	if err != nil || instance.ItemPRVerdict(prs) != instance.ItemVerdictDone {
+	if err != nil || prset.ItemPRVerdict(prs) != prset.ItemVerdictDone {
 		return false
 	}
 	return l.holdMergedItemForLiveWork(ctx, er, itemID, title)

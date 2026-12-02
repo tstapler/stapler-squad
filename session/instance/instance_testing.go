@@ -221,7 +221,7 @@ func (i *Instance) InitTmuxSessionForTest() { i.initTmuxSession() }
 func (i *Instance) InitTagManagerForTest() { i.tagManager = NewTagManager(&i.Tags) }
 
 // SetPRPersistPendingForTest marks a PR set change as awaiting the next full save.
-func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prPersistPending.Store(v) }
+func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prState.SetPersistPendingForTest(v) }
 
 // SetDestroyedForTest sets the destroyed flag without running Destroy.
 func (i *Instance) SetDestroyedForTest(v bool) { i.destroyed.Store(v) }
@@ -270,7 +270,9 @@ func (i *Instance) StartHotAttachForTest() error { return i.startHotAttach() }
 func (i *Instance) HotAttachingForTest() bool { return i.hotAttaching.Load() }
 
 // ResolvePRForTest resolves ref (nil for the active PR) the way the PR actions do.
-func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { return i.resolvePR(ref) }
+func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) {
+	return i.PRTracker().ResolveTarget(ref)
+}
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
 func (l *LiveInstance) CancelForTest() { l.cancel() }
