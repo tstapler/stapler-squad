@@ -327,6 +327,9 @@ func FindSessionFile(id, cwd string) (string, bool) {
 			continue
 		}
 		for _, match := range matches {
+			if !isSessionFileOf(match, id) {
+				continue
+			}
 			if projectDir != "" && filepath.Base(filepath.Dir(match)) == projectDir {
 				return match, true
 			}
@@ -336,6 +339,13 @@ func FindSessionFile(id, cwd string) (string, bool) {
 		}
 	}
 	return best, best != ""
+}
+
+// isSessionFileOf reports whether path is named <timestamp>_<id>.jsonl. The timestamp has no
+// underscore, so the first one splits it from the ID; a longer ID ending in "_<id>" is not a match.
+func isSessionFileOf(path, id string) bool {
+	_, rest, ok := strings.Cut(strings.TrimSuffix(filepath.Base(path), ".jsonl"), "_")
+	return ok && rest == id
 }
 
 // projectDirName is the directory pi keeps cwd's sessions in (session-manager's safePath):

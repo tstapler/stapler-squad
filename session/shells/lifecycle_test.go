@@ -291,6 +291,19 @@ func TestStopAll_should_ListPersistedShellsBeforeStoppingAny(t *testing.T) {
 	assert.Equal(t, before, repo.commandsAtList, "the listing came after tmux commands that stop shells")
 }
 
+// RestartShell holds spawnMu while it waits for the old watcher, and StopAll waits for spawnMu
+// inside Destroy's 5s chain budget, so that wait must stay well below it.
+func TestWaitForWatcher_should_GiveUpAtItsBound(t *testing.T) {
+	t.Parallel()
+	never := make(chan struct{})
+
+	start := time.Now()
+	waitForWatcher("sh", never, 20*time.Millisecond)
+
+	assert.Less(t, time.Since(start), time.Second)
+	assert.Less(t, restartWatcherWait, 5*time.Second, "RestartShell's wait must fit inside Destroy's 5s budget")
+}
+
 // A RestartShell can hold spawnMu for seconds. The persisted rows are read before StopAll waits
 // for it, so a caller that gave up waiting and deleted the rows still has its shells stopped.
 func TestStopAll_should_StopTheListedShells_When_TheRowsAreGoneByTheTimeItGetsTheLock(t *testing.T) {

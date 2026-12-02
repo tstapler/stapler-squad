@@ -177,3 +177,48 @@ func TestReopenAfterKill_should_RefuseWhileADestroyIsRunning(t *testing.T) {
 
 	assert.True(t, inst.IsDestroyed(), "the destroy is still in flight")
 }
+
+// A record Kill kept is revived by RecoverFromStopped (wake revive, the driver, HotRestoreIfLive)
+// and by the resume entry points; each reopens what Destroy refused, or the revived session has
+// no controller, pi status source or shells.
+func TestRevival_should_ReopenAKilledRecord(t *testing.T) {
+	t.Parallel()
+	revivals := map[string]struct {
+		status domain.Status
+		revive func(*Instance)
+	}{
+		"RecoverFromStopped": {domain.Stopped, func(i *Instance) { i.RecoverFromStopped() }},
+		"ResumeFromCrash":    {domain.Crashed, func(i *Instance) { _ = i.ResumeFromCrash(context.Background()) }},
+		"ResumeFromHibernation": {domain.Hibernated, func(i *Instance) {
+			_ = i.ResumeFromHibernation(context.Background())
+		}},
+	}
+	for name, tc := range revivals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := &Instance{Title: "revive-" + name, Status: tc.status}
+			inst.started.Store(true)
+			FinishInstanceConstruction(inst)
+			require.NoError(t, inst.Destroy())
+			require.True(t, inst.IsDestroyed())
+
+			tc.revive(inst)
+
+			assert.False(t, inst.IsDestroyed(), "the revived record still refuses its controller, pi status and shells")
+		})
+	}
+}
+
+// An archived record was retired on purpose; reviving machinery must not undo Destroy's refusals.
+func TestRecoverFromStopped_should_NotReopenAnArchivedRecord(t *testing.T) {
+	t.Parallel()
+	inst := &Instance{Title: "revive-archived", Status: domain.Stopped}
+	inst.started.Store(true)
+	FinishInstanceConstruction(inst)
+	require.NoError(t, inst.Destroy())
+	inst.SetArchivedAt(ptrTime(time.Now()))
+
+	inst.RecoverFromStopped()
+
+	assert.True(t, inst.IsDestroyed())
+}

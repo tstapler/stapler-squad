@@ -109,6 +109,7 @@ func (i *Instance) ResumeFromHibernation(ctx context.Context) error {
 		if s.inst.ArchivedAt != nil || s.inst.liveStatus() != domain.Hibernated {
 			return fmt.Errorf("session is not an unarchived hibernated session")
 		}
+		s.inst.reopenForRevival()
 		return transitionToLocked(s, ctx, domain.Active)
 	})
 }

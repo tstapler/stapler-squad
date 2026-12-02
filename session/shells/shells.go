@@ -362,7 +362,7 @@ func (c Shells) RestartShell(ctx context.Context, shellID string) error {
 		log.Warn("RestartShell: StopShell failed (may already be stopped)", "shell", shellID, "err", err)
 	}
 	// The old watcher must finish first, or it reports its EOF against the new shell.
-	waitForWatcher(shellID, sh.watcherDone)
+	waitForWatcher(shellID, sh.watcherDone, restartWatcherWait)
 
 	// Build a new sibling session name (reuse same shell ID so ent FK survives).
 	newSessionName := c.shellTmuxSessionName(shellID)
@@ -387,14 +387,21 @@ func (c Shells) RestartShell(ctx context.Context, shellID string) error {
 	return nil
 }
 
-// waitForWatcher waits, with a bound, for a shell's exit watcher; nil means it has none.
-func waitForWatcher(shellID string, done <-chan struct{}) {
+// restartWatcherWait bounds RestartShell's wait for the old watcher, which it spends holding
+// spawnMu; Destroy's shell stop queues behind that mutex within a 5s chain budget.
+const restartWatcherWait = 2 * time.Second
+
+// deleteWatcherWait bounds DeleteShell's wait; it holds no lock meanwhile.
+const deleteWatcherWait = 6 * time.Second
+
+// waitForWatcher waits, up to timeout, for a shell's exit watcher; nil means it has none.
+func waitForWatcher(shellID string, done <-chan struct{}, timeout time.Duration) {
 	if done == nil {
 		return
 	}
 	select {
 	case <-done:
-	case <-time.After(6 * time.Second):
+	case <-time.After(timeout):
 		log.Warn("timeout waiting for shell watcher to drain", "shell", shellID)
 	}
 }
@@ -466,6 +473,14 @@ func (c Shells) persistedForStop(ctx context.Context) []domain.ShellData {
 		c.state.stopRows, c.state.stopListed = rows, true
 	}
 	return rows
+}
+
+// UseListedForStop makes StopAll stop these rows (the session's running shells, read earlier,
+// while the session row still existed) instead of listing them itself.
+func (c Shells) UseListedForStop(rows []domain.ShellData) {
+	c.state.listMu.Lock()
+	defer c.state.listMu.Unlock()
+	c.state.stopRows, c.state.stopListed = rows, true
 }
 
 // runningPersisted lists the repository's running shells of this session; ok is false when the
@@ -563,7 +578,7 @@ func (c Shells) DeleteShell(ctx context.Context, shellID string) error {
 
 	// Wait for this shell's watcher goroutine to finish before removing from the map.
 	if sh != nil {
-		waitForWatcher(shellID, sh.watcherDone)
+		waitForWatcher(shellID, sh.watcherDone, deleteWatcherWait)
 	}
 
 	c.state.registry.Remove(shellID)

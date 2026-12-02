@@ -1677,6 +1677,14 @@ func (i *Instance) ReopenAfterKill() (undo func()) {
 	}
 }
 
+// reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
+// resume paths, RetryNow): a record Kill kept must not come back refusing its controller, pi
+// status source and shells. An archived record stays refused. There is no undo: a revival that
+// then fails leaves the record not started, where the open flags change nothing.
+func (i *Instance) reopenForRevival() {
+	_ = i.ReopenAfterKill()
+}
+
 // ForceDestroy is Destroy that removes the worktree even if it holds uncommitted changes.
 // Only an explicit user request to discard the session's work should reach it.
 func (i *Instance) ForceDestroy() error {

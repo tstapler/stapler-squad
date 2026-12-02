@@ -683,6 +683,7 @@ func (i *Instance) IsArchived() bool {
 // The status set checked here MUST match IsHotRestoreRecoverable's switch —
 // that method exists so callers never need their own copy of this list.
 func (i *Instance) RecoverFromStopped() {
+	i.reopenForRevival()
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.Status == domain.Stopped || i.Status == domain.PermanentlyFailed || i.Status == domain.Failed {

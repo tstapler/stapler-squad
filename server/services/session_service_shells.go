@@ -39,15 +39,27 @@ func (s *SessionService) stopShellsBeforeDelete(liveInst *instance.Instance, sto
 		liveInst.StopShellsWithin(deleteShellStopBudget)
 		return
 	}
-	s.stopStoredShells(stored, instance.FromInstanceDataDeferred, deleteShellStopBudget)
+	if s.concStorage == nil {
+		return
+	}
+	s.stopStoredShells(stored, instance.FromInstanceDataDeferred, s.concStorage.ShellRepository(), deleteShellStopBudget)
 }
 
-// stopStoredShells rebuilds a session from its stored record and stops its shells, all within
-// budget. The rebuild stats the worktree and probes tmux, so it runs inside the bound too; it
-// starts no session (deferred) and its changes stay on the throwaway instance.
-func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func(domain.InstanceData) (*instance.Instance, error), budget time.Duration) {
-	if s.concStorage == nil || stored.Title == "" {
+// stopStoredShells rebuilds a session from its stored record and stops its shells, waiting at
+// most budget. The persisted rows are read first, within the budget, because they are found
+// through the session's row: a rebuild that outlasts the budget (it stats the worktree and probes
+// tmux) finishes the stop in the background, and by then the delete may have removed that row.
+// The rebuild starts no session (deferred) and its changes stay on the throwaway instance. Its
+// probes can outlive the budget, and are not cancelled.
+func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func(domain.InstanceData) (*instance.Instance, error), repo shells.ShellRepository, budget time.Duration) {
+	if stored.Title == "" {
 		return
+	}
+	listCtx, cancel := context.WithTimeout(context.Background(), budget)
+	rows, listErr := repo.ListShellsForSession(listCtx, stored.Title, stored.UUID)
+	cancel()
+	if listErr != nil {
+		log.Warn("could not list a stored session's shells before its delete", "session", stored.Title, "err", listErr)
 	}
 	done := make(chan struct{})
 	go func() {
@@ -57,14 +69,27 @@ func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func
 			log.Warn("could not rebuild session to stop its shells", "session", stored.Title, "err", err)
 			return
 		}
-		shadow.Shells().SetShellRepository(s.concStorage.ShellRepository())
+		shadow.Shells().SetShellRepository(repo)
+		if listErr == nil {
+			shadow.Shells().UseListedForStop(runningShells(rows))
+		}
 		shadow.Shells().StopAll(context.Background())
 	}()
 	select {
 	case <-done:
 	case <-time.After(budget):
-		log.Warn("timed out stopping a stored session's shells; they keep stopping in the background", "session", stored.Title)
+		log.Warn("timed out stopping a stored session's shells; the stop finishes in the background", "session", stored.Title)
 	}
+}
+
+func runningShells(rows []domain.ShellData) []domain.ShellData {
+	var running []domain.ShellData
+	for _, row := range rows {
+		if row.Status == string(shells.ShellStatusRunning) {
+			running = append(running, row)
+		}
+	}
+	return running
 }
 
 // goShellStatusToProto maps the Go-side ShellStatus string constant to the proto enum.

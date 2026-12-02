@@ -72,7 +72,9 @@ func (h piHost) SessionIDChanged() {
 
 // ensurePiSessionID is the ID the interactive pi is launched with. A first ID is chosen here,
 // at the first pi launch, and saved at once so a restart that precedes the next full save still
-// finds it.
+// finds it. Known limit: pi looks the ID up only in the launch directory's project dir, so a
+// restart that changes the directory without recreating the worktree (which forgets the ID) starts
+// a fresh conversation under the old ID.
 func (i *Instance) ensurePiSessionID() string {
 	id, created := i.piState.EnsureSessionID()
 	if created {

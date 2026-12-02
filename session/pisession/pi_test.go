@@ -239,6 +239,20 @@ func TestFindSessionFile_should_TakeTheNewestMatch_When_NoProjectMatches(t *test
 	assert.Equal(t, want, got)
 }
 
+// A file name is <timestamp>_<id>.jsonl and the timestamp has no underscore, so another ID that
+// merely ends in "_<id>" is not a match.
+func TestFindSessionFile_should_NotMatchAnotherIDsSuffix(t *testing.T) {
+	agent := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agent)
+	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
+	sessions := filepath.Join(agent, "sessions")
+	writePiSession(t, sessions, "--srv-app--", "a_b")
+
+	_, found := FindSessionFile("b", "")
+
+	assert.False(t, found)
+}
+
 func TestFindSessionFile_should_FindNothing_When_PiHasNoFileForTheID(t *testing.T) {
 	agent := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
