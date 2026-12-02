@@ -36,6 +36,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -795,7 +796,7 @@ func driverWaitingForOperator(inst *instance.Instance) bool {
 	if (statusmgr.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
 		return true
 	}
-	if inst.HasTag(instance.TagBacklogWork) {
+	if inst.HasTag(tagging.TagBacklogWork) {
 		return false
 	}
 	switch status {
@@ -822,13 +823,13 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 	// For backlog work sessions: send a task-reminder nudge before restarting.
 	// This preserves conversational context when Claude finishes but forgets to
 	// call /backlog/review or report_progress.
-	if inst.HasTag(instance.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
+	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
 		*nudgeSentAt = attemptBacklogNudge(ctx, inst, idle)
 		return true, false
 	}
 
 	graceTimeout := driverInactivityTimeout
-	if inst.HasTag(instance.TagBacklogWork) && !nudgeSentAt.IsZero() {
+	if inst.HasTag(tagging.TagBacklogWork) && !nudgeSentAt.IsZero() {
 		graceTimeout = driverBacklogNudgeGrace
 	}
 	if idle > graceTimeout {

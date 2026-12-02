@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // A session restored from storage keeps what makes it unattended.
@@ -15,7 +16,7 @@ func TestRunsUnattended_should_SurviveARestore_When_TheSessionWasSavedWithItsRol
 	}{
 		"ordinary":     {domain.InstanceData{}, false},
 		"workflow run": {domain.InstanceData{WorkflowID: "wf-1"}, true},
-		"work tag":     {domain.InstanceData{Tags: []string{TagBacklogWork}}, true},
+		"work tag":     {domain.InstanceData{Tags: []string{tagging.TagBacklogWork}}, true},
 		"one-shot":     {domain.InstanceData{OneShot: true}, true},
 		"autonomous":   {domain.InstanceData{AutonomousMode: true}, true},
 	} {

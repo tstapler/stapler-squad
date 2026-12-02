@@ -7,6 +7,7 @@ import (
 
 	domain "github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // IsValidBacklogCategory reports whether s is a known backlog category value
@@ -91,7 +92,7 @@ const (
 // WorkflowID of their own but leak the same way if never archived — see
 // server/services/sessionretention/session_retention_sweeper.go's ArchivedAt-only scope.
 func (i *Instance) IsBacklogOriginatedSession() bool {
-	return i.HasTag(TagBacklogWork) || i.HasTag(TagBacklogReview)
+	return i.HasTag(tagging.TagBacklogWork) || i.HasTag(tagging.TagBacklogReview)
 }
 
 // RunsUnattended reports whether no human is expected at the terminal: autonomous
@@ -101,7 +102,7 @@ func (i *Instance) IsBacklogOriginatedSession() bool {
 func (i *Instance) RunsUnattended() bool {
 	snap := i.Snapshot()
 	return snap.Autonomous.AutonomousMode || snap.OneShot || snap.WorkflowID != "" ||
-		IsOneShot(i) || i.IsBacklogOriginatedSession() || i.HasTag(TagBacklogRevision)
+		IsOneShot(i) || i.IsBacklogOriginatedSession() || i.HasTag(tagging.TagBacklogRevision)
 }
 
 // CategoryBacklog is the Session.Category value assigned to all sessions

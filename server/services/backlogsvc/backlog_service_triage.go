@@ -19,6 +19,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
@@ -45,6 +46,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
 
@@ -967,9 +969,9 @@ func (s *BacklogService) spawnSessionAfterGates(
 	}
 
 	// 11. Spawn session first so we have the real UUID before creating the ItemSession record.
-	spawnTags := []string{instance.TagBacklogWork}
+	spawnTags := []string{tagging.TagBacklogWork}
 	if isReopen {
-		spawnTags = append(spawnTags, instance.TagBacklogRevision)
+		spawnTags = append(spawnTags, tagging.TagBacklogRevision)
 	}
 	if autonomous {
 		spawnTags = append(spawnTags, instance.TagAutonomous)

@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -534,7 +536,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	}
 
 	// Initialize TagManager backed by the Instance.Tags slice
-	instance.tagManager = NewTagManager(&instance.Tags)
+	instance.tagManager = tagging.NewManager(&instance.Tags)
 
 	// Shell registry is not part of InstanceData and defaults to nil; initialize
 	// it so restored instances can spawn/track shells (see shells.ShellRegistry's

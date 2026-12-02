@@ -39,6 +39,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -527,7 +528,7 @@ type Instance struct {
 	// tagManager provides CRUD operations for session tags.
 	// Backed by a pointer to Instance.Tags for zero-sync compatibility with
 	// callers that read inst.Tags directly.
-	tagManager TagManager
+	tagManager tagging.Manager
 
 	// altScreenTracker is a stateful scanner over this instance's PTY output
 	// stream (see ObserveAltScreenTransition), not observable state itself --
@@ -1026,7 +1027,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 	}
 
 	// Initialize TagManager backed by the Instance.Tags slice
-	instance.tagManager = NewTagManager(&instance.Tags)
+	instance.tagManager = tagging.NewManager(&instance.Tags)
 
 	// Sync atomic shadow fields from the just-set ReviewState time.Time values.
 	instance.SyncAtomicTimestamps()

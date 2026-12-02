@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // lockedBuffer is a slog sink safe for the poller's goroutines writing while the test reads.
@@ -203,7 +204,7 @@ func TestSessionTagPoller_should_KeepExistingTagsAndBackOff_When_LLMCallFails(t 
 	fake := &fakeTagPoolClient{err: errors.New("fake pool client error")}
 	fx := newTagPollerFixture(fake, "Feature")
 	inst := primedInstance("sess-2", "feature/x")
-	inst.ApplyLLMTagResult([]string{"Feature"}, instance.LlmSentinelRuleID)
+	inst.ApplyLLMTagResult([]string{"Feature"}, tagging.LlmSentinelRuleID)
 	fx.poller.SetInstances([]*instance.Instance{inst})
 
 	fx.poller.pollOnce()
@@ -227,7 +228,7 @@ func TestSessionTagPoller_should_ReturnErrClassificationDegraded_When_ClassifyNo
 	fake := &fakeTagPoolClient{err: errors.New("fake pool client error")}
 	fx := newTagPollerFixture(fake, "Feature")
 	inst := primedInstance("sess-3", "feature/x")
-	inst.ApplyLLMTagResult([]string{"Feature"}, instance.LlmSentinelRuleID)
+	inst.ApplyLLMTagResult([]string{"Feature"}, tagging.LlmSentinelRuleID)
 	fx.poller.SetInstances([]*instance.Instance{inst})
 
 	err := fx.poller.ClassifyNow(context.Background(), "sess-3")
@@ -441,7 +442,7 @@ func TestSessionTagPoller_should_RetryDegraded_When_BackoffExpired(t *testing.T)
 	fx.poller.SetInstances([]*instance.Instance{inst})
 
 	// Seed a degraded entry as if the last attempt failed just now.
-	fx.poller.cache.Store("sess-1", cachedTagResult{tags: []string{instance.UnclassifiedTag}, classifiedAt: time.Now(), applied: false})
+	fx.poller.cache.Store("sess-1", cachedTagResult{tags: []string{tagging.UnclassifiedTag}, classifiedAt: time.Now(), applied: false})
 	fx.poller.pollOnce()
 	if got := fake.callCount(); got != 0 {
 		t.Fatalf("tick inside degraded backoff: CallBlocking called %d times, want 0", got)

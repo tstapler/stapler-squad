@@ -9,6 +9,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -63,7 +64,7 @@ func TestSessionDriverLoop_InteractiveSurvivesPastTotalDeadline(t *testing.T) {
 }
 
 func TestSessionDriverLoop_AutonomousStillEndsAtTotalDeadline(t *testing.T) {
-	inst := startLoopDriver(t, "loop-backlog-deadline", detection.StatusExecuting, instance.TagBacklogWork)
+	inst := startLoopDriver(t, "loop-backlog-deadline", detection.StatusExecuting, tagging.TagBacklogWork)
 	waitDriverExit(t, inst, "backlog driver never ended at its total deadline")
 }
 

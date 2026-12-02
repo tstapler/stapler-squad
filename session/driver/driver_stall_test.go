@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // livenessPM reports a fixed pane liveness; every other ProcessManager call
@@ -87,7 +88,7 @@ func newStallFixture(t *testing.T, sc stallScenario) *stallFixture {
 	inst := &instance.Instance{Title: t.Name(), Program: "pi", Status: domain.Active, InitialPromptSentAt: last}
 	inst.RetryMaxAttempts = retryEverything().MaxAttempts // driver start snapshots this
 	if sc.autonomous {
-		inst.Tags = []string{instance.TagBacklogWork}
+		inst.Tags = []string{tagging.TagBacklogWork}
 	}
 	inst.SetProcessManagerForTest(&livenessPM{alive: !sc.paneDead})
 	inst.SetLastMeaningfulOutput(last)
@@ -400,7 +401,7 @@ func TestDriverTotalDeadline_InteractiveOutlivesStallBudget(t *testing.T) {
 	if d := driverTotalDeadline(&instance.Instance{Title: "interactive"}, start); !d.IsZero() && d.Sub(start) <= budget {
 		t.Fatalf("interactive deadline %v must be unbounded or exceed the stall budget %v", d.Sub(start), budget)
 	}
-	if got := driverTotalDeadline(&instance.Instance{Title: "backlog", Tags: []string{instance.TagBacklogWork}}, start); got != start.Add(driverTotalTimeout) {
+	if got := driverTotalDeadline(&instance.Instance{Title: "backlog", Tags: []string{tagging.TagBacklogWork}}, start); got != start.Add(driverTotalTimeout) {
 		t.Fatalf("autonomous deadline = %v, want the %v safety net", got.Sub(start), driverTotalTimeout)
 	}
 }
@@ -416,7 +417,7 @@ func TestDriverTickGate_InteractiveIgnoresElapsedDeadline(t *testing.T) {
 	if _, _, exit := driverTickGate(inst, stop, ticker, driverTotalDeadline(inst, time.Now().Add(-2*driverTotalTimeout))); exit {
 		t.Fatal("interactive driver exited on the total deadline")
 	}
-	inst.Tags = []string{instance.TagBacklogWork}
+	inst.Tags = []string{tagging.TagBacklogWork}
 	if _, _, exit := driverTickGate(inst, stop, ticker, driverTotalDeadline(inst, time.Now().Add(-2*driverTotalTimeout))); !exit {
 		t.Fatal("autonomous driver must still stop at the total deadline")
 	}

@@ -206,6 +206,7 @@ go_library(
         "//session/streamhub",
         "//session/summaries",
         "//session/sweeper",
+        "//session/tagging",
         "//session/tagpoller",
         "//session/tcc",
         "//session/tmux",

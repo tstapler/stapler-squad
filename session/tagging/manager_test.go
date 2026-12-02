@@ -1,4 +1,4 @@
-package instance
+package tagging
 
 import (
 	"strings"
@@ -8,7 +8,7 @@ import (
 func TestTagManager_Add(t *testing.T) {
 	t.Parallel()
 	tags := []string{}
-	tm := NewTagManager(&tags)
+	tm := NewManager(&tags)
 
 	// Add a new tag
 	err := tm.Add("frontend")
@@ -56,7 +56,7 @@ func TestTagManager_Add(t *testing.T) {
 func TestTagManager_Remove(t *testing.T) {
 	t.Parallel()
 	tags := []string{"frontend", "backend", "urgent"}
-	tm := NewTagManager(&tags)
+	tm := NewManager(&tags)
 
 	// Remove existing tag
 	tm.Remove("backend")
@@ -84,7 +84,7 @@ func TestTagManager_Remove(t *testing.T) {
 func TestTagManager_Has(t *testing.T) {
 	t.Parallel()
 	tags := []string{"frontend", "backend"}
-	tm := NewTagManager(&tags)
+	tm := NewManager(&tags)
 
 	if !tm.Has("frontend") {
 		t.Fatal("expected Has(frontend) to be true")
@@ -100,7 +100,7 @@ func TestTagManager_Has(t *testing.T) {
 func TestTagManager_All(t *testing.T) {
 	t.Parallel()
 	tags := []string{"frontend", "backend"}
-	tm := NewTagManager(&tags)
+	tm := NewManager(&tags)
 
 	result := tm.All()
 	if len(result) != 2 || result[0] != "frontend" || result[1] != "backend" {
@@ -117,7 +117,7 @@ func TestTagManager_All(t *testing.T) {
 func TestTagManager_Set(t *testing.T) {
 	t.Parallel()
 	tags := []string{"old-tag"}
-	tm := NewTagManager(&tags)
+	tm := NewManager(&tags)
 
 	// Replace with new tags
 	err := tm.Set([]string{"new1", "new2", "new3"})
@@ -161,7 +161,7 @@ func TestTagManager_BackingSliceMutation(t *testing.T) {
 	t.Parallel()
 	// Verify that mutations through TagManager are visible via the backing slice
 	tags := []string{}
-	tm := NewTagManager(&tags)
+	tm := NewManager(&tags)
 
 	_ = tm.Add("hello")
 	if len(tags) != 1 || tags[0] != "hello" {

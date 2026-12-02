@@ -24,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // CreateCheckpoint captures a named state bookmark for this session.
@@ -232,7 +233,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 		Program:    i.Program,
 		AutoYes:    i.AutoYes,
 		Category:   i.Category,
-		Tags:       slices.DeleteFunc(slices.Clone(i.Tags), IsReservedTag), // a fork is not a server-run session
+		Tags:       slices.DeleteFunc(slices.Clone(i.Tags), tagging.IsReservedTag), // a fork is not a server-run session
 		ResumeId:   newConvUUID,
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.3) so a canary override applies through this restore-from-state

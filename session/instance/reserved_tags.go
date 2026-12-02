@@ -4,15 +4,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
-
-// reservedTags mark a session as run by the server's own pipelines (backlog work,
-// revision, review, triage and diagnose). Behaviour such as answering its prompts
-// without an operator follows from them, so only server-side creation paths may set them.
-var reservedTags = []string{TagBacklogWork, TagBacklogRevision, TagBacklogReview, "backlog:triage", "backlog:diagnose"}
-
-// IsReservedTag reports whether tag is reserved for server-side creation paths.
-func IsReservedTag(tag string) bool { return slices.Contains(reservedTags, tag) }
 
 type serverOriginKey struct{}
 
@@ -38,7 +32,7 @@ func RejectReservedCreation(ctx context.Context, tags []string, workflowID strin
 		return fmt.Errorf("workflow_id is reserved for server-side session creation")
 	}
 	for _, t := range tags {
-		if IsReservedTag(t) {
+		if tagging.IsReservedTag(t) {
 			return fmt.Errorf("tag %q is reserved for server-side session creation", t)
 		}
 	}
@@ -51,12 +45,12 @@ func RejectReservedCreation(ctx context.Context, tags []string, workflowID strin
 func (i *Instance) MergeClientTags(requested []string) ([]string, error) {
 	held := i.GetTags()
 	for _, t := range requested {
-		if IsReservedTag(t) && !slices.Contains(held, t) {
+		if tagging.IsReservedTag(t) && !slices.Contains(held, t) {
 			return nil, fmt.Errorf("tag %q is reserved for server-side session creation", t)
 		}
 	}
 	for _, t := range held {
-		if IsReservedTag(t) && !slices.Contains(requested, t) {
+		if tagging.IsReservedTag(t) && !slices.Contains(requested, t) {
 			return nil, fmt.Errorf("tag %q is set by the server and cannot be removed", t)
 		}
 	}

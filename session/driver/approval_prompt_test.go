@@ -6,6 +6,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // An unattended session keeps answering after the window an ordinary session gets; the
@@ -23,7 +24,7 @@ func TestMayAnswerDialogs_should_StayOpenPastTheWindow_When_TheSessionRunsUnatte
 		"ordinary interactive session": {},
 		"autonomous mode":              {autonomousMode: true, want: true},
 		"workflow run":                 {workflowID: "wf-1", want: true},
-		"backlog work session":         {tags: []string{instance.TagBacklogWork}, want: true},
+		"backlog work session":         {tags: []string{tagging.TagBacklogWork}, want: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

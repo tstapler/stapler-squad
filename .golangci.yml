@@ -549,6 +549,17 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/repopath$
             - github.com/tstapler/stapler-squad/telemetry$
+        # session/tagging is a session's tag vocabulary, tag list and the rules for applying classifier and
+        # LLM results to it; it holds no lock and never imports session, session/instance or server.
+        isolate_tagging:
+          list-mode: strict
+          files:
+            - "**/session/tagging/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/pkg/classifier$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
@@ -1069,6 +1080,7 @@ linters:
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/domain
             - github.com/tstapler/stapler-squad/session/instance$
+            - github.com/tstapler/stapler-squad/session/tagging$
             - github.com/tstapler/stapler-squad/session/tagpoller
         # server/services/rules owns the auto-approval rules and analytics; it never imports the
         # services hub (the hub builds it).
