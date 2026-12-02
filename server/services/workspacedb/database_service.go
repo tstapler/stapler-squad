@@ -281,7 +281,7 @@ func resolveUnder(baseDir, path string) (string, bool) {
 func isWorkspaceDir(baseDir, dir string) bool {
 	realBase, err := filepath.EvalSymlinks(baseDir)
 	if err != nil {
-		return false
+		realBase = filepath.Clean(baseDir) // not made yet: nothing to resolve
 	}
 	if dir == realBase {
 		return true
