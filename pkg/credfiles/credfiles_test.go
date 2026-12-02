@@ -153,7 +153,7 @@ func TestFiles_ShouldFindHardLinksToFilesWithoutALimitOnSizeOrDepth(t *testing.T
 		t.Fatal("the walk did not complete")
 	}
 	// Worktrees are user content, but a file with several names is still not found there.
-	if files.ids.has(linked(t, worktreeFile, filepath.Join(base, "link-worktree"))) {
+	if files.hit(linked(t, worktreeFile, filepath.Join(base, "link-worktree"))) {
 		t.Error("a session worktree was read")
 	}
 	other := filepath.Join(base, "other")
@@ -329,5 +329,74 @@ func BenchmarkFiles_FirstHasOver20kFiles(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		startFiles([]string{filepath.Join(base, "profile")}, nil, Options{}).HasWithin(fi, time.Minute)
+	}
+}
+
+// Each directory is published when it has been read: after a walk that ran out of budget, a hit
+// in a directory that was read is still exact, and the others are unknown.
+func TestFiles_ShouldAnswerFromTheDirectoriesReadBeforeTheBudgetRanOut(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	first, second := filepath.Join(base, ".ssh"), filepath.Join(base, ".aws")
+	treeWithFiles(t, first, 3)
+	treeWithFiles(t, second, 50)
+	files := startFiles([]string{first, second}, nil, Options{MaxEntries: 10})
+	<-files.done
+	if files.complete {
+		t.Fatal("the walk was meant to run out")
+	}
+	if found, known := files.Contains(mustStat(t, filepath.Join(first, "f1"))); !found || !known {
+		t.Error("a file of a directory that was read must be found exactly")
+	}
+	if _, known := files.Contains(mustStat(t, filepath.Join(second, "f1"))); known {
+		t.Error("a file of a directory that was not read is unknown")
+	}
+}
+
+// A directory made after a complete walk is the only unknown: the ones already read are not read again.
+func TestFiles_ShouldKeepWhatWasReadWhenADirectoryIsAddedLater(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	old, added := filepath.Join(base, ".ssh"), filepath.Join(base, ".aws")
+	treeWithFiles(t, old, 3)
+	treeWithFiles(t, added, 3)
+	before := startFiles([]string{old}, nil, Options{})
+	<-before.done
+	gate := make(chan struct{})
+	after := startFiles([]string{old, added}, nil, Options{Seed: before, Gate: gate})
+	if found, known := after.Contains(mustStat(t, filepath.Join(old, "f1"))); !found || !known {
+		t.Error("what the earlier walk read must answer while the new directory is read")
+	}
+	if _, known := after.Contains(mustStat(t, filepath.Join(added, "f1"))); known {
+		t.Error("the new directory is unknown until it has been read")
+	}
+	close(gate)
+	if !after.Ready(10*time.Second) || after.sets[0] != before.sets[0] {
+		t.Error("the directory that was read must not be read again")
+	}
+}
+
+// After walks that run out of budget the wait doubles up to its cap.
+func TestCachedFiles_ShouldDoubleTheWaitAfterEachExhaustedWalkUpToTheCap(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "cred")
+	treeWithFiles(t, dir, 20)
+	cachedFor([]string{dir}, nil, Options{MaxEntries: 5})
+	filesMu.Lock()
+	c := filesCache[cacheKey([]string{dir}, nil)]
+	filesMu.Unlock()
+	<-c.cur.done
+	var got []time.Duration
+	for i := 0; i < 5; i++ {
+		c.refresh()
+		filesMu.Lock()
+		got = append(got, c.backoff)
+		filesMu.Unlock()
+	}
+	want := []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 10 * time.Minute, 10 * time.Minute}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("backoff after walk %d = %v, want %v (all: %v)", i+1, got[i], want[i], got)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,10 +24,19 @@ type Files struct {
 	maxTime    time.Duration
 	devices    []uint64 // of the directories; a hard link lives on one of them
 
+	// sets has one entry per directory, in the order they are read (the credential
+	// directories first, as listed in Paths). A set is published when its directory has been
+	// read, and then only read.
+	sets []*rootSet
 	done chan struct{}
-	// ids and complete are written before done is closed and only read after.
-	ids      idSet
+	// complete is written before done is closed and only read after.
 	complete bool
+}
+
+type rootSet struct {
+	path string
+	ids  idSet
+	done atomic.Bool
 }
 
 // Options bound and steer a walk. The zero value is the production setting.
@@ -35,6 +45,9 @@ type Options struct {
 	MaxTime    time.Duration
 	// Gate, when set, holds the walk back until it is closed (tests).
 	Gate <-chan struct{}
+	// Seed is a previous complete result: the directories it has read are not read again
+	// (until the next refresh), so only a directory that is new since is unknown.
+	Seed *Files
 }
 
 const (
@@ -72,11 +85,18 @@ func startFiles(roots, state []string, o Options) *Files {
 			}
 		}
 	}
+	for _, d := range slices.Concat(roots, state) {
+		if known := o.Seed.setFor(d); known != nil {
+			f.sets = append(f.sets, known)
+		} else {
+			f.sets = append(f.sets, &rootSet{path: d})
+		}
+	}
 	go func() {
 		if o.Gate != nil {
 			<-o.Gate
 		}
-		f.walkAll(roots, state)
+		f.walkAll(len(roots))
 	}()
 	return f
 }
@@ -142,12 +162,33 @@ func cachedFor(roots, state []string, o Options) *Files {
 			delete(filesCache, k)
 		}
 	}
+	fresh := o // a refresh reads everything again: it is not seeded
+	o.Seed = seedFor(roots, state)
 	c := &cachedFiles{
 		cur: startFiles(roots, state, o), sig: sig, startedAt: time.Now(),
-		roots: slices.Clone(roots), state: slices.Clone(state), opts: o,
+		roots: slices.Clone(roots), state: slices.Clone(state), opts: fresh,
 	}
 	filesCache[key] = c
 	return c.cur
+}
+
+// seedFor finds a complete walk of some of the same directories (an earlier one of these, or
+// of fewer when a credential directory has been made since), to answer from while the new
+// one runs. Its answers are about directories that have kept their path; a deleted file whose
+// number is reused can only add a refusal.
+func seedFor(roots, state []string) *Files {
+	want := slices.Concat(roots, state)
+	var best *Files
+	for _, c := range filesCache {
+		if !c.finished() || !c.cur.complete {
+			continue
+		}
+		if !slices.ContainsFunc(c.cur.sets, func(rs *rootSet) bool { return !slices.Contains(want, rs.path) }) &&
+			(best == nil || len(c.cur.sets) > len(best.sets)) {
+			best = c.cur
+		}
+	}
+	return best
 }
 
 func (c *cachedFiles) finished() bool {
@@ -208,14 +249,47 @@ func (f *Files) Contains(info os.FileInfo) (found, known bool) {
 	if f == nil {
 		return false, true
 	}
+	// A directory that has been read answers for itself, even when the walk as a whole
+	// has not finished or ran out of budget: a hit is exact.
+	if f.hit(info) {
+		return true, true
+	}
 	select {
 	case <-f.done:
 		if f.complete {
-			return f.ids.has(info), true
+			return false, true
 		}
 	default:
 	}
 	return false, false
+}
+
+// hit reports whether info is a file of a directory that has been read.
+func (f *Files) hit(info os.FileInfo) bool {
+	return slices.ContainsFunc(f.sets, func(rs *rootSet) bool { return rs.done.Load() && rs.ids.has(info) })
+}
+
+// setFor returns the finished set of a directory, if this walk has read it.
+func (f *Files) setFor(path string) *rootSet {
+	if f == nil {
+		return nil
+	}
+	for _, rs := range f.sets {
+		if rs.path == path && rs.done.Load() {
+			return rs
+		}
+	}
+	return nil
+}
+
+// Known reports whether the walk finished within its budget.
+func (f *Files) Known() bool {
+	select {
+	case <-f.done:
+		return f.complete
+	default:
+		return false
+	}
 }
 
 // HasWithin reports whether info may be one of the files under another name, waiting at
@@ -247,14 +321,23 @@ func (f *Files) onTheirDevice(info os.FileInfo) bool {
 	return !ok || len(f.devices) == 0 || slices.Contains(f.devices, dev)
 }
 
-func (f *Files) walkAll(roots, state []string) {
+func (f *Files) walkAll(roots int) {
 	defer close(f.done)
-	w := walker{deadline: time.Now().Add(f.maxTime), budget: f.maxEntries, ids: &f.ids}
-	for _, root := range roots {
-		w.walk(root, nil)
-	}
-	for _, root := range state {
-		w.walk(root, stateSkip())
+	w := walker{deadline: time.Now().Add(f.maxTime), budget: f.maxEntries}
+	for i, rs := range f.sets {
+		if rs.done.Load() {
+			continue // read by the walk this one was seeded from
+		}
+		w.ids = &rs.ids
+		var skip []string
+		if i >= roots {
+			skip = stateSkip()
+		}
+		w.walk(rs.path, skip)
+		if w.exceeded {
+			break
+		}
+		rs.done.Store(true) // published: from here the directory answers for itself
 	}
 	f.complete = !w.exceeded
 }

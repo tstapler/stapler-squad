@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
 
 // flipLink points link at a and b in turn, atomically, until stop is set.
@@ -315,5 +317,46 @@ func flipDirectory(t *testing.T, f editorFixture, sub string) func(int) {
 			_ = os.Symlink(f.outside, sub)
 		}
 		linked = !linked
+	}
+}
+
+// While the credential files are not known, an open file is also checked around the open: it
+// has one name, that name is it, and it still has one name afterwards.
+func TestEditTargetRead_ShouldKeepOneNameAroundTheOpenWhileTheCredentialFilesAreUnknown(t *testing.T) {
+	t.Parallel()
+	for name, flip := range map[string]struct {
+		step int
+		do   func(t *testing.T, f editorFixture, ok string)
+	}{
+		"the name now is another file": {1, func(t *testing.T, f editorFixture, ok string) {
+			require.NoError(t, os.Remove(ok))
+			require.NoError(t, os.Link(filepath.Join(f.home, ".ssh", "idk"), ok))
+		}},
+		"the file gains a name in a credential directory": {2, func(t *testing.T, f editorFixture, ok string) {
+			require.NoError(t, os.Link(ok, filepath.Join(f.home, ".ssh", "copy")))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newEditorFixture(t)
+			writeFile(t, filepath.Join(f.home, ".ssh", "idk"), "CRED")
+			gate := make(chan struct{})
+			defer close(gate)
+			f.mgr.creds = credfiles.LoadWith(f.home, credfiles.Options{Gate: gate}, ".claude")
+			f.mgr.credsOnce.Do(func() {})
+			ok := filepath.Join(f.home, "dotfiles", "ok.md")
+			writeFile(t, ok, "fine")
+			require.NoError(t, os.Symlink(ok, filepath.Join(f.claude, "x.md")))
+			target := judged(t, f, "x.md")
+			target.between = func(step int) {
+				if step == flip.step {
+					flip.do(t, f, ok)
+				}
+			}
+
+			_, _, err := target.read()
+
+			assert.ErrorIs(t, err, ErrInvalidConfig)
+		})
 	}
 }
