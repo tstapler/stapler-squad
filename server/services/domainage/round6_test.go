@@ -116,7 +116,7 @@ func TestLookup_should_LetAWaiterTakeOver_When_TheOwnerGivesUp(t *testing.T) {
 
 	waiterDone := make(chan error, 1)
 	go func() { _, err := d.IsNewlyRegistered(context.Background(), "take.xyz"); waiterDone <- err }()
-	time.Sleep(20 * time.Millisecond) // lets the waiter join the owner's flight; the outcome does not depend on it
+	time.Sleep(20 * time.Millisecond) //nolint:notimesleeptest no hook shows a waiter joined the flight; lets the waiter join the owner's flight; the outcome does not depend on it
 	cancelOwner()
 
 	require.Error(t, <-ownerDone)
