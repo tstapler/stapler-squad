@@ -154,6 +154,14 @@ linters:
             - "**/pkg/threatscan/*.go"
           allow:
             - $gostd
+        # pkg/credfiles is the shared credential-location list used by config and the file services; stdlib only,
+        # so config can import it without reaching into server/.
+        isolate_credfiles_stdlib_only:
+          list-mode: strict
+          files:
+            - "**/pkg/credfiles/*.go"
+          allow:
+            - $gostd
         # session/migrations is ent-bound startup-migration infrastructure: session hands it behaviour
         # through Hooks/Env, so it never imports session, github or server (TestNonTestFiles_*, boundaries.txt).
         isolate_migrations:

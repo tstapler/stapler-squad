@@ -234,3 +234,4 @@ server/mcp/mcpkit !server/services
 server/mcp/mcpkit !server/web
 server/mcp/backlogtools !server/services
 server/mcp/backlogtools !server/web
+pkg/credfiles !server

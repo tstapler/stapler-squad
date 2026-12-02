@@ -12,6 +12,9 @@ import (
 // ErrShellStopped is returned when an operation is attempted on a shell that has been stopped.
 var ErrShellStopped = errors.New("shell is stopped")
 
+// ErrWorkspaceUnavailable is returned when a session's workspace is not a directory on disk.
+var ErrWorkspaceUnavailable = errors.New("session workspace is not available")
+
 // ShellStatus represents the lifecycle status of a custom shell.
 type ShellStatus string
 

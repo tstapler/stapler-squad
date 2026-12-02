@@ -39,6 +39,9 @@ const ProgramGemini = "gemini"
 const defaultAttachCols = 220
 const defaultAttachRows = 50
 
+// StartDirArg escapes dir for tmux's -c, which expands formats such as #{HOME}.
+func StartDirArg(dir string) string { return strings.ReplaceAll(dir, "#", "##") }
+
 // sizedNewSessionArgs builds "new-session ... command ; resize-window ; set-option -u window-size".
 // Version-specific: tmux 3.4 sizes a new window from another attached client (possibly 10x6),
 // ignoring -x/-y, and the reflow on the first wide attach can erase early output. 3.6a honors
@@ -47,7 +50,7 @@ const defaultAttachRows = 50
 func sizedNewSessionArgs(session, workDir string, flags []string, command ...string) []string {
 	cols, rows := strconv.Itoa(defaultAttachCols), strconv.Itoa(defaultAttachRows)
 	args := append([]string{"new-session", "-d", "-s", session, "-x", cols, "-y", rows}, flags...)
-	args = append(append(args, "-c", workDir), command...)
+	args = append(append(args, "-c", StartDirArg(workDir)), command...)
 	return append(args,
 		";", "resize-window", "-t", session, "-x", cols, "-y", rows,
 		";", "set-option", "-w", "-t", session, "-u", "window-size")

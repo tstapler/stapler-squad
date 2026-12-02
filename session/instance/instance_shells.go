@@ -12,7 +12,7 @@ func (i *Instance) Shells() shells.Shells {
 type shellHost struct{ i *Instance }
 
 func (h shellHost) Title() string            { return h.i.Title }
-func (h shellHost) Path() string             { return h.i.Path }
+func (h shellHost) ActiveDir() string        { return h.i.Workspace().ActiveDir }
 func (h shellHost) WorkingDir() string       { return h.i.WorkingDir }
 func (h shellHost) TmuxServerSocket() string { return h.i.TmuxServerSocket }
 func (h shellHost) TmuxSessionName() string  { return h.i.GetTmuxSessionName() }

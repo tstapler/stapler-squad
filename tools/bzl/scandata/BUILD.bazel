@@ -88,6 +88,7 @@ filegroup(
         "//pkg/buildinfo:go_sources",
         "//pkg/changelog:go_sources",
         "//pkg/classifier:go_sources",
+        "//pkg/credfiles:go_sources",
         "//pkg/events:go_sources",
         "//pkg/localtoken:go_sources",
         "//pkg/portguard:go_sources",
