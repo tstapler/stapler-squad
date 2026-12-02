@@ -9,9 +9,11 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -35,10 +37,10 @@ type fakePRCall struct {
 	uuid   string
 	ref    domain.PRRef
 	link   domain.PRLink
-	mirror instance.PRMirror
+	mirror prset.PRMirror
 }
 
-func (f *fakePRPersister) AttachSessionPR(_ context.Context, uuid string, ref domain.PRRef, link domain.PRLink, m instance.PRMirror) (domain.PRLinkResult, error) {
+func (f *fakePRPersister) AttachSessionPR(_ context.Context, uuid string, ref domain.PRRef, link domain.PRLink, m prset.PRMirror) (domain.PRLinkResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fakePRCall{uuid, ref, link, m})
@@ -221,7 +223,7 @@ func TestAttachPR_ShouldPersistFromSnapshot_WhenPersisterInjected(t *testing.T) 
 	t.Parallel()
 	inst := newPRTestInstance(t)
 	p := &fakePRPersister{}
-	inst.SetPRPersister(p)
+	inst.PRTracker().SetPersister(p)
 	r12 := fixturetest.MustPRRef(t, "", "acme", "app", 12)
 	if err := inst.AttachPR(r12, domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}); err != nil {
 		t.Fatal(err)
@@ -236,7 +238,7 @@ func TestAttachPR_ShouldPersistFromSnapshot_WhenPersisterInjected(t *testing.T) 
 	if c.uuid != "uuid-multi-pr" || c.mirror.Number != 12 || c.link.Role != domain.PRRolePrimary {
 		t.Errorf("persist call = %+v", c)
 	}
-	if inst.PRPersistPending() {
+	if inst.PRTracker().PersistPending() {
 		t.Error("pending set after a successful persist")
 	}
 }
@@ -250,11 +252,11 @@ func TestAttachPR_ShouldMarkPending_WhenSessionRowMissingOrPersistFails(t *testi
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inst := newPRTestInstance(t)
-			inst.SetPRPersister(&fakePRPersister{err: perr})
+			inst.PRTracker().SetPersister(&fakePRPersister{err: perr})
 			if err := inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceCreatedFromURL, domain.PRInitial{}); err != nil {
 				t.Fatalf("AttachPR returned %v; persist failures must not fail the attach", err)
 			}
-			if !inst.PRPersistPending() {
+			if !inst.PRTracker().PersistPending() {
 				t.Error("prPersistPending not set")
 			}
 			if got := attachNumbers(t, inst); len(got) != 1 {
@@ -267,7 +269,7 @@ func TestAttachPR_ShouldMarkPending_WhenSessionRowMissingOrPersistFails(t *testi
 func TestAttachPR_ShouldDropLink_WhenRepositoryReportsTombstone(t *testing.T) {
 	t.Parallel()
 	inst := newPRTestInstance(t)
-	inst.SetPRPersister(&fakePRPersister{res: domain.PRLinkResult{Tombstoned: true}})
+	inst.PRTracker().SetPersister(&fakePRPersister{res: domain.PRLinkResult{Tombstoned: true}})
 	if err := inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceBranchDiscovery, domain.PRInitial{}); err != nil {
 		t.Fatal(err)
 	}
@@ -376,16 +378,16 @@ func TestNewInstance_ShouldAttachCreatedFromURL_WhenOptionsCarryPR(t *testing.T)
 	prs := inst.Snapshot().GitHub.PRs
 	require.Len(t, prs, 1)
 	assert.Equal(t, domain.AttachSourceCreatedFromURL, prs[0].AttachSource)
-	assert.True(t, inst.PRPersistPending(), "no row yet: the first full save writes the link")
+	assert.True(t, inst.PRTracker().PersistPending(), "no row yet: the first full save writes the link")
 	assert.Equal(t, 12, inst.Snapshot().GitHub.GitHubPRNumber)
 }
 
 func TestAttachPR_ShouldObservePRCountThree_WhenThirdPRAttaches(t *testing.T) {
 	t.Parallel()
 	inst := newPRTestInstance(t)
-	before := instance.SessionPRCountObservations(3)
+	before := prset.SessionPRCountObservations(3)
 	for _, n := range []int{11, 12, 13} {
 		require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", n), domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
 	}
-	assert.GreaterOrEqual(t, instance.SessionPRCountObservations(3), before+1, "third attach observed ssq_session_pr_count=3")
+	assert.GreaterOrEqual(t, prset.SessionPRCountObservations(3), before+1, "third attach observed ssq_session_pr_count=3")
 }

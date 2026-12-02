@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/programkind"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/repopath"
@@ -284,19 +285,10 @@ type Instance struct {
 	PRs                   []domain.PRView `json:"-"`
 	LegacyPRUnrepresented bool            `json:"-"`
 	HasPRLinks            bool            `json:"-"`
-	// prPersistMu serializes this session's PR persists; prPersister is the
-	// storage seam (nil until injected); prPersistPending marks a PR set change
-	// the next full save must write. See instance_pr_set.go.
-	prPersistMu sync.Mutex
-	prPersister PrSetPersister
-	// prActions is the GitHub client the PR actions use; nil means the real one.
-	prActions        prActionClient
-	prPersistPending atomic.Bool
+	// prState is the PR persist lock, storage seams and pending marks; use PRTracker().
+	prState prset.State
 	// prLegacyPathLogged limits the "no uuid, legacy scalar only" line to once.
 	prLegacyPathLogged atomic.Bool
-	// terminalClearPending marks a failed immediate clear of the stored terminal
-	// flag; the next full save writes false (guarded by prPersistMu).
-	terminalClearPending atomic.Bool
 	// LastPRStatusCheck is when the PR status was last successfully fetched
 	LastPRStatusCheck time.Time `json:"last_pr_status_check,omitempty"`
 

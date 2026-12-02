@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 func seedItemDirectPR(t *testing.T, fix *forkTestFixture, status domain.BacklogStatus, number int) (string, domain.PRRef) {
@@ -103,14 +104,14 @@ func TestDetachItemPullRequest_ShouldRemovePRFromVerdict_WhenAlsoReachableViaCur
 	require.NoError(t, err)
 	before, err := fix.storage.ItemPRs(ctx, itemID)
 	require.NoError(t, err)
-	require.Equal(t, instance.ItemVerdictOpen, instance.ItemPRVerdict(before))
+	require.Equal(t, prset.ItemVerdictOpen, prset.ItemPRVerdict(before))
 
 	_, err = fix.svc.DetachItemPullRequest(ctx, connect.NewRequest(&sessionv1.DetachItemPullRequestRequest{ItemId: itemID, Pr: protoRef(42)}))
 	require.NoError(t, err)
 
 	after, err := fix.storage.ItemPRs(ctx, itemID)
 	require.NoError(t, err)
-	assert.Equal(t, instance.ItemVerdictNoPRs, instance.ItemPRVerdict(after), "the round's own link no longer counts for the item")
+	assert.Equal(t, prset.ItemVerdictNoPRs, prset.ItemPRVerdict(after), "the round's own link no longer counts for the item")
 	views, err := fix.storage.ListSessionPRViewsByUUIDs(ctx, []string{"uuid-u1"})
 	require.NoError(t, err)
 	assert.Len(t, views["uuid-u1"], 1, "but the session keeps its link (and its worktree hold)")

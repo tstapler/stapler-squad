@@ -69,7 +69,7 @@ func (gs *GitHubService) GetPRInfo(
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("session '%s' is not a PR session", req.Msg.Id))
 	}
 
-	prInfo, err := instance.RefreshPRInfo(ctx)
+	prInfo, err := instance.PRTracker().RefreshPRInfo(ctx)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, prs.ClassifyGitHubRateLimitError(fmt.Errorf("failed to refresh PR info: %w", err)))
 	}
@@ -123,7 +123,7 @@ func (gs *GitHubService) GetPRComments(
 		return nil, err
 	}
 
-	comments, err := instance.GetPRComments(ctx, target)
+	comments, err := instance.PRTracker().GetPRComments(ctx, target)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, prs.ClassifyGitHubRateLimitError(fmt.Errorf("failed to get PR comments: %w", err)))
 	}
@@ -182,7 +182,7 @@ func (gs *GitHubService) PostPRComment(
 		return nil, err
 	}
 
-	if err := instance.PostComment(ctx, target, req.Msg.Body); err != nil {
+	if err := instance.PRTracker().PostComment(ctx, target, req.Msg.Body); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, prs.ClassifyGitHubRateLimitError(fmt.Errorf("failed to post comment: %w", err)))
 	}
 
@@ -215,7 +215,7 @@ func (gs *GitHubService) MergePR(
 
 	method := resolveMergeMethod(req.Msg)
 
-	if err := instance.MergePR(ctx, target, method); err != nil {
+	if err := instance.PRTracker().MergePR(ctx, target, method); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, prs.ClassifyGitHubRateLimitError(fmt.Errorf("failed to merge PR: %w", err)))
 	}
 
@@ -264,7 +264,7 @@ func (gs *GitHubService) ClosePR(
 		return nil, err
 	}
 
-	if err := instance.ClosePR(ctx, target); err != nil {
+	if err := instance.PRTracker().ClosePR(ctx, target); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, prs.ClassifyGitHubRateLimitError(fmt.Errorf("failed to close PR: %w", err)))
 	}
 

@@ -7,11 +7,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
 
@@ -63,7 +65,7 @@ func TestArchiveStaleDoneItems_Shadow_ArchivesDespiteOperatorGate(t *testing.T) 
 
 // ruleLSweepFixture is a done item with one work session, a recording archiver, the
 // real settledTracker and an injected sweep clock.
-func ruleLSweepFixture(t *testing.T, probe instance.LiveWorkProbe, reader bool) (*BacklogLifecycleListener, *fakeSessionArchiver, *itemPRFixture, *time.Time) {
+func ruleLSweepFixture(t *testing.T, probe prset.LiveWorkProbe, reader bool) (*BacklogLifecycleListener, *fakeSessionArchiver, *itemPRFixture, *time.Time) {
 	t.Helper()
 	f := newItemPRFixture(t, 0)
 	_, err := f.repo.Client.BacklogItem.UpdateOneID(f.itemEnt().ID).SetStatus(string(domain.BacklogStatusDone)).Save(context.Background())
@@ -110,7 +112,7 @@ func TestReconcileTerminalItemSessions_ShouldArchiveAsToday_WhenScopeOffOrProbeN
 	t.Parallel()
 	ctx := context.Background()
 	for name, tc := range map[string]struct {
-		probe     instance.LiveWorkProbe
+		probe     prset.LiveWorkProbe
 		reader    bool
 		wantEmpty bool
 	}{

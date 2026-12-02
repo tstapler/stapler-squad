@@ -10,6 +10,7 @@ go_library(
         "//log",
         "//session/domain",
         "//session/instance",
+        "//session/prset",
         "//session/shells",
     ],
 )

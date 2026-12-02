@@ -49,6 +49,7 @@ go_test(
         "//session/domain/backlogdto",
         "//session/git",
         "//session/instance",
+        "//session/prset",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
