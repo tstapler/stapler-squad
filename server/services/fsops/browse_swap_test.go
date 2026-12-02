@@ -8,14 +8,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/tstapler/stapler-squad/pkg/credfiles"
 )
 
 // promptly fails the test when f does not return promptly: opening a FIFO waits for a writer.
@@ -128,28 +127,173 @@ type openFileResult struct {
 
 func (r openFileResult) unpack() (*os.File, os.FileInfo, error) { return r.f, r.info, r.err }
 
-// One large credential directory must not use up the budget of the ones after it.
-func TestBrowsePolicy_ShouldFindHardLinksToFilesOfLaterCredentialDirsAfterALargeOne(t *testing.T) {
+// A hard link to any file of a credential or state directory is that file, however large
+// or deep the directory is and wherever it sits in the order.
+func TestBrowsePolicy_ShouldFindHardLinksWhateverTheSizeDepthOrPlaceOfTheFile(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home, root := filepath.Join(base, "home"), filepath.Join(base, "project")
+	require.NoError(t, os.MkdirAll(root, 0o750))
+	big := filepath.Join(home, ".aws")
+	require.NoError(t, os.MkdirAll(big, 0o750))
+	for i := 0; i < 5200; i++ {
+		require.NoError(t, os.WriteFile(filepath.Join(big, "f"+strconv.Itoa(i)), nil, 0o600))
+	}
+	deep := filepath.Join(home, ".gnupg", "a", "b", "c", "d", "e", "f", "g", "h", "i")
+	require.NoError(t, os.MkdirAll(deep, 0o750))
+	targets := map[string]string{
+		"last":  filepath.Join(big, "f5199"),
+		"deep":  filepath.Join(deep, "key"),
+		"state": filepath.Join(home, ".stapler-squad", "config.json"),
+		"git":   filepath.Join(home, ".config", "git", "credentials"),
+	}
+	for _, target := range targets {
+		require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o750))
+		require.NoError(t, os.WriteFile(target, []byte("x"), 0o600))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(root, "ok.txt"), []byte("x"), 0o600))
+	for name, target := range targets {
+		require.NoError(t, os.Link(target, filepath.Join(root, "copy-"+name)))
+	}
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+
+	for name := range targets {
+		refused(t, policy, filepath.Join(root, "copy-"+name))
+	}
+	allowed(t, policy, filepath.Join(root, "ok.txt"))
+}
+
+// A session worktree below the state directory is user content: it stays browsable as a root, and
+// the state directory's own files are what counts as state.
+func TestBrowsePolicy_ShouldKeepWorktreesBelowTheStateDirectoryBrowsable(t *testing.T) {
 	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
 	home := filepath.Join(base, "home")
-	profile := filepath.Join(home, ".config", "google-chrome", "Default")
-	require.NoError(t, os.MkdirAll(profile, 0o750))
-	for i := 0; i < credfiles.DefaultWalk.PerDir+200; i++ {
-		require.NoError(t, os.WriteFile(filepath.Join(profile, "cache-"+strconv.Itoa(i)), nil, 0o600))
-	}
-	logins := filepath.Join(home, ".mozilla", "firefox", "p", "logins.json")
-	require.NoError(t, os.MkdirAll(filepath.Dir(logins), 0o750))
-	require.NoError(t, os.WriteFile(logins, []byte("x"), 0o600))
-	root := filepath.Join(base, "project")
-	require.NoError(t, os.MkdirAll(root, 0o750))
-	require.NoError(t, os.Link(logins, filepath.Join(root, "copy.json")))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "ok.txt"), []byte("x"), 0o600))
-	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+	worktree := filepath.Join(home, ".stapler-squad", "worktrees", "s1")
+	require.NoError(t, os.MkdirAll(worktree, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "main.go"), []byte("x"), 0o600))
+	require.NoError(t, os.Link(filepath.Join(worktree, "main.go"), filepath.Join(worktree, "main-copy.go")))
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{worktree} }}
 
-	refused(t, policy, filepath.Join(root, "copy.json"))
-	allowed(t, policy, filepath.Join(root, "ok.txt"))
+	allowed(t, policy, filepath.Join(worktree, "main.go"))
+	allowed(t, policy, filepath.Join(worktree, "main-copy.go"))
+}
+
+// The files of the credential directories are learned again once the cache entry changes
+// or expires; a file added deeper in them is noticed after staticTTL at the latest.
+func TestHomeStatics_ShouldRevalidateByDirectoryIdentityModTimeAndAge(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	info, err := os.Stat(dir)
+	require.NoError(t, err)
+	home := entry{path: dir, info: info}
+	cred := entry{path: dir, info: info}
+	fresh := func() *homeStatics {
+		return &homeStatics{at: time.Now(), home: info, dirs: []entry{cred}}
+	}
+
+	assert.True(t, fresh().validFor(home, []entry{cred}), "unchanged")
+
+	old := fresh()
+	old.at = time.Now().Add(-2 * staticTTL)
+	assert.False(t, old.validFor(home, []entry{cred}), "expired")
+
+	other := t.TempDir()
+	otherInfo, err := os.Stat(other)
+	require.NoError(t, err)
+	assert.False(t, fresh().validFor(home, []entry{{path: other, info: otherInfo}}), "another directory")
+	assert.False(t, fresh().validFor(home, nil), "a credential directory gone")
+
+	touched := fresh()
+	later := time.Now().Add(time.Hour)
+	require.NoError(t, os.Chtimes(dir, later, later))
+	changed, err := os.Stat(dir)
+	require.NoError(t, err)
+	assert.False(t, touched.validFor(home, []entry{{path: dir, info: changed}}), "modified")
+}
+
+// Opening a file whose name is flipped between a regular file and a FIFO never waits and
+// never yields the FIFO (the flags are what keep the open from blocking after the check).
+func TestOpenRegularIn_ShouldNeverWaitOnAFifoSwappedInAfterTheCheck(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = root.Close() })
+	name := filepath.Join(dir, "f")
+	require.NoError(t, os.WriteFile(name, []byte("x"), 0o600))
+	var stop atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for !stop.Load() {
+			if os.Remove(name) == nil && syscall.Mkfifo(name, 0o600) == nil {
+				_ = os.Remove(name)
+			}
+			_ = os.WriteFile(name, []byte("x"), 0o600)
+		}
+	}()
+	defer func() { stop.Store(true); <-done }()
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for i := 0; i < 3000; i++ {
+			f, err := OpenRegularIn(root, "f")
+			if err == nil {
+				info, statErr := f.Stat()
+				assert.NoError(t, statErr)
+				assert.True(t, info.Mode().IsRegular(), "a FIFO was returned")
+				_ = f.Close()
+			}
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("an open waited on a FIFO")
+	}
+}
+
+// The same for a directory name flipped between a directory and a FIFO.
+func TestListedDirOpen_ShouldNeverWaitOnAFifoSwappedInAfterTheDecision(t *testing.T) {
+	t.Parallel()
+	policy, root, _ := rootedFixture(t)
+	name := filepath.Join(root, "dir")
+	listed, err := policy.Listing(name)
+	require.NoError(t, err)
+	var stop atomic.Bool
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for !stop.Load() {
+			if os.Rename(name, name+".moved") != nil {
+				continue
+			}
+			if syscall.Mkfifo(name, 0o600) == nil {
+				_ = os.Remove(name)
+			}
+			_ = os.Rename(name+".moved", name)
+		}
+	}()
+	defer func() { stop.Store(true); <-done }()
+
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		for i := 0; i < 3000; i++ {
+			if f, err := listed.Open(); err == nil {
+				_ = f.Close()
+			}
+		}
+	}()
+	select {
+	case <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("an open waited on a FIFO")
+	}
 }
 
 func TestBrowsePolicy_ShouldAcceptRemovableMediaOfTheUserButNotOtherSystemDirs(t *testing.T) {
@@ -296,4 +440,12 @@ func TestBrowsePolicy_ShouldRefuseUnusablePathsWithoutAnError(t *testing.T) {
 		_, err = policy.Listing(path)
 		assert.Truef(t, errors.Is(err, ErrNotBrowsable), "%s listing: %v", name, err)
 	}
+}
+
+func TestMediaTreesFor_ShouldRefuseNamesThatAreNotOneDirectoryName(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"", ".", "..", "a/b", `a\b`} {
+		assert.Emptyf(t, mediaTreesFor(name), "%q", name)
+	}
+	assert.Equal(t, []string{"/run/media/me", "/media/me"}, mediaTreesFor("me"))
 }

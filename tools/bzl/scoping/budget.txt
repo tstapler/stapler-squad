@@ -117,7 +117,7 @@ session/terminalstate files=4 loc=115 imports=2
 session/jsonmigrate files=1 loc=272 imports=2
 session/workspacepeers files=1 loc=316 imports=8
 session/backlogaux files=6 loc=308 imports=3
-server/services/fsops files=25 loc=2792 imports=7
+server/services/fsops files=25 loc=2807 imports=7
 server/services/fsops/fsopstest files=1 loc=90 imports=1
 server/services/access files=10 loc=1281 imports=8
 server/services/fsops/memfs files=1 loc=208 imports=1

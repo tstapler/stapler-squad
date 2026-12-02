@@ -56,14 +56,23 @@ func Fold(name string) string {
 // identities; that is only done for files that have another name (link count above one).
 type Files struct {
 	roots []string
+	state []string
 	once  sync.Once
 	ids   idSet
 	// walked is set once the directories have been read.
 	walked atomic.Bool
 }
 
-// NewFiles describes the files below roots; nothing is read until Has needs it.
-func NewFiles(roots []string) *Files { return &Files{roots: slices.Clone(roots)} }
+// NewFiles describes the files below roots, and the configuration files of the state
+// directories (not their session worktrees and attachments, which are user content and
+// can be enormous); nothing is read until Has needs it.
+func NewFiles(roots []string, state ...string) *Files {
+	return &Files{roots: slices.Clone(roots), state: slices.Clone(state)}
+}
+
+const stateDepth = 4
+
+var stateSkip = []string{"worktrees", "attachments", "uploads"}
 
 // Has reports whether info is one of the files, under any name. It reads the
 // directories (without following links, without a limit) the first time a regular file
@@ -75,17 +84,33 @@ func (f *Files) Has(info os.FileInfo) bool {
 	f.once.Do(func() {
 		f.walked.Store(true)
 		for _, root := range f.roots {
-			_ = filepath.WalkDir(root, func(_ string, d fs.DirEntry, err error) error {
-				if err == nil && d.Type().IsRegular() {
-					if fi, infoErr := d.Info(); infoErr == nil {
-						f.ids.add(fi)
-					}
-				}
-				return nil
-			})
+			f.walk(root, false)
+		}
+		for _, root := range f.state {
+			f.walk(root, true)
 		}
 	})
 	return f.ids.has(info)
+}
+
+func (f *Files) walk(root string, state bool) {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() && state && path != root {
+			rel, _ := filepath.Rel(root, path)
+			if slices.Contains(stateSkip, d.Name()) || strings.Count(rel, string(filepath.Separator)) >= stateDepth {
+				return filepath.SkipDir
+			}
+		}
+		if d.Type().IsRegular() {
+			if fi, infoErr := d.Info(); infoErr == nil {
+				f.ids.add(fi)
+			}
+		}
+		return nil
+	})
 }
 
 // Set is the identity of a home directory's credential locations.
@@ -98,7 +123,7 @@ type Set struct {
 // the application state directory. skip lists entries of Paths to leave out.
 func Load(home string, skip ...string) *Set {
 	s := &Set{}
-	var dirs []string
+	var dirs, state []string
 	for _, rel := range append(slices.Clone(Paths), StateDirs...) {
 		if slices.Contains(skip, rel) {
 			continue
@@ -109,11 +134,15 @@ func Load(home string, skip ...string) *Set {
 			continue
 		}
 		s.locations = append(s.locations, fi)
-		if real, err := filepath.EvalSymlinks(path); err == nil && fi.IsDir() {
-			dirs = append(dirs, real) // WalkDir does not enter a link
+		if real, err := filepath.EvalSymlinks(path); err == nil && fi.IsDir() { // WalkDir does not enter a link
+			if slices.Contains(StateDirs, rel) {
+				state = append(state, real)
+			} else {
+				dirs = append(dirs, real)
+			}
 		}
 	}
-	s.files = NewFiles(dirs)
+	s.files = NewFiles(dirs, state...)
 	return s
 }
 

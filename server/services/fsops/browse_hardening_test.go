@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,19 +83,66 @@ func TestBrowsePolicy_ShouldRefuseSystemSubtreesAsRoots(t *testing.T) {
 	}
 }
 
-func TestBrowsePolicy_ShouldRefuseSecretNamesWhateverTheSpelling(t *testing.T) {
+// In an ordinary project only the files that are secrets by name are closed; what a listing
+// hides, a path is refused for, and the other way round.
+func TestBrowsePolicy_ShouldHideTrueSecretsInProjectsAndNothingElse(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	root := t.TempDir()
-	policy := BrowsePolicy{Home: filepath.Join(home), Roots: func() []string { return []string{root} }}
-	for _, name := range []string{
-		".env", ".env.local", "prod.env", ".ENV", ".env ", ".env.", ".env::$DATA", ".e\u200bnv", ".env.local.",
-		".npmrc", ".pypirc", ".netrc", ".git-credentials", ".envrc", "credentials", "CREDENTIALS", "Credentials.", "id_ed25519",
-	} {
-		refused(t, policy, filepath.Join(root, name))
+	home, root := t.TempDir(), t.TempDir()
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{root} }}
+	secret := []string{
+		".env", ".env.local", ".env.production.local", "prod.env", ".ENV", ".env ", ".env::$DATA", ".e\u200bnv", ".env~",
+		".env_local", ".env-local", "foo.env.bak", ".npmrc", ".npmrc.bak", ".pypirc", ".netrc", "_netrc", ".git-credentials",
+		"id_ed25519", "id_rsa~", "id_rsa_work",
 	}
-	allowed(t, policy, filepath.Join(root, "environment.go"))
-	allowed(t, policy, filepath.Join(root, "credentials", "store.go")) // only a file of that name is secret
+	ordinary := []string{
+		".env.example", ".env.sample", ".env.template", "environment.go", ".envrc", "kubeconfig", "credentials.bak",
+		"tls.key", "ca.pem", "credentials/store.go", "certs/ca.pem", "pkg/credentials/creds.go",
+	}
+	for _, name := range append(append([]string{}, secret...), ordinary...) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o750))
+		if filepath.Base(name) != name || name != "credentials" {
+			require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("x"), 0o600))
+		}
+	}
+	listed, err := policy.Listing(root)
+	require.NoError(t, err)
+	for _, name := range secret {
+		refused(t, policy, filepath.Join(root, name))
+		assert.Falsef(t, listed.Show(name), "%q is listed", name)
+	}
+	for _, name := range ordinary {
+		allowed(t, policy, filepath.Join(root, name))
+		assert.Truef(t, listed.Show(strings.Split(name, "/")[0]), "%q is hidden", name)
+	}
+}
+
+// Under a dot-directory of home every credential-looking name is secret, in listings and in paths alike.
+func TestBrowsePolicy_ShouldHideEveryCredentialLookingNameUnderHomeDotDirectories(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	home := filepath.Join(base, "home")
+	config := filepath.Join(home, ".config", "app")
+	names := []string{".envrc", "credentials", "credentials.bak", "credentials~", "kubeconfig", "tls.key", "ca.pem", "id_rsa.bak", "_netrc"}
+	require.NoError(t, os.MkdirAll(filepath.Join(config, "credentials-dir"), 0o750))
+	for _, n := range names {
+		require.NoError(t, os.WriteFile(filepath.Join(config, n), []byte("x"), 0o600))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(config, "credentials.d"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(config, "credentials.d", "f"), []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(config, "settings.toml"), []byte("x"), 0o600))
+	policy := BrowsePolicy{Home: home, Roots: func() []string { return []string{config} }}
+	listed, err := policy.Listing(config)
+	require.NoError(t, err)
+
+	for _, n := range names {
+		refused(t, policy, filepath.Join(config, n))
+		assert.Falsef(t, listed.Show(n), "%q is listed", n)
+	}
+	refused(t, policy, filepath.Join(config, "credentials.d", "f"))
+	assert.False(t, listed.Show("credentials.d"))
+	allowed(t, policy, filepath.Join(config, "settings.toml"))
+	assert.True(t, listed.Show("settings.toml"))
 }
 
 // A hard link to a file deep inside a credential directory is still that file.

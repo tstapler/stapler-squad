@@ -198,12 +198,12 @@ func newView(p BrowsePolicy) (*view, error) {
 	}
 	v.home = []entry{home}
 	v.creds = v.resolveCreds(rawHome, home)
-	v.statics = v.loadStatics(rawHome, home)
 	for _, d := range append([]string{filepath.Join(home.path, stateDirName)}, p.PrivateDirs...) {
 		if e, ok := v.resolveEntry(filepath.Clean(d)); ok {
 			v.private = append(v.private, e)
 		}
 	}
+	v.statics = v.loadStatics(rawHome, home)
 	if p.Roots != nil {
 		for _, r := range p.Roots() {
 			v.addRoot(r)
@@ -379,15 +379,11 @@ func (v *view) denied(real string, anc []entry) bool {
 			return true
 		}
 	}
-	if credfiles.SecretName(splitPathParts(real)) {
+	if credfiles.SecretPath(splitPathParts(real), v.strict(real)) {
 		return true
 	}
 	if n := len(anc); n > 0 && anc[n-1].path == real && anc[n-1].info.Mode().IsRegular() {
-		for _, fi := range v.statics.credentialFiles() {
-			if os.SameFile(anc[n-1].info, fi) {
-				return true
-			}
-		}
+		return v.statics.isCredentialFile(anc[n-1].info)
 	}
 	return false
 }
@@ -468,10 +464,18 @@ func (v *view) listing(dir string) (ListedDir, error) {
 	return ListedDir{Dir: resolved, Show: show, info: anc[len(anc)-1].info}, nil
 }
 
+// strict reports whether the resolved path lies under a dot-directory of home, where
+// every credential-looking name is secret rather than only the ones that are in a project.
+func (v *view) strict(real string) bool {
+	rest, ok := strings.CutPrefix(real, v.home[0].path+string(filepath.Separator))
+	return ok && strings.HasPrefix(rest, ".")
+}
+
 // showUnder filters what a listing of dir shows: credential locations and files named
 // like secrets stay out of sight wherever the directory is, and so do the closed
 // entries directly under home.
 func (v *view) showUnder(dir string) func(string) bool {
+	strict := v.strict(dir)
 	atHome := false
 	if fi := v.stat(dir); fi != nil && os.SameFile(fi, v.home[0].info) {
 		atHome = true
@@ -480,7 +484,7 @@ func (v *view) showUnder(dir string) func(string) bool {
 		if atHome && homeEntryClosed([]string{name}) {
 			return false
 		}
-		if credfiles.SecretName([]string{name}) {
+		if credfiles.Secret(name, strict) {
 			return false
 		}
 		fi := v.stat(filepath.Join(dir, name))

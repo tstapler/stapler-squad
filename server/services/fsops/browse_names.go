@@ -38,13 +38,18 @@ var (
 // rule, since the file systems on them (NTFS, exFAT, SMB, NFS) often report another owner.
 func removableMediaTrees() []string {
 	u, err := user.Current()
-	if err != nil || u.Username == "" || strings.ContainsAny(u.Username, `/\`) {
+	if err != nil {
 		return nil
 	}
-	return []string{
-		filepath.Join("/run/media", u.Username),
-		filepath.Join("/media", u.Username),
+	return mediaTreesFor(u.Username)
+}
+
+// mediaTreesFor names the mount points of one user; a name that could stand for another path is none.
+func mediaTreesFor(name string) []string {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return nil
 	}
+	return []string{filepath.Join("/run/media", name), filepath.Join("/media", name)}
 }
 
 // homeEntryClosed reports whether the first entry under home (comps are the

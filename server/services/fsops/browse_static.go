@@ -3,6 +3,7 @@ package fsops
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,10 +22,8 @@ type homeStatics struct {
 	at        time.Time
 	home      os.FileInfo
 	linkNames []string
-	credDirs  []entry
-
-	filesOnce sync.Once
-	files     []os.FileInfo
+	dirs      []entry // credential directories and application state directories
+	files     *credfiles.Files
 }
 
 var (
@@ -47,16 +46,22 @@ func (v *view) resolveCreds(rawHome string, home entry) []entry {
 
 // loadStatics returns the statics for home, from the cache while it is fresh and valid.
 func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
-	var dirs []entry
+	var dirs, state []entry
 	for _, c := range v.creds {
 		if c.info.IsDir() {
 			dirs = append(dirs, c)
 		}
 	}
+	for _, p := range v.private {
+		if p.info.IsDir() {
+			state = append(state, p)
+		}
+	}
+	all := append(slices.Clone(dirs), state...)
 	key := rawHome + "\x00" + home.path
 	staticsMu.Lock()
 	defer staticsMu.Unlock()
-	if s := staticsCache[key]; s != nil && s.validFor(home, dirs) {
+	if s := staticsCache[key]; s != nil && s.validFor(home, all) {
 		return s
 	}
 	for k, old := range staticsCache { // forget homes nobody has asked about in a while
@@ -64,7 +69,7 @@ func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
 			delete(staticsCache, k)
 		}
 	}
-	s := &homeStatics{at: time.Now(), home: home.info, credDirs: dirs}
+	s := &homeStatics{at: time.Now(), home: home.info, dirs: all, files: credfiles.NewFiles(paths(dirs), paths(state)...)}
 	if entries, err := os.ReadDir(home.path); err == nil {
 		for _, de := range entries {
 			if de.Type()&os.ModeSymlink != 0 && !strings.HasPrefix(de.Name(), ".") {
@@ -78,26 +83,27 @@ func (v *view) loadStatics(rawHome string, home entry) *homeStatics {
 
 func (s *homeStatics) validFor(home entry, dirs []entry) bool {
 	if time.Since(s.at) >= staticTTL || !os.SameFile(s.home, home.info) || !s.home.ModTime().Equal(home.info.ModTime()) ||
-		len(dirs) != len(s.credDirs) {
+		len(dirs) != len(s.dirs) {
 		return false
 	}
 	for i, d := range dirs {
-		if !os.SameFile(d.info, s.credDirs[i].info) || !d.info.ModTime().Equal(s.credDirs[i].info.ModTime()) {
+		if !os.SameFile(d.info, s.dirs[i].info) || !d.info.ModTime().Equal(s.dirs[i].info.ModTime()) {
 			return false
 		}
 	}
 	return true
 }
 
-// credentialFiles are the regular files below the credential directories, for the hard
-// link check. Each directory has its own budget and shallow files come first.
-func (s *homeStatics) credentialFiles() []os.FileInfo {
-	s.filesOnce.Do(func() {
-		paths := make([]string, len(s.credDirs))
-		for i, d := range s.credDirs {
-			paths[i] = d.path
-		}
-		s.files = credfiles.Walk(paths, credfiles.DefaultWalk)
-	})
-	return s.files
+func paths(entries []entry) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.path
+	}
+	return out
 }
+
+// isCredentialFile reports whether info is a hard link to a file below a credential or
+// state directory. The directories are read once per cache entry, and only when a file
+// with several names is asked about; a file added deeper in them is noticed once the
+// entry expires (staticTTL).
+func (s *homeStatics) isCredentialFile(info os.FileInfo) bool { return s.files.Has(info) }
