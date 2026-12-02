@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 
@@ -528,6 +529,7 @@ func (s *Scheduler) fireTrigger(ctx context.Context, wf *ent.Workflow, p firePar
 		WorkflowId:            wf.ID.String(),
 		TriggeredByChainDepth: chainDepth,
 	})
+	ctx = instancepkg.WithServerOrigin(ctx) // a workflow run may carry its workflow id
 	resp, err := s.sessionSvc.CreateSession(ctx, req)
 	// Auto-dedupe a title collision (e.g. re-running the same PR reference, or a
 	// racing sibling fire): retry with " (n)" appended. The prompt embeds the

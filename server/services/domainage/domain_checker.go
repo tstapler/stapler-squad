@@ -44,10 +44,6 @@ var knownSafeHosts = map[string]bool{
 }
 
 const (
-	// notFoundTTL keeps an answerless lookup (404, or no registration event) briefly.
-	// rdap.org serves only some TLDs, so "no answer" is treated as not new but is never
-	// remembered like an established domain: it is asked again after a short window.
-	notFoundTTL = 10 * time.Minute
 	// failureTTL keeps a failed lookup so a burst of calls does not repeat it.
 	failureTTL = time.Minute
 
@@ -70,7 +66,6 @@ const (
 // domainCacheEntry is an in-memory cache entry for a domain registration date.
 type domainCacheEntry struct {
 	registrationDate time.Time
-	notFound         bool  // RDAP returned 404 / no registration event
 	failure          error // the lookup failed; registrationDate is meaningless
 	cachedAt         time.Time
 }
@@ -138,8 +133,9 @@ func (d *DomainAgeChecker) SetTransport(rt http.RoundTripper) {
 
 // IsNewlyRegistered returns true if the domain was registered within the threshold
 // and the check is enabled. An error means the age could not be determined; callers
-// must not read it as "established". A domain RDAP has no record of is not an error:
-// it is reported as not new (see notFoundTTL).
+// must not read it as "established". That includes a domain RDAP has no usable record
+// of (404, which rdap.org also answers for TLDs it does not serve, or no parseable
+// registration date): it is unverified, and the failure is remembered only briefly.
 func (d *DomainAgeChecker) IsNewlyRegistered(ctx context.Context, domain string) (bool, error) {
 	if d.exempt(domain) {
 		return false, nil
@@ -171,7 +167,7 @@ func (d *DomainAgeChecker) Cached(domain string) (isNew, known bool) {
 	if !ok || d.expired(entry) || entry.failure != nil {
 		return false, false
 	}
-	return !entry.notFound && d.isRecent(entry.registrationDate), true
+	return d.isRecent(entry.registrationDate), true
 }
 
 // Prefetch looks domain up in the background so a later Cached call can answer. At
@@ -301,11 +297,8 @@ func (d *DomainAgeChecker) isRecent(registered time.Time) bool {
 
 func (d *DomainAgeChecker) expired(entry domainCacheEntry) bool {
 	ttl := d.cacheTTL
-	switch {
-	case entry.failure != nil:
+	if entry.failure != nil {
 		ttl = failureTTL
-	case entry.notFound:
-		ttl = notFoundTTL
 	}
 	return d.now().Sub(entry.cachedAt) >= ttl
 }
@@ -375,11 +368,11 @@ func (d *DomainAgeChecker) fetchAndStore(ctx context.Context, domain string) (ti
 		return time.Time{}, ctx.Err() // gave up waiting for a turn: not a failure of the domain
 	}
 
-	regDate, notFound, err := fetchRDAPRegistrationDate(ctx, d.httpClient, domain)
+	regDate, err := fetchRDAPRegistrationDate(ctx, d.httpClient, domain)
 	var limited *rateLimitedError
 	switch {
 	case err == nil:
-		d.store(domain, domainCacheEntry{registrationDate: regDate, notFound: notFound})
+		d.store(domain, domainCacheEntry{registrationDate: regDate})
 		return regDate, nil
 	case ctx.Err() != nil:
 		return time.Time{}, err // the caller gave up; remembering it would block the next try
@@ -464,54 +457,67 @@ type rdapResponse struct {
 	ErrorCode int `json:"errorCode"`
 }
 
-// fetchRDAPRegistrationDate queries rdap.org for the registration date of domain.
-// Returns (zeroTime, true, nil) if the domain has no RDAP record.
-// Returns (zeroTime, false, err) on network or parse errors.
-func fetchRDAPRegistrationDate(ctx context.Context, client *http.Client, domain string) (time.Time, bool, error) {
+// errNoRDAPRecord is a 404, or an answer with no registration event.
+var errNoRDAPRecord = errors.New("RDAP has no registration record")
+
+// rdapDateLayouts are the forms a registration date comes in, date-only included.
+var rdapDateLayouts = []string{time.RFC3339, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04:05", "2006-01-02"}
+
+func parseRDAPDate(text string) (time.Time, error) {
+	var err error
+	for _, layout := range rdapDateLayouts {
+		var t time.Time
+		if t, err = time.Parse(layout, text); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, err
+}
+
+// fetchRDAPRegistrationDate queries rdap.org for the registration date of domain. Any
+// answer that does not give a usable date is an error, never "not new".
+func fetchRDAPRegistrationDate(ctx context.Context, client *http.Client, domain string) (time.Time, error) {
 	endpoint := "https://rdap.org/domain/" + url.PathEscape(domain)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "claude-squad-domain-checker/1.0")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return time.Time{}, false, err
+		return time.Time{}, err
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusNotFound {
-		return time.Time{}, true, nil
-	}
-	if resp.StatusCode == http.StatusTooManyRequests {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return time.Time{}, fmt.Errorf("%w for %s", errNoRDAPRecord, domain)
+	case http.StatusTooManyRequests:
 		seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		return time.Time{}, false, &rateLimitedError{domain: domain, retryAfter: time.Duration(seconds) * time.Second}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return time.Time{}, false, fmt.Errorf("RDAP returned HTTP %d for %s", resp.StatusCode, domain)
+		return time.Time{}, &rateLimitedError{domain: domain, retryAfter: time.Duration(seconds) * time.Second}
+	default:
+		return time.Time{}, fmt.Errorf("RDAP returned HTTP %d for %s", resp.StatusCode, domain)
 	}
 
 	var rdap rdapResponse
 	if err := json.NewDecoder(resp.Body).Decode(&rdap); err != nil {
-		return time.Time{}, false, fmt.Errorf("parse RDAP response: %w", err)
+		return time.Time{}, fmt.Errorf("parse RDAP response: %w", err)
 	}
-
-	// Find the "registration" event.
+	if rdap.ErrorCode != 0 {
+		return time.Time{}, fmt.Errorf("RDAP answered error %d for %s", rdap.ErrorCode, domain)
+	}
 	for _, ev := range rdap.Events {
-		if strings.EqualFold(ev.Action, "registration") {
-			t, err := time.Parse(time.RFC3339, ev.Date)
-			if err != nil {
-				// Try alternative format used by some registrars.
-				t, err = time.Parse("2006-01-02T15:04:05Z0700", ev.Date)
-			}
-			if err == nil {
-				return t, false, nil
-			}
+		if !strings.EqualFold(ev.Action, "registration") {
+			continue
 		}
+		t, err := parseRDAPDate(ev.Date)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("RDAP registration date %q for %s: %w", ev.Date, domain, err)
+		}
+		return t, nil
 	}
-
-	// Registration event not found (unusual but possible for some TLDs).
-	return time.Time{}, true, nil
+	return time.Time{}, fmt.Errorf("%w for %s: no registration event", errNoRDAPRecord, domain)
 }

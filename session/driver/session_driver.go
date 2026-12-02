@@ -377,7 +377,7 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 
 		// Auto-answering dialogs is scoped to the first driverTotalTimeout for
 		// interactive sessions: later on an operator may be at the keyboard.
-		dialogsOpen := isAutonomousSession(inst) || time.Now().Before(dialogDeadline)
+		dialogsOpen := mayAnswerDialogs(inst, dialogDeadline, time.Now())
 		if dialogsOpen && hasOutput && isStartupDialog(tailed) {
 			if handleStartupDialogTick(inst, tailed, &startupLatch, sendAnswerKey) {
 				continue
@@ -904,6 +904,9 @@ func handleApprovalDialogTick(inst *instance.Instance, hasOutput bool, tailed st
 	if si.ClaudeStatus != detection.StatusNeedsApproval {
 		return
 	}
+	if allowedPath == "" {
+		allowedPath = inst.Workspace().ActiveDir
+	}
 	if hasOutput && shouldApprovePrompt(tailed, allowedPath) {
 		answerDialogOnce(approvalLatch, tailed, sendAnswerKey, inst.Title, "approval prompt")
 	}
@@ -1281,26 +1284,6 @@ func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 	}
 	inst.SetClaudeConversationUUID(uuid)
 	log.Info("SessionDriver: captured claude session_id", "session", inst.Title, "session_id", uuid)
-}
-
-// shouldApprovePrompt returns true when the terminal output looks like a
-// directory-access dialog for a path under allowedPath.
-func shouldApprovePrompt(output, allowedPath string) bool {
-	lower := strings.ToLower(output)
-	hasAccess := strings.Contains(lower, "allow reading") ||
-		strings.Contains(lower, "allow writing") ||
-		strings.Contains(lower, "allow executing") ||
-		strings.Contains(lower, "do you want to proceed")
-
-	if !hasAccess {
-		return false
-	}
-
-	// Only approve if the dialog is about a path the session is authorised for.
-	if allowedPath == "" {
-		return true
-	}
-	return strings.Contains(output, allowedPath)
 }
 
 // restartForRetry is the single choke point every restart path (automated

@@ -10,30 +10,40 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
-// Workflow runs and backlog work sessions reach the approval handler like any other
-// session: the rules decide, and the hook path is independent of the dialog tick.
-func TestHandlePermissionRequest_should_ApplyTheRules_When_TheSessionIsAWorkflowRunOrBacklogWork(t *testing.T) {
+// The approval hook treats a workflow run or backlog work session as it does any TUI
+// session (a prompt a person can answer), and a one-shot session as headless. The two
+// outcomes differ, so this fails if the session type stops being read.
+func TestHandlePermissionRequest_should_ReadTheSessionType_When_ADomainCannotBeChecked(t *testing.T) {
 	t.Parallel()
-	for name, inst := range map[string]*instance.Instance{
-		"workflow run":         {Title: "s", UUID: testSessionUUID, WorkflowID: "wf-1"},
-		"backlog work session": {Title: "s", UUID: testSessionUUID, Tags: []string{instance.TagBacklogWork}},
+	for name, tc := range map[string]struct {
+		inst      *instance.Instance
+		wantAsked bool
+	}{
+		"workflow run":         {&instance.Instance{Title: "s", UUID: testSessionUUID, WorkflowID: "wf-1"}, true},
+		"backlog work session": {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{instance.TagBacklogWork}}, true},
+		"one-shot session":     {&instance.Instance{Title: "s", UUID: testSessionUUID, OneShot: true}, false},
+		"review session":       {&instance.Instance{Title: "s", UUID: testSessionUUID, Tags: []string{instance.TagBacklogReview}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			finder := &fakeApprovalLiveInstanceFinder{inst: inst}
-			for want, decision := range map[string]classifier.ClassificationDecision{
-				"allow": classifier.AutoAllow,
-				"deny":  classifier.AutoDeny,
-			} {
-				h, store := newTestHandler(5 * time.Second)
-				h.SetClassifier(&countingClassifier{decision: decision})
-				h.SetLiveInstanceFinder(finder)
-
-				rr := postPermissionRequestWithCommand(t, h, "s", "Bash", "ls")
-
-				assert.Equal(t, want, decisionBehavior(t, rr), decision)
-				assert.Empty(t, store.ListAll(), "a rule decision never waits for a human")
+			h, store := newTestHandler(5 * time.Second)
+			h.SetClassifier(&countingClassifier{decision: classifier.AutoAllow})
+			h.SetDomainChecker(failingDomainChecker())
+			h.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: tc.inst})
+			var queued <-chan struct{}
+			if tc.wantAsked {
+				queued = resolveWhenQueued(t, store)
 			}
+
+			rr := postPermissionRequestWithCommand(t, h, "s", "Bash", newDomainCmd)
+
+			if tc.wantAsked {
+				<-queued
+				assert.Equal(t, "test cleanup", decisionMessage(t, rr))
+				return
+			}
+			assert.Equal(t, "allow", decisionBehavior(t, rr))
+			assert.Empty(t, store.ListAll())
 		})
 	}
 }

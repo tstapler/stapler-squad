@@ -86,14 +86,14 @@ func TestLookup_should_NotCacheAFailure_When_TheCallerGaveUp(t *testing.T) {
 	var healthy atomic.Bool
 	d, calls := countingChecker(func() (*http.Response, error) {
 		if healthy.Load() {
-			return status(404)
+			return established()
 		}
 		return nil, errors.New("never reached")
 	})
 	d.SetTransport(rdapFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		if healthy.Load() {
-			return status(404)
+			return established()
 		}
 		<-r.Context().Done()
 		return nil, r.Context().Err()
@@ -139,7 +139,7 @@ func TestLookup_should_RunAFewAtATime_When_ManyAreRequested(t *testing.T) {
 		}
 		<-release
 		inFlight.Add(-1)
-		return status(404)
+		return established()
 	}))
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	var wg sync.WaitGroup
@@ -158,7 +158,7 @@ func TestPrefetch_should_QueueTheRest_When_TheLimitIsReached(t *testing.T) {
 	t.Parallel()
 	release := make(chan struct{})
 	var once sync.Once
-	d, calls := countingChecker(func() (*http.Response, error) { <-release; return status(404) })
+	d, calls := countingChecker(func() (*http.Response, error) { <-release; return established() })
 	d.maxPending = 2
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 

@@ -24,7 +24,8 @@ const Unverified = "$unverified"
 // simple command in it is either a known local program (localPrograms, a few git and go
 // subcommands) or a network client whose options it fully reads (clients, git network
 // subcommands). Any other program, wrapper, construct or host spelling makes the command
-// Unverified, so a command it returns nothing for is one it has read in full.
+// Unverified. Known limits: go build/test/vet can fetch modules, git clone --recursive
+// reads .gitmodules, and curl -L follows redirects, none of which are visible here.
 func ExtractDomainsFromCommand(command string) []string {
 	r := &reader{hosts: &hostSet{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
@@ -176,7 +177,7 @@ func (r *reader) visit(node syntax.Node) bool {
 			r.hosts.unverify()
 		}
 	case *syntax.Redirect:
-		if n.Word != nil && socketPath.MatchString(newWord(n.Word).text) {
+		if n.Word != nil && opensSocket(newWord(n.Word)) {
 			r.hosts.unverify()
 		}
 	case *syntax.CallExpr:
@@ -185,6 +186,12 @@ func (r *reader) visit(node syntax.Node) bool {
 		r.hosts.unverify() // declarations, let, coproc, extended globs and the like
 	}
 	return true
+}
+
+// opensSocket reports whether a redirection target is, or could expand to, bash's
+// /dev/tcp or /dev/udp: a dynamic word that starts under /dev or with an expansion.
+func opensSocket(w word) bool {
+	return socketPath.MatchString(w.text) || (w.dynamic && (strings.HasPrefix(w.text, "/dev") || strings.HasPrefix(w.text, "$")))
 }
 
 // socketPath is bash's /dev/tcp and /dev/udp, which open a connection from a redirection.
@@ -262,7 +269,7 @@ var (
 	}
 	// riskyEnvironment names variables that redirect or load network code: proxies, git's
 	// ssh and proxy commands, curl and rsync settings, and the loader.
-	riskyEnvironment = regexp.MustCompile(`(?i)proxy|^(?:git_|ssh_|curl_|rsync_|ld_|dyld_)|^(?:path|bash_env|env)$`)
+	riskyEnvironment = regexp.MustCompile(`(?i)proxy|^(?:git_|ssh_|curl_|rsync_|ld_|dyld_|go(?:flags|noproxy|private|insecure|vcs|auth|toolchain|exec))|^(?:path|bash_env|env)$`)
 )
 
 func (r *reader) call(c *syntax.CallExpr) {
@@ -350,10 +357,16 @@ func (r *reader) program(name string, args []word) {
 }
 
 // riskyLocalOptions are the options of local programs that run other programs.
-var riskyLocalOptions = map[string]*regexp.Regexp{
-	"find": regexp.MustCompile(`^-(?:exec|execdir|ok|okdir)$`),
-	"rg":   regexp.MustCompile(`^--(?:pre|hostname-bin)`),
-	"sort": regexp.MustCompile(`^--compress-program`),
+var riskyLocalOptions = map[string]func(string) bool{
+	"find": regexp.MustCompile(`^-(?:exec|execdir|ok|okdir)$`).MatchString,
+	"rg":   regexp.MustCompile(`^--(?:pre|hostname-bin)`).MatchString,
+	"sort": abbreviatesCompressProgram,
+}
+
+// abbreviatesCompressProgram matches --compress-program and the shorter forms getopt accepts.
+func abbreviatesCompressProgram(arg string) bool {
+	name, _, _ := strings.Cut(arg, "=")
+	return len(name) >= 4 && strings.HasPrefix("--compress-program", name)
 }
 
 // localProgram accepts a known local program unless an option can run another program.
@@ -361,7 +374,7 @@ var riskyLocalOptions = map[string]*regexp.Regexp{
 func (r *reader) localProgram(name string, args []word) {
 	risky, guarded := riskyLocalOptions[name]
 	for _, a := range args {
-		if guarded && (a.dynamic || risky.MatchString(a.text)) {
+		if guarded && (a.dynamic || risky(a.text)) {
 			r.hosts.unverify()
 			return
 		}
@@ -546,15 +559,22 @@ func isMethod(w string) bool {
 // schemeColon is a URL scheme written without its slashes, as in http:host.
 var schemeColon = regexp.MustCompile(`(?i)^(?:https?|ftps?|sftp|ssh|scp|rsync|git|wss?):`)
 
+// leadingScheme is a scheme at the start of a word; a "://" further in is part of a path or query.
+var leadingScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*://`)
+
 // hostOf records the host of a URL or a scheme-less host argument. Clients accept a
 // scheme with fewer or more slashes than usual, or none ("//host"), so all are read.
 func (r *reader) hostOf(w string) {
-	if i := strings.Index(w, "://"); i >= 0 {
-		w = w[i+3:]
+	if scheme := leadingScheme.FindString(w); scheme != "" {
+		w = w[len(scheme):]
 	} else {
 		w = schemeColon.ReplaceAllString(w, "")
 	}
-	r.urlHost(strings.TrimLeft(w, "/"))
+	if w = strings.TrimLeft(w, "/"); strings.HasPrefix(w, `\`) {
+		r.hosts.unverify() // clients differ on what a leading backslash means
+		return
+	}
+	r.urlHost(w)
 }
 
 // urlHost reads the text after the scheme (or a scheme-less host argument). A
@@ -570,7 +590,7 @@ func (r *reader) urlHost(rest string) {
 	}
 	for _, authority := range readings {
 		host := authority[strings.LastIndex(authority, "@")+1:] // userinfo is not the host
-		if _, err := netip.ParseAddr(host); err == nil {      // an IPv6 address written without brackets
+		if _, err := netip.ParseAddr(host); err == nil {        // an IPv6 address written without brackets
 			r.hosts.add(host)
 			continue
 		}

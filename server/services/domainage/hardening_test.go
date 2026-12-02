@@ -36,7 +36,7 @@ func countingChecker(respond func() (*http.Response, error)) (*DomainAgeChecker,
 
 func TestIsNewlyRegistered_should_FlagExpansion_When_HostEndsInAPrivateSuffix(t *testing.T) {
 	t.Parallel()
-	d, calls := countingChecker(func() (*http.Response, error) { return status(404) })
+	d, calls := countingChecker(func() (*http.Response, error) { return established() })
 	for _, host := range []string{"$h.local", "${h}.internal", "a.$sfx", "*.test", "`id`.lan"} {
 		_, err := d.IsNewlyRegistered(context.Background(), host)
 		assert.Error(t, err, host)
@@ -71,7 +71,7 @@ func TestExtractDomainsFromCommand_should_FindHosts_When_ClientIsNotHTTP(t *test
 
 func TestIsNewlyRegistered_should_NotCallRDAP_When_NameIsNotAHostname(t *testing.T) {
 	t.Parallel()
-	d, calls := countingChecker(func() (*http.Response, error) { return status(404) })
+	d, calls := countingChecker(func() (*http.Response, error) { return established() })
 	for _, host := range []string{"evil%2fx.xyz", "a/b.xyz", "a?b.xyz", "a b.xyz", "a#b.xyz"} {
 		_, err := d.IsNewlyRegistered(context.Background(), host)
 		assert.Error(t, err, host)
@@ -79,20 +79,13 @@ func TestIsNewlyRegistered_should_NotCallRDAP_When_NameIsNotAHostname(t *testing
 	assert.Zero(t, calls.Load())
 }
 
-func TestCached_should_ExpireAnAnswerlessLookup_When_ShortWindowPasses(t *testing.T) {
-	t.Parallel()
-	d, _ := countingChecker(func() (*http.Response, error) { return status(404) })
-	now := time.Now()
-	d.now = func() time.Time { return now }
-	_, err := d.IsNewlyRegistered(context.Background(), "x.xyz")
-	require.NoError(t, err)
+// established answers RDAP with a registration long ago.
+func established() (*http.Response, error) {
+	return body(200, `{"events":[{"eventAction":"registration","eventDate":"2000-01-01T00:00:00Z"}]}`)
+}
 
-	isNew, known := d.Cached("x.xyz")
-	assert.True(t, known)
-	assert.False(t, isNew)
-	now = now.Add(notFoundTTL + time.Second)
-	_, known = d.Cached("x.xyz")
-	assert.False(t, known, "no answer is not an established domain: look again after the short window")
+func body(code int, text string) (*http.Response, error) {
+	return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(text)), Header: http.Header{}}, nil
 }
 
 func TestIsNewlyRegistered_should_NotRetry_When_ALookupFailedJustNow(t *testing.T) {
@@ -110,7 +103,7 @@ func TestIsNewlyRegistered_should_NotRetry_When_ALookupFailedJustNow(t *testing.
 
 func TestCache_should_StayBounded_When_ManyDomainsAreLookedUp(t *testing.T) {
 	t.Parallel()
-	d, _ := countingChecker(func() (*http.Response, error) { return status(404) })
+	d, _ := countingChecker(func() (*http.Response, error) { return established() })
 	d.maxEntries = 5
 	for i := range 20 {
 		_, err := d.IsNewlyRegistered(context.Background(), fmt.Sprintf("d%d.xyz", i))
@@ -137,7 +130,7 @@ func TestPrefetch_should_LimitInFlightLookups_When_ManyDomainsAreQueued(t *testi
 		}
 		<-release
 		inFlight.Add(-1)
-		return status(404)
+		return established()
 	}))
 	var once sync.Once
 	t.Cleanup(func() { once.Do(func() { close(release) }) })

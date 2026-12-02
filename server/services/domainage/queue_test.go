@@ -17,7 +17,7 @@ func TestLookup_should_ShareOneRequest_When_TheSameDomainIsAskedForTogether(t *t
 	t.Parallel()
 	release := make(chan struct{})
 	var once sync.Once
-	d, calls := countingChecker(func() (*http.Response, error) { <-release; return status(404) })
+	d, calls := countingChecker(func() (*http.Response, error) { <-release; return established() })
 	t.Cleanup(func() { once.Do(func() { close(release) }) })
 
 	var wg sync.WaitGroup
@@ -39,7 +39,7 @@ func TestPrefetch_should_RetryQueuedDomains_When_APauseEnds(t *testing.T) {
 		if limited.CompareAndSwap(true, false) {
 			return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"2"}}, Body: http.NoBody}, nil
 		}
-		return status(404)
+		return established()
 	})
 	var mu sync.Mutex
 	now := time.Now()
@@ -70,7 +70,7 @@ func TestPrefetch_should_DropTheOldest_When_TheQueueIsFull(t *testing.T) {
 		asked = append(asked, r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:])
 		mu.Unlock()
 		<-release
-		return status(404)
+		return established()
 	}))
 	d.maxPending, d.maxQueued = 1, 2
 	t.Cleanup(func() { once.Do(func() { close(release) }) })

@@ -296,10 +296,10 @@ func shouldApprovePromptGenericCases() []struct {
 		want        bool
 	}{
 		{
-			name:        "do you want to proceed — no path restriction",
+			name:        "do you want to proceed — is not a directory dialog",
 			output:      "Do you want to proceed?",
 			allowedPath: "",
-			want:        true,
+			want:        false,
 		},
 		{
 			name:        "do you want to proceed — ignored when allowedPath set and path not in output",

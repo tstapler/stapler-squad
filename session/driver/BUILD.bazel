@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "driver",
     srcs = [
+        "approval_prompt.go",
         "driver_control.go",
         "driver_prompt.go",
         "driver_stall.go",
@@ -42,6 +43,7 @@ go_test(
     name = "driver_test",
     srcs = [
         "approval_dialog_tick_test.go",
+        "approval_prompt_test.go",
         "driver_control_test.go",
         "driver_prompt_test.go",
         "driver_stall_loop_test.go",

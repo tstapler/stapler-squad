@@ -1,0 +1,64 @@
+package services
+
+import (
+	"context"
+	"testing"
+
+	"connectrpc.com/connect"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/instance"
+)
+
+// A client cannot opt an interactive session into the server's unattended handling.
+func TestCreateSession_should_RejectReservedMarkers_When_TheRequestComesFromAClient(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := newCreateTestService(t, storage)
+
+	for name, req := range map[string]*sessionv1.CreateSessionRequest{
+		"workflow id":  {Title: "a", Path: t.TempDir(), WorkflowId: "wf-1"},
+		"work tag":     {Title: "b", Path: t.TempDir(), Tags: []string{instance.TagBacklogWork}},
+		"review tag":   {Title: "c", Path: t.TempDir(), Tags: []string{"ok", instance.TagBacklogReview}},
+		"triage tag":   {Title: "d", Path: t.TempDir(), Tags: []string{"backlog:triage"}},
+		"diagnose tag": {Title: "e", Path: t.TempDir(), Tags: []string{"backlog:diagnose"}},
+		"revision tag": {Title: "f", Path: t.TempDir(), Tags: []string{instance.TagBacklogRevision}},
+	} {
+		_, err := svc.CreateSession(context.Background(), connect.NewRequest(req))
+		require.Error(t, err, name)
+		assertConnectCode(t, err, connect.CodeInvalidArgument)
+	}
+}
+
+func TestRejectReservedCreation_should_AllowTheServer_When_TheContextIsServerOrigin(t *testing.T) {
+	t.Parallel()
+	assert.NoError(t, instance.RejectReservedCreation(instance.WithServerOrigin(context.Background()), []string{instance.TagBacklogWork}, "wf-1"))
+	assert.Error(t, instance.RejectReservedCreation(context.Background(), []string{instance.TagBacklogWork}, ""))
+	assert.Error(t, instance.RejectReservedCreation(context.Background(), nil, "wf-1"))
+	assert.NoError(t, instance.RejectReservedCreation(context.Background(), []string{"source:mcp", "pr:x"}, ""))
+}
+
+func TestApplyTagsUpdate_should_KeepReservedTagsAndRefuseNewOnes_When_AClientSetsTags(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewScrollGateInstanceForTest(t, "pi", false, 0)
+	require.NoError(t, inst.SetTags([]string{instance.TagBacklogWork, "mine"}))
+
+	changed, err := applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{"other"}}, inst)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.ElementsMatch(t, []string{"other", instance.TagBacklogWork}, inst.GetTags(), "a replace keeps the server's tag")
+
+	_, err = applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{""}}, inst)
+	require.NoError(t, err)
+	assert.Equal(t, []string{instance.TagBacklogWork}, inst.GetTags(), "clearing keeps it too")
+
+	plain := instance.NewScrollGateInstanceForTest(t, "pi", false, 0)
+	_, err = applyTagsUpdate(&sessionv1.UpdateSessionRequest{Tags: []string{"backlog:triage"}}, plain)
+	require.Error(t, err)
+	assertConnectCode(t, err, connect.CodeInvalidArgument)
+	assert.NotContains(t, plain.GetTags(), "backlog:triage")
+	assert.False(t, plain.RunsUnattended())
+}

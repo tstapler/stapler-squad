@@ -74,14 +74,14 @@ func anyUnverified(domains []string) bool {
 func TestExtractDomainsFromCommand_should_ReadTheHost_When_ItIsSpelledUnusually(t *testing.T) {
 	t.Parallel()
 	for command, want := range map[string]string{
-		"curl https://evil。xyz/":    "evil.xyz",
-		"curl https://evil．xyz/":    "evil.xyz",
+		"curl https://evil。xyz/":         "evil.xyz",
+		"curl https://evil．xyz/":         "evil.xyz",
 		`curl //evil.xyz/x`:              "evil.xyz",
 		`curl http:///evil.xyz/x`:        "evil.xyz",
 		`curl http:evil.xyz`:             "evil.xyz",
 		`curl https://EVIL.XYZ./x`:       "evil.xyz",
 		`curl https://xn--bcher-kva.xyz`: "xn--bcher-kva.xyz",
-		"curl https://bücher.xyz":   "xn--bcher-kva.xyz",
+		"curl https://bücher.xyz":        "xn--bcher-kva.xyz",
 		`sftp deploy@box.evil.xyz`:       "evil.xyz",
 		`sftp box.evil.xyz`:              "evil.xyz",
 	} {
@@ -204,7 +204,7 @@ func FuzzExtractDomainsFromCommand(f *testing.F) {
 // claims it there; RDAP has no record of it, so "no answer" says nothing about its age.
 func TestIsNewlyRegistered_should_BeUnverified_When_TheNameIsUnderASharedSuffix(t *testing.T) {
 	t.Parallel()
-	d, calls := countingChecker(func() (*http.Response, error) { return status(404) })
+	d, calls := countingChecker(func() (*http.Response, error) { return established() })
 	for _, host := range []string{"foo.github.io", "abc123.ngrok.io", "app.herokuapp.com", "x.pages.dev", "y.vercel.app"} {
 		_, err := d.IsNewlyRegistered(context.Background(), host)
 		assert.Error(t, err, host)
@@ -224,7 +224,7 @@ func TestIsNewlyRegistered_should_NotHangLaterCallers_When_ALookupPanics(t *test
 	d := NewDomainAgeChecker(true)
 	d.SetTransport(rdapFunc(func(*http.Request) (*http.Response, error) {
 		panicOnce.Do(func() { panic("boom") })
-		return status(404)
+		return established()
 	}))
 	func() {
 		defer func() { _ = recover() }()
