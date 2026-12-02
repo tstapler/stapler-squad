@@ -1021,6 +1021,9 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 		}
 		return nil
 	})
+	autonomousSvc.SetReadoptionEnabled(func() bool {
+		return config.EffectiveAutonomousDriverReadoption(config.LoadConfig())
+	})
 	svc.AutonomousSvc = autonomousSvc
 
 	return svc

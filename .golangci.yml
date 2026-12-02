@@ -558,7 +558,7 @@ linters:
             - $gostd
             - github.com/creack/pty
             - golang.org/x/crypto/ssh
-            - golang.org/x/sync/singleflight
+            - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/session/tmux$
         # session/shellstore is a persistence leaf embedded by session.EntRepository: it never
         # imports session, github or server.
@@ -1059,6 +1059,7 @@ linters:
             - github.com/google/uuid
             - google.golang.org/protobuf/types/known/timestamppb
             - gopkg.in/yaml.v3
+            - github.com/tstapler/stapler-squad/config$
             - github.com/tstapler/stapler-squad/gen/proto/go/session/v1
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier
@@ -1638,6 +1639,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/writelease$
+            - github.com/tstapler/stapler-squad/session/ptyio$
             - github.com/tstapler/stapler-squad/session/markerstore$
             - github.com/tstapler/stapler-squad/session/sshremote$
             - github.com/tstapler/stapler-squad/session/statusmgr$
@@ -2133,7 +2135,8 @@ linters:
           msg: "use exec.CommandContext with context.WithTimeout; raw exec.Command can hang indefinitely"
         - pattern: 'log\.(InfoLog|WarningLog|ErrorLog|DebugLog)\.Printf'
           msg: "use slog.InfoContext(ctx, ...) in new code; legacy log.XxxLog.Printf is being migrated"
-        - pattern: '^LoadInstances$'
+        # analyze-types is off, so the pattern sees source text: a selector call reads `storage.LoadInstances`.
+        - pattern: '(^|\.)LoadInstances$'
           msg: "LoadInstances() re-hydrates all sessions from disk and spawns PTY/tmux subprocesses — use FindLiveInstance fast path instead (see PerfFix-1)"
         - pattern: 'ent\.IsNotFound'
           msg: "use errors.Is(err, session.ErrNotFound) in server/services — wrap ent errors at the storage layer"

@@ -13,6 +13,7 @@ package sessionstream
 // See: docs/tasks/unified-websocket-streaming.md
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -63,23 +64,24 @@ func (h *ExternalWebSocketHandler) HandleApprovals(w http.ResponseWriter, r *htt
 		pending = h.approvalMonitor.GetAllPendingApprovals()
 	}
 
-	// Format response
+	body, err := approvalCountsJSON(pending)
+	if err != nil {
+		http.Error(w, "failed to encode approvals", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
 
-	// Simple JSON encoding (could use encoding/json for more complex cases)
-	response := "{"
-	first := true
+// approvalCountsJSON encodes socket path -> pending count; encoding/json escapes
+// the path, which arrives from a query parameter.
+func approvalCountsJSON(pending map[string][]*detection.ApprovalRequest) ([]byte, error) {
+	counts := make(map[string]int, len(pending))
 	for path, approvals := range pending {
-		if !first {
-			response += ","
-		}
-		response += fmt.Sprintf("\"%s\":%d", path, len(approvals))
-		first = false
+		counts[path] = len(approvals)
 	}
-	response += "}"
-
-	_, _ = w.Write([]byte(response))
+	return json.Marshal(counts)
 }
 
 // HandleApprovalResponse handles user response to an approval request
