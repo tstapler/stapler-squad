@@ -1,38 +1,22 @@
-package instance
+package scrollfwd
 
 import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/detection"
-	"github.com/tstapler/stapler-squad/session/pisession"
-	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
-// newScrollGateTestInstance builds an *Instance with Program/AltScreenActive
-// set directly and DetectedStatus driven via a PiStatusSource registered on
-// a fresh statusmgr.InstanceStatusManager -- the lightest existing seam for making
-// Instance.GetDetectedStatus() return an arbitrary status in a unit test
-// (see session/statusmgr's TestGetStatus_should_ReportThePiSource_When_NoClaudeController
-// for the same pattern). The program value is independent of this mechanism:
-// it only decides what resolveScrollAdapter sees.
-func newScrollGateTestInstance(t *testing.T, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
+// newScrollGateTestHost builds a fake session with the given program, alternate-screen flag and
+// detected status (an active controller reports it).
+func newScrollGateTestHost(t *testing.T, program string, altScreenActive bool, status detection.DetectedStatus) Scroll {
 	t.Helper()
-	inst := &Instance{Title: t.Name(), Program: program, AltScreenActive: altScreenActive}
-
-	src := pisession.NewPiStatusSource(inst.Title, nil)
-	src.SetStatusForTest(status)
-
-	mgr := statusmgr.NewInstanceStatusManager()
-	mgr.RegisterPiStatusSource(inst.Title, src)
-	inst.SetStatusManager(mgr)
-
-	return inst
+	return New(&State{}, &fakeHost{program: program, altScreen: altScreenActive, status: status})
 }
 
 func TestAppScrollGate_should_ReturnTrue_When_CapabilityAltScreenIdleAndSingleSubscriberAllPass(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusIdle)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusIdle)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if !ok || failure != ScrollGateOK || reason != "" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (true, ScrollGateOK, \"\")", ok, failure, reason)
@@ -47,9 +31,9 @@ func TestAppScrollGate_should_ReturnTrue_When_CapabilityAltScreenIdleAndSingleSu
 // scroll-forward request against a genuinely idle Claude session is
 // rejected (the bug this test guards against).
 func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsUnknownWithActiveController(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusUnknown)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusUnknown)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if !ok || failure != ScrollGateOK || reason != "" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (true, ScrollGateOK, \"\")", ok, failure, reason)
@@ -66,9 +50,9 @@ func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsUnknownWithActiveC
 // as idle-equivalent for the more sensitive operation of injecting real
 // input (session/autonomous/autonomous_driver.go); the scroll gate must match.
 func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsSuccess(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusSuccess)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusSuccess)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if !ok || failure != ScrollGateOK || reason != "" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (true, ScrollGateOK, \"\")", ok, failure, reason)
@@ -79,9 +63,9 @@ func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsSuccess(t *testing
 // other member of isIdleStatus's allowlist (session/autonomous/autonomous_driver.go)
 // alongside StatusIdle and StatusSuccess above.
 func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsReady(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusReady)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusReady)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if !ok || failure != ScrollGateOK || reason != "" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (true, ScrollGateOK, \"\")", ok, failure, reason)
@@ -93,10 +77,9 @@ func TestAppScrollGate_should_ReturnTrue_When_DetectedStatusIsReady(t *testing.T
 // it when no claudectl.ClaudeController/PiStatusSource is active at all, which must
 // stay unsafe even though bare StatusUnknown is now allowlisted above.
 func TestAppScrollGate_should_ReturnFalseWithNoActiveControllerReason_When_NoControllerIsRegistered(t *testing.T) {
-	inst := &Instance{Title: t.Name(), Program: "claude", AltScreenActive: true}
-	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
+	inst := New(&State{}, &fakeHost{program: "claude", altScreen: true, noCtrl: true})
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if ok || failure != ScrollGateNoActiveController || reason != "no active status controller" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateNoActiveController, \"no active status controller\")", ok, failure, reason)
@@ -104,9 +87,9 @@ func TestAppScrollGate_should_ReturnFalseWithNoActiveControllerReason_When_NoCon
 }
 
 func TestAppScrollGate_should_ReturnFalseWithUnsafeStatusReason_When_DetectedStatusIsExecuting(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusExecuting)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusExecuting)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if ok || failure != ScrollGateUnsafeStatus || reason != "unsafe detected status: executing" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateUnsafeStatus, \"unsafe detected status: executing\")", ok, failure, reason)
@@ -114,9 +97,9 @@ func TestAppScrollGate_should_ReturnFalseWithUnsafeStatusReason_When_DetectedSta
 }
 
 func TestAppScrollGate_should_ReturnFalseWithUnsafeStatusReason_When_DetectedStatusIsNeedsApproval(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusNeedsApproval)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusNeedsApproval)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if ok || failure != ScrollGateUnsafeStatus || reason != "unsafe detected status: needs_approval" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateUnsafeStatus, \"unsafe detected status: needs_approval\")", ok, failure, reason)
@@ -134,9 +117,9 @@ func TestAppScrollGate_should_ReturnFalseWithUnsafeStatusReason_When_DetectedSta
 // and this one) now that the file is being touched for Fix 1 -- the second
 // added no incremental coverage over the first.
 func TestAppScrollGate_should_ReturnTooManyViewersFailure_When_SubscriberCountIsTwoRegardlessOfConnectionOrigin(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusIdle)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusIdle)
 
-	ok, failure, reason := AppScrollGate(inst, 2)
+	ok, failure, reason := inst.AppScrollGate(2)
 
 	if ok || failure != ScrollGateTooManyViewers || reason != "multiple viewers connected" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateTooManyViewers, \"multiple viewers connected\")", ok, failure, reason)
@@ -144,9 +127,9 @@ func TestAppScrollGate_should_ReturnTooManyViewersFailure_When_SubscriberCountIs
 }
 
 func TestAppScrollGate_should_ReturnFalse_When_NotInAltScreen(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", false, detection.StatusIdle)
+	inst := newScrollGateTestHost(t, "claude", false, detection.StatusIdle)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if ok || failure != ScrollGateNotAltScreen || reason != "not in alternate screen buffer" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateNotAltScreen, \"not in alternate screen buffer\")", ok, failure, reason)
@@ -154,9 +137,9 @@ func TestAppScrollGate_should_ReturnFalse_When_NotInAltScreen(t *testing.T) {
 }
 
 func TestAppScrollGate_should_ReturnFalse_When_ProgramHasNoScrollCapability(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "bash", true, detection.StatusIdle)
+	inst := newScrollGateTestHost(t, "bash", true, detection.StatusIdle)
 
-	ok, failure, reason := AppScrollGate(inst, 1)
+	ok, failure, reason := inst.AppScrollGate(1)
 
 	if ok || failure != ScrollGateNoCapability || reason != "no scroll capability for program: bash" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateNoCapability, \"no scroll capability for program: bash\")", ok, failure, reason)
@@ -164,9 +147,9 @@ func TestAppScrollGate_should_ReturnFalse_When_ProgramHasNoScrollCapability(t *t
 }
 
 func TestAppScrollGate_should_ReturnUnsupportedPathFailure_When_LegacyPerConnectionPathPassesMinusOneSentinel(t *testing.T) {
-	inst := newScrollGateTestInstance(t, "claude", true, detection.StatusIdle)
+	inst := newScrollGateTestHost(t, "claude", true, detection.StatusIdle)
 
-	ok, failure, reason := AppScrollGate(inst, -1)
+	ok, failure, reason := inst.AppScrollGate(-1)
 
 	if ok || failure != ScrollGateUnsupportedPath || reason != "unsupported streaming path" {
 		t.Fatalf("AppScrollGate() = (%v, %v, %q), want (false, ScrollGateUnsupportedPath, \"unsupported streaming path\")", ok, failure, reason)

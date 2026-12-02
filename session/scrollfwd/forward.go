@@ -1,4 +1,4 @@
-package instance
+package scrollfwd
 
 import (
 	"bytes"
@@ -13,7 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/streamhub"
 )
 
-// errScrollForwardResizeRaced is returned by captureViaRedrawQuiescence when
+// ErrScrollForwardResizeRaced is returned by captureViaRedrawQuiescence when
 // a pane resize was detected running during its capture window. Unlike
 // AttachSubscriber, a resize doesn't acquire ScrollForwardAttachBarrier's
 // scrollForwardMu and can run fully concurrently with ForwardScroll, so a
@@ -21,7 +21,7 @@ import (
 // before/after content diff misreads as a genuine DELIVERED/AT_TOP result.
 // Treated as an ordinary ForwardScroll error: lease/attach-barrier still
 // release via defer, and the caller falls back to tmux-native scrollback.
-var errScrollForwardResizeRaced = errors.New("scroll_forward: pane resize occurred during capture window, discarding outcome")
+var ErrScrollForwardResizeRaced = errors.New("scroll_forward: pane resize occurred during capture window, discarding outcome")
 
 const (
 	// defaultRedrawQuiescencePollInterval/defaultRedrawQuiescenceMaxWait
@@ -48,7 +48,7 @@ const (
 // value; the lease and attach-barrier releases still fire via defer
 // regardless of which point failed (see
 // TestForwardScroll_should_ReleaseLeaseAndAttachBarrier_When_* below).
-func (i *Instance) ForwardScroll(ctx context.Context, subscriberCount int, hub *streamhub.StreamHub) (
+func (s Scroll) ForwardScroll(ctx context.Context, subscriberCount int, hub *streamhub.StreamHub) (
 	outcome sessionv1.ScrollForwardOutcome,
 	blockedReason sessionv1.ScrollBlockedReason,
 	content []byte,
@@ -61,11 +61,12 @@ func (i *Instance) ForwardScroll(ctx context.Context, subscriberCount int, hub *
 	// of which return path is taken below -- the named return values are
 	// read by this defer at whatever they're set to when ForwardScroll
 	// actually returns.
-	adapterLabel := scrollForwardAdapterLabel(i.GetProgram())
+	h := s.host
+	adapterLabel := scrollForwardAdapterLabel(h.Program())
 	defer func() {
 		recordScrollForwardAttempt(adapterLabel, outcome, blockedReason)
 		log.Info("scroll_forward: request completed",
-			"session", i.GetTitle(),
+			"session", h.Title(),
 			"adapter", adapterLabel,
 			"path", scrollForwardServedPathLabel(outcome),
 			"outcome", scrollForwardOutcomeLabel(outcome),
@@ -73,15 +74,15 @@ func (i *Instance) ForwardScroll(ctx context.Context, subscriberCount int, hub *
 			"err", err)
 	}()
 
-	logScrollForwardCoverageGapOnce(i.GetProgram())
+	logScrollForwardCoverageGapOnce(h.Program())
 
-	i.kickOffClaudeVersionMismatchCheck()
+	s.KickOffVersionCheck()
 
-	if gateOutcome, gateReason, blocked := scrollForwardGateOutcome(i, subscriberCount); blocked {
+	if gateOutcome, gateReason, blocked := s.scrollForwardGateOutcome(subscriberCount); blocked {
 		return gateOutcome, gateReason, nil, nil
 	}
 
-	if !i.scrollLease.tryAcquire() {
+	if !s.state.lease.tryAcquire() {
 		return sessionv1.ScrollForwardOutcome_BLOCKED, sessionv1.ScrollBlockedReason_LEASE_CONTENTION, nil, nil
 	}
 	// Registered before scrollLease.release() below so it releases *last* --
@@ -92,32 +93,32 @@ func (i *Instance) ForwardScroll(ctx context.Context, subscriberCount int, hub *
 		releaseBarrier := hub.BeginScrollForward()
 		defer releaseBarrier()
 	}
-	defer i.scrollLease.release()
+	defer s.state.lease.release()
 
-	adapter := resolveScrollAdapter(i.GetProgram())
+	adapter := resolveScrollAdapter(h.Program())
 	if adapter == nil {
 		// AppScrollGate's check (1) already verified this above, so this is
 		// unreachable in practice; defense-in-depth rather than a panic.
-		return 0, 0, nil, fmt.Errorf("scroll_forward: no ScrollAdapter for program %q despite AppScrollGate pass", i.GetProgram())
+		return 0, 0, nil, fmt.Errorf("scroll_forward: no ScrollAdapter for program %q despite AppScrollGate pass", h.Program())
 	}
 
 	for _, seq := range adapter.KeySequences(ScrollUp) {
-		if sendErr := i.Terminal().SendInputViaControlMode(ctx, seq); sendErr != nil {
+		if sendErr := h.SendInputViaControlMode(ctx, seq); sendErr != nil {
 			return 0, 0, nil, fmt.Errorf("scroll_forward: send key sequence: %w", sendErr)
 		}
 	}
 
-	return i.captureForwardedScroll(ctx, adapter, hub)
+	return s.captureForwardedScroll(ctx, adapter, hub)
 }
 
 // scrollForwardGateOutcome runs AppScrollGate and maps a failure to
 // ForwardScroll's typed return values (Task 1.3.1c).
-func scrollForwardGateOutcome(i *Instance, subscriberCount int) (outcome sessionv1.ScrollForwardOutcome, reason sessionv1.ScrollBlockedReason, blocked bool) {
-	ok, gateFailure, gateReason := AppScrollGate(i, subscriberCount)
+func (s Scroll) scrollForwardGateOutcome(subscriberCount int) (outcome sessionv1.ScrollForwardOutcome, reason sessionv1.ScrollBlockedReason, blocked bool) {
+	ok, gateFailure, gateReason := s.AppScrollGate(subscriberCount)
 	if ok {
 		return 0, 0, false
 	}
-	log.Info("scroll_forward: gate rejected request", "session", i.GetTitle(), "reason", gateReason)
+	log.Info("scroll_forward: gate rejected request", "session", s.host.Title(), "reason", gateReason)
 	return sessionv1.ScrollForwardOutcome_BLOCKED, mapGateReason(gateFailure), true
 }
 
@@ -146,11 +147,11 @@ func mapGateReason(gateFailure ScrollGateFailure) sessionv1.ScrollBlockedReason 
 // (Pattern Decisions: "Capture mechanism selection inside ForwardScroll") --
 // the interface declares its own contract rather than ForwardScroll
 // type-switching on the concrete adapter.
-func (i *Instance) captureForwardedScroll(ctx context.Context, adapter ScrollAdapter, hub *streamhub.StreamHub) (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
+func (s Scroll) captureForwardedScroll(ctx context.Context, adapter ScrollAdapter, hub *streamhub.StreamHub) (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
 	if adapter.CaptureVia() == NativeScrollbackDelegateCapture {
-		return i.captureViaNativeScrollbackDelegate()
+		return s.captureViaNativeScrollbackDelegate()
 	}
-	return i.captureViaRedrawQuiescence(ctx, hub)
+	return s.captureViaRedrawQuiescence(ctx, hub)
 }
 
 // captureViaNativeScrollbackDelegate defers entirely to the existing
@@ -159,8 +160,8 @@ func (i *Instance) captureForwardedScroll(ctx context.Context, adapter ScrollAda
 // (its adapter uses RedrawQuiescenceCapture per the Story 1.2.1 spike), but
 // implemented generically since the ScrollAdapter interface allows any
 // future adapter to declare it.
-func (i *Instance) captureViaNativeScrollbackDelegate() (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
-	captured, err := i.Terminal().GetScrollbackHistory(fmt.Sprintf("-%d", nativeScrollbackDelegateHistoryLimit), "-1")
+func (s Scroll) captureViaNativeScrollbackDelegate() (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
+	captured, err := s.host.GetScrollbackHistory(fmt.Sprintf("-%d", nativeScrollbackDelegateHistoryLimit), "-1")
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("scroll_forward: native scrollback delegate capture: %w", err)
 	}
@@ -175,34 +176,34 @@ func (i *Instance) captureViaNativeScrollbackDelegate() (sessionv1.ScrollForward
 // ForwardScroll's doc comment) is sampled via ResizeActivity before and
 // after the capture wait so a concurrent StreamHub.RequestResize can be
 // detected and the outcome discarded rather than trusted (Fix 5).
-func (i *Instance) captureViaRedrawQuiescence(ctx context.Context, hub *streamhub.StreamHub) (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
+func (s Scroll) captureViaRedrawQuiescence(ctx context.Context, hub *streamhub.StreamHub) (sessionv1.ScrollForwardOutcome, sessionv1.ScrollBlockedReason, []byte, error) {
 	genBefore, resizingBefore := resizeActivitySnapshot(hub)
 
 	captureStart := time.Now()
-	settled, _, err := waitForRedrawQuiescence(ctx, i.Terminal().CapturePaneContentPriority, defaultRedrawQuiescencePollInterval, defaultRedrawQuiescenceMaxWait)
-	recordScrollForwardCaptureDuration(scrollForwardAdapterLabel(i.GetProgram()), time.Since(captureStart))
+	settled, _, err := waitForRedrawQuiescence(ctx, s.host.CapturePaneContentPriority, defaultRedrawQuiescencePollInterval, defaultRedrawQuiescenceMaxWait)
+	recordScrollForwardCaptureDuration(scrollForwardAdapterLabel(s.host.Program()), time.Since(captureStart))
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("scroll_forward: redraw quiescence capture: %w", err)
 	}
 
 	genAfter, resizingAfter := resizeActivitySnapshot(hub)
 	if resizingBefore || resizingAfter || genBefore != genAfter {
-		log.Warn("scroll_forward: pane resize occurred during capture window, discarding outcome", "session", i.GetTitle())
-		return 0, 0, nil, errScrollForwardResizeRaced
+		log.Warn("scroll_forward: pane resize occurred during capture window, discarding outcome", "session", s.host.Title())
+		return 0, 0, nil, ErrScrollForwardResizeRaced
 	}
 
 	settledBytes := []byte(settled)
-	previousCaptured := i.scrollLease.lastCaptured
+	previousCaptured := s.state.lease.lastCaptured
 	outcome := sessionv1.ScrollForwardOutcome_DELIVERED
 	if bytes.Equal(settledBytes, previousCaptured) {
 		outcome = sessionv1.ScrollForwardOutcome_AT_TOP
 	}
-	i.scrollLease.lastCaptured = settledBytes
+	s.state.lease.lastCaptured = settledBytes
 
 	// Story 1.5.2: heuristic drift canary, evaluated only for DELIVERED --
 	// AT_TOP's before/after are byte-identical by construction above, so
 	// there's nothing ambiguous to evaluate.
-	scrollForwardKeybindingCanary(i.GetTitle(), outcome, previousCaptured, settledBytes)
+	scrollForwardKeybindingCanary(s.host.Title(), outcome, previousCaptured, settledBytes)
 
 	return outcome, sessionv1.ScrollBlockedReason_SCROLL_BLOCKED_REASON_UNSPECIFIED, settledBytes, nil
 }
