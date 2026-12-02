@@ -168,9 +168,17 @@ func newCharEnv(t *testing.T, withPoller bool) *charEnv {
 func pollablePipe(t *testing.T) (r, w *os.File) {
 	t.Helper()
 	var fds [2]int
-	// O_CLOEXEC: a child forked by a parallel test must not inherit the write end,
-	// or closing it would not deliver EOF until that child exits.
-	require.NoError(t, syscall.Pipe2(fds[:], syscall.O_CLOEXEC))
+	// Close-on-exec: a child forked by a parallel test must not inherit the write
+	// end, or closing it would not deliver EOF until that child exits. Pipe2 is
+	// not available on darwin, so use the portable ForkLock pattern.
+	syscall.ForkLock.RLock()
+	err := syscall.Pipe(fds[:])
+	if err == nil {
+		syscall.CloseOnExec(fds[0])
+		syscall.CloseOnExec(fds[1])
+	}
+	syscall.ForkLock.RUnlock()
+	require.NoError(t, err)
 	require.NoError(t, syscall.SetNonblock(fds[0], true))
 	return os.NewFile(uintptr(fds[0]), "pane-out"), os.NewFile(uintptr(fds[1]), "pane-in")
 }
