@@ -29,9 +29,14 @@ const Unverified = "$unverified"
 // is visible here; go build/test/vet can fetch modules, git clone --recursive reads
 // .gitmodules, and curl -L follows redirects. URLs handed to other tools, such as an MCP
 // tool or WebFetch, are not examined. The silent set is kept small on purpose: sed, find,
-// sort, uniq, git rebase/merge/tag/restore/worktree and arithmetic on variables ask.
+// sort, uniq, git rebase/merge/tag/restore/worktree, arithmetic on variables, environment
+// assignments outside a short list, and writes outside the working tree (a dot directory,
+// "..", "~", absolute paths other than /tmp) ask. What remains is an accepted limit of a
+// best-effort check: obfuscation that needs a deliberately adversarial agent, such as values
+// the shell computes from variables assigned elsewhere, transforms not listed, or other
+// environment spellings, is not chased.
 func ExtractDomainsFromCommand(command string) []string {
-	r := &reader{hosts: &hostSet{}}
+	r := &reader{hosts: &hostSet{}, assigned: map[string]bool{}}
 	for _, raw := range rawURL.FindAllString(command, -1) {
 		r.hostOf(raw)
 	}
@@ -39,6 +44,7 @@ func ExtractDomainsFromCommand(command string) []string {
 	if err != nil {
 		r.hosts.unverify()
 	} else {
+		r.collectAssigned(file)
 		syntax.Walk(file, r.visit)
 	}
 	return r.hosts.list
@@ -158,7 +164,8 @@ var rawURL = regexp.MustCompile("(?i)(?:https?|ssh|git|ftps?|sftp|rsync|wss?)://
 
 // reader walks one command's syntax tree and records what it finds.
 type reader struct {
-	hosts *hostSet
+	hosts    *hostSet
+	assigned map[string]bool // variables the command assigns
 }
 
 // visit accepts the node types whose contents are judged through their own simple
@@ -167,10 +174,10 @@ type reader struct {
 func (r *reader) visit(node syntax.Node) bool {
 	switch n := node.(type) {
 	case nil: // Walk calls back with nil after a node's children
-	case *syntax.File, *syntax.Comment, *syntax.Lit, *syntax.DblQuoted, *syntax.Word, *syntax.ParamExp, *syntax.TimeClause,
+	case *syntax.File, *syntax.Comment, *syntax.Lit, *syntax.DblQuoted, *syntax.Word, *syntax.TimeClause,
 		*syntax.Subshell, *syntax.Block, *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.WordIter,
 		*syntax.CaseClause, *syntax.CaseItem, *syntax.CmdSubst, *syntax.ProcSubst, *syntax.FuncDecl, *syntax.Assign,
-		*syntax.BinaryArithm, *syntax.UnaryArithm, *syntax.ParenArithm, *syntax.TestClause, *syntax.UnaryTest, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
+		*syntax.BinaryArithm, *syntax.UnaryArithm, *syntax.ParenArithm, *syntax.TestClause, *syntax.ParenTest, *syntax.BraceExp, *syntax.SglQuoted:
 	case *syntax.Stmt:
 		if n.Coprocess {
 			r.hosts.unverify()
@@ -180,8 +187,12 @@ func (r *reader) visit(node syntax.Node) bool {
 			r.hosts.unverify()
 		}
 	case *syntax.Redirect:
-		if n.Word != nil && (opensSocket(newWord(n.Word)) || targetsRepoCode(newWord(n.Word))) {
-			r.hosts.unverify()
+		r.redirect(n)
+	case *syntax.ParamExp:
+		r.checkParam(n)
+	case *syntax.UnaryTest:
+		if n.Op == syntax.TsVarSet || n.Op == syntax.TsRefVar {
+			r.hosts.unverify() // -v and -R read a variable named by a value that may be a subscript
 		}
 	case *syntax.DeclClause:
 		r.declaration(n)
@@ -199,22 +210,6 @@ func (r *reader) visit(node syntax.Node) bool {
 	return true
 }
 
-// opensSocket reports whether a redirection target is, or could expand to, bash's
-// /dev/tcp or /dev/udp. A target the shell expands is judged by its text: a /tcp or /udp
-// segment anywhere, an ANSI-C quoted string, a path starting under /dev, or an expansion
-// used as a path component after a leading slash. A bare $OUT or $TMPDIR/x.log is fine.
-func opensSocket(w word) bool {
-	if socketPath.MatchString(w.text) {
-		return true
-	}
-	return w.dynamic && (w.ansiC || strings.HasPrefix(w.text, "/dev") || socketSegment.MatchString(w.text) || leadingExpansion.MatchString(w.text))
-}
-
-var (
-	socketSegment    = regexp.MustCompile(`/(?:tcp|udp)\b`)
-	leadingExpansion = regexp.MustCompile(`^/\$`)
-)
-
 // arithmeticTest are the [[ ]] operators that evaluate their operands as arithmetic.
 var arithmeticTest = map[syntax.BinTestOperator]bool{
 	syntax.TsEql: true, syntax.TsNeq: true, syntax.TsLss: true, syntax.TsGtr: true, syntax.TsLeq: true, syntax.TsGeq: true,
@@ -227,7 +222,7 @@ var numberLiteral = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9a-fA-F]+)$`)
 func (r *reader) numericOnly(node syntax.Node) {
 	syntax.Walk(node, func(n syntax.Node) bool {
 		if w, ok := n.(*syntax.Word); ok {
-			if t := newWord(w); t.dynamic || !numberLiteral.MatchString(t.text) {
+			if !numberLiteral.MatchString(newWord(w).text) { // a word with an expansion never reads as a number
 				r.hosts.unverify()
 			}
 		}
@@ -244,6 +239,10 @@ type word struct {
 	dynamic bool // the shell decides part of it: a variable, substitution, glob or brace
 	bare    bool // dynamic and not inside double quotes, so it can split into several words
 	ansiC   bool // contains a $'...' string, whose escapes are not decoded
+	// variable names the variable when the word is only that one plain expansion ($A, ${A}, "$A").
+	variable string
+	// tmpdirTail is the literal text after $TMPDIR when the word is $TMPDIR followed by only literal text.
+	tmpdirTail string
 }
 
 func newWord(w *syntax.Word) word {
@@ -251,6 +250,7 @@ func newWord(w *syntax.Word) word {
 	var b strings.Builder
 	writeWord(&b, w.Parts, false, &out)
 	out.text = b.String()
+	out.variable, out.tmpdirTail = loneVariable(w.Parts)
 	return out
 }
 
@@ -305,6 +305,7 @@ var (
 		"mkdir": true, "touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true,
 		"wc": true, "printf": true, "true": true, "false": true,
 		"test": true, "[": true, "jq": true, "sleep": true, "chmod": true,
+		"date": true, "which": true, "whoami": true, "diff": true, "basename": true, "dirname": true,
 	}
 	// wrappers run the program that follows; the value is the options they accept, with
 	// the number of arguments each takes. Any other wrapper is an unknown program.
@@ -312,9 +313,6 @@ var (
 		"sudo": {"-n": 0, "-E": 0, "-H": 0, "-S": 0, "-k": 0, "-u": 1, "-g": 1}, "doas": {"-n": 0, "-u": 1},
 		"env": {"-i": 0, "-u": 1}, "time": {"-p": 0}, "nohup": {}, "nice": {"-n": 1}, "timeout": {"--foreground": 0, "-s": 1, "-k": 1},
 	}
-	// riskyEnvironment names variables that redirect or load network code: proxies, git's
-	// ssh and proxy commands, curl and rsync settings, and the loader.
-	riskyEnvironment = regexp.MustCompile(`(?i)proxy|^(?:git_|ssh_|curl_|rsync_|ld_|dyld_|go(?:flags|noproxy|private|insecure|vcs|auth|toolchain|exec))|^(?:path|bash_env|env)$`)
 )
 
 // declaration accepts export, whose assignments are checked like any others.
@@ -328,16 +326,15 @@ func (r *reader) declaration(d *syntax.DeclClause) {
 	}
 }
 
-// assignment checks a variable assignment's name, and refuses a value that points under /dev.
+// assignment asks about an assignment whose name is computed, is not on the harmless list, or
+// has a subscript that is not a number.
 func (r *reader) assignment(a *syntax.Assign) {
 	if a.Name == nil {
 		r.hosts.unverify() // the variable's name is chosen by the shell
 		return
 	}
 	r.environment(a.Name.Value)
-	if a.Value != nil && strings.Contains(newWord(a.Value).text, "/dev") {
-		r.hosts.unverify()
-	}
+	r.numericExpr(a.Index)
 }
 
 func (r *reader) call(c *syntax.CallExpr) {
@@ -387,8 +384,9 @@ func trustedProgramPath(program string) bool {
 	return false
 }
 
+// environment asks about any variable assignment not on the short harmless list.
 func (r *reader) environment(name string) {
-	if riskyEnvironment.MatchString(name) {
+	if !harmlessEnvironment[name] {
 		r.hosts.unverify()
 	}
 }
@@ -430,6 +428,7 @@ func (r *reader) program(name string, args []word) {
 	case name == "go":
 		r.goTool(args)
 	case clients[name] != nil:
+		r.clientTargets(name, args, clients[name])
 		r.hostArgs(args, clients[name], clientModes[name])
 	case localPrograms[name]:
 		r.localProgram(name, args)
@@ -441,27 +440,23 @@ func (r *reader) program(name string, args []word) {
 // riskyLocalOptions are the options of local programs that run other programs.
 var riskyLocalOptions = map[string]func(word) bool{
 	"rg": func(w word) bool {
-		return w.dynamic || regexp.MustCompile(`^--(?:pre|hostname-bin)`).MatchString(w.text)
+		return w.dynamic || strings.HasPrefix(w.text, "--pre") || strings.HasPrefix(w.text, "--hostname-bin")
 	},
-	"cp": targetsRepoCode, "mv": targetsRepoCode, "touch": targetsRepoCode, "mkdir": targetsRepoCode,
-	"cd": func(w word) bool { return strings.Contains(strings.ToLower(w.text), ".git") },
+	"printf": func(w word) bool { return strings.HasPrefix(w.text, "-v") },
+	"test":   func(w word) bool { return w.text == "-v" || w.text == "-R" },
+	"[":      func(w word) bool { return w.text == "-v" || w.text == "-R" },
 }
 
-// targetsRepoCode is true for a path inside .git (hooks, config), in any letter case, or a
-// Go test file, which a later git or go command runs; a word the shell expands is judged by
-// whether its text mentions .git at all.
-func targetsRepoCode(w word) bool {
-	if w.dynamic {
-		return strings.Contains(strings.ToLower(w.text), ".git")
-	}
-	return repoCodePath.MatchString(w.text)
-}
-
-var repoCodePath = regexp.MustCompile(`(?i)(?:^|/)\.git(?:/|$)|_test\.go$`)
+// pathPrograms take path operands that are judged as write targets.
+var pathPrograms = map[string]bool{"cp": true, "mv": true, "touch": true, "mkdir": true, "chmod": true, "cd": true}
 
 // localProgram accepts a known local program unless an option can run another program.
 // Where such options exist, a word the shell decides could be one, so it is refused too.
 func (r *reader) localProgram(name string, args []word) {
+	if pathPrograms[name] {
+		r.pathProgram(name, args)
+		return
+	}
 	risky, guarded := riskyLocalOptions[name]
 	for _, a := range args {
 		if guarded && risky(a) {
@@ -473,7 +468,9 @@ func (r *reader) localProgram(name string, args []word) {
 
 var (
 	goSubcommands   = map[string]bool{"build": true, "test": true, "vet": true, "fmt": true}
-	goRunnerOptions = regexp.MustCompile(`^-{1,2}(?:exec|toolexec|vettool|overlay|modfile)\b`)
+	goRunnerOptions = regexp.MustCompile(`^-{1,2}(?:exec|toolexec|vettool|overlay|modfile|ldflags|gcflags|asmflags|gccgoflags|compiler|pkgconfig)\b`)
+	// goOutputOptions name a file the go command writes.
+	goOutputOptions = map[string]bool{"o": true, "coverprofile": true, "cpuprofile": true, "memprofile": true, "trace": true, "blockprofile": true, "mutexprofile": true}
 )
 
 // goTool accepts go build, test, vet and fmt, without the options that run another program.
@@ -482,10 +479,22 @@ func (r *reader) goTool(args []word) {
 		r.hosts.unverify()
 		return
 	}
-	for _, a := range args[1:] {
+	for i := 1; i < len(args); i++ {
+		a := args[i]
 		if a.dynamic && strings.HasPrefix(a.text, "-") || goRunnerOptions.MatchString(a.text) {
 			r.hosts.unverify()
 			return
+		}
+		name, value, attached := strings.Cut(strings.TrimLeft(a.text, "-"), "=")
+		if !strings.HasPrefix(a.text, "-") || !goOutputOptions[name] {
+			continue
+		}
+		switch {
+		case attached:
+			r.writeTarget(word{text: value, dynamic: a.dynamic})
+		case i+1 < len(args):
+			r.writeTarget(args[i+1])
+			i++
 		}
 	}
 }
@@ -567,6 +576,7 @@ func (r *reader) hostArgs(args []word, known options, mode int) {
 			r.hosts.unverify() // a variable, glob or file decides the destination
 		case (mode == firstArg || mode == sftpArgs) && n > 0:
 		case mode == remoteArgs && !remoteSpec(w.text):
+			r.writeTarget(w) // a local path scp or rsync reads or writes
 		case mode == itemArgs && (strings.ContainsAny(w.text, "=") || isMethod(w.text)):
 		default:
 			r.hostOf(w.text)

@@ -6,6 +6,7 @@ go_library(
     srcs = [
         "domain_checker.go",
         "extract.go",
+        "extract_paths.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/server/services/domainage",
     visibility = ["//visibility:public"],
@@ -32,6 +33,7 @@ go_test(
         "extract_test.go",
         "hardening_test.go",
         "queue_test.go",
+        "round10_test.go",
         "round3_test.go",
         "round5_test.go",
         "round6_test.go",

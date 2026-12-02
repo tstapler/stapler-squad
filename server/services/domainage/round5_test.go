@@ -135,7 +135,7 @@ var localAllowlist = map[string]bool{
 	"ls": true, "cat": true, "echo": true, "pwd": true, "cd": true, "grep": true, "rg": true, "mkdir": true,
 	"touch": true, "rm": true, "cp": true, "mv": true, "head": true, "tail": true, "wc": true,
 	"go": true, "git": true, "printf": true, "true": true, "false": true,
-	"test": true, "[": true, "jq": true, "sleep": true, "chmod": true,
+	"test": true, "[": true, "jq": true, "sleep": true, "chmod": true, "date": true, "which": true, "whoami": true, "diff": true, "basename": true, "dirname": true,
 }
 
 var knownClients = map[string]bool{

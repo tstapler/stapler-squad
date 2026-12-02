@@ -17,7 +17,7 @@ func TestExtractDomainsFromCommand_should_StaySilent_When_ARedirectTargetIsAnOrd
 	for _, command := range []string{
 		`echo x > $OUT`, `echo x > ${LOG}`, `cat > "$OUT" <<EOF` + "\nhi\nEOF", `echo x >> $TMPDIR/x.log`, `ls 2> "$ERRS"`,
 		`echo ${X:-d}`, `echo $((1+2))`,
-		`jq . f.json`, `sleep 1 && chmod +x run.sh`, `export A=b && ls`,
+		`jq . f.json`, `sleep 1 && chmod +x run.sh`, `export CI=1 && ls`,
 		`git stash`, `git rev-parse HEAD`,
 	} {
 		assert.Empty(t, ExtractDomainsFromCommand(command), command)

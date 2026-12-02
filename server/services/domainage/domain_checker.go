@@ -111,6 +111,7 @@ type DomainAgeChecker struct {
 	servedTLDs      map[string]bool // from the IANA bootstrap list; nil until read
 	bootstrapTime   time.Time
 	bootstrapFailed time.Time // when the list last failed to load
+	bootstrapCall   *bootstrapCall
 }
 
 // flight is one lookup in progress; everyone asking for the domain waits on it.
@@ -495,6 +496,9 @@ const ianaBootstrapURL = "https://data.iana.org/rdap/dns.json"
 
 // tldServed reports whether domain's TLD has an RDAP service. When the list cannot be
 // read it says true, so the answer is retried after the short window rather than kept.
+// bootstrapCall is a read of the bootstrap list in progress; concurrent lookups wait for it.
+type bootstrapCall struct{ done chan struct{} }
+
 func (d *DomainAgeChecker) tldServed(ctx context.Context, domain string) bool {
 	tld := domain[strings.LastIndex(domain, ".")+1:]
 	d.bootstrapMu.Lock()
@@ -506,11 +510,24 @@ func (d *DomainAgeChecker) tldServed(ctx context.Context, domain string) bool {
 		d.bootstrapMu.Unlock()
 		return true
 	}
+	if call := d.bootstrapCall; call != nil {
+		d.bootstrapMu.Unlock()
+		select {
+		case <-call.done:
+			return d.tldServed(ctx, domain)
+		case <-ctx.Done():
+			return true
+		}
+	}
+	call := &bootstrapCall{done: make(chan struct{})}
+	d.bootstrapCall = call
 	d.bootstrapMu.Unlock()
 
 	served, err := fetchServedTLDs(ctx, d.httpClient)
 	d.bootstrapMu.Lock()
 	defer d.bootstrapMu.Unlock()
+	d.bootstrapCall = nil
+	defer close(call.done)
 	if err != nil {
 		log.Debug("[DomainAgeChecker] RDAP bootstrap list unavailable", "err", err)
 		if ctx.Err() == nil {

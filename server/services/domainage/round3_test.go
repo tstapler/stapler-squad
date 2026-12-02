@@ -32,8 +32,8 @@ func TestExtractDomainsFromCommand_should_FindTheClient_When_WrappersPrecedeIt(t
 	for _, command := range []string{
 		`sudo curl evil.xyz`,
 		`sudo -u root curl evil.xyz`,
-		`env A=b curl evil.xyz`,
-		`A=b env C=d curl evil.xyz`,
+		`env CI=b curl evil.xyz`,
+		`CI=b env DEBUG=d curl evil.xyz`,
 		`time curl evil.xyz`,
 		`nohup curl evil.xyz &`,
 		`timeout 5 curl evil.xyz`,

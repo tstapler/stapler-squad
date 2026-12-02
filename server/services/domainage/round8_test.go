@@ -36,7 +36,7 @@ func TestExtractDomainsFromCommand_should_StaySilent_When_OnlyPlainLocalCommands
 		`echo x > $OUT`, `echo x > ${LOG}`, `echo x >> $TMPDIR/x.log`, `ls 2> "$ERRS"`,
 		`echo $((1+2))`, `(( 3 > 2 ))`, `[[ -f x ]]`, `[[ 1 -eq 1 ]]`,
 		`git stash`, `git rev-parse HEAD`, `git status`, `git log --oneline`, `git diff HEAD~1`,
-		`cp a b`, `mv a b`, `jq . f`, `sleep 1`, `chmod +x f`, `export A=b`,
+		`cp a b`, `mv a b`, `jq . f`, `sleep 1`, `chmod +x f`, `export CI=1`,
 	} {
 		assert.Empty(t, ExtractDomainsFromCommand(command), command)
 	}
