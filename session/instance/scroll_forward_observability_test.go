@@ -87,7 +87,7 @@ func TestForwardScroll_should_LogPathAndOutcome_When_AnyRequestCompletes(t *test
 	fakePM := &fakeScrollForwardProcessManager{captureSeq: []string{"settled", "settled"}}
 	inst := newForwardScrollTestInstance(t, fakePM)
 
-	outcome, _, _, err := inst.ForwardScroll(context.Background(), 1, nil)
+	outcome, _, _, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll() returned unexpected error: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestForwardScroll_should_LogCoverageGapWarningOnlyOnce_When_ProgramHasNoReg
 	inst := &Instance{Title: t.Name(), Program: program}
 
 	for range 2 {
-		outcome, _, _, err := inst.ForwardScroll(context.Background(), 1, nil)
+		outcome, _, _, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)
 		if err != nil {
 			t.Fatalf("ForwardScroll() returned unexpected error: %v", err)
 		}
@@ -150,7 +150,7 @@ func TestScrollForwardAttemptsTotal_should_IncrementWithAdapterOutcomeAndBlocked
 
 	fakePM := &fakeScrollForwardProcessManager{}
 	inst := newForwardScrollTestInstance(t, fakePM)
-	outcome, blockedReason, _, err := inst.ForwardScroll(context.Background(), 2, nil)
+	outcome, blockedReason, _, err := inst.Scroll().ForwardScroll(context.Background(), 2, nil)
 	if err != nil {
 		t.Fatalf("ForwardScroll() returned unexpected error: %v", err)
 	}

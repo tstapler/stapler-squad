@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9503 imports=56
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=61 loc=14036 imports=50
+session/instance files=52 loc=13120 imports=48
 session/sshtransport files=3 loc=1369 imports=2
 session/tmux files=32 loc=9092 imports=8
 session/procbackend files=9 loc=2220 imports=10
@@ -43,6 +43,7 @@ session/statusmgr files=2 loc=449 imports=4
 session/pisession files=6 loc=1128 imports=8
 session/launch files=7 loc=1177 imports=6
 session/pane files=5 loc=981 imports=11
+session/scrollfwd files=11 loc=989 imports=7
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10
 session/dialogpresence files=1 loc=149 imports=0
@@ -72,7 +73,7 @@ server/services files=35 loc=8849 imports=104
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
-server/services/wsconn files=23 loc=9810 imports=32
+server/services/wsconn files=23 loc=9811 imports=33
 server/services/backlogsvc files=18 loc=8439 imports=48
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1014 imports=12

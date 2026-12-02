@@ -57,7 +57,7 @@ test.describe('scroll-forward outcome signals — DELIVERED/AT_TOP/BLOCKED (UX-A
     );
 
     // Second scroll -> the fixture redraws byte-identical "after" content
-    // again, which session/instance_scroll_forward.go computes as AT_TOP.
+    // again, which session/scrollfwd/forward.go computes as AT_TOP.
     await scrollUpUntilVisible(page, detail, () =>
       expect(detail.getNoMoreAppHistory()).toBeVisible({ timeout: 2500 }),
     );

@@ -5,5 +5,5 @@ filegroup(
         ["**"],
         exclude = ["BUILD.bazel"],
     ),
-    visibility = ["//session/instance:__pkg__"],
+    visibility = ["//session/scrollfwd:__pkg__"],
 )

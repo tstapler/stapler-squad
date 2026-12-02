@@ -507,6 +507,24 @@ linters:
             - github.com/tstapler/stapler-squad/session/tmux$
             - github.com/tstapler/stapler-squad/session/tymux$
             - github.com/tstapler/stapler-squad/session/writelease$
+        # session/scrollfwd forwards a viewer's scroll gesture into the session's own CLI over a Host
+        # port; it never imports session, session/instance or server.
+        isolate_scrollfwd:
+          list-mode: strict
+          files:
+            - "**/session/scrollfwd/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - go.opentelemetry.io/otel/attribute$
+            - go.opentelemetry.io/otel/metric$
+            - github.com/tstapler/stapler-squad/executor/safeexec$
+            - github.com/tstapler/stapler-squad/gen/proto/go/session/v1$
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/detection$
+            - github.com/tstapler/stapler-squad/session/programkind$
+            - github.com/tstapler/stapler-squad/session/streamhub$
+            - github.com/tstapler/stapler-squad/telemetry$
         # session/repopath resolves repo paths, GitHub refs and worktree identity (with the background
         # worktree enricher); it never imports session, session/instance or server.
         isolate_repopath:
