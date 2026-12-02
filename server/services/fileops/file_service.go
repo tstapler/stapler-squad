@@ -296,14 +296,14 @@ func (fs *FileService) SearchFiles(
 		return connect.NewResponse(&sessionv1.SearchFilesResponse{}), nil
 	}
 
-	ws, err := fs.workspace.GetWorkspace(req.Msg.SessionId)
+	// Like content search, refuse a session whose worktree is gone: ExistingDir would
+	// then be the shared repo root, and a name search over it is not this session's.
+	ws, basePath, err := fsops.WorkspaceDirFor(fs.workspace, fsops.FileRef{SessionID: req.Msg.SessionId}, fsops.AccessRead)
 	if err != nil {
 		return nil, err
 	}
-
-	basePath := ws.ExistingDir
-	if basePath == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("session has no working directory"))
+	if ws.ActiveDir != "" && !fsops.WorktreeOnDisk(ws) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fsops.ErrWorktreeMissing)
 	}
 
 	maxResults := int(req.Msg.MaxResults)
@@ -376,6 +376,11 @@ func searchFilesInWorktree(ctx context.Context, basePath, query string, includeI
 		}
 
 		name := d.Name()
+
+		// Hide in-flight and orphaned atomic-write temp files.
+		if !d.IsDir() && fsops.IsAtomicTempName(name) {
+			return nil
+		}
 
 		// Skip symlinks: never follow a link out of the root or into a loop.
 		if d.Type()&os.ModeSymlink != 0 {

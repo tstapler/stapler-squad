@@ -541,6 +541,8 @@ func BuildCoreDeps() (*CoreDeps, error) {
 // ServiceDeps holds Phase 2 dependencies: management components that depend on CoreDeps.
 type ServiceDeps struct {
 	*CoreDeps
+	// BootStepHook, nil in production, is told each boot-init step as it starts (tests assert the order).
+	BootStepHook      func(step string)
 	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller

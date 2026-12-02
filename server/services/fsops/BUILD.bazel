@@ -73,6 +73,7 @@ go_test(
         "browse_policy_test.go",
         "browse_swap_test.go",
         "dir_cache_test.go",
+        "dup_fd_deadline_test.go",
         "expand_tilde_test.go",
         "file_atomic_test.go",
         "file_backend_test.go",

@@ -108,6 +108,32 @@ func TestWorkspaceModeEnabled_ExactStringMatch(t *testing.T) {
 	}
 }
 
+func TestIsTestMode_ShouldOnlyMatchTheGoTestBinary(t *testing.T) {
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	t.Setenv("TEST_TMPDIR", "")
+	t.Setenv("TEST_SRCDIR", "")
+
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"/tmp/go-build1/b001/config.test", "-test.v"}, true},
+		{[]string{"/tmp/x/config.test"}, true},
+		{[]string{`C:\x\config.test.exe`}, true},
+		{[]string{"/usr/bin/stapler-squad", "-test.timeout=10m"}, true},
+		{[]string{"/usr/bin/stapler-squad", "serve", "--profile", "--bench-mode"}, false},
+		{[]string{"/usr/bin/stapler-squad", "--dir", "/srv/app.testing/data"}, false},
+		{[]string{"/usr/bin/stapler-squad", "--name", "my.test-session"}, false},
+	}
+	for _, tc := range cases {
+		os.Args = tc.args
+		if got := IsTestMode(); got != tc.want {
+			t.Errorf("IsTestMode() with argv %q = %v, want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
 func TestIsTestMode_ShouldDetectBazelTest_WhenArgvHasNoDotTest(t *testing.T) {
 	saved := os.Args
 	t.Cleanup(func() { os.Args = saved })

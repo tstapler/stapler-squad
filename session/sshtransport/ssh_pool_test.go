@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -51,18 +52,15 @@ func TestSSHClientPool_GetOrDial_SharesOneClientAcrossCallers(t *testing.T) {
 	}
 }
 
-// TestSSHClientPool_GetOrDial_HitIgnoresAddrAndHostKeyCallback pins the
-// pool-layer half of backlog item 09e91e3e-e13d-4166-a5f2-447242447f77: a
-// Peek hit for an already-pooled name returns the existing client without
-// dialing Addr or invoking HostKeyCallback at all, even when Addr points
-// elsewhere. The second call targets an unreachable address with a
-// HostKeyCallback that fails the test if invoked, so a regression here
-// fails fast without needing a real second SSH server.
-func TestSSHClientPool_GetOrDial_HitIgnoresAddrAndHostKeyCallback(t *testing.T) {
+// TestSSHClientPool_GetOrDial_should_RedialAndCloseOldOnLastRelease_When_AddrChanged: a
+// remote edited to a new address must not keep using the connection authenticated for
+// the old one. The old connection stays open for holders still using it and is closed
+// when the last one releases it.
+func TestSSHClientPool_GetOrDial_should_RedialAndCloseOldOnLastRelease_When_AddrChanged(t *testing.T) {
 	srv := startTestSSHServer(t)
 	cfg := newTestClientConfig(t, srv.HostKey)
 	pool := NewSSHClientPool()
-	name := "reused-name"
+	name := "edited-remote"
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -71,21 +69,136 @@ func TestSSHClientPool_GetOrDial_HitIgnoresAddrAndHostKeyCallback(t *testing.T) 
 		t.Fatalf("GetOrDial() first call error: %v", err)
 	}
 
-	unreachable := SSHTarget{Name: name, Addr: "127.0.0.1:1"}
-	poisonedCfg := ssh.ClientConfig{
+	if _, err = pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: "127.0.0.1:1"}, &cfg); err == nil {
+		t.Fatal("GetOrDial() with a changed addr reused the old pooled client instead of dialing the new address")
+	}
+	if _, ok := pool.Peek(name); ok {
+		t.Error("stale pooled entry survived an address change")
+	}
+
+	done := make(chan struct{})
+	go func() { _ = first.Wait(); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("old client was closed while a holder still used it")
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	pool.ReleaseClient(name, first)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("old client was not closed after its last release")
+	}
+}
+
+// Release must be identity-keyed: an old holder releasing after the entry was replaced
+// must not decrement the new entry's count.
+func TestSSHClientPool_ReleaseClient_should_NotTouchReplacementEntry(t *testing.T) {
+	srvA, srvB := startTestSSHServer(t), startTestSSHServer(t)
+	cfgA, cfgB := newTestClientConfig(t, srvA.HostKey), newTestClientConfig(t, srvB.HostKey)
+	pool := NewSSHClientPool()
+	name := "swapped"
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	oldC, err := pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: srvA.Addr}, &cfgA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newC, err := pool.GetOrDial(ctx, SSHTarget{Name: name, Addr: srvB.Addr}, &cfgB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if oldC == newC {
+		t.Fatal("changed addr returned the same client")
+	}
+	pool.ReleaseClient(name, oldC)
+	if got := pool.RefCount(name); got != 1 {
+		t.Errorf("RefCount after releasing the OLD holder = %d, want 1 (the new entry's own reference)", got)
+	}
+}
+
+// A changed identity fingerprint (same name, addr and user) re-dials.
+func TestSSHClientPool_GetOrDial_should_Redial_When_FingerprintChanges(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	a, err := pool.GetOrDial(ctx, SSHTarget{Name: "r", Addr: srv.Addr, Fingerprint: "key-1"}, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := pool.GetOrDial(ctx, SSHTarget{Name: "r", Addr: srv.Addr, Fingerprint: "key-2"}, &cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("a replaced identity reused the old connection")
+	}
+}
+
+// N callers against a black-holed host must each give up at their own deadline, not
+// wait N dial timeouts in a queue.
+func TestSSHClientPool_GetOrDial_should_NotQueueCallersBehindAStalledDial(t *testing.T) {
+	addr, _ := startStallingListener(t)
+	pool := NewSSHClientPool()
+	cfg := ssh.ClientConfig{
 		User: "test",
 		Auth: []ssh.AuthMethod{testClientAuth(t)},
 		HostKeyCallback: func(string, net.Addr, ssh.PublicKey) error {
-			t.Error("HostKeyCallback invoked -- a pool hit must not dial or verify the host key at all")
 			return errors.New("unexpected host key callback")
 		},
 	}
-	second, err := pool.GetOrDial(ctx, unreachable, &poisonedCfg)
-	if err != nil {
-		t.Fatalf("GetOrDial() second call (same name, unreachable addr) error: %v -- pool hit should have short-circuited before dialing", err)
+	const callers = 6
+	start := time.Now()
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+			defer cancel()
+			_, _ = pool.GetOrDial(ctx, SSHTarget{Name: "black-hole", Addr: addr}, &cfg)
+		}()
 	}
-	if second != first {
-		t.Error("GetOrDial() second call returned a different client -- expected the pooled entry for the reused name")
+	wg.Wait()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("%d callers took %v against a stalled dial, want about one 400ms budget", callers, elapsed)
+	}
+	// The aborted dial removes itself as soon as the handshake unblocks.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		pool.mu.Lock()
+		n := len(pool.inflight)
+		pool.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d in-flight dial entries left behind", n)
+		}
+		runtime.Gosched()
+	}
+}
+
+// A first caller's cancelled ctx must not fail a later caller's dial.
+func TestSSHClientPool_GetOrDial_should_NotShareFirstCallersCancellation(t *testing.T) {
+	srv := startTestSSHServer(t)
+	cfg := newTestClientConfig(t, srv.HostKey)
+	pool := NewSSHClientPool()
+	target := SSHTarget{Name: "shared-dial", Addr: srv.Addr}
+
+	cancelledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = pool.GetOrDial(cancelledCtx, target, &cfg)
+
+	ctx, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel2()
+	if _, err := pool.GetOrDial(ctx, target, &cfg); err != nil {
+		t.Fatalf("second caller failed after first caller cancelled: %v", err)
 	}
 }
 

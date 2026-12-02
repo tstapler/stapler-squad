@@ -759,9 +759,11 @@ func TestWireDepsIntoServer_should_StartSessionPRLinkGC_When_StoragePresent(t *t
 func TestBuildRuntimeDeps_should_WireQuotaGatePorts_When_RateLimitPausesBacklog(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
 	t.Setenv("STAPLER_SQUAD_INSTANCE", "shared")
-	cfg := config.LoadConfig()
-	cfg.Quota.Enabled = true
-	require.NoError(t, cfg.SetFeatureFlag("backlog", true))
+	require.NoError(t, config.UpdateConfig(func(cfg *config.Config) error {
+		cfg.Quota.Enabled = true
+		cfg.ApplyFeatureFlag("backlog", true)
+		return nil
+	}))
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
