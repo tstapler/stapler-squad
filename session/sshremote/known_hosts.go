@@ -3,6 +3,8 @@ package sshremote
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -363,6 +365,31 @@ func (s *KnownHostsStore) writeLinesLocked(lines []string) error {
 		return fmt.Errorf("rename %s: %w", tmpPath, err)
 	}
 	return nil
+}
+
+// PinFingerprint returns a digest of the trusted host-key line(s) stored for host ("" when
+// none), so a connection pool can tell that the pin changed under an unchanged address.
+func (s *KnownHostsStore) PinFingerprint(host string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lines, err := s.readLinesLocked()
+	if err != nil {
+		return "unreadable"
+	}
+	storageKey := knownhosts.Normalize(normalizeHostPort(host))
+	sum := sha256.New()
+	found := false
+	for _, line := range lines {
+		if lineMatchesHost(line, storageKey) {
+			found = true
+			sum.Write([]byte(strings.TrimSpace(line)))
+			sum.Write([]byte{'\n'})
+		}
+	}
+	if !found {
+		return ""
+	}
+	return hex.EncodeToString(sum.Sum(nil))
 }
 
 // lineMatchesHost reports whether line's comma-separated host-pattern field

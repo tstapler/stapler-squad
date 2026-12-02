@@ -57,6 +57,7 @@ go_test(
         "file_ops_range_limits_test.go",
         "file_ops_range_test.go",
         "file_ops_test.go",
+        "file_service_search_temp_test.go",
         "file_service_test.go",
         "file_write_corpus_test.go",
         "file_write_test.go",
