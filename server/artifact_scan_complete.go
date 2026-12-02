@@ -13,7 +13,7 @@ func artifactScanCompleteHandler(instances func() []*instance.Instance, bus *eve
 	return func(title string, blob *domain.SessionArtifactsBlob) {
 		// Snapshot the list to avoid a data race with concurrent AddInstance calls (M-5 fix).
 		for _, inst := range instances() {
-			if inst.Title == title {
+			if inst.Snapshot().Title == title {
 				inst.SetArtifacts(blob)
 				bus.Publish(events.NewSessionUpdatedEvent(inst, []string{"artifacts"}))
 				return

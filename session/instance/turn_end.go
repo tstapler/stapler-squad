@@ -59,8 +59,8 @@ func (i *Instance) RecordTurnEnd(text string, source domain.TurnEndSource) {
 		s.inst.TurnEnded = turn
 		s.inst.touchLocked(sessionevents.SessionEventTurnEnded, turn.At)
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
 		s.inst.snapshot.Store(snap)
+		s.inst.mu.Unlock()
 		return snap.Title, nil
 	})
 	if err != nil {

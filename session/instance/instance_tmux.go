@@ -169,14 +169,10 @@ func (i *Instance) initTmuxSession() {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
-	var claudeSessionID string
-	if i.claudeSession != nil {
-		claudeSessionID = i.claudeSession.ConversationUUID
-	}
-	command := i.launchCommand(claudeSessionID)
+	command := i.launchCommand(i.GetConversationUUID())
 	enrichedProgram := command.ShellString()
-	i.LaunchCommand = enrichedProgram
-	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.processManager)))
+	i.recordLaunchCommand(enrichedProgram)
+	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.wiredManager())))
 
 	// Start paths funnel through here; Resume and Restart relaunch on their own and call
 	// markWorkingDirTrusted themselves.
@@ -254,7 +250,13 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 
 // RestoreProcess is the backend-agnostic replacement for reaching into a
 // concrete *tmux.TmuxSession's RestoreWithWorkDir().
+//
+// A destroyed or deleted record is refused: the backend would recreate a pane the delete just
+// killed, and nothing would destroy it again.
 func (i *Instance) RestoreProcess(workDir string) error {
+	if i.IsDestroyed() || i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 	return i.pm().RestoreWithWorkDir(workDir)
 }
 

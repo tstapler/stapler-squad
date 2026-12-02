@@ -109,6 +109,8 @@ func (i *Instance) Rename(newTitle string) error {
 	// After releasing i.mu: pm() takes pmMu, and updateProcessManagerForRestart nests i.mu inside
 	// pmMu, so calling it with i.mu held would be an ABBA deadlock.
 	i.syncProcessLabel(newTitle)
+	i.piState.Rekey(piHost{i})
+	i.controllerManager.Retitle(oldTitle, newTitle)
 	log.Info("renamed session", "from", oldTitle, "to", newTitle)
 	return nil
 }

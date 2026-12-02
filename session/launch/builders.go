@@ -231,19 +231,19 @@ var (
 	flagAuto   = launchcmd.MustFlag("--auto")
 )
 
-// buildPiCommand assembles the pi invocation, injecting the resume flag when a
-// prior pi session ID is known. Mirrors buildClaudeCommand's resume-flag
-// shape: --session <id> was confirmed against a real pi 0.84.4 install (see
-// plan.md's Phase 1 spike RESULTS) to resume a prior session's conversation
-// context. When piSessionID is empty this is a no-op — base is returned
-// unmodified, matching buildClaudeCommand's "no session data means no flag"
-// behavior — not an error.
+// buildPiCommand assembles the pi invocation. A session ID, which stapler-squad chooses and
+// persists, is passed as --session-id: pi (0.84.x main.js createSessionManager) opens the
+// current project's session with that exact ID, or creates one with it when none exists.
+// So the first launch and every resume use the same flag, and the ID is known before pi
+// writes a file (pi writes none until the first assistant message). --session <id> instead
+// exits 1 for an ID without a file. When piSessionID is empty (pi support off) no flag is
+// added.
 func buildPiCommand(base, piSessionID string) launchcmd.ExecCommand {
 	cmd := programCommand(base)
 	if piSessionID != "" {
-		// piSessionID traces back to persisted PiSessionData with no format
-		// validation; as a Literal it is never interpreted, like ResumeSessionID.
-		cmd = cmd.With(launchcmd.MustFlag("--session"), launchcmd.Literal(piSessionID))
+		// piSessionID traces back to persisted PiSessionData; as a Literal it is never
+		// interpreted, like ResumeSessionID.
+		cmd = cmd.With(launchcmd.MustFlag("--session-id"), launchcmd.Literal(piSessionID))
 	}
 	return cmd
 }

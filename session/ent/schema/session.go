@@ -94,6 +94,13 @@ func (Session) Fields() []ent.Field {
 		field.Time("last_acknowledged").
 			Optional().
 			Nillable(),
+		field.String("pi_session_id").
+			Optional().
+			Default("").
+			Comment("pi coding-agent session id, passed as --session to resume. Empty for non-pi sessions."),
+		field.Time("pi_last_attached").
+			Optional().
+			Nillable(),
 		field.String("mcp_server_url").
 			Optional(),
 		field.String("initial_prompt").

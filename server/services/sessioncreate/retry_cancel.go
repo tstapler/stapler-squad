@@ -70,12 +70,14 @@ func (h *Handler) CancelSessionCreation(
 		cancelFunc()
 	}
 
+	inst.MarkDeleted() // cancel removes the record; Retry below reuses it, so only this path marks
 	if err := CleanupPartialCreation(inst, false); err != nil {
 		log.Warn("CancelSessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
 	}
 
 	h.d.RemoveFromAllPollers(inst.Title)
 	if err := h.d.Store.DeleteInstance(inst.Title); err != nil {
+		inst.ClearDeleted() // the row stays, so the record must stay reopenable
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 

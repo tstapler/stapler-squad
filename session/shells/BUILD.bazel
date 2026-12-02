@@ -30,6 +30,7 @@ alias(
 go_test(
     name = "shells_test",
     srcs = [
+        "lifecycle_test.go",
         "main_test.go",
         "shells_test.go",
         "workdir_test.go",
@@ -39,6 +40,7 @@ go_test(
         "//executor/safeexec",
         "//session/domain",
         "//session/internal/sessiontest",
+        "@com_github_creack_pty//:pty",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

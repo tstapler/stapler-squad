@@ -490,7 +490,9 @@ func (lh *lifecycleHandlers) resumeSession(ctx context.Context, req mcpgo.CallTo
 	}
 
 	inst.PauseReason = ""
+	undoReopen := inst.ReopenAfterKill()
 	if err := inst.Resume(); err != nil {
+		undoReopen()
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("resume session: %v", err), ""), nil
 	}
 	lh.svc.RefreshInstanceHookProof(inst)
@@ -561,6 +563,7 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 				log.Warn("mcp hydration failed for stop, attempting destroy anyway", "session", sessionID, "err", startErr)
 			}
 		}
+		inst.MarkDeleted() // after the hydration above, which a deleted record refuses; before Destroy so no stale revival can follow it
 		if err := inst.Destroy(); err != nil {
 			log.Warn("mcp destroy session had errors", "session", sessionID, "err", err)
 		}
@@ -578,6 +581,9 @@ func (lh *lifecycleHandlers) stopSession(ctx context.Context, req mcpgo.CallTool
 	lh.svc.RemoveFromAllPollers(sessionTitle)
 
 	if err := lh.store.DeleteInstance(sessionTitle); err != nil {
+		if inst != nil {
+			inst.ClearDeleted() // the row stays, so the record must stay reopenable
+		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("delete from storage: %v", err), ""), nil
 	}
 

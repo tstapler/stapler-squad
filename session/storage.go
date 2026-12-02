@@ -294,13 +294,13 @@ func (s *Storage) applyBulkArtifacts(instances []*instance.Instance) {
 		return
 	}
 	for _, inst := range instances {
-		raw := allArtifacts[inst.Title]
+		raw := allArtifacts[inst.Snapshot().Title]
 		if raw == "" {
 			continue
 		}
 		var blob domain.SessionArtifactsBlob
 		if err := json.Unmarshal([]byte(raw), &blob); err == nil {
-			inst.Artifacts = &blob
+			inst.SetArtifacts(&blob)
 		}
 	}
 }
@@ -620,6 +620,12 @@ func (s *Storage) UpdateInstanceTimestampsOnly(title string, lastTerminalUpdate,
 		return s.Repo.UpdateLastViewed(context.Background(), title, lastViewed)
 	}
 	return nil
+}
+
+// UpdateInstancePiSession persists a resumable pi session for the session with this UUID. It
+// only updates an existing row, so it is safe against a concurrent rename or delete.
+func (s *Storage) UpdateInstancePiSession(sessionUUID string, pi domain.PiSessionData) error {
+	return s.Repo.UpdatePiSession(context.Background(), sessionUUID, pi)
 }
 
 // UpdateInstanceLastAddedToQueue updates ONLY the LastAddedToQueue field for a specific instance.

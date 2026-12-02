@@ -142,8 +142,8 @@ func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status)
 	}
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 	// Trigger side-effects inline instead of via def.After so the actor goroutine
 	// doesn't block waiting for the hook to complete.
 	switch (transitionKey{from, to}) {
@@ -683,6 +683,10 @@ func (i *Instance) IsArchived() bool {
 // The status set checked here MUST match IsHotRestoreRecoverable's switch —
 // that method exists so callers never need their own copy of this list.
 func (i *Instance) RecoverFromStopped() {
+	if i.IsDeleted() {
+		return // a record on its way out is never revived (see MarkDeleted)
+	}
+	i.reopenForRevival()
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.Status == domain.Stopped || i.Status == domain.PermanentlyFailed || i.Status == domain.Failed {
@@ -724,7 +728,7 @@ func (i *Instance) ForceStatus(s domain.Status) {
 		i.loadStatus(s)
 		i.touchUpdatedAt()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 	})
 }

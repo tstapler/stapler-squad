@@ -122,6 +122,8 @@ type InstanceData struct {
 
 	// Claude Code session persistence
 	ClaudeSession ClaudeSessionData `json:"claude_session,omitempty"`
+	// Pi session persistence (resume with --session after a server restart).
+	PiSession PiSessionData `json:"pi_session,omitempty"`
 	// Tmux session prefix for isolation
 	TmuxPrefix string `json:"tmux_prefix,omitempty"`
 	// TmuxTitle is the title the tmux session name derives from after a rename; see TmuxNameTitle.

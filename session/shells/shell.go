@@ -90,6 +90,9 @@ type ShellRepository interface {
 	CreateShell(ctx context.Context, sessionTitle string, data domain.ShellData) error
 	// ListShells returns all shell records for the given session title, ordered by order_index.
 	ListShells(ctx context.Context, sessionTitle string) ([]domain.ShellData, error)
+	// ListShellsForSession is ListShells restricted to the session with this title and UUID, so a
+	// session re-created under the same title is not mistaken for the original.
+	ListShellsForSession(ctx context.Context, sessionTitle, sessionUUID string) ([]domain.ShellData, error)
 	// UpdateShellStatus sets the status (and optionally exit code) for the shell with the given ID.
 	UpdateShellStatus(ctx context.Context, shellID, status string, exitCode *int) error
 	// DeleteShell removes the shell record with the given ID.

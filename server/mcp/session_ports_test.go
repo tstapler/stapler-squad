@@ -15,6 +15,7 @@ import (
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -331,6 +332,25 @@ func TestStopSession_should_RemoveFromPollersUnderTheCanonicalTitle_When_Allowed
 
 	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	assert.Equal(t, []string{"stop-me"}, f.removedTitles, "pollers are keyed by title, not the UUID the caller passed")
+	assert.True(t, f.live.IsDeleted(), "stop_session must mark the record deleted before Destroy")
+}
+
+// failingDeleteStore fails the row delete, as a locked or broken database does.
+type failingDeleteStore struct{ session.InstanceStore }
+
+func (failingDeleteStore) DeleteInstance(string) error { return errors.New("delete failed") }
+
+func TestStopSession_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	f := newRecordingSessionRPC()
+	f.live = &instance.Instance{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused}
+	lh := &lifecycleHandlers{store: failingDeleteStore{&mcptest.StubStore{}}, svc: f}
+
+	res, err := lh.stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
+	require.NoError(t, err)
+
+	assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res))
+	assert.False(t, f.live.IsDeleted(), "the row stays, so the record must stay reopenable")
 }
 
 func TestCreateSessionForPR_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut(t *testing.T) {

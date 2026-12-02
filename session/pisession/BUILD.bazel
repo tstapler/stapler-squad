@@ -38,6 +38,7 @@ go_test(
     srcs = [
         "events_internal_test.go",
         "main_test.go",
+        "pi_race_test.go",
         "pi_test.go",
         "status_source_metrics_test.go",
         "status_source_test.go",

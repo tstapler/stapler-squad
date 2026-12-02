@@ -78,7 +78,7 @@ func (i *Instance) SwitchWorkspace(req WorkspaceSwitchRequest) (*WorkspaceSwitch
 	// Extract conversation UUID before the actor command to avoid holding the mailbox
 	// slot during expensive syscalls (tmux PID lookup, CGo) and I/O (JSONL reads).
 	// False negatives are safe — switchWorkspaceLocked re-checks under the actor.
-	if i.claudeSession == nil || i.claudeSession.ConversationUUID == "" {
+	if !i.HasClaudeSession() {
 		i.TryExtractConversationUUID()
 	}
 
@@ -128,8 +128,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		result.ChangesHandled = "none (directory change only)"
 		i.mu.Lock()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 		return result, nil
 	}
 
@@ -154,7 +154,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	if err != nil {
 		if i.SessionType == domain.SessionTypeDirectory {
 			log.Info("no vcs detected, falling back to simple directory change", "path", repoPath)
+			i.mu.Lock()
 			i.Path = repoPath
+			i.snapshot.Store(BuildSnapshot(i))
+			i.mu.Unlock()
 
 			log.Info("stopping tmux session for directory change")
 			if err := killSessionLocked(s); err != nil {
@@ -165,8 +168,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 			log.Info("restarting session in new directory", "path", repoPath)
 			i.mu.Lock()
 			snap := BuildSnapshot(i)
-			i.mu.Unlock()
 			i.snapshot.Store(snap)
+			i.mu.Unlock()
 			if err := startLocked(s, false); err != nil {
 				result.Error = fmt.Errorf("failed to restart session: %w", err)
 				return result, result.Error
@@ -185,8 +188,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		result.PreviousRevision = currentRev.ShortID
 	}
 
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
-		log.Info("captured conversation id for resume", "uuid", i.claudeSession.ConversationUUID)
+	if uuid := i.GetConversationUUID(); uuid != "" {
+		log.Info("captured conversation id for resume", "uuid", uuid)
 	} else {
 		log.Info("no conversation id found, restart will begin fresh conversation")
 	}
@@ -209,8 +212,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		log.Warn("switch failed, attempting recovery", "err", switchErr)
 		i.mu.Lock()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
 		i.snapshot.Store(snap)
+		i.mu.Unlock()
 		if err := startLocked(s, false); err != nil {
 			log.Error("recovery failed", "err", err)
 		}
@@ -221,8 +224,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	log.Info("restarting session with claude --resume")
 	i.mu.Lock()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 	if err := startLocked(s, false); err != nil {
 		result.Error = fmt.Errorf("failed to restart session: %w", err)
 		return result, result.Error
@@ -260,7 +263,10 @@ func (i *Instance) switchRevision(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance branch
+	i.mu.Lock()
 	i.Branch = req.Target
+	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.Unlock()
 
 	return nil
 }
@@ -304,10 +310,13 @@ func (i *Instance) switchWorktree(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance to point to new worktree
+	i.mu.Lock()
 	i.Path = targetWorktree.Path
 	if targetWorktree.Bookmark != "" {
 		i.Branch = targetWorktree.Bookmark
 	}
+	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.Unlock()
 
 	// Try to create GitWorktree wrapper for compatibility
 	if gitWt, err := git.NewGitWorktreeFromExisting(targetWorktree.Path, i.Title); err == nil {
@@ -362,8 +371,11 @@ func (i *Instance) changeDirectory(newDir string) error {
 	}
 
 	// Update instance state
+	i.mu.Lock()
 	i.WorkingDir = absPath
 	i.UpdatedAt = timeNow()
+	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.Unlock()
 
 	log.Info("changed directory", "path", absPath)
 	return nil

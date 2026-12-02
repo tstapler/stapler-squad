@@ -1300,6 +1300,9 @@ func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 // restartForRetry then reuses the instance's existing stopper, or creates one
 // if none exists yet.
 func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) error {
+	if inst.IsDeleted() {
+		return instance.ErrSessionDeleted
+	}
 	releaseRetry, claimed := inst.TryBeginRetry()
 	if !claimed {
 		return instance.ErrRetryInFlight

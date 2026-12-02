@@ -636,6 +636,21 @@ type Instance struct {
 	// cancellation. Zero-value safe (false) so the many `&Instance{}`
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
+	// deleted is set once the record is on its way out (DeleteSession, a cancelled creation, MCP
+	// stop_session) and cleared only if that delete fails; no revival path acts on a deleted
+	// record. Guarded by lifecycleMu, like every write of destroyed.
+	deleted bool
+
+	// lifecycleMu orders Destroy's mark against ReopenAfterKill; destroying is true while a
+	// Destroy is running.
+	lifecycleMu sync.Mutex
+	destroying  bool
+	// shellStopTimeout bounds how long destroying waits for shells; zero means the default.
+	shellStopTimeout time.Duration
+	// piSaved persists a resumable pi session; piSaves tracks its in-flight calls so Destroy
+	// can join them.
+	piSaved atomic.Pointer[func(domain.PiSessionData)]
+	piSaves piSaveTracker
 
 	// goalState is the cached goal; use Goal().
 	goalState sessiongoal.State
@@ -1110,7 +1125,10 @@ func (i *Instance) Snapshot() *domain.InstanceSnapshot {
 func FinishInstanceConstruction(i *Instance) {
 	// Only if nothing wrote Status yet: a concurrent transition's value must not be overwritten.
 	i.statusMirror.CompareAndSwap(0, int32(i.Status)+1)
+	// Locked: a restore may already have started goroutines that publish.
+	i.mu.RLock()
 	i.snapshot.Store(BuildSnapshot(i))
+	i.mu.RUnlock()
 	i.Scroll().KickOffVersionCheck()
 }
 
@@ -1177,8 +1195,8 @@ func (i *Instance) ReclassifyTagsAfterCreate() {
 	s := &instanceState{inst: i}
 	reclassifyTagsLocked(s, i.taggingEngine)
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
 	i.snapshot.Store(snap)
+	i.mu.Unlock()
 }
 
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
@@ -1203,7 +1221,10 @@ func (i *Instance) HasGitHubPR() bool {
 // SetArtifacts atomically updates the in-memory Artifacts cache.
 func (i *Instance) SetArtifacts(blob *domain.SessionArtifactsBlob) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
+		s.inst.mu.Lock()
+		defer s.inst.mu.Unlock()
 		s.inst.Artifacts = blob
+		s.inst.snapshot.Store(BuildSnapshot(s.inst))
 		return nil
 	})
 }
@@ -1306,6 +1327,9 @@ func (i *Instance) recoverConversationBeforeLaunch(firstTimeSetup bool) {
 // *Instance this runs inline with no serialization.
 func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i := actorState.inst
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 
 	log.Info("starting instance", "session", i.Title, "path", i.Path, "program", i.Program, "first_time_setup", firstTimeSetup)
 
@@ -1377,7 +1401,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			startPath := i.resolveStartPath(i.GetEffectiveRootDir())
 			hasClaudeSession := i.HasClaudeSession()
 			if hasClaudeSession {
-				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.claudeSession.ConversationUUID, "path", startPath)
+				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.GetConversationUUID(), "path", startPath)
 			} else {
 				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
 			}
@@ -1396,10 +1420,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
 				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
 			}
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
+			i.forgetResumeConversation()
 			// Re-detect immediately from the freshly-started process's open files rather
 			// than leaving these blank until some unrelated caller happens to trigger
 			// detection later (ClaudeAdapter.Import, SwitchWorkspace, ...). Left blank, a
@@ -1501,7 +1522,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.processManager)
+			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.wiredManager())
 			if !ok {
 				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
 				return setupErr
@@ -1547,9 +1568,9 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i.mu.Lock()
 	i.LastReviveOutcome = reviveOutcome
 	snap := BuildSnapshot(i)
+	i.snapshot.Store(snap)
 	i.mu.Unlock()
 	i.claudeSessionMu.Unlock()
-	i.snapshot.Store(snap)
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
 
 	i.Display().StartVNCServer(context.Background())
@@ -1630,6 +1651,86 @@ func (i *Instance) Destroy() error {
 	return i.destroy(false)
 }
 
+// ReopenAfterKill undoes Destroy's refusals (controller, pi status source, new shells) for a
+// record that was killed but kept, just before the user restarts or resumes it on purpose. It
+// returns a function that puts the refusals back, for the caller to run if the restart or
+// resume then fails. Nothing is reopened for an archived session (deliberately retired), one
+// marked deleted, or while a Destroy is still running; the returned function is then a no-op.
+func (i *Instance) ReopenAfterKill() (undo func()) {
+	reopened := i.Shells().ReopenIf(func() bool {
+		i.lifecycleMu.Lock()
+		defer i.lifecycleMu.Unlock()
+		if !i.destroyed.Load() || i.destroying || i.deleted || i.IsArchived() {
+			return false
+		}
+		i.destroyed.Store(false)
+		i.piSaves.reopen()
+		return true
+	})
+	if !reopened {
+		return func() {}
+	}
+	return func() {
+		// Probed before the locks (a tmux subprocess); a pane that comes up between the probe and
+		// the commit is left to the next Destroy, which stops everything anyway.
+		paneAlive := i.Terminal().TmuxAlive()
+		retired := i.Shells().CloseIf(func() bool {
+			i.lifecycleMu.Lock()
+			defer i.lifecycleMu.Unlock()
+			// Nothing to put back after a Destroy or delete that ran since, and a pane that came up
+			// before the failure is a usable session whose shells and pi status must keep working.
+			if i.destroyed.Load() || i.deleted || paneAlive {
+				return false
+			}
+			i.destroyed.Store(true)
+			i.piSaves.closeAndWait(0)
+			return true
+		})
+		if retired {
+			i.Shells().StopAll(context.Background()) // shells a skipped earlier StopAll left running
+		}
+	}
+}
+
+// MarkDeleted marks the record as being deleted, for the caller about to Destroy it and then
+// remove its row. Unlike a kill that keeps the record, nothing may reopen or revive it
+// afterwards: a stale revival between Destroy and the row delete would leave a live session that
+// nothing destroys again. The lifecycle (live, destroyed, reopened or deleted) changes only under
+// lifecycleMu, and the shells' side of it under spawnMu (see Shells.ReopenIf).
+func (i *Instance) MarkDeleted() {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	i.deleted = true
+}
+
+// ClearDeleted undoes MarkDeleted when the delete failed and the row stays.
+func (i *Instance) ClearDeleted() {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	i.deleted = false
+}
+
+// IsDeleted reports whether the record is being deleted; revival paths check it where they check
+// IsArchived.
+func (i *Instance) IsDeleted() bool {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	return i.deleted
+}
+
+// ErrSessionDeleted is returned by a revival of a record that is being deleted.
+var ErrSessionDeleted = errors.New("session is being deleted")
+
+// reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
+// resume paths, Restart, RetryNow): a record Kill kept must not come back refusing its controller,
+// pi status source and shells. An archived or deleted record stays refused. There is no undo: a
+// revival that then fails leaves the record not started, where the open flags change nothing.
+// The health checker and the MCP stop hydration start sessions without it: the first only
+// recovers a pane that is still alive, the second is followed by Destroy.
+func (i *Instance) reopenForRevival() {
+	_ = i.ReopenAfterKill()
+}
+
 // ForceDestroy is Destroy that removes the worktree even if it holds uncommitted changes.
 // Only an explicit user request to discard the session's work should reach it.
 func (i *Instance) ForceDestroy() error {
@@ -1640,7 +1741,15 @@ func (i *Instance) destroy(force bool) error {
 	// Set first, before anything else: a leftover SessionDriver goroutine
 	// (session_driver.go) polls this every driverPollInterval and exits on
 	// seeing it, rather than continuing until its own 25-minute deadline.
+	i.lifecycleMu.Lock()
 	i.destroyed.Store(true)
+	i.destroying = true
+	i.lifecycleMu.Unlock()
+	defer func() {
+		i.lifecycleMu.Lock()
+		i.destroying = false
+		i.lifecycleMu.Unlock()
+	}()
 
 	// Evict this session's entry from PiExtensionHealthTracker (pi-support
 	// Epic 4.2 MAJOR 1 fix) so the tracker's map doesn't grow unboundedly for
@@ -1670,13 +1779,15 @@ func (i *Instance) destroy(force bool) error {
 	// re-resolving config via the tmux exec gate) after Destroy() returns.
 	i.Driver().Stop()
 
+	// Stop the controller first, started or not: a status source can outlive a start.
+	i.StopController()
+	i.joinPiSaves()
+
 	if !i.started.Load() {
-		// If instance was never started, just return success
+		// If instance was never started, only shells can be left to stop
+		i.StopShells()
 		return nil
 	}
-
-	// Stop the controller first
-	i.StopController()
 
 	done := make(chan error, 1)
 	go func() {
@@ -1729,6 +1840,9 @@ func (i *Instance) destroyChain(force bool) error {
 			return errors.Join(i.combineErrors(errs), err)
 		}
 	}
+	// Shells run in sibling tmux sessions that may sit in the worktree removed here. They stop
+	// after the agent's kill and the dirty check, so a kept record keeps its shells.
+	i.StopShells()
 	if err := i.CleanupWorktree(); err != nil {
 		errs = append(errs, err)
 	}
@@ -1888,6 +2002,9 @@ func (i *Instance) Resume() error {
 	if !i.Permissions.CanResume {
 		return ErrResumeNotPermitted
 	}
+	if i.IsDeleted() {
+		return ErrSessionDeleted // a paused record on its way out gets no pane
+	}
 	// Status is actor-managed; use Snapshot() to avoid racing with concurrent actor writes.
 	if i.Snapshot().Status != domain.Paused {
 		return fmt.Errorf("can only resume paused instances")
@@ -1949,12 +2066,9 @@ func (i *Instance) Resume() error {
 		// Tmux session is dead (killed on pause to free memory).
 		// Rebuild the TmuxSession object with the current Claude UUID so the program
 		// is launched with the correct --resume flag, then start a fresh tmux session.
-		var claudeSessionID string
-		if i.claudeSession != nil {
-			claudeSessionID = i.claudeSession.ConversationUUID
-		}
+		claudeSessionID := i.GetConversationUUID()
 		command := i.launchCommand(claudeSessionID)
-		i.LaunchCommand = command.ShellString()
+		i.recordLaunchCommand(command.ShellString())
 		i.wireTmuxSession(command)
 		if claudeSessionID != "" {
 			log.Info("resume: reinitializing session with --resume", "session", i.Title, "uuid", claudeSessionID)
@@ -2107,10 +2221,8 @@ func (i *Instance) resolveRestartWorktreePath(waspaused bool, claudeSessionID *s
 				return "", fmt.Errorf("failed to recreate worktree for paused session: %w", err)
 			}
 			*claudeSessionID = ""
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
+			i.forgetResumeConversation()
+			i.piState.Forget() // pi's history is keyed to the old worktree too
 		}
 		worktreePath = i.gitManager.GetWorktreePath()
 	} else if i.SessionType == domain.SessionTypeExistingWorktree && i.ExistingWorktree != "" {
@@ -2136,6 +2248,9 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	if err := validateBackendOverride(backendOverride); err != nil {
 		return err
 	}
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 
 	// A PermanentlyFailed/Failed session that never started this process (boot Start
 	// rejected the transition) is still an explicit-user restart target; reset it the
@@ -2159,6 +2274,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		}
 	}
 
+	i.reopenForRevival() // after the guard above: a rejected restart reopens nothing
 	migrating := backendOverride != "" && backendOverride != i.Backend
 	if migrating {
 		if old, ok := proccontract.CapabilityOf[proccontract.DaemonReadiness](i.pm()); ok && i.tymuxSessionID() != "" {
@@ -2183,10 +2299,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	}
 
 	// Capture Claude session ID if available for resuming
-	var claudeSessionID string
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
-		claudeSessionID = i.claudeSession.ConversationUUID
-	}
+	claudeSessionID := i.GetConversationUUID()
 
 	// Stop the controller
 	i.StopController()
@@ -2202,15 +2315,9 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	// Suppress pi's --session resume injection (the launch builder reads the pi
-	// session ID itself, unlike claude's explicit claudeSessionID param) unless
-	// pi is supported for this program, mirroring the claudeSessionID capture
-	// above's gating intent.
-	restorePiSession := i.piState.Suppress(!i.piState.Supported(i.Program))
 	command := i.launchCommand(claudeSessionID)
-	restorePiSession()
 
-	i.LaunchCommand = command.ShellString()
+	i.recordLaunchCommand(command.ShellString())
 
 	// Restart relaunches without going through initTmuxSession, in the resolved directory.
 	i.markLaunchDirTrusted(worktreePath)
@@ -2239,6 +2346,11 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		if err := i.pm().TapEnter(); err != nil {
 			log.Warn("failed to send enter after marker", "err", err)
 		}
+	}
+
+	// The new process is live; a controller refuses to start for an unstarted instance.
+	if recovered {
+		i.started.Store(true)
 	}
 
 	// Restart the controller
