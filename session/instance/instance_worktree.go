@@ -374,7 +374,7 @@ func (i *Instance) HasGitWorktree() bool {
 // GetBaseCommitSHA returns the commit SHA this session's branch diverged
 // from, falling back to the directory-mode base SHA when there's no worktree
 // (SessionTypeDirectory, the default session type) — mirrors
-// computeDirDiffStats's HasWorktree()-gated pattern. Returns "" if neither is
+// gitwt.Manager.RefreshDiffStats's (session/gitwt/diffstats.go) HasWorktree()-gated pattern. Returns "" if neither is
 // set yet.
 func (i *Instance) GetBaseCommitSHA() string {
 	if i.gitManager.HasWorktree() {

@@ -43,7 +43,11 @@ func (gm *Manager) RefreshDiffStats(in DiffStatsInput) DiffStatsOutcome {
 		return DiffStatsOutcome{}
 	}
 
-	stats, needsPause := gm.ComputeDiffIfReady()
+	compute := gm.ComputeDiffIfReady
+	if gm.computeDiff != nil {
+		compute = gm.computeDiff
+	}
+	stats, needsPause := compute()
 	if needsPause {
 		gm.ClearDiffStats()
 		return DiffStatsOutcome{NeedsPause: true}

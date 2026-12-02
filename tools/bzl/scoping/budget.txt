@@ -52,7 +52,7 @@ session/dialogpresence files=1 loc=149 imports=0
 session/summaries files=8 loc=1539 imports=14
 session/migrations files=9 loc=572 imports=5
 session/cmdexec files=4 loc=1418 imports=4
-session/gitwt files=6 loc=1189 imports=11
+session/gitwt files=6 loc=1196 imports=11
 session/hostclaim files=9 loc=1841 imports=3
 session/ptyio files=6 loc=1254 imports=4
 session/unfinished files=44 loc=8965 imports=16

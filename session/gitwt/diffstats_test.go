@@ -1,6 +1,7 @@
 package gitwt
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -150,5 +151,25 @@ func commitAll(t *testing.T, dir string) {
 	sig := &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()}
 	if _, err := w.Commit("add", &gogit.CommitOptions{Author: sig, Committer: sig}); err != nil {
 		t.Fatalf("Commit: %v", err)
+	}
+}
+
+func TestRefreshDiffStats_should_ReturnErrorAndKeepCachedState_When_DiffFails(t *testing.T) {
+	t.Parallel()
+	wt := git.NewGitWorktreeFromStorage("/fake/repo", t.TempDir(), "s", "b", "abc")
+	diffErr := errors.New("boom")
+	gm := &Manager{computeDiff: func() (*git.DiffStats, bool) { return &git.DiffStats{Error: diffErr}, false }}
+	gm.SetWorktree(wt)
+	prior := &git.DiffStats{Added: 9}
+	gm.SetDiffStats(prior)
+	gm.SetHasCommitsAhead(true)
+
+	out := gm.RefreshDiffStats(DiffStatsInput{Started: true})
+
+	if !errors.Is(out.Err, diffErr) || out.NeedsPause {
+		t.Fatalf("outcome = %+v, want a wrapped diff error and no pause", out)
+	}
+	if gm.GetDiffStats() != prior || !gm.GetHasCommitsAhead() {
+		t.Fatal("a failed diff must leave the cached stats and ahead signal untouched")
 	}
 }
