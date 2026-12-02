@@ -28,6 +28,10 @@ type editTarget struct {
 	rel      string
 	info     os.FileInfo // nil when the file does not exist yet
 	viaLink  bool
+	// sensitive judges the file that was opened: a name made or removed between the
+	// judging and the open can turn what looked like an ordinary file into a credential
+	// file, so the open file is looked at again, by identity.
+	sensitive func(os.FileInfo) bool
 }
 
 // resolveTarget resolves filename to one of the files ListConfigs offers: a non-hidden
@@ -44,7 +48,11 @@ func (m *ClaudeConfigManager) resolveTarget(filename string) (string, editTarget
 	}
 	named, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return path, editTarget{root: m.claudeDir, rel: filename}, nil
+		created := editTarget{root: m.claudeDir, rel: filename}
+		if dir, err := os.Stat(m.claudeDir); err == nil {
+			created.rootInfo = dir
+		}
+		return path, created, nil
 	}
 	if err != nil {
 		return "", editTarget{}, fmt.Errorf("failed to stat config file: %w", err)
@@ -74,7 +82,10 @@ func (m *ClaudeConfigManager) resolveTarget(filename string) (string, editTarget
 	if err != nil {
 		return "", editTarget{}, fmt.Errorf("%w: %q leads to a place the editor does not use", ErrInvalidConfig, filename)
 	}
-	return path, editTarget{root: root, rootInfo: rootInfo, rel: rel, info: info, viaLink: named.Mode()&os.ModeSymlink != 0}, nil
+	return path, editTarget{
+		root: root, rootInfo: rootInfo, rel: rel, info: info, viaLink: named.Mode()&os.ModeSymlink != 0,
+		sensitive: m.isSensitiveInfo,
+	}, nil
 }
 
 // confinement says in which root target (resolved) lies and where below it: claudeDir
@@ -138,6 +149,11 @@ func (t editTarget) read() ([]byte, os.FileInfo, error) {
 		return nil, nil, err
 	}
 	defer func() { _ = root.Close() }()
+	// os.Root follows a link at the last name itself, whatever the open flags say, so the
+	// name is looked at first; the flags only keep the open from waiting on a pipe.
+	if named, err := root.Lstat(t.rel); err != nil || named.Mode()&os.ModeSymlink != 0 {
+		return nil, nil, errChanged
+	}
 	f, err := root.OpenFile(t.rel, os.O_RDONLY|noFollowFlags, 0)
 	if err != nil {
 		return nil, nil, err
@@ -150,11 +166,18 @@ func (t editTarget) read() ([]byte, os.FileInfo, error) {
 	if !opened.Mode().IsRegular() || (t.info != nil && !os.SameFile(opened, t.info)) {
 		return nil, nil, errChanged
 	}
+	if t.sensitive != nil && t.sensitive(opened) {
+		return nil, nil, fmt.Errorf("%w: it is another name for a sensitive file", ErrInvalidConfig)
+	}
 	data, err := io.ReadAll(f)
 	return data, opened, err
 }
 
 // write replaces the file that was judged (or creates it) with data, through its root.
+// Saving renames a new file over the name, so it never writes into whatever the name led to.
+// The check that the name still is the judged file and the rename are two steps: a name
+// swapped between them is replaced as a name, inside the confining root, which only
+// affects that root.
 func (t editTarget) write(data []byte, mode os.FileMode) error {
 	root, err := t.openRoot()
 	if err != nil {

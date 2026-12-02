@@ -133,3 +133,187 @@ func TestClaudeConfigManager_ShouldNotWaitForTheCredentialDirectoriesToBeRead(t 
 		return err == nil
 	}, 20*time.Second, 20*time.Millisecond, "the file was never allowed once the walk was done")
 }
+
+// judged resolves name and returns the target, to be changed before it is used.
+func judged(t *testing.T, f editorFixture, name string) editTarget {
+	t.Helper()
+	_, target, err := f.mgr.resolveTarget(name)
+	require.NoError(t, err)
+	return target
+}
+
+// Each guard on the open has a case that only it catches.
+func TestEditTargetRead_ShouldRefuseWhatIsNotTheJudgedFileAtTheJudgedName(t *testing.T) {
+	t.Parallel()
+	t.Run("a link, even to the same file", func(t *testing.T) {
+		t.Parallel()
+		f := newEditorFixture(t)
+		ok := filepath.Join(f.home, "dotfiles", "ok.md")
+		writeFile(t, ok, "fine")
+		require.NoError(t, os.Symlink(ok, filepath.Join(f.claude, "x.md")))
+		target := judged(t, f, "x.md")
+		require.NoError(t, os.Rename(ok, ok+".real"))
+		require.NoError(t, os.Symlink("ok.md.real", ok)) // relative: the root follows it, only the open flags refuse it
+
+		_, _, err := target.read()
+
+		assert.Error(t, err)
+	})
+	t.Run("another file", func(t *testing.T) {
+		t.Parallel()
+		f := newEditorFixture(t)
+		ok, other := filepath.Join(f.home, "dotfiles", "ok.md"), filepath.Join(f.home, "dotfiles", "other.md")
+		writeFile(t, ok, "fine")
+		writeFile(t, other, "OTHER")
+		require.NoError(t, os.Symlink(ok, filepath.Join(f.claude, "x.md")))
+		target := judged(t, f, "x.md")
+		require.NoError(t, os.Rename(ok, ok+".kept"))
+		require.NoError(t, os.Rename(other, ok))
+
+		_, _, err := target.read()
+
+		assert.ErrorIs(t, err, ErrInvalidConfig)
+	})
+	t.Run("a directory above it replaced by a link out", func(t *testing.T) {
+		t.Parallel()
+		f := newEditorFixture(t)
+		sub := filepath.Join(f.home, "dotfiles", "sub")
+		require.NoError(t, os.MkdirAll(sub, 0o750))
+		writeFile(t, filepath.Join(sub, "ok.md"), "fine")
+		writeFile(t, filepath.Join(f.outside, "ok.md"), "SECRET")
+		require.NoError(t, os.Symlink(filepath.Join(sub, "ok.md"), filepath.Join(f.claude, "x.md")))
+		target := judged(t, f, "x.md")
+		require.NoError(t, os.Rename(sub, sub+".real"))
+		require.NoError(t, os.Symlink(f.outside, sub))
+
+		content, _, err := target.read()
+
+		assert.Error(t, err)
+		assert.NotContains(t, string(content), "SECRET")
+	})
+	t.Run("the credential file it became a name of", func(t *testing.T) {
+		t.Parallel()
+		f := newEditorFixture(t)
+		idk := filepath.Join(f.home, ".ssh", "idk")
+		writeFile(t, idk, "CRED")
+		ok := filepath.Join(f.home, "dotfiles", "ok.md")
+		writeFile(t, ok, "fine")
+		require.NoError(t, os.Symlink(ok, filepath.Join(f.claude, "x.md")))
+		require.True(t, f.mgr.credentials().Ready(20*time.Second))
+		target := judged(t, f, "x.md")
+		require.NoError(t, os.Remove(ok))
+		require.NoError(t, os.Link(idk, ok))
+		require.NoError(t, os.Remove(ok)) // the credential file has one name again when it is looked at
+		require.NoError(t, os.Link(idk, ok))
+		info, err := os.Stat(ok)
+		require.NoError(t, err)
+		target.info = info // the judgement was taken on the same inode, as the race allows
+
+		content, _, err := target.read()
+
+		assert.ErrorIs(t, err, ErrInvalidConfig)
+		assert.NotContains(t, string(content), "CRED")
+	})
+}
+
+// What is judged is what is read, listed and saved, whichever way the judged file or the
+// directory above it is swapped, over thousands of attempts.
+func TestClaudeConfigManager_ShouldNeverUseWhatTheJudgedFileOrItsDirectoryWasSwappedFor(t *testing.T) {
+	t.Parallel()
+	for name, setup := range map[string]func(t *testing.T, f editorFixture, ok string) (swap func(i int), forbidden string){
+		"a link to a credential file kept in the same root": func(t *testing.T, f editorFixture, ok string) (func(int), string) {
+			other := filepath.Join(f.home, "dotfiles", ".config", "gh", "hosts.yml")
+			require.NoError(t, os.MkdirAll(filepath.Dir(other), 0o750))
+			writeFile(t, other, "TOKEN")
+			return func(i int) {
+				_ = os.Remove(ok)
+				if i%2 == 0 {
+					rel, _ := filepath.Rel(filepath.Dir(ok), other) // relative, so the root would follow it
+					_ = os.Symlink(rel, ok)
+				} else {
+					_ = os.WriteFile(ok, []byte("fine"), 0o600)
+				}
+			}, "TOKEN"
+		},
+		"a hard link to a credential file": func(t *testing.T, f editorFixture, ok string) (func(int), string) {
+			idk := filepath.Join(f.home, ".ssh", "idk")
+			writeFile(t, idk, "CRED")
+			require.True(t, f.mgr.credentials().Ready(20*time.Second))
+			return func(i int) {
+				_ = os.Remove(ok)
+				if i%2 == 0 {
+					_ = os.Link(idk, ok)
+				} else {
+					_ = os.WriteFile(ok, []byte("fine"), 0o600)
+				}
+			}, "CRED"
+		},
+		"the directory above it replaced by a link out of the root": func(t *testing.T, f editorFixture, ok string) (func(int), string) {
+			writeFile(t, filepath.Join(f.outside, "ok.md"), "SECRET")
+			return flipDirectory(t, f, filepath.Dir(ok)), "SECRET"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newEditorFixture(t)
+			sub := filepath.Join(f.home, "dotfiles", "sub")
+			require.NoError(t, os.MkdirAll(sub, 0o750))
+			ok := filepath.Join(sub, "ok.md")
+			writeFile(t, ok, "fine")
+			require.NoError(t, os.Symlink(ok, filepath.Join(f.claude, "x.md")))
+			swap, forbidden := setup(t, f, ok)
+			var stop atomic.Bool
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				for i := 0; !stop.Load(); i++ {
+					swap(i)
+				}
+			}()
+			defer func() { stop.Store(true); <-done }()
+
+			for i := 0; i < 2500; i++ {
+				if got, err := f.mgr.GetConfig("x.md"); err == nil {
+					require.NotContains(t, got.Content, forbidden, "read, iteration %d", i)
+				}
+				if i%25 == 0 {
+					listed, err := f.mgr.ListConfigs()
+					require.NoError(t, err)
+					for _, c := range listed {
+						require.NotContains(t, c.Content, forbidden, "list, iteration %d", i)
+					}
+					_ = f.mgr.UpdateConfig("x.md", "written")
+				}
+			}
+			stop.Store(true)
+			<-done
+			for _, path := range []string{filepath.Join(f.claude, "x.md.bak"), filepath.Join(f.outside, "ok.md"), filepath.Join(f.home, ".ssh", "idk")} {
+				if b, err := os.ReadFile(path); err == nil && filepath.Base(path) != "idk" && filepath.Base(path) != "ok.md" {
+					require.NotContains(t, string(b), forbidden, path)
+				}
+			}
+			if b, err := os.ReadFile(filepath.Join(f.outside, "ok.md")); err == nil {
+				require.Equal(t, "SECRET", string(b), "a file outside the root was written")
+			}
+			if b, err := os.ReadFile(filepath.Join(f.home, ".ssh", "idk")); err == nil {
+				require.Equal(t, "CRED", string(b), "the credential file was written")
+			}
+		})
+	}
+}
+
+// flipDirectory swaps sub between the real directory and a link to the outside directory.
+func flipDirectory(t *testing.T, f editorFixture, sub string) func(int) {
+	t.Helper()
+	real := sub + ".real"
+	var linked bool
+	return func(int) {
+		if linked {
+			_ = os.Remove(sub)
+			_ = os.Rename(real, sub)
+		} else if os.Rename(sub, real) == nil {
+			_ = os.Symlink(f.outside, sub)
+		}
+		linked = !linked
+	}
+}

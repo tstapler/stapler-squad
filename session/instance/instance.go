@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/restartguard"
+	"github.com/tstapler/stapler-squad/session/scrollfwd"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/shells"
@@ -624,11 +625,9 @@ type Instance struct {
 	hibernateWG         sync.WaitGroup
 	hibernateTeardownWG sync.WaitGroup
 
-	// scrollLease serializes this instance's own concurrent
-	// Instance.ForwardScroll calls (Story 1.3.1) -- see scroll_lease.go's
-	// doc comment for why this is transient orchestration state, not a
-	// snapshot-tracked field.
-	scrollLease scrollLease
+	// scroll holds the scroll lease serializing this instance's own concurrent ForwardScroll
+	// calls: transient orchestration state, not snapshot-tracked. Use Scroll().
+	scroll scrollfwd.State
 
 	// writeLease is the per-instance terminal write lease (session/writelease);
 	// transient orchestration state like scrollLease, so not in InstanceSnapshot.
@@ -1119,7 +1118,7 @@ func FinishInstanceConstruction(i *Instance) {
 	// Only if nothing wrote Status yet: a concurrent transition's value must not be overwritten.
 	i.statusMirror.CompareAndSwap(0, int32(i.Status)+1)
 	i.snapshot.Store(BuildSnapshot(i))
-	i.kickOffClaudeVersionMismatchCheck()
+	i.Scroll().KickOffVersionCheck()
 }
 
 // SetInitialPromptRepository injects the InitialPromptSentAt persistence backend.
