@@ -2,7 +2,7 @@
 /**
  * UX-AC-9 (automated part ONLY): every status surface is reachable by a
  * screen reader via role="status" + aria-live="polite", and each outcome
- * transition (DELIVERED -> AT_TOP -> BLOCKED) announces exactly once, not
+ * transition (DELIVERED -> multiple viewers -> AT_TOP) announces exactly once, not
  * zero times and not repeatedly.
  *
  * The manual VoiceOver/NVDA smoke test validation.md's UX-AC-9 row also
@@ -73,22 +73,20 @@ test.describe('scroll-forward live-region announcements (UX-AC-9, automated)', (
     await expect(indicator).toHaveAttribute('role', 'status');
     await expect(indicator).toHaveAttribute('aria-live', 'polite');
 
-    // Transition 2: BLOCKED (second viewer attaches). Must run *before* the
-    // AT_TOP transition below -- see scroll-forward-contrast.spec.ts's
-    // identical-shape comment: AT_TOP sets hasMoreAppScrollbackRef false,
-    // and design/ux.md's Surface 2 row 2 documents that once it's false "no
-    // new request is sent" for the rest of the session, by design. Testing
-    // BLOCKED first keeps this session able to make one more real request
-    // afterward for the AT_TOP transition.
+    // Transition 2: multiple-viewers fallback (second viewer attaches). Must run
+    // *before* AT_TOP -- see scroll-forward-contrast.spec.ts's identical-shape
+    // comment: AT_TOP sets hasMoreAppScrollbackRef false, and no further request
+    // is sent for the rest of the session.
     const { contextB } = await attachSecondViewer(browser, detailA, session.id);
     try {
-      const toast = detailA.getScrollBlockedToast();
-      await scrollUpUntilVisible(page, detailA, () => expect(toast).toBeVisible({ timeout: 2500 }));
-      await expect(toast).toHaveAttribute('role', 'status');
-      await expect(toast).toHaveAttribute('aria-live', 'polite');
+      const notice = detailA.getTooManyViewersNotice();
+      await scrollUpUntilVisible(page, detailA, () => expect(notice).toBeVisible({ timeout: 2500 }));
+      await expect(notice).toHaveAttribute('role', 'status');
+      await expect(notice).toHaveAttribute('aria-live', 'polite');
     } finally {
       await contextB.close();
     }
+    await expect(detailA.getConnectionCountIndicator()).not.toBeAttached({ timeout: 15000 });
 
     // Transition 3: AT_TOP (byte-identical redraw).
     const noMore = detailA.getNoMoreAppHistory();
@@ -100,6 +98,6 @@ test.describe('scroll-forward live-region announcements (UX-AC-9, automated)', (
     const countOf = (testid: string) => mounts.filter((t) => t === testid).length;
     expect(countOf('scroll-source-indicator'), `mounts: ${mounts.join(',')}`).toBe(1);
     expect(countOf('no-more-app-history'), `mounts: ${mounts.join(',')}`).toBe(1);
-    expect(countOf('scroll-blocked-toast'), `mounts: ${mounts.join(',')}`).toBe(1);
+    expect(countOf('scroll-too-many-viewers'), `mounts: ${mounts.join(',')}`).toBe(1);
   });
 });
