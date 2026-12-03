@@ -57,15 +57,19 @@ export function VirtualLogList({
     }
   }, []);
 
-  // Announce when entries grow during live tail
-  const prevLengthRef = useRef(entries.length);
+  // Announce appended entries during live tail. Found by the previous last row, not by length:
+  // the length stays constant once the buffer is full.
+  const prevRef = useRef({ length: entries.length, lastId: entries.at(-1)?.id });
   useEffect(() => {
-    const added = entries.length - prevLengthRef.current;
-    prevLengthRef.current = entries.length;
+    const prev = prevRef.current;
+    prevRef.current = { length: entries.length, lastId: entries.at(-1)?.id };
+    let at = entries.length - 1;
+    while (at >= 0 && entries[at].id !== prev.lastId) at--;
+    const added = at >= 0 ? entries.length - 1 - at : entries.length - prev.length;
     if (added > 0 && isFollowing) {
       scheduleAnnouncement(added);
     }
-  }, [entries.length, isFollowing, scheduleAnnouncement]);
+  }, [entries, isFollowing, scheduleAnnouncement]);
 
   // Cleanup timer on unmount
   useEffect(() => {

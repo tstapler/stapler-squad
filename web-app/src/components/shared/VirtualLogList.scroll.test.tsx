@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen, act } from "@testing-library/react";
 import { VirtualLogList } from "./VirtualLogList";
 import type { LogEntry } from "@/lib/hooks/useLogViewer";
 
@@ -40,5 +40,18 @@ describe("VirtualLogList initial scroll position", () => {
     rerender(list([entry(0), entry(1), entry(2), entry(3)]));
 
     expect(mounts).toEqual([0, 2]);
+  });
+});
+
+describe("VirtualLogList screen-reader announcements", () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("announces appended rows when a full buffer drops as many from the head", () => {
+    const { rerender } = render(list([entry(0), entry(1), entry(2)]));
+    rerender(list([entry(2), entry(3), entry(4)]));
+    act(() => jest.advanceTimersByTime(3000));
+
+    expect(screen.getByRole("status")).toHaveTextContent("2 new log entries");
   });
 });
