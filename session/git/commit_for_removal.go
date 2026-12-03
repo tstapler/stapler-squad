@@ -29,6 +29,9 @@ func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
 	}
 	path := g.GetWorktreePath()
 	submodules, err := verifiedSubmodules(path)
+	if err == nil {
+		err = verifyModuleGitDirs(path)
+	}
 	if err != nil {
 		return fmt.Errorf("verify commit in %s: %w", path, err)
 	}
@@ -170,6 +173,65 @@ func verifySubmodule(dir string, gitlink plumbing.Hash) error {
 	}
 	if dirty {
 		return fmt.Errorf("has uncommitted changes: %w", ErrUncommittedAfterCommit)
+	}
+	return verifyPushed(repo, head.Hash())
+}
+
+// verifyModuleGitDirs checks every submodule git dir that removing a linked worktree
+// deletes, including those whose directory was deinitialized or deleted.
+func verifyModuleGitDirs(worktreePath string) error {
+	gitDir, commonDir, err := gitDirsOf(worktreePath)
+	if err != nil {
+		return err
+	}
+	if gitDir == commonDir {
+		return nil
+	}
+	return verifyModuleGitDirsUnder(filepath.Join(gitDir, "modules"))
+}
+
+// verifyModuleGitDirsUnder walks a modules directory; a submodule's name may contain slashes.
+func verifyModuleGitDirsUnder(root string) error {
+	return filepath.WalkDir(root, func(dir string, d fs.DirEntry, err error) error {
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && dir == root:
+			return nil
+		case err != nil:
+			return fmt.Errorf("read submodule git dirs: %w", err)
+		case !d.IsDir() || !isGitDir(dir):
+			return nil
+		}
+		name := strings.TrimPrefix(dir, root+string(filepath.Separator))
+		if err := verifyModuleGitDir(dir); err != nil {
+			return fmt.Errorf("submodule git dir %s: %w", name, err)
+		}
+		if err := verifyModuleGitDirsUnder(filepath.Join(dir, "modules")); err != nil {
+			return err
+		}
+		return fs.SkipDir
+	})
+}
+
+func isGitDir(dir string) bool {
+	for _, name := range []string{"HEAD", "objects"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func verifyModuleGitDir(dir string) error {
+	repo, err := native.OpenGitDir(dir)
+	if err != nil {
+		return fmt.Errorf("open repo: %w", err)
+	}
+	head, err := repo.Head()
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return verifyNeverCheckedOut(repo, 0)
+	}
+	if err != nil {
+		return fmt.Errorf("resolve HEAD: %w", err)
 	}
 	return verifyPushed(repo, head.Hash())
 }

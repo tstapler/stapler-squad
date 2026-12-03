@@ -179,3 +179,37 @@ func TestCommitForRemoval_should_Refuse_When_SubmoduleCommitIsOnNoRemote(t *test
 		})
 	}
 }
+
+// The submodule's git dir outlives its working directory and goes with the worktree.
+func TestCommitForRemoval_should_Refuse_When_RemovedSubmoduleKeepsUnpushedCommit(t *testing.T) {
+	t.Parallel()
+	for name, remove := range map[string]func(t *testing.T, wt string){
+		"deinitialized": func(t *testing.T, wt string) {
+			runGit(t, wt, "submodule", "deinit", "--force", "lib")
+		},
+		"directory emptied": func(t *testing.T, wt string) {
+			require.NoError(t, os.RemoveAll(filepath.Join(wt, "lib")))
+			require.NoError(t, os.Mkdir(filepath.Join(wt, "lib"), 0o750))
+		},
+		"removed from the branch": func(t *testing.T, wt string) {
+			runGit(t, wt, "rm", "--force", "lib")
+			runGit(t, wt, "commit", "-m", "drop lib")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repoDir, worktree := worktreeWithSubmodule(t)
+			lib := filepath.Join(worktree, "lib")
+			runGit(t, lib, "checkout", "-b", "side")
+			runGit(t, lib, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "only here")
+			runGit(t, lib, "checkout", "--detach", "origin/main")
+			remove(t, worktree)
+			wt := NewGitWorktreeFromStorage(repoDir, worktree, "test-submodule", "work", "")
+
+			err := wt.CommitForRemoval("save")
+
+			require.ErrorIs(t, err, ErrUncommittedAfterCommit)
+			assert.ErrorContains(t, err, "submodule git dir lib")
+		})
+	}
+}
