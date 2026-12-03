@@ -51,6 +51,65 @@ func TestCommitForRemoval_should_Succeed_When_SubmoduleHoldsNothingToLose(t *tes
 	}
 }
 
+// A new session's worktree never runs `submodule update`, so "lib" is an empty directory;
+// the commit's go-git add leaves a .git there that has no HEAD.
+func TestCommitForRemoval_should_Succeed_When_SubmoduleWasNeverInitializedInTheWorktree(t *testing.T) {
+	t.Parallel()
+	for name, parentWork := range map[string]bool{"clean": false, "parent work": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repoDir, _ := worktreeWithSubmodule(t)
+			worktree := filepath.Join(t.TempDir(), "fresh")
+			runGit(t, repoDir, "worktree", "add", "-b", "fresh", worktree)
+			if parentWork {
+				require.NoError(t, os.WriteFile(filepath.Join(worktree, "feature.txt"), []byte("work"), 0o600))
+			}
+			wt := NewGitWorktreeFromStorage(repoDir, worktree, "test-submodule", "fresh", "")
+
+			require.NoError(t, wt.CommitForRemoval("save"))
+			require.NoError(t, wt.CommitForRemoval("save again"))
+
+			assert.Contains(t, runGit(t, worktree, "ls-files", "--stage", "lib"), "160000")
+		})
+	}
+}
+
+// Without a HEAD the repository is only disposable while it holds nothing else.
+func TestCommitForRemoval_should_Refuse_When_HeadlessSubmoduleHoldsContent(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(t *testing.T, lib string){
+		"a file": func(t *testing.T, lib string) {
+			require.NoError(t, os.WriteFile(filepath.Join(lib, "new.txt"), []byte("only here"), 0o600))
+		},
+		"a staged file since deleted": func(t *testing.T, lib string) {
+			require.NoError(t, os.WriteFile(filepath.Join(lib, "new.txt"), []byte("only here"), 0o600))
+			runGit(t, lib, "add", "new.txt")
+			require.NoError(t, os.Remove(filepath.Join(lib, "new.txt")))
+		},
+		"a branch": func(t *testing.T, lib string) {
+			require.NoError(t, os.WriteFile(filepath.Join(lib, "new.txt"), []byte("only here"), 0o600))
+			runGit(t, lib, "add", "new.txt")
+			runGit(t, lib, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-m", "local")
+			runGit(t, lib, "symbolic-ref", "HEAD", "refs/heads/unborn")
+			require.NoError(t, os.Remove(filepath.Join(lib, "new.txt")))
+			runGit(t, lib, "read-tree", "--empty")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repoDir, _ := worktreeWithSubmodule(t)
+			worktree := filepath.Join(t.TempDir(), "fresh")
+			runGit(t, repoDir, "worktree", "add", "-b", "fresh", worktree)
+			require.NoError(t, os.WriteFile(filepath.Join(worktree, "feature.txt"), []byte("work"), 0o600))
+			wt := NewGitWorktreeFromStorage(repoDir, worktree, "test-submodule", "fresh", "")
+			require.NoError(t, wt.CommitForRemoval("save"))
+			change(t, filepath.Join(worktree, "lib"))
+
+			assert.ErrorContains(t, wt.CommitForRemoval("save"), "lib")
+		})
+	}
+}
+
 func TestCommitForRemoval_should_NameThePath_When_SubmoduleHoldsContentOnlyThere(t *testing.T) {
 	t.Parallel()
 	write := func(t *testing.T, wt, name string) {

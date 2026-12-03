@@ -149,6 +149,9 @@ func verifySubmodule(dir string, gitlink plumbing.Hash) error {
 		return fmt.Errorf("open repo: %w", err)
 	}
 	head, err := repo.Head()
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return verifyNeverCheckedOut(repo, len(entries))
+	}
 	if err != nil {
 		return fmt.Errorf("resolve HEAD: %w", err)
 	}
@@ -169,6 +172,35 @@ func verifySubmodule(dir string, gitlink plumbing.Hash) error {
 		return fmt.Errorf("has uncommitted changes: %w", ErrUncommittedAfterCommit)
 	}
 	return verifyPushed(repo, head.Hash())
+}
+
+// verifyNeverCheckedOut passes the repository that go-git's add leaves in a submodule
+// directory nobody initialized: no HEAD, nothing but .git, no refs and nothing staged.
+func verifyNeverCheckedOut(repo *git.Repository, entries int) error {
+	if entries > 1 {
+		return fmt.Errorf("holds files but has no commit: %w", ErrUncommittedAfterCommit)
+	}
+	refs, err := repo.References()
+	if err != nil {
+		return fmt.Errorf("list refs: %w", err)
+	}
+	err = refs.ForEach(func(ref *plumbing.Reference) error {
+		if ref.Type() == plumbing.HashReference {
+			return fmt.Errorf("%s holds commits but HEAD does not: %w", ref.Name(), ErrUncommittedAfterCommit)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return fmt.Errorf("read git index: %w", err)
+	}
+	if len(idx.Entries) > 0 {
+		return fmt.Errorf("has staged changes: %w", ErrUncommittedAfterCommit)
+	}
+	return nil
 }
 
 // verifyPushed fails when HEAD, a local branch or the stash holds a commit that no
