@@ -15,7 +15,7 @@ import { SessionService } from "@/gen/session/v1/session_pb";
 import type { LogEntry as ProtoLogEntry } from "@/gen/session/v1/session_pb";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { useLiveTail } from "./useLiveTail";
-import { oldestMillis, pollStart, unseenLines } from "@/lib/logs/tailCursor";
+import { countSince, oldestMillis, pollStart, unseenLines } from "@/lib/logs/tailCursor";
 import { detectLevel } from "@/lib/logs/logParser";
 import type { LogLevel } from "@/lib/logs/logParser";
 
@@ -277,17 +277,27 @@ export function useLogViewer(
       const fresh = unseenLines(held, polled, startTime);
       if (fresh.length === 0) return false;
 
-      // Trimming the head would slide a paused reader's view: once full, wait for them to resume.
-      // The cursor stays put, so the same lines are fetched again.
-      if (!isFollowingRef.current && held.length + fresh.length > followCap * PAUSED_HELD_FACTOR) {
+      // More matched than one poll returns and none overlap the buffer: lines are missing between.
+      const gap = response.hasMore && held.length > 0 && fresh.length === polled.length;
+      // A paused reader's view is neither trimmed nor given a hole: wait for them to resume. The
+      // cursor stays put, so the same lines are fetched again.
+      if (!isFollowingRef.current && (gap || held.length + fresh.length > followCap * PAUSED_HELD_FACTOR)) {
         setPending(fresh.map(toDisplayEntry));
         return true;
+      }
+      // Following across a gap re-seeds the buffer with the newest lines.
+      if (gap) {
+        entriesRef.current = [];
+        floorRef.current = oldestMillis(fresh);
+        setExpandedRowIndex(null);
+        setSelectedRowIndex(null);
       }
       appendLines(fresh);
       startTransition(() => {
         setPending([]);
         setVersion((v) => v + 1);
-        setServerTotalCount((total) => total + fresh.length);
+        const added = gap ? response.totalCount - countSince(held, startTime) : fresh.length;
+        setServerTotalCount((total) => total + added);
       });
       return true;
     } catch (err) {

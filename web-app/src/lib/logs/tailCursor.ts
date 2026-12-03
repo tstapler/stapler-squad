@@ -28,6 +28,11 @@ export function pollStart(held: LogEntry[], windowStartMs?: number, floorMs?: nu
   return defined.length > 0 ? timestampFromDate(new Date(Math.max(...defined))) : undefined;
 }
 
+/** How many of `held` a query starting at `since` would match again. */
+export function countSince(held: LogEntry[], since?: Timestamp): number {
+  return held.filter((e) => !since || !e.timestamp || millis(e.timestamp) >= millis(since)).length;
+}
+
 /** The oldest timestamp among `held`, if any carries one. */
 export function oldestMillis(held: LogEntry[]): number | undefined {
   const first = held.find((e) => e.timestamp)?.timestamp;

@@ -200,6 +200,23 @@ describe("useLogViewer live tail", () => {
     expect(result.current.logs.at(-1)?.message).toBe("b5 1899");
   });
 
+  it("never leaves a hole when one poll finds more lines than it can fetch", async () => {
+    const { result } = open();
+    await tick();
+    act(() => result.current.onAtBottomStateChange(false));
+    for (let i = 0; i < 2500; i++) file.push(line(`n ${i}`, 10_000 + i));
+    await tick();
+
+    expect(messages(result)).toEqual(["one", "two"]);
+    expect(result.current.queuedNewLineCount).toBe(2000);
+
+    act(() => result.current.onAtBottomStateChange(true));
+    await tick();
+    expect(result.current.logs).toHaveLength(2000);
+    expect(result.current.logs[0].message).toBe("n 500");
+    expect(result.current.serverTotalCount).toBe(2502);
+  });
+
   it("asks only for lines since the newest one held", async () => {
     open();
     await tick();
