@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,8 +40,8 @@ func outputPRRejection(checkErr error) error {
 	return errors.New(outputPRRejected)
 }
 
-// shipHeld reports a PASS whose ship failed since the verdict, on a cross-repo
-// PR or in a way a retry cannot fix: reapplying it would ship again every tick.
+// shipHeld reports a PASS whose ship failed since the verdict: retries belong to
+// the push_failed row's backoff, and reapplying the verdict would ship every tick.
 // Snoozed rows count. A query failure is logged and holds nothing.
 func (l *BacklogLifecycleListener) shipHeld(ctx context.Context, er *session.EntRepository, item *backlogdto.BacklogItemData, verdictAt time.Time) bool {
 	rows, err := er.ListStuckStatesForItem(ctx, item.ID)
@@ -48,17 +49,9 @@ func (l *BacklogLifecycleListener) shipHeld(ctx context.Context, er *session.Ent
 		log.WarningLog().Printf("[BacklogLifecycle] shipHeld ListStuckStatesForItem item=%s: %v", item.ID, err)
 		return false
 	}
-	for _, row := range rows {
-		if row.Reason != domain.StuckReasonPushFailed || row.ResolvedAt != nil || !row.LastCheckedAt.After(verdictAt) {
-			continue
-		}
-		if !isNonFastForwardRecoverable(row.Context) {
-			return true
-		}
-		_, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath)
-		return cross
-	}
-	return false
+	return slices.ContainsFunc(rows, func(row backlogdto.StuckStateHistoryData) bool {
+		return row.Reason == domain.StuckReasonPushFailed && row.ResolvedAt == nil && row.LastCheckedAt.After(verdictAt)
+	})
 }
 
 // keptCrossRepoPR ships rework for an item whose tracked PR is in another repo:

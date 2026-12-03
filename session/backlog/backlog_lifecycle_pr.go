@@ -1262,7 +1262,7 @@ func (l *BacklogLifecycleListener) retryPushFailedWithBackoffGate(ctx context.Co
 	if justParked {
 		l.notify(itemID,
 			"Auto-rework paused",
-			fmt.Sprintf("%s — automated push retry has been attempted %d times over an extended period without resolving. It now needs manual attention; use Reset to try again automatically.", itemTitle, session.MaxRemediationAttempts),
+			fmt.Sprintf("%s — automated push retry has been attempted %d times over an extended period without resolving. It now needs manual attention; use Reset to retry the push, or Re-review to ship from a fresh verdict.", itemTitle, session.MaxRemediationAttempts),
 			8,          // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
 			true, true, // urgent, important — automated retry gave up; a genuine dead end
 		)
@@ -1308,7 +1308,7 @@ func (l *BacklogLifecycleListener) attemptPushRemediation(ctx context.Context, i
 		log.InfoLog().Printf("[BacklogLifecycle] attemptPushRemediation item=%s: recorded failure (%q) doesn't look like a non-fast-forward rejection; skipping merge+retry", itemID, failureContext)
 		l.notify(itemID,
 			"Automated push retry skipped",
-			fmt.Sprintf("%s — the recorded push failure (%s) is not something a fetch+merge retry can fix. Investigate manually, then use Reset to try again automatically.", itemTitle, failureContext),
+			fmt.Sprintf("%s — the recorded push failure (%s) is not something a fetch+merge retry can fix. Fix the cause, then use Re-review to ship again; if a PR already exists, call report_pr_created from the item's work session.", itemTitle, failureContext),
 			7,          // sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR
 			true, true, // urgent, important — a genuine dead end needing manual investigation
 		)

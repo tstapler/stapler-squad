@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
 const crossRepoPRURL = "https://github.com/tstapler/stapler-squad/pull/1785"
@@ -481,27 +484,156 @@ func assertOutputPRShipsOnce(t *testing.T, findErr error) {
 	assert.Len(t, runner.calls, 1)
 }
 
-// A same-repo ship that failed is reapplied by the sweep.
-func TestReconcileUnprocessedReviewVerdicts_SameRepoPushRetried(t *testing.T) {
-	t.Parallel()
+// sameRepoShip is a same-repo PASS item whose one-shot ship always fails and
+// whose mechanical push fails until failPushes is used up.
+type sameRepoShip struct {
+	storage    *session.Storage
+	listener   *BacklogLifecycleListener
+	runner     *fakeOneShotShipRunner
+	notifier   *sessiontest.FakeNotifier
+	itemID     string
+	pushes     atomic.Int32
+	failPushes atomic.Int32
+}
+
+func newSameRepoShip(t *testing.T, failPushes int32) *sameRepoShip {
+	t.Helper()
 	storage, cleanup := createTestStorage(t)
-	defer cleanup()
-	ctx := context.Background()
+	t.Cleanup(cleanup)
 	item, _ := newPushAndCreatePRTestFixture(t, storage)
 	saveEndedPassVerdict(t, storage, item.ID)
 
-	listener := NewBacklogLifecycleListener(storage)
-	creator := &fakePRCreator{pushErr: errors.New("connection reset")}
-	pushes := 0
-	listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator {
-		pushes++
+	s := &sameRepoShip{
+		storage: storage, itemID: item.ID, listener: NewBacklogLifecycleListener(storage),
+		runner: &fakeOneShotShipRunner{err: errors.New("connection reset")}, notifier: &sessiontest.FakeNotifier{},
+	}
+	s.failPushes.Store(failPushes)
+	s.listener.SetNotifier(s.notifier)
+	s.listener.SetOneShotShipRunner(s.runner)
+	s.listener.SetBranchReconciler(func(string, string) (*git.MergeMainResult, error) {
+		return &git.MergeMainResult{UpToDate: true}, nil
+	})
+	s.listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator {
+		creator := &fakePRCreator{createURL: "https://github.com/tstapler/stapler-squad/pull/7", createNumber: 7}
+		if s.pushes.Add(1) <= s.failPushes.Load() {
+			creator.pushErr = errors.New("connection reset")
+		}
 		return creator
 	})
+	return s
+}
 
-	listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
-	listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+func (s *sameRepoShip) tick(n int) {
+	for range n {
+		s.listener.reconcileUnprocessedReviewVerdicts(context.Background(), s.storage.Repo)
+		s.listener.reconcilePushFailedItems(context.Background(), s.storage.Repo)
+	}
+}
 
-	assert.Equal(t, 2, pushes)
+func (s *sameRepoShip) row(t *testing.T) backlogdto.StuckStateHistoryData {
+	t.Helper()
+	rows, err := s.storage.ListStuckStatesForItem(context.Background(), s.itemID)
+	require.NoError(t, err)
+	for _, row := range rows {
+		if row.Reason == domain.StuckReasonPushFailed {
+			return row
+		}
+	}
+	t.Fatal("no push_failed row")
+	return backlogdto.StuckStateHistoryData{}
+}
+
+// awaitRetry waits for the asynchronous retry to push and re-record its failure.
+func (s *sameRepoShip) awaitRetry(t *testing.T, pushes int32, since time.Time) {
+	t.Helper()
+	wait.RequireEventually(t, func() bool {
+		return s.pushes.Load() == pushes && s.row(t).LastCheckedAt.After(since)
+	}, 5*time.Second, 5*time.Millisecond)
+}
+
+func (s *sameRepoShip) makeRetryDue(t *testing.T) {
+	t.Helper()
+	past := time.Now().Add(-time.Minute)
+	applied, err := s.storage.RecordRemediationAttempt(context.Background(), s.itemID, domain.StuckReasonPushFailed, s.row(t).RemediationAttempts, &past)
+	require.NoError(t, err)
+	require.True(t, applied)
+}
+
+func (s *sameRepoShip) count(title string) int {
+	n := 0
+	for _, got := range s.notifier.Titles() {
+		if got == title {
+			n++
+		}
+	}
+	return n
+}
+
+// failFirstShip runs the sweep's own ship and the immediate first retry.
+func (s *sameRepoShip) failFirstShip(t *testing.T) {
+	t.Helper()
+	start := time.Now()
+	s.tick(1)
+	s.awaitRetry(t, 2, start)
+}
+
+// Repeated ticks do not repeat a failed ship: retries follow the push_failed
+// backoff, park with one notice, and a newer verdict (Re-review) ships once.
+func TestReconcileUnprocessedReviewVerdicts_FailedShipRetriesAreBounded(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, math.MaxInt32)
+	s.failFirstShip(t)
+	s.tick(20)
+	require.Len(t, s.runner.calls, 1)
+	require.EqualValues(t, 2, s.pushes.Load())
+
+	for attempt := int32(2); attempt <= session.MaxRemediationAttempts; attempt++ {
+		s.makeRetryDue(t)
+		since := time.Now()
+		s.tick(1)
+		s.awaitRetry(t, attempt+1, since)
+	}
+	s.tick(20)
+	assert.Len(t, s.runner.calls, 1)
+	assert.EqualValues(t, session.MaxRemediationAttempts+1, s.pushes.Load())
+	assert.Equal(t, 1, s.count("Auto-rework paused"))
+	assert.Equal(t, 1, s.count("PR creation failed"))
+
+	saveEndedPassVerdict(t, s.storage, s.itemID)
+	s.tick(20)
+	assert.Len(t, s.runner.calls, 2)
+	assert.EqualValues(t, session.MaxRemediationAttempts+2, s.pushes.Load())
+}
+
+func TestReconcileUnprocessedReviewVerdicts_SnoozeStopsFailedShip(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, math.MaxInt32)
+	s.failFirstShip(t)
+	s.makeRetryDue(t)
+	snoozed, err := s.storage.SnoozeStuckState(context.Background(), s.itemID, domain.StuckReasonPushFailed, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, snoozed)
+
+	s.tick(20)
+
+	assert.Len(t, s.runner.calls, 1)
+	assert.EqualValues(t, 2, s.pushes.Load())
+}
+
+func TestReconcileUnprocessedReviewVerdicts_TransientShipFailureRecovers(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, 2)
+	s.failFirstShip(t)
+	s.makeRetryDue(t)
+
+	s.tick(1)
+
+	wait.RequireEventually(t, func() bool {
+		got, err := s.storage.GetBacklogItem(context.Background(), s.itemID)
+		return err == nil && got.Status == string(domain.BacklogStatusPRPending) && s.row(t).ResolvedAt != nil
+	}, 5*time.Second, 5*time.Millisecond)
+	assert.EqualValues(t, 3, s.pushes.Load())
+	assert.Len(t, s.runner.calls, 1)
 }
 
 // A branch whose first push never reached origin has nothing to merge and is
