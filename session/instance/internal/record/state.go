@@ -63,7 +63,7 @@ func (r *Record) GetLifecycleStatus() domain.Status {
 // serialization, not under r.mu, and only publish the change by atomically
 // storing a fresh snapshot. An RLock here doesn't synchronize with that write
 // at all — caught by -race via a concurrent GetStatus() poll during Start().
-// Do not call this from within a sendSyncErr/send/sendCtx closure (see
+// Do not call this from within a sendSyncErr/send/sendCtxValue closure (see
 // Snapshot's reentrancy note).
 func (r *Record) GetStatus() int {
 	return int(Snapshot(r).Status)

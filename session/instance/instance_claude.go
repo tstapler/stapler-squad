@@ -6,10 +6,8 @@ package instance
 import (
 	"context"
 	"fmt"
-	"maps"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
@@ -17,40 +15,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/programkind"
 )
-
-// claudeExtension holds Claude Code conversation-resume session state.
-// Unlike the pi state (session/pisession), this is populated for a
-// session regardless of Program -- e.g. HistoryLinker and AgyAdapter (Import)
-// populate claudeSession for non-claude programs too, and initTmuxSession
-// (instance_tmux.go) reads claudeSession unconditionally before dispatching
-// on programKind. It therefore does NOT implement programExtension: nothing
-// here starts or stops a controller. The default StartController/
-// StopController path (claudectl.ClaudeController) is separate, unrelated business
-// logic that happens to share the "claude" name -- see StartController's
-// doc comment in instance_controller.go.
-//
-// Embedded anonymously into Instance so every existing i.claudeSession /
-// i.claudeSessionMu access site (this package and its tests) keeps working
-// unchanged via Go's field promotion, mirroring ReviewState/RetryState's
-// existing precedent on Instance.
-type claudeExtension struct {
-	// claudeSessionMu protects claudeSession and conversationClearedAt.
-	// Separate from i.mu to avoid holding the instance write lock during
-	// persistence I/O -- see the lock-order comments on
-	// ClearConversationState/SetHistoryInfo/TryExtractConversationUUID/
-	// startLocked (i.mu nests INSIDE this lock, never the reverse).
-	claudeSessionMu sync.RWMutex
-	// claudeSession is Claude Code session information for persistence and
-	// re-attachment.
-	claudeSession *domain.ClaudeSessionData
-	// conversationClearedAt records when ClearConversationState() last ran, so
-	// TryExtractConversationUUID's DetectByPath fallback won't resurrect a JSONL
-	// predating an explicit "start fresh" request. In-memory only -- does not
-	// survive a process restart (see ADR-001, Consequences).
-	conversationClearedAt time.Time
-}
 
 // recoverFromStaleResume clears the stale conversation UUID and restarts the session
 // fresh (without --resume) so it does not loop forever on the same bad UUID.
@@ -240,89 +207,10 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *claudeproc.Clau
 	return nil
 }
 
-// GetClaudeSession returns a copy of the Claude session data, nil when there is none.
-// Write through WithClaudeSession; a copy cannot race with later writers.
-func (i *Instance) GetClaudeSession() *domain.ClaudeSessionData {
-	i.claudeSessionMu.RLock()
-	defer i.claudeSessionMu.RUnlock()
-	if i.claudeSession == nil {
-		return nil
-	}
-	data := *i.claudeSession
-	data.Metadata = maps.Clone(data.Metadata)
-	return &data
-}
-
-// historyFile reads HistoryFilePath under the lock every writer of it holds.
-func (i *Instance) historyFile() string {
-	i.claudeSessionMu.RLock()
-	defer i.claudeSessionMu.RUnlock()
-	return i.HistoryFilePath
-}
-
-// forgetResumeConversation drops the conversation UUID and history path so the next launch
-// starts without --resume. Unlike ClearConversationState it keeps
-// EverHadConversationHistory and allows the history file to be adopted again.
-func (i *Instance) forgetResumeConversation() {
-	i.claudeSessionMu.Lock()
-	defer i.claudeSessionMu.Unlock()
-	if i.claudeSession == nil {
-		return
-	}
-	i.mu().Lock()
-	defer i.mu().Unlock()
-	i.claudeSession.ConversationUUID = ""
-	i.HistoryFilePath = ""
-	i.snapshot().Store(BuildSnapshot(i))
-}
-
-// SetClaudeSession sets the Claude session data for this instance.
-// Thread-safe: acquires stateMutex write lock.
-func (i *Instance) SetClaudeSession(sessionData *domain.ClaudeSessionData) {
-	i.claudeSessionMu.Lock()
-	defer i.claudeSessionMu.Unlock()
-	i.claudeSession = sessionData
-}
-
-// HasClaudeSession returns true if this instance has Claude session data.
-// Thread-safe: acquires stateMutex read lock.
-func (i *Instance) HasClaudeSession() bool {
-	i.claudeSessionMu.RLock()
-	defer i.claudeSessionMu.RUnlock()
-	return i.claudeSession != nil && i.claudeSession.ConversationUUID != ""
-}
-
 // SupportsTranscript reports whether this instance's program ever gets a
 // Claude conversation transcript linked (only the claude binary does).
 func (i *Instance) SupportsTranscript() bool {
 	return programkind.IsClaude(i.Snapshot().Program)
-}
-
-// ClearConversationState removes the stored Claude conversation UUID and history
-// file path so that the next Resume starts a fresh conversation rather than
-// attempting --resume with a potentially stale or path-mismatched UUID. Also
-// resets EverHadConversationHistory: an intentional "start over" here is not
-// the unexpected loss session-revive-uuid-loss AC3 signals on.
-func (i *Instance) ClearConversationState() {
-	i.claudeSessionMu.Lock()
-	defer i.claudeSessionMu.Unlock()
-	// claudeSessionMu protects claudeSession from concurrent SetHistoryInfo-style
-	// writers, but HistoryFilePath and buildSnapshot's read of every mutable
-	// field also need to be ordered against legacy setters (MarkViewed & co.)
-	// that mutate fields directly under i.mu.Lock() from outside the actor.
-	// Take i.mu too (nested inside claudeSessionMu, the only lock order used
-	// anywhere for these two locks) around the writes AND the buildSnapshot
-	// call, not just the read — see record.Attach's doc comment.
-	i.mu().Lock()
-	if i.claudeSession != nil {
-		i.claudeSession.ConversationUUID = ""
-	}
-	i.HistoryFilePath = ""
-	i.EverHadConversationHistory = false
-	i.conversationClearedAt = time.Now()
-	snap := BuildSnapshot(i)
-	i.snapshot().Store(snap)
-	i.mu().Unlock()
 }
 
 // TryExtractConversationUUID attempts to detect the Claude conversation UUID.
@@ -334,9 +222,8 @@ func (i *Instance) ClearConversationState() {
 // cold restore — it is not a degraded case despite the fast path being tried
 // first.
 //
-// Does not require or assume any caller-held lock: it takes claudeSessionMu
-// itself around every read/write of claudeSession, HistoryFilePath, and
-// conversationClearedAt.
+// Does not require or assume any caller-held lock: record's conversation
+// functions take their own.
 func (i *Instance) TryExtractConversationUUID() {
 	// Skip if we already have a conversation UUID.
 	if i.HasClaudeSession() {
@@ -385,46 +272,8 @@ func (i *Instance) TryExtractConversationUUID() {
 		return
 	}
 
-	// See SetHistoryInfo's comment: nest i.mu inside claudeSessionMu, around the
-	// writes AND the buildSnapshot call, so this is ordered against legacy
-	// direct-lock setters and the actor's buildSnapshot read, and the cached
-	// snapshot reflects the recovered UUID immediately rather than staying
-	// stale until an unrelated mutation rebuilds it.
-	i.claudeSessionMu.Lock()
-	i.mu().Lock()
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	i.claudeSession.ConversationUUID = info.ConversationUUID
-	i.HistoryFilePath = info.HistoryFilePath
-	i.EverHadConversationHistory = true
-	snap := BuildSnapshot(i)
-	i.snapshot().Store(snap)
-	i.mu().Unlock()
-	i.claudeSessionMu.Unlock()
-	log.ForSession(snap.Title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
-}
-
-// GetConversationUUID returns the Claude conversation UUID, or "" if not linked.
-// Thread-safe: acquires stateMutex read lock.
-func (i *Instance) GetConversationUUID() string {
-	i.claudeSessionMu.RLock()
-	defer i.claudeSessionMu.RUnlock()
-	if i.claudeSession == nil {
-		return ""
-	}
-	return i.claudeSession.ConversationUUID
-}
-
-// GetClaudeConversationUUID returns the stored Claude conversation UUID, empty if none.
-// Thread-safe: acquires stateMutex read lock.
-func (i *Instance) GetClaudeConversationUUID() string {
-	i.claudeSessionMu.RLock()
-	defer i.claudeSessionMu.RUnlock()
-	if i.claudeSession == nil {
-		return ""
-	}
-	return i.claudeSession.ConversationUUID
+	title := record.CommitConversation(&i.rec, info.ConversationUUID, info.HistoryFilePath)
+	log.ForSession(title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
 }
 
 // RunWithResume spawns a new claude subprocess using --resume <uuid> and -p <message>,
@@ -473,134 +322,10 @@ func (i *Instance) RunWithResume(ctx context.Context, message string) (string, e
 	return result, nil
 }
 
-// SetClaudeConversationUUID stores the Claude conversation UUID so it is used
-// in subsequent --resume flags. Fires the claudeSessionIDSavedCallback if set.
-// No-op (including callback) if uuid is unchanged.
-func (i *Instance) SetClaudeConversationUUID(uuid string) {
-	i.claudeSessionMu.Lock()
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	if i.claudeSession.ConversationUUID == uuid {
-		i.claudeSessionMu.Unlock()
-		return // no change, skip callback
-	}
-	i.claudeSession.ConversationUUID = uuid
-	cb := i.claudeSessionIDSavedCallback
-	i.claudeSessionMu.Unlock()
-	if cb != nil {
-		cb()
-	}
-}
-
-// WithClaudeSession runs fn on the Claude session data under claudeSessionMu,
-// allocating it first when nil. History adapters (which stay outside the Instance
-// package) use it to stamp a ported conversation UUID without the saved-callback
-// SetClaudeConversationUUID fires.
-func (i *Instance) WithClaudeSession(fn func(*domain.ClaudeSessionData)) {
-	i.claudeSessionMu.Lock()
-	defer i.claudeSessionMu.Unlock()
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	fn(i.claudeSession)
-}
-
-// RecordPortedClaudeSession stamps the Claude session data after a history port and
-// fires the saved-callback outside the lock (called by session/historyadapters/history_post_export.go).
-func (i *Instance) RecordPortedClaudeSession(uuidStr, workspace string) {
-	i.claudeSessionMu.Lock()
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	i.claudeSession.ConversationUUID = uuidStr
-	i.claudeSession.ProjectName = i.Title
-	i.claudeSession.LastAttached = time.Now()
-	if i.claudeSession.Metadata == nil {
-		i.claudeSession.Metadata = make(map[string]string)
-	}
-	i.claudeSession.Metadata["working_dir"] = workspace
-	cb := i.claudeSessionIDSavedCallback
-	i.claudeSessionMu.Unlock()
-
-	if cb != nil {
-		cb()
-	}
-}
-
-// SetClaudeSessionIDSavedCallback registers a callback that fires when a
-// claude conversation UUID is discovered. Used by the service layer to trigger
-// a storage save.
-func (i *Instance) SetClaudeSessionIDSavedCallback(fn func()) {
-	i.claudeSessionMu.Lock()
-	defer i.claudeSessionMu.Unlock()
-	i.claudeSessionIDSavedCallback = fn
-}
-
-// currentConversationUUIDLocked returns i.claudeSession's ConversationUUID
-// ("" if unset). Caller must hold claudeSessionMu (R or exclusive).
-func (i *Instance) currentConversationUUIDLocked() string {
-	if i.claudeSession == nil {
-		return ""
-	}
-	return i.claudeSession.ConversationUUID
-}
-
-// SetHistoryInfo updates the conversation UUID and history file path.
-// Thread-safe: acquires stateMutex write lock.
-// No-op if the UUID is already set to the same value.
-// Fires the same claudeSessionIDSavedCallback as SetClaudeConversationUUID
-// when the UUID actually changes, so a HistoryLinker-detected UUID is
-// persisted to durable storage immediately rather than waiting on the next
-// incidental full SaveInstances sweep (hibernation sweeper, health check) —
-// a tmux pane killed before that sweep runs would otherwise resume with no
-// conversation UUID to pass to --resume.
+// SetHistoryInfo updates the conversation UUID and history file path; see record.SetHistoryInfo.
+// A no-op when both are already set.
 func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
-	// Fast path: check the no-op condition under RLock first. HistoryLinker
-	// calls this on every scan tick, and most ticks find nothing changed —
-	// taking claudeSessionMu.Lock() (exclusive) just to discover that blocks
-	// every concurrent reader (e.g. GetHistoryInfo) for no reason. Re-checked
-	// below once the exclusive lock is actually held, since the value could
-	// change between the RUnlock and the Lock.
-	i.claudeSessionMu.RLock()
-	noop := i.currentConversationUUIDLocked() == conversationUUID && i.HistoryFilePath == historyFilePath
-	i.claudeSessionMu.RUnlock()
-	if noop {
-		return
+	if record.SetHistoryInfo(&i.rec, conversationUUID, historyFilePath) {
+		log.ForSession(i.Title).Info("conversation uuid set", "uuid", conversationUUID, "history", historyFilePath)
 	}
-
-	i.claudeSessionMu.Lock()
-
-	currentUUID := i.currentConversationUUIDLocked()
-	if currentUUID == conversationUUID && i.HistoryFilePath == historyFilePath {
-		i.claudeSessionMu.Unlock()
-		return
-	}
-	uuidChanged := currentUUID != conversationUUID
-
-	// See ClearConversationState's comment: nest i.mu inside claudeSessionMu,
-	// around the writes AND the buildSnapshot call, so this is ordered against
-	// legacy direct-lock setters (MarkViewed & co.) that mutate fields under
-	// i.mu.Lock() from outside the actor.
-	i.mu().Lock()
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	i.claudeSession.ConversationUUID = conversationUUID
-	i.HistoryFilePath = historyFilePath
-	if conversationUUID != "" {
-		i.EverHadConversationHistory = true
-	}
-	snap := BuildSnapshot(i)
-	i.snapshot().Store(snap)
-	i.mu().Unlock()
-
-	cb := i.claudeSessionIDSavedCallback
-	i.claudeSessionMu.Unlock()
-
-	if uuidChanged && cb != nil {
-		cb()
-	}
-
-	log.ForSession(i.Title).Info("conversation uuid set", "uuid", conversationUUID, "history", historyFilePath)
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/tagging"
@@ -113,7 +114,7 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 	// Uses bufio.NewReader instead of bufio.Scanner to avoid the 64 KB
 	// MaxScanTokenSize limit — Claude tool results and image blocks can exceed it.
 	var convLineCount uint64
-	if historyPath := i.historyFile(); historyPath != "" {
+	if historyPath := record.HistoryFile(&i.rec); historyPath != "" {
 		if f, err := os.Open(historyPath); err == nil {
 			defer f.Close()
 			reader := bufio.NewReader(f)
@@ -195,7 +196,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 	}
 
 	// If we couldn't load canonical turns, fall back to legacy ForkClaudeConversation if applicable
-	if historyPath := i.historyFile(); !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && historyPath != "" {
+	if historyPath := record.HistoryFile(&i.rec); !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && historyPath != "" {
 		historyDir := filepath.Dir(historyPath)
 		uuidStr, err := claudeproc.ForkClaudeConversation(historyPath, cp.ConvLineCount, historyDir)
 		if err != nil {
