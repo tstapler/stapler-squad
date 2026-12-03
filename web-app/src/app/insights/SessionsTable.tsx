@@ -266,7 +266,8 @@ export function SessionsTable({
   }, [sortCol]);
 
   const sortIndicator = useCallback(
-    (col: SortColumn) => (sortCol === col ? (sortAsc ? " ↑" : " ↓") : " ↕"),
+    // Non-breaking space: a narrow header wraps between words, never before the arrow.
+    (col: SortColumn) => (sortCol === col ? (sortAsc ? " ↑" : " ↓") : " ↕"),
     [sortCol, sortAsc]
   );
 
@@ -404,7 +405,7 @@ export function SessionsTable({
             ? "—"
             : s.wasteScore === undefined
               ? "Not evaluated"
-              : s.wasteScore}
+              : Math.round(s.wasteScore)}
         </td>
       </>
     );
