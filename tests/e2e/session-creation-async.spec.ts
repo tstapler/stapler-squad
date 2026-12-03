@@ -191,7 +191,12 @@ test.describe('async session creation (Epic 5.1: omnibar early-close)', () => {
     // Two rapid, independent clicks (not Playwright's dblclick, which fires a
     // single 'dblclick' DOM event) — this is what a real fast double-click
     // produces: two separate 'click' events in quick succession.
-    await Promise.all([createButton.click(), createButton.click()]);
+    // The second click can lose its target when the first one closes the omnibar;
+    // the URL and card-count assertions below are what verify the outcome.
+    await Promise.all([
+      createButton.click(),
+      createButton.click({ timeout: 2000 }).catch(() => {}),
+    ]);
 
     await page.waitForURL(/[?&]session=/, { timeout: 15000 });
 
@@ -784,5 +789,10 @@ test.describe('async session creation (Epic 5.4: retry/cancel buttons)', () => {
     // immediately, and expect.poll fails loudly if a second request ever
     // lands within the window rather than silently racing a fixed timeout.
     await expect.poll(() => retryRequestCount, { timeout: 3000 }).toBe(1);
+
+    // Let the retried attempt fail while this page is open, so its failure toast
+    // does not cover the next test's controls.
+    await expect(card.getByTestId('failure-message')).toHaveCount(0, { timeout: 10000 });
+    await expect(card.getByTestId('failure-message')).toBeVisible({ timeout: 30000 });
   });
 });
