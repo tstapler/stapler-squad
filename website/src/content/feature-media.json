@@ -12,7 +12,7 @@
 	},
 	"Browser Element Inspector": {
 		"shot": "browser-inspector",
-		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent"
+		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent once browser passthrough is enabled"
 	},
 	"Diff Viewer": {
 		"shot": "diff-viewer",
