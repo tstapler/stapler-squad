@@ -736,7 +736,7 @@ func (s *SessionService) setPinned(sessionID string, pinned bool) error {
 		return connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", sessionID))
 	}
 	if err := inst.SetPinned(pinned); err != nil {
-		if errors.Is(err, instancepkg.ErrCannotPinArchivedSession) {
+		if errors.Is(err, domain.ErrCannotPinArchivedSession) {
 			return connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update pin: %w", err))

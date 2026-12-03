@@ -34,10 +34,7 @@ func extractFixtureInstance(f *claimFixture, repo string, mutate func(*Instance)
 }
 
 func extractedUUID(inst *Instance) string {
-	if inst.claudeSession == nil {
-		return ""
-	}
-	return inst.claudeSession.ConversationUUID
+	return inst.GetConversationUUID()
 }
 
 func TestTryExtract_OwnedNewestFallsThroughToNextCandidate(t *testing.T) {
@@ -100,7 +97,7 @@ func TestTryExtract_ClearedAt_SkipsStaleAndTakesNewer(t *testing.T) {
 
 	inst := extractFixtureInstance(f, "/repo/extract", func(i *Instance) {
 		i.EverHadConversationHistory = true
-		i.conversationClearedAt = clearedAt
+		i.WithConversationClearedAtForTest(clearedAt)
 	})
 	inst.TryExtractConversationUUID()
 

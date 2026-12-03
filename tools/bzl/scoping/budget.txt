@@ -2,9 +2,8 @@
 # A row is either the exact measured value or the initial value rounded up by 3% (`scoping budget --init <pkgs>`). A cap may only be lowered
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9512 imports=57
-# INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=49 loc=10613 imports=53
-session/instance/internal/record files=4 loc=816 imports=2
+session/instance files=49 loc=9215 imports=53
+session/instance/internal/record files=9 loc=1845 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=3 loc=1369 imports=2
 session/tmux files=32 loc=9095 imports=8
@@ -22,7 +21,7 @@ session/projectstore files=2 loc=136 imports=5
 session/rulestore files=2 loc=233 imports=6
 session/analyticsstore files=1 loc=271 imports=5
 session/instancestore files=8 loc=1742 imports=11
-session/domain files=52 loc=6201 imports=0
+session/domain files=53 loc=6271 imports=0
 session/sessionpr files=6 loc=1900 imports=14
 session/backlogstore files=33 loc=6612 imports=21
 session/claudectl files=3 loc=1400 imports=9
@@ -46,7 +45,7 @@ session/pisession files=6 loc=1345 imports=8
 session/launch files=7 loc=1184 imports=6
 session/pane files=5 loc=981 imports=11
 session/scrollfwd files=11 loc=989 imports=7
-session/prset files=7 loc=1008 imports=5
+session/prset files=7 loc=990 imports=5
 session/tagging files=4 loc=406 imports=2
 session/jules files=1 loc=671 imports=6
 session/wtconsistency files=1 loc=961 imports=10

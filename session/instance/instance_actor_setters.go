@@ -1,272 +1,38 @@
 package instance
 
-// instance_actor_setters.go — actor-routed field setter methods (IAC Epic 5).
+// instance_actor_setters.go holds the actor-routed setters that need runtime state: tagging,
+// persistence, the process, the pi session or a status transition. Setters that touch only the
+// session's data are methods of internal/record (see its setters.go for the lock discipline).
 //
-// Every function here follows the xxxLocked / public-wrapper pattern from Epic 4:
-//   - xxxLocked(s *instanceState, ...)  — runs inside an actor command; writes
-//     fields directly and updates the snapshot for nil-actor compatibility.
-//   - Public method on *Instance          — routes through sendSyncErr so all writes
-//     are serialised by the actor goroutine and never race with buildSnapshot.
-//
-// Files in server/services/, session/pr_status_poller.go,
-// session/review_queue_poller.go, and daemon/daemon.go must call ONLY these
-// methods (never direct `inst.Field = value` assignments).  The CI guard
-// target `make actor-field-guard` enforces this invariant until Epic 7 makes
-// it a go-build failure via field unexport.
+// Every function here follows the xxxLocked / public-wrapper pattern:
+//   - xxxLocked(s *instanceState, ...) runs inside an actor command; writes fields directly and
+//     publishes the snapshot in the same lock section.
+//   - The public method on *Instance routes through sendSyncErr so all writes are serialised by
+//     the actor goroutine and never race with BuildSnapshot.
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // ---- MCPServerURL ----------------------------------------------------------------
-//
-// Every xxxLocked function below takes i.mu.Lock() around its field write(s)
-// AND the buildSnapshot() call AND the snapshot Store, in one critical section: storing
-// after Unlock lets an older snapshot overwrite a newer writer's.
-//
-// buildSnapshot reads every mutable Instance field in one pass. These actor
-// commands otherwise mutate fields relying purely on actor-goroutine
-// confinement (no lock needed relative to OTHER actor commands, since the
-// mailbox serializes them onto one goroutine) — but a handful of legacy
-// setters (MarkViewed, MarkUserResponded, MarkAcknowledged,
-// SetLastMeaningfulOutput, RecoverFromStopped) still mutate fields directly
-// from arbitrary caller goroutines while holding i.mu.Lock(), bypassing the
-// actor entirely. Without taking i.mu here too, both the field write AND the
-// buildSnapshot read can race with one of those legacy writers even though
-// neither side is wrong by its own local contract — caught by -race via a
-// concurrent MarkViewed()/ForceStatus() call during CreateSession. See
-// record.Attach's doc comment for the matching read-side fix.
-
-func setMCPServerURLLocked(s *instanceState, url string) {
-	s.inst.mu().Lock()
-	s.inst.MCPServerURL = url
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// setContextHealthLocked writes the verdict and republishes the snapshot itself,
-// because the nil-liveInstance path of sendSyncErr runs without the actor loop's
-// post-command rebuild.
-func setContextHealthLocked(s *instanceState, v domain.ContextHealthVerdict) {
-	s.inst.mu().Lock()
-	s.inst.ContextHealth = v
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetMCPServerURL sets the MCP server URL on this instance.
-func (i *Instance) SetMCPServerURL(url string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setMCPServerURLLocked(s, url)
-		return nil
-	})
-}
 
 // SetMCPServerURLProvider registers a callback buildClaudeCommand calls to
 // re-resolve the MCP server URL fresh on every claude launch. Deliberately
-// NOT actor-routed like SetMCPServerURL above: buildClaudeCommand runs
+// NOT actor-routed like SetMCPServerURL: buildClaudeCommand runs
 // inside the actor's own goroutine, so an actor-routed setter would deadlock
 // on the mailbox if called re-entrantly from there.
 func (i *Instance) SetMCPServerURLProvider(fn func() string) {
 	i.mcpServerURLProvider.Store(&fn)
 }
 
-// ---- CreationProgress ------------------------------------------------------------
-
-func setCreationProgressLocked(s *instanceState, msg string) {
-	s.inst.mu().Lock()
-	s.inst.CreationProgress = msg
-	// Bumped in the same actor command as the progress-text write (not a second
-	// mailbox round-trip) so CreationProgressUpdatedAt always reflects the most
-	// recent SetCreationProgress call — see its doc comment in instance.go.
-	*s.inst.creationProgressUpdatedAt() = time.Now()
-	s.inst.mu().Unlock()
-	// CreationProgress is not included in InstanceSnapshot (it is published via
-	// the event bus directly from the live Instance pointer), so we do not call
-	// snapshot.Store here.  Serialisation through the actor is still required to
-	// avoid a data race with concurrent buildSnapshot calls on other fields.
-}
-
-// setFailureReasonLocked sets the human-readable reason the async creation
-// pipeline failed. Callable exclusively from within TryForceStatusIfEpoch's
-// own command closure (Epic 1.2, ADR-002) — there is no public setter;
-// FailureReason is terminal-write metadata, not independently-settable
-// progress text (contrast setCreationProgressLocked above).
-func setFailureReasonLocked(s *instanceState, reason string) {
-	s.inst.failureReason = reason
-}
-
-// SetCreationProgress sets the human-readable creation progress message.
-func (i *Instance) SetCreationProgress(msg string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setCreationProgressLocked(s, msg)
-		return nil
-	})
-}
-
-// ---- AutonomousTurn + AutonomousMaxTurns ----------------------------------------
-
-func setAutonomousTurnLocked(s *instanceState, turn, maxTurns int32) {
-	s.inst.mu().Lock()
-	s.inst.AutonomousTurn = turn
-	s.inst.AutonomousMaxTurns = maxTurns
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetAutonomousTurn atomically updates the current turn counter and max-turns
-// cap during an active autonomous run.
-func (i *Instance) SetAutonomousTurn(turn, maxTurns int32) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setAutonomousTurnLocked(s, turn, maxTurns)
-		return nil
-	})
-}
-
-// ---- AutonomousMode toggle (UpdateSession RPC) -----------------------------------
-
-func setAutonomousModeLocked(s *instanceState, mode bool, outcome string) {
-	s.inst.mu().Lock()
-	s.inst.AutonomousMode = mode
-	s.inst.AutonomousOutcome = outcome
-	if mode {
-		s.inst.AutonomousStopReason = "" // a new run starts with no stop reason
-	}
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetAutonomousMode sets the autonomous mode flag and outcome string atomically.
-// Pass outcome="" to clear it when enabling; the existing value is preserved
-// unless explicitly overwritten by the caller.
-func (i *Instance) SetAutonomousMode(mode bool, outcome string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setAutonomousModeLocked(s, mode, outcome)
-		return nil
-	})
-}
-
-// ---- Autonomous driver completion ------------------------------------------------
-
-func setAutonomousCompleteLocked(s *instanceState, done bool) {
-	s.inst.mu().Lock()
-	s.inst.AutonomousMode = false
-	s.inst.AutonomousTurn = 0
-	s.inst.AutonomousMaxTurns = 0
-	if done {
-		s.inst.AutonomousOutcome = "done"
-	} else {
-		s.inst.AutonomousOutcome = "stuck"
-	}
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetAutonomousComplete clears the autonomous-mode flag and turn counters,
-// and records the outcome ("done" or "stuck") atomically.
-func (i *Instance) SetAutonomousComplete(done bool) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setAutonomousCompleteLocked(s, done)
-		return nil
-	})
-}
-
-// autonomousOutcomeForStop maps a StopReason to the wire outcome, which stays in
-// {"", "done", "stuck"}: only an operator-requested stop shows no badge.
-func autonomousOutcomeForStop(reason domain.StopReason) string {
-	switch reason {
-	case domain.StopReasonDone:
-		return "done"
-	case domain.StopReasonCancelledExternal:
-		return ""
-	default:
-		return "stuck"
-	}
-}
-
-func setAutonomousStoppedLocked(s *instanceState, reason domain.StopReason, outcome string) {
-	s.inst.mu().Lock()
-	s.inst.AutonomousMode = false
-	s.inst.AutonomousTurn = 0
-	s.inst.AutonomousMaxTurns = 0
-	s.inst.AutonomousOutcome = outcome
-	s.inst.AutonomousStopReason = reason
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetAutonomousStopped ends autonomy: clears mode and turn counters and records
-// the wire outcome and the stop reason atomically. The error is non-nil only
-// when the instance actor is gone, in which case nothing was written.
-func (i *Instance) SetAutonomousStopped(reason domain.StopReason) error {
-	return i.sendSyncErr(func(s *instanceState) error {
-		setAutonomousStoppedLocked(s, reason, autonomousOutcomeForStop(reason))
-		return nil
-	})
-}
-
-// SetAutonomousStoppedQuiet is SetAutonomousStopped with the outcome forced to
-// "", for stops no row or notification explains (boot-time clears), so the UI
-// shows no "stuck" badge.
-func (i *Instance) SetAutonomousStoppedQuiet(reason domain.StopReason) error {
-	return i.sendSyncErr(func(s *instanceState) error {
-		setAutonomousStoppedLocked(s, reason, "")
-		return nil
-	})
-}
-
-// SetAutonomousStopObserved records the stop reason and zeroes the turn
-// counters but keeps AutonomousMode and the outcome, for a stop that is being
-// recovered in place (approval gating keeps seeing autonomy as on).
-func (i *Instance) SetAutonomousStopObserved(reason domain.StopReason) error {
-	return i.sendSyncErr(func(s *instanceState) error {
-		s.inst.mu().Lock()
-		s.inst.AutonomousTurn = 0
-		s.inst.AutonomousMaxTurns = 0
-		s.inst.AutonomousStopReason = reason
-		snap := BuildSnapshot(s.inst)
-		s.inst.snapshot().Store(snap)
-		s.inst.mu().Unlock()
-		return nil
-	})
-}
-
-// ClearAutonomousStopReason drops the observed stop reason once a recovered
-// stop's driver is re-attached, keeping mode and outcome.
-func (i *Instance) ClearAutonomousStopReason() error {
-	return i.sendSyncErr(func(s *instanceState) error {
-		s.inst.mu().Lock()
-		s.inst.AutonomousStopReason = ""
-		snap := BuildSnapshot(s.inst)
-		s.inst.snapshot().Store(snap)
-		s.inst.mu().Unlock()
-		return nil
-	})
-}
-
 // ---- GitHubPRURL + GitHubPRNumber -----------------------------------------------
-
-func setGitHubPRURLLocked(s *instanceState, prURL string, prNumber int) {
-	s.inst.mu().Lock()
-	s.inst.GitHubPRURL = prURL
-	s.inst.GitHubPRNumber = prNumber
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
 
 // SetGitHubPR atomically sets the GitHub PR URL and PR number discovered after a
 // RunOneShot or PR-discovery poll.  Pass prNumber=0 if not yet known.
@@ -283,96 +49,31 @@ func (i *Instance) setLegacyPR(prURL string, prNumber int, source domain.AttachS
 	if i.attachLegacyPR(prNumber, source, domain.PRInitial{URL: prURL}) {
 		return
 	}
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setGitHubPRURLLocked(s, prURL, prNumber)
-		return nil
-	})
+	record.StoreGitHubPRScalars(&i.rec, prURL, prNumber)
 }
 
-// ---- GitHubPRNumber only (PR-status-poller discovery) ---------------------------
-
-func setGitHubPRNumberLocked(s *instanceState, n int) {
-	s.inst.mu().Lock()
-	s.inst.GitHubPRNumber = n
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetGitHubPRNumber atomically updates the in-memory GitHubPRNumber field.
-// Replaces the stateMutex-based implementation; now actor-routed so it is
-// serialised with buildSnapshot.
-//
-// Like SetGitHubPR it attaches through AttachPR (as a branch discovery) when the
-// session can hold a link, and writes only the scalar when it cannot.
+// SetGitHubPRNumber updates the PR number found by branch discovery. Like SetGitHubPR it
+// attaches through AttachPR when the session can hold a link, and writes only the scalar when it
+// cannot.
 func (i *Instance) SetGitHubPRNumber(n int) {
 	if i.attachLegacyPR(n, domain.AttachSourceBranchDiscovery, domain.PRInitial{}) {
 		return
 	}
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setGitHubPRNumberLocked(s, n)
-		return nil
-	})
-}
-
-// ---- LastPRStatusCheck ----------------------------------------------------------
-
-func setLastPRStatusCheckLocked(s *instanceState, t time.Time) {
-	s.inst.mu().Lock()
-	s.inst.LastPRStatusCheck = t
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetLastPRStatusCheck records the time of the most recent PR-status fetch.
-func (i *Instance) SetLastPRStatusCheck(t time.Time) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setLastPRStatusCheckLocked(s, t)
-		return nil
-	})
+	record.StoreGitHubPRNumber(&i.rec, n)
 }
 
 // ---- ArchivedAt -----------------------------------------------------------------
-
-func setArchivedAtLocked(s *instanceState, t *time.Time) {
-	s.inst.mu().Lock()
-	s.inst.ArchivedAt = t
-	if t != nil {
-		// Archiving auto-unpins; every archive path funnels through here.
-		s.inst.Pinned = false
-	}
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
 
 // SetArchivedAt sets or clears the ArchivedAt timestamp atomically.
 // Pass nil to clear (unarchive).
 func (i *Instance) SetArchivedAt(t *time.Time) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
-		setArchivedAtLocked(s, t)
+		record.SetArchivedAtLocked(&s.inst.rec, t)
 		if t != nil {
 			stopPiOnArchive(s)
 		}
 		return nil
 	})
-}
-
-// archiveAtIfNilLocked is the CAS body shared by SetArchivedAtIfNil,
-// SetArchivedAtIfNilCtx and SetArchivedAtIfNilAndStop. Returns whether it set
-// the value. Must run inside an actor command.
-func archiveAtIfNilLocked(s *instanceState, t time.Time) bool {
-	s.inst.mu().Lock()
-	if s.inst.ArchivedAt != nil {
-		s.inst.mu().Unlock()
-		return false
-	}
-	s.inst.ArchivedAt = &t
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-	return true
 }
 
 // SetArchivedAtIfNil sets ArchivedAt to t only if it is currently nil.
@@ -405,7 +106,7 @@ func (i *Instance) SetArchivedAtIfNilWhenCtx(ctx context.Context, t time.Time, e
 		if !eligible(s.inst) {
 			return false, nil
 		}
-		return archiveAtIfNilLocked(s, t), nil
+		return record.ArchiveAtIfNilLocked(&s.inst.rec, t), nil
 	})
 }
 
@@ -427,7 +128,7 @@ func stopIfNotStoppedLocked(s *instanceState, ctx context.Context) error {
 // archiving is meant to mean "this session is done," so the two must move together.
 func (i *Instance) ArchiveWithStop(t time.Time) error {
 	return i.sendSyncErr(func(s *instanceState) error {
-		setArchivedAtLocked(s, &t)
+		record.SetArchivedAtLocked(&s.inst.rec, &t)
 		stopPiOnArchive(s)
 		return stopIfNotStoppedLocked(s, context.Background())
 	})
@@ -466,78 +167,7 @@ func (i *Instance) SetProgram(program string) {
 	})
 }
 
-// ---- AltScreenActive --------------------------------------------------------------
-
-// setAltScreenActiveLocked mirrors setGitHubResolutionLocked's shape: mutate
-// under s.inst.mu, republish the snapshot before releasing it. Called only
-// from Instance.ObserveAltScreenTransition, and only when altScreenTracker
-// reports a real state change, so this doesn't run on every PTY output chunk.
-func setAltScreenActiveLocked(s *instanceState, active bool) {
-	s.inst.mu().Lock()
-	s.inst.AltScreenActive = active
-	s.inst.AltScreenBootstrapped = true
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// ---- LastAddedToQueue -----------------------------------------------------------
-
-func setLastAddedToQueueLocked(s *instanceState, t time.Time) {
-	s.inst.mu().Lock()
-	defer s.inst.mu().Unlock()
-	s.inst.LastAddedToQueue = t
-	// Published: the snapshot embeds ReviewState, and persistence and the suppression check read it.
-	s.inst.snapshot().Store(BuildSnapshot(s.inst))
-}
-
-// SetLastAddedToQueue records when this session was last added to the review queue.
-func (i *Instance) SetLastAddedToQueue(t time.Time) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setLastAddedToQueueLocked(s, t)
-		return nil
-	})
-}
-
-// ---- Pinned --------------------------------------------------------------------
-
-// ErrCannotPinArchivedSession is returned by SetPinned(true) on an archived
-// session. Enforced inside the actor lock so no caller can bypass it.
-var ErrCannotPinArchivedSession = errors.New("cannot pin an archived session")
-
-func setPinnedLocked(s *instanceState, v bool) error {
-	s.inst.mu().Lock()
-	if v && s.inst.ArchivedAt != nil {
-		s.inst.mu().Unlock()
-		return ErrCannotPinArchivedSession
-	}
-	if s.inst.Pinned != v {
-		// Bump UpdatedAt: the web store drops upserts whose updatedAt is unchanged.
-		s.inst.touchUpdatedAt()
-	}
-	s.inst.Pinned = v
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-	return nil
-}
-
-// SetPinned sets the Pinned flag; pinning an archived session is rejected.
-func (i *Instance) SetPinned(v bool) error {
-	return i.sendSyncErr(func(s *instanceState) error {
-		return setPinnedLocked(s, v)
-	})
-}
-
 // ---- InitialPromptSentAt ---------------------------------------------------------
-
-func setInitialPromptSentAtLocked(s *instanceState, t time.Time) {
-	s.inst.mu().Lock()
-	s.inst.InitialPromptSentAt = t
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
 
 // SetInitialPromptSentAt records when InitialPrompt was actually typed into the
 // tmux pane, updates the in-memory field/snapshot, and persists it (best-effort,
@@ -545,34 +175,12 @@ func setInitialPromptSentAtLocked(s *instanceState, t time.Time) {
 // the injected initialPromptRepo so a later service restart's driver goroutine
 // can trust it instead of re-deriving via fragile output/JSONL heuristics.
 func (i *Instance) SetInitialPromptSentAt(t time.Time) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setInitialPromptSentAtLocked(s, t)
-		return nil
-	})
+	record.StoreInitialPromptSentAt(&i.rec, t)
 	if i.initialPromptRepo != nil {
 		if err := i.initialPromptRepo.UpdateInitialPromptSentAt(context.Background(), i.Title, t); err != nil {
 			log.Warn("SetInitialPromptSentAt: failed to persist", "session", i.Title, "err", err)
 		}
 	}
-}
-
-// ---- AutoYes --------------------------------------------------------------------
-
-func setAutoYesLocked(s *instanceState, v bool) {
-	s.inst.mu().Lock()
-	s.inst.AutoYes = v
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetAutoYes sets the AutoYes flag. Used by daemon.go to opt in automated
-// sessions to non-interactive behaviour.
-func (i *Instance) SetAutoYes(v bool) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setAutoYesLocked(s, v)
-		return nil
-	})
 }
 
 // ---- Title (direct/rollback path) -----------------------------------------------
@@ -601,111 +209,7 @@ func (i *Instance) SetTitleDirect(title string) {
 	})
 }
 
-// ---- Category -------------------------------------------------------------------
-
-func setCategoryLocked(s *instanceState, category string) {
-	s.inst.mu().Lock()
-	s.inst.Category = category
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetCategory sets the session category.
-func (i *Instance) SetCategory(category string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setCategoryLocked(s, category)
-		return nil
-	})
-}
-
-// ---- Note -----------------------------------------------------------------------
-
-func setNoteLocked(s *instanceState, note string) {
-	s.inst.mu().Lock()
-	s.inst.Note = note
-	// Bump UpdatedAt so the frontend's upsertSession no-op dedup (sessionsSlice.ts,
-	// keyed on unchanged updatedAt) doesn't silently drop this update — without it,
-	// a note saved on a session whose UpdatedAt hadn't otherwise moved (e.g. a
-	// freshly created, still-idle session) would return success from the RPC but
-	// never appear in the UI until some other field bumped UpdatedAt first.
-	s.inst.UpdatedAt = time.Now()
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetNote sets the session's free-form markdown note.
-func (i *Instance) SetNote(note string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setNoteLocked(s, note)
-		return nil
-	})
-}
-
-// ---- WorkingDir -----------------------------------------------------------------
-
-func setWorkingDirLocked(s *instanceState, dir string) {
-	s.inst.mu().Lock()
-	s.inst.WorkingDir = dir
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetWorkingDir sets the working directory for this session.
-func (i *Instance) SetWorkingDir(dir string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setWorkingDirLocked(s, dir)
-		return nil
-	})
-}
-
-// ---- PauseReason ----------------------------------------------------------------
-
-func setPauseReasonLocked(s *instanceState, reason string) {
-	s.inst.mu().Lock()
-	s.inst.PauseReason = reason
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetPauseReason sets the reason this session was paused.
-func (i *Instance) SetPauseReason(reason string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setPauseReasonLocked(s, reason)
-		return nil
-	})
-}
-
-// ---- ExitReason -------------------------------------------------------------
-
-func setExitReasonLocked(s *instanceState, reason string) {
-	s.inst.mu().Lock()
-	s.inst.ExitReason = reason
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
-
-// SetExitReason sets (or, passed "", clears) the reason this session's pane crashed.
-func (i *Instance) SetExitReason(reason string) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setExitReasonLocked(s, reason)
-		return nil
-	})
-}
-
 // ---- AutoApprove ------------------------------------------------------------------
-
-func setAutoApproveLocked(s *instanceState, v bool) {
-	s.inst.mu().Lock()
-	s.inst.AutoApprove = v
-	snap := BuildSnapshot(s.inst)
-	s.inst.snapshot().Store(snap)
-	s.inst.mu().Unlock()
-}
 
 // SetAutoApprove sets the AutoApprove flag and, if the session is currently Active,
 // restarts it so the flag takes effect immediately (the flag is baked into the launch
@@ -722,10 +226,7 @@ func (i *Instance) SetAutoApprove(v bool, persist func() error) error {
 	i.restartTriggerMu.Lock()
 	defer i.restartTriggerMu.Unlock()
 
-	if err := i.sendSyncErr(func(s *instanceState) error {
-		setAutoApproveLocked(s, v)
-		return nil
-	}); err != nil {
+	if err := record.StoreAutoApprove(&i.rec, v); err != nil {
 		return err
 	}
 	if persist != nil {
@@ -737,202 +238,6 @@ func (i *Instance) SetAutoApprove(v bool, persist func() error) error {
 		return i.Restart(true, "")
 	}
 	return nil
-}
-
-// ---- CreationEpoch fencing (Epic 1.2, ADR-002) -----------------------------------
-//
-// creationEpoch is not part of InstanceSnapshot (like CreationProgress/failureReason
-// above), so its Locked helpers need no buildSnapshot -- but they DO need
-// i.mu.Lock(), same as Status below: actor-goroutine confinement only
-// serializes callers that actually reach a live actor mailbox, and
-// DeleteSession/CancelSessionCreation can call BumpCreationEpoch on an
-// instance with no LiveInstance wrapping at all (e.g. no Registry wired),
-// in which case sendSyncErr runs the command directly on the caller's own
-// goroutine with no serialization whatsoever -- confirmed via `go test -race`
-// racing this against a concurrent TryForceStatusIfEpoch call under exactly
-// that condition (backlog 10fc3913, TestBackgroundResolutionPipeline_
-// should_TransitionToActive_When_ResolutionSucceeds).
-
-// bumpCreationEpochLocked increments creationEpoch by one and returns the new value.
-// Called only from cancel/retry code paths (Phase 3) and TryStartRetry below.
-func bumpCreationEpochLocked(s *instanceState) uint64 {
-	s.inst.mu().Lock()
-	defer s.inst.mu().Unlock()
-	s.inst.creationEpoch++
-	return s.inst.creationEpoch
-}
-
-// bumpCreationEpoch increments creationEpoch by one, actor-routed, and returns the
-// new value. Exercised directly by tests; production callers are the cancel and
-// retry code paths added in Phase 3.
-func (i *Instance) bumpCreationEpoch() uint64 {
-	newEpoch, _ := sendSyncValue(i, func(s *instanceState) (uint64, error) {
-		return bumpCreationEpochLocked(s), nil
-	})
-	return newEpoch
-}
-
-// BumpCreationEpoch is bumpCreationEpoch's exported form, callable from
-// server/services' CancelSessionCreation RPC handler (Epic 3.2, Task
-// 3.2.1b/c): fencing out a racing pipeline's terminal write is itself an
-// actor-routed mailbox round-trip, so the caller must issue it as its own
-// command (not inline with a status read) to get the ordering guarantee
-// TryForceStatusIfEpoch relies on.
-func (i *Instance) BumpCreationEpoch() uint64 {
-	return i.bumpCreationEpoch()
-}
-
-// CreationEpoch returns the current fencing epoch for the async creation pipeline.
-func (i *Instance) CreationEpoch() uint64 {
-	epoch, _ := sendSyncValue(i, func(s *instanceState) (uint64, error) {
-		s.inst.mu().Lock()
-		defer s.inst.mu().Unlock()
-		return s.inst.creationEpoch, nil
-	})
-	return epoch
-}
-
-// TryForceStatusIfEpoch is the one atomic terminal-write primitive (Epic 1.2,
-// ADR-002): it applies a forced status transition and failure-reason write in a
-// single actor command, gated on the caller presenting the epoch it captured
-// before starting background work. If creationEpoch has moved since (a cancel or
-// retry raced ahead of this caller), the write is a no-op and this returns false —
-// a stale background writer can never win a terminal status transition.
-//
-// setFailureReasonLocked has no other caller: this is the only place failureReason
-// is ever written, guaranteeing it can only change in the same atomic step as
-// Status. Mirrors ForceStatus's loadStatus/touchUpdatedAt/buildSnapshot shape
-// (instance_state.go) rather than transitionTo, for the same reason ForceStatus
-// bypasses transition validation: this is called from ad hoc background-pipeline/
-// sweeper goroutines that must be able to force a terminal state unconditionally
-// once they win the epoch check.
-//
-// The epoch match alone is not sufficient to guarantee exactly one winner: the
-// live pipeline goroutine and the Stale-Creation Sweeper (Epic 4.1) can both
-// legitimately hold the same still-current epoch (nothing bumps it between a
-// pipeline's own success and the sweeper independently deciding the same
-// instance is stale) and race to call this concurrently. The additional guard
-// on Status == Creating breaks that tie: TryForceStatusIfEpoch only ever forces
-// a Creating instance to a terminal status, so whichever caller's command runs
-// first inside the actor mailbox wins and transitions away from Creating; the
-// second caller — same epoch, but Status no longer Creating — observes that and
-// no-ops, per ADR-002's "compound check-and-set" framing.
-//
-// The guard also accepts Status == status (the caller's own target) as a win,
-// not only Status == Creating: Instance.Start()'s pre-existing, unrelated
-// startLocked logic (session/instance.go) already calls i.transitionTo(ctx,
-// Active) directly as part of ordinary (non-async-creation) startup, entirely
-// out-of-band from this epoch mechanism -- by the time the Background
-// Resolution Pipeline's (Epic 2.2) own success path reaches
-// commitTerminalStatus(..., Active, ""), Status has therefore already left
-// Creating. Without this widened check, the pipeline's terminal write for a
-// *bare success* would always no-op (Status != Creating), even though nothing
-// actually raced it -- caught by
-// TestBackgroundResolutionPipeline_should_TransitionToActive_When_ResolutionSucceeds
-// failing with "terminal write skipped" despite no concurrent writer. Confirming
-// an already-current target status is a safe, idempotent win: a genuinely
-// different racer (e.g. the Stale-Creation Sweeper's Failed, per this doc
-// comment's tie-break example above) still only matches when Status equals
-// *its own* target, so the exactly-one-winner property for two DIFFERENT
-// target statuses is unaffected.
-func (i *Instance) TryForceStatusIfEpoch(capturedEpoch uint64, status domain.Status, failureReason string) bool {
-	applied, _ := sendSyncValue(i, func(s *instanceState) (bool, error) {
-		// creationEpoch and Status are both read/written under i.mu here (not
-		// just actor confinement): RecoverFromStopped/RetryNow mutate Status
-		// directly under i.mu from outside the actor mailbox, and a
-		// no-live-actor caller (e.g. DeleteSession with no Registry wired)
-		// reaches creationEpoch/Status via sendSyncErr's direct-call fallback,
-		// bypassing mailbox serialization entirely -- confirmed via go test
-		// -race for both.
-		s.inst.mu().Lock()
-		if s.inst.creationEpoch != capturedEpoch {
-			s.inst.mu().Unlock()
-			return false, nil
-		}
-		if s.inst.Status != domain.Creating && s.inst.Status != status {
-			s.inst.mu().Unlock()
-			return false, nil
-		}
-		setFailureReasonLocked(s, failureReason)
-		s.inst.loadStatus(status)
-		s.inst.touchUpdatedAt()
-		snap := BuildSnapshot(s.inst)
-		s.inst.snapshot().Store(snap)
-		s.inst.mu().Unlock()
-		return true, nil
-	})
-	return applied
-}
-
-// TryStartRetry is the one atomic primitive for starting a retry (Epic 1.2,
-// ADR-002 addendum): it no-ops unless Status == Failed at the moment the command
-// executes inside the actor mailbox; otherwise it bumps creationEpoch, resets
-// Status to Creating with fresh creation_progress, and returns (newEpoch, true).
-// Two concurrent retry clicks can never both spawn a live pipeline sharing the
-// same epoch, since only the first to execute inside the mailbox observes
-// Status == Failed.
-//
-// The creation_progress reset routes through setCreationProgressLocked (the same
-// locked helper SetCreationProgress uses), not a direct field write, so
-// CreationProgressUpdatedAt is bumped to "now" atomically in the same command as
-// the status/progress reset. A direct write that skipped this helper would leave
-// CreationProgressUpdatedAt at its stale pre-retry value, and the Stale-Creation
-// Sweeper (Epic 4.1) would then immediately re-flip the retried session to
-// Failed/Stale on its next tick, before the new pipeline has a chance to run.
-func (i *Instance) TryStartRetry() (newEpoch uint64, started bool) {
-	type retry struct {
-		epoch   uint64
-		started bool
-	}
-	r, _ := sendSyncValue(i, func(s *instanceState) (retry, error) {
-		if s.inst.liveStatus() != domain.Failed {
-			return retry{}, nil
-		}
-		newEpoch := bumpCreationEpochLocked(s)
-		s.inst.mu().Lock()
-		s.inst.loadStatus(domain.Creating)
-		s.inst.touchUpdatedAt()
-		snap := BuildSnapshot(s.inst)
-		s.inst.snapshot().Store(snap)
-		s.inst.mu().Unlock()
-		setCreationProgressLocked(s, "")
-		return retry{newEpoch, true}, nil
-	})
-	return r.epoch, r.started
-}
-
-// ---- Background Resolution cancelFunc (Epic 2.2, Story 2.2.1) -------------------
-//
-// creationCancelFunc is not part of InstanceSnapshot and is process-local by
-// nature (a context.CancelFunc cannot be persisted/reconstructed), but needs
-// i.mu.Lock() for the same no-live-actor reason creationEpoch does above --
-// no buildSnapshot needed since it's not in InstanceSnapshot.
-
-// SetCreationCancelFunc stores cancel, the CancelFunc for this instance's
-// Background Resolution Context, at pipeline-spawn time. Called once per
-// pipeline invocation (including a retry, which spawns a fresh context) --
-// reachable by the Cancel RPC (Epic 3.2) via CreationCancelFunc below.
-func (i *Instance) SetCreationCancelFunc(cancel context.CancelFunc) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		s.inst.mu().Lock()
-		s.inst.creationCancelFunc = cancel
-		s.inst.mu().Unlock()
-		return nil
-	})
-}
-
-// CreationCancelFunc returns the stored context.CancelFunc for this
-// instance's in-progress Background Resolution Context, or nil if none has
-// been stored in this process -- e.g. the instance was loaded from storage
-// without a live pipeline goroutine ever spawned here (Task 2.2.1a's
-// documented nil case; Epic 3.2's Cancel RPC must guard against it).
-func (i *Instance) CreationCancelFunc() context.CancelFunc {
-	cancel, _ := sendSyncValue(i, func(s *instanceState) (context.CancelFunc, error) {
-		s.inst.mu().Lock()
-		defer s.inst.mu().Unlock()
-		return s.inst.creationCancelFunc, nil
-	})
-	return cancel
 }
 
 // ---- GitHubResolution -------------------------------------------------------------
