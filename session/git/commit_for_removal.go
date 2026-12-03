@@ -23,16 +23,32 @@ func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
 		return err
 	}
 	path := g.GetWorktreePath()
+	var kept string // the first path found that removal would lose
 	left, err := native.IsDirtyFastExcept(path, &g.gitignoreFS, &g.headTreeCache, func(rel string) bool {
-		return isExpendableAfterCommit(path, rel)
+		expendable := isExpendableAfterCommit(path, rel)
+		if !expendable {
+			kept = rel
+		}
+		return expendable
 	})
 	if err != nil {
 		return fmt.Errorf("verify commit in %s: %w", path, err)
 	}
 	if left {
-		return fmt.Errorf("%s: %w", path, ErrUncommittedAfterCommit)
+		return fmt.Errorf("%s%s: %w", path, describeKept(kept), ErrUncommittedAfterCommit)
 	}
 	return nil
+}
+
+// describeKept names the path blocking removal; rel is empty for a staged difference.
+func describeKept(rel string) string {
+	switch {
+	case rel == "":
+		return ""
+	case isInjectedSettingsPath(rel):
+		return fmt.Sprintf(": %s holds content that was not committed (git ignores it, or it could not be committed); move it, delete it or `git add -f` and commit it", rel)
+	}
+	return ": " + rel
 }
 
 // isExpendableAfterCommit reports whether a path may still differ once everything has been

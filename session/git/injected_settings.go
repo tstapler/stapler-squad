@@ -243,6 +243,16 @@ func unstageInjectedSettings(worktreePath string) error {
 			return err
 		}
 		next, err := settingsToStage(repo, e, committed)
+		if committed == nil && (next != nil || err != nil) {
+			// `git add -A` would not have staged an ignored file, so neither does this.
+			ignored, ignoreErr := ignoredByGit(os.Environ(), worktreePath, e.Name)
+			switch {
+			case ignoreErr != nil:
+				next, err = nil, fmt.Errorf("cannot tell whether git ignores %s: %w", e.Name, ignoreErr)
+			case ignored:
+				next, err = nil, nil
+			}
+		}
 		if err != nil {
 			failed = append(failed, err)
 			next = headEntry(e.Name, committed)

@@ -115,6 +115,12 @@ func TestCommitChanges_should_NotHTMLEscapeUserCommands_When_RewritingSettings(t
 	assert.Contains(t, runGit(t, repoDir, "show", "HEAD:"+injectedSettings), `"make a && make b <in >out"`)
 }
 
+// ignoreNothing overrides the host's global excludes, which may well list the settings file.
+func ignoreNothing(t *testing.T, repoDir string) {
+	t.Helper()
+	runGit(t, repoDir, "config", "core.excludesFile", os.DevNull)
+}
+
 // Content the user put in a new settings file must reach the branch: the worktree is removed
 // after the commit, and a clean verdict lets it be removed without one.
 func TestCommitChanges_should_KeepUsersContent_When_SettingsFileIsUntracked(t *testing.T) {
@@ -127,6 +133,7 @@ func TestCommitChanges_should_KeepUsersContent_When_SettingsFileIsUntracked(t *t
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			repoDir := setupTestRepo(t)
+			ignoreNothing(t, repoDir)
 			writeInjectedSettings(t, repoDir, content)
 			wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-settings", "main", "")
 			assertDirty(t, wt, true)
@@ -169,6 +176,7 @@ func TestCommitChanges_should_Fail_When_SettingsWithInjectedHooksAreNotValidJSON
 func TestCommitChanges_should_LeaveNothingStaged_When_UntrackedSettingsAreNotValidJSON(t *testing.T) {
 	t.Parallel()
 	repoDir := setupTestRepo(t)
+	ignoreNothing(t, repoDir)
 	writeInjectedSettings(t, repoDir, "// mine\n"+editedWithHooks)
 	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-settings", "main", "")
 
