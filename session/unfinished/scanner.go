@@ -38,6 +38,8 @@ const (
 // bound is a multiple of it (scanSkipAgeTicks).
 const defaultScanTickInterval = 5 * time.Minute
 
+const scanQueueSize = 4096
+
 // ScanResult holds the complete unfinished-work state for a single git worktree.
 type ScanResult struct {
 	RepoPath     string
@@ -287,8 +289,9 @@ func NewScannerWithReader(eventBus *pkgevents.EventBus, stateStore *StateStore, 
 		currentReader.Store(gg)
 	}
 	s := &Scanner{
-		reader:     reader,
-		scanQueue:  make(chan scanTask, 50),
+		reader: reader,
+		// One task per tracked repo fits (inFlight dedups): a dropped one stays unanswered.
+		scanQueue:  make(chan scanTask, scanQueueSize),
 		eventBus:   eventBus,
 		stateStore: stateStore,
 		triggerCh:  make(chan struct{}, 1),
@@ -554,13 +557,22 @@ func (s *Scanner) TriggerScan() {
 // enqueueAll sends all known repos to the scan queue. force=true bypasses the
 // per-worktree TTL cache — used for a user-initiated scan (button click or RPC
 // call), where "nothing changed in the last 30s" is not a reason to no-op a
-// request the user just explicitly made.
+// request the user just explicitly made. Unanswered repos go first: they hold
+// back ScanCompleted, so they must not lose their place to a full queue.
 func (s *Scanner) enqueueAll(force bool) {
+	var answered []string
 	s.repoSet.Range(func(key, _ any) bool {
 		repoPath, _ := key.(string)
-		s.enqueueRepo(repoPath, force)
+		if _, ok := s.answered.Load(repoPath); ok {
+			answered = append(answered, repoPath)
+		} else {
+			s.enqueueRepo(repoPath, force)
+		}
 		return true
 	})
+	for _, repoPath := range answered {
+		s.enqueueRepo(repoPath, force)
+	}
 }
 
 // EnqueueRepo queues a repo for scanning if it's not cached recently.
@@ -943,6 +955,9 @@ func (s *Scanner) removeStaleResult(repoPath, branch string) {
 // event-driven scanning regardless of how it was discovered), and immediately
 // enqueues it for an initial scan.
 func (s *Scanner) AddRepo(repoPath string) {
+	if _, tracked := s.repoSet.Load(repoPath); !tracked {
+		s.answered.Delete(repoPath) // a publish racing RemoveRepo can leave a mark behind
+	}
 	s.repoSet.Store(repoPath, true)
 	s.watchRepo(repoPath)
 	s.EnqueueRepo(repoPath)

@@ -2,6 +2,7 @@ package unfinished
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -389,6 +390,90 @@ func TestSnapshotCompletion_should_Wait_When_AFailedRepoListsAgainButHasNotPubli
 	_, failed, final := s.SnapshotCompletion()
 	assert.True(t, final)
 	assert.Empty(t, failed)
+}
+
+// One unanswered repo holds back every ScanCompleted, so a dropped task leaves the tab loading.
+func TestAddRepo_should_QueueEveryRepo_When_ManyAreTracked(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+
+	for i := range 200 {
+		s.AddRepo(fmt.Sprintf("/many/repo-%d", i))
+	}
+
+	assert.Len(t, s.scanQueue, 200)
+}
+
+func TestEnqueueAll_should_QueueUnansweredReposFirst(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.scanQueue = make(chan scanTask, 1)
+	for i := range 50 {
+		repo := fmt.Sprintf("/order/answered-%d", i)
+		s.repoSet.Store(repo, true)
+		s.answered.Store(repo, struct{}{})
+	}
+	s.repoSet.Store("/order/waiting", true)
+
+	s.enqueueAll(true)
+
+	assert.Equal(t, "/order/waiting", (<-s.scanQueue).repoPath)
+}
+
+// A publish racing RemoveRepo can leave a mark behind; it must not answer for the re-added repo.
+func TestAddRepo_should_StartUnanswered_When_NewlyAdded(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.answered.Store("/readded", struct{}{})
+
+	s.AddRepo("/readded")
+	_, _, final := s.SnapshotCompletion()
+	assert.False(t, final)
+
+	s.publishResults("/readded", nil)
+	s.AddRepo("/readded")
+	_, _, final = s.SnapshotCompletion()
+	assert.True(t, final, "adding a tracked repo again keeps its answer")
+}
+
+func TestRemoveRepo_should_ForgetTheRepoAnswerAndFailure(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.repoSet.Store("/gone", true)
+	s.answered.Store("/gone", struct{}{})
+	s.listFailed.Store("/gone", struct{}{})
+
+	s.RemoveRepo("/gone")
+
+	_, answered := s.answered.Load("/gone")
+	_, failed := s.listFailed.Load("/gone")
+	assert.False(t, answered)
+	assert.False(t, failed)
+}
+
+// cancelOnList cancels the scanner's context while the scan is listing worktrees.
+type cancelOnList struct {
+	fakeVCSReaderForCacheTest
+	cancel context.CancelFunc
+}
+
+func (r *cancelOnList) ListWorktrees(string) ([]WorktreeInfo, error) {
+	r.cancel()
+	return nil, nil
+}
+
+func TestWorker_should_NotAnswerForARepo_When_ItsScanWasCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := NewScannerWithReader(nil, nil, &cancelOnList{cancel: cancel})
+	s.repoSet.Store("/cancelled", true)
+	s.scanQueue <- scanTask{repoPath: "/cancelled"}
+
+	s.worker(ctx) // returns once ctx is cancelled
+
+	_, _, final := s.SnapshotCompletion()
+	assert.False(t, final)
 }
 
 // TestScanner_persistCacheToDisk_should_roundTrip_When_ScanCompletes verifies a live
