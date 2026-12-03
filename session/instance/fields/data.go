@@ -49,7 +49,7 @@ type Data struct {
 	// AltScreenActive reports whether the pane's PTY output stream is
 	// currently in the alternate screen buffer (DECSET 1049), per the last
 	// chunk observed by altScreenTracker. Written under mu by
-	// setAltScreenActiveLocked; read only via GetAltScreenActive's
+	// record.StoreAltScreenActive; read only via GetAltScreenActive's
 	// Snapshot() path -- see .claude/rules/instance-lock-free-reads.md.
 	AltScreenActive bool
 
@@ -58,7 +58,7 @@ type Data struct {
 	// without this a session that's genuinely not in alt screen would fail
 	// altScreenActiveForSnapshot's fast path forever and re-run
 	// IsAlternateScreenActiveBootstrap's real tmux query on every connect and
-	// resize. Set alongside AltScreenActive by setAltScreenActiveLocked.
+	// resize. Set alongside AltScreenActive by record.StoreAltScreenActive.
 	AltScreenBootstrapped bool
 
 	// Height is the height of the instance.
@@ -252,7 +252,7 @@ type Data struct {
 	GitHubPRStatusTerminal bool `json:"github_pr_status_terminal,omitempty"`
 
 	// PRs, LegacyPRUnrepresented and HasPRLinks back Snapshot().GitHub.PRs and its
-	// siblings. Written only by the PR setters (instance_pr_set.go) and load
+	// siblings. Written only by the PR setters (record/prs.go) and load
 	// hydration; never serialized from here (links live in their own table).
 	PRs []domain.PRView `json:"-"`
 
@@ -286,7 +286,7 @@ type Data struct {
 	Hidden bool
 
 	// Pinned surfaces the session in the dedicated Pinned section of the list.
-	// Cleared automatically on archive (see setArchivedAtLocked).
+	// Cleared automatically on archive (see record.SetArchivedAtLocked).
 	Pinned bool
 
 	// ProjectID is the optional project this session belongs to.
@@ -298,11 +298,11 @@ type Data struct {
 
 	// EverHadConversationHistory is true once a conversation UUID has ever been
 	// captured for this instance; reset to false only by ClearConversationState().
-	// Guarded by claudeSessionMu, same lock order as HistoryFilePath.
+	// Guarded by the conversation lock, same lock order as HistoryFilePath.
 	EverHadConversationHistory bool
 
 	// LastReviveOutcome records the outcome of the most recent start/cold-restore
-	// decision. Guarded by claudeSessionMu, same lock order as HistoryFilePath.
+	// decision. Guarded by the conversation lock, same lock order as HistoryFilePath.
 	LastReviveOutcome domain.ReviveOutcome
 
 	// MCPServerURL is the URL of the stapler-squad HTTP MCP endpoint, passed

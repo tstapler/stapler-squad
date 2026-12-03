@@ -102,8 +102,8 @@ func (h *Handler) CancelSessionCreation(
 
 // RetrySessionCreation retries a Failed session creation in place (Epic 3.3,
 // Story 3.3.1): TryStartRetry is the single validate-Failed + bump-epoch +
-// reset-to-Creating operation, atomic inside one actor command (session/
-// instance_actor_setters.go). If it reports started == false, the instance
+// reset-to-Creating operation, atomic inside one actor command (session/instance/
+// internal/record/status.go). If it reports started == false, the instance
 // was no longer Failed by the time its command ran in the mailbox (a
 // concurrent retry beat this one, or the instance finished/changed status
 // on its own) -- this handler returns FailedPrecondition immediately,
