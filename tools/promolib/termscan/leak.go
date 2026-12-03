@@ -45,13 +45,15 @@ func HostPatterns(hosts []string) []Pattern {
 func LeakPatterns() []Pattern {
 	def := []struct{ name, expr string }{
 		{"linux home directory", `/home/`},
-		{"macOS home directory", `/Users/`},
+		// OCR often reads a leading "/" as "J".
+		{"macOS home directory", `(?:/|\b[Jj])Users/`},
 		{"mktemp directory", `/tmp/tmp\.`},
 		{"GitHub token", `ghp_[A-Za-z0-9]`},
 		{"internal hostname", `\.internal\b`},
 		{"Tailscale hostname", `(?i)\.ts\.net\b`},
-		// A name before ".local" keeps "~/.local/bin" and "settings.local.json" out.
-		{"mDNS hostname", `(?i)\b[a-z0-9][a-z0-9-]*\.local(?:$|[^.\w-]|\.(?:$|\s))`},
+		// A name before ".local", not itself dot-prefixed, keeps "~/.local/bin",
+		// ".env.local" and "settings.local.json" out.
+		{"mDNS hostname", `(?i)(?:^|[^.\w-])(?:[a-z0-9][a-z0-9-]*\.)+local(?:$|[^.\w-]|\.(?:$|\s))`},
 		{"CI runner user", `\brunneradmin\b`},
 		{"email address", `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`},
 	}

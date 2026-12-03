@@ -76,4 +76,5 @@ if ! compgen -G "$out/*.tsv" >/dev/null; then
   exit 1
 fi
 "$termcheck" -redact -mode=media-text -min-words "$min_words" -min-words-per-source "$min_words_per_source" -dir "$out"
-"$termcheck" -redact -patterns=leak -leak-ignore /Users/dev/ -dir "$out"
+# No slashes around the fictional home: OCR garbles them.
+"$termcheck" -redact -patterns=leak -leak-ignore Users/dev -dir "$out"

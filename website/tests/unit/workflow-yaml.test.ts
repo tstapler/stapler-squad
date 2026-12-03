@@ -805,7 +805,7 @@ test('ocrScript_should_ReadPngAndWebpStillsAndEveryClipFrame', () => {
   assert.ok(run.reads.includes('media__shots__b--png'), 'a .png still is read');
   assert.ok(run.reads.includes('media__clips__c--webm--frame-001'), 'clip frames are read');
   assert.match(run.termcheckArgs, /-redact -mode=media-text -min-words 50 -min-words-per-source 5 -dir /);
-  assert.match(run.termcheckArgs, /^-redact -patterns=leak -leak-ignore \/Users\/dev\/ -dir \S+$/m, 'the leak patterns run over the OCR text');
+  assert.match(run.termcheckArgs, /^-redact -patterns=leak -leak-ignore Users\/dev -dir \S+$/m, 'the leak patterns run over the OCR text');
 });
 
 test('ocrScript_should_FailWhenOcrProducesNoOutputOrThereIsNothingToRead', () => {

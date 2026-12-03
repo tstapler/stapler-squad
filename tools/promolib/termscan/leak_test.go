@@ -9,7 +9,7 @@ import (
 
 func TestLeakPatternsMatchKnownBadStrings(t *testing.T) {
 	t.Parallel()
-	bad := []string{"box.tail1234.ts.net", "https://mybox.local:8443/", "on mybox.local.", "mybox.local/path", "/home/alice/x", "/Users/alice/x", "/tmp/tmp.abc", "ghp_abc123", "box.internal", "a@b.com", "runneradmin"}
+	bad := []string{"box.tail1234.ts.net", "https://mybox.local:8443/", "on mybox.local.", "mybox.local/path", "/home/alice/x", "/Users/alice/x", "JUsers/alice/secret", "ssh build.corp.local", "/tmp/tmp.abc", "ghp_abc123", "box.internal", "a@b.com", "runneradmin"}
 	for _, s := range bad {
 		found := false
 		for _, p := range LeakPatterns() {
@@ -25,7 +25,7 @@ func TestLeakPatternsMatchKnownBadStrings(t *testing.T) {
 
 func TestLeakPatternsPassBenignText(t *testing.T) {
 	t.Parallel()
-	for _, s := range []string{"Approve the push", "3m ago", "internal review", "test runner", "services/payments", "~/.local/bin/tool", "settings.local.json", "CLAUDE.local.md", "git.example.tsx"} {
+	for _, s := range []string{"Approve the push", "3m ago", "internal review", "test runner", "services/payments", "~/.local/bin/tool", "settings.local.json", "CLAUDE.local.md", "M .env.local updated", "git.example.tsx"} {
 		for _, p := range LeakPatterns() {
 			if m := p.Find(s); m != "" {
 				t.Errorf("%s matched %q in %q", p.Name, m, s)
