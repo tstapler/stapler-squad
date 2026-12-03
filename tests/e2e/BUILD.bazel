@@ -5,6 +5,9 @@ exports_files(
 )
 
 exports_files(
-    ["tools/parity-collect.ts"],
+    [
+        "helpers/local-sign-in.ts",
+        "tools/parity-collect.ts",
+    ],
     visibility = ["//web-app:__pkg__"],
 )
