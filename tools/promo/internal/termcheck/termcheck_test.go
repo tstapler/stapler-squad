@@ -172,6 +172,64 @@ func TestRun_RedactNamesTheFileButNotTheTerm(t *testing.T) {
 	}
 }
 
+func TestRun_RedactHidesABannedTermInTheFileName(t *testing.T) {
+	t.Parallel()
+	named := term() + "-hero.txt"
+	dir := mediaDir(t, map[string]string{named: "x " + term()})
+	code, out, errOut := run("-redact", "-mode=dist", "-dir", dir)
+	assert.Equal(t, termcheck.ExitFindings, code)
+	assert.NotEmpty(t, out)
+	assert.NotContains(t, strings.ToLower(out+errOut), term())
+
+	code, out, _ = run("-redact", "-mode=media-text", "-dir", dir, "-budgets", filepath.Join(t.TempDir(), "nope"), "-ocr-allowlist", filepath.Join(t.TempDir(), "nope"))
+	assert.Equal(t, termcheck.ExitFindings, code)
+	assert.NotContains(t, strings.ToLower(out), term())
+}
+
+func TestRun_RedactedLeakScanNamesTheFileButNotTheMatch(t *testing.T) {
+	t.Parallel()
+	dir := mediaDir(t, map[string]string{"a.txt": "ok\nsee /home/bob/secret-project\n"})
+	code, out, _ := run("-redact", "-patterns", "leak", "-dir", dir)
+	assert.Equal(t, termcheck.ExitFindings, code)
+	assert.Contains(t, out, "a.txt:2: leak (")
+	assert.NotContains(t, out, "bob")
+}
+
+func TestRun_LeakIgnoreRemovesOnlyTheNamedFakePrefix(t *testing.T) {
+	t.Parallel()
+	dir := mediaDir(t, map[string]string{"a.txt": "/Users/dev/services/x\n"})
+	code, _, _ := run("-patterns", "leak", "-dir", dir)
+	assert.Equal(t, termcheck.ExitFindings, code, "without the flag the documented fake path is a finding")
+	code, out, _ := run("-patterns", "leak", "-leak-ignore", "/Users/dev/", "-dir", dir)
+	assert.Equal(t, termcheck.ExitOK, code, out)
+
+	real := mediaDir(t, map[string]string{"a.txt": "/Users/alice/x\n"})
+	code, _, _ = run("-patterns", "leak", "-leak-ignore", "/Users/dev/", "-dir", real)
+	assert.Equal(t, termcheck.ExitFindings, code, "another user's home is still a leak")
+}
+
+func TestRun_MinWordsFailsWhenOCRRecognisedTooLittle(t *testing.T) {
+	t.Parallel()
+	missing := filepath.Join(t.TempDir(), "nope")
+	args := func(dir string, extra ...string) []string {
+		return append([]string{"-mode=media-text", "-dir", dir, "-budgets", missing, "-ocr-allowlist", missing}, extra...)
+	}
+	empty := mediaDir(t, map[string]string{"a.tsv": ocrHeader, "b.tsv": ocrHeader})
+	code, _, _ := run(args(empty)...)
+	assert.Equal(t, termcheck.ExitOK, code, "without the flag an empty OCR run passes, which is the gap")
+	code, out, _ := run(args(empty, "-min-words", "5")...)
+	assert.Equal(t, termcheck.ExitFindings, code)
+	assert.Contains(t, out, "recognised 0 words in 2 images")
+
+	none := mediaDir(t, map[string]string{"dom.txt": "hello"})
+	code, _, _ = run(args(none, "-min-words", "1")...)
+	assert.Equal(t, termcheck.ExitFindings, code, "no OCR files at all")
+
+	enough := mediaDir(t, map[string]string{"a.tsv": ocrHeader + ocrRow("90.0", "hello") + ocrRow("90.0", "world")})
+	code, out, _ = run(args(enough, "-min-words", "2")...)
+	assert.Equal(t, termcheck.ExitOK, code, out)
+}
+
 func TestRun_MediaTextRequiresDir(t *testing.T) {
 	t.Parallel()
 	code, _, errOut := run("-mode=media-text")
