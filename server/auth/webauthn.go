@@ -35,6 +35,9 @@ type Handler struct {
 	// see hostname_guard.go.
 	negativeCache *negativeHostnameCache
 	ipLimiter     *sourceIPLimiter
+	// RP IDs added by RegisterOrigin. webauthnForHost matches them with == only,
+	// never hostnameMatchesRPID, so a subdomain cannot pick a proxy instance.
+	proxyRPIDs map[string]struct{}
 	// The credential and session stores.
 	store   *CredentialStore
 	session *SessionManager
@@ -70,6 +73,7 @@ func NewHandler(rpIDs []string, origins []string, store *CredentialStore, sessio
 		webauthn:          w,
 		rpIDs:             rpIDs,
 		origins:           origins,
+		proxyRPIDs:        map[string]struct{}{},
 		hostnameValidator: hostnameValidator,
 		negativeCache:     newNegativeHostnameCache(),
 		ipLimiter:         newSourceIPLimiter(),
@@ -97,6 +101,11 @@ func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
 	}
 
 	h.mu.RLock()
+	if _, ok := h.proxyRPIDs[hostname]; ok {
+		wa := h.webauthn[hostname]
+		h.mu.RUnlock()
+		return wa, nil
+	}
 	for _, rpID := range h.rpIDs {
 		if hostnameMatchesRPID(hostname, rpID) {
 			wa := h.webauthn[rpID]
@@ -129,6 +138,28 @@ func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
 		return wa, nil
 	}
 	return h.registerRPIDLocked(hostname)
+}
+
+// RegisterOrigin adds a WebAuthn instance for rpID that accepts exactly origin
+// (https://<host>, no port, for a trusted proxy host). Unknown hosts still fail
+// closed in webauthnForHost.
+func (h *Handler) RegisterOrigin(rpID, origin string) error {
+	if rpID == "" || origin == "" {
+		return fmt.Errorf("rpID and origin are required")
+	}
+	wa, err := webauthn.New(&webauthn.Config{
+		RPDisplayName: "Stapler Squad",
+		RPID:          rpID,
+		RPOrigins:     []string{origin},
+	})
+	if err != nil {
+		return fmt.Errorf("configure webauthn for proxy rpID %s: %w", rpID, err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.webauthn[rpID] = wa
+	h.proxyRPIDs[rpID] = struct{}{}
+	return nil
 }
 
 // registerRPIDLocked adds hostname to h.webauthn/h.rpIDs/h.origins. Callers
