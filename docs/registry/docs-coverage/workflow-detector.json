@@ -1,6 +1,6 @@
 {
   "id": "workflow-detector",
   "help": "workflows#create-and-run",
-  "website": "help/use-saved-workflows#run-it",
+  "website": "tours/reusable-workflows",
   "tour": "reusable-workflows"
 }

@@ -1,6 +1,6 @@
 {
   "id": "workflow-cron-schedule-input",
   "help": "workflows#schedules",
-  "website": "help/use-saved-workflows#schedule-it",
+  "website": "tours/reusable-workflows",
   "tour": "reusable-workflows"
 }

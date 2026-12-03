@@ -249,6 +249,21 @@ func TestSeedHomeWritesIntoTheServersClaudeDirOnly(t *testing.T) {
 	if err := seed(newFakeClient(t), ""); err == nil {
 		t.Error("seeding without OwnHome must fail")
 	}
+
+	mixed, err := Compose([]string{"approvals", "history"}, Deps{OwnHome: ownHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := newFakeClient(t)
+	refused.home = own.home
+	if err := mixed.SeedRPC(context.Background(), refused, refA()); err == nil {
+		t.Fatal("the seeding user's ~/.claude must be refused")
+	}
+	for c := range refused.count() {
+		if c.method != "UpdateClaudeConfig" {
+			t.Errorf("%s ran before the refusal", c.method)
+		}
+	}
 }
 
 func TestTimestampsAreFixedOffsetsFromRef(t *testing.T) {

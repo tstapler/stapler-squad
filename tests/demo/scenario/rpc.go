@@ -99,6 +99,12 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 	if err != nil {
 		return err
 	}
+	// Refuse the seeding user's own home before changing any server setting.
+	if len(b.HomeFiles)+len(b.HomeRepos) > 0 {
+		if _, err := c.serverClaudeDir(ctx, cl); err != nil {
+			return fmt.Errorf("check server home: %w", err)
+		}
+	}
 	for _, f := range b.Flags {
 		req := map[string]any{"name": f.Name, "enabled": f.Enabled}
 		if err := cl.Call(ctx, "SessionService", "UpdateFeatureFlag", req, nil); err != nil {
