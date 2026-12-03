@@ -339,6 +339,8 @@ func (h *SessionHealthChecker) startUnlessRetired(inst *instance.Instance, ownKi
 		log.Warn("health check: keeping recovered pane, state unconfirmed", "session", inst.Title, "err", r.unreadable)
 		return "", nil
 	}
+	inst.Display().StopVNC()
+	inst.Display().StopCDP()
 	if err := inst.KillSession(); err != nil {
 		return "", fmt.Errorf("close the pane of a session retired mid-recovery (%s): %w", r.reason, err)
 	}
