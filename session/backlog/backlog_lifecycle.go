@@ -966,6 +966,29 @@ func (il *instanceBacklogListener) OnLifecycleEvent(event domain.LifecycleEvent,
 	}
 }
 
+// OnRelaunch implements domain.RelaunchListener: the same session UUID is
+// running again, so its earlier exit record no longer describes it.
+func (il *instanceBacklogListener) OnRelaunch(at time.Time) {
+	if !il.parent.enabled.Load() {
+		return
+	}
+	go il.parent.onSessionRelaunched(il.instanceUUID, at)
+}
+
+func (l *BacklogLifecycleListener) onSessionRelaunched(sessionUUID string, at time.Time) {
+	ctx := context.Background()
+	is, err := l.storage.GetItemSessionBySessionUUID(ctx, sessionUUID)
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotFound) {
+			log.Error("[BacklogLifecycle] GetItemSessionBySessionUUID error", "session", sessionUUID, "error", err)
+		}
+		return
+	}
+	if err := l.storage.ReopenItemSessionAfterRelaunch(ctx, is.ID, at); err != nil {
+		log.Error("[BacklogLifecycle] ReopenItemSessionAfterRelaunch error", "item_session", is.ID, "error", err)
+	}
+}
+
 // WireToInstance creates a per-instance listener shim and registers it on inst.
 // Call this for every Instance that should participate in backlog lifecycle tracking.
 func (l *BacklogLifecycleListener) WireToInstance(inst *instance.Instance) {

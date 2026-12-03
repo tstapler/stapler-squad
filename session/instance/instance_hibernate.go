@@ -88,6 +88,7 @@ func (i *Instance) hibernateProcess(ctx context.Context) {
 	} else {
 		log.Info("hibernation: tmux session killed", "session", i.Title)
 	}
+	i.fireHibernated()
 }
 
 // scrollbackPath returns the path to the session's scrollback JSONL file.

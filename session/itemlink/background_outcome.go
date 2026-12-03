@@ -35,6 +35,8 @@ var FailureEndReasons = map[string]struct{}{
 	"jules_session_missing":  {},
 	"jules_failed":           {},
 	"crash":                  {},
+	"turn_cap":               {},
+	"idle_timeout":           {},
 }
 
 // nonFailureEndReasons are the known end_reason values that are not failures.

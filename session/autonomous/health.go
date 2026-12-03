@@ -571,10 +571,20 @@ func markRespawned(instance *instance.Instance, result *HealthCheckResult, actio
 // first forces Start(false) down the cold-restore path that actually
 // relaunches it (with --resume when a conversation UUID is known).
 func respawnDeadPane(instance *instance.Instance) error {
+	watched := instance.GetController() != nil
 	if err := instance.KillSession(); err != nil {
 		log.Warn("failed to kill stale dead-pane session before respawn", "session", instance.Title, "err", err)
 	}
-	return instance.Start(false)
+	if err := instance.Start(false); err != nil {
+		return err
+	}
+	// KillSession stopped the controller and Start does not start one.
+	if watched {
+		if err := instance.StartController(); err != nil {
+			log.Warn("failed to restart controller after respawn", "session", instance.Title, "err", err)
+		}
+	}
+	return nil
 }
 
 // checkWorktreeHealth flags a session whose git worktree directory has been

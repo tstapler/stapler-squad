@@ -485,8 +485,11 @@ message FlowNotesSection {
 message FlowExitRow {
   string role = 1;
   string end_reason = 2;
+  // Ended sessions in this row.
   int32 count = 3;
   string drill_key = 4;
+  // Distinct items those sessions belong to: the number drill_key lists.
+  int32 item_count = 5;
 }
 
 // FlowExitsSection counts ended item sessions by role and end_reason.

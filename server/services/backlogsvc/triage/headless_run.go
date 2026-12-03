@@ -138,7 +138,7 @@ func (h *TriageHandlers) endItemSessionForCallError(ctx context.Context, itemSes
 	if errType == backlog.TriageEndReasonOther {
 		err = h.storage.UpdateItemSessionEndedWithDetail(ctx, itemSessionID, time.Now(), errType, truncateErrorDetail(callErr, maxErrorDetailRunes))
 	} else {
-		err = h.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), errType)
+		err = h.storage.UpdateItemSessionEndedWithReason(ctx, itemSessionID, time.Now(), errType) //nolint:silenttransition best-effort close; the orphaned-triage sweep surfaces a row left open here
 	}
 	if err != nil {
 		log.Warn("failed to record headless call failure on item session", "itemSession", itemSessionID, "errType", errType, "error", err)

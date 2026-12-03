@@ -32,6 +32,8 @@ type ExitBreakdownRow struct {
 	Role      string
 	EndReason string
 	Count     int
+	// ItemCount is the distinct items behind Count: what Drill lists.
+	ItemCount int
 	Drill     DrillKey
 }
 
@@ -72,16 +74,22 @@ func (r *run) exitsSection(s *ExitsSection) error {
 	}
 	type key struct{ role, reason string }
 	counts := map[key]int{}
+	items := map[key]map[ItemID]struct{}{}
 	for _, e := range all {
 		reason := normalizeEndReason(e.EndReason)
-		counts[key{e.Role, reason}]++
+		k := key{e.Role, reason}
+		counts[k]++
+		if items[k] == nil {
+			items[k] = map[ItemID]struct{}{}
+		}
+		items[k][e.ItemID] = struct{}{}
 		if reason == "unknown" {
 			s.Unclassified++
 		}
 	}
 	s.Total = len(all)
 	for k, n := range counts {
-		s.Rows = append(s.Rows, ExitBreakdownRow{Role: k.role, EndReason: k.reason, Count: n, Drill: DrillExit(k.role, k.reason)})
+		s.Rows = append(s.Rows, ExitBreakdownRow{Role: k.role, EndReason: k.reason, Count: n, ItemCount: len(items[k]), Drill: DrillExit(k.role, k.reason)})
 	}
 	slices.SortFunc(s.Rows, func(a, b ExitBreakdownRow) int {
 		if c := strings.Compare(a.Role, b.Role); c != 0 {

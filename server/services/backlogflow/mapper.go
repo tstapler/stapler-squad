@@ -377,7 +377,7 @@ func exitsToProto(s flow.ExitsSection) *sessionv1.FlowExitsSection {
 	return &sessionv1.FlowExitsSection{
 		Meta: sectionStatusToProto(s.Meta), Total: flowI32(s.Total), Unclassified: flowI32(s.Unclassified),
 		Rows: mapSlice(s.Rows, func(r flow.ExitBreakdownRow) *sessionv1.FlowExitRow {
-			return &sessionv1.FlowExitRow{Role: r.Role, EndReason: r.EndReason, Count: flowI32(r.Count), DrillKey: string(r.Drill)}
+			return &sessionv1.FlowExitRow{Role: r.Role, EndReason: r.EndReason, Count: flowI32(r.Count), ItemCount: flowI32(r.ItemCount), DrillKey: string(r.Drill)}
 		}),
 	}
 }

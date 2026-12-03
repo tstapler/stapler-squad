@@ -191,6 +191,8 @@ func (i *Instance) KillSession() error {
 // includeUnrestored is set and the record only stores a daemon session id.
 func (i *Instance) killSession(includeUnrestored bool) error {
 	if i.pm().HasSession() || includeUnrestored {
+		// Our own kill: closing the pane under a live controller reads as a PTY EOF exit.
+		i.StopController()
 		if err := i.pm().Close(); err != nil {
 			return fmt.Errorf("failed to close tmux session: %w", err)
 		}
@@ -203,6 +205,29 @@ func (i *Instance) killSession(includeUnrestored bool) error {
 // transient create/list error must not turn into killing a running agent.
 func (i *Instance) killSessionAttachedByThisAttempt() error {
 	return i.killSession(false)
+}
+
+// KillSessionAs is KillSession for a deliberate end that lifecycle listeners must
+// hear about: an Active or still-watched session moves to Stopped and fires
+// EventExited with reason, since the kill itself is silent.
+func (i *Instance) KillSessionAs(reason string) error {
+	watched := i.GetController() != nil || i.Snapshot().Status == domain.Active
+	if err := i.KillSession(); err != nil {
+		return err
+	}
+	if !watched {
+		return nil
+	}
+	if err := i.sendSyncErr(func(s *instanceState) error {
+		if s.inst.liveStatus() != domain.Active {
+			return nil
+		}
+		return transitionToLocked(s, context.Background(), domain.Stopped)
+	}); err != nil {
+		log.Warn("kill: status transition did not land", "session", i.Snapshot().Title, "err", err)
+	}
+	i.FireLifecycleEvent(domain.EventExited, reason)
+	return nil
 }
 
 // KillSessionKeepWorktree terminates tmux session but preserves worktree for recovery scenarios.

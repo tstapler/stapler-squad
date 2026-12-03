@@ -453,7 +453,7 @@ func (s *SessionService) IsRetryPending(sessionUUID string) bool {
 }
 
 // KillTmuxPaneOnly satisfies the BacklogService.SessionStopper interface.
-// It closes the tmux pane only (Instance.KillSession), leaving the worktree
+// It closes the tmux pane only (Instance.KillSessionAs), leaving the worktree
 // intact — unlike StopSessionByUUID (Instance.Kill/Destroy), which also runs
 // CleanupWorktree and would delete a worktree still in use by the next rework
 // round. Best-effort: errors are logged, not returned, since this runs as
@@ -470,7 +470,7 @@ func (s *SessionService) KillTmuxPaneOnly(ctx context.Context, sessionUUID strin
 	if inst == nil {
 		return nil // already gone
 	}
-	if err := inst.KillSession(); err != nil {
+	if err := inst.KillSessionAs(domain.ExitReasonPaneKilled); err != nil {
 		log.Warn("KillTmuxPaneOnly: kill failed", "uuid", sessionUUID, "err", err)
 		return err
 	}

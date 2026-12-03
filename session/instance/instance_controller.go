@@ -176,14 +176,34 @@ func (i *Instance) LifecycleListenerCount() int {
 
 // fireLifecycleEvent notifies all registered listeners of a lifecycle event.
 func (i *Instance) FireLifecycleEvent(event domain.LifecycleEvent, reason string) {
-	i.lifecycleListenersMu.Lock()
-	listeners := make([]domain.LifecycleListener, len(i.lifecycleListeners))
-	copy(listeners, i.lifecycleListeners)
-	i.lifecycleListenersMu.Unlock()
-
-	for _, l := range listeners {
+	for _, l := range i.listenerSnapshot() {
 		l.OnLifecycleEvent(event, reason)
 	}
+}
+
+// fireRelaunched tells every domain.RelaunchListener that a new process was
+// launched at at for this previously run instance.
+func (i *Instance) fireRelaunched(at time.Time) {
+	for _, l := range i.listenerSnapshot() {
+		if r, ok := l.(domain.RelaunchListener); ok {
+			r.OnRelaunch(at)
+		}
+	}
+}
+
+// fireHibernated tells every domain.HibernateListener the process was released.
+func (i *Instance) fireHibernated() {
+	for _, l := range i.listenerSnapshot() {
+		if h, ok := l.(domain.HibernateListener); ok {
+			h.OnHibernated()
+		}
+	}
+}
+
+func (i *Instance) listenerSnapshot() []domain.LifecycleListener {
+	i.lifecycleListenersMu.Lock()
+	defer i.lifecycleListenersMu.Unlock()
+	return append([]domain.LifecycleListener(nil), i.lifecycleListeners...)
 }
 
 // FireLifecycleEventForTest is the exported version of fireLifecycleEvent, used

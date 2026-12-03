@@ -95,6 +95,7 @@ go_test(
         "autonomous_orchestration_service_bsvc_test.go",
         "autonomous_orchestration_service_stop_bsvc_test.go",
         "autonomous_stale_work_bsvc_test.go",
+        "backlog_end_reason_bsvc_test.go",
         "backlog_engine_enforcement_bsvc_test.go",
         "backlog_gate_classes_bsvc_test.go",
         "backlog_gate_operator_bsvc_test.go",

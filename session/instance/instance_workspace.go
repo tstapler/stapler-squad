@@ -82,9 +82,17 @@ func (i *Instance) SwitchWorkspace(req WorkspaceSwitchRequest) (*WorkspaceSwitch
 		i.TryExtractConversationUUID()
 	}
 
-	return sendSyncValue(i, func(s *instanceState) (*WorkspaceSwitchResult, error) {
+	watched := i.GetController() != nil
+	result, err := sendSyncValue(i, func(s *instanceState) (*WorkspaceSwitchResult, error) {
 		return switchWorkspaceLocked(s, req)
 	})
+	// A switch that restarted the pane stopped the controller; startLocked does not start one.
+	if watched && i.GetController() == nil && i.Started() {
+		if ctrlErr := i.StartController(); ctrlErr != nil {
+			log.Warn("workspace switch: failed to restart controller", "session", i.Snapshot().Title, "err", ctrlErr)
+		}
+	}
+	return result, err
 }
 
 // killSessionLocked kills the tmux session from within an actor command.

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/ent/backlogitem"
 	"github.com/tstapler/stapler-squad/session/ent/itemsession"
 	"github.com/tstapler/stapler-squad/session/flow"
 )
@@ -19,7 +20,7 @@ func (r *Reader) Exits(ctx context.Context, w flow.FlowWindow) ([]flow.SessionEx
 			itemsession.EndedAtGTE(w.Start().UTC().Add(-maxOffsetSkew)),
 			itemsession.EndedAtLT(w.End().UTC().Add(maxOffsetSkew)),
 		).
-		WithBacklogItem().
+		WithBacklogItem(func(q *ent.BacklogItemQuery) { q.Select(backlogitem.FieldID) }).
 		All(ctx)
 	if err != nil {
 		return nil, flowReadErr("session_exits", err)
