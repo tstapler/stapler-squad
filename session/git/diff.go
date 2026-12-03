@@ -344,11 +344,10 @@ func diffOneFile(worktreePath, path string, baseFile *object.File) (fp fdiff.Fil
 		from = &diffFile{path: path, hash: baseFile.Hash, mode: baseFile.Mode}
 	}
 	if diskExists {
-		// The on-disk content was never hashed into a real git object, so there
-		// is no genuine blob hash to report here — plumbing.ZeroHash is purely
-		// cosmetic for the unified diff's "index a..b" header line, mirroring
-		// what a real `git diff` shows for an intent-to-add (`git add -N`) file.
-		to = &diffFile{path: path, hash: plumbing.ZeroHash, mode: diskMode}
+		// The blob id git would give this content (nothing is written to the object
+		// database). The web UI tells two versions of a file apart by it. Raw disk
+		// bytes: clean filters (autocrlf, LFS) are not applied, matching the diff body.
+		to = &diffFile{path: path, hash: plumbing.ComputeHash(plumbing.BlobObject, diskContent), mode: diskMode}
 	}
 
 	if isBinaryContent(baseContent) || isBinaryContent(diskContent) {

@@ -233,6 +233,7 @@ go_test(
         "//session/git/backend",
         "//session/gitwt",
         "//session/instance/fields",
+        "//session/instance/internal/record",
         "//session/internal/fixturetest",
         "//session/internal/sessiontest",
         "//session/launch",

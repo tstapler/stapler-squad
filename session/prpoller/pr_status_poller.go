@@ -614,7 +614,7 @@ func (p *PRStatusPoller) applyPRUpdate(inst *instance.Instance, prInfo *github.P
 	priority := string(github.DerivePRPriority(prInfo))
 	terminal := github.IsTerminal(github.PRPriority(priority))
 
-	update := instance.PRStatusUpdate{Priority: priority, Terminal: terminal}
+	update := domain.PRStatusUpdate{Priority: priority, Terminal: terminal}
 	if prInfo != nil {
 		update.State = prInfo.State
 		update.CheckConclusion = prInfo.CheckConclusion

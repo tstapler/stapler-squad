@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -29,15 +30,13 @@ func TestAllTagRelevantSetters_should_CallReclassifyTagsLocked_When_SourceScanne
 	file, err := parser.ParseFile(fset, "instance_actor_setters.go", nil, 0)
 	require.NoError(t, err, "expected to parse instance_actor_setters.go")
 
-	tagRelevantFields := map[string]bool{"Branch": true, "Path": true, "Program": true, "Title": true}
-
 	checked := 0
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil || !strings.HasSuffix(fn.Name.Name, "Locked") {
 			continue
 		}
-		if !mutatesTagRelevantFieldOnInst(fn.Body, tagRelevantFields) {
+		if !mutatesTagRelevantFieldOnInst(fn.Body) {
 			continue
 		}
 		checked++
@@ -47,10 +46,41 @@ func TestAllTagRelevantSetters_should_CallReclassifyTagsLocked_When_SourceScanne
 	assert.GreaterOrEqual(t, checked, 3, "expected at least the 3 setters enumerated by Task 3.3.1d (setProgramLocked, setTitleDirectLocked, setGitHubResolutionLocked)")
 }
 
+// internal/record cannot reach reclassifyTagsLocked, so a writer there that touched a
+// tag-relevant field would silently skip the tagging fixpoint: such a setter belongs in
+// instance_actor_setters.go.
+func TestRecordWriters_should_NotWriteTagRelevantFields_When_SourceScanned(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("internal/record/*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, files, "the record sources must be visible to this scan (Bazel data), or it passes vacuously")
+	var writes []string
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		require.NoError(t, err)
+		ast.Inspect(file, func(n ast.Node) bool {
+			for _, expr := range writtenExprs(n) {
+				if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok && isTagRelevantField(sel.Sel.Name) {
+					writes = append(writes, name+": "+sel.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+	assert.Empty(t, writes)
+}
+
+func isTagRelevantField(name string) bool {
+	return name == "Branch" || name == "Path" || name == "Program" || name == "Title"
+}
+
 // mutatesTagRelevantFieldOnInst reports whether body contains an assignment to
-// s.inst.<Field> for one of names — an AST-based replacement for the former
+// s.inst.<Field> for a tag-relevant field — an AST-based replacement for the former
 // `s\.inst\.(Branch|Path|Program|Title)\s*=` regex, which broke on reformatting.
-func mutatesTagRelevantFieldOnInst(body ast.Node, names map[string]bool) bool {
+func mutatesTagRelevantFieldOnInst(body ast.Node) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		assign, ok := n.(*ast.AssignStmt)
@@ -59,7 +89,7 @@ func mutatesTagRelevantFieldOnInst(body ast.Node, names map[string]bool) bool {
 		}
 		for _, lhs := range assign.Lhs {
 			sel, ok := lhs.(*ast.SelectorExpr)
-			if !ok || !names[sel.Sel.Name] {
+			if !ok || !isTagRelevantField(sel.Sel.Name) {
 				continue
 			}
 			inst, ok := sel.X.(*ast.SelectorExpr)

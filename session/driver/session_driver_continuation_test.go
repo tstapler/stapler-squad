@@ -110,7 +110,7 @@ func TestBuildContinuationPrompt_NoAssistantMessage(t *testing.T) {
 // TestBuildContinuationPrompt_ConcurrentWithSetHistoryInfo guards against a
 // data race: buildContinuationPrompt used to read inst.HistoryFilePath
 // directly with no lock, while SetHistoryInfo (the HistoryLinker's setter)
-// writes it under claudeSessionMu/i.mu. Unlike FindInstanceByHistoryPath
+// writes it under the conversation and instance locks. Unlike FindInstanceByHistoryPath
 // (session/artifact_lookup.go), which is documented as safe because it only
 // ever runs on the same goroutine that sets the field, buildContinuationPrompt
 // has no such guarantee — it can run concurrently with a live HistoryLinker

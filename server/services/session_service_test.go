@@ -1269,7 +1269,7 @@ func TestUpdateSession_NoteUpdate(t *testing.T) {
 	assert.Equal(t, note, found.Note, "note should be persisted in storage")
 }
 
-// TestUpdateSession_NoteUpdate_BumpsUpdatedAt is a regression test: setNoteLocked
+// TestUpdateSession_NoteUpdate_BumpsUpdatedAt is a regression test: SetNote
 // used to mutate Instance.Note without touching Instance.UpdatedAt. The frontend's
 // upsertSession reducer (sessionsSlice.ts) skips applying an incoming session as a
 // no-op dedup optimization whenever its updatedAt matches the already-stored value —
