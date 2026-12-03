@@ -85,6 +85,29 @@ it("Enter accepts the highlighted command without submitting", async () => {
   expect(onCreateSession).not.toHaveBeenCalled();
 });
 
+it("Enter with nothing highlighted accepts the top command without submitting", async () => {
+  const { prompt, onCreateSession } = await typeSlashPrompt();
+  await press(prompt, "Enter");
+  expect(prompt.value).toBe("/review ");
+  expect(onCreateSession).not.toHaveBeenCalled();
+});
+
+it("Cmd+Enter still submits and Shift+Enter is left to the textarea", async () => {
+  const { prompt, onCreateSession } = await typeSlashPrompt();
+  await press(prompt, "Enter", { shiftKey: true });
+  expect(prompt.value).toBe("/rev");
+  onCreateSession.mockClear();
+  await press(prompt, "Enter", { metaKey: true });
+  expect(onCreateSession).toHaveBeenCalledTimes(1);
+});
+
+it("Enter after a path that ends in a slash is not taken as a command", async () => {
+  const { prompt } = await typeSlashPrompt();
+  fireEvent.change(prompt, { target: { value: "tidy up src/" } });
+  await act(async () => {});
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+});
+
 it("Escape only dismisses the dropdown", async () => {
   const { prompt, onClose } = await typeSlashPrompt();
   await press(prompt, "Escape");
