@@ -4,7 +4,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { SceneAssertionError } from './assertions';
 
-const PROOF_TIMEOUT = 20_000;
+export const PROOF_TIMEOUT = 20_000;
 
 export type Proof = (page: Page) => Promise<void>;
 
