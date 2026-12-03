@@ -164,7 +164,7 @@ describe("PaneHeader — drag handle accessibility", () => {
 
     const handle = screen.getByTestId("pane-drag-handle-p1");
     expect(handle).toHaveAttribute("aria-label", "Drag to swap panes");
-    expect(handle).toHaveAttribute("role", "button");
+    expect(handle).toHaveAttribute("role", "img");
 
     const results = await axe.run(container, { runOnly: ["aria-prohibited-attr"] });
     expect(results.violations.map((v) => v.id)).toEqual([]);
