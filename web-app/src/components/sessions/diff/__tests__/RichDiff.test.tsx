@@ -223,7 +223,7 @@ describe("RichDiff", () => {
     show.focus();
     fireEvent.click(show);
     expect(screen.getByTestId("diff-file-toggle")).toHaveFocus();
-    fireEvent.keyDown(document.activeElement!, { key: "w" });
+    fireEvent.keyDown(screen.getByTestId("diff-file-toggle"), { key: "w" });
     expect(screen.getByTestId("diff-pane").querySelector("[data-wrap]")).toHaveAttribute("data-wrap", "false");
   });
 
