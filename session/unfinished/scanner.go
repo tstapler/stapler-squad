@@ -187,6 +187,8 @@ type Scanner struct {
 	fsMu       sync.Mutex
 	fsPending  map[string]gitEventScope
 	scanDoneCh chan time.Time // emits timestamp after each full scan completes
+	// lastScanDone is the UnixNano of the latest completed scan; 0 before the first.
+	lastScanDone atomic.Int64
 
 	tickInterval time.Duration // default 5 minutes, overridable in tests
 
@@ -857,6 +859,7 @@ func (s *Scanner) publishResults(results []ScanResult) {
 	}
 
 	// After scan batch, emit ScanCompleted.
+	s.lastScanDone.Store(time.Now().UnixNano())
 	if s.eventBus != nil {
 		s.eventBus.Publish(newScanCompletedEvent())
 	}
@@ -864,6 +867,20 @@ func (s *Scanner) publishResults(results []ScanResult) {
 	case s.scanDoneCh <- time.Now():
 	default:
 	}
+}
+
+// SnapshotCompletion reports whether GetAllResults is an answer rather than a pending one: a scan has
+// completed (completedAt is its time), or no repo is tracked, so none will run.
+func (s *Scanner) SnapshotCompletion() (completedAt time.Time, final bool) {
+	if ns := s.lastScanDone.Load(); ns != 0 {
+		return time.Unix(0, ns), true
+	}
+	tracked := false
+	s.repoSet.Range(func(_, _ any) bool {
+		tracked = true
+		return false
+	})
+	return time.Time{}, !tracked
 }
 
 // ResolveDefaultBranch delegates to the underlying VCSReader.

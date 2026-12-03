@@ -529,7 +529,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// indicating that dead sessions are flooding the poller with fork() calls.
 	tmux.RegisterForkPressureAlert(func(level tmux.ForkPressureLevel, stats tmux.ForkPressureStats) {
 		event, body := buildForkPressureNotification(level, stats)
-		publishForkPressureNotification(deps.EventBus.Publish, isE2EInstance(), event)
+		publishForkPressureNotification(deps.EventBus.Publish, os.Getenv, event)
 
 		if level == tmux.ForkPressureOK {
 			log.Info("[ForkPressure] cleared", "body", body)
@@ -2297,8 +2297,8 @@ const forkPressureNotificationID = "fork-pressure-status"
 
 // publishForkPressureNotification keeps fork-pressure alerts out of the e2e server's UI: the suite's own load
 // raises them over whatever spec is running, where the toast covers controls and the banner resizes terminals.
-func publishForkPressureNotification(publish func(*events.Event), e2e bool, event *events.Event) {
-	if !e2e {
+func publishForkPressureNotification(publish func(*events.Event), getenv func(string) string, event *events.Event) {
+	if getenv("STAPLER_SQUAD_INSTANCE") != "e2e-local" {
 		publish(event)
 	}
 }

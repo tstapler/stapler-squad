@@ -40,10 +40,11 @@ func TestNotificationPushGateClassification_ForkPressureAndTmuxRecovered(t *test
 func TestPublishForkPressureNotification_ShouldStaySilent_OnlyOnTheE2EServer(t *testing.T) {
 	t.Parallel()
 	event, _ := buildForkPressureNotification(tmux.ForkPressureCritical, tmux.ForkPressureStats{})
-	for e2e, want := range map[bool]int{false: 1, true: 0} {
+	for instance, want := range map[string]int{"": 1, "e2e-local2": 1, "e2e-local": 0} {
 		var published []*events.Event
-		publishForkPressureNotification(func(ev *events.Event) { published = append(published, ev) }, e2e, event)
-		assert.Len(t, published, want, "e2e=%v", e2e)
+		getenv := func(key string) string { return map[string]string{"STAPLER_SQUAD_INSTANCE": instance}[key] }
+		publishForkPressureNotification(func(ev *events.Event) { published = append(published, ev) }, getenv, event)
+		assert.Len(t, published, want, "instance=%q", instance)
 	}
 }
 

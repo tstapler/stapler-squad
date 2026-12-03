@@ -2,12 +2,15 @@ package unfinishedwork
 
 import (
 	"context"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/unfinished"
@@ -34,6 +37,31 @@ func TestWorktreeHeadSHA_EmptyOnError(t *testing.T) {
 	fake.OnResolveRef = func(backend.RepoLocation, backend.RefName) (backend.CommitSHA, error) { return "", backend.ErrUnborn }
 
 	assert.Empty(t, worktreeHeadSHA(context.Background(), "/wt"))
+}
+
+// A new watcher must learn that the snapshot is final without waiting for the next scan, which
+// never comes when no repo is tracked.
+func TestWatchUnfinishedWork_ShouldEndAnEmptySnapshotWithScanCompleted(t *testing.T) {
+	t.Parallel()
+	svc, cleanup := setupUWSFixture(t)
+	t.Cleanup(cleanup)
+
+	_, handler := sessionv1connect.NewUnfinishedWorkServiceHandler(svc)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := sessionv1connect.NewUnfinishedWorkServiceClient(server.Client(), server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	stream, err := client.WatchUnfinishedWork(ctx, connect.NewRequest(&sessionv1.WatchUnfinishedWorkRequest{}))
+	require.NoError(t, err)
+	defer func() { _ = stream.Close() }()
+
+	require.True(t, stream.Receive(), "no event: %v", stream.Err())
+	marker := stream.Msg().GetScanCompleted()
+	require.NotNil(t, marker)
+	assert.Nil(t, marker.GetCompletedAt(), "no scan has run, so there is no completion time")
+	cancel()
 }
 
 // ---------------------------------------------------------------------------
