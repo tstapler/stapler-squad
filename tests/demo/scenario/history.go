@@ -38,8 +38,9 @@ func conversations() []conversation {
 func historyBundle(ref time.Time) Bundle {
 	var index bytes.Buffer
 	enc := json.NewEncoder(&index)
-	var files []HomeFile
-	for i, c := range conversations() {
+	convs := conversations()
+	files := make([]HomeFile, 0, len(convs)+1)
+	for i, c := range convs {
 		id := fmt.Sprintf("00000000-0000-4000-9000-%012d", i+1)
 		at := ago(ref, c.age)
 		project := "/demo/shop/" + c.project

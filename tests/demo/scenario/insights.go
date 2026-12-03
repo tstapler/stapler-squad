@@ -31,8 +31,9 @@ func conversationFor(title string) string {
 // insightsOnlySessions are the transcript owners no other scenario defines;
 // without a session record Insights calls a transcript orphaned.
 func insightsOnlySessions(ref time.Time) []SessionRecord {
-	var out []SessionRecord
-	for _, title := range []string{"orders-pagination", "payments-retries", "inventory-sync-api"} {
+	titles := []string{"orders-pagination", "payments-retries", "inventory-sync-api"}
+	out := make([]SessionRecord, 0, len(titles))
+	for _, title := range titles {
 		out = append(out, SessionRecord{
 			ID: "ins-" + title, Title: title, Path: "/demo/shop/" + title, Branch: "feature/" + title,
 			Status: "paused", Program: "claude", Category: "Backend", ConversationID: conversationFor(title),
