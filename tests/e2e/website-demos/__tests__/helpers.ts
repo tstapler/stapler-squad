@@ -7,6 +7,12 @@ export function tmpDir(prefix = 'wd-'): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+/** A fetch for a seeded demo server: the marker is there, everything else answers `body`. */
+export function demoFetch(body = 'ok'): typeof fetch {
+  return (async (url: string | URL | Request) =>
+    new Response(String(url).endsWith('/ListPathCompletions') ? JSON.stringify({ pathExists: true }) : body)) as typeof fetch;
+}
+
 export interface FakeOpts {
   /** Computed body background the fake page reports. */
   background?: string;

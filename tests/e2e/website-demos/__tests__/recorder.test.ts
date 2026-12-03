@@ -2,12 +2,13 @@
 import { describe, expect, test } from 'bun:test';
 import * as fs from 'fs';
 import * as path from 'path';
+import { DEMO_MARKER, assertDemoServer } from '../guard';
 import { readParts } from '../manifest';
 import { caption, ensureFlags, readClipMaxDurationMs, recordClip, recordShotList, type RecordEnv } from '../recorder';
 import type { ClipSpec, ShotListSpec } from '../scene';
-import { fakeBrowser, tmpDir } from './helpers';
+import { demoFetch, fakeBrowser, tmpDir } from './helpers';
 
-const env = (outDir: string, extra: Partial<RecordEnv> = {}): RecordEnv => ({ outDir, commit: 'C', clipMaxDurationMs: 60_000, fetchFn: (async () => new Response('ok')) as typeof fetch, ...extra });
+const env = (outDir: string, extra: Partial<RecordEnv> = {}): RecordEnv => ({ outDir, commit: 'C', clipMaxDurationMs: 60_000, fetchFn: demoFetch(), ...extra });
 const okClip = (extra: Partial<ClipSpec> = {}): ClipSpec => ({
   name: 'demo',
   title: 'Demo',
@@ -134,11 +135,47 @@ describe('recordShotList', () => {
     const urls: string[] = [];
     const fetchFn = (async (u: string) => {
       urls.push(String(u));
-      return new Response(JSON.stringify({ flags: [{ name: 'backlog', enabled: true }] }));
+      return new Response(JSON.stringify({ pathExists: true, flags: [{ name: 'backlog', enabled: true }] }));
     }) as unknown as typeof fetch;
     const { browser } = fakeBrowser({ url: 'http://localhost/' });
     await recordShotList(browser, 'http://localhost:1', list({ flags: ['backlog'], shots: [shot('a-mobile', '/')] }), env(tmpDir(), { fetchFn }));
     expect(urls.some((u) => u.endsWith('/UpdateFeatureFlag'))).toBe(true);
     expect(urls.some((u) => u.endsWith('/GetFeatureFlags'))).toBe(true);
+  });
+});
+
+describe('demo server guard', () => {
+  const unmarked = (urls: string[]) =>
+    (async (u: string) => {
+      urls.push(String(u));
+      return new Response(JSON.stringify({ pathExists: false }));
+    }) as unknown as typeof fetch;
+
+  test('a server without the seeder marker gets no flag change, no browser and a fatal marker', async () => {
+    for (const run of [
+      (b: never, e: RecordEnv) => recordClip(b, 'http://localhost:1', okClip({ flags: ['backlog'] }), e),
+      (b: never, e: RecordEnv) => recordShotList(b, 'http://localhost:1', { name: 'demo', flags: ['backlog'], shots: [shot('a', '/')] }, e),
+    ]) {
+      const out = tmpDir();
+      const urls: string[] = [];
+      const { browser, calls } = fakeBrowser();
+      await expect(run(browser as never, env(out, { fetchFn: unmarked(urls) }))).rejects.toThrow(/no ~\/\.ssq-website-demo-server/);
+      expect(urls).toEqual(['http://localhost:1/api/session.v1.SessionService/ListPathCompletions']);
+      expect(calls.contexts).toBe(0);
+      expect(fs.existsSync(path.join(out, '.fatal-demo.txt'))).toBe(true);
+    }
+  });
+
+  test('the live service ports are refused without any request', async () => {
+    for (const url of ['http://localhost:8543', 'https://box:8444']) {
+      const urls: string[] = [];
+      await expect(assertDemoServer(url, unmarked(urls))).rejects.toThrow(/live service/);
+      expect(urls).toEqual([]);
+    }
+  });
+
+  test('the marker name is the one the seeder creates', () => {
+    const seeder = fs.readFileSync(path.resolve(__dirname, '../../../demo/scenario/rpc.go'), 'utf8');
+    expect(seeder).toContain(`DemoMarker = "${DEMO_MARKER}"`);
   });
 });

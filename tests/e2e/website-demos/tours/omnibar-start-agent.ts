@@ -7,7 +7,7 @@ import { hold } from '../hold';
 import { all, inDialog, onScreen, seen } from '../proofs';
 import { caption } from '../recorder';
 import type { Scene } from '../scene';
-import { OMNIBAR_INPUT, agentAnswered, closeOmnibar, createdSessionId, deleteSessions, openOmnibar, showSessionTerminal } from '../sessions';
+import { OMNIBAR_INPUT, agentAnswered, closeOmnibar, createSession, deleteCreatedSessions, openOmnibar, showSessionTerminal } from '../sessions';
 
 const SESSION = 'fix-checkout';
 const CHIP = '[data-testid="alias-resolution-chip"]';
@@ -17,7 +17,7 @@ const SLASH = '#omnibar-first-prompt-slash-listbox';
 const CREATE = '[data-testid="omnibar-create-session-button"]';
 const ANSWER = /I read the project notes/;
 
-const cleanup = (baseURL: string) => deleteSessions(baseURL, new RegExp(`^${SESSION}$`));
+const TITLE_MATCH = new RegExp(`^${SESSION}$`);
 const prompt = (page: Page) => page.getByPlaceholder(/Type \/ for slash commands/);
 
 async function browseAliases(page: Page, delay = 0): Promise<void> {
@@ -53,10 +53,7 @@ async function finishPrompt(page: Page, delay = 0): Promise<void> {
   await prompt(page).pressSequentially('before the fix ships', { delay });
 }
 
-async function create(page: Page): Promise<string> {
-  await page.locator(CREATE).click();
-  return createdSessionId(page);
-}
+const create = (page: Page) => createSession(page, TITLE_MATCH, () => page.locator(CREATE).click());
 
 const hydrated = (page: Page) => page.locator(ROW).first().waitFor();
 
@@ -93,7 +90,7 @@ export const scene: Scene = {
     await caption(page, 'The agent is working on it');
     await hold(page, 800);
   },
-  cleanup,
+  cleanup: deleteCreatedSessions,
   shots: [
     {
       name: 'omnibar-start-agent-1', route: '/',
@@ -163,7 +160,7 @@ export const scene: Scene = {
         await showSessionTerminal(page, id);
       },
       proves: all(seen('Connected', SESSION)),
-      cleanup,
+      cleanup: deleteCreatedSessions,
     },
   ],
 };

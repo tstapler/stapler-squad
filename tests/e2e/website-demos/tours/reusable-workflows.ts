@@ -6,7 +6,7 @@ import { hold } from '../hold';
 import { onScreen, seen } from '../proofs';
 import { caption } from '../recorder';
 import type { Scene } from '../scene';
-import { agentAnswered, closeOmnibar, createdSessionId, deleteSessions, openOmnibar, showSessionTerminal } from '../sessions';
+import { agentAnswered, closeOmnibar, createSession, deleteCreatedSessions, openOmnibar, showSessionTerminal } from '../sessions';
 
 const TITLE = 'h1:has-text("Workflows")';
 const TOPIC = 'how SQLite write-ahead logging works';
@@ -14,7 +14,6 @@ const RUN_DIALOG = '[data-testid="workflow-run-overlay"]';
 const CHIP = '[data-testid="workflow-resolution-chip"]';
 const ANSWER = /Pages created or changed/;
 
-const cleanup = (baseURL: string) => deleteSessions(baseURL, /^Topic Synthesis /);
 const row = (page: Page, slug: string) => page.getByRole('row').filter({ hasText: `@${slug}` });
 const templateField = (page: Page) => page.getByPlaceholder(/template wrapping the user-supplied/);
 const schedule = (page: Page) => page.getByText('Enable scheduled runs');
@@ -42,10 +41,7 @@ async function fillRunDialog(page: Page, delay = 0): Promise<void> {
   await page.locator(RUN_DIALOG).locator('textarea, input[type="text"]').first().pressSequentially(TOPIC, { delay });
 }
 
-async function submitRun(page: Page): Promise<string> {
-  await page.locator(RUN_DIALOG).getByRole('button', { name: /^(▶ )?run/i }).click();
-  return createdSessionId(page);
-}
+const submitRun = (page: Page) => createSession(page, /^Topic Synthesis /, () => page.locator(RUN_DIALOG).getByRole('button', { name: /^(▶ )?run/i }).click());
 
 async function typeInvocation(page: Page, delay = 0): Promise<void> {
   await (await openOmnibar(page)).pressSequentially(`@topic-synthesis ${TOPIC}`, { delay });
@@ -100,7 +96,7 @@ export const scene: Scene = {
     await caption(page, 'Back to the first run: the pages it wrote');
     await hold(page, 800);
   },
-  cleanup,
+  cleanup: deleteCreatedSessions,
   shots: [
     {
       name: 'reusable-workflows-1', route: '/workflows',
@@ -136,7 +132,7 @@ export const scene: Scene = {
         await showSessionTerminal(page, id);
       },
       proves: seen('Connected', /^Topic Synthesis /),
-      cleanup,
+      cleanup: deleteCreatedSessions,
     },
     {
       name: 'reusable-workflows-4', route: '/workflows',

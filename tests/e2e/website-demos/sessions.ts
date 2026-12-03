@@ -12,9 +12,48 @@ async function rpc<T>(baseURL: string, method: string, data: unknown): Promise<T
   return (await res.json()) as T;
 }
 
-export async function deleteSessions(baseURL: string, title: RegExp): Promise<void> {
-  const { sessions = [] } = await rpc<{ sessions?: { id: string; title: string }[] }>(baseURL, 'ListSessions', { includeHidden: true });
-  for (const s of sessions.filter((x) => title.test(x.title))) await rpc(baseURL, 'DeleteSession', { id: s.id, force: true });
+interface Listed {
+  id: string;
+  title: string;
+}
+
+async function listSessions(baseURL: string): Promise<Listed[]> {
+  return (await rpc<{ sessions?: Listed[] }>(baseURL, 'ListSessions', { includeHidden: true })).sessions ?? [];
+}
+
+/** Session ids this recorder process created, by server origin. Nothing else is ever deleted. */
+const created = new Map<string, Set<string>>();
+
+function remember(origin: string, id: string): void {
+  const ids = created.get(origin) ?? new Set<string>();
+  created.set(origin, ids.add(id));
+}
+
+/**
+ * Runs `submit`, which starts a session, and returns that session's id. If the app never
+ * navigates to it, sessions titled like it that appeared meanwhile are still recorded.
+ */
+export async function createSession(page: Page, title: RegExp, submit: () => Promise<unknown>): Promise<string> {
+  const origin = new URL(page.url()).origin;
+  const before = new Set((await listSessions(origin)).map((s) => s.id));
+  try {
+    await submit();
+    const id = await createdSessionId(page);
+    if (before.has(id)) throw new Error(`session ${id} existed before this scene created one`);
+    remember(origin, id);
+    return id;
+  } catch (error) {
+    for (const s of await listSessions(origin)) if (!before.has(s.id) && title.test(s.title)) remember(origin, s.id);
+    throw error;
+  }
+}
+
+export async function deleteCreatedSessions(baseURL: string): Promise<void> {
+  const origin = new URL(baseURL).origin;
+  for (const id of created.get(origin) ?? []) {
+    await rpc(origin, 'DeleteSession', { id, force: true });
+    created.get(origin)!.delete(id);
+  }
 }
 
 export const OMNIBAR_INPUT = 'role=combobox[name="Session source input"]';
@@ -36,7 +75,7 @@ export async function closeOmnibar(page: Page): Promise<void> {
 }
 
 /** The id of the session the app navigated to after creating one. */
-export async function createdSessionId(page: Page): Promise<string> {
+async function createdSessionId(page: Page): Promise<string> {
   await page.waitForURL(/[?&]session=/);
   return new URL(page.url()).searchParams.get('session')!;
 }

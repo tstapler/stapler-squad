@@ -7,6 +7,7 @@ import type { Browser, BrowserContext, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
 import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, assertNoDialog, dumpDomText, missingQuotes } from './assertions';
+import { assertDemoServer } from './guard';
 import { hold } from './hold';
 import { type MediaEntry, failedEntry, fileFacts, writePart } from './manifest';
 import { NoRetryError, RetriesExhaustedError, withRetry } from './retry';
@@ -223,6 +224,7 @@ export async function recordShotList(browser: Browser, baseURL: string, list: Sh
     return rows;
   };
   try {
+    await assertDemoServer(baseURL, fetchFn);
     const { value } = await withRetry(attempt, { between: () => serverStillUp(baseURL, fetchFn) });
     writePart(env.outDir, list.name, value);
   } catch (error) {
@@ -251,6 +253,7 @@ async function serverStillUp(baseURL: string, fetchFn: typeof fetch): Promise<vo
 export async function recordClip(browser: Browser, baseURL: string, clip: ClipSpec, env: RecordEnv = defaultEnv()): Promise<string> {
   const fetchFn = env.fetchFn ?? fetch;
   try {
+    await assertDemoServer(baseURL, fetchFn);
     const { value } = await withRetry((n) => recordAttempt(browser, baseURL, clip, env, n), {
       between: () => serverStillUp(baseURL, fetchFn),
     });
