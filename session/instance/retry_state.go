@@ -46,56 +46,6 @@ func (i *Instance) retryExhausted() bool {
 	return i.RetryMaxAttempts > 0 && i.RetryAttempt >= i.RetryMaxAttempts
 }
 
-// SetRetryProgress applies update to the retry state under the instance lock and
-// republishes the snapshot, so Snapshot().Retry never lags a driver write.
-func (i *Instance) SetRetryProgress(update func(rs *domain.RetryState)) {
-	i.mu().Lock()
-	defer i.mu().Unlock()
-	update(&i.RetryState)
-	i.snapshot().Store(BuildSnapshot(i))
-}
-
-// RetrySnapshot returns a race-free copy of RetryState for wire-boundary
-// conversion (server/adapters.InstanceToProto) and read-only UI consumers,
-// mirroring how GitHubPRState and its siblings are read directly rather than
-// through the InstanceSnapshot atomic pointer.
-func (i *Instance) RetrySnapshot() domain.RetryState {
-	i.mu().RLock()
-	defer i.mu().RUnlock()
-	rs := i.RetryState
-	rs.RetryHistory = append([]domain.RetryAttemptRecord(nil), i.RetryHistory...)
-	return rs
-}
-
-// RetryPendingElapsed reports whether a retry is currently pending
-// (NextRetryAt non-zero) and, if so, whether it has already elapsed as of
-// now. Locked separately from any caller-side re-evaluation so the driver
-// poll loop's gate can check this without racing a concurrent RetryNow()
-// call mutating RetryState from another goroutine.
-func (i *Instance) RetryPendingElapsed(now time.Time) (pending, elapsed bool) {
-	i.mu().RLock()
-	defer i.mu().RUnlock()
-	if i.NextRetryAt.IsZero() {
-		return false, false
-	}
-	return true, !now.Before(i.NextRetryAt)
-}
-
-// ClearNextRetryAt clears a pending retry timestamp, called after a
-// successful automated restart consumes it.
-func (i *Instance) ClearNextRetryAt() {
-	i.SetRetryProgress(func(rs *domain.RetryState) { rs.NextRetryAt = time.Time{} })
-}
-
-// LastRetryFailureReason returns the most recently recorded failure reason,
-// used to build the continuation prompt at the moment a scheduled retry's
-// backoff delay elapses.
-func (i *Instance) LastRetryFailureReason() string {
-	i.mu().RLock()
-	defer i.mu().RUnlock()
-	return i.LastFailureReason
-}
-
 // TryBeginRetry claims the single retry-in-flight slot for restartForRetry
 // (session_driver.go) and returns the release func; ok is false while another
 // restart holds it.
