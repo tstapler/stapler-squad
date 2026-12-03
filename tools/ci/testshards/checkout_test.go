@@ -52,11 +52,25 @@ func argsAfter(words []string, program string) ([]string, bool) {
 	return words[i+1:], true
 }
 
-// remoteCloneDir returns where a `git clone` of a remote URL puts the repository.
+func hasWordPrefix(words []string, prefix string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, prefix) })
+}
+
+// lastAssignment returns the value of the last PROTO_BREAKING_AGAINST=value word, or fallback.
+func lastAssignment(words []string, fallback string) string {
+	for _, word := range words {
+		if value, set := strings.CutPrefix(word, againstVar+"="); set {
+			fallback = value
+		}
+	}
+	return fallback
+}
+
+// remoteCloneDir returns where an unfiltered `git clone` of a remote URL puts the repository.
 func remoteCloneDir(words []string) (string, bool) {
 	args, ok := argsAfter(words, "git")
-	isRemote := slices.ContainsFunc(args, func(w string) bool { return strings.HasPrefix(w, "https://") })
-	if !ok || !isRemote || !slices.Contains(args, "clone") {
+	usable := hasWordPrefix(args, "https://") && !hasWordPrefix(args, "--filter")
+	if !ok || !usable || !slices.Contains(args, "clone") {
 		return "", false
 	}
 	if redirect := slices.IndexFunc(args, func(w string) bool { return strings.Contains(w, ">") }); redirect >= 0 {
@@ -72,12 +86,7 @@ func makeProtoBreaking(words []string, env string) (string, bool) {
 	if !ok || !runs {
 		return "", false
 	}
-	for _, arg := range args {
-		if value, set := strings.CutPrefix(arg, againstVar+"="); set {
-			return value, true
-		}
-	}
-	return env, true
+	return lastAssignment(words, env), true
 }
 
 func bufBreakingAgainst(words []string) (string, bool) {
@@ -172,6 +181,9 @@ func (j checkoutJob) protoBreakingProblems() []string {
 			if dir, ok := remoteCloneDir(words); ok {
 				cloned[dir] = true
 			}
+			if exported, ok := argsAfter(words, "export"); ok {
+				env = lastAssignment(exported, env)
+			}
 			against, runs := makeProtoBreaking(words, env)
 			if !runs {
 				against, runs = bufBreakingAgainst(words)
@@ -230,6 +242,9 @@ func TestProtoBreakingProblems_should_FlagTheCommand_When_BufWouldNotReadASepara
 		{"clone after make", separate, []string{"make ready", clone}, true},
 		{"clone of the local checkout", separate, []string{`git clone .git "$RUNNER_TEMP/p"`, "make ready"}, true},
 		{"command-line variable wins", separate, []string{clone, "make PROTO_BREAKING_AGAINST=.git#x ready"}, true},
+		{"inline assignment wins", separate, []string{clone, "PROTO_BREAKING_AGAINST=.git#x make ready"}, true},
+		{"exported assignment wins", separate, []string{clone, "export PROTO_BREAKING_AGAINST=.git#x\nmake ready"}, true},
+		{"blobless separate clone", separate, []string{strings.Replace(clone, "--depth=1", "--filter=blob:none", 1), "make ready"}, true},
 		{"override with the clone", separate, []string{clone, "make --trace ready > log 2>&1"}, false},
 		{"clone and buf in one step", nil, []string{"git clone https://h/r.git /tmp/p\nbuf breaking proto --against '/tmp/p/.git#subdir=proto'"}, false},
 		{"other goals and comments", nil, []string{"make build\necho ready  # make ready"}, false},
