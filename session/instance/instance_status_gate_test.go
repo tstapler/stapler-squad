@@ -171,7 +171,7 @@ func TestStatusWrites_should_GoThroughLoadStatus(t *testing.T) {
 			writes = append(writes, name+":"+in)
 		}
 	}
-	assert.Equal(t, []string{"instance_state.go:loadStatus"}, writes)
+	assert.Equal(t, []string{"internal/record/status.go:LoadStatus"}, writes)
 }
 
 // statusWrites names the function of each assignment to, range assignment into and address

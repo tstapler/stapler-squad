@@ -206,31 +206,40 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 	assert.Empty(t, offenders, "use sendSyncValue/sendCtxValue to return results from an actor command")
 }
 
-// isActorHelperDefinitionSite exempts actor.go, whose wrappers forward a
+// isActorHelperDefinitionSite exempts the two actor.go files, whose wrappers forward a
 // parameter closure rather than defining a command.
-func isActorHelperDefinitionSite(file string) bool { return file == "actor.go" }
+func isActorHelperDefinitionSite(file string) bool {
+	return file == "actor.go" || file == "internal/record/actor.go"
+}
 
-// isRecordHelper matches the unqualified Call, Send and SendSync used inside internal/record
-// itself (outside it they are selectors on the record package; see isActorHelper).
+// isRecordHelper matches the command runners used inside internal/record itself: the transport
+// functions and ask, and the exec and write methods (outside it the transport functions are
+// selectors on the record package; see isActorHelper).
 func isRecordHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.IndexExpr: // explicit instantiation: Call[T](...)
 		return isRecordHelper(f.X)
 	case *ast.IndexListExpr: // Call[T, U](...)
 		return isRecordHelper(f.X)
+	case *ast.SelectorExpr:
+		return f.Sel.Name == "exec" || f.Sel.Name == "write"
 	case *ast.Ident:
-		return f.Name == "Call" || f.Name == "Send" || f.Name == "SendSync"
+		return f.Name == "ask" || isTransport(f.Name)
 	}
 	return false
+}
+
+func isTransport(name string) bool {
+	return name == "Call" || name == "Send" || name == "SendSync" || name == "Do" || name == "Post"
 }
 
 func isActorHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
 		if id, ok := f.X.(*ast.Ident); ok && id.Name == "record" {
-			return f.Sel.Name == "Call" || f.Sel.Name == "Send" || f.Sel.Name == "SendSync"
+			return isTransport(f.Sel.Name) || f.Sel.Name == "MutatePR"
 		}
-		return f.Sel.Name == "sendSyncErr" || f.Sel.Name == "sendCtx"
+		return f.Sel.Name == "sendSyncErr"
 	case *ast.IndexExpr: // explicit instantiation: sendSyncValue[T](...)
 		return isActorHelper(f.X)
 	case *ast.IndexListExpr: // explicit instantiation with several type arguments

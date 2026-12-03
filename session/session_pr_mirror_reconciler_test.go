@@ -122,7 +122,7 @@ func TestMirrorReconciler_ShouldEndWithMirrorEqualToActivePR_WhenAttachApplyAndR
 		}()
 		go func() {
 			defer wg.Done()
-			inst.ApplyPRUpdate(ref, instance.PRStatusUpdate{State: "merged", Terminal: true})
+			inst.ApplyPRUpdate(ref, domain.PRStatusUpdate{State: "merged", Terminal: true})
 		}()
 		go func() { defer wg.Done(); rec.RunOnce(ctx) }()
 	}

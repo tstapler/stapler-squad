@@ -110,7 +110,7 @@ func TestClaudeSessionAccess_should_NotRace_When_ConversationChanges(t *testing.
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inst := NewWithData(fields.Data{Title: "claude-race", Program: "claude", Path: t.TempDir()})
-			inst.claudeSession = &domain.ClaudeSessionData{
+			*inst.claudeSessionRef() = &domain.ClaudeSessionData{
 				ConversationUUID: "seed",
 				Settings:         domain.ClaudeSettings{AutoReattach: true, SessionTimeoutMinutes: 1},
 				Metadata:         map[string]string{"k": "v"},
