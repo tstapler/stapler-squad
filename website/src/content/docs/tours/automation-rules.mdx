@@ -1,9 +1,9 @@
 ---
 title: Let rules do the routine work
-description: Set up triggers, workflows and tagging rules so routine work starts, moves and gets labelled without you.
+description: Use cron triggers, saved workflows and tagging rules so routine work starts and gets labelled without you.
 tour:
   title: Let rules do the routine work
-  outcome: Automate the repetitive parts of running agents with triggers, workflows and tagging rules.
+  outcome: Automate the repetitive parts of running agents with cron triggers, saved workflows and tagging rules.
   clip: automation-rules
   features: ["triggers-panel", "workflows-management", "tagging-rule:list"]
   helpDoc: help/getting-started
@@ -12,24 +12,22 @@ tour:
   audience: Anyone with recurring agent work
   durationMin: 2
   steps:
-    - text: Open Triggers to see what starts sessions on a schedule or an event.
+    - text: Open Triggers and edit the nightly dependency check to see its cron schedule.
       shot: automation-rules-1
-      alt: The Triggers page listing a nightly dependency check trigger with its cron schedule and an on and off switch.
-      caption: Marker 1 shows the triggers panel and each trigger's schedule.
-      narration: The Triggers page opens with a nightly dependency check, scheduled by cron.
+      alt: The edit dialog of the nightly dependency check trigger, showing the cron expression 0 3 * * *.
+      caption: Marker 1 shows the cron expression, which runs the job at 03:00 every day.
+      narration: The trigger's edit dialog shows a cron expression that starts the dependency check every night.
       why: A trigger turns a job you repeat by hand into one that starts itself.
-      quote: Triggers
-    - text: Open Workflows to see the stages a piece of work moves through.
+    - text: Open Workflows to see your saved session presets, each ready to run again.
       shot: automation-rules-2
-      alt: The Workflows page with a review-then-merge workflow listed, showing its idea, plan, implement and review stages.
-      caption: Each workflow lists its stages in order.
-      narration: The Workflows page lists a review-then-merge workflow with its four stages.
-      quote: Workflows
+      alt: The Workflows page listing two saved workflows, review then merge and the nightly dependency check, with their schedules.
+      caption: Each workflow is a saved session preset. One runs on a schedule, the other when you ask.
+      narration: The Workflows page lists two saved presets. One is run by hand and one has a cron schedule.
       annotated: false
     - text: Open the Tagging Rules tab to see the rules that label new sessions for you.
       shot: automation-rules-3
-      alt: The Tagging Rules tab listing rules that add a Payments or DevOps tag when a session path matches.
+      alt: The Tagging Rules tab listing rules that tag payments work and infrastructure work.
       caption: Marker 1 shows the Tagging Rules tab, with one rule per tag.
       narration: The Tagging Rules tab opens with two rules, one tagging payments work and one tagging infrastructure work.
-      quote: Tagging Rules
+      quote: Tag payments work
 ---

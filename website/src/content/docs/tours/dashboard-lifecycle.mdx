@@ -23,20 +23,20 @@ tour:
       caption: "Marker 1 shows a session row; marker 2 shows the search box."
       narration: "The dashboard loads with a row for each agent. Each row carries a status badge and a count of lines added and removed."
       why: "You see which agents are working and which are waiting without opening each one."
-      quote: "feature/retry-backoff"
     - text: "Press New Session to open the omnibar and point a new agent at a repository."
       shot: dashboard-lifecycle-2
-      alt: "The omnibar dialog open over the dashboard, with a single input for a repository path, branch or session name."
-      caption: "Marker 1 shows the omnibar input that takes a path, branch or name."
-      narration: "A dialog opens with one input. Typing a repository path or branch starts the session setup, and Escape closes it."
+      alt: "The omnibar dialog open over the dashboard, with the session source input and a session name filled in."
+      caption: "Marker 1 shows the input that takes a path, branch or name."
+      narration: "A dialog opens with a source input for a repository path or branch, and a session name. Escape closes it."
     - text: "Select a running session and open its Terminal tab to watch the agent live."
       shot: dashboard-lifecycle-3
       alt: "A session open on its Terminal tab, showing the agent's live output while it waits for a decision."
       caption: "Marker 1 shows the Terminal tab of the selected session."
       narration: "Selecting the session opens its detail view. The Terminal tab streams the agent's output as it works."
-    - text: "Switch to the Diff tab to review what the agent changed, then pause or resume it from the session bar."
+    - text: "Switch to the Diff tab to review what the agent changed. Pause or resume an agent from its row in the list."
       shot: dashboard-lifecycle-4
       alt: "A session open on its Diff tab, listing the files the agent has changed so far."
       caption: "Marker 1 shows the Diff tab of the selected session."
-      narration: "The Diff tab lists the agent's changes. The session bar above it carries the pause and resume controls."
+      narration: "The Diff tab lists the agent's changed files with the added and removed lines."
+      quote: "2 files changed"
 ---
