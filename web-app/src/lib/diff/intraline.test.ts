@@ -10,7 +10,10 @@ describe("segmentLine cost", () => {
         reads++;
         return i * 2;
       },
-      to: i * 2 + 1,
+      get to() {
+        reads++;
+        return i * 2 + 1;
+      },
       className: "t",
     }));
     const out = segmentLine("x".repeat(n * 2), spans, []);

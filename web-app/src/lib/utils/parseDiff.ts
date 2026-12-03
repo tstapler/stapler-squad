@@ -9,8 +9,10 @@ export interface DiffFile {
   similarity?: number;
   /** git reported "Binary files ... differ" / a binary patch; there are no hunks to render. */
   binary: boolean;
-  /** The `index <old>..<new>` blob ids; they change exactly when the file's content does. */
+  /** The `index <old>..<new>` blob ids; absent when only the mode changed. */
   blobs?: string;
+  /** Git file mode of the new side (old side for a deletion), e.g. "100755". */
+  mode?: string;
   additions: number;
   deletions: number;
   changes: DiffHunk[];
@@ -33,6 +35,8 @@ export interface DiffLine {
 
 /** Applies one pre-hunk header line to `file`; false if the line is not file metadata. */
 function applyFileHeader(file: DiffFile, l: string): boolean {
+  const mode = /^(?:new file mode|deleted file mode|new mode|index \S+) (\d{6})$/.exec(l)?.[1];
+  if (mode) file.mode = mode;
   if (l.startsWith("new file mode")) file.status = "added";
   else if (l.startsWith("deleted file mode")) file.status = "deleted";
   else if (l.startsWith("rename from ")) {

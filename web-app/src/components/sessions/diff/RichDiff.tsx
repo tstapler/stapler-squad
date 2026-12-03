@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseDiff } from "@/lib/utils/parseDiff";
 import { buildHunkList, hunkDomId } from "@/lib/diff/diffNavigation";
 import { CONTEXT_SERVER_DEFAULT, CONTEXT_WHOLE_FILE } from "@/lib/diff/contextLines";
+import { shownContext } from "@/lib/diff/annotateHunk";
 import type { DiffContextProps, DiffHighlightProps, DiffRendererProps, DiffViewMode } from "@/components/shared/DiffRenderer";
 import {
   container as stateContainer,
@@ -38,6 +39,7 @@ const HUNK_ID = /^diff-hunk-(\d+)-\d+$/;
 export function RichDiff(p: RichDiffProps) {
   const { prefs, setPrefs, contextLines = CONTEXT_SERVER_DEFAULT, onContextLinesChange } = p;
   const diff = useMemo(() => parseDiff(p.content), [p.content]);
+  const context = useMemo(() => shownContext(diff), [diff]);
   const hunkIds = useMemo(() => buildHunkList(diff).map((r) => hunkDomId(r.fileIndex, r.hunkIndex)), [diff]);
   const activeHunkFile = p.activeHunkId ? Number(HUNK_ID.exec(p.activeHunkId)?.[1] ?? NaN) : NaN;
   const activeHunkNumber = p.activeHunkId ? hunkIds.indexOf(p.activeHunkId) + 1 || null : null;
@@ -241,6 +243,7 @@ export function RichDiff(p: RichDiffProps) {
               key={file.filename || fi}
               file={file}
               fileIndex={fi}
+              context={context}
               viewMode={prefs.viewMode}
               ignoreWhitespace={prefs.ignoreWhitespace}
               collapsed={folds.get(file.filename) ?? p.viewed.has(file.filename)}

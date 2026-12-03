@@ -1,6 +1,7 @@
 import { parseDiff } from "@/lib/utils/parseDiff";
 import { buildFileTree, filesUnder, matchesFilter, type TreeNode } from "./fileTree";
-import { loadViewed, saveViewed, viewedPaths } from "./viewedFiles";
+import { fileContentHash, loadViewed, saveViewed, viewedPaths } from "./viewedFiles";
+import { FRESH_BINARY, FRESH_BINARY_REGENERATED, FUNCS_IN_A, FUNCS_IN_B, MODE_ONLY, MODE_ONLY_REVERSED } from "./__tests__/serverDiffs";
 
 const files = (...names: string[]) =>
   parseDiff(names.map((n) => `diff --git a/${n} b/${n}\n--- a/${n}\n+++ b/${n}\n@@ -1,1 +1,1 @@\n-a\n+b`).join("\n") + "\n");
@@ -43,6 +44,15 @@ describe("viewedFiles", () => {
   it("viewedFiles_should_ignoreCorruptStorage", () => {
     localStorage.setItem("ssq.diff.viewed.s1", "{not json");
     expect(loadViewed("s1").size).toBe(0);
+  });
+
+  it.each([
+    ["an added line moves to another function", FUNCS_IN_A, FUNCS_IN_B],
+    ["an untracked binary is regenerated", FRESH_BINARY, FRESH_BINARY_REGENERATED],
+    ["only the mode differs", MODE_ONLY, MODE_ONLY_REVERSED],
+  ])("fileContentHash_should_change_When %s", (_name, before, after) => {
+    const hash = (diff: string) => fileContentHash(parseDiff(diff)[0]);
+    expect(hash(after)).not.toBe(hash(before));
   });
 
   it("viewedPaths_should_dropMarksWhoseContentChanged", () => {

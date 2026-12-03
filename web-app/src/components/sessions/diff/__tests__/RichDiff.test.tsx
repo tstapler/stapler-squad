@@ -1,5 +1,6 @@
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { DiffPane } from "../../DiffPane";
+import { FUNCS_IN_A, FUNCS_IN_B } from "@/lib/diff/__tests__/serverDiffs";
 
 jest.mock("@/components/sessions/files/engine/LezerHighlighter", () => ({
   LezerHighlighter: class {
@@ -193,24 +194,58 @@ describe("RichDiff", () => {
     expect(screen.queryByTestId("diff-show-large")).toBeNull();
   });
 
-  const one = (line: string, index: string, context: string[] = []) =>
-    [...file("a.ts", ["@@ -1 +1 @@", ...context, "-old", `+${line}`], [`index ${index} 100644`]), ""].join("\n");
+  it("RichDiff_should_keepTheFileOpen_When_ContextAskedFromItMakesItLarge", () => {
+    const view = (content: string, contextLines: number) => (
+      <DiffPane content={content} added={1} removed={0} contextLines={contextLines} onContextLinesChange={() => {}} />
+    );
+    const gap = [...file("big.ts", ["@@ -40,1 +40,2 @@", " c", "+n"]), ""].join("\n");
+    const { rerender } = render(view(gap, 0));
+    fireEvent.click(screen.getByTestId("diff-expand-above"));
+    rerender(view(bigFile(1, 3100), 13));
+    expect(screen.queryByTestId("diff-show-large")).toBeNull();
+    expect(screen.getAllByTestId("diff-line")).toHaveLength(3101);
+  });
+
+  const tail = (header: string[], hunk: string[]) => [...file("t.ts", hunk, header), ""].join("\n");
+
+  it.each([
+    ["an added file", ["new file mode 100644"], ["@@ -0,0 +1,2 @@", "+a", "+b"], 0],
+    ["a change that reaches the end of the file", [], ["@@ -1,5 +1,5 @@", " a", " b", " c", "-d", "+D", " e"], 0],
+    ["a change with a full context below", [], ["@@ -1,5 +1,5 @@", " a", "-b", "+B", " c", " d", " e"], 1],
+  ])("RichDiff_should_offerMoreBelowOnlyWhenThereCanBeMore_For %s", (_name, header, hunk, buttons) => {
+    render(<DiffPane content={tail(header, hunk)} added={1} removed={1} onContextLinesChange={() => {}} />);
+    expect(screen.queryAllByTestId("diff-expand-below")).toHaveLength(buttons);
+  });
+
+  it("RichDiff_should_keepFocusAndShortcuts_When_ShowDiffIsClicked", () => {
+    render(<DiffPane content={bigFile(3001, 0)} added={3001} removed={0} />);
+    const show = screen.getByTestId("diff-show-large");
+    show.focus();
+    fireEvent.click(show);
+    expect(screen.getByTestId("diff-file-toggle")).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "w" });
+    expect(screen.getByTestId("diff-pane").querySelector("[data-wrap]")).toHaveAttribute("data-wrap", "false");
+  });
+
+  const one = (line: string, index: string) =>
+    [...file("a.ts", ["@@ -1 +1 @@", "-old", `+${line}`], [`index ${index} 100644`]), ""].join("\n");
 
   it("RichDiff_should_dropViewed_When_TheFileContentChanges", () => {
-    const view = (content: string) => <DiffPane content={content} added={1} removed={1} sessionKey="s1" />;
-    const first = render(view(one("new", "111..222")));
+    const view = (content: string) => <DiffPane content={content} added={1} removed={0} sessionKey="s1" />;
+    const moreContext = FUNCS_IN_A.replace("@@ -1,4 +1,5 @@", "@@ -1,5 +1,6 @@") + " }\n";
+    const first = render(view(FUNCS_IN_A));
     fireEvent.click(screen.getByTestId("diff-file-viewed"));
-    first.rerender(view(one("new", "111..222", [" more context"])));
+    first.rerender(view(moreContext));
     expect(screen.getByTestId("diff-file-viewed")).toBeChecked(); // more context is the same content
     first.unmount();
-    const second = render(view(one("new", "111..222")));
+    const second = render(view(FUNCS_IN_A));
     expect(screen.getByTestId("diff-file-viewed")).toBeChecked();
     expect(screen.queryAllByTestId("diff-line")).toHaveLength(0); // a viewed file starts folded
-    second.rerender(view(one("newer", "111..333")));
+    second.rerender(view(FUNCS_IN_B));
     expect(screen.getByTestId("diff-file-viewed")).not.toBeChecked();
     expect(screen.getAllByTestId("diff-line").length).toBeGreaterThan(0);
     second.rerender(<DiffPane content={DIFF} added={5} removed={3} sessionKey="s1" />); // file leaves
-    second.rerender(view(one("newest", "111..444"))); // and returns changed
+    second.rerender(view(FUNCS_IN_B)); // and returns changed
     expect(screen.getByTestId("diff-file-viewed")).not.toBeChecked();
   });
 

@@ -52,6 +52,37 @@ export function hiddenLinesAbove(file: DiffFile, hi: number): number {
   return Math.max(0, prev ? h.oldStart - (prev.oldStart + prev.oldLines) : h.oldStart - 1);
 }
 
+/** Git's default number of context lines; the server never sends fewer. */
+const DEFAULT_CONTEXT = 3;
+
+function leadingContext(lines: DiffHunk["lines"]): number {
+  const first = lines.findIndex((l) => l.type !== "context");
+  return first < 0 ? lines.length : first;
+}
+
+const trailingContext = (lines: DiffHunk["lines"]) => leadingContext([...lines].reverse());
+
+/** Context lines the diff was produced with, read off the diff: the longest context run at any hunk edge. */
+export function shownContext(files: DiffFile[]): number {
+  let max = DEFAULT_CONTEXT;
+  for (const f of files) {
+    for (const h of f.changes) max = Math.max(max, leadingContext(h.lines), trailingContext(h.lines));
+  }
+  return max;
+}
+
+/**
+ * Whether the file can continue past its last hunk. A hunk ending in less context than the
+ * diff was produced with has reached the end of the file. A file ending exactly there is
+ * indistinguishable and still answers true.
+ */
+export function mayHaveLinesBelow(file: DiffFile, context: number): boolean {
+  const last = file.changes[file.changes.length - 1];
+  if (!last || file.status === "added" || file.status === "deleted") return false;
+  if (last.newLines === 0 && last.newStart === 0) return false;
+  return trailingContext(last.lines) >= context;
+}
+
 /** Lines the file would put on screen, context included; decides whether it is too large to render eagerly. */
 export function renderedLineCount(file: DiffFile): number {
   return file.changes.reduce((n, h) => n + h.lines.length, 0);

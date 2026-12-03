@@ -4,7 +4,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { DiffFile, DiffHunk, DiffLine } from "@/lib/utils/parseDiff";
 import type { Highlighter } from "@/lib/highlight/types";
 import { hunkDomId, pairSplitRows } from "@/lib/diff/diffNavigation";
-import { annotateHunk, hiddenLinesAbove, renderedLineCount, type LineAnnotation } from "@/lib/diff/annotateHunk";
+import { annotateHunk, hiddenLinesAbove, mayHaveLinesBelow, renderedLineCount, type LineAnnotation } from "@/lib/diff/annotateHunk";
 import { lineSpans, tokenizeHunk, type HunkTokens } from "@/lib/diff/hunkTokens";
 import { segmentLine } from "@/lib/diff/lineSegments";
 import { syntaxScope } from "@/components/shared/DiffRenderer.css";
@@ -194,6 +194,8 @@ export interface DiffFileSectionProps extends DiffHighlightProps, DiffFileCallba
   ignoreWhitespace: boolean;
   collapsed: boolean;
   viewed: boolean;
+  /** Context lines the whole diff was produced with (see `shownContext`). */
+  context: number;
   /** Render now even if off-screen (navigation targets). */
   forceRender: boolean;
   activeHunkId: string | null;
@@ -230,6 +232,12 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
     });
   const onExpandContext = keepOpen(p.onExpandContext);
   const onExpandAll = keepOpen(p.onExpandAll);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const showLargeDiff = () => {
+    setShowLarge(true);
+    // The clicked button goes away; keep focus in the pane so its shortcuts keep working.
+    toggleRef.current?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     if (seen || !hostRef.current) return;
@@ -263,7 +271,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
   } else if (deferred) {
     body = placeholder(
       `Large diff (${lineCount} lines) not rendered`,
-      <button type="button" className={css.button} onClick={() => setShowLarge(true)} data-testid="diff-show-large">{/* analytics-exempt */}
+      <button type="button" className={css.button} onClick={showLargeDiff} data-testid="diff-show-large">{/* analytics-exempt */}
         Show diff
       </button>,
     );
@@ -275,8 +283,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
         {file.changes.map((h, hi) => {
           const id = hunkDomId(fileIndex, hi);
           const above = onExpandContext ? hiddenLinesAbove(file, hi) : 0;
-          const isLast = hi === file.changes.length - 1;
-          const canExpandBelow = isLast && !(h.newLines === 0 && h.newStart === 0);
+          const canExpandBelow = hi === file.changes.length - 1 && mayHaveLinesBelow(file, p.context);
           const Rows = p.viewMode === "split" ? SplitRows : UnifiedRows;
           return (
             <Fragment key={hi}>
@@ -299,6 +306,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
     <div ref={(el) => { hostRef.current = el; p.registerRef(fileIndex, el); }} className={css.fileSection} data-testid="diff-file" data-file={file.filename}>
       <div className={css.fileHeader}>
         <button
+          ref={toggleRef}
           type="button"
           className={css.button}
           onClick={() => p.onToggleCollapsed(file.filename)}
@@ -316,7 +324,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
         <span className={css.add}>+{file.additions}</span>
         <span className={css.del}>-{file.deletions}</span>
         <label className={css.viewedLabel}>
-          <input type="checkbox" checked={p.viewed} onChange={() => p.onToggleViewed(file.filename)} aria-label={`Viewed ${file.filename}`} data-testid="diff-file-viewed" />
+          <input type="checkbox" checked={p.viewed} onChange={() => p.onToggleViewed(file.filename)} aria-label={`Viewed ${file.filename}`} data-shortcuts="keep" data-testid="diff-file-viewed" />
           Viewed
         </label>
       </div>

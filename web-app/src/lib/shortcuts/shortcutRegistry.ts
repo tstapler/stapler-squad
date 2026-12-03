@@ -241,7 +241,7 @@ export class ShortcutRegistry {
     const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
     if (!hasModifier && isInputElement(event.target)) return;
     // Space and Enter operate the checkbox itself.
-    if (!hasModifier && isCheckbox(event.target) && (event.key === " " || event.key === "Enter")) return;
+    if (!hasModifier && keepsShortcuts(event.target) && (event.key === " " || event.key === "Enter")) return;
 
     const activeContext = this.getActiveContext();
 
@@ -285,15 +285,18 @@ export function isInputElement(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const el = target;
   const tag = el.tagName.toLowerCase();
-  if (isCheckbox(el)) return false;
+  if (keepsShortcuts(el)) return false;
   if (tag === "input" || tag === "textarea" || tag === "select") return true;
   if (el instanceof HTMLElement && el.isContentEditable) return true;
   return false;
 }
 
-/** A checkbox takes no text, so single-key shortcuts stay live on it. */
-function isCheckbox(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement && target.type === "checkbox";
+/**
+ * A checkbox marked `data-shortcuts="keep"` leaves single-key shortcuts live (it takes no text).
+ * Opt-in: switches and checkboxes in dialogs must not trigger the page's shortcuts.
+ */
+function keepsShortcuts(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement && target.type === "checkbox" && target.dataset.shortcuts === "keep";
 }
 
 /** Singleton registry — import this in components and hooks. */

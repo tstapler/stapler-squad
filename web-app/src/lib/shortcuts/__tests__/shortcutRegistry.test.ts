@@ -48,13 +48,28 @@ describe("ShortcutRegistry sequences", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
-  it("singleKeys_should_fireFromACheckbox_But_LeaveSpaceAndEnterToIt", () => {
+  it("singleKeys_should_stayOffOtherCheckboxes_So_ModalsAndSwitchesKeepThem", () => {
+    const action = jest.fn();
+    reg.register("drawer", { ...base, key: "[", label: "Drawer", action });
+    for (const role of [null, "switch"]) {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      if (role) box.setAttribute("role", role);
+      document.body.appendChild(box);
+      box.dispatchEvent(new KeyboardEvent("keydown", { key: "[", bubbles: true }));
+      box.remove();
+    }
+    expect(action).not.toHaveBeenCalled();
+  });
+
+  it("singleKeys_should_fireFromAnOptedInCheckbox_But_LeaveSpaceAndEnterToIt", () => {
     const action = jest.fn();
     reg.register("w", { ...base, key: "w", label: "W", action });
     reg.register("space", { ...base, key: " ", label: "Space", action });
     reg.register("enter", { ...base, key: "Enter", label: "Enter", action });
     const box = document.createElement("input");
     box.type = "checkbox";
+    box.setAttribute("data-shortcuts", "keep");
     document.body.appendChild(box);
     for (const key of [" ", "Enter"]) box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     expect(action).not.toHaveBeenCalled();
