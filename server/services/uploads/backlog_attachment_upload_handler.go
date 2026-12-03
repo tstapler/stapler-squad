@@ -104,6 +104,11 @@ func (h *BacklogAttachmentUploadHandler) HandleUpload(w http.ResponseWriter, r *
 		return
 	}
 	defer file.Close()
+	// MaxBytesReader leaves room for multipart framing, so the file is checked on its own.
+	if header.Size > backlogAttachmentMaxBytes {
+		http.Error(w, "file too large (max 10 MB)", http.StatusRequestEntityTooLarge)
+		return
+	}
 
 	buf := make([]byte, 512)
 	n, _ := file.Read(buf)

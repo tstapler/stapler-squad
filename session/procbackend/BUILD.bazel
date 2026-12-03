@@ -130,6 +130,7 @@ go_test(
         "//config",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/fixturetest",
         "//session/internal/procbackendtest",
         "//session/internal/sessiontest",

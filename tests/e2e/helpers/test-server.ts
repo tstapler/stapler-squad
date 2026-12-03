@@ -21,6 +21,11 @@ export function findFreePort(): Promise<number> {
   });
 }
 
+/** The directory the isolated server's file browser may reach besides home (STAPLER_SQUAD_BROWSE_ROOTS). */
+export function browsableRoot(testDir: string): string {
+  return path.join(testDir, 'browsable');
+}
+
 export interface TestServerConfig {
   port: number;
   testDir: string;
@@ -174,6 +179,11 @@ export class TestServer {
     }
     const remoteArgs = this.config.remoteAuth ? ['--remote-access', '--remote-port', String(this.config.remotePort)] : [];
 
+    // The file browser reaches home, session roots and attachments; specs that need a directory to
+    // browse put it here (a subdirectory of this server's own test dir) rather than in the real home.
+    const browseRoot = browsableRoot(this.config.testDir);
+    fs.mkdirSync(browseRoot, { recursive: true });
+
     this.process = spawn(assets.binary, [
       '--test-mode',
       '--test-dir', this.config.testDir,
@@ -190,6 +200,7 @@ export class TestServer {
         // config.GetConfigDirForDir), so this only affects the debug-handler
         // gate and log prefix, not data isolation.
         STAPLER_SQUAD_INSTANCE: 'e2e-local',
+        STAPLER_SQUAD_BROWSE_ROOTS: browseRoot,
         // A private tmux server, so this run's sessions never share the live service's
         // default server (where its leaked-control-mode sweeper could see them).
         STAPLER_SQUAD_TMUX_SOCKET: this.tmuxSocket(),

@@ -36,6 +36,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -377,7 +378,7 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 
 		// Auto-answering dialogs is scoped to the first driverTotalTimeout for
 		// interactive sessions: later on an operator may be at the keyboard.
-		dialogsOpen := isAutonomousSession(inst) || time.Now().Before(dialogDeadline)
+		dialogsOpen := mayAnswerDialogs(inst, dialogDeadline, time.Now())
 		if dialogsOpen && hasOutput && isStartupDialog(tailed) {
 			if handleStartupDialogTick(inst, tailed, &startupLatch, sendAnswerKey) {
 				continue
@@ -795,7 +796,7 @@ func driverWaitingForOperator(inst *instance.Instance) bool {
 	if (statusmgr.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
 		return true
 	}
-	if inst.HasTag(instance.TagBacklogWork) {
+	if inst.HasTag(tagging.TagBacklogWork) {
 		return false
 	}
 	switch status {
@@ -822,13 +823,13 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 	// For backlog work sessions: send a task-reminder nudge before restarting.
 	// This preserves conversational context when Claude finishes but forgets to
 	// call /backlog/review or report_progress.
-	if inst.HasTag(instance.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
+	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
 		*nudgeSentAt = attemptBacklogNudge(ctx, inst, idle)
 		return true, false
 	}
 
 	graceTimeout := driverInactivityTimeout
-	if inst.HasTag(instance.TagBacklogWork) && !nudgeSentAt.IsZero() {
+	if inst.HasTag(tagging.TagBacklogWork) && !nudgeSentAt.IsZero() {
 		graceTimeout = driverBacklogNudgeGrace
 	}
 	if idle > graceTimeout {
@@ -884,7 +885,9 @@ func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, po
 }
 
 // handleApprovalDialogTick watches for NeedsApproval to handle
-// directory-access dialogs that AutoYes (-y) doesn't cover.
+// directory-access dialogs that AutoYes (-y) does not cover. It answers only
+// for sessions that run unattended (autonomous mode, workflow runs, backlog and
+// one-shot sessions); an ordinary interactive session's prompt waits for the operator.
 //
 // Same DialogAnswerLatch defect class as handleStartupDialogTick (ADR-001),
 // applied via an independently-scoped approvalLatch. Asymmetry note: unlike
@@ -895,12 +898,15 @@ func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, po
 // not for branching.
 func handleApprovalDialogTick(inst *instance.Instance, hasOutput bool, tailed string, allowedPath string, approvalLatch *dialogAnswerState, sendAnswerKey func() error) {
 	mgr := inst.GetStatusManager()
-	if mgr == nil {
+	if mgr == nil || !inst.RunsUnattended() {
 		return
 	}
 	si := mgr.GetStatus(inst)
 	if si.ClaudeStatus != detection.StatusNeedsApproval {
 		return
+	}
+	if allowedPath == "" {
+		allowedPath = inst.Workspace().ActiveDir
 	}
 	if hasOutput && shouldApprovePrompt(tailed, allowedPath) {
 		answerDialogOnce(approvalLatch, tailed, sendAnswerKey, inst.Title, "approval prompt")
@@ -1151,18 +1157,54 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 	return state.status
 }
 
-// isStartupDialog returns true when output contains a Claude Code startup
-// interactive prompt that requires a numbered-menu response (e.g. the
-// "Do you trust this folder?" safety check shown on first launch in a new
-// working directory).
+var (
+	trustOption = regexp.MustCompile(`1\.\s+Yes, I trust this folder`)
+	trustFooter = regexp.MustCompile(`(?i)^(?:(?:❯\s*)?2\.\s+No, exit|Enter to confirm\b.*)$`)
+	// ansiSequence matches CSI and OSC sequences and two-byte escapes.
+	ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
+)
+
+// trustDialogTailLines is how much of the screen's bottom the dialog must fit in.
+const trustDialogTailLines = 14
+
+// isStartupDialog reports whether the screen shows Claude Code's numbered startup
+// trust dialog: its header, its "1. Yes, I trust this folder" option, and its own
+// last line at the bottom of the screen. Text anywhere else on screen, a tool
+// permission prompt, or a dialog without option numbers is not matched. (Claude Code
+// 2.1.333 draws no numbers and selects "No, exit" first, so answering "1" there would
+// decline; the launch path pre-trusts the folder instead, see session/launch/trust.go.)
 func isStartupDialog(output string) bool {
+	output = ansiSequence.ReplaceAllString(output, "")
 	lower := strings.ToLower(output)
-	return (strings.Contains(lower, "trust this folder") ||
-		strings.Contains(lower, "is this a project you created") ||
-		strings.Contains(lower, "quick safety check")) &&
-		// Must have a numbered option to select — avoids false positives on
-		// non-interactive output that merely mentions trust.
-		(strings.Contains(output, "1.") || strings.Contains(output, "❯ 1"))
+	for _, marker := range []string{"do you want to ", "don't ask again", "allow reading", "allow writing", "allow executing"} {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+	var lines []string
+	for _, line := range strings.Split(output, "\n") {
+		if text := strings.Join(strings.Fields(line), " "); text != "" {
+			lines = append(lines, text)
+		}
+	}
+	if len(lines) == 0 || !endsWithTrustFooter(lines) {
+		return false
+	}
+	// Lines are joined, so a dialog wrapped by a narrow terminal reads as it does wide.
+	tail := strings.Join(lines[max(0, len(lines)-trustDialogTailLines):], " ")
+	lowerTail := strings.ToLower(tail)
+	return trustOption.MatchString(tail) &&
+		(strings.Contains(lowerTail, "quick safety check") || strings.Contains(lowerTail, "is this a project you created"))
+}
+
+// endsWithTrustFooter reports whether the screen's last line, or its last two where the
+// terminal wrapped it, is the dialog's own bottom line.
+func endsWithTrustFooter(lines []string) bool {
+	last := lines[len(lines)-1]
+	if trustFooter.MatchString(last) {
+		return true
+	}
+	return len(lines) > 1 && trustFooter.MatchString(lines[len(lines)-2]+" "+last)
 }
 
 // outputShowsConversationStarted returns true when live terminal content
@@ -1245,26 +1287,6 @@ func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 	log.Info("SessionDriver: captured claude session_id", "session", inst.Title, "session_id", uuid)
 }
 
-// shouldApprovePrompt returns true when the terminal output looks like a
-// directory-access dialog for a path under allowedPath.
-func shouldApprovePrompt(output, allowedPath string) bool {
-	lower := strings.ToLower(output)
-	hasAccess := strings.Contains(lower, "allow reading") ||
-		strings.Contains(lower, "allow writing") ||
-		strings.Contains(lower, "allow executing") ||
-		strings.Contains(lower, "do you want to proceed")
-
-	if !hasAccess {
-		return false
-	}
-
-	// Only approve if the dialog is about a path the session is authorised for.
-	if allowedPath == "" {
-		return true
-	}
-	return strings.Contains(output, allowedPath)
-}
-
 // restartForRetry is the single choke point every restart path (automated
 // backoff-expiry, restart-grace, manual RetryNow) goes through. It claims
 // retryInFlight via CAS before doing anything else — a caller whose CAS fails
@@ -1278,6 +1300,9 @@ func shouldApprovePrompt(output, allowedPath string) bool {
 // restartForRetry then reuses the instance's existing stopper, or creates one
 // if none exists yet.
 func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) error {
+	if inst.IsDeleted() {
+		return instance.ErrSessionDeleted
+	}
 	releaseRetry, claimed := inst.TryBeginRetry()
 	if !claimed {
 		return instance.ErrRetryInFlight

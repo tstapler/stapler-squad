@@ -32,6 +32,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -610,7 +611,7 @@ func (g *guidanceTranscript) seedRoute() {
 	t := g.t
 	storage := svctest.CreateTestStorage(t)
 	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
-	poller.SetInstances([]*instance.Instance{{UUID: goldenAsker, Title: "seed-me", Path: t.TempDir(), Status: domain.Active, Program: "claude"}})
+	poller.SetInstances([]*instance.Instance{instance.NewWithData(fields.Data{UUID: goldenAsker, Title: "seed-me", Path: t.TempDir(), Status: domain.Active, Program: "claude"})})
 	svc := &SessionService{ReviewQueuePoller: poller}
 	mux := http.NewServeMux()
 	goldenSeedHandler(svc, storage).RegisterRoutes(mux)

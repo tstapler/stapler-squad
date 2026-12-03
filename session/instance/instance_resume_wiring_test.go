@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/restartguard"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -31,10 +32,10 @@ func TestStartController_should_ClearConversation_When_PTYExitTailReportsStaleRe
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
 
-	inst := &Instance{Title: "stale-resume-eof", Program: "claude"}
+	inst := NewWithData(fields.Data{Title: "stale-resume-eof", Program: "claude"})
 	inst.SetProcessManagerForTest(pipePM{pty: reader})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
-	inst.started.Store(true)
+	inst.started().Store(true)
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "dead-uuid"}
 	// The recovery's restart is refused at once, so the test never launches anything.
 	for range restartguard.Threshold {
@@ -60,7 +61,7 @@ func TestRunWithResume_should_ReturnTheResultField_When_CLIPrintsJSON(t *testing
 	script := "#!/bin/sh\necho \"$@\" > '" + argsFile + "'\n" +
 		`echo '{"type":"result","result":"all done"}'` + "\n"
 	require.NoError(t, os.WriteFile(cli, []byte(script), 0o755))
-	inst := &Instance{Title: "run-with-resume", Program: cli, Path: dir}
+	inst := NewWithData(fields.Data{Title: "run-with-resume", Program: cli, Path: dir})
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "uuid-1"}
 
 	got, err := inst.RunWithResume(context.Background(), "hello")

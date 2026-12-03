@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Characterization tests of today's single-PR behavior (session-multi-pr-tracking
@@ -15,14 +16,14 @@ import (
 // the backfill and AttachPR must account for).
 func TestLegacySetGitHubPR_OverwriteLeavesTerminalFlagStale(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:                  "legacy-set-pr-stale",
 		GitHubOwner:            "acme",
 		GitHubRepo:             "app",
 		GitHubPRURL:            "https://github.com/acme/app/pull/11",
 		GitHubPRNumber:         11,
 		GitHubPRStatusTerminal: true,
-	}
+	})
 	instance.FinishInstanceConstruction(inst)
 
 	inst.SetGitHubPR("https://github.com/acme/app/pull/12", 12)

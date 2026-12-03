@@ -1,14 +1,8 @@
 package instance
 
 import (
-	"context"
-	"sync"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 )
-
-// mailboxCapacity is the buffered-channel capacity for each LiveInstance's command
-// mailbox. 32 chosen per ADR-027: absorbs short bursts without back-pressure while
-// keeping per-instance memory negligible.
-const mailboxCapacity = 32
 
 // LiveInstance is the actor-owning handle for a session. It wraps *Instance with
 // lifecycle fields for the actor goroutine (IAC Epic 3). Supported construction
@@ -17,15 +11,11 @@ const mailboxCapacity = 32
 //   - Registry.Register(inst)     — for brand-new sessions in CreateSession (R2.18a)
 //   - NewLiveInstance(inst)       — direct wrap when the caller already holds *Instance
 //
-// The actor goroutine (runActor in actor.go) is started by NewLiveInstance via
-// finishLiveInstanceConstruction and exits when Stop()/StopActor() cancels the ctx.
+// The actor goroutine (record.Attach) is started by NewLiveInstance and exits when
+// Stop()/StopActor() cancels its mailbox.
 type LiveInstance struct {
 	*Instance
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	closeOnce sync.Once
-	mailbox   chan command // buffered; capacity = mailboxCapacity (ADR-027)
+	mb *record.Mailbox
 }
 
 // NewLiveInstance wraps an already-constructed *Instance in a LiveInstance and
@@ -33,37 +23,29 @@ type LiveInstance struct {
 // possible; call this directly only when the caller already holds a freshly-
 // constructed *Instance (e.g. CreateSession, which builds its own via NewInstance
 // and then passes it to Registry.Register).
-func NewLiveInstance(inst *Instance) *LiveInstance {
-	ctx, cancel := context.WithCancel(context.Background())
-	li := &LiveInstance{
-		Instance: inst,
-		ctx:      ctx,
-		cancel:   cancel,
-		done:     make(chan struct{}),
-		mailbox:  make(chan command, mailboxCapacity),
-	}
-	// Store the back-pointer so *Instance methods can route through the actor mailbox
-	// via sendSyncErr/send/sendCtx. Must happen before finishLiveInstanceConstruction
-	// starts the actor goroutine so the pointer is visible to any commands dispatched
-	// immediately after construction.
+func NewLiveInstance(inst *Instance) *LiveInstance { return newLiveInstance(inst, nil) }
+
+// newLiveInstance builds the handle in the order that keeps every sender safe: the mailbox exists
+// and is on the handle before the back-pointer is published, and the goroutine starts only after
+// the back-pointer, so a sender that sees the LiveInstance always queues on a real mailbox and a
+// command on the actor always sees LiveInstance(). between runs after the back-pointer store and
+// before the goroutine starts (nil in production; tests use it to observe that window).
+func newLiveInstance(inst *Instance, between func(*LiveInstance)) *LiveInstance {
+	mb := record.NewMailbox()
+	li := &LiveInstance{Instance: inst, mb: mb}
 	inst.liveInstance.Store(li)
-	finishLiveInstanceConstruction(li)
+	if between != nil {
+		between(li)
+	}
+	record.Attach(&inst.rec, mb)
 	return li
 }
 
 // Stop signals this instance's actor to exit and waits for it to drain.
 // Idempotent: safe to call multiple times; the second and subsequent calls return
-// immediately once the first call's <-done wait completes.
-func (l *LiveInstance) Stop() {
-	l.StopActor()
-}
+// immediately once the first call's wait completes.
+func (l *LiveInstance) Stop() { l.StopActor() }
 
 // StopActor is the internal teardown called by Registry.release and ForceRelease.
-// Cancels the actor's context and blocks until runActor exits (closes done).
-// Safe to call multiple times (idempotent via sync.Once).
-func (l *LiveInstance) StopActor() {
-	l.closeOnce.Do(func() {
-		l.cancel()
-		<-l.done // block until runActor() returns and closes done
-	})
-}
+// Cancels the actor's context and blocks until its goroutine exits. Safe to call multiple times.
+func (l *LiveInstance) StopActor() { l.mb.Stop() }

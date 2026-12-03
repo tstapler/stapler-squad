@@ -12,6 +12,9 @@ import (
 // ErrShellStopped is returned when an operation is attempted on a shell that has been stopped.
 var ErrShellStopped = errors.New("shell is stopped")
 
+// ErrWorkspaceUnavailable is returned when a session's workspace is not a directory on disk.
+var ErrWorkspaceUnavailable = errors.New("session workspace is not available")
+
 // ShellStatus represents the lifecycle status of a custom shell.
 type ShellStatus string
 
@@ -87,6 +90,9 @@ type ShellRepository interface {
 	CreateShell(ctx context.Context, sessionTitle string, data domain.ShellData) error
 	// ListShells returns all shell records for the given session title, ordered by order_index.
 	ListShells(ctx context.Context, sessionTitle string) ([]domain.ShellData, error)
+	// ListShellsForSession is ListShells restricted to the session with this title and UUID, so a
+	// session re-created under the same title is not mistaken for the original.
+	ListShellsForSession(ctx context.Context, sessionTitle, sessionUUID string) ([]domain.ShellData, error)
 	// UpdateShellStatus sets the status (and optionally exit code) for the shell with the given ID.
 	UpdateShellStatus(ctx context.Context, shellID, status string, exitCode *int) error
 	// DeleteShell removes the shell record with the given ID.

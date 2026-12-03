@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/tagging"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,7 +27,7 @@ import (
 
 func minimalInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	i := &instance.Instance{
+	i := instance.NewWithData(fields.Data{
 		Title:       t.Name(),
 		Status:      domain.Creating,
 		Program:     "echo",
@@ -33,7 +35,7 @@ func minimalInstance(t *testing.T) *instance.Instance {
 		UpdatedAt:   time.Now(),
 		IsManaged:   true,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	i.InitTagManagerForTest()
 	instance.FinishInstanceConstruction(i)
 	return i
@@ -73,12 +75,12 @@ func TestSessionTaggingPipeline_should_ProduceFinalLLMTagWithNoUnclassified_When
 	inst.SetGitHubResolution(domain.GitHubResolution{Path: inst.Path, Branch: "bugfix/pr-poller"})
 	require.Contains(t, inst.GetTags(), "Bugfix")
 	require.Equal(t, "seed-bugfix", inst.RuleTagProvenance["Bugfix"])
-	require.NotContains(t, inst.GetTags(), instance.UnclassifiedTag)
+	require.NotContains(t, inst.GetTags(), tagging.UnclassifiedTag)
 
 	// When: the session is renamed off that branch, the sync fixpoint retracts "Bugfix".
 	inst.SetGitHubResolution(domain.GitHubResolution{Path: inst.Path, Branch: "main"})
 	require.NotContains(t, inst.GetTags(), "Bugfix", "rule-owned tag must be retracted once its branch condition no longer holds")
-	require.NotContains(t, inst.GetTags(), instance.UnclassifiedTag)
+	require.NotContains(t, inst.GetTags(), tagging.UnclassifiedTag)
 
 	// And: one poller tick runs against a fake PoolClient that succeeds on the very first
 	// attempt with an in-vocabulary tag (batch envelope keyed by the instance title).
@@ -92,7 +94,7 @@ func TestSessionTaggingPipeline_should_ProduceFinalLLMTagWithNoUnclassified_When
 	tags := inst.GetTags()
 	assert.Equal(t, []string{"Refactor"}, tags)
 	assert.Equal(t, "llm", inst.RuleTagProvenance["Refactor"])
-	assert.NotContains(t, tags, instance.UnclassifiedTag)
+	assert.NotContains(t, tags, tagging.UnclassifiedTag)
 	assert.Equal(t, 1, fake.callCount(), "the LLM must be called exactly once")
 }
 

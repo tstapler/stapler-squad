@@ -9,26 +9,28 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // addArchivedInstance persists a session directly into fixture storage with the given
 // ArchivedAt timestamp, applying any additional field mutations via opts.
 func addArchivedInstance(t *testing.T, fix *testFixture, title string, archivedAt time.Time, opts ...func(*instance.Instance)) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Stopped,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.ArchivedAt = &archivedAt
 	for _, opt := range opts {
 		opt(inst)
@@ -172,7 +174,7 @@ func TestSessionRetentionSweeper_SkipsWorktreeSharedWithSiblingRound(t *testing.
 		SessionRole: instance.SessionRoleWork,
 	})
 	require.NoError(t, err)
-	newInst := &instance.Instance{
+	newInst := instance.NewWithData(fields.Data{
 		Title:     "new-round",
 		UUID:      newUUID,
 		Path:      repoDir,
@@ -180,7 +182,7 @@ func TestSessionRetentionSweeper_SkipsWorktreeSharedWithSiblingRound(t *testing.
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	wt := git.NewGitWorktreeFromStorage(repoDir, repoDir, "new-round", "test-branch", sha)
 	newInst.SetGitWorktree(wt)
 	require.NoError(t, fix.storage.AddInstance(newInst))

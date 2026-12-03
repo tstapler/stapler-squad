@@ -30,10 +30,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -345,7 +347,7 @@ func (m *mockSessionCreator) CreateDirectorySession(_ context.Context, path stri
 	if program == "" {
 		program = "claude"
 	}
-	inst := &instance.Instance{Title: title, Path: path, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))}
+	inst := instance.NewWithData(fields.Data{Title: title, Path: path, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))})
 	m.calls = append(m.calls, mockCreateCall{
 		title:                       title,
 		path:                        path,
@@ -385,7 +387,7 @@ func (m *mockSessionCreator) CreateWorktreeSession(_ context.Context, _, worktre
 	if program == "" {
 		program = "claude"
 	}
-	inst := &instance.Instance{Title: title, Path: worktreePath, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))}
+	inst := instance.NewWithData(fields.Data{Title: title, Path: worktreePath, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))})
 	m.calls = append(m.calls, mockCreateCall{
 		title:                       title,
 		path:                        worktreePath,
@@ -1809,7 +1811,7 @@ func TestSpawnSessionFromItem_Reopen_SetsBacklogCategory(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, creator.calls, 1)
-	assert.Contains(t, creator.calls[0].tags, instance.TagBacklogRevision,
+	assert.Contains(t, creator.calls[0].tags, tagging.TagBacklogRevision,
 		"reopen spawn should carry the revision tag")
 	assert.Equal(t, instance.CategoryBacklog, creator.calls[0].inst.Category,
 		"backlog revision-reopen session should have Category == Backlog")
@@ -2818,7 +2820,7 @@ func TestAttachSessionToItem_WritesContextFileWithPlanArtifactsAndPriorSessions(
 	// AttachSessionToItem's storage.LoadInstances() lookup.
 	sessionDir := t.TempDir()
 	const attachUUID = "attach-session-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "attach-target",
 		UUID:  attachUUID,
 		Path:  sessionDir,
@@ -2831,7 +2833,7 @@ func TestAttachSessionToItem_WritesContextFileWithPlanArtifactsAndPriorSessions(
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	_, err = svc.AttachSessionToItem(t.Context(), connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
 		ItemId:      itemID,
@@ -2884,7 +2886,7 @@ func TestAttachSessionToItem_RejectsWhenSessionPathIsItemSharedRepoCheckout(t *t
 	// The hazard: a session whose Path IS the item's own RepoPath, not a
 	// dedicated worktree or directory.
 	const attachUUID = "shared-checkout-session-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "shared-checkout-session",
 		UUID:      attachUUID,
 		Path:      repoPath,
@@ -2892,7 +2894,7 @@ func TestAttachSessionToItem_RejectsWhenSessionPathIsItemSharedRepoCheckout(t *t
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	_, err = svc.AttachSessionToItem(t.Context(), connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
 		ItemId:      itemID,

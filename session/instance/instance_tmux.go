@@ -140,11 +140,11 @@ func (i *Instance) updateProcessManagerForRestart(migrating bool, backendOverrid
 	newPM.ResetExitOnce()
 	newPM.SetOnExitCallback(instanceOnExitCallback(i))
 
-	i.mu.Lock()
+	i.mu().Lock()
 	i.Backend = backendOverride
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.mu().Unlock()
+	i.snapshot().Store(snap)
 	return nil
 }
 
@@ -169,16 +169,13 @@ func (i *Instance) initTmuxSession() {
 		log.Info("reusing existing tmux session", "session", i.Title)
 		return
 	}
-	var claudeSessionID string
-	if i.claudeSession != nil {
-		claudeSessionID = i.claudeSession.ConversationUUID
-	}
-	command := i.launchCommand(claudeSessionID)
+	command := i.launchCommand(i.GetConversationUUID())
 	enrichedProgram := command.ShellString()
-	i.LaunchCommand = enrichedProgram
-	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.processManager)))
+	i.recordLaunchCommand(enrichedProgram)
+	log.Info("creating session", "session", i.Title, "program", enrichedProgram, "backend", string(proccontract.ProcessManagerBackendKey(i.wiredManager())))
 
-	// Single choke point: every Start path funnels through here.
+	// Start paths funnel through here; Resume and Restart relaunch on their own and call
+	// markWorkingDirTrusted themselves.
 	i.markWorkingDirTrusted()
 
 	i.wireTmuxSession(command)
@@ -253,7 +250,13 @@ func (i *Instance) LiveInstance() *LiveInstance { return i.liveInstance.Load() }
 
 // RestoreProcess is the backend-agnostic replacement for reaching into a
 // concrete *tmux.TmuxSession's RestoreWithWorkDir().
+//
+// A destroyed or deleted record is refused: the backend would recreate a pane the delete just
+// killed, and nothing would destroy it again.
 func (i *Instance) RestoreProcess(workDir string) error {
+	if i.IsDestroyed() || i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 	return i.pm().RestoreWithWorkDir(workDir)
 }
 
@@ -278,5 +281,5 @@ func (i *Instance) SetTmuxSession(session *tmux.TmuxSession) {
 	if a, ok := proccontract.CapabilityOf[proccontract.TmuxSessionAccessor](i.wiredManager()); ok {
 		a.SetTmuxSession(session)
 	}
-	i.started.Store(session != nil)
+	i.started().Store(session != nil)
 }

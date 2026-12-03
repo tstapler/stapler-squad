@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/driver"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/repopath"
@@ -54,14 +55,14 @@ import (
 // Start()). This makes SaveInstances willing to persist the record after mutations.
 func addPausedSession(t *testing.T, fix *forkTestFixture, title string) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	err := fix.storage.AddInstance(inst)
 	require.NoError(t, err, "addPausedSession: failed to persist %q", title)
 
@@ -269,14 +270,14 @@ func TestDeleteSession_RemovesFromReviewQueue(t *testing.T) {
 	// Start(false) for non-Paused instances, attempting real tmux setup that
 	// times out after 10s in CI. Paused takes the fast path (started=true,
 	// no tmux interaction), matching the pattern in addPausedSession.
-	testInstance := &instance.Instance{
+	testInstance := instance.NewWithData(fields.Data{
 		Title:     "test-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 
 	if err := storage.AddInstance(testInstance); err != nil {
 		t.Fatalf("Failed to add test instance: %v", err)
@@ -396,7 +397,7 @@ func TestDeleteSession_ByUUID(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	const sessionUUID = "550e8400-e29b-41d4-a716-446655440000"
-	testInstance := &instance.Instance{
+	testInstance := instance.NewWithData(fields.Data{
 		Title:     "my-session",
 		UUID:      sessionUUID,
 		Path:      "/tmp/test",
@@ -404,7 +405,7 @@ func TestDeleteSession_ByUUID(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(testInstance))
 
 	// Delete using the UUID (as the frontend would send via GetStableID())
@@ -434,14 +435,14 @@ func TestDeleteSession_PublishesDeletedEvent(t *testing.T) {
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "evt-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -475,14 +476,14 @@ func TestDeleteSession_ListInstanceDataExcludesDeleted(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	for _, title := range []string{"keep-me", "delete-me"} {
-		require.NoError(t, storage.AddInstance(&instance.Instance{
+		require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 			Title:     title,
 			Path:      "/tmp/test",
 			Status:    domain.Paused,
 			Program:   "claude",
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
-		}))
+		})))
 	}
 
 	resp, err := svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{
@@ -521,14 +522,14 @@ func TestDeleteSession_DestroyFailureIsNonFatal(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	// Add a paused session to storage so DeleteSession can find it.
-	testInst := &instance.Instance{
+	testInst := instance.NewWithData(fields.Data{
 		Title:     "stubborn-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(testInst))
 
 	// DeleteSession with no live instance in the poller: Destroy is skipped
@@ -554,7 +555,7 @@ func TestDeleteSession_DestroyFailureIsNonFatal(t *testing.T) {
 func TestCleanupPartialCreation_should_ReturnNil_When_NoWorktreeOrTmuxExists(t *testing.T) {
 	t.Parallel()
 
-	inst := &instance.Instance{Title: "cleanup-noop-test"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-noop-test"})
 
 	err := sessioncreate.CleanupPartialCreation(inst, false)
 
@@ -573,7 +574,7 @@ func TestCleanupPartialCreation_should_RemoveWorktree_When_CreatedBeforeTmuxStar
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
 
-	inst := &instance.Instance{Title: "cleanup-worktree-test"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-worktree-test"})
 	inst.SetGitWorktree(wt) // also sets started=true — see SetGitWorktree's doc comment
 
 	err = sessioncreate.CleanupPartialCreation(inst, false)
@@ -596,7 +597,7 @@ func TestCleanupPartialCreation_should_BeIdempotent_When_CalledTwice(t *testing.
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
 
-	inst := &instance.Instance{Title: "cleanup-idempotent-test"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-idempotent-test"})
 	inst.SetGitWorktree(wt)
 
 	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, false))
@@ -629,7 +630,7 @@ func TestCleanupPartialCreation_should_NotDeleteWorktree_When_ItLooksAliveDespit
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
 
-	inst := &instance.Instance{Title: "cleanup-alive-worktree-test", Status: domain.Stopped}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-alive-worktree-test", Status: domain.Stopped})
 	inst.SetGitWorktree(wt) // sets started=true as a side effect -- see its doc comment
 	inst.RecoverFromStopped()
 	require.False(t, inst.Started(), "test setup must reproduce Started()==false with a live worktree still attached")
@@ -650,7 +651,7 @@ func TestCleanupPartialCreation_should_NotDeleteWorktree_When_ItLooksAliveDespit
 func TestCleanupPartialCreation_should_NotKillTmuxSession_When_ItLooksAliveDespiteNotStartedStatus(t *testing.T) {
 	t.Parallel()
 
-	inst := &instance.Instance{Title: "cleanup-alive-tmux-test", Status: domain.Stopped, Program: "bash"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-alive-tmux-test", Status: domain.Stopped, Program: "bash"})
 	sess := tmux.NewTmuxSessionWithPrefix(inst.Title, inst.Program, "ssq-cleanup-alive-tmux-test-")
 	require.NoError(t, sess.Start(t.TempDir()))
 	t.Cleanup(func() { _ = sess.Close() })
@@ -680,7 +681,7 @@ func TestCleanupPartialCreation_should_NotKillTmuxSession_When_ItLooksAliveDespi
 func TestCleanupPartialCreation_should_StopSessionDriver_When_NotStarted(t *testing.T) {
 	t.Parallel()
 
-	inst := &instance.Instance{Title: "cleanup-driver-test", Status: domain.Stopped, Program: "bash"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-driver-test", Status: domain.Stopped, Program: "bash"})
 	sess := tmux.NewTmuxSessionWithPrefix(inst.Title, inst.Program, "ssq-cleanup-driver-test-")
 	require.NoError(t, sess.Start(t.TempDir()))
 	t.Cleanup(func() { _ = sess.Close() })
@@ -739,14 +740,14 @@ func TestShutdown_WaitsForDeleteSessionCleanup_LiveInstanceNil(t *testing.T) {
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "no-live-instance",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	baseline := goleak.IgnoreCurrent()
 
@@ -791,14 +792,14 @@ func TestShutdown_WaitsForDeleteSessionCleanup_LiveInstancePresent(t *testing.T)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 
-	testInst := &instance.Instance{
+	testInst := instance.NewWithData(fields.Data{
 		Title:     "live-instance",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(testInst))
 
 	queue := queue.NewReviewQueue()
@@ -981,14 +982,14 @@ func TestDeleteSession_LiveInstance_LogsWarningOnSlowCleanupButStillWaits(t *tes
 	// real Destroy(), however fast, without needing a genuinely slow instance.
 	svc.SetDeleteSessionCleanupTimeout(time.Nanosecond)
 
-	testInst := &instance.Instance{
+	testInst := instance.NewWithData(fields.Data{
 		Title:     "live-instance-slow-cleanup",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(testInst))
 
 	queue := queue.NewReviewQueue()
@@ -1025,14 +1026,14 @@ func TestDeleteSession_StorageDeletedBeforeResponse(t *testing.T) {
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "timing-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	resp, err := svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{
 		Id: "timing-session",
@@ -1072,14 +1073,14 @@ func TestSessionExitedPublisher_PublishesUpdatedEvent(t *testing.T) {
 
 	// Use Status=Paused so FromInstanceData marks the instance as started=true,
 	// matching what the real lifecycle does for an instance that was once Active.
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "thinking-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	// loadInstancesWithWiring wires the exit publisher onto each loaded instance.
 	instances, err := svc.loadInstancesWithWiring()
@@ -1116,14 +1117,14 @@ func TestSessionExitedPublisher_ClearsDetectedStatus(t *testing.T) {
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "thinking-session-2",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	instances, err := svc.loadInstancesWithWiring()
 	require.NoError(t, err)
@@ -1200,7 +1201,7 @@ func TestUpdateSession_TagsUpdate_Replaces(t *testing.T) {
 	t.Cleanup(fix.cleanup)
 
 	// Seed session with existing tags.
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "tagged-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
@@ -1208,7 +1209,7 @@ func TestUpdateSession_TagsUpdate_Replaces(t *testing.T) {
 		Tags:      []string{"old-tag"},
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	err := fix.storage.AddInstance(inst)
 	require.NoError(t, err)
 	// Load back so started=true; required for SaveInstances to persist mutations.
@@ -1733,7 +1734,7 @@ func TestUpdateSession_Pause_NeverStartedActiveInstance_NoOpSuccessNotInternal(t
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "never-started-active",
 		Path:        "/tmp/test",
 		Status:      domain.Active,
@@ -1741,7 +1742,7 @@ func TestUpdateSession_Pause_NeverStartedActiveInstance_NoOpSuccessNotInternal(t
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	paused := sessionv1.SessionStatus_SESSION_STATUS_PAUSED
@@ -1762,7 +1763,7 @@ func TestUpdateSession_Pause_StoppedInstance_ReturnsFailedPrecondition(t *testin
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "stopped-session",
 		Path:        "/tmp/test",
 		Status:      domain.Stopped,
@@ -1770,7 +1771,7 @@ func TestUpdateSession_Pause_StoppedInstance_ReturnsFailedPrecondition(t *testin
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	paused := sessionv1.SessionStatus_SESSION_STATUS_PAUSED
@@ -1794,7 +1795,7 @@ func TestUpdateSession_Pause_PermissionDenied_ReturnsFailedPrecondition(t *testi
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "external-session",
 		Path:        "/tmp/test",
 		Status:      domain.Active,
@@ -1802,7 +1803,7 @@ func TestUpdateSession_Pause_PermissionDenied_ReturnsFailedPrecondition(t *testi
 		Permissions: domain.GetExternalPermissions(false),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	paused := sessionv1.SessionStatus_SESSION_STATUS_PAUSED
@@ -1830,7 +1831,7 @@ func TestUpdateSession_Resume_PermissionDenied_ReturnsFailedPrecondition(t *test
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "external-paused-session",
 		Path:        "/tmp/test",
 		Status:      domain.Paused,
@@ -1838,7 +1839,7 @@ func TestUpdateSession_Resume_PermissionDenied_ReturnsFailedPrecondition(t *test
 		Permissions: domain.GetExternalPermissions(false),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	active := sessionv1.SessionStatus_SESSION_STATUS_ACTIVE
@@ -1861,7 +1862,7 @@ func TestUpdateSession_should_StopSession_When_TargetIsStoppedFromActive(t *test
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "active-session-to-stop",
 		Path:        "/tmp/test",
 		Status:      domain.Active,
@@ -1869,7 +1870,7 @@ func TestUpdateSession_should_StopSession_When_TargetIsStoppedFromActive(t *test
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	stopped := sessionv1.SessionStatus_SESSION_STATUS_STOPPED
@@ -1893,7 +1894,7 @@ func TestUpdateSession_should_ForceStopBrokenWorktree_Only_When_ForceStopSet(t *
 	wtDir := t.TempDir()
 	precious := filepath.Join(wtDir, "precious.txt")
 	require.NoError(t, os.WriteFile(precious, []byte("uncommitted"), 0o644))
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "force-stop-session",
 		Path:        "/tmp/test",
 		Status:      domain.Active,
@@ -1902,7 +1903,7 @@ func TestUpdateSession_should_ForceStopBrokenWorktree_Only_When_ForceStopSet(t *
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(t.TempDir(), wtDir, "force-stop-session", "branch", ""))
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
@@ -1928,10 +1929,10 @@ func TestUpdateSession_should_RejectForceStop_When_StatusIsNotStopped(t *testing
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "force-stop-bad-status", Path: "/tmp/test", Status: domain.Active, Program: "claude",
 		Permissions: domain.GetManagedPermissions(), CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	force := true
@@ -1952,7 +1953,7 @@ func TestUpdateSession_should_RejectStop_When_TransitionIsIllegal(t *testing.T) 
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "restoring-session",
 		Path:        "/tmp/test",
 		Status:      domain.Restoring,
@@ -1960,7 +1961,7 @@ func TestUpdateSession_should_RejectStop_When_TransitionIsIllegal(t *testing.T) 
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	stopped := sessionv1.SessionStatus_SESSION_STATUS_STOPPED
@@ -2006,7 +2007,7 @@ func TestUpdateSession_SteerMessage_NonAutonomousSession_SendsViaSendKeys(t *tes
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "steerable-work-session",
 		Path:        t.TempDir(),
 		Status:      domain.Paused,
@@ -2014,7 +2015,7 @@ func TestUpdateSession_SteerMessage_NonAutonomousSession_SendsViaSendKeys(t *tes
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	if err := inst.Resume(); err != nil {
 		t.Skipf("PTY not available in this environment: %v", err)
 	}
@@ -2044,7 +2045,7 @@ func TestUpdateSession_SteerMessage_NonAutonomousSession_SendKeysFailure_Returns
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "never-started-work-session",
 		Path:        "/tmp/test",
 		Status:      domain.Active,
@@ -2052,7 +2053,7 @@ func TestUpdateSession_SteerMessage_NonAutonomousSession_SendKeysFailure_Returns
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	msg := "focus on the auth module first"
@@ -2085,7 +2086,7 @@ func TestUpdateSession_SteerMessage_AutonomousSession_StillUsesController(t *tes
 
 	ctrl := newRealControllerForTest(t, "autonomous-session", true)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          "autonomous-session",
 		Path:           "/tmp/test",
 		Status:         domain.Active,
@@ -2094,7 +2095,7 @@ func TestUpdateSession_SteerMessage_AutonomousSession_StillUsesController(t *tes
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	inst.SetControllerForTest(ctrl)
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
@@ -2117,7 +2118,7 @@ func TestUpdateSession_SteerMessage_AutonomousNilController_NowReturnsError(t *t
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          "autonomous-no-controller",
 		Path:           "/tmp/test",
 		Status:         domain.Active,
@@ -2126,7 +2127,7 @@ func TestUpdateSession_SteerMessage_AutonomousNilController_NowReturnsError(t *t
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	msg := "focus on the auth module first"
@@ -2235,12 +2236,12 @@ func TestSteerInstance_AutonomousNilController_ReturnsError(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          "autonomous-nil-controller",
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 
 	err := fix.svc.steerInternal(context.Background(), inst, "fix the conflict")
 	require.Error(t, err)
@@ -2264,12 +2265,12 @@ func TestSteerInstance_AutonomousSendCommandImmediateError_ReturnsError(t *testi
 	ctrl, err := claudectl.NewClaudeController(&fakeControllerInstance{title: "autonomous-erroring-controller"})
 	require.NoError(t, err)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          "autonomous-erroring-controller",
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	inst.SetControllerForTest(ctrl)
 
 	steerErr := fix.svc.steerInternal(context.Background(), inst, "fix the conflict")
@@ -2291,12 +2292,12 @@ func TestSteerInstance_AutonomousSendCommandImmediateHangs_TimesOutRatherThanBlo
 
 	ctrl := newRealControllerForTest(t, "autonomous-wedged-controller", false)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:          "autonomous-wedged-controller",
 		AutonomousMode: true,
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
-	}
+	})
 	inst.SetControllerForTest(ctrl)
 
 	type result struct {
@@ -2336,13 +2337,13 @@ func TestSessionService_SessionProgram_ReturnsProgramForLiveInstance(t *testing.
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "program-lookup-session",
 		Program:     "claude",
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	program, ok := fix.svc.SessionProgram("program-lookup-session")
@@ -2386,13 +2387,13 @@ func TestSessionService_IsReadyForSteer_ReturnsFalse_When_StatusManagerNotWired(
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "no-status-manager-session",
 		Program:     "claude",
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	assert.False(t, fix.svc.IsReadyForSteer("no-status-manager-session"))
@@ -2410,13 +2411,13 @@ func TestSessionService_IsReadyForSteer_ReturnsFalse_When_ControllerNotRegistere
 	t.Cleanup(fix.cleanup)
 	fix.svc.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "no-controller-session",
 		Program:     "claude",
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	assert.False(t, fix.svc.IsReadyForSteer("no-controller-session"))
@@ -2537,7 +2538,7 @@ func TestUpdateSession_SteerMessage_ExceedsMaxLength_ReturnsInvalidArgument(t *t
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "steer-too-long-session",
 		Path:        "/tmp/test",
 		Status:      domain.Active,
@@ -2545,7 +2546,7 @@ func TestUpdateSession_SteerMessage_ExceedsMaxLength_ReturnsInvalidArgument(t *t
 		Permissions: domain.GetManagedPermissions(),
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	tooLong := strings.Repeat("a", instance.MaxSteerMessageLength+1)
@@ -2605,7 +2606,7 @@ func TestResumeHibernatedSession_DoesNotTouchOtherSessions(t *testing.T) {
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	hibernated := &instance.Instance{
+	hibernated := instance.NewWithData(fields.Data{
 		Title:     "hibernated-session",
 		UUID:      "dddddddd-0000-0000-0000-000000000004",
 		Path:      "/tmp/test",
@@ -2613,17 +2614,17 @@ func TestResumeHibernatedSession_DoesNotTouchOtherSessions(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(hibernated))
 
-	other := &instance.Instance{
+	other := instance.NewWithData(fields.Data{
 		Title:     "hibernate-sibling-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(other))
 
 	// ResumeFromHibernation dispatches the actual relaunch to a background goroutine
@@ -2684,7 +2685,7 @@ func TestResumeHibernatedSession_WiresProvider(t *testing.T) {
 	svc.SetMCPServerURL(func() string { return "http://localhost:19191/mcp" })
 
 	const sessionUUID = "eeeeeeee-0000-0000-0000-000000000005"
-	hibernated := &instance.Instance{
+	hibernated := instance.NewWithData(fields.Data{
 		Title:     "hibernated-provider-session",
 		UUID:      sessionUUID,
 		Path:      "/tmp/test",
@@ -2693,8 +2694,8 @@ func TestResumeHibernatedSession_WiresProvider(t *testing.T) {
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
 		// MCPServerURL deliberately left empty -- this instance was loaded
-		// raw from storage, never through WireInstanceCallbacks.
-	}
+		// raw from storage, never through WireInstanceCallbacks.,
+	})
 	require.NoError(t, storage.AddInstance(hibernated))
 	// ResumeFromHibernation relaunches on a DIFFERENT Instance object (see
 	// doc comment below), so hibernated.KillSession() here is best-effort at
@@ -2732,7 +2733,7 @@ func TestResumeCrashedSession_TransitionsCrashedToActive(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	const sessionUUID = "cccccccc-0000-0000-0000-000000000003"
-	testInstance := &instance.Instance{
+	testInstance := instance.NewWithData(fields.Data{
 		Title:      "crashed-session",
 		UUID:       sessionUUID,
 		Path:       "/tmp/test",
@@ -2741,7 +2742,7 @@ func TestResumeCrashedSession_TransitionsCrashedToActive(t *testing.T) {
 		Program:    "claude",
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(testInstance))
 
 	// ResumeFromCrash (session/instance_crash.go) dispatches the actual relaunch
@@ -2776,7 +2777,7 @@ func TestResumeCrashedSession_WiresProvider(t *testing.T) {
 	svc.SetMCPServerURL(func() string { return "http://localhost:19192/mcp" })
 
 	const sessionUUID = "ffffffff-0000-0000-0000-000000000006"
-	crashed := &instance.Instance{
+	crashed := instance.NewWithData(fields.Data{
 		Title:      "crashed-provider-session",
 		UUID:       sessionUUID,
 		Path:       "/tmp/test",
@@ -2786,8 +2787,8 @@ func TestResumeCrashedSession_WiresProvider(t *testing.T) {
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
 		// MCPServerURL deliberately left empty -- this instance was loaded
-		// raw from storage, never through WireInstanceCallbacks.
-	}
+		// raw from storage, never through WireInstanceCallbacks.,
+	})
 	require.NoError(t, storage.AddInstance(crashed))
 	// ResumeFromCrash relaunches on a DIFFERENT Instance object than `crashed`
 	// (see doc comment below), so this cleanup is best-effort at most, same
@@ -2824,15 +2825,15 @@ func TestWireCallbacks_WiresMCPServerURLProvider(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 	svc.SetMCPServerURL(func() string { return "http://localhost:19194/mcp" })
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       "wire-callbacks-provider-session",
 		UUID:        "11111111-0000-0000-0000-000000000007",
 		Path:        "/tmp/test",
 		Program:     "claude",
 		SessionType: domain.SessionTypeDirectory, // NewInstance() would default this; this raw literal must too, or setupFirstTimeWorktree's stricter default: (worktree-envvars-hijack Story 3.2.1) now errors on the zero value instead of silently treating it as directory
 		// MCPServerURL deliberately left empty -- exercises the provider
-		// path, not the one-shot-field fallback.
-	}
+		// path, not the one-shot-field fallback.,
+	})
 	t.Cleanup(func() { _ = inst.KillSession() })
 
 	svc.wireCallbacks(inst)
@@ -2935,13 +2936,13 @@ func TestGetSession_FoundByTitle(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "title-session",
 		UUID:    "aaaaaaaa-0000-0000-0000-000000000001",
 		Status:  domain.Active,
 		Program: "claude",
 		Path:    "/tmp/test",
-	}
+	})
 	fix.poller.AddInstance(inst)
 
 	resp, err := fix.svc.GetSession(context.Background(), connect.NewRequest(&sessionv1.GetSessionRequest{
@@ -2960,13 +2961,13 @@ func TestGetSession_FoundByUUID(t *testing.T) {
 	t.Cleanup(fix.cleanup)
 
 	const testUUID = "bbbbbbbb-0000-0000-0000-000000000002"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "uuid-session",
 		UUID:    testUUID,
 		Status:  domain.Active,
 		Program: "claude",
 		Path:    "/tmp/test",
-	}
+	})
 	fix.poller.AddInstance(inst)
 
 	resp, err := fix.svc.GetSession(context.Background(), connect.NewRequest(&sessionv1.GetSessionRequest{
@@ -3006,20 +3007,20 @@ func TestListSessions_ReturnsAllSessions(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	fix.poller.AddInstance(&instance.Instance{
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "session-one",
 		UUID:    "cccccccc-0000-0000-0000-000000000001",
 		Status:  domain.Active,
 		Program: "claude",
 		Path:    "/tmp/test",
-	})
-	fix.poller.AddInstance(&instance.Instance{
+	}))
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "session-two",
 		UUID:    "cccccccc-0000-0000-0000-000000000002",
 		Status:  domain.Paused,
 		Program: "claude",
 		Path:    "/tmp/test",
-	})
+	}))
 
 	resp, err := fix.svc.ListSessions(context.Background(), connect.NewRequest(&sessionv1.ListSessionsRequest{}))
 	require.NoError(t, err)
@@ -3033,20 +3034,20 @@ func TestListSessions_WithStatusFilter(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	fix.poller.AddInstance(&instance.Instance{
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "running-session",
 		UUID:    "dddddddd-0000-0000-0000-000000000001",
 		Status:  domain.Active,
 		Program: "claude",
 		Path:    "/tmp/test",
-	})
-	fix.poller.AddInstance(&instance.Instance{
+	}))
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "paused-session",
 		UUID:    "dddddddd-0000-0000-0000-000000000002",
 		Status:  domain.Paused,
 		Program: "claude",
 		Path:    "/tmp/test",
-	})
+	}))
 
 	filterStatus := sessionv1.SessionStatus_SESSION_STATUS_PAUSED
 	resp, err := fix.svc.ListSessions(context.Background(), connect.NewRequest(&sessionv1.ListSessionsRequest{
@@ -3064,22 +3065,22 @@ func TestListSessions_WithCategoryFilter(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	fix.poller.AddInstance(&instance.Instance{
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{
 		Title:    "backend-session",
 		UUID:     "eeeeeeee-0000-0000-0000-000000000001",
 		Status:   domain.Active,
 		Program:  "claude",
 		Path:     "/tmp/test",
 		Category: "backend",
-	})
-	fix.poller.AddInstance(&instance.Instance{
+	}))
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{
 		Title:    "frontend-session",
 		UUID:     "eeeeeeee-0000-0000-0000-000000000002",
 		Status:   domain.Active,
 		Program:  "claude",
 		Path:     "/tmp/test",
 		Category: "frontend",
-	})
+	}))
 
 	category := "backend"
 	resp, err := fix.svc.ListSessions(context.Background(), connect.NewRequest(&sessionv1.ListSessionsRequest{
@@ -3537,12 +3538,12 @@ func TestCreateSession_RestartFromSessionId_DerivesPathFromSource(t *testing.T) 
 	t.Cleanup(fix.cleanup)
 
 	sourcePath := t.TempDir()
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "restart-source",
 		Path:    sourcePath,
 		Program: "claude",
 		Status:  domain.Paused,
-	}))
+	})))
 
 	resp, err := fix.svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
 		Title:                "restarted-session",
@@ -3565,12 +3566,12 @@ func TestCreateSession_RestartFromSessionId_ExplicitPathWins(t *testing.T) {
 	t.Cleanup(fix.cleanup)
 
 	sourcePath := t.TempDir()
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "restart-source-explicit",
 		Path:    sourcePath,
 		Program: "claude",
 		Status:  domain.Paused,
-	}))
+	})))
 
 	explicitPath := t.TempDir()
 	require.NotEqual(t, sourcePath, explicitPath)
@@ -3619,12 +3620,12 @@ func TestCreateSession_RestartFromSessionId_RejectsStillLiveSourceWithoutConfirm
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	liveSource := &instance.Instance{
+	liveSource := instance.NewWithData(fields.Data{
 		Title:   "restart-source-live",
 		Path:    t.TempDir(),
 		Program: "claude",
 		Status:  domain.Active,
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, liveSource)
 
 	_, err := fix.svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
@@ -3656,12 +3657,12 @@ func TestCreateSession_RestartFromSessionId_ProceedsWhenLiveSourceConfirmed(t *t
 	t.Cleanup(fix.cleanup)
 
 	sourcePath := t.TempDir()
-	liveSource := &instance.Instance{
+	liveSource := instance.NewWithData(fields.Data{
 		Title:   "restart-source-live-confirmed",
 		Path:    sourcePath,
 		Program: "claude",
 		Status:  domain.Active,
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, liveSource)
 
 	resp, err := fix.svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
@@ -3693,7 +3694,7 @@ func TestDeleteSession_CancelsPendingApprovals(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	const sessionUUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
-	testInstance := &instance.Instance{
+	testInstance := instance.NewWithData(fields.Data{
 		Title:     "approval-session",
 		UUID:      sessionUUID,
 		Path:      "/tmp/test",
@@ -3701,7 +3702,7 @@ func TestDeleteSession_CancelsPendingApprovals(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(testInstance))
 
 	// Register a pending approval for this session
@@ -3739,14 +3740,14 @@ func TestDeleteSession_CancelsPendingApprovals_NoApprovalsIsNoop(t *testing.T) {
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "clean-session",
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	// No pending approvals — DeleteSession must still succeed
 	resp, err := svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{
@@ -3923,7 +3924,7 @@ func newRateLimitHiddenTestFixture(t *testing.T, title string) (*SessionService,
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		UUID:      title + "-uuid",
 		Path:      "/tmp/test",
@@ -3932,7 +3933,7 @@ func newRateLimitHiddenTestFixture(t *testing.T, title string) (*SessionService,
 		Hidden:    true,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	installOnGate(eventBus, deliverygate.Entry{UUID: inst.UUID, Title: title, Hidden: true, Kind: deliverygate.KindOther})
 	return svc, eventBus, inst
@@ -3984,7 +3985,7 @@ func TestWireRateLimitCallbacks_StillPublishesSessionUpdated_When_InstanceHidden
 	t.Parallel()
 
 	newHiddenInstance := func(t *testing.T, storage *session.Storage, title string) *instance.Instance {
-		inst := &instance.Instance{
+		inst := instance.NewWithData(fields.Data{
 			Title:     title,
 			UUID:      title + "-uuid",
 			Path:      "/tmp/test",
@@ -3993,7 +3994,7 @@ func TestWireRateLimitCallbacks_StillPublishesSessionUpdated_When_InstanceHidden
 			Hidden:    true,
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
-		}
+		})
 		require.NoError(t, storage.AddInstance(inst))
 		return inst
 	}
@@ -4069,7 +4070,7 @@ func TestWireRateLimitCallbacks_StampsItemIDMetadata_When_BacklogLinkedAndNotHid
 	t.Cleanup(func() { svc.Shutdown() })
 
 	const title = "rl-metadata-test"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		UUID:      title + "-uuid",
 		Path:      "/tmp/test",
@@ -4078,7 +4079,7 @@ func TestWireRateLimitCallbacks_StampsItemIDMetadata_When_BacklogLinkedAndNotHid
 		Hidden:    false,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
@@ -4119,7 +4120,7 @@ func TestOnColdRestoreLostHistory_PublishesNotification(t *testing.T) {
 	t.Cleanup(func() { svc.Shutdown() })
 
 	newInstance := func(title string, hidden bool) *instance.Instance {
-		inst := &instance.Instance{
+		inst := instance.NewWithData(fields.Data{
 			Title:     title,
 			UUID:      title + "-uuid",
 			Path:      "/tmp/test",
@@ -4128,7 +4129,7 @@ func TestOnColdRestoreLostHistory_PublishesNotification(t *testing.T) {
 			Hidden:    hidden,
 			CreatedAt: time.Now(),
 			UpdatedAt: time.Now(),
-		}
+		})
 		require.NoError(t, storage.AddInstance(inst))
 		return inst
 	}
@@ -4160,7 +4161,7 @@ func TestColdRestoreOutcomeListener_FiltersOnReason(t *testing.T) {
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "cold-restore-listener",
 		UUID:      "cold-restore-listener-uuid",
 		Path:      "/tmp/test",
@@ -4168,7 +4169,7 @@ func TestColdRestoreOutcomeListener_FiltersOnReason(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
 	listener := &coldRestoreOutcomeListener{svc: svc, inst: inst}
@@ -4448,12 +4449,12 @@ func TestCreateSession_should_ReachActiveViaPipeline(t *testing.T) {
 		wireRegistryForActorSerialization(fix)
 
 		sourcePath := t.TempDir()
-		require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+		require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 			Title:   "epic61-restart-source",
 			Path:    sourcePath,
 			Program: "sh",
 			Status:  domain.Paused,
-		}))
+		})))
 
 		// Phase text is captured via creationPhaseHook (the same test-only seam
 		// TestBackgroundResolutionPipeline_should_PublishProgressPerPhase_When_GithubURLSession
@@ -4758,9 +4759,9 @@ func wireRegistryForActorSerialization(fix *forkTestFixture) {
 // CancelSessionCreation never released the creating instance's entry from
 // the SessionService-wide *registry.Registry (Registry.ForceRelease was only
 // ever called from CreateManagedInstance's own register-then-fail-to-persist
-// rollback path), so every deleted/cancelled session leaked its runActor
-// goroutine (session/actor.go) for the life of the process. Confirmed via
-// `goleak.VerifyNone` reporting exactly one leaked `session.runActor` per
+// rollback path), so every deleted/cancelled session leaked its actor
+// goroutine (record.run in session/instance/internal/record) for the life of the process. Confirmed via
+// `goleak.VerifyNone` reporting exactly one leaked actor goroutine per
 // hammer iteration before the fix (server/services/session_service.go's
 // DeleteSession and CancelSessionCreation now call
 // `s.registry.ForceRelease(...)` once their synchronous/tracked cleanup for
@@ -4953,12 +4954,12 @@ func TestCreateSession_should_PersistCreationProgressUpdatedAt_When_PhaseTransit
 	wireRegistryForActorSerialization(fix)
 
 	sourcePath := t.TempDir()
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "epic11-story114-restart-source",
 		Path:    sourcePath,
 		Program: "sh",
 		Status:  domain.Paused,
-	}))
+	})))
 
 	// Restart mode's first two phases ("Resolving defaults...", "Setting up
 	// worktree...") both run, and are both persisted via setPhase's

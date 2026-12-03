@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -49,7 +50,7 @@ func TestReviewQueue_UncommittedChangesDetection(t *testing.T) {
 
 	// Create test instance with worktree
 	now := time.Now()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:       "test-uncommitted-changes",
 		Path:        repoPath,
 		Branch:      branchName,
@@ -57,7 +58,7 @@ func TestReviewQueue_UncommittedChangesDetection(t *testing.T) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 		ReviewState: domain.ReviewState{LastMeaningfulOutput: now},
-	}).WithWorktreeForTest(worktree)
+	})).WithWorktreeForTest(worktree)
 	inst.MarkStarted()
 
 	// Create review queue infrastructure
@@ -223,7 +224,7 @@ func TestReviewQueue_UncommittedChanges_NoWorktree(t *testing.T) {
 	t.Parallel()
 	// Create test instance WITHOUT worktree (directory session)
 	now := time.Now()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:       "test-no-worktree",
 		Path:        "/tmp/test-path",
 		Branch:      "",
@@ -231,7 +232,7 @@ func TestReviewQueue_UncommittedChanges_NoWorktree(t *testing.T) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 		ReviewState: domain.ReviewState{LastMeaningfulOutput: now},
-	}).WithWorktreeForTest(nil)
+	})).WithWorktreeForTest(nil)
 	inst.MarkStarted()
 
 	// Create review queue infrastructure
@@ -287,7 +288,7 @@ func TestReviewQueue_UncommittedChanges_Integration(t *testing.T) {
 
 	// Create instance
 	now := time.Now()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:       "integration-test",
 		Path:        repoPath,
 		Branch:      branchName,
@@ -295,7 +296,7 @@ func TestReviewQueue_UncommittedChanges_Integration(t *testing.T) {
 		CreatedAt:   now,
 		UpdatedAt:   now,
 		ReviewState: domain.ReviewState{LastMeaningfulOutput: now},
-	}).WithWorktreeForTest(worktree)
+	})).WithWorktreeForTest(worktree)
 	inst.MarkStarted()
 
 	// Create review queue with poller

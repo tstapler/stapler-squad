@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -121,11 +122,11 @@ func newCharFixture(t *testing.T, title string, role string, itemStatus domain.B
 	t.Cleanup(func() { svc.Shutdown() })
 	svc.SetLifecycleContext(ctx)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.AutonomousSvc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 	ch, _ := bus.Subscribe(ctx)

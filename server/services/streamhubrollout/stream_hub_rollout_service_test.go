@@ -11,6 +11,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -92,7 +93,7 @@ func TestSetStreamHubSessionOverride_SetsAndClears(t *testing.T) {
 // including a non-default TmuxPrefix, which the no-instance fallback path
 // alone cannot get right.
 func TestSetStreamHubSessionOverride_HonorsCustomTmuxPrefix(t *testing.T) {
-	inst := &instance.Instance{Title: "my-session", TmuxPrefix: "custom_"}
+	inst := instance.NewWithData(fields.Data{Title: "my-session", TmuxPrefix: "custom_"})
 	s := NewStreamHubRolloutService(nil)
 	svctest.WithIsolatedStateDir(t)
 	s.findInstance = func(title string) *instance.Instance {

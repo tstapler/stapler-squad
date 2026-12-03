@@ -245,10 +245,10 @@ func TestBacklogReviewLink_ShouldKeyOnNewestDurableItemSessionRoleReviewAndEnded
 	e.linkRow(both.inst, instance.SessionRoleDiagnose)
 	assert.False(t, resolve(both))
 
-	// A tag edit in the same request never changes eligibility.
+	// A client cannot add the reserved tag, and the refusal changes nothing.
 	tags := []string{"backlog:review", "x"}
 	_, err := e.fix.svc.UpdateSession(e.localCtx(), connect.NewRequest(&sessionv1.UpdateSessionRequest{Id: untagged.inst.Title, Tags: tags}))
-	require.NoError(t, err)
+	require.Error(t, err)
 	assert.True(t, resolve(untagged))
 }
 

@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Not t.Parallel(): t.Setenv mutates process-global HOME.
@@ -18,10 +20,10 @@ func postExportInstance(t *testing.T) (*instance.Instance, *int) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	calls := 0
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title: "ported",
 		Path:  "/home/test/proj",
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "uuid-1"})
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "uuid-1"})
 	inst.SetClaudeSessionIDSavedCallback(func() { calls++ })
 	return inst, &calls
 }

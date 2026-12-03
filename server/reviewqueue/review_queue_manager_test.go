@@ -12,6 +12,7 @@ import (
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -22,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil"
@@ -44,7 +46,7 @@ func TestOnControllerStatusChange_NilContextBeforeStart_DoesNotPanic(t *testing.
 	// rqm.ctx is intentionally nil here — Start() is never called.
 
 	require.NotPanics(t, func() {
-		rqm.OnControllerStatusChange(&instance.Instance{Title: "never-started"}, detection.DetectedStatus(0))
+		rqm.OnControllerStatusChange(instance.NewWithData(fields.Data{Title: "never-started"}), detection.DetectedStatus(0))
 	})
 
 	// OnControllerStatusChange dispatches to a background goroutine; give it a moment to
@@ -779,10 +781,10 @@ func TestOnItemAdded_NotificationUsesStableID(t *testing.T) {
 
 	const sessionTitle = "stelekit"
 	const sessionUUID = "aaaabbbb-1111-2222-3333-ffffffffffff"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: sessionTitle,
 		UUID:  sessionUUID,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -947,7 +949,7 @@ func TestMaybeAutoCreatePR_RunsOneShot_When_AutoCreatePREnabled(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1008,7 +1010,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_AutoCreatePRDisabled(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1056,7 +1058,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_SessionNotBacklogLinked(t *testing.T
 
 	const sessionTitle = "ad-hoc-session"
 	const sessionUUID = "eeee1111-2222-3333-4444-555566667777"
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 	// Deliberately no CreateBacklogItem / CreateItemSession call.
 
@@ -1101,7 +1103,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_PRAlreadyExists(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID, GitHubPRURL: "https://github.com/acme/widgets/pull/1"}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID, GitHubPRURL: "https://github.com/acme/widgets/pull/1"})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1145,7 +1147,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_ReasonNotTaskComplete(t *testing.T) 
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1197,7 +1199,7 @@ func TestMaybeAutoCreatePR_TriggersViaOnQueueUpdated_When_ItemChangesReasonWhile
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	// Item first enters the queue for an unrelated reason — exists==false,
@@ -1266,11 +1268,11 @@ func TestOnItemAdded_SuppressesNotification_When_SessionHidden(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "review:153f8eac",
 		UUID:   sessionUUID,
 		Hidden: true,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 	gateBusOn(t, mgr, true, inst)
 
@@ -1327,11 +1329,11 @@ func TestOnItemAdded_SuppressesNotification_When_SessionHidden_ReasonVariants(t 
 				t.Fatalf("CreateItemSession: %v", err)
 			}
 
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:  "review:153f8eac",
 				UUID:   sessionUUID,
 				Hidden: true,
-			}
+			})
 			poller.SetInstances([]*instance.Instance{inst})
 			gateBusOn(t, mgr, true, inst)
 
@@ -1384,11 +1386,11 @@ func TestOnItemAdded_PublishesNotification_When_SessionNotHidden_EvenIfBacklogLi
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  sessionTitle,
 		UUID:   sessionUUID,
 		Hidden: false,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -1466,11 +1468,11 @@ func TestOnItemAdded_PublishesNotification_When_SessionHidden_AndReasonIsErrorSt
 				t.Fatalf("CreateItemSession: %v", err)
 			}
 
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:  "review:hidden-problem",
 				UUID:   sessionUUID,
 				Hidden: true,
-			}
+			})
 			poller.SetInstances([]*instance.Instance{inst})
 			gateBusOn(t, mgr, true, inst)
 
@@ -1725,7 +1727,7 @@ func TestReviewQueue_ShouldNeverEmitRoutineReasonsForHidden_WhenPollerSkipAndDet
 			bus.SetPublishFilter(gate.PublishFilter())
 			mgr := NewReactiveQueueManager(queue, poller, bus, statusMgr, storage)
 
-			hidden := &instance.Instance{Title: "review:lg08", UUID: "lg08-uuid", Status: domain.Active, Hidden: true}
+			hidden := instance.NewWithData(fields.Data{Title: "review:lg08", UUID: "lg08-uuid", Status: domain.Active, Hidden: true})
 			poller.SetInstances([]*instance.Instance{hidden})
 			gate.SeedFromInstances([]*instance.Instance{hidden})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1800,7 +1802,7 @@ func TestAutoCreate_ShouldShortCircuitOnlyOnOpenPROnCurrentBranch(t *testing.T) 
 			_, err = storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: "work"})
 			require.NoError(t, err)
 
-			inst := &instance.Instance{Title: "multi-pr-session", UUID: sessionUUID, Branch: "feat-b", GitHubOwner: "acme", GitHubRepo: "widgets"}
+			inst := instance.NewWithData(fields.Data{Title: "multi-pr-session", UUID: sessionUUID, Branch: "feat-b", GitHubOwner: "acme", GitHubRepo: "widgets"})
 			ref, err := domain.NewPRRef("", "acme", "widgets", 11)
 			require.NoError(t, err)
 			require.NoError(t, inst.AttachPR(ref, domain.AttachSourceBranchDiscovery,
@@ -1851,8 +1853,10 @@ func autoCreatePRSessionWithOpenPR(t *testing.T, gitInit bool, sessionUUID strin
 	}
 	ref, err := domain.NewPRRef("", "acme", "widgets", 1)
 	require.NoError(t, err)
-	inst := &instance.Instance{Title: "empty-branch", UUID: sessionUUID, Path: dir, HasPRLinks: true,
-		PRs: []domain.PRView{{Ref: ref, State: domain.PRStateOpen, HeadBranch: "feature-x", SessionUUID: sessionUUID}}}
+	inst := instance.NewWithData(fields.Data{
+		Title: "empty-branch", UUID: sessionUUID, Path: dir, HasPRLinks: true,
+		PRs: []domain.PRView{{Ref: ref, State: domain.PRStateOpen, HeadBranch: "feature-x", SessionUUID: sessionUUID}},
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 	return mgr, fake, &queuepkg.ReviewItem{SessionID: "empty-branch", SessionName: "empty-branch", Reason: queuepkg.ReasonTaskComplete, Priority: queuepkg.PriorityLow, DetectedAt: time.Now()}
 }

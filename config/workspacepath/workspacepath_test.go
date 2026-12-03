@@ -150,3 +150,31 @@ func TestIsTestMode_ShouldDetectBazelTest_WhenArgvHasNoDotTest(t *testing.T) {
 		t.Fatal("IsTestMode() = false under Bazel's TEST_TMPDIR/TEST_SRCDIR")
 	}
 }
+
+// A preference is judged by where it really leads, so a link swapped in under the
+// state directory after a switch does not redirect the next boot.
+func TestPreferredWorkspaceDir_ShouldRefuseALinkLeadingOutOfTheStateDir(t *testing.T) {
+	baseDir := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(baseDir, "workspaces-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PreferredWorkspaceFile(baseDir), []byte(link), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := PreferredWorkspaceDir(baseDir); ok {
+		t.Errorf("PreferredWorkspaceDir = %q, want it refused", got)
+	}
+
+	inside := filepath.Join(baseDir, "ws")
+	if err := os.Mkdir(inside, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PreferredWorkspaceFile(baseDir), []byte(inside), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := PreferredWorkspaceDir(baseDir); !ok || got != inside {
+		t.Errorf("PreferredWorkspaceDir = %q, %v; want %q", got, ok, inside)
+	}
+}

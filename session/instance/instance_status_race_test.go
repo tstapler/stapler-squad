@@ -8,7 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // The flag below orders the two goroutines in real time without giving the race detector a
@@ -31,8 +33,8 @@ func awaitUnseen(flag *bool) bool {
 // loadStatus: with the mirror's atomic store after the write, the detector was observed to stop
 // reporting an unlocked read in the mid-start test.
 func writeStatusUnderMu(i *Instance, status domain.Status) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	i.Status = status
 }
 
@@ -52,7 +54,7 @@ func (p hookedAttachPM) RestoreWithWorkDir(string) error {
 // with no actor.
 func TestInstanceStart_should_ReadStatusUnderLock_When_StatusWrittenMidStart(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "status-write-mid-start", Status: domain.Creating, Path: t.TempDir()}
+	inst := NewWithData(fields.Data{Title: "status-write-mid-start", Status: domain.Creating, Path: t.TempDir()})
 	var written bool
 	attaching := make(chan struct{})
 	inst.processManager = hookedAttachPM{hook: func() {
@@ -85,9 +87,9 @@ func (idleIOPM) SendInputViaControlMode(context.Context, []byte) error { return 
 // StopController holds i.mu across a controller join; typing and polling must not wait for it.
 func TestInstanceIOGates_should_NotBlock_When_MuIsWriteHeld(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "io-gates", Status: domain.Active, Path: t.TempDir(), IsManaged: true}
+	inst := NewWithData(fields.Data{Title: "io-gates", Status: domain.Active, Path: t.TempDir(), IsManaged: true})
 	inst.processManager = idleIOPM{}
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	gates := map[string]func(){
 		"HasUpdated":                 func() { inst.HasUpdated() },
@@ -105,8 +107,8 @@ func TestInstanceIOGates_should_NotBlock_When_MuIsWriteHeld(t *testing.T) {
 		"RepoName":                   func() { _, _ = inst.RepoName() },
 	}
 
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
+	inst.mu().Lock()
+	defer inst.mu().Unlock()
 	for name, gate := range gates {
 		done := make(chan struct{})
 		go func() {
@@ -127,7 +129,7 @@ func TestTransitionIf_should_LoadAndPublishTarget_When_TransitionRefused(t *test
 	for name, loadOnError := range map[string]bool{"load": true, "keep": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "transition-if-" + name, Status: domain.Creating, Path: t.TempDir()}
+			inst := NewWithData(fields.Data{Title: "transition-if-" + name, Status: domain.Creating, Path: t.TempDir()})
 			FinishInstanceConstruction(inst)
 			want := domain.Creating
 			if loadOnError {
@@ -179,10 +181,10 @@ func TestInstanceStatusReaders_should_NotRace_When_StatusWrittenOutsideTheReader
 	for name, tc := range readers {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "status-reader-" + name, Status: domain.Creating, Path: t.TempDir(), IsManaged: true}
+			inst := NewWithData(fields.Data{Title: "status-reader-" + name, Status: domain.Creating, Path: t.TempDir(), IsManaged: true})
 			inst.Permissions.CanPause = true
 			inst.processManager = hotRestorablePM{}
-			inst.started.Store(true)
+			inst.started().Store(true)
 			var written bool
 			done := make(chan struct{})
 			go func() {

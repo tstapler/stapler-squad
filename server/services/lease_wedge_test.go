@@ -15,12 +15,13 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func wedgeTarget(t *testing.T, uuid string) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{Title: "review:" + uuid, UUID: uuid, Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: "review:" + uuid, UUID: uuid, Hidden: true})
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	return inst
 }

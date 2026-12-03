@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // T-CR-02 and T-CR-03: the crash FAILURE reaches history, push and the watcher
@@ -31,7 +32,7 @@ func TestCrashNotification_ShouldDeliverOneHistoryRowAndOnePush_WhenHiddenGateOn
 	env.bus.Publish(&events.Event{
 		Type: events.EventSessionUpdated,
 		// The instance is Hidden: the gate (not a check in the push builder) drops it.
-		Session:       &instance.Instance{ID: "id-h", UUID: "u-h", Title: hiddenTitle, Status: domain.Stopped, Hidden: true},
+		Session:       instance.NewWithData(fields.Data{ID: "id-h", UUID: "u-h", Title: hiddenTitle, Status: domain.Stopped, Hidden: true}),
 		UpdatedFields: []string{events.FieldStatus},
 	})
 	env.bus.Publish(notifEvent(visibleTitle, sessionv1.NotificationType_NOTIFICATION_TYPE_INFO, sentinelID))

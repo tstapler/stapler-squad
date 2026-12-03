@@ -32,7 +32,7 @@ func (i *Instance) wiredManager() proccontract.ProcessManager {
 	return i.processManager
 }
 
-func (h paneHost) Started() bool       { return h.i.started.Load() }
+func (h paneHost) Started() bool       { return h.i.started().Load() }
 func (h paneHost) Gate() domain.Status { return h.i.gateStatus() }
 func (h paneHost) Title() string       { return h.i.Snapshot().Title }
 func (h paneHost) UUID() string        { return h.i.Snapshot().UUID }

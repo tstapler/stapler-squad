@@ -10,11 +10,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // NewStartedInstanceForTest returns an Instance that reports itself started and
@@ -24,9 +26,9 @@ import (
 // Instance is otherwise zero-valued, so only terminal I/O methods are safe.
 func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: title}
+	inst := NewWithData(fields.Data{Title: title})
 	inst.processManager = pm
-	inst.started.Store(true)
+	inst.started().Store(true)
 	return inst
 }
 
@@ -34,7 +36,7 @@ func NewStartedInstanceForTest(tb testing.TB, title string, pm proccontract.Proc
 // fixed: program, alt-screen state, and a registered status controller reporting status.
 func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive bool, status detection.DetectedStatus) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive}
+	inst := NewWithData(fields.Data{Title: tb.Name(), Program: program, AltScreenActive: altScreenActive})
 	src := pisession.NewPiStatusSource(inst.Title, nil)
 	src.SetStatusForTest(status)
 	mgr := statusmgr.NewInstanceStatusManager()
@@ -47,7 +49,7 @@ func NewScrollGateInstanceForTest(tb testing.TB, program string, altScreenActive
 // status controller, so AppScrollGate reports ScrollGateNoActiveController.
 func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: tb.Name(), Program: program, AltScreenActive: true}
+	inst := NewWithData(fields.Data{Title: tb.Name(), Program: program, AltScreenActive: true})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 	return inst
 }
@@ -56,7 +58,7 @@ func NewScrollGateInstanceWithoutControllerForTest(tb testing.TB, program string
 // Start() has not run (a boot-loaded record awaiting its first lazy restore).
 func NewUnstartedActiveInstanceForTest(tb testing.TB, title string, pm proccontract.ProcessManager) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: title}
+	inst := NewWithData(fields.Data{Title: title})
 	inst.processManager = pm
 	SetStatusForTest(tb, inst, domain.Active, nil)
 	return inst
@@ -77,20 +79,20 @@ func HoldHibernationTeardownForTest(tb testing.TB, inst *Instance) func() {
 // retry) on a zero-valued Instance. archivedAt, when non-nil, also marks it archived.
 func SetStatusForTest(tb testing.TB, inst *Instance, status domain.Status, archivedAt *time.Time) {
 	tb.Helper()
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
+	inst.mu().Lock()
+	defer inst.mu().Unlock()
 	inst.loadStatus(status)
 	inst.ArchivedAt = archivedAt
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst.snapshot().Store(BuildSnapshot(inst))
 }
 
 // SetHiddenForTest flips inst's Hidden flag and republishes its snapshot.
 func SetHiddenForTest(tb testing.TB, inst *Instance, hidden bool) {
 	tb.Helper()
-	inst.mu.Lock()
-	defer inst.mu.Unlock()
+	inst.mu().Lock()
+	defer inst.mu().Unlock()
 	inst.Hidden = hidden
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst.snapshot().Store(BuildSnapshot(inst))
 }
 
 // hotRestorablePM is a live backing process whose attach succeeds; the embedded nil
@@ -114,7 +116,7 @@ func (hotRestorablePM) GetCurrentWorkingDirectory() (string, error) { return "/t
 // HotRestoreCleared from outside this package.
 func NewHotRestorableInstanceForTest(tb testing.TB, title string, status domain.Status) *Instance {
 	tb.Helper()
-	inst := &Instance{Title: title, Status: status, Path: tb.TempDir()}
+	inst := NewWithData(fields.Data{Title: title, Status: status, Path: tb.TempDir()})
 	inst.processManager = hotRestorablePM{}
 	return inst
 }
@@ -122,15 +124,15 @@ func NewHotRestorableInstanceForTest(tb testing.TB, title string, status domain.
 // NewPausedTestInstance returns a minimal Paused, started Instance ready for Storage.AddInstance, for tests of
 // packages that sit above session (and cannot set the unexported started flag themselves).
 func NewPausedTestInstance(title string) *Instance {
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 	return inst
 }
 
@@ -152,7 +154,7 @@ func (i *Instance) WithProcessManagerForTest(pm proccontract.ProcessManager) *In
 func (i *Instance) ProcessManagerForTest() proccontract.ProcessManager { return i.processManager }
 
 // SetStartedForTest sets the started flag; MarkStarted covers the true case.
-func (i *Instance) SetStartedForTest(v bool) { i.started.Store(v) }
+func (i *Instance) SetStartedForTest(v bool) { i.started().Store(v) }
 
 // WithReviewQueueForTest sets the review queue and returns i, for seeding a struct literal inline.
 func (i *Instance) WithReviewQueueForTest(q *queue.ReviewQueue) *Instance {
@@ -162,7 +164,7 @@ func (i *Instance) WithReviewQueueForTest(q *queue.ReviewQueue) *Instance {
 
 // WithWorktreeForTest sets the git worktree (nil for a directory session) and returns i, for seeding a struct literal inline.
 func (i *Instance) WithWorktreeForTest(w *git.GitWorktree) *Instance {
-	i.gitManager.Worktree = w
+	i.gitManager.SetWorktree(w)
 	return i
 }
 
@@ -194,11 +196,11 @@ func (i *Instance) UpdateProcessManagerForRestartForTest(migrating bool, backend
 // MutateForTest runs fn under i.mu and republishes the snapshot, so a test can edit exported fields
 // the way an actor setter would without reaching the unexported lock and snapshot.
 func (i *Instance) MutateForTest(fn func(*Instance)) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	fn(i)
 	i.loadStatus(i.Status) // fn may have assigned Status directly
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // RecoverFromStaleResumeForTest runs the stale-resume recovery a failed resume exit triggers.
@@ -218,10 +220,10 @@ func (i *Instance) WireTmuxSessionForTest(command launchcmd.LaunchCommand) {
 func (i *Instance) InitTmuxSessionForTest() { i.initTmuxSession() }
 
 // InitTagManagerForTest attaches the tag manager NewInstance would have installed.
-func (i *Instance) InitTagManagerForTest() { i.tagManager = NewTagManager(&i.Tags) }
+func (i *Instance) InitTagManagerForTest() { i.tagManager = tagging.NewManager(&i.Tags) }
 
 // SetPRPersistPendingForTest marks a PR set change as awaiting the next full save.
-func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prPersistPending.Store(v) }
+func (i *Instance) SetPRPersistPendingForTest(v bool) { i.prState.SetPersistPendingForTest(v) }
 
 // SetDestroyedForTest sets the destroyed flag without running Destroy.
 func (i *Instance) SetDestroyedForTest(v bool) { i.destroyed.Store(v) }
@@ -237,19 +239,19 @@ func (i *Instance) HoldPMLockForTest() (release func()) {
 
 // InstanceLockFreeForTest reports whether i.mu can be taken right now.
 func (i *Instance) InstanceLockFreeForTest() bool {
-	if i.mu.TryLock() {
-		i.mu.Unlock()
+	if i.mu().TryLock() {
+		i.mu().Unlock()
 		return true
 	}
 	return false
 }
 
 // ContextErrForTest returns the actor context's error, non-nil once the actor was stopped.
-func (l *LiveInstance) ContextErrForTest() error { return l.ctx.Err() }
+func (l *LiveInstance) ContextErrForTest() error { return l.mb.Err() }
 
 // PublishSnapshotForTest republishes the snapshot without taking i.mu, for a test that edits fields
 // before the instance is shared.
-func (i *Instance) PublishSnapshotForTest() { i.snapshot.Store(BuildSnapshot(i)) }
+func (i *Instance) PublishSnapshotForTest() { i.snapshot().Store(BuildSnapshot(i)) }
 
 // PMForTest calls the lock-taking pm() accessor, so a test can observe pmMu contention.
 func (i *Instance) PMForTest() proccontract.ProcessManager { return i.pm() }
@@ -270,7 +272,9 @@ func (i *Instance) StartHotAttachForTest() error { return i.startHotAttach() }
 func (i *Instance) HotAttachingForTest() bool { return i.hotAttaching.Load() }
 
 // ResolvePRForTest resolves ref (nil for the active PR) the way the PR actions do.
-func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) { return i.resolvePR(ref) }
+func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) {
+	return i.PRTracker().ResolveTarget(ref)
+}
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
-func (l *LiveInstance) CancelForTest() { l.cancel() }
+func (l *LiveInstance) CancelForTest() { l.mb.Cancel() }

@@ -14,12 +14,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func addHiddenInstance(fix *forkTestFixture, title, uuid string, status domain.Status) {
-	fix.poller.AddInstance(&instance.Instance{
-		Title: title, UUID: uuid, Status: status, Program: "claude", Path: "/tmp/test", Hidden: true,
-	})
+	fix.poller.AddInstance(instance.NewWithData(fields.Data{Title: title, UUID: uuid, Status: status, Program: "claude", Path: "/tmp/test", Hidden: true}))
 }
 
 func outcomesByTitle(resp *sessionv1.ListSessionsResponse) map[string]string {

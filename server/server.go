@@ -1077,7 +1077,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
 	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
 	// Wire the domain age checker (enabled by default) for newly-registered domain escalation
-	approvalHandler.SetDomainChecker(domainage.NewDomainAgeChecker(true))
+	// Shared with the PreToolUse IPC classifier so one cache serves both hooks.
+	domainChecker := domainage.NewDomainAgeChecker(true)
+	approvalHandler.SetDomainChecker(domainChecker)
+	srv.hookIPC.setDomainChecker(domainChecker, deps.SessionService)
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.
@@ -1456,10 +1459,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.mux.HandleFunc("/api/files/raw", fileSvc.ServeFileRaw)
 	log.Info("Registered raw file download handler at /api/files/raw")
 
-	// Local file browser — serves arbitrary local filesystem paths.
+	// Local file browser and path pickers, bounded by browsePolicy.
 	// Auth is provided by the existing middleware chain:
 	// local HTTP = no auth; remote HTTPS = WebAuthn required.
-	localFileSvc := searchrpc.NewLocalFileService()
+	browsePolicy := newBrowsePolicy(cfg, liveInstances(deps))
+	deps.SessionService.SetBrowsePolicy(browsePolicy)
+	localFileSvc := searchrpc.NewLocalFileService(browsePolicy)
 	srv.mux.HandleFunc("/api/local/files/list", localFileSvc.ListLocalDirectory)
 	srv.mux.Handle("/api/local/serve/", http.StripPrefix("/api/local/serve", http.HandlerFunc(localFileSvc.ServeLocalFile)))
 	log.Info("Registered local file browser at /api/local/files/list and /api/local/serve/")

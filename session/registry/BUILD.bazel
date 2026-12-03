@@ -10,6 +10,7 @@ go_library(
         "//log",
         "//session/domain",
         "//session/instance",
+        "//session/prset",
         "//session/shells",
     ],
 )
@@ -31,6 +32,7 @@ go_test(
     deps = [
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//session/internal/sessiontest",
         "//session/shells",
         "@com_github_stretchr_testify//assert",

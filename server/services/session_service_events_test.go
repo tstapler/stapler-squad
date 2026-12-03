@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 const failureType = int32(sessionv1.NotificationType_NOTIFICATION_TYPE_FAILURE)
@@ -92,10 +93,10 @@ func crashedSnap(uuid, title, reason string, at time.Time) *domain.InstanceSnaps
 func TestSessionExitedPublisher_ShouldPublishOneFailureAndOneSessionUpdated_WhenCrashedAndNoneWhenStopped(t *testing.T) {
 	e := newCrashEnv(t, false)
 	storage := e.svc.storage.(*session.Storage)
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "crashy", Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}))
+	})))
 	instances, err := e.svc.loadInstancesWithWiring()
 	require.NoError(t, err)
 	require.Len(t, instances, 1)
@@ -140,10 +141,10 @@ func TestSessionExitedPublisher_ShouldPublishOneFailureAndOneSessionUpdated_When
 func TestSessionExitedPublisher_ShouldPublishOnlyWhenSnapshotStatusCrashed_WhenExitedEventFromAnotherSource(t *testing.T) {
 	e := newCrashEnv(t, false)
 	storage := e.svc.storage.(*session.Storage)
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "other-exit", Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}))
+	})))
 	instances, err := e.svc.loadInstancesWithWiring()
 	require.NoError(t, err)
 	inst := instances[0]
@@ -259,10 +260,10 @@ func TestCrashCoalescing_ShouldCountHiddenAndVisibleInOneLimiter_WhenMixedCrashe
 func TestSessionExitedPublisher_ShouldReadStatusViaSnapshot_WhenInstanceMutatedConcurrently(t *testing.T) {
 	e := newCrashEnv(t, false)
 	storage := e.svc.storage.(*session.Storage)
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "racy-exit", Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}))
+	})))
 	instances, err := e.svc.loadInstancesWithWiring()
 	require.NoError(t, err)
 	require.Len(t, instances, 1)

@@ -32,7 +32,7 @@ type Input struct {
 	Prompt    string
 
 	// ResumeSessionID resumes a claude, opencode, agy or gemini conversation;
-	// PiSessionID resumes a pi one.
+	// PiSessionID is pi's session ID (passed as --session-id: opened if it exists, created if not).
 	ResumeSessionID string
 	PiSessionID     string
 

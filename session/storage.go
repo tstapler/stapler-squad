@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
@@ -177,7 +178,7 @@ func (s *Storage) saveInstancesToRepo(instances []*instance.Instance) error {
 // persist lock across snapshotting and writing so a concurrent AttachPR persist
 // (which snapshots under the same lock) cannot land an older mirror after this save.
 func (s *Storage) saveInstanceToRepo(ctx context.Context, inst *instance.Instance) {
-	unlockPR := inst.LockPRPersist()
+	unlockPR := inst.PRTracker().LockPersist()
 	defer unlockPR()
 	data := inst.ToInstanceData()
 	log.Debug("SaveInstances: converting instance",
@@ -192,7 +193,7 @@ func (s *Storage) saveInstanceToRepo(ctx context.Context, inst *instance.Instanc
 				return false
 			}
 		}
-		inst.MarkPRPersisted()
+		inst.PRTracker().MarkPersisted()
 		return true
 	})
 }
@@ -223,7 +224,7 @@ func (s *Storage) LoadInstances() ([]*instance.Instance, error) {
 		// Inject shell repository so shell operations can persist to the DB.
 		inst.Shells().SetShellRepository(s.Repo)
 		inst.SetInitialPromptRepository(s.Repo)
-		inst.SetPRPersister(s)
+		inst.PRTracker().SetPersister(s)
 		instances = append(instances, inst)
 	}
 
@@ -293,13 +294,13 @@ func (s *Storage) applyBulkArtifacts(instances []*instance.Instance) {
 		return
 	}
 	for _, inst := range instances {
-		raw := allArtifacts[inst.Title]
+		raw := allArtifacts[inst.Snapshot().Title]
 		if raw == "" {
 			continue
 		}
 		var blob domain.SessionArtifactsBlob
 		if err := json.Unmarshal([]byte(raw), &blob); err == nil {
-			inst.Artifacts = &blob
+			inst.SetArtifacts(&blob)
 		}
 	}
 }
@@ -556,7 +557,7 @@ func (s *Storage) AddInstance(instance *instance.Instance) error {
 	// Inject shell repository so shell operations can persist to the DB.
 	instance.Shells().SetShellRepository(s.Repo)
 	instance.SetInitialPromptRepository(s.Repo)
-	instance.SetPRPersister(s)
+	instance.PRTracker().SetPersister(s)
 	return nil
 }
 
@@ -619,6 +620,12 @@ func (s *Storage) UpdateInstanceTimestampsOnly(title string, lastTerminalUpdate,
 		return s.Repo.UpdateLastViewed(context.Background(), title, lastViewed)
 	}
 	return nil
+}
+
+// UpdateInstancePiSession persists a resumable pi session for the session with this UUID. It
+// only updates an existing row, so it is safe against a concurrent rename or delete.
+func (s *Storage) UpdateInstancePiSession(sessionUUID string, pi domain.PiSessionData) error {
+	return s.Repo.UpdatePiSession(context.Background(), sessionUUID, pi)
 }
 
 // UpdateInstanceLastAddedToQueue updates ONLY the LastAddedToQueue field for a specific instance.
@@ -690,7 +697,7 @@ func (s *Storage) UpdateInstancePRNumber(title string, prNumber int) error {
 // AttachSessionPR writes one PR link, its state row (insert-if-absent) and the
 // session's legacy mirror columns in a single transaction, keyed by session uuid.
 // See EntRepository.AttachSessionPR for the error contract.
-func (s *Storage) AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror instance.PRMirror) (domain.PRLinkResult, error) {
+func (s *Storage) AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror prset.PRMirror) (domain.PRLinkResult, error) {
 	res, err := s.Repo.AttachSessionPR(ctx, sessionUUID, ref, link, mirror)
 	if err == nil {
 		s.saved.reset() // the row changed behind the save fingerprints
@@ -700,7 +707,7 @@ func (s *Storage) AttachSessionPR(ctx context.Context, sessionUUID string, ref d
 
 // PersistPRMirror writes (or clears) the legacy scalar PR columns of one session.
 func (s *Storage) PersistPRMirror(sessionUUID, url string, number int, terminal bool) error {
-	err := s.Repo.PersistPRMirror(context.Background(), sessionUUID, instance.PRMirror{URL: url, Number: number, Terminal: terminal})
+	err := s.Repo.PersistPRMirror(context.Background(), sessionUUID, prset.PRMirror{URL: url, Number: number, Terminal: terminal})
 	if err == nil {
 		s.saved.reset()
 	}
@@ -768,7 +775,7 @@ func (s *Storage) ClearSessionPRTombstone(ctx context.Context, sessionUUID strin
 }
 
 // ListPRMirrors returns the stored legacy PR columns by session uuid.
-func (s *Storage) ListPRMirrors(ctx context.Context) (map[string]instance.PRMirror, error) {
+func (s *Storage) ListPRMirrors(ctx context.Context) (map[string]prset.PRMirror, error) {
 	return s.Repo.ListPRMirrors(ctx)
 }
 

@@ -9,6 +9,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/scrollfwd"
@@ -100,9 +101,9 @@ func (f *fakeScrollForwardProcessManager) CapturePaneContentWithOptions(startLin
 // callers use (autonomous_driver_test.go).
 func newForwardScrollTestInstance(t *testing.T, fakePM *fakeScrollForwardProcessManager) *Instance {
 	t.Helper()
-	inst := &Instance{Title: t.Name(), Program: "claude", AltScreenActive: true}
+	inst := NewWithData(fields.Data{Title: t.Name(), Program: "claude", AltScreenActive: true})
 	inst.processManager = fakePM
-	inst.started.Store(true)
+	inst.started().Store(true)
 
 	src := pisession.NewPiStatusSource(inst.Title, nil)
 	src.SetStatusForTest(detection.StatusIdle)

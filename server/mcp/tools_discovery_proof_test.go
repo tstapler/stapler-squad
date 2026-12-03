@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 )
 
@@ -22,7 +23,7 @@ func TestGetSession_should_ReportProofPresentWithoutValue(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, launch.MCPProofsDirName), 0o700))
 	require.NoError(t, os.WriteFile(launch.MCPProofFilePath(dir, "with-proof"), []byte(testProofSentinel), 0o600))
 	d := &discoveryHandlers{store: &mcptest.StubStore{Instances: []*instance.Instance{
-		{Title: "with", UUID: "with-proof"}, {Title: "without", UUID: "no-proof"},
+		instance.NewWithData(fields.Data{Title: "with", UUID: "with-proof"}), instance.NewWithData(fields.Data{Title: "without", UUID: "no-proof"}),
 	}}}
 
 	for title, want := range map[string]bool{"with": true, "without": false} {

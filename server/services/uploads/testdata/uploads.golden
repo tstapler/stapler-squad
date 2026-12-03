@@ -236,11 +236,10 @@
   dir  /uploads 750
   file /uploads/<TS>-<RND>-f.bin 600 10485760 448c5a66d3f3
 == session/content/10MB+1
-  status=200 headers=[Content-Type=application/json]
-  body="{\"path\":\"<DIR>/uploads/<TS>-<RND>-f.bin\",\"filename\":\"<TS>-<RND>-f.bin\"}\n"
-  tree(2)
-  dir  /uploads 750
-  file /uploads/<TS>-<RND>-f.bin 600 10485761 00af83c095c7
+  status=413 headers=[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff]
+  body="file too large (max 10 MB)\n"
+  tree(0)
+
 == session/content/10MB+100k
   status=413 headers=[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff]
   body="file too large (max 10 MB)\n"
@@ -386,11 +385,10 @@
   dir  /att 750
   file /att/<TS>-<RND>-evil.png 600 10485760 8d7f4ef1583d
 == backlog/content/10MB+1
-  status=200 headers=[Content-Type=application/json]
-  body="{\"path\":\"<DIR>/att/<TS>-<RND>-evil.png\",\"filename\":\"<TS>-<RND>-evil.png\"}\n"
-  tree(2)
+  status=413 headers=[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff]
+  body="file too large (max 10 MB)\n"
+  tree(1)
   dir  /att 750
-  file /att/<TS>-<RND>-evil.png 600 10485761 a0c05396445f
 == backlog/content/10MB+100k
   status=413 headers=[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff]
   body="file too large (max 10 MB)\n"
@@ -595,8 +593,8 @@
   tree(1)
   dir  /paste 700
 == file/size/body-over-reader-cap
-  status=400 headers=[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff]
-  body="invalid JSON body\n"
+  status=413 headers=[Content-Type=text/plain; charset=utf-8;X-Content-Type-Options=nosniff]
+  body="file exceeds 20 MB limit\n"
   tree(1)
   dir  /paste 700
 == file/mime/0

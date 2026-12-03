@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -24,7 +25,7 @@ import (
 // #1 and #4 from the PR #693 review).
 func TestMarkStartedIfTmuxAlive_should_TransitionCreatingToActiveAndFireEvent_When_StartedIsFalse(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-mark-started-creating", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "test-mark-started-creating", Status: domain.Creating})
 	recorder := &fixturetest.MarkStartedRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
@@ -43,7 +44,7 @@ func TestMarkStartedIfTmuxAlive_should_TransitionCreatingToActiveAndFireEvent_Wh
 // this is genuinely the first time Started() flips true for this run.
 func TestMarkStartedIfTmuxAlive_should_OnlySetStarted_When_AlreadyActive(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-mark-started-active", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "test-mark-started-active", Status: domain.Active})
 	recorder := &fixturetest.MarkStartedRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
@@ -60,8 +61,8 @@ func TestMarkStartedIfTmuxAlive_should_OnlySetStarted_When_AlreadyActive(t *test
 // by the time this is invoked).
 func TestMarkStartedIfTmuxAlive_should_BeNoOp_When_AlreadyStarted(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-mark-started-noop", Status: domain.Active}
-	inst.started.Store(true)
+	inst := NewWithData(fields.Data{Title: "test-mark-started-noop", Status: domain.Active})
+	inst.started().Store(true)
 	recorder := &fixturetest.MarkStartedRecorder{}
 	inst.RegisterLifecycleListener(recorder)
 
@@ -84,7 +85,7 @@ func TestMarkStartedIfTmuxAlive_should_NotOverride_When_StatusIsPausedStoppedOrP
 		status := status
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "test-mark-started-" + status.String(), Status: status}
+			inst := NewWithData(fields.Data{Title: "test-mark-started-" + status.String(), Status: status})
 			recorder := &fixturetest.MarkStartedRecorder{}
 			inst.RegisterLifecycleListener(recorder)
 
@@ -99,7 +100,7 @@ func TestMarkStartedIfTmuxAlive_should_NotOverride_When_StatusIsPausedStoppedOrP
 
 // TestMarkStartedIfTmuxAlive_should_SerializeWithConcurrentStart_When_BothCalledTogether
 // covers BLOCKER finding #2: MarkStartedIfTmuxAlive routes through the same
-// actor mailbox as Start()/startLocked (runActor drains one command at a
+// actor mailbox as Start()/startLocked (the record actor loop drains one command at a
 // time), so the two can never interleave — this call either runs entirely
 // before or entirely after a concurrent Start() on the same instance, never
 // stomping on a Start() left mid-flight. Exercised through a real

@@ -104,7 +104,7 @@ export const HUB_SKIP_REASON = '';
 
 /**
  * Shared `test.beforeEach`/`test.afterEach` pair for every
- * UNSUPPORTED_STREAMING_PATH-only spec in this suite: just toggles the
+ * legacy-streaming-path spec in this suite: just toggles the
  * feature flag for the test's duration. These specs additionally need
  * forceLegacyStreamingPath (per-session, called from the test body once the
  * session's title is known) to actually land on PathLegacyPerConnection,
@@ -121,7 +121,7 @@ export async function soloPathAfterEach({ request }: { request: APIRequestContex
 
 /**
  * Shared `test.beforeEach`/`test.afterEach` pair for every spec in this
- * suite that needs a DELIVERED/AT_TOP/MULTIPLE_VIEWERS outcome. Used to also
+ * suite that needs a hub-path outcome (DELIVERED, AT_TOP, multiple viewers). Used to also
  * skip unless HUB_PATH_ENABLED and seed a rollback-rehearsal gate in
  * config.json -- both dead since commit d0ab13c30 (see HUB_PATH_ENABLED's
  * doc comment): PathHubOwned is the unconditional default now, so this just
@@ -251,6 +251,20 @@ export async function scrollDownOnTerminal(page: Page, detail: SessionDetailPage
 }
 
 /**
+ * Scrolls up once and waits for the tmux-history reply. A silent fallback leaves
+ * no DOM trace, so this log line is the proof the request was answered before a
+ * spec asserts that nothing appeared.
+ */
+export async function scrollUpAwaitingHistoryReply(page: Page, detail: SessionDetailPage): Promise<void> {
+  const reply = page.waitForEvent('console', {
+    predicate: (msg) => msg.text().startsWith('[useTerminalStream] Scrollback metadata:'),
+    timeout: 10000,
+  });
+  await scrollUpOnTerminal(page, detail);
+  await reply;
+}
+
+/**
  * Repeats a scroll-up gesture until `check` passes (bounded `.toPass()`
  * retry, not a fixed sleep — see e2e-test-conventions' no-waitForTimeout
  * rule). Needed because the fixture session's AppScrollGate preconditions
@@ -345,9 +359,8 @@ export interface SecondViewer {
 /**
  * Attaches a second, fully independent browser context to sessionId (the
  * closest Playwright equivalent to a second real tab) and waits for detailA
- * to observe the resulting MULTIPLE_VIEWERS-eligible state (a visible
- * ConnectionCountIndicator) — the shared setup every MULTIPLE_VIEWERS-outcome
- * spec in this suite needs. Caller is responsible for `await contextB.close()`.
+ * to observe it (a visible ConnectionCountIndicator) — the shared setup every
+ * multiple-viewers spec in this suite needs. Caller is responsible for `await contextB.close()`.
  */
 export async function attachSecondViewer(
   browser: Browser,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -93,7 +95,7 @@ func newLiveOccupant(t *testing.T, title, paneCWD string) *instance.Instance {
 // GetEffectiveRootDir resolves to worktreePath, which both pause_session and
 // stop_session would delete.
 func newWorktreeTargetInstance(uuid, worktreePath string) *instance.Instance {
-	inst := &instance.Instance{Title: "guard-target-" + uuid, UUID: uuid, Path: worktreePath, Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "guard-target-" + uuid, UUID: uuid, Path: worktreePath, Status: domain.Active})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(worktreePath, worktreePath, "guard-target", "guard-branch", ""))
 	return inst
 }
@@ -140,7 +142,7 @@ func TestRefuseIfWorktreeSharedWithOtherLiveSession_AllowsWhenNothingElseOccupie
 	lh := newWorktreeGuardHandlers(t, elsewhere)
 
 	t.Run("directory session has no worktree to protect", func(t *testing.T) {
-		plain := &instance.Instance{Title: "guard-plain", UUID: "uuid-plain", Path: worktree, Status: domain.Active}
+		plain := instance.NewWithData(fields.Data{Title: "guard-plain", UUID: "uuid-plain", Path: worktree, Status: domain.Active})
 		require.False(t, plain.HasGitWorktree(), "test setup: this instance must have no worktree")
 		assert.Nil(t, lh.refuseIfWorktreeSharedWithOtherLiveSession(plain))
 	})

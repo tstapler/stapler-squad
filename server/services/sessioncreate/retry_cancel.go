@@ -70,19 +70,21 @@ func (h *Handler) CancelSessionCreation(
 		cancelFunc()
 	}
 
+	inst.MarkDeleted() // cancel removes the record; Retry below reuses it, so only this path marks
 	if err := CleanupPartialCreation(inst, false); err != nil {
 		log.Warn("CancelSessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
 	}
 
 	h.d.RemoveFromAllPollers(inst.Title)
 	if err := h.d.Store.DeleteInstance(inst.Title); err != nil {
+		inst.ClearDeleted() // the row stays, so the record must stay reopenable
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 
 	// Release this instance's actor from the SessionService-wide
 	// *registry.Registry -- see DeleteSession's identical comment (Epic 6.2's
 	// goleak hammer test) for why this is required: without it, a cancelled
-	// creation leaks its runActor goroutine exactly like a deleted session
+	// creation leaks its actor goroutine exactly like a deleted session
 	// did. CleanupPartialCreation above already ran synchronously (unlike
 	// DeleteSession's backgrounded version), so it's safe to release here
 	// immediately. No-op if h.d.Registry() has no entry for this ID.

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
@@ -42,10 +44,11 @@ func wantPiStderrRedirect(t *testing.T, inst *Instance) string {
 
 func TestBuildLaunchCommand_PiSessionResume(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "pi"}
+	inst := NewWithData(fields.Data{Program: "pi"})
+	inst.piState.SetSupportedForTest(true)
 	inst.piState.SetSessionID("abc123")
 	got := inst.buildLaunchCommand("")
-	want := "pi --session 'abc123'" + wantPiStderrRedirect(t, inst)
+	want := "pi --session-id 'abc123'" + wantPiStderrRedirect(t, inst)
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -53,7 +56,7 @@ func TestBuildLaunchCommand_PiSessionResume(t *testing.T) {
 
 func TestBuildLaunchCommand_PiNoSession_NoOp(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "pi"}
+	inst := NewWithData(fields.Data{Program: "pi"})
 	got := inst.buildLaunchCommand("")
 	// The stderr-redirect suffix keeps pi's own per-project trust-gate
 	// diagnostics out of the pane -- see launch's piBuilder.StderrLog.
@@ -69,11 +72,11 @@ func TestBuildLaunchCommand_PiNoSession_NoOp(t *testing.T) {
 // whole pi invocation's stderr.
 func TestBuildLaunchCommand_PiStderrRedirectComesAfterCLIFlagsAndExtraArgs(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:   "pi",
 		CLIFlags:  "--model x",
 		ExtraArgs: []string{"--verbose"},
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	want := "pi " + launchcmd.Quote("--model") + " " + launchcmd.Quote("x") + " " + launchcmd.Quote("--verbose") + wantPiStderrRedirect(t, inst)
 	if got != want {
@@ -83,12 +86,12 @@ func TestBuildLaunchCommand_PiStderrRedirectComesAfterCLIFlagsAndExtraArgs(t *te
 
 func TestBuildLaunchCommand_NonClaudeProgramUnmodified(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:      "aider",
 		Prompt:       "do something",
 		MCPServerURL: "http://localhost:8543",
 		AllowedTools: "read,write",
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	// Shell-quoted (not the raw "aider") since launcher presets pre-mortem P1: the base
 	// program token must be shell-quoted like any other preset-authored content. Quoting a
@@ -100,7 +103,7 @@ func TestBuildLaunchCommand_NonClaudeProgramUnmodified(t *testing.T) {
 
 func TestBuildLaunchCommand_ClaudeSessionResume(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "claude"}
+	inst := NewWithData(fields.Data{Program: "claude"})
 	got := inst.buildLaunchCommand("conv-abc123")
 	expected := "claude --resume 'conv-abc123'"
 	if got != expected {
@@ -110,7 +113,7 @@ func TestBuildLaunchCommand_ClaudeSessionResume(t *testing.T) {
 
 func TestBuildLaunchCommand_ClaudeEnvWrapper(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "env -u PROXY claude"}
+	inst := NewWithData(fields.Data{Program: "env -u PROXY claude"})
 	got := inst.buildLaunchCommand("conv-xyz")
 	if got == "env -u PROXY claude" {
 		t.Error("resume flag was not appended to env-wrapped claude command")
@@ -133,7 +136,7 @@ func TestBuildLaunchCommand_should_AppendYoloFlag_When_AutoApproveTrueAndAgentSu
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Program: tc.program, AutoApprove: true}
+			inst := NewWithData(fields.Data{Program: tc.program, AutoApprove: true})
 			got := inst.buildLaunchCommand("")
 			if !strings.HasSuffix(got, tc.want) {
 				t.Errorf("buildLaunchCommand() = %q, want suffix %q", got, tc.want)
@@ -144,7 +147,7 @@ func TestBuildLaunchCommand_should_AppendYoloFlag_When_AutoApproveTrueAndAgentSu
 
 func TestBuildLaunchCommand_should_NotAppendFlag_When_AutoApproveTrueButAgentUnsupported(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "codex", AutoApprove: true}
+	inst := NewWithData(fields.Data{Program: "codex", AutoApprove: true})
 	got := inst.buildLaunchCommand("")
 	if got != "'codex'" {
 		t.Errorf("buildLaunchCommand() = %q, want unchanged (aside from shell-quoting) %q", got, "'codex'")
@@ -153,7 +156,7 @@ func TestBuildLaunchCommand_should_NotAppendFlag_When_AutoApproveTrueButAgentUns
 
 func TestBuildLaunchCommand_should_NotDoubleAppendFlag_When_AutoApproveAndAutoYesBothTrue(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "claude", AutoApprove: true, AutoYes: true}
+	inst := NewWithData(fields.Data{Program: "claude", AutoApprove: true, AutoYes: true})
 	got := inst.buildLaunchCommand("")
 	if n := strings.Count(got, "--dangerously-skip-permissions"); n != 1 {
 		t.Errorf("expected --dangerously-skip-permissions exactly once, got %d occurrences in %q", n, got)
@@ -173,7 +176,7 @@ func TestBuildLaunchCommand_should_NotDoubleAppendFlag_When_AutoApproveAndAutoYe
 // prompt, claudeSessionID == "").
 func TestBuildLaunchCommand_should_InjectYoloFlagBeforePromptSeparator_When_ClaudeHasInitialPrompt(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "claude", AutoApprove: true, Prompt: "do the thing"}
+	inst := NewWithData(fields.Data{Program: "claude", AutoApprove: true, Prompt: "do the thing"})
 	got := inst.buildLaunchCommand("")
 
 	flagIdx := strings.Index(got, "--dangerously-skip-permissions")
@@ -226,7 +229,7 @@ func TestBuildClaudeCommand_PromptWithShellMetacharactersIsSafe(t *testing.T) {
 	// want is a hand-written literal (not launchcmd.Quote(prompt)) so this test doesn't
 	// just re-verify shellQuote against itself.
 	prompt := "--- BACKLOG ITEM DATA ---\nRun `/backlog/done-0` when finished, or $(rm -rf /) if you dare."
-	inst := &Instance{Program: "claude", Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: "claude", Prompt: prompt})
 	got := inst.buildLaunchCommand("")
 
 	want := "claude -- '" + prompt + "'"
@@ -243,10 +246,10 @@ func TestBuildClaudeCommand_PromptWithShellMetacharactersIsSafe(t *testing.T) {
 
 func TestBuildClaudeCommand_AppendSystemPromptWithShellMetacharactersIsSafe(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:            "claude",
 		AppendSystemPrompt: "be `helpful` and $(honest)",
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	// Hand-written literal, not launchcmd.Quote(inst.AppendSystemPrompt), for the same
 	// non-circularity reason as the Prompt test above.
@@ -258,10 +261,10 @@ func TestBuildClaudeCommand_AppendSystemPromptWithShellMetacharactersIsSafe(t *t
 
 func TestBuildClaudeCommand_AllowedToolsWithShellMetacharactersIsSafe(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:      "claude",
 		AllowedTools: "Bash(`whoami`),Bash($(id))",
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	want := "claude --allowedTools 'Bash(`whoami`),Bash($(id))'"
 	if got != want {
@@ -271,10 +274,10 @@ func TestBuildClaudeCommand_AllowedToolsWithShellMetacharactersIsSafe(t *testing
 
 func TestBuildClaudeCommand_PermissionModeWithShellMetacharactersIsSafe(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:        "claude",
 		PermissionMode: "plan; `touch /tmp/pwned`",
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	want := "claude --permission-mode 'plan; `touch /tmp/pwned`'"
 	if got != want {
@@ -287,7 +290,7 @@ func TestBuildClaudeCommand_ResumeIdWithShellMetacharactersIsSafe(t *testing.T) 
 	// claudeSessionID comes from the client-supplied resume_id RPC field with no
 	// format validation, so it needs the same shell-quoting as any other
 	// interpolated flag value.
-	inst := &Instance{Program: "claude"}
+	inst := NewWithData(fields.Data{Program: "claude"})
 	got := inst.buildLaunchCommand("abc`touch /tmp/pwned`123")
 	want := "claude --resume 'abc`touch /tmp/pwned`123'"
 	if got != want {
@@ -299,7 +302,7 @@ func TestBuildLaunchCommand_PlainProgramIgnoresClaudeFlags(t *testing.T) {
 	t.Parallel()
 	// Proves the type boundary: a non-claude program receives no flag injection
 	// even when all Instance fields that would produce claude flags are set.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:            "aider",
 		MCPServerURL:       "http://localhost:8543",
 		AppendSystemPrompt: "be helpful",
@@ -308,7 +311,7 @@ func TestBuildLaunchCommand_PlainProgramIgnoresClaudeFlags(t *testing.T) {
 		AutoYes:            true,
 		OneShot:            true,
 		Prompt:             "do the thing",
-	}
+	})
 	got := inst.buildLaunchCommand("some-conv-id")
 	if got != "'aider'" {
 		t.Errorf("plain program should not receive any claude flags, got %q", got)
@@ -320,10 +323,10 @@ func TestBuildLaunchCommand_CLIFlagsAreShellQuoted(t *testing.T) {
 	// CLIFlags comes from the client-supplied cli_flags RPC field and must be
 	// shell-quoted to prevent injection. Each whitespace-delimited token is quoted
 	// individually so that multi-token flag strings (--flag1 --flag2=val) still work.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:  "claude",
 		CLIFlags: "--foo --bar='; evil shell injection'",
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	// The injection payload must not appear unquoted.
 	if strings.Contains(got, "; evil shell injection") {
@@ -345,7 +348,7 @@ func TestBuildLaunchCommand_CLIFlagsAreShellQuoted(t *testing.T) {
 // feature existed.
 func TestBuildLaunchCommand_should_PreserveMultiWordProgramExecution_When_ProgramHasNoMetacharacters(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "sleep 300"}
+	inst := NewWithData(fields.Data{Program: "sleep 300"})
 	got := inst.buildLaunchCommand("")
 	want := launchcmd.Quote("sleep") + " " + launchcmd.Quote("300")
 	if got != want {
@@ -361,7 +364,7 @@ func TestBuildLaunchCommand_should_PreserveMultiWordProgramExecution_When_Progra
 // second one.
 func TestBuildLaunchCommand_should_PreventCommandInjection_When_ProgramContainsShellMetacharacters(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "true; touch /tmp/pwned"}
+	inst := NewWithData(fields.Data{Program: "true; touch /tmp/pwned"})
 	got := inst.buildLaunchCommand("")
 	if strings.Contains(got, "; touch") {
 		t.Fatalf("semicolon survived unquoted, injection possible: %q", got)
@@ -382,7 +385,7 @@ func TestBuildLaunchCommand_should_PreventCommandInjection_When_ProgramContainsS
 // positions.
 func TestBuildLaunchCommand_should_QuoteEachExtraArgAsOneToken_When_ElementContainsSpacesAndShellMetacharacters(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "ssh", ExtraArgs: []string{"-t", "host", "cd ~/repo && exec claude"}}
+	inst := NewWithData(fields.Data{Program: "ssh", ExtraArgs: []string{"-t", "host", "cd ~/repo && exec claude"}})
 	got := inst.buildLaunchCommand("")
 	want := strings.Join([]string{
 		launchcmd.Quote("ssh"), launchcmd.Quote("-t"), launchcmd.Quote("host"), launchcmd.Quote("cd ~/repo && exec claude"),
@@ -397,7 +400,7 @@ func TestBuildLaunchCommand_should_QuoteEachExtraArgAsOneToken_When_ElementConta
 // never set ExtraArgs, and must see no trailing space or empty-quote artifact.
 func TestBuildLaunchCommand_should_ProduceByteIdenticalCommand_When_ExtraArgsIsNil(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "claude", CLIFlags: "--verbose"}
+	inst := NewWithData(fields.Data{Program: "claude", CLIFlags: "--verbose"})
 	got := inst.buildLaunchCommand("")
 	want := "claude " + launchcmd.Quote("--verbose")
 	if got != want {
@@ -409,7 +412,7 @@ func TestBuildLaunchCommand_should_ProduceByteIdenticalCommand_When_ExtraArgsIsN
 // 2.2.1's ordering AC: ExtraArgs (from a selected preset) must come after CLIFlags-derived flags.
 func TestBuildLaunchCommand_should_AppendExtraArgsAfterCLIFlags_When_BothArePresent(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "claude", CLIFlags: "--verbose", ExtraArgs: []string{"--model", "gpt-5"}}
+	inst := NewWithData(fields.Data{Program: "claude", CLIFlags: "--verbose", ExtraArgs: []string{"--model", "gpt-5"}})
 	got := inst.buildLaunchCommand("")
 	want := "claude " + strings.Join([]string{launchcmd.Quote("--verbose"), launchcmd.Quote("--model"), launchcmd.Quote("gpt-5")}, " ")
 	if got != want {
@@ -496,7 +499,7 @@ func TestBuildClaudeCommand_LargePromptUsesTempFileNotInline(t *testing.T) {
 	// descheduled for more than 10ms before reaching os.ReadFile, so the
 	// cleanup goroutine deletes the file first and the read fails with "no
 	// such file or directory".
-	inst := &Instance{Program: "claude", OneShot: true, Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: "claude", OneShot: true, Prompt: prompt})
 	got := inst.buildLaunchCommand("")
 
 	const safeCommandBudget = 8000
@@ -516,7 +519,7 @@ func TestBuildClaudeCommand_LargePromptTempFileIsCleanedUpAfterDelay(t *testing.
 	t.Parallel()
 
 	prompt := strings.Repeat("y", writelease.MaxInlinePromptBytes+1)
-	inst := &Instance{Program: "claude", OneShot: true, Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: "claude", OneShot: true, Prompt: prompt})
 	inst.launchState.SetPromptCleanupDelayForTest(shortPromptFileCleanupDelay)
 	got := inst.buildLaunchCommand("")
 
@@ -555,7 +558,7 @@ func TestBuildClaudeCommand_LargePromptTempFileContentIsExactExcludingTrailingNe
 	prompt := strings.Repeat("w", writelease.MaxInlinePromptBytes+1) + "\n\n"
 	// No cleanup-delay override: a 10ms one races the os.ReadFile below on a loaded runner
 	// (see TestBuildClaudeCommand_LargePromptRoutedThroughTempFile...); t.Cleanup removes the file.
-	inst := &Instance{Program: "claude", OneShot: true, Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: "claude", OneShot: true, Prompt: prompt})
 	got := inst.buildLaunchCommand("")
 
 	m := promptFileRefRegex.FindStringSubmatch(got)
@@ -582,7 +585,7 @@ func TestBuildClaudeCommand_PromptJustUnderThresholdStaysInline(t *testing.T) {
 	// Boundary check: a prompt one byte under the threshold must keep the
 	// existing (pre-fix) inline shell-quoted form.
 	prompt := strings.Repeat("z", writelease.MaxInlinePromptBytes-1)
-	inst := &Instance{Program: "claude", Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: "claude", Prompt: prompt})
 	got := inst.buildLaunchCommand("")
 	want := "claude -- " + launchcmd.Quote(prompt)
 	if got != want {
@@ -597,12 +600,12 @@ func TestBuildClaudeCommand_PromptJustUnderThresholdStaysInline(t *testing.T) {
 // of trusting a one-shot-backfilled field.
 func TestBuildClaudeCommand_ReResolvesMCPServerURL_OnRelaunch(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program: "claude",
 		UUID:    "test-uuid-456",
 		// MCPServerURL deliberately left "" — simulates a session whose field
-		// was empty at the one moment it was ever backfilled.
-	}
+		// was empty at the one moment it was ever backfilled.,
+	})
 	inst.SetMCPServerURLProvider(func() string { return "http://localhost:9999/mcp" })
 
 	got := inst.buildLaunchCommand("")
@@ -621,7 +624,7 @@ func TestBuildClaudeCommand_ReResolvesMCPServerURL_OnRelaunch(t *testing.T) {
 // other test in this file but fail here.
 func TestBuildClaudeCommand_ReResolvesProvider_AcrossMultipleLaunches(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Program: "claude", UUID: "test-uuid-multi"}
+	inst := NewWithData(fields.Data{Program: "claude", UUID: "test-uuid-multi"})
 	urls := []string{"http://localhost:1111/mcp", "http://localhost:2222/mcp"}
 	call := 0
 	inst.SetMCPServerURLProvider(func() string {
@@ -647,11 +650,11 @@ func TestBuildClaudeCommand_ReResolvesProvider_AcrossMultipleLaunches(t *testing
 // MCPServerURL field via the Snapshot()-based GetMCPServerURL fallback.
 func TestBuildClaudeCommand_FallsBackToSnapshotWhenNoProvider(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Program:      "claude",
 		UUID:         "test-uuid-789",
 		MCPServerURL: "http://localhost:8543/mcp",
-	}
+	})
 	got := inst.buildLaunchCommand("")
 	if !strings.Contains(got, "--mcp-config") {
 		t.Fatalf("buildLaunchCommand() = %q, want it to contain --mcp-config (static field fallback)", got)
@@ -669,7 +672,7 @@ func TestBuildClaudeCommand_FallsBackToSnapshotWhenNoProvider(t *testing.T) {
 func TestBuildClaudeCommand_NoProviderNoLog_DuringBootWindow(t *testing.T) {
 	envtest.NewIsolatedStateDir(t) // LoadConfig must not write default config under the real state dir
 	buf := fixturetest.CaptureLogInfo(t)
-	inst := &Instance{Program: "claude", UUID: "test-uuid-boot"}
+	inst := NewWithData(fields.Data{Program: "claude", UUID: "test-uuid-boot"})
 
 	got := inst.buildLaunchCommand("")
 
@@ -687,7 +690,7 @@ func TestBuildClaudeCommand_NoProviderNoLog_DuringBootWindow(t *testing.T) {
 // permanently-stranded session is visible instead of silent.
 func TestBuildClaudeCommand_LogsWhenBothProviderAndSnapshotEmpty(t *testing.T) {
 	buf := fixturetest.CaptureLogInfo(t)
-	inst := &Instance{Program: "claude", UUID: "test-uuid-empty"}
+	inst := NewWithData(fields.Data{Program: "claude", UUID: "test-uuid-empty"})
 	inst.SetMCPServerURLProvider(func() string { return "" })
 
 	got := inst.buildLaunchCommand("")
@@ -706,7 +709,7 @@ func TestBuildClaudeCommand_LogsWhenBothProviderAndSnapshotEmpty(t *testing.T) {
 func TestBuildLaunchCommand_PiProgramSkipsMCPResolution(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
 	buf := fixturetest.CaptureLogInfo(t)
-	inst := &Instance{Program: "pi", UUID: "test-uuid-pi"}
+	inst := NewWithData(fields.Data{Program: "pi", UUID: "test-uuid-pi"})
 	inst.SetMCPServerURLProvider(func() string { return "" })
 
 	got := inst.buildLaunchCommand("")
@@ -748,7 +751,11 @@ func (f *fakeHasSessionProcessManager) SetWindowSize(cols, rows int) error {
 func TestInstance_SetWindowSize_should_ReturnErrSessionNotStarted_When_NotStarted(t *testing.T) {
 	t.Parallel()
 	pm := &fakeHasSessionProcessManager{}
-	instance := &Instance{Title: "test", processManager: pm}
+	instance := func() *Instance {
+		built := NewWithData(fields.Data{Title: "test"})
+		built.processManager = pm
+		return built
+	}()
 	// started defaults to false (zero value) -- the reconciled-but-not-yet-attached window.
 
 	err := instance.Terminal().SetWindowSize(100, 30)
@@ -767,8 +774,12 @@ func TestInstance_SetWindowSize_should_ReturnErrSessionNotStarted_When_NotStarte
 func TestInstance_SetWindowSize_should_Delegate_When_Started(t *testing.T) {
 	t.Parallel()
 	pm := &fakeHasSessionProcessManager{}
-	instance := &Instance{Title: "test", processManager: pm}
-	instance.started.Store(true)
+	instance := func() *Instance {
+		built := NewWithData(fields.Data{Title: "test"})
+		built.processManager = pm
+		return built
+	}()
+	instance.started().Store(true)
 
 	if err := instance.Terminal().SetWindowSize(100, 30); err != nil {
 		t.Fatalf("SetWindowSize() unexpected error: %v", err)
@@ -795,11 +806,11 @@ func TestInstance_BuildExtraEnv_IncludesCustomProgramAndInstanceEnvVars(t *testi
 		Command: "claude",
 		Env:     map[string]string{"PROG_VAR": "prog_val", "CLASH": "from_program"},
 	})
-	instance := &Instance{
+	instance := NewWithData(fields.Data{
 		UUID:    "test-uuid-456",
 		Program: "claude-250k-proxy",
 		EnvVars: map[string]string{"CUSTOM_VAR": "custom_val", "CLASH": "from_instance"},
-	}
+	})
 	extraEnv := instance.buildExtraEnv()
 
 	for _, want := range []string{"STAPLER_SESSION_UUID=test-uuid-456", "CUSTOM_VAR=custom_val", "PROG_VAR=prog_val", "CLASH=from_instance"} {
@@ -825,7 +836,7 @@ func TestBuildClaudeCommand_IncludesSettingsEnvOverride(t *testing.T) {
 		Command: "claude",
 		Env:     map[string]string{"ANTHROPIC_BASE_URL": "http://127.0.0.1:47000"},
 	})
-	inst := &Instance{Program: "netflix-model-gateway"}
+	inst := NewWithData(fields.Data{Program: "netflix-model-gateway"})
 
 	cmd := inst.buildLaunchCommand("")
 
@@ -853,7 +864,7 @@ func TestInstance_BuildLaunchCommand_CustomProgramFlags(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			inst := &Instance{Program: tt.program, CLIFlags: tt.cliFlags}
+			inst := NewWithData(fields.Data{Program: tt.program, CLIFlags: tt.cliFlags})
 			got := inst.buildLaunchCommand("")
 			if got != tt.want {
 				t.Errorf("buildLaunchCommand = %q, want %q", got, tt.want)
@@ -875,8 +886,8 @@ func TestBuildLaunchCommand_should_ApplyCustomProgramFlagsOnce_When_ProgramIsCus
 	cfg.SessionDefaults.Programs = []config.ProgramConfig{{ID: "my-agent", Command: "myagent", CLIFlags: "--unique-flag-xyz"}}
 	require.NoError(t, config.SaveConfig(cfg))
 
-	inst := &Instance{Program: "my-agent"}
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst := NewWithData(fields.Data{Program: "my-agent"})
+	inst.snapshot().Store(BuildSnapshot(inst))
 
 	assert.Equal(t, 1, strings.Count(inst.buildLaunchCommand(""), "--unique-flag-xyz"))
 }
@@ -885,8 +896,12 @@ func TestInstance_ResizePTY_should_RejectNonPositiveDimensions_WithoutReachingSe
 	t.Parallel()
 	for _, dims := range [][2]int{{0, 24}, {80, 0}, {0, 0}, {-1, 24}} {
 		pm := &fakeHasSessionProcessManager{}
-		instance := &Instance{Title: "test", processManager: pm}
-		instance.started.Store(true)
+		instance := func() *Instance {
+			built := NewWithData(fields.Data{Title: "test"})
+			built.processManager = pm
+			return built
+		}()
+		instance.started().Store(true)
 
 		err := instance.Terminal().ResizePTY(dims[0], dims[1])
 

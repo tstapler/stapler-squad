@@ -27,11 +27,13 @@ alias(
 go_test(
     name = "statusmgr_test",
     srcs = [
+        "controller_manager_test.go",
         "main_test.go",
         "status_test.go",
     ],
     embed = [":statusmgr"],
     deps = [
+        "//session/claudectl",
         "//session/detection",
         "//session/domain",
         "//session/internal/sessiontest",

@@ -28,6 +28,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 const (
@@ -409,9 +410,7 @@ func TestApprovalResolver_ShouldBeInvalidWithoutConfirmAndAppliedWithIt_WhenCIBl
 	require.NoError(t, config.LoadConfig().SetFeatureFlag(flagsvc.BlockApprovalOnCIFailureFlagName, true))
 	store := approvalkit.NewApprovalStore("")
 	svc := approvals.NewApprovalService(store)
-	svc.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: &instance.Instance{
-		Title: "session-X", UUID: "session-X", GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure,
-	}})
+	svc.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: instance.NewWithData(fields.Data{Title: "session-X", UUID: "session-X", GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure})})
 	require.NoError(t, store.Create(newTestPendingApproval("appr-1", "session-X", "Bash")))
 	resolver := NewApprovalResolver(svc, store)
 

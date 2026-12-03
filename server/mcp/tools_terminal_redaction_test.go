@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 )
 
@@ -19,7 +20,7 @@ func newRedactionHandlers(t *testing.T, sessionID, output string) *terminalHandl
 	mgr := makeScrollbackMgr(t)
 	require.NoError(t, mgr.AppendOutput(sessionID, []byte(output)))
 	return &terminalHandlers{
-		store:      &mcptest.StubStore{Instances: []*instance.Instance{{Title: sessionID}}},
+		store:      &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{Title: sessionID})}},
 		scrollback: mgr,
 		writeLim:   newTokenBucket(10, 10),
 	}

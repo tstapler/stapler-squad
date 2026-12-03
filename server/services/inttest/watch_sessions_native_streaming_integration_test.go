@@ -35,6 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/prpoller"
 	"github.com/tstapler/stapler-squad/session/registry"
@@ -377,16 +378,16 @@ func TestWatchSessions_should_DeliverMultipleEventsOverNativeHTTP2Stream_When_Ca
 		}
 	}
 
-	inst1 := &instance.Instance{
+	inst1 := instance.NewWithData(fields.Data{
 		ID: "watch-native-stream-inst-1", Title: "watch-native-stream-inst-1",
 		Path: t.TempDir(), Status: domain.Active, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
-	inst2 := &instance.Instance{
+	})
+	inst2 := instance.NewWithData(fields.Data{
 		ID: "watch-native-stream-inst-2", Title: "watch-native-stream-inst-2",
 		Path: t.TempDir(), Status: domain.Active, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 
 	// EventBus.Publish is best-effort fan-out to already-registered
 	// subscribers only, and there's an inherent race between WatchSessions

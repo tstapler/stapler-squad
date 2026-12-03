@@ -196,9 +196,11 @@ func (s *SessionService) DeleteSession(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list instances: %w", err))
 	}
 	sessionTitle, tmuxTitle := "", ""
+	var storedData domain.InstanceData
 	sessionUUID := req.Msg.Id // fallback: use the supplied ID if UUID not found
 	for _, d := range dataSlice {
 		if d.Title == req.Msg.Id || d.UUID == req.Msg.Id {
+			storedData = d
 			sessionTitle, tmuxTitle = d.Title, d.TmuxNameTitle()
 			if d.UUID != "" {
 				sessionUUID = d.UUID
@@ -257,6 +259,12 @@ func (s *SessionService) DeleteSession(
 		}
 	}
 
+	// Before anything else can race it: a stale revival between Destroy and the row delete would
+	// leave a live session that nothing destroys again.
+	if liveInst != nil {
+		liveInst.MarkDeleted()
+	}
+
 	// Remove from all pollers BEFORE deleting from storage. This is atomic from the
 	// poller's perspective and closes the race window where external discovery could
 	// re-add the session between storage deletion and the old LoadInstances() reload.
@@ -283,7 +291,7 @@ func (s *SessionService) DeleteSession(
 			// missing entirely): Registry.Register (called from
 			// CreateManagedInstance for every CreateSession) has no
 			// corresponding release anywhere on the delete path, so every
-			// deleted session otherwise leaked its runActor goroutine for the
+			// deleted session otherwise leaked its record actor goroutine for the
 			// life of the process. ForceRelease is a no-op if the registry
 			// has no entry for this ID (nil s.registry, or a session that
 			// predates registry wiring), and runs after cleanupPartialCreation
@@ -320,8 +328,16 @@ func (s *SessionService) DeleteSession(
 		log.Warn("cancelled pending approvals for deleted session", "session", req.Msg.Id, "count", len(cancelled))
 	}
 
+	// Stop the shells while the session's row still exists: persisted shells are found through
+	// it, and a session re-created under this title afterwards must not lose its own. The wait is
+	// short so a slow shell cannot hold the RPC; the stop continues in the background.
+	s.stopShellsBeforeDelete(liveInst, storedData)
+
 	// Delete from storage using Title (the storage key), not the client-supplied ID which may be a UUID.
 	if err := s.storage.DeleteInstance(sessionTitle); err != nil {
+		if liveInst != nil {
+			liveInst.ClearDeleted() // the row stays, so the record must stay reopenable
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 
@@ -400,7 +416,11 @@ func (s *SessionService) RestartSession(
 	// Restart the instance, migrating backends first if BackendOverride names
 	// a different one — see RestartSessionRequest.backend_override's doc
 	// comment and session.Instance.Restart's migrating branch.
+	// An explicit user action, so no archived guard here (none existed before; an archived
+	// session is simply not reopened by ReopenAfterKill below).
+	undoReopen := instance.ReopenAfterKill() // a record an earlier Kill kept
 	if err := instance.Restart(req.Msg.PreserveOutput, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())); err != nil {
+		undoReopen()
 		log.Error("[RestartSession] failed to restart session", "session", instance.Title, "err", err)
 		if errors.Is(err, proccontract.ErrUnrecognizedBackend) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)

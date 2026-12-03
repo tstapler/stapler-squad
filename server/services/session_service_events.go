@@ -304,6 +304,17 @@ func (s *SessionService) wireClaudeSessionIDCallback(inst *instance.Instance) {
 	inst.SetClaudeSessionIDSavedCallback(func() {
 		_ = s.storage.SaveInstances([]*instance.Instance{inst})
 	})
+	// A pi session is saved with a narrow update keyed by UUID, not SaveInstances: its create
+	// fallback would duplicate a row mid-rename and re-create one mid-delete.
+	if piStore, ok := s.storage.(interface {
+		UpdateInstancePiSession(sessionUUID string, pi domain.PiSessionData) error
+	}); ok {
+		inst.SetPiSessionSavedCallback(func(pi domain.PiSessionData) {
+			if err := piStore.UpdateInstancePiSession(inst.Snapshot().UUID, pi); err != nil {
+				log.Warn("failed to persist pi session", "session", inst.Snapshot().Title, "err", err)
+			}
+		})
+	}
 }
 
 // logClientEntry writes a single browser log entry to the server log.

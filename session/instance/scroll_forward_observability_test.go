@@ -3,8 +3,11 @@ package instance
 import (
 	"context"
 	"log/slog"
+	"strconv"
+	"sync/atomic"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/stretchr/testify/require"
@@ -13,6 +16,14 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 )
+
+var testKeySeq atomic.Int64
+
+// uniqueTestKey is t.Name() made unique per run: the once-per-key memos these tests exercise
+// are package-level, so a repeated name (go test -count=N) would hit the previous run's entry.
+func uniqueTestKey(t *testing.T) string {
+	return t.Name() + "-" + strconv.FormatInt(testKeySeq.Add(1), 10)
+}
 
 // findRecordByMessage returns the first record in records whose msg matches,
 // or nil if none does.
@@ -115,8 +126,8 @@ func TestForwardScroll_should_LogPathAndOutcome_When_AnyRequestCompletes(t *test
 // ScrollAdapter gets exactly one log.Warn, not one per scroll attempt.
 func TestForwardScroll_should_LogCoverageGapWarningOnlyOnce_When_ProgramHasNoRegisteredScrollAdapter(t *testing.T) {
 	h := fixturetest.InstallRecordingHandler(t)
-	program := "bash-" + t.Name() // unique per test: scrollForwardCoverageGapLogged is a package-level, cross-test sync.Map
-	inst := &Instance{Title: t.Name(), Program: program}
+	program := "bash-" + uniqueTestKey(t) // unique per test: scrollForwardCoverageGapLogged is a package-level, cross-test sync.Map
+	inst := NewWithData(fields.Data{Title: t.Name(), Program: program})
 
 	for range 2 {
 		outcome, _, _, err := inst.Scroll().ForwardScroll(context.Background(), 1, nil)

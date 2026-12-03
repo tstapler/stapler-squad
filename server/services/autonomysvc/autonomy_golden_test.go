@@ -27,6 +27,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
@@ -276,10 +277,10 @@ func runAutonomyScenario(t *testing.T, sc autonomyScenario, idx int) string {
 	}
 
 	title := fmt.Sprintf("golden-%d", idx)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test", Status: sc.status, Program: "claude",
 		AutonomousMode: sc.autonomy, Hidden: sc.hidden, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	if sc.archived {
 		at := time.Now()
 		inst.ArchivedAt = &at

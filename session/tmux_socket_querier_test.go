@@ -5,6 +5,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -88,12 +89,12 @@ func (f *fakeTmuxSocketQuerier) IsServerDown(serverSocket string) bool {
 // returns tmuxSessionName (via a procbackendtest.MockTmuxManager-backed process manager) without
 // touching a real tmux server, for reconcileSessions/health-check tests.
 func makeSocketTestInstance(title, tmuxSessionName, socket string, status domain.Status) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:            title,
 		Status:           status,
 		IsManaged:        true,
 		TmuxServerSocket: socket,
-	}
+	})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(&procbackendtest.MockTmuxManager{TmuxSessionName: tmuxSessionName}))
 	return inst
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/historyregistry"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
@@ -19,7 +20,7 @@ func InstallHermeticHooksForTest() {
 	proccontract.ProcessManagerFactoryHook = func(context.Context, domain.ProcessManagerBackend, proccontract.ProcessManagerOptions) (proccontract.ProcessManager, error) {
 		return noopProcessManager{}, nil
 	}
-	reg, err := NewHistoryAdapterRegistry(noopHistoryAdapter{})
+	reg, err := historyregistry.New[HistoryAdapter](noopHistoryAdapter{})
 	if err != nil {
 		panic(err)
 	}

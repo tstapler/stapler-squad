@@ -19,9 +19,77 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/shells"
 )
+
+// deleteShellStopBudget is how long DeleteSession waits for a session's shells to stop. The stop
+// goes on in the background past it.
+const deleteShellStopBudget = 300 * time.Millisecond
+
+// stopShellsBeforeDelete stops the shells of the session being deleted before its row goes. A
+// live session stops its own; one the poller no longer holds (for example after a restart) is
+// rebuilt from its stored record so that its persisted shells are found and closed too. The
+// session's own tmux kill (killTmuxSessionByTitle) does not reach its sibling shell sessions.
+func (s *SessionService) stopShellsBeforeDelete(liveInst *instance.Instance, stored domain.InstanceData) {
+	if liveInst != nil {
+		liveInst.StopShellsWithin(deleteShellStopBudget)
+		return
+	}
+	if s.concStorage == nil {
+		return
+	}
+	s.stopStoredShells(stored, instance.FromInstanceDataDeferred, s.concStorage.ShellRepository(), deleteShellStopBudget)
+}
+
+// stopStoredShells rebuilds a session from its stored record and stops its shells, waiting at
+// most budget. The persisted rows are read first and waited for without the budget (DeleteSession
+// waits on the database anyway, and a slow read under writer contention is common), because they
+// are found through the session's row: a rebuild that outlasts the budget (it stats the worktree
+// and probes tmux) finishes the stop in the background, and by then the delete may have removed it.
+// The rebuild starts no session (deferred) and its changes stay on the throwaway instance. Its
+// probes can outlive the budget, and are not cancelled.
+func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func(domain.InstanceData) (*instance.Instance, error), repo shells.ShellRepository, budget time.Duration) {
+	if stored.Title == "" {
+		return
+	}
+	rows, listErr := repo.ListShellsForSession(context.Background(), stored.Title, stored.UUID)
+	if listErr != nil {
+		log.Warn("could not list a stored session's shells before its delete", "session", stored.Title, "err", listErr)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		shadow, err := build(stored)
+		if err != nil {
+			log.Warn("could not rebuild session to stop its shells", "session", stored.Title, "err", err)
+			return
+		}
+		shadow.Shells().SetShellRepository(repo)
+		if listErr == nil {
+			shadow.Shells().UseListedForStop(context.Background(), runningShells(rows), shells.FreshGeneration)
+		}
+		shadow.Shells().StopAll(context.Background())
+	}()
+	select {
+	case <-done:
+	case <-time.After(budget):
+		log.Warn("timed out stopping a stored session's shells; the stop finishes in the background", "session", stored.Title)
+	}
+}
+
+func runningShells(rows []domain.ShellData) []domain.ShellData {
+	var running []domain.ShellData
+	for _, row := range rows {
+		if row.Status == string(shells.ShellStatusRunning) {
+			running = append(running, row)
+		}
+	}
+	return running
+}
 
 // goShellStatusToProto maps the Go-side ShellStatus string constant to the proto enum.
 func goShellStatusToProto(s shells.ShellStatus) sessionv1.ShellStatus {

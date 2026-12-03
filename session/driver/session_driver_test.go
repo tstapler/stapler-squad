@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -245,92 +246,6 @@ func TestIsStartupDialog(t *testing.T) {
 	}
 }
 
-// shouldApprovePromptPathCases covers the "Allow reading/writing in <path>"
-// output shape, gated on whether the path falls under allowedPath.
-func shouldApprovePromptPathCases() []struct {
-	name        string
-	output      string
-	allowedPath string
-	want        bool
-} {
-	return []struct {
-		name        string
-		output      string
-		allowedPath string
-		want        bool
-	}{
-		{
-			name:        "allow reading in allowed path",
-			output:      "Allow reading in /home/user/myrepo",
-			allowedPath: "/home/user/myrepo",
-			want:        true,
-		},
-		{
-			name:        "allow writing in allowed path",
-			output:      "Allow writing in /home/user/myrepo/src",
-			allowedPath: "/home/user/myrepo",
-			want:        true,
-		},
-		{
-			name:        "allow reading in unrelated path — must not approve",
-			output:      "Allow reading in /etc/passwd",
-			allowedPath: "/home/user/myrepo",
-			want:        false,
-		},
-	}
-}
-
-// shouldApprovePromptGenericCases covers the "Do you want to proceed?" shape
-// and unrelated output, independent of the path-scoped Allow reading/writing
-// prompts above.
-func shouldApprovePromptGenericCases() []struct {
-	name        string
-	output      string
-	allowedPath string
-	want        bool
-} {
-	return []struct {
-		name        string
-		output      string
-		allowedPath string
-		want        bool
-	}{
-		{
-			name:        "do you want to proceed — no path restriction",
-			output:      "Do you want to proceed?",
-			allowedPath: "",
-			want:        true,
-		},
-		{
-			name:        "do you want to proceed — ignored when allowedPath set and path not in output",
-			output:      "Do you want to proceed?",
-			allowedPath: "/home/user/myrepo",
-			want:        false,
-		},
-		{
-			name:        "unrelated output",
-			output:      "Compiling project…",
-			allowedPath: "/home/user/myrepo",
-			want:        false,
-		},
-	}
-}
-
-func TestShouldApprovePrompt(t *testing.T) {
-	t.Parallel()
-	cases := append(shouldApprovePromptPathCases(), shouldApprovePromptGenericCases()...)
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := shouldApprovePrompt(tc.output, tc.allowedPath)
-			if got != tc.want {
-				t.Errorf("shouldApprovePrompt() = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 // UT-3: TestIsOneShot — verifies one-shot detection logic.
 func TestIsOneShot(t *testing.T) {
 	t.Parallel()
@@ -351,7 +266,7 @@ func TestIsOneShot(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &instance.Instance{Title: "test", Tags: tc.tags}
+			inst := instance.NewWithData(fields.Data{Title: "test", Tags: tc.tags})
 			got := instance.IsOneShot(inst)
 			if got != tc.want {
 				t.Errorf("IsOneShot(%v) = %v, want %v", tc.tags, got, tc.want)
@@ -363,7 +278,7 @@ func TestIsOneShot(t *testing.T) {
 // UT-4: TestBuildContinuationPrompt_NoHistoryFile — empty HistoryFilePath returns generic fallback.
 func TestBuildContinuationPrompt_NoHistoryFile(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "test-session", HistoryFilePath: ""}
+	inst := instance.NewWithData(fields.Data{Title: "test-session", HistoryFilePath: ""})
 	got := instance.BuildContinuationPrompt(inst)
 	if got == "" {
 		t.Fatal("buildContinuationPrompt returned empty string")
@@ -376,7 +291,7 @@ func TestBuildContinuationPrompt_NoHistoryFile(t *testing.T) {
 // UT-5: TestBuildContinuationPrompt_MissingFile — non-existent file path returns graceful fallback.
 func TestBuildContinuationPrompt_MissingFile(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "test-session", HistoryFilePath: "/tmp/does-not-exist-stapler-squad-test.jsonl"}
+	inst := instance.NewWithData(fields.Data{Title: "test-session", HistoryFilePath: "/tmp/does-not-exist-stapler-squad-test.jsonl"})
 	got := instance.BuildContinuationPrompt(inst)
 	if got == "" {
 		t.Fatal("buildContinuationPrompt returned empty string for missing file")
@@ -391,10 +306,10 @@ func TestBuildContinuationPrompt_MissingFile(t *testing.T) {
 // starts one goroutine. The CAS guard in StartSessionDriver prevents a second spawn.
 func TestStartSessionDriver_Idempotent(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "test-idempotent",
 		Status: domain.Stopped,
-	}
+	})
 
 	// Pre-set the running flag to simulate an already-running driver.
 	// This is the state the instance would be in after the first StartSessionDriver call
@@ -433,11 +348,11 @@ func TestDriverConstants_Ordering(t *testing.T) {
 func TestSessionDriver_SecondFailure_MarksNeedsAttention(t *testing.T) {
 	t.Parallel()
 	rq := queue.NewReviewQueue()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:  "test-second-failure",
 		UUID:   "test-uuid-second-fail",
 		Status: domain.Stopped,
-	}).WithReviewQueueForTest(rq)
+	})).WithReviewQueueForTest(rq)
 	inst.RetryAttempt = 1
 	inst.RetryMaxAttempts = 1 // already at cap — next failure is exhausted
 
@@ -476,10 +391,10 @@ func TestAttemptBacklogNudge_FailedSend_StillReturnsNonZeroTime(t *testing.T) {
 	// internal `started` atomic.Bool is false) makes SendKeys deterministically fail
 	// with "cannot send keys to instance that has not been started or is paused" —
 	// the same shape of permanent, non-retryable failure as a dead tmux pane.
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "test-nudge-failed-send",
 		Status: domain.Active,
-	}
+	})
 
 	before := time.Now()
 	got := attemptBacklogNudge(context.Background(), inst, 6*time.Minute)
@@ -499,10 +414,10 @@ func TestAttemptBacklogNudge_FailedSend_StillReturnsNonZeroTime(t *testing.T) {
 // non-zero regardless of send outcome.
 func TestAttemptBacklogNudge_FailedSend_RateLimitsRetry(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "test-nudge-rate-limit",
 		Status: domain.Active,
-	}
+	})
 
 	var nudgeSentAt time.Time
 	idle := driverBacklogNudgeDelay + time.Minute
@@ -575,11 +490,11 @@ func TestRunSessionDriver_selectsInitialPromptWhenNonEmpty(t *testing.T) {
 	t.Parallel()
 	// Verify the selection logic directly: if InitialPrompt is set, it should
 	// be used (after sanitization), not driverInitialPrompt.
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:         "test-custom-prompt",
 		InitialPrompt: "do the thing",
 		Status:        domain.Stopped,
-	}
+	})
 	if initialPrompt := resolveInitialPromptForTest(inst); initialPrompt != "do the thing" {
 		t.Errorf("expected initialPrompt = %q, got %q", "do the thing", initialPrompt)
 	}
@@ -589,11 +504,11 @@ func TestRunSessionDriver_selectsInitialPromptWhenNonEmpty(t *testing.T) {
 
 func TestRunSessionDriver_fallsBackToStaticPromptWhenEmpty(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:         "test-empty-prompt",
 		InitialPrompt: "",
 		Status:        domain.Stopped,
-	}
+	})
 	if initialPrompt := resolveInitialPromptForTest(inst); initialPrompt != driverInitialPrompt {
 		t.Errorf("expected driverInitialPrompt fallback, got %q", initialPrompt)
 	}
@@ -603,11 +518,11 @@ func TestRunSessionDriver_fallsBackToStaticPromptWhenEmpty(t *testing.T) {
 
 func TestRunSessionDriver_fallsBackToStaticPromptWhenWhitespace(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:         "test-whitespace-prompt",
 		InitialPrompt: "   ",
 		Status:        domain.Stopped,
-	}
+	})
 	if initialPrompt := resolveInitialPromptForTest(inst); initialPrompt != driverInitialPrompt {
 		t.Errorf("expected driverInitialPrompt fallback for whitespace-only InitialPrompt, got %q", initialPrompt)
 	}
@@ -959,11 +874,11 @@ func shrinkDriverTiming(t *testing.T) driverTiming {
 
 func runBoundedDialogAnswerScenario(t *testing.T, title string, fakePM *stuckDialogProcessManager, logMsg string) {
 	t.Helper()
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:         title,
 		Status:        domain.Active,
 		InitialPrompt: driverInitialPrompt,
-	}).WithProcessManagerForTest(fakePM)
+	})).WithProcessManagerForTest(fakePM)
 	inst.MarkStarted()
 
 	timing := shrinkDriverTiming(t)
@@ -1302,11 +1217,11 @@ func startSessionDriverForTest(inst *instance.Instance, allowedPath, initialProm
 // RetryAttempt already at RetryMaxAttempts simulates "already retried once"
 // so the second-failure path fires directly.
 func newDialogGiveUpEscalationInstance(fakePM *stuckDialogProcessManager) (*instance.Instance, retrypolicy.RetryPolicy) {
-	inst := ((&instance.Instance{
+	inst := ((instance.NewWithData(fields.Data{
 		Title:  "dialog-give-up-escalation",
 		UUID:   "test-uuid-give-up-escalation",
 		Status: domain.Active,
-	}).WithReviewQueueForTest(queue.NewReviewQueue())).WithProcessManagerForTest(fakePM)
+	})).WithReviewQueueForTest(queue.NewReviewQueue())).WithProcessManagerForTest(fakePM)
 	inst.MarkStarted()
 	inst.RetryAttempt = 1
 	inst.RetryMaxAttempts = 1
@@ -1397,11 +1312,11 @@ func TestStopSessionDriver_ConcurrentWithInFlightPoll_ReturnsBoundedNoGoroutineL
 
 	fakePM := &stuckDialogProcessManager{pollEntered: make(chan struct{})}
 
-	inst := ((&instance.Instance{
+	inst := ((instance.NewWithData(fields.Data{
 		Title:  "concurrent-stop-test",
 		UUID:   "test-uuid-concurrent-stop",
 		Status: domain.Active,
-	}).WithReviewQueueForTest(queue.NewReviewQueue())).WithProcessManagerForTest(fakePM)
+	})).WithReviewQueueForTest(queue.NewReviewQueue())).WithProcessManagerForTest(fakePM)
 	inst.MarkStarted()
 
 	StartSessionDriver(inst, t.TempDir())
@@ -1437,7 +1352,7 @@ func TestStopSessionDriver_ConcurrentWithInFlightPoll_ReturnsBoundedNoGoroutineL
 // fields without republishing the snapshot, so GitHub() (and the API responses,
 // which read via Snapshot()) could never observe the auto-linked PR.
 func TestScanAndLinkPRURL_RepublishesSnapshot(t *testing.T) {
-	inst := &instance.Instance{Title: "scan-pr-url-test", GitHubOwner: "octocat", GitHubRepo: "Hello-World"}
+	inst := instance.NewWithData(fields.Data{Title: "scan-pr-url-test", GitHubOwner: "octocat", GitHubRepo: "Hello-World"})
 	instance.FinishInstanceConstruction(inst)
 
 	output := "remote: Create a pull request for 'foo' on GitHub by visiting:\nremote:      https://github.com/octocat/Hello-World/pull/42\n"
@@ -1465,7 +1380,7 @@ func TestHandleDriverFailure_should_NotRestartOrMarkFailed_When_InstanceArchived
 	t.Run("archived_restart_grace_is_not_restarted", func(t *testing.T) {
 		t.Parallel()
 		mock := &mockTmuxManager{}
-		inst := &instance.Instance{Title: "archived-retry-test", Status: domain.Stopped, ArchivedAt: &archivedAt}
+		inst := instance.NewWithData(fields.Data{Title: "archived-retry-test", Status: domain.Stopped, ArchivedAt: &archivedAt})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
 		policy := retrypolicy.RetryPolicy{Enabled: true, MaxAttempts: 3, RetryOn: []string{"tmux_exited"}}
@@ -1488,7 +1403,7 @@ func TestHandleDriverFailure_should_NotRestartOrMarkFailed_When_InstanceArchived
 	t.Run("not_archived_still_schedules_a_retry", func(t *testing.T) {
 		t.Parallel()
 		mock := &mockTmuxManager{}
-		inst := &instance.Instance{Title: "live-retry-scheduled", Status: domain.Stopped}
+		inst := instance.NewWithData(fields.Data{Title: "live-retry-scheduled", Status: domain.Stopped})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 		inst.RetryAttempt = 0
 		inst.RetryMaxAttempts = 3
@@ -1507,7 +1422,7 @@ func TestHandleDriverFailure_should_NotRestartOrMarkFailed_When_InstanceArchived
 	t.Run("not_archived_still_marks_permanently_failed_when_exhausted", func(t *testing.T) {
 		t.Parallel()
 		mock := &mockTmuxManager{}
-		inst := &instance.Instance{Title: "live-retry-exhausted", Status: domain.Stopped}
+		inst := instance.NewWithData(fields.Data{Title: "live-retry-exhausted", Status: domain.Stopped})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 		inst.RetryAttempt = 1
 		inst.RetryMaxAttempts = 1 // already at cap
@@ -1532,7 +1447,7 @@ func TestHandleRetryPendingTick_should_DropScheduledRetry_When_InstanceArchived(
 		t.Parallel()
 		archivedAt := time.Now()
 		mock := &mockTmuxManager{}
-		inst := &instance.Instance{Title: "archived-pending-retry", Status: domain.Stopped, ArchivedAt: &archivedAt}
+		inst := instance.NewWithData(fields.Data{Title: "archived-pending-retry", Status: domain.Stopped, ArchivedAt: &archivedAt})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 		inst.NextRetryAt = time.Now().Add(-time.Minute) // already elapsed
 
@@ -1553,7 +1468,7 @@ func TestHandleRetryPendingTick_should_DropScheduledRetry_When_InstanceArchived(
 	t.Run("not_archived_pending_but_not_elapsed_keeps_ticking", func(t *testing.T) {
 		t.Parallel()
 		mock := &mockTmuxManager{}
-		inst := &instance.Instance{Title: "live-pending-retry", Status: domain.Stopped}
+		inst := instance.NewWithData(fields.Data{Title: "live-pending-retry", Status: domain.Stopped})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 		inst.NextRetryAt = time.Now().Add(time.Hour) // not yet elapsed
 

@@ -107,7 +107,7 @@ func TestDomainAgeGolden(t *testing.T) {
 		d.mu.RLock()
 		entry, ok := d.cache[c.domain]
 		d.mu.RUnlock()
-		line("  cached=%t notFound=%t zero=%t", ok, entry.notFound, entry.registrationDate.IsZero())
+		line("  cached=%t zero=%t", ok, entry.registrationDate.IsZero())
 		if ok {
 			d.mu.Lock()
 			entry.cachedAt = time.Now().Add(-25 * time.Hour)

@@ -8,9 +8,11 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -122,10 +124,10 @@ func TestLiveWorkProbe_ShouldHoldOnTransientErrorButOnlyForOneHour_AndRecoverOnS
 func TestIsLiveWork_ShouldCapMidTurnSession_WhenNoChangeForOverOneHour(t *testing.T) {
 	t.Parallel()
 	now := fixturetest.PrTestEpoch
-	f := instance.LiveWorkFacts{Unended: true, Working: true, LastMeaningfulChangeAt: now.Add(-59 * time.Minute)}
-	assert.True(t, instance.IsLiveWork(f, now, instance.LiveWorkIdleWindow))
+	f := prset.LiveWorkFacts{Unended: true, Working: true, LastMeaningfulChangeAt: now.Add(-59 * time.Minute)}
+	assert.True(t, prset.IsLiveWork(f, now, prset.LiveWorkIdleWindow))
 	f.LastMeaningfulChangeAt = now.Add(-time.Hour)
-	assert.False(t, instance.IsLiveWork(f, now, instance.LiveWorkIdleWindow))
+	assert.False(t, prset.IsLiveWork(f, now, prset.LiveWorkIdleWindow))
 	before := LiveWorkResultCount(LiveWorkResultCapWorking)
 	snap := &domain.InstanceSnapshot{Status: domain.Active, LastMeaningfulChangeAt: now.Add(-2 * time.Hour)}
 	p := NewSnapshotLiveWorkProbe(fakeSnapshotSource{"s": snap}, &fakeProbeInstanceStore{})
@@ -143,11 +145,11 @@ func TestLiveWorkHoldStart_ShouldUseFirstMerge_ThenLastPolled_ThenFirstObserved(
 		return v
 	}
 	first, second := fixturetest.PrTestEpoch, fixturetest.PrTestEpoch.Add(30*time.Minute)
-	assert.Equal(t, first, instance.LiveWorkHoldStart([]domain.PRView{merged(2, second, time.Time{}), merged(1, first, time.Time{})}, obs), "first merge, not the latest")
-	assert.Equal(t, second, instance.LiveWorkHoldStart([]domain.PRView{merged(1, time.Time{}, second)}, obs), "zero merged_at falls back to last_polled_at")
-	assert.Equal(t, obs, instance.LiveWorkHoldStart([]domain.PRView{merged(1, time.Time{}, time.Time{})}, obs), "no timestamps: first observation")
+	assert.Equal(t, first, prset.LiveWorkHoldStart([]domain.PRView{merged(2, second, time.Time{}), merged(1, first, time.Time{})}, obs), "first merge, not the latest")
+	assert.Equal(t, second, prset.LiveWorkHoldStart([]domain.PRView{merged(1, time.Time{}, second)}, obs), "zero merged_at falls back to last_polled_at")
+	assert.Equal(t, obs, prset.LiveWorkHoldStart([]domain.PRView{merged(1, time.Time{}, time.Time{})}, obs), "no timestamps: first observation")
 	open := fixturetest.PrRow(t, 3, domain.PRStateOpen, "")
-	assert.Equal(t, obs, instance.LiveWorkHoldStart([]domain.PRView{open}, obs), "open PRs never start the clock")
+	assert.Equal(t, obs, prset.LiveWorkHoldStart([]domain.PRView{open}, obs), "open PRs never start the clock")
 }
 
 func TestSplitLiveCurrentRound_ShouldSkipOnlyTheLiveNewestWorkSession_AndTreatErrorAsLive(t *testing.T) {

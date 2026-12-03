@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 )
 
@@ -81,7 +82,7 @@ func (e *matrixEnv) send(t *testing.T, headers map[string]string) (verified stri
 
 func (e *matrixEnv) launch(t *testing.T, program, uuid, resume string, mcpURL string) string {
 	t.Helper()
-	inst := &instance.Instance{Program: program, UUID: uuid}
+	inst := instance.NewWithData(fields.Data{Program: program, UUID: uuid})
 	inst.SetMCPServerURLProvider(func() string { return mcpURL })
 	return inst.BuildLaunchCommandForTest(resume)
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/claudectl/claudectltest"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
@@ -23,9 +24,9 @@ func (meaningfulPM) HasUpdated() (updated, hasPrompt bool, content string) {
 func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 	t.Parallel()
 	pm := meaningfulPM{}
-	inst := &Instance{Title: "the-title", UUID: "the-uuid", AutoYes: true, Status: domain.Paused}
+	inst := NewWithData(fields.Data{Title: "the-title", UUID: "the-uuid", AutoYes: true, Status: domain.Paused})
 	inst.processManager = pm
-	inst.started.Store(true)
+	inst.started().Store(true)
 	host := paneHost{inst}
 
 	assert.Equal(t, proccontract.ProcessManager(pm), host.Manager())
@@ -38,10 +39,10 @@ func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 	assert.Equal(t, "the-uuid", host.Snapshot().UUID)
 	assert.Equal(t, proccontract.LocalTarget{}, host.ExecutionTarget())
 
-	inst.started.Store(false)
+	inst.started().Store(false)
 	assert.False(t, host.Started())
 
-	plain := &Instance{Title: "plain"}
+	plain := NewWithData(fields.Data{Title: "plain"})
 	assert.False(t, paneHost{plain}.AutoYes())
 }
 
@@ -50,7 +51,7 @@ func TestPaneHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 // unlocked read as a race with the write below.
 func TestPaneHost_should_ReadTheManagerUnderPmMu_When_ARestartIsSwappingIt(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "probe"}
+	inst := NewWithData(fields.Data{Title: "probe"})
 	inst.processManager = meaningfulPM{}
 	swapped := recordingIOPM{calls: map[string]int{}}
 	inst.pmMu.Lock()
@@ -65,7 +66,7 @@ func TestPaneHost_should_ReadTheManagerUnderPmMu_When_ARestartIsSwappingIt(t *te
 
 func TestPaneHost_should_ReadAutoYesFromThePublishedSnapshot(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "auto-yes", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "auto-yes", Status: domain.Active})
 	FinishInstanceConstruction(inst)
 	host := paneHost{inst}
 	assert.False(t, host.AutoYes())
@@ -81,7 +82,7 @@ func TestPaneHost_should_ReadAutoYesFromThePublishedSnapshot(t *testing.T) {
 
 func TestPaneHost_should_LeaveAnUnwiredManagerNil_When_OnlyProbed(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "bare"}
+	inst := NewWithData(fields.Data{Title: "bare"})
 	host := paneHost{inst}
 
 	assert.Nil(t, host.WiredManager(), "a capability probe must not build a backend")
@@ -91,7 +92,7 @@ func TestPaneHost_should_LeaveAnUnwiredManagerNil_When_OnlyProbed(t *testing.T) 
 
 func TestPaneHost_should_ReturnTheControllerTail_When_AControllerExists(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "controlled"}
+	inst := NewWithData(fields.Data{Title: "controlled"})
 	host := paneHost{inst}
 	_, ok := host.RecentOutput(64)
 	assert.False(t, ok)
@@ -106,9 +107,9 @@ func TestPaneHost_should_ReturnTheControllerTail_When_AControllerExists(t *testi
 
 func TestPaneHost_should_RecordOutputAndAltScreenOnTheInstance(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "recording", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "recording", Status: domain.Active})
 	inst.processManager = meaningfulPM{}
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	host := paneHost{inst}
 
@@ -123,9 +124,9 @@ func TestPaneHost_should_RecordOutputAndAltScreenOnTheInstance(t *testing.T) {
 
 func TestHasUpdated_should_RecordTimestamps_When_TheForwarderSeesNewContent(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "forwarded", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "forwarded", Status: domain.Active})
 	inst.processManager = meaningfulPM{}
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 
 	updated, _ := inst.HasUpdated()

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 )
@@ -16,26 +17,27 @@ import (
 // fields change after the snapshot is published, which pins that none is read raw.
 func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title: "in-title", UUID: "in-uuid", Prompt: "in-prompt",
-		Program: "snap-program", CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"},
+		Program: "/snap/pi", CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"},
 		MCPServerURL: "http://snap/mcp", ExtraArgs: []string{"extra"},
 		PermissionMode: "in-mode", AppendSystemPrompt: "in-system", AllowedTools: "in-tools",
 		AutoYes: true, AutoApprove: true, OneShot: true,
-	}
-	inst.snapshot.Store(BuildSnapshot(inst))
+	})
+	inst.snapshot().Store(BuildSnapshot(inst))
 	inst.Title, inst.UUID, inst.Prompt = "raw-title", "raw-uuid", "raw-prompt"
-	inst.Program, inst.CLIFlags, inst.MCPServerURL = "raw-program", "--raw-flag", "http://raw/mcp"
+	inst.Program, inst.CLIFlags, inst.MCPServerURL = "/raw/program", "--raw-flag", "http://raw/mcp"
 	inst.EnvVars, inst.ExtraArgs = map[string]string{"RAW": "1"}, []string{"raw-extra"}
 	inst.PermissionMode, inst.AppendSystemPrompt, inst.AllowedTools = "raw-mode", "raw-system", "raw-tools"
 	inst.AutoYes, inst.AutoApprove, inst.OneShot = false, false, false
+	inst.piState.SetSupportedForTest(true)
 	inst.piState.SetSessionID("in-pi")
 	inst.SetMCPServerURLProvider(func() string { return "http://provider/mcp" })
 
 	got := inst.launchInput("in-resume")
 
 	assert.Equal(t, launch.Input{
-		Title: "in-title", ConfiguredProgram: "snap-program",
+		Title: "in-title", ConfiguredProgram: "/snap/pi",
 		CLIFlags: "--snap-flag", EnvVars: map[string]string{"SNAP": "1"}, ExtraArgs: []string{"extra"},
 		SessionUUID: "in-uuid", PromptKey: "in-uuid", Prompt: "in-prompt",
 		ResumeSessionID: "in-resume", PiSessionID: "in-pi",
@@ -51,7 +53,7 @@ func TestLaunchInput_should_CopyEachSessionField_When_Built(t *testing.T) {
 
 func TestLaunchInput_should_KeyPromptFilesByTitle_When_NoUUID(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "legacy-title"}
+	inst := NewWithData(fields.Data{Title: "legacy-title"})
 
 	assert.Equal(t, "legacy-title", inst.launchInput("").PromptKey)
 	assert.Nil(t, inst.launchInput("").MCPURLProvider, "no provider must stay nil so nothing is logged")
@@ -63,7 +65,7 @@ func TestLaunchCommand_should_NotRace_When_SettersRunConcurrently(t *testing.T) 
 	for _, program := range []string{"pi", "claude", "opencode", "aider"} {
 		t.Run(program, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "race-" + program, UUID: "race-uuid-" + program, Program: program}
+			inst := NewWithData(fields.Data{Title: "race-" + program, UUID: "race-uuid-" + program, Program: program})
 			inst.Snapshot() // publish before the writers start
 
 			done := make(chan struct{})
@@ -87,7 +89,7 @@ func TestLaunchCommand_should_NotRace_When_SettersRunConcurrently(t *testing.T) 
 // A tmux relaunch asks for the command again and must resume the current conversation.
 func TestCurrentLaunchCommand_should_ResumeTheCurrentConversation_When_OneIsRecorded(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "relaunch", UUID: "relaunch-uuid", Program: "claude"}
+	inst := NewWithData(fields.Data{Title: "relaunch", UUID: "relaunch-uuid", Program: "claude"})
 	inst.SetClaudeConversationUUID("conv-relaunch")
 
 	assert.Contains(t, inst.currentLaunchCommand().ShellString(), "--resume 'conv-relaunch'")
@@ -104,9 +106,9 @@ func TestMarkWorkingDirTrusted_should_TrustTheEffectiveRoot_When_ProgramIsClaude
 	t.Parallel()
 	claudeStore, aiderStore := &recordingTrustStore{}, &recordingTrustStore{}
 	workDir := t.TempDir()
-	claude := &Instance{Title: "trust-claude", Program: "claude", Path: workDir}
+	claude := NewWithData(fields.Data{Title: "trust-claude", Program: "claude", Path: workDir})
 	claude.launchState.SetTrustStore(claudeStore)
-	aider := &Instance{Title: "trust-aider", Program: "aider", Path: workDir}
+	aider := NewWithData(fields.Data{Title: "trust-aider", Program: "aider", Path: workDir})
 	aider.launchState.SetTrustStore(aiderStore)
 
 	claude.markWorkingDirTrusted()
@@ -123,7 +125,7 @@ func TestDestroy_should_RemoveTheLaunchPromptFile_When_PromptIsLarge(t *testing.
 	for k := range prompt {
 		prompt[k] = 'p'
 	}
-	inst := &Instance{Title: "destroy-prompt", UUID: "destroy-prompt-uuid", Program: "claude", OneShot: true, Prompt: string(prompt)}
+	inst := NewWithData(fields.Data{Title: "destroy-prompt", UUID: "destroy-prompt-uuid", Program: "claude", OneShot: true, Prompt: string(prompt)})
 	path := inst.launchCommand("").StdinFile
 	require.NotEmpty(t, path)
 	t.Cleanup(func() { _ = os.Remove(path) })

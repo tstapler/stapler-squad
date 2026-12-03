@@ -11,7 +11,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestAllTagRelevantSetters_should_CallReclassifyTagsLocked_When_SourceScanned re-runs Task
@@ -46,9 +48,9 @@ func TestAllTagRelevantSetters_should_CallReclassifyTagsLocked_When_SourceScanne
 }
 
 // mutatesTagRelevantFieldOnInst reports whether body contains an assignment to
-// s.inst.<Field> for one of fields — an AST-based replacement for the former
+// s.inst.<Field> for one of names — an AST-based replacement for the former
 // `s\.inst\.(Branch|Path|Program|Title)\s*=` regex, which broke on reformatting.
-func mutatesTagRelevantFieldOnInst(body ast.Node, fields map[string]bool) bool {
+func mutatesTagRelevantFieldOnInst(body ast.Node, names map[string]bool) bool {
 	found := false
 	ast.Inspect(body, func(n ast.Node) bool {
 		assign, ok := n.(*ast.AssignStmt)
@@ -57,7 +59,7 @@ func mutatesTagRelevantFieldOnInst(body ast.Node, fields map[string]bool) bool {
 		}
 		for _, lhs := range assign.Lhs {
 			sel, ok := lhs.(*ast.SelectorExpr)
-			if !ok || !fields[sel.Sel.Name] {
+			if !ok || !names[sel.Sel.Name] {
 				continue
 			}
 			inst, ok := sel.X.(*ast.SelectorExpr)
@@ -96,9 +98,9 @@ func callsReclassifyTagsLocked(body ast.Node) bool {
 // whole RPC on a single instance mid-Start.
 func TestSetArchivedAtIfNilCtx_should_ReturnCtxError_When_ActorIsBusy(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "archive-ctx-busy", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "archive-ctx-busy", Status: domain.Stopped})
 	li := NewLiveInstance(inst)
-	t.Cleanup(li.cancel)
+	t.Cleanup(li.mb.Cancel)
 
 	// Occupy the actor goroutine so no further command can be executed.
 	occupied := make(chan struct{})
@@ -130,9 +132,9 @@ func TestSetArchivedAtIfNilCtx_should_ReturnCtxError_When_ActorIsBusy(t *testing
 // semantics on the normal (uncontended) path.
 func TestSetArchivedAtIfNilCtx_should_ApplyCASOnce_When_ActorIsIdle(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "archive-ctx-idle", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "archive-ctx-idle", Status: domain.Stopped})
 	li := NewLiveInstance(inst)
-	t.Cleanup(li.cancel)
+	t.Cleanup(li.mb.Cancel)
 
 	ctx := context.Background()
 	set, err := inst.SetArchivedAtIfNilCtx(ctx, time.Now())
@@ -151,16 +153,16 @@ func TestSetArchivedAtIfNilWhenCtx_should_ReCheckInsideTheActor_When_InstanceIsR
 	t.Parallel()
 	notActive := func(i *Instance) bool { return !i.IsActive() }
 	revive := func(s *instanceState) {
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		s.inst.Status = domain.Active
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
-		s.inst.snapshot.Store(snap)
+		s.inst.mu().Unlock()
+		s.inst.snapshot().Store(snap)
 	}
 	run := func(archive func(*Instance)) *Instance {
-		inst := &Instance{Title: "revived", Status: domain.Stopped}
+		inst := NewWithData(fields.Data{Title: "revived", Status: domain.Stopped})
 		li := NewLiveInstance(inst)
-		t.Cleanup(li.cancel)
+		t.Cleanup(li.mb.Cancel)
 		require.True(t, notActive(inst), "the caller's check passes while Stopped")
 		release := make(chan struct{})
 		occupied := make(chan struct{})

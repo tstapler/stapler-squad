@@ -9,6 +9,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestScrollHost_should_ReadEachValueFromTheInstance(t *testing.T) {
@@ -37,7 +38,7 @@ func TestScrollHost_should_ReadEachValueFromTheInstance(t *testing.T) {
 
 func TestScrollHost_should_ReportNoController_When_NoStatusManagerIsSet(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: t.Name(), Program: "claude", AltScreenActive: true}
+	inst := NewWithData(fields.Data{Title: t.Name(), Program: "claude", AltScreenActive: true})
 
 	_, active := scrollHost{inst}.DetectedStatusInfo()
 
