@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer, useEffect, useRef } from "react";
-import { PaneState, PaneAction } from "./paneTypes";
+import type { PaneState, PaneAction } from "./paneTypes";
 import { paneReducer, initialPaneState, getAllLeaves, findLeaf } from "./paneReducer";
 import { savePaneLayout, clearPaneLayout, loadPaneLayout, validateAndRepair } from "./usePaneLayout";
 
