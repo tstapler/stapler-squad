@@ -1,7 +1,7 @@
 # Per-package caps (ADR-010 Story 13.6): non-test files, non-test LOC, direct imports of other module packages.
 # A row is either the exact measured value or the initial value rounded up by 3% (`scoping budget --init <pkgs>`). A cap may only be lowered
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
-session files=48 loc=9570 imports=57
+session files=48 loc=9614 imports=57
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
 session/instance files=49 loc=10952 imports=53
 session/instance/internal/record files=3 loc=437 imports=2
@@ -185,7 +185,7 @@ server/services/sessionstream files=10 loc=1603 imports=21
 server/services/sessioncreate files=17 loc=3318 imports=41
 server/services/workspacerpc files=1 loc=604 imports=15
 server/services/workflowrpc files=3 loc=1100 imports=14
-server/services/reviewqueuerpc files=1 loc=418 imports=10
+server/services/reviewqueuerpc files=1 loc=423 imports=10
 server/services/checkpointrpc files=1 loc=230 imports=7
 server/services/wakerpc files=2 loc=410 imports=6
 server/services/claimcheck files=2 loc=273 imports=6
