@@ -213,3 +213,23 @@ func TestCommitForRemoval_should_Refuse_When_RemovedSubmoduleKeepsUnpushedCommit
 		})
 	}
 }
+
+func TestCommitForRemoval_should_Succeed_When_DeinitializedSubmoduleWasShallow(t *testing.T) {
+	t.Parallel()
+	lib := setupTestRepo(t)
+	repoDir := setupTestRepo(t)
+	runGit(t, repoDir, "-c", "protocol.file.allow=always", "submodule", "add", "file://"+lib, "lib")
+	runGit(t, repoDir, "commit", "-m", "add submodule")
+	for range 3 {
+		runGit(t, lib, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "upstream")
+	}
+	runGit(t, lib, "config", "uploadpack.allowAnySHA1InWant", "true")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repoDir, "worktree", "add", "-b", "work", worktree)
+	runGit(t, worktree, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--depth", "1")
+	runGit(t, worktree, "submodule", "deinit", "--force", "lib")
+	wt := NewGitWorktreeFromStorage(repoDir, worktree, "test-submodule", "work", "")
+
+	require.NoError(t, wt.CommitForRemoval("save"))
+	require.NoError(t, wt.CheckSubmoduleGitDirs())
+}

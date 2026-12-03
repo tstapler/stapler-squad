@@ -60,6 +60,16 @@ func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
 	return nil
 }
 
+// CheckSubmoduleGitDirs fails when removing this worktree would delete a submodule commit
+// that is on no remote. A clean worktree can still hold one, in a submodule it no longer
+// checks out.
+func (g *GitWorktree) CheckSubmoduleGitDirs() error {
+	if err := verifyModuleGitDirs(g.GetWorktreePath()); err != nil {
+		return fmt.Errorf("check submodules in %s: %w", g.GetWorktreePath(), err)
+	}
+	return nil
+}
+
 // describeKept names the path blocking removal; rel is empty for a staged difference.
 func describeKept(rel string) string {
 	switch {
@@ -286,6 +296,14 @@ func verifyPushed(repo *git.Repository, head plumbing.Hash) error {
 	})
 	if err != nil {
 		return fmt.Errorf("list refs: %w", err)
+	}
+	// A shallow boundary commit arrived by fetch, even if no remote ref reaches it.
+	shallow, err := repo.Storer.Shallow()
+	if err != nil {
+		return fmt.Errorf("read shallow commits: %w", err)
+	}
+	for _, hash := range shallow {
+		delete(local, hash)
 	}
 	seen := map[plumbing.Hash]bool{}
 	for len(queue) > 0 && len(local) > 0 {

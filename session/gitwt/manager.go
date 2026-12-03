@@ -413,6 +413,15 @@ func (gm *Manager) CommitForRemoval(commitMsg string) error {
 	return wt.CommitForRemoval(commitMsg)
 }
 
+// CheckSubmoduleGitDirs fails if removing the worktree would delete an unpushed submodule commit.
+func (gm *Manager) CheckSubmoduleGitDirs() error {
+	wt := gm.GetWorktree()
+	if wt == nil {
+		return fmt.Errorf("git worktree not initialized")
+	}
+	return wt.CheckSubmoduleGitDirs()
+}
+
 // PushChanges commits and pushes the worktree branch.
 func (gm *Manager) PushChanges(commitMsg string, open bool) error {
 	wt := gm.GetWorktree()

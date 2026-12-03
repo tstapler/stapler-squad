@@ -1266,7 +1266,18 @@ func (i *Instance) CheckWorktreeRemovable() error {
 	if dirty {
 		return fmt.Errorf("%w: %s", ErrWorktreeDirty, i.gitManager.GetWorktreePath())
 	}
+	if err := i.checkSubmodulesOnDisk(); err != nil {
+		return fmt.Errorf("%w: %w", ErrWorktreeDirty, err)
+	}
 	return nil
+}
+
+// checkSubmodulesOnDisk is CheckSubmoduleGitDirs for a worktree that may be gone from disk.
+func (i *Instance) checkSubmodulesOnDisk() error {
+	if _, err := os.Stat(i.gitManager.GetWorktreePath()); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return i.gitManager.CheckSubmoduleGitDirs()
 }
 
 // destroyChainTimeout bounds Destroy()'s StopVNC/StopCDP/KillSession/
@@ -1544,6 +1555,10 @@ func (i *Instance) commitBeforeRemove(commitMsg string) error {
 		if err := i.gitManager.CommitForRemoval(commitMsg); err != nil {
 			return fmt.Errorf("failed to commit changes: %w", err)
 		}
+		return nil
+	}
+	if i.IsWorktree {
+		return i.checkSubmodulesOnDisk()
 	}
 	return nil
 }
