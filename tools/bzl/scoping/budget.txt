@@ -112,7 +112,7 @@ session/tagpoller files=1 loc=416 imports=6
 session/paneactivity files=1 loc=222 imports=3
 session/registry files=1 loc=346 imports=5
 session/pipelinemode files=3 loc=768 imports=4
-session/claudehistory files=2 loc=533 imports=1
+session/claudehistory files=3 loc=624 imports=1
 session/steertext files=1 loc=146 imports=0
 session/conflictretry files=1 loc=171 imports=0
 session/nudgeoutcomes files=1 loc=224 imports=3

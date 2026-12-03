@@ -69,7 +69,7 @@ func TestReload_SingleSessionSingleMessage(t *testing.T) {
 	assert.Equal(t, time.UnixMilli(tsMs), e.CreatedAt)
 	assert.Equal(t, time.UnixMilli(tsMs), e.UpdatedAt)
 	assert.Equal(t, 1, e.MessageCount)
-	// Model is always empty from history.jsonl
+	// No conversation file, so no model
 	assert.Equal(t, "", e.Model)
 }
 
