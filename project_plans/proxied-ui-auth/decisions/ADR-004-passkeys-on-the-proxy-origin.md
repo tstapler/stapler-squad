@@ -27,7 +27,7 @@ Request stamping distinguishes the listeners: `:8543` is stamped `access.Listene
 6. Session mint and TTL are decided inside `Handler` from the matched RP ID (a `proxyRPIDs` set filled by `RegisterOrigin`): `FinishRegistration` returns `(token string, minted bool)` and mints nothing when an authorised session is already present; `FinishLogin` on a proxy RP ID mints a 12h `PasskeyProxy`-policy session (`Lax`, ADR-002), on other RP IDs the 30-day `PasskeyRemote` session. This needs `webauthn.go` changes, not only `handlers.go`.
 7. Registration UI is on the Account page for a signed-in session only and names the origin; the login page shows a passkey button only when `login_methods` includes `passkey`. Token login remains the recovery path.
 
-8. **Early probe.** Before the Phase 2 build, the owner runs a `navigator.credentials.create` probe on the real proxy origin and notes whether `Host` reaches the server unchanged (plan Task 2.1.1b; no server change needed). **Probe result: pending.** If it fails, Phase 2 stops before Story 2.2.1.
+8. **Early probe.** Before the Phase 2 build, the owner runs a `navigator.credentials.create` probe on the real proxy origin and notes whether `Host` reaches the server unchanged (plan Task 2.1.1b; no server change needed). **Probe result: PASS (2026-12-03, owner run in Chrome on the real proxy origin: `navigator.credentials.create` with ES256 resolved with a credential id, no `SecurityError`; the proxy preserves `Host`, since the UI loads through the trusted-host guard).** If it fails, Phase 2 stops before Story 2.2.1.
 
 ## Alternatives rejected
 
