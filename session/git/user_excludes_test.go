@@ -22,41 +22,93 @@ func globallyIgnoringRepo(t *testing.T, pattern string) string {
 	return repoDir
 }
 
+func excludedSettingsWorktree(t *testing.T, content string) (string, *GitWorktree) {
+	t.Helper()
+	repoDir := globallyIgnoringRepo(t, "**/"+injectedSettings)
+	writeInjectedSettings(t, repoDir, content)
+	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-excludes", "main", "")
+	wt.settingsAsideRoot = filepath.Join(t.TempDir(), "aside")
+	return repoDir, wt
+}
+
+// savedSettings returns the contents of every saved copy.
+func savedSettings(t *testing.T, wt *GitWorktree) []string {
+	t.Helper()
+	dir, err := wt.settingsAsideDir()
+	require.NoError(t, err)
+	paths, err := filepath.Glob(filepath.Join(dir, "*", injectedSettings))
+	require.NoError(t, err)
+	contents := make([]string, 0, len(paths))
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		for parent := filepath.Dir(p); parent != filepath.Dir(wt.settingsAsideRoot); parent = filepath.Dir(parent) {
+			info, err := os.Stat(parent)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), parent)
+		}
+		data, err := os.ReadFile(p)
+		require.NoError(t, err)
+		contents = append(contents, string(data))
+	}
+	return contents
+}
+
 // A settings file the user keeps out of git may hold secrets: it must not be committed, and
-// the worktree holding the only copy must not be removed.
-func TestCommitForRemoval_should_KeepWorktreeAndNotCommit_When_UserExcludesTheSettings(t *testing.T) {
+// its content must survive the worktree.
+func TestCommitForRemoval_should_SaveSettingsAsideAndNotCommit_When_UserExcludesThem(t *testing.T) {
 	t.Parallel()
 	for name, content := range map[string]string{
 		"beside injected hooks":  `{"hooks":{"PermissionRequest":[` + injectedHookGroup + `]},"env":{"TOKEN":"s3cret"}}`,
 		"with no injected hooks": `{"env":{"TOKEN":"s3cret"}}`,
-		"invalid JSON":           "// s3cret\n" + hooksOnlyAdded,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			repoDir := globallyIgnoringRepo(t, "**/"+injectedSettings)
-			writeInjectedSettings(t, repoDir, content)
+			repoDir, wt := excludedSettingsWorktree(t, content)
 			require.NoError(t, os.WriteFile(filepath.Join(repoDir, "feature.txt"), []byte("work"), 0o600))
-			wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-excludes", "main", "")
 
-			err := wt.CommitForRemoval("save")
+			require.NoError(t, wt.CommitForRemoval("save"))
 
-			require.ErrorIs(t, err, ErrUncommittedAfterCommit)
-			assert.ErrorContains(t, err, injectedSettings)
 			tracked := runGit(t, repoDir, "ls-files")
 			assert.Contains(t, tracked, "feature.txt")
 			assert.NotContains(t, tracked, injectedSettings)
-			assert.FileExists(t, filepath.Join(repoDir, injectedSettings))
+			saved := savedSettings(t, wt)
+			require.Len(t, saved, 1)
+			assert.JSONEq(t, `{"env":{"TOKEN":"s3cret"}}`, saved[0])
+
+			require.NoError(t, wt.CommitForRemoval("again"))
+			assert.Len(t, savedSettings(t, wt), 2, "an earlier copy is never overwritten")
 		})
 	}
 }
 
-func TestCommitForRemoval_should_Succeed_When_ExcludedSettingsHoldOnlyInjectedHooks(t *testing.T) {
+func TestCommitForRemoval_should_KeepWorktree_When_ExcludedSettingsAreNotValidJSON(t *testing.T) {
 	t.Parallel()
-	repoDir := globallyIgnoringRepo(t, injectedSettings)
-	writeInjectedSettings(t, repoDir, `{"hooks":{"PermissionRequest":[`+injectedHookGroup+`]}}`)
-	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-excludes", "main", "")
+	_, wt := excludedSettingsWorktree(t, "// s3cret\n"+hooksOnlyAdded)
+
+	err := wt.CommitForRemoval("save")
+
+	require.ErrorIs(t, err, ErrUncommittedAfterCommit)
+	assert.ErrorContains(t, err, injectedSettings)
+	assert.Empty(t, savedSettings(t, wt))
+}
+
+func TestCommitForRemoval_should_KeepWorktree_When_SettingsCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	_, wt := excludedSettingsWorktree(t, `{"env":{}}`)
+	require.NoError(t, os.WriteFile(wt.settingsAsideRoot, []byte("not a directory"), 0o600))
+
+	require.ErrorIs(t, wt.CommitForRemoval("save"), ErrUncommittedAfterCommit)
+}
+
+func TestCommitForRemoval_should_SaveNothing_When_ExcludedSettingsHoldOnlyInjectedHooks(t *testing.T) {
+	t.Parallel()
+	_, wt := excludedSettingsWorktree(t, `{"hooks":{"PermissionRequest":[`+injectedHookGroup+`]}}`)
 
 	require.NoError(t, wt.CommitForRemoval("save"))
+
+	assert.NoDirExists(t, wt.settingsAsideRoot)
 }
 
 // The matching must agree with `git check-ignore`, including the XDG default file used when

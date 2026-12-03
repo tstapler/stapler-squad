@@ -110,6 +110,10 @@ type GitWorktree struct {
 	// real git worktree on disk for every case.
 	dirtyChecker func(worktreePath string) (bool, error)
 
+	// settingsAsideRoot overrides where uncommittable settings are saved; empty means
+	// under the config directory.
+	settingsAsideRoot string
+
 	// worktreePruner drops git worktree admin entries whose directories are gone.
 	// Defaults to nativeWorktreePrune; tests override it to observe calls.
 	worktreePruner func(repoPath string) error

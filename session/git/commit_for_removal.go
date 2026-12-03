@@ -21,7 +21,8 @@ import (
 // would destroy.
 var ErrUncommittedAfterCommit = errors.New("worktree still holds uncommitted content after commit; keeping it")
 
-// CommitForRemoval commits the worktree and then confirms that removing it loses nothing.
+// CommitForRemoval commits the worktree and then confirms that removing it loses nothing,
+// first saving aside any settings that git ignores.
 func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
 	if err := g.CommitChanges(commitMessage); err != nil {
 		return err
@@ -32,18 +33,26 @@ func (g *GitWorktree) CommitForRemoval(commitMessage string) error {
 		return fmt.Errorf("verify commit in %s: %w", path, err)
 	}
 	var kept string // the first path found that removal would lose
+	aside := map[string][]byte{}
 	left, err := native.IsDirtyFastExcept(path, &g.gitignoreFS, &g.headTreeCache, func(rel string) bool {
-		expendable := isWithinAny(rel, submodules) || isExpendableAfterCommit(path, rel)
-		if !expendable {
-			kept = rel
+		if isWithinAny(rel, submodules) || isExpendableAfterCommit(path, rel) {
+			return true
 		}
-		return expendable
+		if data, ok := settingsToSetAside(path, rel); ok {
+			aside[rel] = data
+			return true
+		}
+		kept = rel
+		return false
 	})
 	if err != nil {
 		return fmt.Errorf("verify commit in %s: %w", path, err)
 	}
 	if left {
 		return fmt.Errorf("%s%s: %w", path, describeKept(kept), ErrUncommittedAfterCommit)
+	}
+	if err := g.setSettingsAside(aside); err != nil {
+		return fmt.Errorf("%s: save ignored settings: %w: %w", path, err, ErrUncommittedAfterCommit)
 	}
 	return nil
 }
@@ -54,7 +63,7 @@ func describeKept(rel string) string {
 	case rel == "":
 		return ""
 	case isInjectedSettingsPath(rel):
-		return fmt.Sprintf(": %s holds content that was not committed (git ignores it, or it could not be committed); move it, delete it or `git add -f` and commit it", rel)
+		return fmt.Sprintf(": %s holds content that could be neither committed nor saved aside; fix its JSON, or move or delete it", rel)
 	}
 	return ": " + rel
 }
