@@ -11,14 +11,14 @@ When Stapler Squad is reached through a reverse proxy and local sign-in is requi
 
 1. Open the UI at the proxy address. The login page shows a sign-in command.
 2. Type your workspace name in **Workspace name**. The page remembers it.
-3. Choose **Copy command** and run it in a terminal on your computer. It prints a link ending in `/auth/local-login?code=...`.
+3. Choose **Copy command** and run it in a terminal on your computer. The command uses the `work` CLI (`work ssh <workspace> -- ...`), so your computer needs `work` and access to the workspace, and the server must listen on `localhost:8543` there. It prints a link ending in `/auth/local-login?code=...`.
 4. Open the link in the same browser that shows the login page. The link works once and expires after 60 seconds; if it fails, run the command again.
 
 On a phone, run the command on a computer, copy the link to the phone, paste it into **Paste the sign-in link** and tap **Open link**. Then check again.
 
 ## Account chip and session row
 
-After you sign in, the account chip in the navigation drawer footer shows how you signed in and roughly how much time is left. Open it for **Account** and **Sign out**. On a phone, the same session row and **Sign out** are in the More sheet. Sign out ends only your Stapler Squad session.
+After you sign in, the account chip in the header (900px and wider) and in the navigation drawer footer (above 768px) shows how you signed in and roughly how much time is left. Open it for **Account** and **Sign out**. On a phone, the same session row and **Sign out** are in the More sheet. Sign out ends only your Stapler Squad session.
 
 ## Expiry banner
 
