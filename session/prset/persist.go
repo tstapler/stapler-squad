@@ -51,24 +51,6 @@ func MirrorDiffers(stored, want PRMirror) bool {
 	return stored.URL != "" && stored.URL != want.URL
 }
 
-// IndexOfPR is the position of ref in prs, or -1.
-func IndexOfPR(prs []domain.PRView, ref domain.PRRef) int {
-	for idx := range prs {
-		if prs[idx].Ref == ref {
-			return idx
-		}
-	}
-	return -1
-}
-
-// FindPR returns ref's view from prs.
-func FindPR(prs []domain.PRView, ref domain.PRRef) (domain.PRView, bool) {
-	if idx := IndexOfPR(prs, ref); idx >= 0 {
-		return prs[idx], true
-	}
-	return domain.PRView{}, false
-}
-
 // PrInitialOf is the initial facts carried by v.
 func PrInitialOf(v domain.PRView) domain.PRInitial {
 	return domain.PRInitial{

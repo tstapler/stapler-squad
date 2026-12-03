@@ -91,7 +91,7 @@ func TestRetrySessionCreation_should_TransitionFailedToCreating_When_SameInstanc
 	// exactly the terminal-write fencing Story 2.2.3 needs in production --
 	// so it cannot move an Active fixture instance to Failed for this test's
 	// setup. ForceStatus is the unconditional, non-epoch-gated setter
-	// (session/instance_state.go) meant for exactly this kind of direct
+	// (session/instance/internal/record/status.go) meant for exactly this kind of direct
 	// test-fixture status injection.
 	inst.ForceStatus(domain.Failed)
 

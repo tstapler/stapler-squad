@@ -316,7 +316,7 @@ func (p *PRStatusPoller) applyPRStateUpdate(ctx context.Context, v domain.PRView
 func (p *PRStatusPoller) mirrorToSession(inst *instance.Instance, ref domain.PRRef, obs domain.PRObservation, info *github.PRInfo, changed bool) {
 	priority := string(github.DerivePRPriority(info))
 	before := inst.Snapshot().GitHub.GitHubPRStatusTerminal
-	inst.ApplyPRUpdate(ref, instance.PRStatusUpdate{
+	inst.ApplyPRUpdate(ref, domain.PRStatusUpdate{
 		State: string(obs.State), Priority: priority, CheckConclusion: obs.CheckConclusion, Mergeable: info.Mergeable,
 		ApprovedCount: obs.ApprovedCount, ChangesReqCount: obs.ChangesRequestedCount, IsDraft: obs.IsDraft,
 		Terminal: obs.State.Terminal(), Checks: info.Checks, Reviews: info.Reviews,
@@ -521,7 +521,7 @@ func (p *PRStatusPoller) discoverBranchPR(ctx context.Context, inst *instance.In
 		storeEtag()
 		return
 	}
-	if _, linked := prset.FindPR(gh.PRs, prRef); linked {
+	if _, linked := domain.FindPR(gh.PRs, prRef); linked {
 		storeEtag()
 		return
 	}

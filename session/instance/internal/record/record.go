@@ -1,15 +1,16 @@
 // Package record holds the part of a session's state that must stay private to the compiler: the
-// instance lock, the lock-free snapshot pointer, the status mirror, the started flag and the
-// creation-progress timestamp, next to the exported data block, plus the code that works only on
-// them: the actor Mailbox (queue, goroutine and transport) and BuildSnapshot.
+// instance lock, the lock-free snapshot pointer, the actor mailbox pointer, the status mirror, the
+// started flag, the creation fencing and the Claude conversation state, next to the exported data
+// block, plus the code that works only on them: the actor Mailbox, BuildSnapshot and the writers.
 //
 // It is internal to session/instance. Instance embeds Record under the unexported alias rec, and
-// the core is reachable only through the package functions (MuRef and friends), so code outside
+// the core is reachable only through this package (MuRef and friends), so code outside
 // session/instance can neither name the lock nor replace the embedded record wholesale. It imports
 // only session/domain and the fields package.
 package record
 
 import (
+	"context"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,19 @@ type core struct {
 	// creationProgressUpdatedAt records when CreationProgress was last set, so the stale-creation
 	// sweeper can judge how far a killed process got. Persisted, unlike CreationProgress itself.
 	creationProgressUpdatedAt time.Time
+	// mb is the actor mailbox, nil until Bind; senders without one run inline.
+	mb atomic.Pointer[Mailbox]
+	// failureReason says why the async creation pipeline failed; meaningful only when Status is
+	// Failed. Only TryForceStatusIfEpoch writes it.
+	failureReason string
+	// creationEpoch fences the async creation pipeline (ADR-002): bumped once per cancel or retry,
+	// so a background writer holding an older epoch cannot overwrite a newer outcome.
+	creationEpoch uint64
+	// creationCancelFunc stops the in-progress Background Resolution Context. Process-local, so it
+	// is nil for an instance loaded without a pipeline spawned in this process.
+	creationCancelFunc context.CancelFunc
+	// claude is the Claude conversation state with its own lock.
+	claude claudeState
 }
 
 // WithData sets r's data block. Like a struct literal it publishes no snapshot.
