@@ -178,6 +178,7 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 	files = append(files, recordFiles...)
 	fset := token.NewFileSet()
 	var offenders []string
+	matched := map[string]bool{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -185,6 +186,9 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 		af, err := parser.ParseFile(fset, f, nil, 0) // mode 0 keeps object resolution: scoping comes from ast.Ident.Obj
 		require.NoError(t, err)
 		ast.Inspect(af, func(n ast.Node) bool {
+			for _, name := range gateMatches(f, n) {
+				matched[name] = true
+			}
 			var found []string
 			switch x := n.(type) {
 			case *ast.CallExpr:
@@ -201,14 +205,61 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 		})
 	}
 	assert.Empty(t, offenders, "use sendSyncValue/sendCtxValue to return results from an actor command")
+	// A rename would leave the gate matching nothing, which also reports no offenders.
+	for _, name := range []string{"ask", "exec", "write", "MutatePR", "ReconcilePRMirror", "PRHooks", "LinkAdded", "ActiveChanged"} {
+		assert.True(t, matched[name], "the gate no longer matches %s anywhere: update it to the new name", name)
+	}
+}
+
+// gateMatches names what the gate inspects at n: the helper a command is passed to, or a
+// PRHooks literal and the hooks it sets.
+func gateMatches(file string, n ast.Node) []string {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		if len(x.Args) > 0 && inspectsCommandOf(file, x.Fun) {
+			return []string{calleeName(x.Fun)}
+		}
+	case *ast.CompositeLit:
+		if !isPRHooksType(x.Type) || len(x.Elts) == 0 {
+			return nil
+		}
+		names := []string{"PRHooks"}
+		for _, elt := range x.Elts {
+			if kv, ok := elt.(*ast.KeyValueExpr); ok {
+				if key, ok := kv.Key.(*ast.Ident); ok {
+					names = append(names, key.Name)
+				}
+			}
+		}
+		return names
+	}
+	return nil
+}
+
+func calleeName(fun ast.Expr) string {
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		return calleeName(f.X)
+	case *ast.IndexListExpr:
+		return calleeName(f.X)
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	case *ast.Ident:
+		return f.Name
+	}
+	return ""
+}
+
+func inspectsCommandOf(file string, fun ast.Expr) bool {
+	if isActorHelperDefinitionSite(file) {
+		return false
+	}
+	return isActorHelper(fun) || (strings.HasPrefix(file, "internal/record/") && isRecordHelper(fun))
 }
 
 // commandOffenses checks the command passed, last, to an actor helper.
 func commandOffenses(file string, call *ast.CallExpr) []string {
-	if len(call.Args) == 0 || isActorHelperDefinitionSite(file) {
-		return nil
-	}
-	if !isActorHelper(call.Fun) && (!strings.HasPrefix(file, "internal/record/") || !isRecordHelper(call.Fun)) {
+	if len(call.Args) == 0 || !inspectsCommandOf(file, call.Fun) {
 		return nil
 	}
 	lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
