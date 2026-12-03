@@ -113,6 +113,13 @@ describe("BlockedNotice_should_RenderHeadlessFailureDetail_When_EndReasonIsPopul
     expect(screen.getByRole("status")).toHaveTextContent("Headless call failed (claude_not_found).");
   });
 
+  it.each(["clean", "unknown"])("keeps the fallback text for the non-failure end reason %s", (endReason) => {
+    render(<BlockedNotice kind="missing_diagnostic_data" session={{ endReason }} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("No diagnostic data recorded.");
+    expect(screen.queryByText(/Headless call failed/)).not.toBeInTheDocument();
+  });
+
   it("still prefers reviewVerdict.summary over endReason when both happen to be present", () => {
     render(
       <BlockedNotice
