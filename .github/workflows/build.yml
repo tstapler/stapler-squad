@@ -863,9 +863,13 @@ jobs:
             fi
           }
 
-          # Same BASE_SHA resolution as lint.yml's ESLint step: PR base sha,
-          # else the commit before this push, else give up cleanly.
+          # PR base sha, else the commit before this push, else give up cleanly.
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          # A PR checks out the merge of its head into current main, while base.sha stays at the
+          # last PR event: diffing against it counts main's later commits as the PR's.
+          if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+            BASE_SHA="$(git rev-parse HEAD^1)"
+          fi
           if [ -z "$BASE_SHA" ]; then
             CANDIDATE="${{ github.event.before }}"
             if [ -n "$CANDIDATE" ] && [ "$CANDIDATE" != "0000000000000000000000000000000000000000" ] \
