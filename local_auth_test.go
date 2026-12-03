@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -422,4 +423,19 @@ func TestProxyRPIDOf_ShouldReturnLowerCasedHost_When_HostIsTrustedProxyHost(t *t
 	assert.Equal(t, proxyHost, of(req(proxyHost)))
 	assert.Equal(t, proxyHost, of(req(proxyHost+":8543")))
 	assert.Empty(t, of(req("localhost:8543")), "a LAN host is LAN class")
+}
+
+func TestNeedsRemoteBootstrap_ShouldIgnoreProxyPasskeys_OnlyWhenProxyPasskeysOn(t *testing.T) {
+	t.Parallel()
+	store, err := serverauth.NewCredentialStoreAt(filepath.Join(t.TempDir(), "passkeys.json"))
+	require.NoError(t, err)
+	assert.True(t, needsRemoteBootstrap(store, false))
+	assert.True(t, needsRemoteBootstrap(store, true))
+
+	require.NoError(t, store.AddCredential(webauthn.Credential{ID: []byte("proxy-cred-0001")}, "p", "proxy.example.test"))
+	assert.False(t, needsRemoteBootstrap(store, false), "flag off: any passkey, as before")
+	assert.True(t, needsRemoteBootstrap(store, true), "flag on: a proxy passkey cannot sign in on :8444")
+
+	require.NoError(t, store.AddCredential(webauthn.Credential{ID: []byte("lan-cred-000001")}, "l", ""))
+	assert.False(t, needsRemoteBootstrap(store, true))
 }

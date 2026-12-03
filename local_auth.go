@@ -60,6 +60,16 @@ func passkeyProxyEnabled(cfg *config.Config) bool {
 	return cfg.GetFeatureFlag(config.FeaturePasskeyProxy)
 }
 
+// needsRemoteBootstrap reports whether :8444 has no passkey to sign in with and so
+// needs a setup token. With proxy passkeys on, only LAN passkeys count: a proxy
+// passkey cannot sign in on :8444.
+func needsRemoteBootstrap(store *serverauth.CredentialStore, proxyOn bool) bool {
+	if proxyOn {
+		return !store.HasCredentialsForRP("")
+	}
+	return !store.HasCredentials()
+}
+
 // trustedProxyHostsFromEnv is the trusted proxy host list main.go hands the
 // server, re-parsed so this seam needs no new Server accessor.
 func trustedProxyHostsFromEnv() []string {
