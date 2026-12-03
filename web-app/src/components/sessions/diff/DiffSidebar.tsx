@@ -37,7 +37,7 @@ export function DiffSidebar({ files, width, onWidthChange, viewed, activeFileInd
       const open = filter !== "" || !closedDirs.has(node.path);
       return (
         <div key={`d:${node.path}`}>
-          <button type="button" className={css.treeRow} style={indent} onClick={() => toggleDir(node.path)} aria-expanded={open} data-testid="diff-tree-dir">
+          <button type="button" className={css.treeRow} style={indent} onClick={() => toggleDir(node.path)} aria-expanded={open} data-testid="diff-tree-dir">{/* analytics-exempt */}
             <span aria-hidden>{open ? "▾" : "▸"}</span>
             <span className={`${css.treeName} ${css.treeDir}`} title={node.path}>{node.name}</span>
           </button>
@@ -56,7 +56,7 @@ export function DiffSidebar({ files, width, onWidthChange, viewed, activeFileInd
         title={node.path}
         aria-current={activeFileIndex === node.index ? "true" : undefined}
         data-testid="diff-tree-file"
-      >
+      >{/* analytics-exempt */}
         <StatusBadge status={node.file.status} />
         <span className={css.treeName}>{node.name}</span>
         <span className={css.treeStats}>

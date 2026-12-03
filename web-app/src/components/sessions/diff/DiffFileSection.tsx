@@ -8,7 +8,7 @@ import { annotateHunk, changedLineCount, hiddenLinesAbove, type LineAnnotation }
 import { lineSpans, tokenizeHunk, type HunkTokens } from "@/lib/diff/hunkTokens";
 import { segmentLine } from "@/lib/diff/lineSegments";
 import { syntaxScope } from "@/components/shared/DiffRenderer.css";
-import type { DiffViewMode } from "@/components/shared/DiffRenderer";
+import type { DiffHighlightProps, DiffViewMode } from "@/components/shared/DiffRenderer";
 import * as css from "./RichDiff.css";
 
 /** Lines revealed per expand click. */
@@ -156,17 +156,17 @@ function ExpandRow({ direction, hidden, onExpand, onExpandAll }: {
   return (
     <div className={css.gapRow} data-testid={`diff-gap-${direction}`}>
       {direction !== "below" && (
-        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-above" aria-label={`Show ${step} more lines above`}>
+        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-above" aria-label={`Show ${step} more lines above`}>{/* analytics-exempt */}
           ▲ Show {step} more {step === 1 ? "line" : "lines"} above
         </button>
       )}
       {hidden !== undefined && hidden > EXPAND_STEP && onExpandAll && (
-        <button type="button" className={css.gapButton} onClick={onExpandAll} data-testid="diff-expand-hidden">
+        <button type="button" className={css.gapButton} onClick={onExpandAll} data-testid="diff-expand-hidden">{/* analytics-exempt */}
           Expand {hidden} hidden lines
         </button>
       )}
       {direction !== "above" && (
-        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-below" aria-label={`Show ${step} more lines below`}>
+        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-below" aria-label={`Show ${step} more lines below`}>{/* analytics-exempt */}
           ▼ Show {hidden === undefined ? EXPAND_STEP : step} more {step === 1 && hidden !== undefined ? "line" : "lines"} below
         </button>
       )}
@@ -174,7 +174,13 @@ function ExpandRow({ direction, hidden, onExpand, onExpandAll }: {
   );
 }
 
-export interface DiffFileSectionProps {
+interface DiffFileCallbacks {
+  onToggleCollapsed: (path: string) => void;
+  onToggleViewed: (path: string) => void;
+  registerRef: (index: number, el: HTMLDivElement | null) => void;
+}
+
+export interface DiffFileSectionProps extends DiffHighlightProps, DiffFileCallbacks {
   file: DiffFile;
   fileIndex: number;
   viewMode: DiffViewMode;
@@ -184,14 +190,9 @@ export interface DiffFileSectionProps {
   /** Render now even if off-screen (navigation targets). */
   forceRender: boolean;
   activeHunkId: string | null;
-  highlighter?: Highlighter;
-  languageForFile?: (filename: string) => string;
   /** Present when the user can ask for more context; absent hides the expand rows. */
   onExpandContext?: () => void;
   onExpandAll?: () => void;
-  onToggleCollapsed: (path: string) => void;
-  onToggleViewed: (path: string) => void;
-  registerRef: (index: number, el: HTMLDivElement | null) => void;
 }
 
 function estimateHeight(file: DiffFile): number {
@@ -240,7 +241,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
   } else if (large && !showLarge) {
     body = placeholder(
       `Large diff (${changedLineCount(file)} changed lines) not rendered`,
-      <button type="button" className={css.button} onClick={() => setShowLarge(true)} data-testid="diff-show-large">
+      <button type="button" className={css.button} onClick={() => setShowLarge(true)} data-testid="diff-show-large">{/* analytics-exempt */}
         Show diff
       </button>,
     );
@@ -282,7 +283,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
           aria-expanded={!p.collapsed}
           aria-label={`${p.collapsed ? "Expand" : "Collapse"} ${file.filename}`}
           data-testid="diff-file-toggle"
-        >
+        >{/* analytics-exempt */}
           {p.collapsed ? "▸" : "▾"}
         </button>
         <StatusBadge status={file.status} />

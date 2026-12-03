@@ -65,7 +65,7 @@ export function DiffSettingsMenu({ settings }: { settings: DiffSetting[] }) {
         title="Diff settings"
         onClick={() => setOpen((o) => !o)}
         data-testid="diff-settings"
-      >
+      >{/* analytics-exempt */}
         ⚙
       </button>
       {open && (
@@ -80,7 +80,7 @@ export function DiffSettingsMenu({ settings }: { settings: DiffSetting[] }) {
               className={css.menuItem}
               onClick={s.onToggle}
               data-testid={`diff-setting-${s.id}`}
-            >
+            >{/* analytics-exempt */}
               <span className={css.menuCheck}>{s.checked ? "✓" : ""}</span>
               {s.label}
             </button>

@@ -1,5 +1,5 @@
 import { style } from "@vanilla-extract/css";
-import { vars } from "@/styles/theme.css";
+import { vars, zIndex } from "@/styles/theme.css";
 
 const mono = "'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace";
 const tint = (color: string, pct: number) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
@@ -103,7 +103,7 @@ export const resizer = style({
   width: "6px",
   cursor: "col-resize",
   touchAction: "none",
-  zIndex: 2,
+  zIndex: zIndex.raised,
   selectors: {
     "&:hover, &:focus-visible": { background: vars.color.primary, outline: "none" },
   },
@@ -184,7 +184,7 @@ export const menu = style({
   position: "absolute",
   right: 0,
   top: "calc(100% + 4px)",
-  zIndex: 20,
+  zIndex: zIndex.dropdown,
   minWidth: "14rem",
   padding: "0.25rem",
   background: vars.color.terminalHeaderBg,
@@ -221,7 +221,7 @@ export const fileSection = style({ scrollMarginTop: "0", borderBottom: `1px soli
 export const fileHeader = style({
   position: "sticky",
   top: 0,
-  zIndex: 3,
+  zIndex: zIndex.tableHeader,
   display: "flex",
   alignItems: "center",
   gap: "0.5rem",

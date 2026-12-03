@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { parseDiff } from "@/lib/utils/parseDiff";
 import { buildHunkList, hunkDomId } from "@/lib/diff/diffNavigation";
 import { CONTEXT_SERVER_DEFAULT, CONTEXT_WHOLE_FILE } from "@/lib/diff/contextLines";
-import type { Highlighter } from "@/lib/highlight/types";
-import type { DiffViewMode } from "@/components/shared/DiffRenderer";
+import type { DiffContextProps, DiffHighlightProps, DiffRendererProps, DiffViewMode } from "@/components/shared/DiffRenderer";
 import {
   container as stateContainer,
   loading as loadingClass,
@@ -20,25 +19,16 @@ import { DiffSettingsMenu } from "./DiffSettingsMenu";
 import type { DiffPrefs, useDiffPrefs } from "./useDiffPrefs";
 import * as css from "./RichDiff.css";
 
-export interface RichDiffProps {
-  content: string;
-  added: number;
-  removed: number;
-  loading?: boolean;
-  error?: string | null;
-  onRefresh?: () => void;
+type SharedDiffProps = Pick<
+  DiffRendererProps,
+  "content" | "added" | "removed" | "loading" | "error" | "onRefresh" | "activeHunkId" | "onPrevHunk" | "onNextHunk"
+>;
+
+export interface RichDiffProps extends SharedDiffProps, DiffHighlightProps, DiffContextProps {
   prefs: DiffPrefs;
   setPrefs: ReturnType<typeof useDiffPrefs>["set"];
   viewed: Set<string>;
   onToggleViewed: (path: string) => void;
-  activeHunkId?: string | null;
-  onPrevHunk?: () => void;
-  onNextHunk?: () => void;
-  highlighter?: Highlighter;
-  languageForFile?: (filename: string) => string;
-  /** Context lines currently in `content` (0 = server default, -1 = whole file). */
-  contextLines?: number;
-  onContextLinesChange?: (contextLines: number) => void;
 }
 
 /** Context lines added per expand click. */
@@ -150,7 +140,7 @@ export function RichDiff(p: RichDiffProps) {
           <p>Failed to load changes</p>
           <p className={emptyHint}>{p.error}</p>
           {p.onRefresh && (
-            <button className={errorRetryButton} onClick={p.onRefresh}>
+            <button className={errorRetryButton} onClick={p.onRefresh}>{/* analytics-exempt */}
               Retry
             </button>
           )}
@@ -186,7 +176,7 @@ export function RichDiff(p: RichDiffProps) {
               title="Toggle file sidebar (b)"
               onClick={() => setPrefs.sidebarOpen((o) => !o)}
               data-testid="diff-sidebar-toggle"
-            >
+            >{/* analytics-exempt */}
               ☰
             </button>
           )}
@@ -199,13 +189,13 @@ export function RichDiff(p: RichDiffProps) {
         <div className={css.toolbarGroup}>
           {(p.onPrevHunk || p.onNextHunk) && (
             <div className={css.toolbarGroup}>
-              <button type="button" className={css.button} onClick={p.onPrevHunk} disabled={!hasHunks} title="Previous change (p, k)" aria-label="Previous change" data-testid="diff-prev-hunk">
+              <button type="button" className={css.button} onClick={p.onPrevHunk} disabled={!hasHunks} title="Previous change (p, k)" aria-label="Previous change" data-testid="diff-prev-hunk">{/* analytics-exempt */}
                 ↑ Prev
               </button>
               <span className={css.counter} data-testid="diff-hunk-counter" role="status" aria-live="polite">
                 {activeHunkNumber ?? "–"}/{hunkIds.length}
               </span>
-              <button type="button" className={css.button} onClick={p.onNextHunk} disabled={!hasHunks} title="Next change (n, j)" aria-label="Next change" data-testid="diff-next-hunk">
+              <button type="button" className={css.button} onClick={p.onNextHunk} disabled={!hasHunks} title="Next change (n, j)" aria-label="Next change" data-testid="diff-next-hunk">{/* analytics-exempt */}
                 ↓ Next
               </button>
               <span className={css.progress} data-testid="diff-difference-count">
@@ -214,20 +204,20 @@ export function RichDiff(p: RichDiffProps) {
             </div>
           )}
           {onContextLinesChange && (
-            <button type="button" className={css.button} onClick={toggleWholeFile} title={wholeFile ? "Back to default context" : "Show the full file around each change"} data-testid="diff-expand-all">
+            <button type="button" className={css.button} onClick={toggleWholeFile} title={wholeFile ? "Back to default context" : "Show the full file around each change"} data-testid="diff-expand-all">{/* analytics-exempt */}
               {wholeFile ? "Collapse" : "Expand all"}
             </button>
           )}
           {p.onRefresh && (
-            <button type="button" className={css.button} onClick={p.onRefresh} title="Refresh diff" aria-label="Refresh diff">
+            <button type="button" className={css.button} onClick={p.onRefresh} title="Refresh diff" aria-label="Refresh diff">{/* analytics-exempt */}
               ↺
             </button>
           )}
           <div className={css.segmented} role="group" aria-label="Diff view mode">
-            <button type="button" className={`${css.button} ${prefs.viewMode === "unified" ? css.buttonActive : ""}`} aria-pressed={prefs.viewMode === "unified"} onClick={() => setMode("unified")} data-testid="diff-mode-unified">
+            <button type="button" className={`${css.button} ${prefs.viewMode === "unified" ? css.buttonActive : ""}`} aria-pressed={prefs.viewMode === "unified"} onClick={() => setMode("unified")} data-testid="diff-mode-unified">{/* analytics-exempt */}
               Unified
             </button>
-            <button type="button" className={`${css.button} ${prefs.viewMode === "split" ? css.buttonActive : ""}`} aria-pressed={prefs.viewMode === "split"} onClick={() => setMode("split")} title="Side-by-side (s)" data-testid="diff-mode-split">
+            <button type="button" className={`${css.button} ${prefs.viewMode === "split" ? css.buttonActive : ""}`} aria-pressed={prefs.viewMode === "split"} onClick={() => setMode("split")} title="Side-by-side (s)" data-testid="diff-mode-split">{/* analytics-exempt */}
               Split
             </button>
           </div>
