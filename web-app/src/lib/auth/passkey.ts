@@ -3,16 +3,38 @@
  * Uses @simplewebauthn/browser to handle the browser WebAuthn ceremony.
  */
 
-import {
-  startRegistration,
-  startAuthentication,
-} from "@simplewebauthn/browser";
+// Loaded on use: the WebAuthn ceremony code is only needed at sign-in or passkey registration, not first paint.
+const webauthn = () => import("@simplewebauthn/browser");
 
+/** How the current session was established (server `method`; absent for a Bearer token or when signed out). */
+export type AuthMethod = "local_code" | "passkey" | "token" | "unknown";
+
+/** A way to sign in, from `login_methods`. */
+export type LoginMethod = "local_code" | "passkey";
+
+/** Raw /auth/status body. The optional fields are absent on servers that predate them (legacy: passkey only). */
 export interface AuthStatus {
   auth_enabled: boolean;
   has_credentials: boolean;
   authenticated: boolean;
   setup_active: boolean;
+  method?: AuthMethod;
+  expires_at?: string;
+  expires_in_seconds?: number;
+  login_methods?: LoginMethod[];
+  local_token_header_hint?: string;
+}
+
+/** Why the status fetch failed: a proxy sign-in page (`html`), no response (`network`) or a non-2xx (`non-ok`). */
+export type AuthStatusErrorKind = "html" | "network" | "non-ok";
+
+export class AuthStatusError extends Error {
+  readonly kind: AuthStatusErrorKind;
+  constructor(kind: AuthStatusErrorKind, message: string) {
+    super(message);
+    this.name = "AuthStatusError";
+    this.kind = kind;
+  }
 }
 
 /** Returns the /auth base URL using the current origin. */
@@ -31,15 +53,32 @@ function authBase(): string {
   return "http://localhost:8543/auth";
 }
 
-/** Fetch the current auth status from the server. */
+/**
+ * Fetch the current auth status. Strict: anything that is not a 2xx JSON body rejects with an
+ * AuthStatusError, so callers never mistake a failure (or a proxy's HTML page) for "auth is off".
+ */
 export async function getAuthStatus(): Promise<AuthStatus> {
-  const resp = await fetch(`${authBase()}/status`, {
-    credentials: "include",
-  });
-  if (!resp.ok) {
-    throw new Error(`auth status failed: ${resp.statusText}`);
+  let resp: Response;
+  try {
+    resp = await fetch(`${authBase()}/status`, {
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch (err) {
+    throw new AuthStatusError("network", err instanceof Error ? err.message : "network error");
   }
-  return resp.json();
+  if (!resp.ok) {
+    throw new AuthStatusError("non-ok", `auth status failed: ${resp.status}`);
+  }
+  const contentType = resp.headers?.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("json")) {
+    throw new AuthStatusError("html", `auth status returned ${contentType || "no content type"}`);
+  }
+  try {
+    return (await resp.json()) as AuthStatus;
+  } catch {
+    throw new AuthStatusError("html", "auth status body is not JSON");
+  }
 }
 
 /**
@@ -63,7 +102,7 @@ export async function registerPasskey(setupToken?: string): Promise<void> {
 
   // go-webauthn wraps options as { publicKey: {...} } per the W3C spec.
   // @simplewebauthn/browser expects the flat inner PublicKeyCredentialCreationOptionsJSON.
-  const credential = await startRegistration({ optionsJSON: options.publicKey });
+  const credential = await (await webauthn()).startRegistration({ optionsJSON: options.publicKey });
 
   // 3. Finish registration – send credential back to server
   const finishResp = await fetch(
@@ -98,7 +137,7 @@ export async function loginWithPasskey(): Promise<void> {
 
   // go-webauthn wraps options as { publicKey: {...} } per the W3C spec.
   // @simplewebauthn/browser expects the flat inner PublicKeyCredentialRequestOptionsJSON.
-  const credential = await startAuthentication({ optionsJSON: options.publicKey });
+  const credential = await (await webauthn()).startAuthentication({ optionsJSON: options.publicKey });
 
   // 3. Finish login
   const finishResp = await fetch(
@@ -116,12 +155,13 @@ export async function loginWithPasskey(): Promise<void> {
   }
 }
 
-/** Log out (revoke the current session cookie). */
-export async function logout(): Promise<void> {
-  await fetch(`${authBase()}/logout`, {
+/** Log out (revoke the current session cookie). Resolves to whether the server accepted it; rejects when offline. */
+export async function logout(): Promise<boolean> {
+  const resp = await fetch(`${authBase()}/logout`, {
     method: "POST",
     credentials: "include",
   });
+  return resp.ok;
 }
 
 export interface InviteResponse {

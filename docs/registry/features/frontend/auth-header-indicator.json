@@ -1,0 +1,14 @@
+{
+  "id": "auth:header-indicator",
+  "type": "frontend",
+  "description": "Header chip showing sign-in method and time left, with an Account and Sign out disclosure menu",
+  "component": "AuthIndicator",
+  "path": "web-app/src/components/layout/AuthIndicator.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "AuthIndicator_should_ShowMethodAndCoarseTimeWithAccessibleName_When_LocalCodeSession",
+    "ux27_should_ToggleWithEnterSpaceTabInDomOrderAndRestoreFocusOnEscape_When_Keyboard"
+  ],
+  "lastModified": "2026-12-01T00:51:02Z"
+}
