@@ -55,6 +55,15 @@ describe("solid-fill text tokens meet WCAG AA on their fill", () => {
   }
 });
 
+describe("the bottom-nav attention badge uses the text token checked against its red fill", () => {
+  it("notificationBadgeAttention pairs onErrorFill with error", () => {
+    const src = fs.readFileSync(path.resolve(STYLES, "..", "components/layout/BottomNav.css.ts"), "utf-8");
+    const body = src.slice(src.indexOf("export const notificationBadgeAttention"), src.indexOf("export const moreBackdrop"));
+    expect(body).toContain("background: vars.color.error");
+    expect(body).toContain("color: vars.color.onErrorFill");
+  });
+});
+
 /** Composite an rgba() token over an opaque hex background. */
 function compositeRgba(rgba: string, bgHex: string): string {
   const m = rgba.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
@@ -82,6 +91,26 @@ describe("primary border on accentBg meets WCAG 1.4.11 non-text contrast", () =>
       const surface = compositeRgba(rgbaToken(block, "accentBg"), token(block, "cardBackground"));
       expect(contrast(token(block, "primary"), surface)).toBeGreaterThanOrEqual(NON_TEXT);
     });
+  }
+});
+
+describe("stuck-item chips meet WCAG AA in every theme", () => {
+  const src = fs.readFileSync(path.resolve(STYLES, "..", "components/backlog-stuck/stuckReason.css.ts"), "utf-8");
+  const variants = [...src.matchAll(/export const (chip\w+) = style\(\[[\s\S]*?background: vars\.color\.(\w+),\s*color: vars\.color\.(\w+)/g)];
+
+  it("finds the chip variants", () => {
+    expect(variants.map((v) => v[1])).toEqual(expect.arrayContaining(["chipPrReady", "chipEscalated", "chipUnknown"]));
+  });
+
+  for (const theme of THEME_NAMES) {
+    for (const [, name, background, text] of variants) {
+      it(`${theme}: ${name}`, () => {
+        const block = themeBlock(theme);
+        const hex = new RegExp(`\\b${background}: "#`).test(block);
+        const fill = hex ? token(block, background) : compositeRgba(rgbaToken(block, background), token(block, "cardBackground"));
+        expect(contrast(token(block, text), fill)).toBeGreaterThanOrEqual(AA_TEXT);
+      });
+    }
   }
 });
 

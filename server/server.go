@@ -529,7 +529,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// indicating that dead sessions are flooding the poller with fork() calls.
 	tmux.RegisterForkPressureAlert(func(level tmux.ForkPressureLevel, stats tmux.ForkPressureStats) {
 		event, body := buildForkPressureNotification(level, stats)
-		deps.EventBus.Publish(event)
+		publishForkPressureNotification(deps.EventBus.Publish, isE2EInstance(), event)
 
 		if level == tmux.ForkPressureOK {
 			log.Info("[ForkPressure] cleared", "body", body)
@@ -2294,6 +2294,14 @@ const pruneOrphanedMinUptime = 5 * time.Minute
 // branch now merges changed content into the existing record instead of
 // silently no-op'ing (backlog item cfda07b7-73fb-42e1-a21b-7fdf8a052a14).
 const forkPressureNotificationID = "fork-pressure-status"
+
+// publishForkPressureNotification keeps fork-pressure alerts out of the e2e server's UI: the suite's own load
+// raises them over whatever spec is running, where the toast covers controls and the banner resizes terminals.
+func publishForkPressureNotification(publish func(*events.Event), e2e bool, event *events.Event) {
+	if !e2e {
+		publish(event)
+	}
+}
 
 // buildForkPressureNotification builds the event and body text for a fork-pressure
 // alert, including the clear signal (level == tmux.ForkPressureOK) that

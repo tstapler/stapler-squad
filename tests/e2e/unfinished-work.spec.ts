@@ -160,15 +160,12 @@ test.describe('unfinished-work', () => {
   });
 
   test('unfinished-work > shows empty state when no worktrees found', async ({ page }) => {
+    // This server has seeded worktrees, so hold back the watch stream to get a list with none.
+    await page.routeWebSocket(/\/WatchUnfinishedWork$/, () => {});
     await page.goto(UNFINISHED_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
-    // With our seeded data, items should be visible — but test both branches defensively
-    const itemCount = await page.locator('[data-testid="unfinished-item"]').count();
-    if (itemCount === 0) {
-      await expect(page.getByText(/No unfinished work found/i)).toBeVisible({ timeout: 5000 });
-    } else {
-      expect(itemCount).toBeGreaterThan(0);
-    }
+    await expect(page.getByText(/No unfinished work found/i)).toBeVisible();
+    await expect(page.locator('[data-testid="unfinished-item"]')).toHaveCount(0);
   });
 
   test('unfinished-work > filter chips toggle between All Uncommitted Ahead Behind', async ({ page }) => {

@@ -291,7 +291,8 @@ async function terminalSettled(page: Page): Promise<void> {
           return { x: r.x, y: r.y, width: r.width, height: r.height };
         });
         if (clip.width < 50 || clip.height < 50) return false;
-        const shot = (await page.screenshot({ clip })).toString('base64');
+        // Without this the DOM renderer's blinking cursor makes consecutive shots differ for as long as it blinks.
+        const shot = (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
         const same = shot === last;
         last = shot;
         return same;
