@@ -108,13 +108,9 @@ func CachedHeadTreeHashes(repo *git.Repository, cache *HeadTreeHashCache) (map[s
 
 // StagedDirty reports whether the index differs from HEAD -- a staged
 // addition, modification, deletion, or an unresolved merge conflict stage.
-// O(index size) hash comparisons, zero file I/O. headHashes == nil (unborn HEAD)
-// is treated as "nothing to compare against yet", matching
-// session/unfinished.GoGitVCSReader.hasUncommittedGoGitPhase's identical rule.
+// O(index size) hash comparisons, zero file I/O. On an unborn HEAD (nil headHashes)
+// every index entry is a staged addition, as in git: such content is in no commit.
 func StagedDirty(idx *index.Index, headHashes map[string]plumbing.Hash) bool {
-	if headHashes == nil {
-		return false
-	}
 	indexNames := make(map[string]struct{}, len(idx.Entries))
 	for _, e := range idx.Entries {
 		if e.Stage != 0 {

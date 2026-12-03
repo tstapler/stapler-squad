@@ -3,6 +3,7 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,32 @@ func TestCommitForRemoval_should_Succeed_When_OnlyExpendableDifferencesRemain(t 
 			wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-removal", "main", "")
 
 			assert.NoError(t, wt.CommitForRemoval("save"))
+		})
+	}
+}
+
+// After `git checkout --orphan` HEAD is unborn while the index still holds the work.
+func TestCommitForRemoval_should_CommitTheWork_When_HeadIsUnborn(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]string{"index only": "", "with an edit": "edited"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repoDir := setupTestRepo(t)
+			runGit(t, repoDir, "checkout", "--orphan", "fresh")
+			if change != "" {
+				require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte(change), 0o600))
+			}
+			wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-removal", "main", "")
+
+			dirty, err := wt.IsDirtyUncached()
+			require.NoError(t, err)
+			require.True(t, dirty)
+			require.NoError(t, wt.CommitForRemoval("save"))
+
+			assert.Equal(t, "README.md", strings.TrimSpace(runGit(t, repoDir, "ls-tree", "--name-only", "fresh")))
+			if change != "" {
+				assert.Equal(t, change, runGit(t, repoDir, "show", "fresh:README.md"))
+			}
 		})
 	}
 }

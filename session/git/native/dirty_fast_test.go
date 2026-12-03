@@ -137,31 +137,32 @@ func TestWorktreeIsDirtyFast_DetectsMergeConflictStage(t *testing.T) {
 	assert.True(t, dirty, "an unresolved merge conflict must report dirty")
 }
 
-// TestWorktreeIsDirtyFast_UnbornHEAD_ReportsCleanRegardlessOfIndex documents
-// StagedDirty's existing, deliberately-preserved behavior for an unborn HEAD
-// (headHashes == nil): it treats the staged-vs-HEAD comparison as a no-op rather than
-// as "everything in the index is newly staged", matching
-// session/unfinished.GoGitVCSReader.hasUncommittedGoGitPhase's identical rule exactly
-// (see StagedDirty's doc comment) rather than introducing a new interpretation.
-func TestWorktreeIsDirtyFast_UnbornHEAD_ReportsCleanRegardlessOfIndex(t *testing.T) {
+// Content staged on an unborn HEAD is in no commit, so calling it clean would let the
+// worktree be removed with it.
+func TestIsDirtyFast_should_ReportDirty_When_HeadIsUnbornAndIndexHasEntries(t *testing.T) {
 	t.Parallel()
 	repoDir := t.TempDir()
 	repo, err := git.PlainInit(repoDir, false)
 	require.NoError(t, err)
+	var cache GitignoreFSCache
+	var headCache HeadTreeHashCache
+
+	dirty, err := IsDirtyFast(repoDir, &cache, &headCache)
+	require.NoError(t, err)
+	assert.False(t, dirty, "an empty repository has nothing to lose")
+
 	wt, err := repo.Worktree()
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("x"), 0o600))
 	_, err = wt.Add("file.txt")
 	require.NoError(t, err)
-
 	_, err = repo.Head()
 	require.ErrorIs(t, err, plumbing.ErrReferenceNotFound, "sanity check: repo must genuinely have no HEAD yet")
 
-	var cache GitignoreFSCache
-	var headCache HeadTreeHashCache
-	dirty, err := IsDirtyFast(repoDir, &cache, &headCache)
+	cache.Reset()
+	dirty, err = IsDirtyFast(repoDir, &cache, &headCache)
 	require.NoError(t, err)
-	assert.False(t, dirty)
+	assert.True(t, dirty)
 }
 
 // TestCachedHeadTreeHashes_ReusesCacheUntilHeadMoves is PerfFix-4's
