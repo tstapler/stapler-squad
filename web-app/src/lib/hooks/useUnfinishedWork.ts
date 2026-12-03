@@ -4,22 +4,18 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import { createClient } from "@connectrpc/connect";
 import { getWatchTransport } from "@/lib/api/transport";
 import { UnfinishedWorkService } from "@/gen/session/v1/unfinished_pb";
-import type { UnfinishedWorktree } from "@/gen/session/v1/types_pb";
+import { UnfinishedWorktree } from "@/gen/session/v1/types_pb";
 import {
   WatchUnfinishedWorkRequestSchema,
   ScanUnfinishedWorkRequestSchema,
 } from "@/gen/session/v1/unfinished_pb";
 import { create } from "@bufbuild/protobuf";
-import type { Timestamp } from "@bufbuild/protobuf/wkt";
+import { Timestamp } from "@bufbuild/protobuf/wkt";
 
 export interface UseUnfinishedWorkReturn {
   worktrees: UnfinishedWorktree[];
   lastScanTime: Date | null;
   isScanning: boolean;
-  /** False until the watch delivers a scanCompleted; before that an empty list means nothing. */
-  hasScanned: boolean;
-  /** Why the watch stopped delivering; cleared by the next event. */
-  watchError: string | null;
   triggerScan: () => Promise<void>;
 }
 
@@ -34,8 +30,6 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
   );
   const [lastScanTime, setLastScanTime] = useState<Date | null>(null);
   const [isScanning, setIsScanning] = useState(false);
-  const [hasScanned, setHasScanned] = useState(false);
-  const [watchError, setWatchError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -53,14 +47,12 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
     abortRef.current = abort;
 
     (async () => {
-      let scanned = false;
       try {
         const req = create(WatchUnfinishedWorkRequestSchema, {});
         const stream = client.watchUnfinishedWork(req, { signal: abort.signal });
 
         for await (const event of stream) {
           if (abort.signal.aborted) break;
-          setWatchError(null);
 
           if (event.payload.case === "worktreeUpdated") {
             const wt = event.payload.value;
@@ -84,16 +76,11 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
               const ts = completedAt as Timestamp;
               setLastScanTime(new Date(Number(ts.seconds) * 1000));
             }
-            scanned = true;
-            setHasScanned(true);
             setIsScanning(false);
           }
         }
-        // A clean end is not retried; before a scan it leaves nothing to show.
-        if (!abort.signal.aborted && !scanned) setWatchError("the connection closed");
       } catch (err: unknown) {
         if (abort.signal.aborted) return;
-        setWatchError(err instanceof Error ? err.message : String(err));
         // Reconnect after 3s on error
         reconnectTimerRef.current = setTimeout(() => {
           if (!abort.signal.aborted) {
@@ -138,5 +125,5 @@ export function useUnfinishedWork(): UseUnfinishedWorkReturn {
     return tb - ta;
   });
 
-  return { worktrees, lastScanTime, isScanning, hasScanned, watchError, triggerScan };
+  return { worktrees, lastScanTime, isScanning, triggerScan };
 }

@@ -35,13 +35,9 @@ jest.mock("@/lib/config", () => ({
 }));
 
 let mockWorktrees: Array<{ repoName: string; repoPath: string; branch: string; hasUncommitted: boolean; commitsAhead: number; commitsBehind: number }> = [];
-let mockHasScanned = true;
-let mockWatchError: string | null = null;
 jest.mock("@/lib/hooks/useUnfinishedWork", () => ({
   useUnfinishedWork: () => ({
     worktrees: mockWorktrees,
-    hasScanned: mockHasScanned,
-    watchError: mockWatchError,
     lastScanTime: null,
     isScanning: false,
     triggerScan: jest.fn(),
@@ -99,8 +95,6 @@ describe("UnfinishedTab", () => {
     window.localStorage.clear();
     mockUseSearchParams.mockReturnValue(new URLSearchParams());
     mockWorktrees = [];
-    mockHasScanned = true;
-    mockWatchError = null;
     mockStuckItems = [];
     mockStuckLastFetched = new Date(0);
     // Default: stream never delivers, so sync tests see no late state updates.
@@ -222,20 +216,6 @@ describe("UnfinishedTab", () => {
     mockStuckLastFetched = null;
     render(<UnfinishedTab />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
-  });
-
-  it.each([
-    ["Loading unfinished work…", false, null],
-    ["Could not load unfinished work: watch down. Retrying…", false, "watch down"],
-    ["Could not load unfinished work: watch down. Retrying…", true, "watch down"],
-    ["No unfinished work found. All repos are clean.", true, null],
-  ])("unfinishedTab_should_Show %s When_ScannedIs %s", (text, scanned, error) => {
-    mockUseSearchParams.mockReturnValue(new URLSearchParams({ tab: "worktrees" }));
-    mockHasScanned = scanned;
-    mockWatchError = error;
-    render(<UnfinishedTab />);
-    expect(screen.getByText(text)).toBeInTheDocument();
-    if (!scanned || error) expect(screen.queryByText(/All repos are clean/)).not.toBeInTheDocument();
   });
 
   it("unfinishedTab_should_KeepWorktreeFilterDismissSnooze_When_InsideWorktreesTab", () => {

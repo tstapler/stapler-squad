@@ -538,24 +538,6 @@ func (r *staleTestReader) DiffShortstat(worktreePath string) (DiffStat, error) {
 	return DiffStat{}, nil
 }
 
-func TestSnapshotCompletion_ShouldBeFinal_OnlyWithNothingTrackedOrAfterAScan(t *testing.T) {
-	t.Parallel()
-	s := NewScannerWithReader(pkgevents.NewEventBus(10), nil, &staleTestReader{})
-
-	at, final := s.SnapshotCompletion()
-	assert.True(t, final, "nothing tracked, so nothing is pending")
-	assert.True(t, at.IsZero())
-
-	s.repoSet.Store("/repo", true)
-	_, final = s.SnapshotCompletion()
-	assert.False(t, final, "a tracked repo has not been scanned yet")
-
-	s.publishResults(nil)
-	at, final = s.SnapshotCompletion()
-	assert.True(t, final)
-	assert.False(t, at.IsZero())
-}
-
 func TestScanRepo_RemovesStaleResultWhenWorktreeBecomesClean(t *testing.T) {
 	t.Parallel()
 	repoPath := t.TempDir()

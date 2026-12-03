@@ -166,7 +166,7 @@ func (s *UnfinishedWorkService) ListUnfinishedWork(
 }
 
 // WatchUnfinishedWork streams real-time updates to connected clients.
-// Pattern: subscribe to EventBus → send initial snapshot → forward events until disconnect.
+// Pattern: send initial snapshot → subscribe to EventBus → forward events until disconnect.
 func (s *UnfinishedWorkService) WatchUnfinishedWork(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.WatchUnfinishedWorkRequest],
@@ -175,13 +175,7 @@ func (s *UnfinishedWorkService) WatchUnfinishedWork(
 	done := streammetrics.TrackOpenStream("WatchUnfinishedWork")
 	defer done()
 
-	// 1. Subscribe first, so no scan can finish between the snapshot and the subscription.
-	eventCh, subID := s.eventBus.Subscribe(ctx)
-	defer s.eventBus.Unsubscribe(subID)
-
-	// 2. Send initial snapshot, ending with ScanCompleted when it is final: the client shows
-	// "loading" until then. Completion is read first so the snapshot is at least that fresh.
-	completedAt, final := s.scanner.SnapshotCompletion()
+	// 1. Send initial snapshot.
 	results := s.scanner.GetAllResults()
 	pathIndex, prIndex := s.instanceIndexes()
 	for _, r := range results {
@@ -196,11 +190,9 @@ func (s *UnfinishedWorkService) WatchUnfinishedWork(
 		}
 	}
 
-	if final {
-		if err := stream.Send(scanCompletedProto(completedAt)); err != nil {
-			return fmt.Errorf("send snapshot completion: %w", err)
-		}
-	}
+	// 2. Subscribe to EventBus.
+	eventCh, subID := s.eventBus.Subscribe(ctx)
+	defer s.eventBus.Unsubscribe(subID)
 
 	// 3. Forward events.
 	for {
@@ -257,18 +249,15 @@ func (s *UnfinishedWorkService) convertUnfinishedEvent(evt *events.Event) *sessi
 			},
 		}
 	case unfinished.EventUnfinishedScanCompleted:
-		return scanCompletedProto(evt.Timestamp)
+		return &sessionv1.UnfinishedWorkEvent{
+			Payload: &sessionv1.UnfinishedWorkEvent_ScanCompleted{
+				ScanCompleted: &sessionv1.ScanCompleted{
+					CompletedAt: timestamppb.New(evt.Timestamp),
+				},
+			},
+		}
 	}
 	return nil
-}
-
-// scanCompletedProto builds a ScanCompleted event; a zero time means no scan has run (nothing is tracked).
-func scanCompletedProto(at time.Time) *sessionv1.UnfinishedWorkEvent {
-	done := &sessionv1.ScanCompleted{}
-	if !at.IsZero() {
-		done.CompletedAt = timestamppb.New(at)
-	}
-	return &sessionv1.UnfinishedWorkEvent{Payload: &sessionv1.UnfinishedWorkEvent_ScanCompleted{ScanCompleted: done}}
 }
 
 // ScanUnfinishedWork triggers an immediate scan.

@@ -56,7 +56,7 @@ session/cmdexec files=4 loc=1418 imports=4
 session/gitwt files=6 loc=1199 imports=11
 session/hostclaim files=9 loc=1841 imports=3
 session/ptyio files=6 loc=1254 imports=4
-session/unfinished files=44 loc=8983 imports=16
+session/unfinished files=44 loc=8966 imports=16
 session/unfinished/internal/linediff files=6 loc=522 imports=0
 session/unfinished/internal/commitwalk files=6 loc=613 imports=0
 session/ptydiscovery files=2 loc=957 imports=7
@@ -93,7 +93,7 @@ server/services/antigravityexport files=2 loc=400 imports=3
 server/services/backlogflow files=4 loc=748 imports=8
 server/services/webhooktrigger files=9 loc=1615 imports=11
 server/services/sessionretention files=4 loc=778 imports=8
-server/services/unfinishedwork files=1 loc=726 imports=12
+server/services/unfinishedwork files=1 loc=715 imports=12
 server/services/importsvc files=1 loc=455 imports=10
 server/services/federation files=6 loc=955 imports=6
 session/domain/backlogdto files=16 loc=1555 imports=2
