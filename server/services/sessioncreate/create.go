@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -83,15 +84,32 @@ func (h *Handler) resolveRestartSource(req *sessionv1.CreateSessionRequest, exis
 }
 
 // sanitizeGitHubSource drops the query and fragment of a recognized GitHub URL
-// before it is stored or logged, since either can carry a token. A branch URL
-// keeps its fragment: "#" is legal in a branch name. URLs with userinfo are
-// never recognized as GitHub URLs, so none reach here.
-func sanitizeGitHubSource(input string) string {
+// before it is stored or logged. A reference that names a branch keeps its "#",
+// which is legal in a branch name.
+func sanitizeGitHubSource(input string, enterpriseHosts []string) string {
 	out, _, _ := strings.Cut(strings.TrimSpace(input), "?")
-	if !strings.Contains(out, "/tree/") {
-		out, _, _ = strings.Cut(out, "#")
+	if ref, err := repopath.ParseGitHubURLWithHosts(out, enterpriseHosts); err == nil && ref.Branch != "" {
+		return out
 	}
+	out, _, _ = strings.Cut(out, "#")
 	return out
+}
+
+var errUnusableWebAddress = errors.New("path is a web address that cannot be used: give a repository URL without sign-in details, or a local path")
+
+// checkWebAddressPath accepts an http(s) path only when it is a recognized
+// repository URL without userinfo. The error never repeats the input.
+func (h *Handler) checkWebAddressPath(path string) error {
+	trimmed := strings.TrimSpace(path)
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "http:") && !strings.HasPrefix(lower, "https:") {
+		return nil
+	}
+	u, err := url.Parse(trimmed)
+	if err == nil && u.User == nil && repopath.IsGitHubURLWithHosts(trimmed, h.EnterpriseHosts(config.LoadConfig())) {
+		return nil
+	}
+	return connect.NewError(connect.CodeInvalidArgument, errUnusableWebAddress)
 }
 
 // requiresExplicitPath reports whether msg.Path being empty is a validation
@@ -223,6 +241,10 @@ func (h *Handler) CreateSession(
 	if requiresExplicitPath(req.Msg) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("path is required"))
 	}
+	// Before anything can log or store the path.
+	if err := h.checkWebAddressPath(req.Msg.Path); err != nil {
+		return nil, err
+	}
 	if err := instancepkg.RejectReservedCreation(ctx, req.Msg.Tags, req.Msg.WorkflowId); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
@@ -330,7 +352,7 @@ func (h *Handler) CreateSession(
 	// deferredGitHubSourceURL is stored on the instance, so a retry can resolve it again.
 	var deferredGitHubSourceURL string
 	if deferredGitHubURL {
-		deferredGitHubSourceURL = sanitizeGitHubSource(req.Msg.Path)
+		deferredGitHubSourceURL = sanitizeGitHubSource(req.Msg.Path, enterpriseHosts)
 		resolvedPath = deferredGitHubSourceURL
 		log.Info("[CreateSession] detected GitHub URL, deferring resolution to background", "path", deferredGitHubSourceURL)
 	}

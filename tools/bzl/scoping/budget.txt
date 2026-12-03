@@ -182,7 +182,7 @@ server/services/hookinstall files=1 loc=236 imports=4
 server/services/artifactrpc files=3 loc=653 imports=9
 server/services/vcsstatus files=4 loc=853 imports=6
 server/services/sessionstream files=10 loc=1603 imports=21
-server/services/sessioncreate files=17 loc=3315 imports=41
+server/services/sessioncreate files=17 loc=3337 imports=41
 server/services/workspacerpc files=1 loc=604 imports=15
 server/services/workflowrpc files=3 loc=1100 imports=14
 server/services/reviewqueuerpc files=1 loc=392 imports=10
