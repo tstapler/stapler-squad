@@ -16,6 +16,14 @@ When Stapler Squad is reached through a reverse proxy and local sign-in is requi
 
 On a phone, run the command on a computer, copy the link to the phone, paste it into **Paste the sign-in link** and tap **Open link**. Then check again.
 
+## Sign in with a passkey
+
+If the workspace owner turned on passkeys for this address, the login page also shows **Sign in with passkey**. The sign-in steps stay below it: if the passkey does not work, the page says "Passkey did not work. Use the command instead."
+
+To add one, sign in with the command, open **Account** and choose **Add a passkey for** your address. The passkey works only at that address, lasts until you remove it, and is listed on **Account** with its address (older passkeys show "Older passkey (address not recorded)"). Passkey sessions last 12 hours, like command sessions. Passkeys need HTTPS and a passkey-capable browser; otherwise the button is hidden.
+
+Owners: the feature flag is `passkey_proxy_enabled` (off by default). See the how-to "Sign in to the UI through a trusted proxy" for how to enable it for one workspace and how to roll it back.
+
 ## Account chip and session row
 
 After you sign in, the account chip in the header (900px and wider) and in the navigation drawer footer (above 768px) shows how you signed in and roughly how much time is left. Open it for **Account** and **Sign out**. On a phone, the same session row and **Sign out** are in the More sheet. Sign out ends only your Stapler Squad session.

@@ -53,7 +53,56 @@ A phone cannot run the command itself.
 
 Tapping the link in a messaging app may open an in-app browser with its own cookie jar, so the session lands in the wrong browser. The paste field avoids that.
 
-Phone sign-in with no other device is not supported yet. Passkeys are the planned phone-native path (Phase 2 of the proxied-ui-auth plan).
+Phone sign-in with no other device needs a passkey you added earlier from a computer: see [Enable passkeys on the proxy address](#enable-passkeys-on-the-proxy-address).
+
+## Enable passkeys on the proxy address
+
+Passkeys are off by default. With the `passkey_proxy_enabled` feature flag on, you can add a passkey for the proxy address while signed in with the command, then sign in later with one tap. The sign-in command stays on the login page as the fallback.
+
+### Prerequisites
+
+1. The proxy preserves the `Host` header, so the server sees the proxy hostname unchanged.
+2. The proxy hostname is listed in `STAPLER_SQUAD_TRUSTED_PROXY_HOSTS`. Only those hosts can get a passkey, and each one matches exactly (a subdomain does not inherit it).
+3. You open the UI over HTTPS. Browsers refuse WebAuthn on an insecure origin, and the page then says "Passkeys need HTTPS and a passkey-capable browser".
+
+### Turn it on for one workspace
+
+Set the flag in that workspace's `~/.stapler-squad/config.json`, then restart stapler-squad. The flag is read at startup.
+
+```json
+{
+  "require_local_auth": true,
+  "feature_flags": { "passkey_proxy_enabled": true }
+}
+```
+
+- It works without `--remote-access`: the server builds a token-only passkey stack, stores credentials in `passkeys.json` under the config directory, and mounts the passkey routes once.
+- With `--remote-access` on, it reuses the existing passkey handler and adds your trusted hosts as allowed origins.
+- With remote access on and the flag on, plain `localhost:8543` no longer accepts a setup token for the first passkey. Adding a passkey needs a signed-in session. The setup-token bootstrap still works on the `:8444` listener, as before.
+
+### Add and use a passkey
+
+1. Sign in with the command. Open **Account**.
+2. Choose "Add a passkey for `<proxy-host>`" and confirm. The dialog states that the passkey works only at that address, lasts as long as you keep it, and can be removed from the page.
+3. Approve the browser prompt. The list shows the passkey with its address. A passkey added before this feature shows "Older passkey (address not recorded)".
+4. Next time, choose "Sign in with passkey" on the login page. A passkey session lasts 12 hours, the same as a command session, and the chip reads "Passkey".
+
+If the browser prompt is cancelled the dialog says "Cancelled, try again". If the passkey does not work at sign-in, the page says "Passkey did not work. Use the command instead." and the steps stay on screen.
+
+### Owner checklist
+
+Run these through the real proxy and record pass or fail for each. Never paste a cookie value or a sign-in link.
+
+| # | Check | Expected | Result |
+|---|---|---|---|
+| 1 | Register | **Account** > "Add a passkey for `<proxy-host>`" succeeds and the list shows `<proxy-host>`. | |
+| 2 | Sign out | Sign out from the account chip; a reload stays on `/login`. | |
+| 3 | Passkey sign-in | "Sign in with passkey" signs you in and the chip shows "Passkey". | |
+| 4 | Revoke | Remove the passkey from **Account**; your current session stays signed in, and the login page offers only the command for that address once none remain. | |
+
+### Roll back
+
+Set `passkey_proxy_enabled` to false and restart. The proxy address stops accepting passkeys, `login_methods` goes back to `["local_code"]`, and the command keeps working. Stored passkeys stay in `passkeys.json` and work again if you turn the flag back on.
 
 ## `/auth/status` reference
 
@@ -63,16 +112,15 @@ Phone sign-in with no other device is not supported yet. Passkeys are the planne
 |---|---|---|---|
 | `auth_enabled` | `true` | `true` | `true` |
 | `authenticated` | `false` | `true` | `true` |
-| `method` | absent | `local_code` | absent |
+| `method` | absent | `local_code` or `passkey` | absent |
 | `expires_at`, `expires_in_seconds` | absent | present (RFC 3339, whole seconds) | absent |
-| `login_methods` | `["local_code"]` | `["local_code"]` | `["local_code"]` |
+| `login_methods` | `["local_code"]`, or `["local_code","passkey"]` with `passkey_proxy_enabled` on | same as anonymous | same as anonymous |
 | `local_token_header_hint` | home-relative path of the token header file | same | same |
 
 `local_token_header_hint` is returned to anonymous callers on purpose: the login page needs it to print the sign-in command. It is a path to the header file, never the token.
 
 `POST /auth/logout` revokes every `cs_auth` session the request presents and clears the cookie. A request that carries an `Origin` header must come from an allowed origin, or it gets `403`.
 
-`passkey_proxy_enabled` does not exist yet. Phase 2 reserves it for passkeys on the proxy origin; today it has no effect.
 
 ## Verify through the real proxy
 
