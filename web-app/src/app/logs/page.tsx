@@ -61,8 +61,12 @@ export default function LogsPage() {
     [],
   );
 
-  // "all" means no bound — everything else is a real time-bounded window.
-  const activeTimeRange = timeRange.preset === "all" ? undefined : { start: timeRange.start, end: timeRange.end };
+  // "all" means no bound. Other presets are relative ("last N"), so they stay open-ended
+  // for live tail; only a custom range has a fixed end.
+  const activeTimeRange =
+    timeRange.preset === "all"
+      ? undefined
+      : { start: timeRange.start, end: timeRange.preset ? undefined : timeRange.end };
 
   const removeTimeRangeFilter = () => {
     const preset = TIME_RANGE_PRESETS.find((p) => p.value === "all");

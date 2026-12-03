@@ -58,9 +58,10 @@ describe("useLogViewer", () => {
 
     await waitFor(() => expect(result.current.logs).toHaveLength(2));
 
-    expect(result.current.logs.map((l) => l.message)).toEqual(["first", "second"]);
-    expect(result.current.rawEntries.map((r) => r.message)).toEqual(["first", "second"]);
-    expect(result.current.rawEntries.map((r) => r.level)).toEqual(["INFO", "WARN"]);
+    // The server answers newest-first; the viewer is a tail, so the newest entry is last.
+    expect(result.current.logs.map((l) => l.message)).toEqual(["second", "first"]);
+    expect(result.current.rawEntries.map((r) => r.message)).toEqual(["second", "first"]);
+    expect(result.current.rawEntries.map((r) => r.level)).toEqual(["WARN", "INFO"]);
   });
 
   it("keeps logs and rawEntries aligned when a search filter drops entries", async () => {
@@ -188,6 +189,29 @@ describe("useLogViewer", () => {
     });
 
     expect(mockGetLogs).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the tail of an open-ended (relative) window such as Last 1 hour", async () => {
+    const start = new Date("2026-01-01T00:00:00.000Z");
+    mockGetLogs.mockResolvedValueOnce({ entries: [protoEntry("two"), protoEntry("one")], totalCount: 2 });
+
+    const { result } = renderHook(() => useLogViewer("app", undefined, { timeRange: { start } }));
+    await waitFor(() => expect(result.current.logs).toHaveLength(2));
+    expect(mockGetLogs.mock.calls[0][0].endTime).toBeUndefined();
+
+    mockGetLogs.mockResolvedValueOnce({
+      entries: [protoEntry("three"), protoEntry("two"), protoEntry("one")],
+      totalCount: 3,
+    });
+    await act(async () => {
+      await capturedFetchNewLogs?.();
+    });
+
+    const poll = mockGetLogs.mock.calls.at(-1)?.[0];
+    // totalCount is only comparable with the initial fetch when the poll uses the same start.
+    expect(Number(poll.startTime.seconds) * 1000).toBe(start.getTime());
+    expect(poll.endTime).toBeUndefined();
+    await waitFor(() => expect(result.current.logs.map((l) => l.message)).toEqual(["one", "two", "three"]));
   });
 
   it("re-runs the initial fetch when refresh() is called", async () => {

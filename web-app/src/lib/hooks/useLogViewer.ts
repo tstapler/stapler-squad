@@ -30,7 +30,8 @@ export interface LogEntry {
 
 export interface LogViewerTimeRange {
   start: Date;
-  end: Date;
+  /** Omit for a relative window ("Last 1 hour") that live tail keeps following. */
+  end?: Date;
 }
 
 export interface LogViewerOptions {
@@ -102,7 +103,7 @@ export function useLogViewer(
   // new-object-every-render identity problem (callers often build the Date
   // objects inline).
   const timeRangeStartMs = timeRange?.start.getTime();
-  const timeRangeEndMs = timeRange?.end.getTime();
+  const timeRangeEndMs = timeRange?.end?.getTime();
 
   // --- Core log storage: mutable ref + version counter for O(1) appending ---
   // Each display entry is paired with its raw proto counterpart in one
@@ -158,7 +159,8 @@ export function useLogViewer(
         endTime: timeRangeEndMs !== undefined ? timestampFromDate(new Date(timeRangeEndMs)) : undefined,
         // levels will be applied once filters are set (initial fetch uses no level filter)
       });
-      const protoEntries = response.entries ?? [];
+      // GetLogs answers newest-first; the viewer is a tail (newest at the bottom).
+      const protoEntries = [...(response.entries ?? [])].reverse();
       const entries: DisplayLogEntry[] = protoEntries.map((e) => ({
         display: {
           id: makeId(),
@@ -197,11 +199,9 @@ export function useLogViewer(
   // Resolves true when the poll appended entries; useLiveTail backs off while it resolves false.
   const fetchNewLogs = useCallback(async (): Promise<boolean> => {
     if (!clientRef.current) return false;
-    // A caller-supplied time range means "browse this historical window",
-    // not "follow the tail" — polling for entries newer than knownTotalRef
-    // would pull in current-time entries outside that window. The live-tail
-    // toggle stays available but is a no-op until the range is cleared.
-    if (timeRangeStartMs !== undefined || timeRangeEndMs !== undefined) return false;
+    // A window with a fixed end is historical: polling would pull in entries
+    // outside it, so the live-tail toggle is a no-op until the end is cleared.
+    if (timeRangeEndMs !== undefined) return false;
     try {
       const knownTotal = knownTotalRef.current;
       // Pass multi-level filter via repeated levels field; fall back to no filter for "ALL"
@@ -213,6 +213,8 @@ export function useLogViewer(
         limit,
         offset: 0,
         sessionId: source === "session" ? sessionId : undefined,
+        // Same start as the initial fetch, or total_count is not comparable with knownTotal.
+        startTime: timeRangeStartMs !== undefined ? timestampFromDate(new Date(timeRangeStartMs)) : undefined,
         levels: activeLevels.length > 0 ? activeLevels : undefined,
       });
       const serverTotal = response.totalCount ?? 0;

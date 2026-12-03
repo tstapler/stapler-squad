@@ -89,6 +89,9 @@ export function VirtualLogList({
       </div>
 
       <Virtuoso
+        // initialTopMostItemIndex is read only at mount, so remount when the first rows arrive.
+        key={entries.length === 0 ? "empty" : "loaded"}
+        initialTopMostItemIndex={Math.max(entries.length - 1, 0)}
         ref={ref}
         data={entries}
         followOutput={isFollowing ? "smooth" : false}
