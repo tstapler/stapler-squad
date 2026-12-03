@@ -180,3 +180,22 @@ func TestEnrichApprovalMetadata_should_AttachNothing_When_OrphanIsIneligible(t *
 		})
 	}
 }
+
+// Resolving one approval acknowledges the session. Another that was already waiting must not
+// sit out the grace period, which outlasts the hook's own timeout.
+func TestReviewQueuePoller_should_QueueSecondApproval_When_UserJustResolvedTheFirst(t *testing.T) {
+	t.Parallel()
+	poller, inst, provider := hookApprovalFixture(t)
+	provider.bySessionID[inst.UUID] = append(pendingBash("approval-1"), pendingBash("approval-2")...)
+	poller.checkSession(inst, nil)
+	require.True(t, poller.queue.Has(inst.Title))
+
+	provider.bySessionID[inst.UUID] = provider.bySessionID[inst.UUID][1:]
+	poller.queue.Remove(inst.Title)
+	inst.MarkAcknowledged()
+	poller.checkSession(inst, nil)
+
+	item, ok := poller.queue.Get(inst.Title)
+	require.True(t, ok)
+	assert.Equal(t, "approval-2", item.Metadata[pendingApprovalIDKey])
+}

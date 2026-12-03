@@ -108,10 +108,9 @@ func (rqp *ReviewQueuePoller) applyHookApproval(snap *domain.InstanceSnapshot, r
 	}
 	result.Action, result.Reason, result.Priority = DetectionActionAdd, queue.ReasonApprovalPending, queue.PriorityHigh
 	result.ClaudeStatus = detection.StatusNeedsApproval
-	if queued {
-		result.NewEpisode = queuedID != a.ApprovalID
-	} else {
-		result.NewEpisode = a.CreatedAt.After(snap.LastAcknowledged)
-	}
+	// An unqueued approval always passes grace: acknowledgments are per session, so the one
+	// sent after resolving another approval says nothing about this one, which would
+	// otherwise stay hidden until its hook expired.
+	result.NewEpisode = !queued || queuedID != a.ApprovalID
 	return true
 }
