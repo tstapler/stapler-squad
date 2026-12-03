@@ -311,3 +311,37 @@ func TestFinishRegistration_ShouldMintFreshStrictSession_When_FlagOffAndLiveSess
 	assert.True(t, cookies[0].Secure)
 	assert.Contains(t, rec.Header().Get("Set-Cookie"), AuthCookieName+"="+cookies[0].Value)
 }
+
+func TestProxyCookie_ShouldBeSecure_When_HostIsProxyRPIDWithOrWithoutForwardedProto(t *testing.T) {
+	t.Parallel()
+	g := newGateRig(t, SessionOnlyOnProxy())
+	a := newSoftAuthenticatorID(t, 0x81)
+	registerCredential(t, g.h, proxyTestHost, a)
+	for _, forwards := range []bool{false, true} {
+		b := g.begin(t, "/auth/login/begin", gateReq{host: proxyTestHost, stamp: ListenerLocal})
+		body := a.loginBody(t, proxyTestHost, b.Options.PublicKey.Challenge, "https://"+proxyTestHost)
+		rec := g.do(gateReq{path: "/auth/login/finish", host: proxyTestHost, stamp: ListenerLocal, query: "ceremony_key=" + b.CeremonyKey, body: body, forwards: forwards})
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		cookies := rec.Result().Cookies()
+		require.Len(t, cookies, 1)
+		assert.True(t, cookies[0].Secure, "forwards=%v", forwards)
+		info, ok := g.sessions.SessionInfo(cookies[0].Value)
+		require.True(t, ok)
+		assert.True(t, cookies[0].Expires.Sub(info.ExpiresAt).Abs() < time.Second, "cookie Expires follows the session's ExpiresAt")
+
+		out := g.do(gateReq{path: "/auth/logout", host: proxyTestHost, stamp: ListenerLocal, cookies: []string{cookies[0].Value}, forwards: forwards})
+		require.Equal(t, http.StatusOK, out.Code)
+		cleared := out.Result().Cookies()
+		require.Len(t, cleared, 1)
+		assert.True(t, cleared[0].Secure, "a clear must be Secure too or browsers ignore it; forwards=%v", forwards)
+	}
+}
+
+func TestProxyCookie_ShouldStayRequestDerived_When_HostIsNotProxyRPID(t *testing.T) {
+	t.Parallel()
+	g := newGateRig(t, SessionOnlyOnProxy())
+	out := g.do(gateReq{path: "/auth/logout", host: "localhost:8543", stamp: ListenerLocal})
+	cleared := out.Result().Cookies()
+	require.Len(t, cleared, 1)
+	assert.False(t, cleared[0].Secure, "plain-HTTP loopback keeps working")
+}

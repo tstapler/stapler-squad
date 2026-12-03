@@ -344,10 +344,25 @@ func (h *httpHandlers) setPasskeyCookie(w http.ResponseWriter, r *http.Request, 
 		setAuthCookie(w, token)
 		return
 	}
-	c := newSessionCookie(token, sessionCookieAttrs(r, policy, h.isTrustedProxyHost, h.listener))
+	c := newSessionCookie(token, h.cookieAttrs(r, policy))
 	c.MaxAge = int(ttl.Seconds())
 	c.Expires = time.Now().Add(ttl)
+	if info, ok := h.sessions.SessionInfo(token); ok {
+		c.Expires = info.ExpiresAt
+	}
 	http.SetCookie(w, c)
+}
+
+// cookieAttrs is sessionCookieAttrs plus the one rule it cannot know: a proxy RP
+// ID is https by construction, so its cookie is always Secure whatever the
+// forwarded headers say (a missing X-Forwarded-Proto must not downgrade it, and
+// a browser ignores a non-Secure clear of a Secure cookie).
+func (h *httpHandlers) cookieAttrs(r *http.Request, policy CookiePolicy) cookieAttrs {
+	attrs := sessionCookieAttrs(r, policy, h.isTrustedProxyHost, h.listener)
+	if h.wa != nil && h.wa.isProxyRequest(r) {
+		attrs.Secure = true
+	}
+	return attrs
 }
 
 // beginLogin starts a WebAuthn login ceremony.
@@ -420,7 +435,7 @@ func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	recordLogoutAudit(r, h.sessions, h.listener, h.metrics)
-	revokeAndClearCookie(w, r, h.sessions, sessionCookieAttrs(r, CookiePolicyPasskeyRemote, h.isTrustedProxyHost, h.listener), true)
+	revokeAndClearCookie(w, r, h.sessions, h.cookieAttrs(r, CookiePolicyPasskeyRemote), true)
 
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
