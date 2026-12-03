@@ -1,6 +1,7 @@
 package unfinished
 
 import (
+	"sort"
 	"time"
 
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
@@ -30,6 +31,34 @@ func newUnfinishedWorkUpdatedEvent(r ScanResult) *pkgevents.Event {
 		Context:   r.RepoPath + "|" + r.Branch,
 		// The service handler retrieves the actual ScanResult from the Scanner.
 	}
+}
+
+func (s *Scanner) markAnswered(repoPath string) {
+	s.lastScanDone.Store(time.Now().UnixNano())
+	if _, tracked := s.repoSet.Load(repoPath); tracked {
+		s.answered.Store(repoPath, struct{}{})
+	}
+}
+
+// SnapshotCompletion reports whether GetAllResults is an answer rather than a pending one: every
+// tracked repo has published, or none is tracked. completedAt is zero when nothing has been scanned;
+// failedRepos lists, sorted, the repos whose worktrees could not be listed.
+func (s *Scanner) SnapshotCompletion() (completedAt time.Time, failedRepos []string, final bool) {
+	final = true
+	s.repoSet.Range(func(key, _ any) bool {
+		repoPath, _ := key.(string)
+		if _, ok := s.answered.Load(repoPath); !ok {
+			final = false
+		} else if _, failed := s.listFailed.Load(repoPath); failed {
+			failedRepos = append(failedRepos, repoPath)
+		}
+		return final
+	})
+	if ns := s.lastScanDone.Load(); ns != 0 {
+		completedAt = time.Unix(0, ns)
+	}
+	sort.Strings(failedRepos)
+	return completedAt, failedRepos, final
 }
 
 func newScanCompletedEvent() *pkgevents.Event {

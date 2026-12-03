@@ -345,6 +345,33 @@ func TestScanner_hydrateCacheFromDisk_should_rescan_When_PersistedEntryIsStale(t
 	assert.Equal(t, 1, reader.hasUncommittedCalls, "a stale persisted entry should not suppress the first live scan")
 }
 
+// A restart with a fresh restored cache must still answer for the repo at once: skipping the scan
+// leaves its results unpublished until the cache expires.
+func TestScanner_AddRepo_should_AnswerAtOnce_When_RestoredCacheIsFresh(t *testing.T) {
+	t.Parallel()
+	store, _ := newTestStateStore(t)
+	require.NoError(t, store.SaveScanCache([]scanCacheEntry{{
+		Result:   ScanResult{RepoPath: "/repo-w", Branch: "main", WorktreePath: "/repo-w/wt", HasUncommitted: true},
+		ScanTime: time.Now(),
+	}}))
+	reader := &fakeVCSReaderForCacheTest{worktrees: []WorktreeInfo{{Path: "/repo-w/wt", Branch: "main"}}}
+	s := NewScannerWithReader(pkgevents.NewEventBus(10), store, reader)
+	s.SetTickInterval(time.Hour)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); s.Wait() })
+	s.Start(ctx)
+
+	s.AddRepo("/repo-w")
+
+	select {
+	case <-s.ScanDone():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the restored repo was never published")
+	}
+	require.Len(t, s.GetAllResults(), 1)
+	assert.Zero(t, reader.hasUncommittedCalls, "the restored cache should still serve the scan")
+}
+
 // TestScanner_persistCacheToDisk_should_roundTrip_When_ScanCompletes verifies a live
 // worktreeCache entry is snapshotted to the state store and comes back out via
 // LoadScanCache with the same result and scan time. Uses a real temp dir as the
@@ -552,7 +579,7 @@ func TestScanRepo_RemovesStaleResultWhenWorktreeBecomesClean(t *testing.T) {
 	// First scan: dirty worktree is stored as an unfinished result.
 	results := s.scanRepo(context.Background(), repoPath, false)
 	require.Len(t, results, 1)
-	s.publishResults(results)
+	s.publishResults(repoPath, results)
 	key := repoPath + "|feature-x"
 	_, ok := s.resultStore.Load(key)
 	require.True(t, ok, "dirty result should be stored")

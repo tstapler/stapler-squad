@@ -187,6 +187,12 @@ type Scanner struct {
 	fsMu       sync.Mutex
 	fsPending  map[string]gitEventScope
 	scanDoneCh chan time.Time // emits timestamp after each full scan completes
+	// answered holds the tracked repos whose results have been published since
+	// they were added, listFailed those whose last worktree listing failed, and
+	// lastScanDone the UnixNano of the latest publish (see SnapshotCompletion).
+	answered     sync.Map // map[string]struct{}
+	listFailed   sync.Map // map[string]struct{}
+	lastScanDone atomic.Int64
 
 	tickInterval time.Duration // default 5 minutes, overridable in tests
 
@@ -607,7 +613,9 @@ func (s *Scanner) enqueueRepo(repoPath string, force bool) {
 			})
 		}
 	}
-	if recent && !force && !s.siblingSignatureChanged(repoPath) {
+	// An unanswered repo is scanned even when fresh: a cache restored at startup is unpublished.
+	_, answered := s.answered.Load(repoPath)
+	if recent && !force && answered && !s.siblingSignatureChanged(repoPath) {
 		return
 	}
 
@@ -638,7 +646,9 @@ func (s *Scanner) worker(ctx context.Context) {
 			}
 			started := s.now()
 			results := s.scanRepo(ctx, task.repoPath, task.force)
-			s.publishResults(results)
+			if ctx.Err() == nil { // a cancelled scan has not answered for the repo
+				s.publishResults(task.repoPath, results)
+			}
 			recordScanCycle()
 			recordScanCycleDuration(s.now().Sub(started))
 			s.inFlight.Delete(task.repoPath)
@@ -656,8 +666,10 @@ func (s *Scanner) scanRepo(ctx context.Context, repoPath string, force bool) []S
 		} else {
 			log.Debug("worktree list error", "repo", repoPath, "err", err)
 		}
+		s.listFailed.Store(repoPath, struct{}{})
 		return nil
 	}
+	s.listFailed.Delete(repoPath)
 	if len(worktrees) == 0 {
 		return nil
 	}
@@ -821,8 +833,8 @@ func parseDiffShortstat(s string) DiffStat {
 	return d
 }
 
-// publishResults emits UnfinishedWorkUpdated events for changed scan results.
-func (s *Scanner) publishResults(results []ScanResult) {
+// publishResults emits UnfinishedWorkUpdated events for repoPath's changed scan results.
+func (s *Scanner) publishResults(repoPath string, results []ScanResult) {
 	for _, result := range results {
 		key := result.RepoPath + "|" + result.Branch
 
@@ -855,6 +867,8 @@ func (s *Scanner) publishResults(results []ScanResult) {
 			s.eventBus.Publish(evt)
 		}
 	}
+
+	s.markAnswered(repoPath) // only now that the results are stored, so a final snapshot includes them
 
 	// After scan batch, emit ScanCompleted.
 	if s.eventBus != nil {
@@ -979,6 +993,12 @@ func (s *Scanner) RemoveRepo(repoPath string) {
 	// ever tracked leaves an empty *sync.Map behind for the process lifetime.
 	s.repoWorktrees.Delete(repoPath)
 	s.scanRecords.Delete(repoPath)
+	s.answered.Delete(repoPath)
+	s.listFailed.Delete(repoPath)
+	// This may have been the last repo watchers were waiting on.
+	if s.eventBus != nil {
+		s.eventBus.Publish(newScanCompletedEvent())
+	}
 }
 
 // forgetRepoWorktrees drops the reader's cached state, including reachable
