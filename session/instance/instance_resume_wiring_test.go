@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -60,7 +61,12 @@ func TestRunWithResume_should_ReturnTheResultField_When_CLIPrintsJSON(t *testing
 	cli := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\necho \"$@\" > '" + argsFile + "'\n" +
 		`echo '{"type":"result","result":"all done"}'` + "\n"
-	require.NoError(t, os.WriteFile(cli, []byte(script), 0o755))
+	// No fork while the script is open for writing: a parallel test's child would inherit the
+	// descriptor and the exec below would fail with "text file busy".
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(cli, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	require.NoError(t, err)
 	inst := NewWithData(fields.Data{Title: "run-with-resume", Program: cli, Path: dir})
 	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "uuid-1"}
 
