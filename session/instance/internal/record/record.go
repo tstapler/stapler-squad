@@ -1,0 +1,66 @@
+// Package record holds the part of a session's state that must stay private to the compiler: the
+// instance lock, the lock-free snapshot pointer, the status mirror, the started flag and the
+// creation-progress timestamp, next to the exported data block, plus the code that works only on
+// them: the actor Mailbox (queue, goroutine and transport) and BuildSnapshot.
+//
+// It is internal to session/instance. Instance embeds Record under the unexported alias rec, and
+// the core is reachable only through the package functions (MuRef and friends), so code outside
+// session/instance can neither name the lock nor replace the embedded record wholesale. It imports
+// only session/domain and the fields package.
+package record
+
+import (
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+)
+
+// data is the unexported embedding name for fields.Data: the exported fields stay promoted
+// (inst.Title) while the whole block cannot be named or replaced from outside.
+type data = fields.Data
+
+// Record is a session's exported data block plus the private core that guards and publishes it.
+type Record struct {
+	data
+	core core
+}
+
+type core struct {
+	// mu protects the mutable data fields (Status, Tags, Checkpoints, ReviewState timestamps,
+	// GitHub PR fields, Artifacts, ...). Use the actor setters for writes and Snapshot() for
+	// reads. Not reentrant: a function passed to the actor must not call it or Snapshot.
+	mu sync.RWMutex
+	// snapshot is a lock-free copy of all mutable fields, published by every mutator before it
+	// releases mu. Load() is non-nil after construction.
+	snapshot atomic.Pointer[domain.InstanceSnapshot]
+	// statusMirror holds Status+1 for the terminal I/O gates (see gateStatus); zero means Status
+	// has not been written since the struct literal.
+	statusMirror atomic.Int32
+	// started is read and written from many call sites (tmux lifecycle, hibernation, teardown,
+	// serialization restore) that do not all hold mu; the atomic makes every access race-free.
+	started atomic.Bool
+	// creationProgressUpdatedAt records when CreationProgress was last set, so the stale-creation
+	// sweeper can judge how far a killed process got. Persisted, unlike CreationProgress itself.
+	creationProgressUpdatedAt time.Time
+}
+
+// WithData sets r's data block. Like a struct literal it publishes no snapshot.
+func WithData(r *Record, d fields.Data) { r.data = d }
+
+// MuRef returns r's instance lock.
+func MuRef(r *Record) *sync.RWMutex { return &r.core.mu }
+
+// SnapshotRef returns r's published snapshot pointer.
+func SnapshotRef(r *Record) *atomic.Pointer[domain.InstanceSnapshot] { return &r.core.snapshot }
+
+// StatusMirrorRef returns r's status mirror.
+func StatusMirrorRef(r *Record) *atomic.Int32 { return &r.core.statusMirror }
+
+// StartedRef returns r's started flag.
+func StartedRef(r *Record) *atomic.Bool { return &r.core.started }
+
+// CreationProgressUpdatedAtRef returns r's creation-progress timestamp.
+func CreationProgressUpdatedAtRef(r *Record) *time.Time { return &r.core.creationProgressUpdatedAt }

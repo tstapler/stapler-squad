@@ -14,7 +14,12 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -24,7 +29,7 @@ import (
 // supports unary and server-streaming RPCs.
 func newBidiStreamTestServer(t *testing.T) (*SessionService, *httptest.Server) {
 	t.Helper()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := events.NewEventBus(32)
 	t.Cleanup(bus.Close)
 	svc := NewSessionService(storage, bus)
@@ -61,8 +66,8 @@ func newBidiStreamTestServer(t *testing.T) (*SessionService, *httptest.Server) {
 func TestStreamTerminal_SendsRawOutput(t *testing.T) {
 	svc, srv := newBidiStreamTestServer(t)
 
-	statusMgr := session.NewInstanceStatusManager()
-	queue := session.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -73,8 +78,8 @@ func TestStreamTerminal_SendsRawOutput(t *testing.T) {
 	// with no cross-goroutine synchronization at all — a real -race finding in
 	// this test, caused by the test omitting production wiring rather than by any
 	// bug in the actor itself.
-	registry := session.NewRegistry(nil, svc.WireInstanceCallbacks)
-	svc.SetRegistry(registry)
+	reg := registry.NewRegistry(nil, svc.WireInstanceCallbacks)
+	svc.SetRegistry(reg)
 
 	client := sessionv1connect.NewSessionServiceClient(srv.Client(), srv.URL)
 
@@ -94,14 +99,14 @@ func TestStreamTerminal_SendsRawOutput(t *testing.T) {
 	// tmux is unavailable in this environment (mirrors
 	// TestCreateSession_StatusManagerWiredBeforeDriver's convention).
 	_ = wait.WaitForCondition(func() bool {
-		return inst.Started() || session.Status(inst.GetStatus()) == session.Stopped
+		return inst.Started() || domain.Status(inst.GetStatus()) == domain.Stopped
 	}, wait.WaitConfig{Timeout: 60 * time.Second, PollInterval: 100 * time.Millisecond, Description: "session started or stopped"})
 	started := inst.Started()
-	if !started && session.Status(inst.GetStatus()) == session.Stopped {
+	if !started && domain.Status(inst.GetStatus()) == domain.Stopped {
 		t.Skip("tmux not available; skipping StreamTerminal raw-output assertion")
 	}
 	require.True(t, started, "session never started within 60s")
-	if session.Status(inst.GetStatus()) == session.Stopped {
+	if domain.Status(inst.GetStatus()) == domain.Stopped {
 		t.Skip("session stopped immediately after start; skipping StreamTerminal raw-output assertion")
 	}
 
@@ -180,24 +185,4 @@ func TestStreamTerminal_SendsRawOutput(t *testing.T) {
 	stimulusWG.Wait()
 
 	require.True(t, gotOutput, "expected at least one TerminalData_Output frame from the live PTY")
-}
-
-// TestWaitWithTimeout pins waitWithTimeout's two branches directly, without
-// depending on tmux or the e2e StreamTerminal path above.
-func TestWaitWithTimeout(t *testing.T) {
-	t.Parallel()
-	t.Run("returns true when goroutines finish in time", func(t *testing.T) {
-		t.Parallel()
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() { defer wg.Done() }()
-		require.True(t, waitWithTimeout(&wg, time.Second))
-	})
-
-	t.Run("returns false when goroutines don't finish in time", func(t *testing.T) {
-		t.Parallel()
-		var wg sync.WaitGroup
-		wg.Add(1) // deliberately never Done()
-		require.False(t, waitWithTimeout(&wg, 10*time.Millisecond))
-	})
 }

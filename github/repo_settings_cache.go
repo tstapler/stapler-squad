@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/singleflight"
@@ -111,9 +113,10 @@ type repoSettingsLookup struct {
 
 	sf singleflight.Group
 
-	mu       sync.Mutex
-	entries  map[string]*repoSettingsEntry
-	breakers map[string]*hostBreaker
+	mu         sync.Mutex
+	entries    map[string]*repoSettingsEntry
+	refreshing map[string]bool // repos with a background refresh in flight (lookupNonBlocking)
+	breakers   map[string]*hostBreaker
 
 	countMu sync.Mutex
 	counts  map[string]int64
@@ -163,7 +166,7 @@ func (c *repoSettingsLookup) peek(ref RepoRef) (RepoSettingsResult, bool) {
 // resolve runs inside the singleflight, so it re-checks the cache: a caller
 // that missed just before another flight finished must not fetch again.
 func (c *repoSettingsLookup) resolve(ctx context.Context, ref RepoRef, key string, force bool) RepoSettingsResult {
-	host := NormalizeHost(ref.Host())
+	host := domain.NormalizeHost(ref.Host())
 
 	c.mu.Lock()
 	now := c.now()
@@ -240,7 +243,7 @@ func (c *repoSettingsLookup) noteHostFailureLocked(host string, now time.Time) {
 }
 
 func (c *repoSettingsLookup) applyLocked(ref RepoRef, f repoSettingsFetch, now time.Time) (RepoSettingsResult, string) {
-	key, host := ref.repoKey(), NormalizeHost(ref.Host())
+	key, host := ref.repoKey(), domain.NormalizeHost(ref.Host())
 	e := c.entries[key]
 	if e == nil {
 		c.evictLocked(now)
@@ -373,4 +376,63 @@ func (c *repoSettingsLookup) outcomeCount(outcome string) int64 {
 	c.countMu.Lock()
 	defer c.countMu.Unlock()
 	return c.counts[outcome]
+}
+
+// RepoSettingsNonBlocking returns the cached repo settings without ever waiting
+// on the network, for read handlers on a hot poll path. A fresh entry is served
+// as-is; an expired or missing one starts one background refresh per repo and
+// serves the last known value (marked Stale) or RepoSettingsUnspecified until
+// the refresh lands.
+func RepoSettingsNonBlocking(ctx context.Context, ref RepoRef) RepoSettingsResult {
+	return defaultRepoSettings.lookupNonBlocking(ctx, ref)
+}
+
+func (c *repoSettingsLookup) lookupNonBlocking(ctx context.Context, ref RepoRef) RepoSettingsResult {
+	if !ref.IsValid() {
+		return RepoSettingsResult{Status: RepoSettingsError, Reason: "invalid_ref"}
+	}
+	key := ref.repoKey()
+	c.mu.Lock()
+	e := c.entries[key]
+	if res, ok := e.cachedResultIfAny(c.now()); ok {
+		c.mu.Unlock()
+		return res
+	}
+	var stale RepoSettingsResult
+	if e != nil && e.hasValue {
+		stale = e.valueResult()
+		stale.Stale = true
+	}
+	startRefresh := !c.refreshing[key]
+	if startRefresh {
+		if c.refreshing == nil {
+			c.refreshing = map[string]bool{}
+		}
+		c.refreshing[key] = true
+	}
+	c.mu.Unlock()
+
+	if startRefresh {
+		bg := context.WithoutCancel(ctx)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Error("github: repo settings background refresh panicked", "repo", key, "panic", r)
+				}
+				c.mu.Lock()
+				delete(c.refreshing, key)
+				c.mu.Unlock()
+			}()
+			c.lookup(bg, ref)
+		}()
+	}
+	return stale
+}
+
+// cachedResultIfAny is cachedResult tolerant of a nil entry.
+func (e *repoSettingsEntry) cachedResultIfAny(now time.Time) (RepoSettingsResult, bool) {
+	if e == nil {
+		return RepoSettingsResult{}, false
+	}
+	return e.cachedResult(now)
 }

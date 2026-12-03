@@ -44,9 +44,23 @@ export interface ApprovalDisplay {
   ruleScope?: string;
 }
 
-export interface ActionRowProps {
+interface QuestionCardRowProps {
+  /** The durable question behind this row: renders the shared question form and its delivery line. */
+  guidance?: PlainGuidanceRequest;
+  /** Approvals of the same session still pending behind this row after it is decided ("Approved. 19 more waiting."). */
+  remaining?: number;
+  /** Browser-local "Mark as handled" of an Unconfirmed answer. */
+  onMarkHandled?: () => void;
+  /** The delivery row the question card shows changed. */
+  onDeliveryRow?: (view: DeliveryView | null) => void;
+}
+
+/* eslint-disable no-restricted-syntax -- one prop per row concern, wired by one caller; grouping would only rename the same props */
+export interface ActionRowProps extends QuestionCardRowProps {
   /** Scopes sessionStorage drafts and the polite-region key. */
   rowId: string;
+  /** Names the action's target; a held-action note is kept per target, so a new target on the same record starts clean. */
+  targetKey?: string;
   descriptors: NotificationActionDescriptor[];
   approval?: ApprovalDisplay;
   prNumber?: string;
@@ -63,17 +77,14 @@ export interface ActionRowProps {
   onApplied?: (kind: ActionKind, summary: string) => void;
   /** Another tab resolved this record: show its result, in place, without moving focus. */
   elsewhere?: string;
+  /** This tab already applied the action, then remounted the row (it moved to Recent): show the result, never the action again. */
+  settledHere?: string;
+  /** False once the record no longer waits on the operator, even while the row is held in Needs you. */
+  needsYou?: boolean;
   /** Overrides the shared connectivity reason (Offline, Reconnecting, Updating...). */
   disabledReason?: string;
-  /** The durable question behind this row: renders the shared question form and its delivery line. */
-  guidance?: PlainGuidanceRequest;
-  /** Approvals of the same session still pending behind this row after it is decided ("Approved. 19 more waiting."). */
-  remaining?: number;
-  /** Browser-local "Mark as handled" of an Unconfirmed answer. */
-  onMarkHandled?: () => void;
-  /** The delivery row the question card shows changed. */
-  onDeliveryRow?: (view: DeliveryView | null) => void;
 }
+/* eslint-enable no-restricted-syntax */
 
 type Step = "row" | "deny" | "confirm" | "retry-anyway" | "more" | "create-rule";
 type Options = { reason?: string; confirm?: boolean };
@@ -166,7 +177,7 @@ export function ActionRow(props: ActionRowProps) {
   );
 
   // Approve, Send back and Mark done wait behind Undo; leaving cancels and sends nothing.
-  const holdMarker = `hold:${rowId}`;
+  const holdMarker = `hold:${props.targetKey ?? rowId}`;
   const [cancelledKey, setCancelledKey] = useState<HoldKey | null>(() => (readDraft(holdMarker) || null) as HoldKey | null);
   const { trackUndo } = useInlineActionTelemetry();
   const delay = useCommitDelay<{ spec: ActionSpec; ctx: OutcomeContext; key: HoldKey }>({
@@ -187,6 +198,18 @@ export function ActionRow(props: ActionRowProps) {
   useEffect(() => {
     if (holding) undoRef.current?.focus();
   }, [holding]);
+
+  // Answered elsewhere, read or resolved: send nothing held and close any open step.
+  const { elsewhere: answered, needsYou = false } = props;
+  const neededYou = useRef(needsYou);
+  const cancelHold = delay.leave;
+  useEffect(() => {
+    const retired = neededYou.current && !needsYou;
+    neededYou.current = needsYou;
+    if (!retired && answered === undefined) return;
+    cancelHold();
+    setStep("row");
+  }, [needsYou, answered, cancelHold]);
 
   const dispatch = useCallback(
     (spec: ActionSpec, ctx: OutcomeContext) => {
@@ -387,6 +410,7 @@ export function ActionRow(props: ActionRowProps) {
         retry={() => void retry()}
         reset={reset}
         onMarkHandled={props.onMarkHandled}
+        stale={!needsYou ? "retired" : answered}
         onDeliveryRow={props.onDeliveryRow}
       />
     );
@@ -394,6 +418,13 @@ export function ActionRow(props: ActionRowProps) {
     body = (
       <>
         {statusLine(answeredElsewhere(elsewhere))}
+        <div className={buttons}>{openButton}</div>
+      </>
+    );
+  } else if (props.settledHere !== undefined && !view && !pending && !failed) {
+    body = (
+      <>
+        {statusLine(props.settledHere)}
         <div className={buttons}>{openButton}</div>
       </>
     );

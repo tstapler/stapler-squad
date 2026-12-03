@@ -15,12 +15,14 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	gossh "golang.org/x/crypto/ssh"
 
+	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/git/backend"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // newTestSSHClientConfig builds an ssh.ClientConfig trusting exactly hostKey,
-// mirroring session/tmux/ssh_runner_test.go's newTestClientConfig -- the
+// mirroring session/sshtransport/ssh_runner_test.go's newTestClientConfig -- the
 // "fixed-key-shaped HostKeyCallback" pattern the plan names as acceptable
 // test plumbing ahead of Phase 3's real KnownHostsStore.
 func newTestSSHClientConfig(t *testing.T, hostKey gossh.PublicKey) gossh.ClientConfig {
@@ -32,15 +34,15 @@ func newTestSSHClientConfig(t *testing.T, hostKey gossh.PublicKey) gossh.ClientC
 	}
 }
 
-// newTestSSHRunner builds a tmux.SSHRunner against srv, backed by a fresh,
+// newTestSSHRunner builds a sshtransport.SSHRunner against srv, backed by a fresh,
 // per-test SSHClientPool so tests never share pooled connections.
-func newTestSSHRunner(t *testing.T, srv *testSSHServer) *tmux.SSHRunner {
+func newTestSSHRunner(t *testing.T, srv *testSSHServer) *sshtransport.SSHRunner {
 	t.Helper()
 	cfg := newTestSSHClientConfig(t, srv.HostKey)
-	return tmux.NewSSHRunner(
-		tmux.SSHTarget{Name: t.Name(), Addr: srv.Addr},
+	return sshtransport.NewSSHRunner(
+		sshtransport.SSHTarget{Name: t.Name(), Addr: srv.Addr},
 		cfg,
-		tmux.WithSSHClientPool(tmux.NewSSHClientPool()),
+		sshtransport.WithSSHClientPool(sshtransport.NewSSHClientPool()),
 	)
 }
 
@@ -557,6 +559,21 @@ func TestRemoteWorktreeOps_Location_IsAlwaysRemote(t *testing.T) {
 		}
 		if (loc.Runner == nil) != (runner == nil) {
 			t.Fatalf("%s: Runner = %v", name, loc.Runner)
+		}
+	}
+}
+
+// The remote init script must carry every variable git needs, derived from backend.RequiredGitEnv
+// rather than a hand-kept copy that can drift (GIT_OPTIONAL_LOCKS=0 was missing from it).
+func TestRequiredGitEnvExports_ExportsEveryRequiredVariableToAShell(t *testing.T) {
+	t.Parallel()
+	out, err := safeexec.CommandContext(context.Background(), "sh", "-c", "export "+requiredGitEnvExports()+"; env").Output()
+	if err != nil {
+		t.Fatalf("sh: %v", err)
+	}
+	for _, kv := range backend.RequiredGitEnv() {
+		if !strings.Contains("\n"+string(out), "\n"+kv+"\n") {
+			t.Errorf("shell env lacks %q", kv)
 		}
 	}
 }

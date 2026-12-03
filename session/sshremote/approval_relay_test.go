@@ -21,7 +21,7 @@ import (
 	gliderssh "github.com/gliderlabs/ssh"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 	testutil "github.com/tstapler/stapler-squad/testutil/socket"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -110,7 +110,7 @@ func directStreamlocalHandler(_ *gliderssh.Server, _ *ssh.ServerConn, newChan ss
 // direct-streamlocal channel opens, standing in for a real sshd on the
 // "remote host" side of RemoteApprovalRelay's tests. Deliberately a
 // separate, trimmed-down helper rather than a reuse of
-// session/tmux/ssh_test_server_test.go's testSSHServer: that file's helpers
+// session/sshtransport/ssh_test_server_test.go's testSSHServer: that file's helpers
 // are unexported and live in a _test.go file in a different package
 // (tmux), so this package can't import them.
 type approvalRelayTestServer struct {
@@ -182,7 +182,7 @@ func testClientConfig(t *testing.T, hostKey ssh.PublicKey) ssh.ClientConfig {
 }
 
 // writeApprovalAndReadResponse simulates the remote agent hook script
-// (server/services.remoteApprovalHookCommand's socat pipeline, not this
+// (server/services/approvals.remoteApprovalHookCommand's socat pipeline, not this
 // package): it listens on socketPath, accepts exactly one connection,
 // writes payload as JSON, half-closes its write side (via CloseWrite, the
 // same "printf/cat's stdin EOF becomes an SSH channel EOF" mechanic socat
@@ -238,24 +238,24 @@ func listenApprovalExchange(socketPath string, payload relayedApprovalPayload) (
 	return resultCh, func() { _ = ln.Close() }, nil
 }
 
-func newTestPool(t *testing.T) *tmux.SSHClientPool {
+func newTestPool(t *testing.T) *sshtransport.SSHClientPool {
 	t.Helper()
-	return tmux.NewSSHClientPool()
+	return sshtransport.NewSSHClientPool()
 }
 
-func poolTargetFor(t *testing.T, srv *approvalRelayTestServer, name string) (tmux.SSHTarget, ssh.ClientConfig) {
+func poolTargetFor(t *testing.T, srv *approvalRelayTestServer, name string) (sshtransport.SSHTarget, ssh.ClientConfig) {
 	t.Helper()
-	return tmux.SSHTarget{Name: name, Addr: srv.Addr}, testClientConfig(t, srv.HostKey)
+	return sshtransport.SSHTarget{Name: name, Addr: srv.Addr}, testClientConfig(t, srv.HostKey)
 }
 
 // fakePermissionRequestHandler is a same-package test double for
 // PermissionRequestHandler. Every test in this file uses a fake rather than
-// a real *server/services.ApprovalHandler: constructing one here would
+// a real *server/services/approvals.ApprovalHandler: constructing one here would
 // require this package to import server/services, which itself imports
 // session/sshremote -- an import cycle. The real end-to-end proof that
-// *server/services.ApprovalHandler actually satisfies this interface and
+// *server/services/approvals.ApprovalHandler actually satisfies this interface and
 // works correctly through a real RemoteApprovalRelay belongs in
-// server/services's own package tests (Part B).
+// server/services/approvals' own package tests (Part B).
 type fakePermissionRequestHandler struct {
 	// handle is invoked synchronously with the decoded request body and
 	// X-CS-Session-ID header value; its return value is written verbatim to
@@ -343,7 +343,7 @@ func TestNewRemoteApprovalRelay_ValidatesArgs(t *testing.T) {
 
 	tests := []struct {
 		name            string
-		pool            *tmux.SSHClientPool
+		pool            *sshtransport.SSHClientPool
 		handler         PermissionRequestHandler
 		remoteName      string
 		basePath        string
@@ -642,7 +642,7 @@ func TestRemoteApprovalRelay_ReopensChannelAfterReconnect(t *testing.T) {
 	// Simulate the agent script retrying: it keeps re-listening/re-writing
 	// the same request on the fixed socket path until it gets through -- the
 	// documented agent-side-retry constraint Story 5.1.2 relies on (see
-	// server/services.remoteApprovalHookCommand's retry loop, the real
+	// server/services/approvals.remoteApprovalHookCommand's retry loop, the real
 	// production mechanism this simulates). This scenario has no undelivered
 	// decision to buffer/redeliver (the connection died before the FIRST
 	// attempt's request even reached the relay, unlike
@@ -771,7 +771,7 @@ func (c *writeFailConn) Write([]byte) (int, error) {
 // (writeFailConn) -- simulating the connection having died in the interval
 // between the human deciding and the response reaching the wire. A second
 // connection resending the SAME request bytes (the hook script's own retry,
-// server/services.remoteApprovalHookCommand) must receive that SAME decision
+// server/services/approvals.remoteApprovalHookCommand) must receive that SAME decision
 // without r.handler being invoked a second time -- re-invoking it would
 // create a second pending-approval record and could re-prompt a human who
 // already decided once.

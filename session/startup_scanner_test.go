@@ -4,22 +4,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // fakeStatusProvider is a test double for StatusProvider that returns predetermined statuses.
 type fakeStatusProvider struct {
-	statuses map[string]InstanceStatusInfo
+	statuses map[string]statusmgr.InstanceStatusInfo
 }
 
-func (f *fakeStatusProvider) GetStatus(inst *Instance) InstanceStatusInfo {
-	if s, ok := f.statuses[inst.Title]; ok {
+func (f *fakeStatusProvider) GetStatus(inst statusmgr.StatusSubject) statusmgr.InstanceStatusInfo {
+	if s, ok := f.statuses[inst.GetTitle()]; ok {
 		return s
 	}
-	return InstanceStatusInfo{}
+	return statusmgr.InstanceStatusInfo{}
 }
 
-func (f *fakeStatusProvider) GetController(instanceTitle string) (*ClaudeController, bool) {
+func (f *fakeStatusProvider) GetController(instanceTitle string) (*claudectl.ClaudeController, bool) {
 	return nil, false
 }
 
@@ -28,7 +34,7 @@ type fakeContentProvider struct {
 	content map[string]string
 }
 
-func (f *fakeContentProvider) GetContent(inst *Instance, _ InstanceStatusInfo, _ map[string]time.Time) string {
+func (f *fakeContentProvider) GetContent(inst *instance.Instance, _ statusmgr.InstanceStatusInfo, _ map[string]time.Time) string {
 	return f.content[inst.Title]
 }
 
@@ -40,18 +46,18 @@ func newFakeContentProvider(content map[string]string) *fakeContentProvider {
 	return &fakeContentProvider{content: content}
 }
 
-func newFakeStatusProvider(statuses map[string]InstanceStatusInfo) *fakeStatusProvider {
+func newFakeStatusProvider(statuses map[string]statusmgr.InstanceStatusInfo) *fakeStatusProvider {
 	return &fakeStatusProvider{statuses: statuses}
 }
 
 // makeStartedInstance creates a minimal started Instance for StartupScanner tests.
-func makeStartedInstance(title string) *Instance {
-	inst := &Instance{
+func makeStartedInstance(title string) *instance.Instance {
+	inst := instance.NewWithData(fields.Data{
 		Title:  title,
 		UUID:   "uuid-" + title,
-		Status: Running,
-	}
-	inst.started.Store(true)
+		Status: domain.Active,
+	})
+	inst.MarkStarted()
 	return inst
 }
 
@@ -64,16 +70,16 @@ func TestStartupScanner_Scan_AddsSessionWithApprovalPrompt(t *testing.T) {
 	inst := makeStartedInstance("session-with-approval")
 	approvalContent := "Do you want to allow reading /etc/hosts?\nYes, allow once\nNo"
 
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {IsControllerActive: false},
 	})
 	contentProvider := newFakeContentProvider(map[string]string{
 		inst.Title: approvalContent,
 	})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{inst}, queue)
+	added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 	if added == 0 {
 		t.Fatal("expected session with approval prompt to be added to review queue")
@@ -82,8 +88,8 @@ func TestStartupScanner_Scan_AddsSessionWithApprovalPrompt(t *testing.T) {
 	if !exists {
 		t.Fatal("expected session in review queue")
 	}
-	if item.Reason != ReasonApprovalPending {
-		t.Errorf("expected reason %s, got %s", ReasonApprovalPending, item.Reason)
+	if item.Reason != queuepkg.ReasonApprovalPending {
+		t.Errorf("expected reason %s, got %s", queuepkg.ReasonApprovalPending, item.Reason)
 	}
 }
 
@@ -98,16 +104,16 @@ func TestStartupScanner_Scan_SkipsSessionWithNoApproval(t *testing.T) {
 	inst.LastMeaningfulOutput = now // prevents staleness threshold (2min)
 	inst.SyncAtomicTimestamps()     // keep atomic shadow in sync — Determine() reads it lock-free
 
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {IsControllerActive: false},
 	})
 	contentProvider := newFakeContentProvider(map[string]string{
 		inst.Title: "$ go test ./...\nok  github.com/example/project 0.042s\n",
 	})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{inst}, queue)
+	added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 	if added != 0 {
 		t.Errorf("expected 0 sessions added for recently-active session, got %d (false positive)", added)
@@ -121,21 +127,21 @@ func TestStartupScanner_Scan_SkipsSessionWithNoApproval(t *testing.T) {
 // are not evaluated during startup scan.
 func TestStartupScanner_Scan_SkipsPausedInstances(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "paused-session",
-		Status: Paused,
-	}
-	inst.started.Store(true)
+		Status: domain.Paused,
+	})
+	inst.MarkStarted()
 
 	approvalContent := "Yes, allow once"
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{})
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{})
 	contentProvider := newFakeContentProvider(map[string]string{
 		inst.Title: approvalContent,
 	})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{inst}, queue)
+	added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 	if added != 0 {
 		t.Errorf("paused session must not be scanned, got %d additions", added)
@@ -148,7 +154,7 @@ func TestStartupScanner_Scan_ControllerActiveWithApproval(t *testing.T) {
 	t.Parallel()
 	inst := makeStartedInstance("controller-approval-session")
 
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {
 			IsControllerActive: true,
 			ClaudeStatus:       detection.StatusNeedsApproval,
@@ -158,9 +164,9 @@ func TestStartupScanner_Scan_ControllerActiveWithApproval(t *testing.T) {
 		inst.Title: "",
 	})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{inst}, queue)
+	added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 	if added == 0 {
 		t.Fatal("session with active controller reporting NeedsApproval must be added to queue")
@@ -169,8 +175,8 @@ func TestStartupScanner_Scan_ControllerActiveWithApproval(t *testing.T) {
 	if !exists {
 		t.Fatal("session must be in queue")
 	}
-	if item.Reason != ReasonApprovalPending {
-		t.Errorf("expected reason %s, got %s", ReasonApprovalPending, item.Reason)
+	if item.Reason != queuepkg.ReasonApprovalPending {
+		t.Errorf("expected reason %s, got %s", queuepkg.ReasonApprovalPending, item.Reason)
 	}
 }
 
@@ -188,7 +194,7 @@ func TestStartupScanner_Scan_MultipleSessionsMixedState(t *testing.T) {
 	activeSession.SyncAtomicTimestamps() // keep atomic shadow in sync — Determine() reads it lock-free
 	inputRequired := makeStartedInstance("input-required")
 
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		needsApproval.Title: {IsControllerActive: false},
 		activeSession.Title: {IsControllerActive: false},
 		inputRequired.Title: {IsControllerActive: false},
@@ -199,9 +205,9 @@ func TestStartupScanner_Scan_MultipleSessionsMixedState(t *testing.T) {
 		inputRequired.Title: "Please enter your name: ",
 	})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{needsApproval, activeSession, inputRequired}, queue)
+	added := scanner.Scan([]*instance.Instance{needsApproval, activeSession, inputRequired}, queue)
 
 	if added < 1 {
 		t.Errorf("expected at least 1 session added, got %d", added)
@@ -227,7 +233,7 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 		inst := makeStartedInstance("hidden-task-complete")
 		inst.Hidden = true
 
-		statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+		statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 			inst.Title: {
 				IsControllerActive: true,
 				ClaudeStatus:       detection.StatusSuccess,
@@ -237,9 +243,9 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 			inst.Title: "",
 		})
 
-		queue := NewReviewQueue()
+		queue := queuepkg.NewReviewQueue()
 		scanner := NewStartupScanner(statusProvider, contentProvider)
-		added := scanner.Scan([]*Instance{inst}, queue)
+		added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 		if added != 0 {
 			t.Errorf("expected 0 sessions added for Hidden instance with TaskComplete-shaped status, got %d", added)
@@ -254,7 +260,7 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 		inst := makeStartedInstance("hidden-error-state")
 		inst.Hidden = true
 
-		statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+		statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 			inst.Title: {
 				IsControllerActive: true,
 				ClaudeStatus:       detection.StatusError,
@@ -264,9 +270,9 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 			inst.Title: "",
 		})
 
-		queue := NewReviewQueue()
+		queue := queuepkg.NewReviewQueue()
 		scanner := NewStartupScanner(statusProvider, contentProvider)
-		added := scanner.Scan([]*Instance{inst}, queue)
+		added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 		if added != 1 {
 			t.Errorf("expected 1 session added for Hidden instance with ErrorState-shaped status (safety net), got %d", added)
@@ -275,8 +281,8 @@ func TestScan_SkipsHiddenInstance_ForSuppressedReasonsOnly(t *testing.T) {
 		if !exists {
 			t.Fatal("Hidden instance with ReasonErrorState must appear in review queue")
 		}
-		if item.Reason != ReasonErrorState {
-			t.Errorf("expected reason %s, got %s", ReasonErrorState, item.Reason)
+		if item.Reason != queuepkg.ReasonErrorState {
+			t.Errorf("expected reason %s, got %s", queuepkg.ReasonErrorState, item.Reason)
 		}
 	})
 }
@@ -297,16 +303,16 @@ func TestStartupScanner_Scan_SkipsArchivedInstance(t *testing.T) {
 	inst.LastMeaningfulOutput = archivedAt
 	inst.SyncAtomicTimestamps()
 
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		inst.Title: {IsControllerActive: false},
 	})
 	contentProvider := newFakeContentProvider(map[string]string{
 		inst.Title: "",
 	})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{inst}, queue)
+	added := scanner.Scan([]*instance.Instance{inst}, queue)
 
 	if added != 0 {
 		t.Errorf("expected 0 sessions added for archived instance, got %d", added)
@@ -319,12 +325,12 @@ func TestStartupScanner_Scan_SkipsArchivedInstance(t *testing.T) {
 // TestStartupScanner_Scan_EmptyInstanceList verifies graceful handling of an empty list.
 func TestStartupScanner_Scan_EmptyInstanceList(t *testing.T) {
 	t.Parallel()
-	statusProvider := newFakeStatusProvider(map[string]InstanceStatusInfo{})
+	statusProvider := newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{})
 	contentProvider := newFakeContentProvider(map[string]string{})
 
-	queue := NewReviewQueue()
+	queue := queuepkg.NewReviewQueue()
 	scanner := NewStartupScanner(statusProvider, contentProvider)
-	added := scanner.Scan([]*Instance{}, queue)
+	added := scanner.Scan([]*instance.Instance{}, queue)
 
 	if added != 0 {
 		t.Errorf("expected 0 added for empty list, got %d", added)
@@ -333,7 +339,7 @@ func TestStartupScanner_Scan_EmptyInstanceList(t *testing.T) {
 
 func TestStartupScanner_Should_ReadOptionsFromSamePerCycleSourceAsPoller_When_FirstCycleRuns(t *testing.T) {
 	t.Parallel()
-	insts := []*Instance{makeStartedInstance("scan-opts-a"), makeStartedInstance("scan-opts-b")}
+	insts := []*instance.Instance{makeStartedInstance("scan-opts-a"), makeStartedInstance("scan-opts-b")}
 	rec := &optsRecordingDeterminer{}
 	scanner := NewStartupScanner(newFakeStatusProvider(nil), newFakeContentProvider(nil))
 	scanner.determiner = rec
@@ -344,7 +350,7 @@ func TestStartupScanner_Should_ReadOptionsFromSamePerCycleSourceAsPoller_When_Fi
 		return DeterminerOptions{ProseQuestion: true, IdleClockOutput: true}, RuleOptions{}
 	}
 	scanner.SetOptionsSource(source)
-	scanner.Scan(insts, NewReviewQueue())
+	scanner.Scan(insts, queuepkg.NewReviewQueue())
 
 	if reads != 1 {
 		t.Errorf("source reads = %d, want 1 per Scan", reads)

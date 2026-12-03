@@ -85,6 +85,9 @@ func (ItemSession) Fields() []ent.Field {
 		field.String("triage_result").
 			Optional().
 			Comment("JSON triage suggestions"),
+		field.String("diagnose_result").
+			Optional().
+			Comment("JSON {outcome,summary,filed_item_id,diagnosed_at} written by submit_diagnosis_result for a session_role=diagnose row, so the UI need not parse the activity-note text. Empty for older diagnose rows and every other role."),
 		field.String("verification_notes").
 			Optional().
 			Comment("Freeform verification evidence reported via request_review (commands run, manual checks performed) — not visible in the diff"),
@@ -92,6 +95,9 @@ func (ItemSession) Fields() []ent.Field {
 			Optional().
 			Default("").
 			Comment("The worktree's pre-work HEAD SHA, captured once when this session spawns. This is the BASE of the review gate's base..HEAD diff — by construction always an ancestor of main. It is NOT evidence of anything having shipped: any \"is this session's work on main?\" check must read last_commit_sha (live-refreshed), never this. Splitting the two is the fix for BUG-047's collateral damage, where the spawn-time base SHA was written into last_commit_sha and made IsCommitOnMain trivially true, causing closeIfSupersededByMain to close a real, unmerged PR as \"superseded\"."),
+		field.Bool("diff_truncated").
+			Default(false).
+			Comment("Set at review-session spawn: true when the diff handed to the reviewer was truncated to fit the context budget. Copied onto the review verdict by submit_review_verdict."),
 		field.String("last_commit_sha").
 			Optional().
 			Comment("The work session's CURRENT tip commit, re-read from the session's worktree HEAD on every reconciliation tick by refreshWorkSessionGitActivity (session/backlog_lifecycle.go) for as long as the session is active. Safe to treat as \"the latest commit this session authored\". For the pre-work baseline, use base_commit_sha."),
@@ -147,5 +153,10 @@ func (ItemSession) Indexes() []ent.Index {
 		index.Fields("conversation_uuid"),
 		// Composite index for "all sessions for an item ordered by time" queries.
 		index.Fields("created_at").Edges("backlog_item"),
+		// Leading-column lookup by item: the composite above leads with created_at, so
+		// "WHERE backlog_item_item_sessions = ?" (ListItemSessions, ListBacklogItems'
+		// correlated subqueries, FK checks on item delete) cannot seek into it and
+		// scanned all of item_sessions.
+		index.Edges("backlog_item"),
 	}
 }

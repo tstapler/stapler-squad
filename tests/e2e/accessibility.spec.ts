@@ -33,8 +33,9 @@ import {
 import { SessionClient } from './helpers/session-client';
 import { dismissNotificationInterference } from './pages/NotificationPanel';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
+import { baseUrl } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 
 // Seeded stuck items persist on the shared test server; remove them so other specs don't see them.
 test.afterEach(async ({ request }) => {
@@ -253,7 +254,9 @@ test.describe('Accessibility — backlog live updates (WCAG 4.1.3 AA)', () => {
     await expect(gateVerdictBox).toHaveAttribute('aria-atomic', 'true');
   });
 
-  test('the backlog list and board item collections are never wrapped in one giant aria-live region (UX AC #31)', async ({ page }) => {
+  test('the backlog list and board item collections are never wrapped in one giant aria-live region (UX AC #31)', async ({ page, request }) => {
+    // The list table only renders once a row exists; seed one instead of relying on earlier tests in the file.
+    await createBacklogItemDirect(request, { title: `e2e-axe-collections-${Date.now()}`, status: 'review' });
     const backlogPage = new BacklogPage(page);
 
     await backlogPage.goto();
@@ -1240,22 +1243,15 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
     await expect.poll(() => leaves.count()).toBeGreaterThanOrEqual(2);
 
     // Narrow below the isMobile threshold (600px) so MobilePaneTabStrip
-    // (role="tablist" aria-label="Pane switcher") mounts alongside
+    // (a "Switch pane" button that opens a pane list sheet) mounts alongside
     // WindowTabStrip's always-rendered "Window switcher".
     await page.setViewportSize({ width: 390, height: 844 });
 
     const windowTablist = page.getByRole('tablist', { name: 'Window switcher' });
-    const paneTablist = page.getByRole('tablist', { name: 'Pane switcher' });
+    const paneSwitcher = page.getByRole('button', { name: /^Switch pane/ });
     await expect(windowTablist).toBeVisible();
-    await expect(paneTablist).toBeVisible();
-
-    const [windowLabel, paneLabel] = await Promise.all([
-      windowTablist.getAttribute('aria-label'),
-      paneTablist.getAttribute('aria-label'),
-    ]);
-    expect(windowLabel).toBe('Window switcher');
-    expect(paneLabel).toBe('Pane switcher');
-    expect(windowLabel).not.toBe(paneLabel);
+    await expect(paneSwitcher).toBeVisible();
+    expect(await windowTablist.getAttribute('aria-label')).toBe('Window switcher');
 
     const results = await new AxeBuilder({ page })
       .exclude('pre, [class*="terminal"], [class*="Terminal"]')
@@ -1267,7 +1263,7 @@ test.describe('Accessibility — multi-window (WCAG 2.1 AA)', () => {
       // fails color-contrast; BottomNav's mobile-viewport label contrast
       // also fails independently of anything here. Neither is
       // WindowTabStrip or a component this sweep touches.
-      .exclude('[aria-label="Pane switcher"]')
+      .exclude('[aria-label^="Switch pane"]')
       .exclude('[aria-label="Bottom navigation"]')
       // Each tab nests a real, focusable <button> ("×") inside its own
       // role="tab" element, which axe's nested-interactive rule flags.

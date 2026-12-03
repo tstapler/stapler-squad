@@ -47,7 +47,7 @@
  *
  * SECOND PRE-EXISTING BUG found while adding §7.2/§7.9/§7.13/§7.15 below
  * (2026-09-01), unrelated to Jules: GetBacklogItem's handler
- * (backlog_service_query.go) enriches each returned ItemSession with
+ * (backlogsvc/reads/query.go) enriches each returned ItemSession with
  * worktree_branch/worktree_path via a per-session GetWorktreeDataBySessionUUID
  * lookup AFTER the shared backlogItemToProto conversion — a step ListBacklogItems
  * (and the WatchBacklogItems push it shares backlogItemToProto with) does not
@@ -63,7 +63,7 @@
  * its attempts. Independently verified correct via direct GetBacklogItem/
  * ListBacklogItems calls against the same server (a client-side merge bug,
  * not a data bug). Not fixed here (out of this file's scope, and a shared
- * useWatchBacklogItems.ts/backlog_service_query.go fix risks colliding with
+ * useWatchBacklogItems.ts/backlogsvc/reads/query.go fix risks colliding with
  * concurrent work on those files) — openItemAvoidingWatchListRace below
  * neuters just the one competing ListBacklogItems call, scoped to a single
  * open, rather than trying to outrun it.
@@ -84,8 +84,9 @@ import {
   interceptDispatchToJulesWithSeededSession,
 } from "./pages/JulesDispatchPage";
 import { dismissOnboardingIfPresent } from "./pages/OnboardingPage";
+import { baseUrl, slotTmp } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || "http://localhost:8544";
+const BASE_URL = baseUrl();
 
 async function waitForBacklogRPCsEnabled(request: APIRequestContext) {
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -233,7 +234,7 @@ test.describe("jules dispatch gating", () => {
     await updateJulesConfigDirect(request, { enabled: true, apiKey: "AIzaSyD-E2E-STUB" });
 
     const title = `e2e jules happy path ${Date.now()}`;
-    const repoPath = `/tmp/e2e-jules-repo-${Date.now()}`;
+    const repoPath = `${slotTmp("e2e-jules-repo")}-${Date.now()}`;
     const { itemId } = await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready", repoPath });
     await confirmEgressConsentDirect(request, repoPath);
 
@@ -284,7 +285,7 @@ test.describe("jules dispatch gating", () => {
     await updateJulesConfigDirect(request, { enabled: true, apiKey: "AIzaSyD-E2E-STUB" });
 
     const title = `e2e jules keyboard only ${Date.now()}`;
-    const repoPath = `/tmp/e2e-jules-repo-kb-${Date.now()}`;
+    const repoPath = `${slotTmp("e2e-jules-repo-kb")}-${Date.now()}`;
     // Not acknowledged (no confirmEgressConsentDirect call) -- the egress
     // checkbox needs to actually be present for "check confirmation" to mean
     // anything. repoPath must still be non-empty: JulesDispatchDialog's own
@@ -354,7 +355,7 @@ test.describe("jules dispatch gating", () => {
     await updateJulesConfigDirect(request, { enabled: true, apiKey: "AIzaSyD-E2E-STUB" });
 
     const title = `e2e jules revoke live ${Date.now()}`;
-    const repoPath = `/tmp/e2e-jules-repo-${Date.now()}`;
+    const repoPath = `${slotTmp("e2e-jules-repo")}-${Date.now()}`;
     await seedWorkSessionWithWorktreeDirect(request, { title, status: "ready", repoPath });
     await confirmEgressConsentDirect(request, repoPath);
 

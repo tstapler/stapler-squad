@@ -5,103 +5,61 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/tstapler/stapler-squad/envtest"
-	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
+
+	"github.com/tstapler/stapler-squad/internal/dirwatch"
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"github.com/tstapler/stapler-squad/session/tmux"
-	"github.com/tstapler/stapler-squad/testutil/tmuxreap"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 
-	"github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/require"
-	"github.com/zalando/go-keyring"
 )
 
-// TestMain runs before all tests to set up the test environment
-func TestMain(m *testing.M) {
-	log.InitializeForTests(log.ERROR, log.ERROR)
-	defer log.Close()
+// noopDriverControl stands in for session/driver, which imports session and so cannot be linked
+// into this package's tests; the driver's own tests live in session/driver.
+type noopDriverControl struct{}
 
-	// Switch go-keyring to its in-memory mock provider so backlog_plugin_github*
-	// tests (which call github.GetKeychainTokenForHost through Fetch/FetchAll/
-	// CloseIssue/PostIssueComment) never touch the real OS keychain. Without
-	// this, a machine with real GitHub accounts already connected (e.g. via
-	// Settings > GitHub Accounts) returns a real token instead of "", making
-	// those tests fail non-deterministically depending on local machine state.
-	keyring.MockInit()
-
-	// Fail the run on any non-loopback dial through http.DefaultTransport.
-	netGuard := envtest.DenyNonLoopbackNetwork()
-
-	// Tests that launch the real `claude` binary (restart/resume, MCP-config)
-	// must not use the developer's credentials or MCP servers.
-	restoreClaudeCLI, err := envtest.IsolateClaudeCLI()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "TestMain: %v\n", err)
-		os.Exit(1)
-	}
-	defer restoreClaudeCLI()
-
-	// See envtest.ClearAmbientStaplerSquadStateEnv's doc comment: an ambient
-	// STAPLER_SQUAD_TEST_DIR/STAPLER_SQUAD_INSTANCE left set in the shell (e.g.
-	// by an earlier e2e run) silently wins over this package's own per-PID test
-	// isolation, so tests that call config.LoadConfig() (e.g. SwitchProgram's
-	// empty-string default resolution) read someone else's shared config.json
-	// instead of a fresh default. Previously worked around ad hoc per-test via
-	// t.Setenv (see TestSwitchProgram_EmptyString_ResolvesToConfigDefault's
-	// comment) — this closes the gap for every other test in the package that
-	// never got that treatment.
-	restoreStaplerSquadEnv := envtest.ClearAmbientStaplerSquadStateEnv()
-	defer restoreStaplerSquadEnv()
-
-	tmuxreap.ReapLeakedTestServers()
-	tmuxreap.StartTestServerWatchdog(os.Getpid())
-
-	// Periodic goroutine dump so hangs produce visible output rather than silence.
-	stop := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				dumpGoroutines("periodic")
-			case <-stop:
-				return
-			}
-		}
-	}()
-
-	// Also dump on interrupt so manual Ctrl-C reveals the hang site.
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		<-sigCh
-		dumpGoroutines("signal")
-	}()
-
-	code := m.Run()
-	close(stop)
-	removeGitTemplateRepos()
-	if report := netGuard.Report(); report != "" {
-		fmt.Fprint(os.Stderr, report)
-		code = 1
-	}
-	os.Exit(code)
+func (noopDriverControl) Start(*instance.Instance, string) {}
+func (noopDriverControl) RestartForRetry(*instance.Instance, string, string, retrypolicy.RetryPolicy, <-chan struct{}) error {
+	return nil
 }
 
-func dumpGoroutines(reason string) {
-	buf := make([]byte, 1<<20)
-	n := runtime.Stack(buf, true)
-	fmt.Fprintf(os.Stderr, "\n=== goroutine dump (%s) ===\n%s\n", reason, buf[:n])
+// TestMain runs before all tests to set up the test environment.
+func TestMain(m *testing.M) {
+	dirwatch.ForceFSNotify(true) // history/worktree tests need synchronous in-kernel event delivery
+	instance.DriverControlHook = noopDriverControl{}
+	os.Exit(sessiontest.Main(m))
+}
+
+// newInstanceWithCleanup returns a new instance and a func that destroys it if it was started.
+func newInstanceWithCleanup(opts instance.InstanceOptions) (*instance.Instance, tmux.CleanupFunc, error) {
+	inst, err := instance.NewInstance(opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	return inst, func() error {
+		if !inst.Started() {
+			return nil
+		}
+		return inst.Destroy()
+	}, nil
+}
+
+// startWithCleanup runs the production Start and, on success, returns Destroy as the cleanup.
+func startWithCleanup(inst *instance.Instance, firstTimeSetup bool) (tmux.CleanupFunc, error) {
+	if err := inst.Start(firstTimeSetup); err != nil {
+		return nil, err
+	}
+	return inst.Destroy, nil
 }
 
 // Test utilities for waiting without static sleeps. Both delegate their polling
@@ -160,7 +118,7 @@ func TestSessionRecoveryScenarios(t *testing.T) {
 		t.Skip("skipping integration tests that start real tmux sessions")
 	}
 	// Create a temporary git repository for testing
-	tempRepo := setupTestRepository(t)
+	tempRepo := fixturetest.SetupTestRepository(t)
 	// t.Cleanup, not defer: subtests below are t.Parallel() and spawn real
 	// tmux sessions against tempRepo, so a plain defer here would remove it
 	// while they're still running — observed hanging a full test binary for
@@ -208,14 +166,14 @@ func TestSessionRecoveryScenarios(t *testing.T) {
 // Session is killed and restored, should start in worktree not main repo
 func testSessionRestoredInCorrectWorktree(t *testing.T) {
 	// Set up recovery scenario manually
-	tempRepo := setupTestRepository(t)
+	tempRepo := fixturetest.SetupTestRepository(t)
 	defer os.RemoveAll(tempRepo)
 
-	instance, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "recovery-test",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd; read'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, ""),
 	})
 	require.NoError(t, err)
@@ -228,7 +186,7 @@ func testSessionRestoredInCorrectWorktree(t *testing.T) {
 	// Set branch to create a worktree instead of directory session
 	instance.Branch = "recovery-test-branch"
 
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup(); err != nil {
@@ -293,15 +251,15 @@ func testSessionRestoredInCorrectWorktree(t *testing.T) {
 // testMultipleSessionsRestoreIndependently tests that multiple sessions
 // can be restored independently in their correct worktrees
 func testMultipleSessionsRestoreIndependently(t *testing.T) {
-	tempRepo := setupTestRepository(t)
+	tempRepo := fixturetest.SetupTestRepository(t)
 	defer os.RemoveAll(tempRepo)
 
 	// Create two instances using new API with cleanup
-	instance1, cleanup1, err := NewInstanceWithCleanup(InstanceOptions{
+	instance1, cleanup1, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-session-1",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, "1"),
 	})
 	require.NoError(t, err)
@@ -311,11 +269,11 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 		}
 	}()
 
-	instance2, cleanup2, err := NewInstanceWithCleanup(InstanceOptions{
+	instance2, cleanup2, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-session-2",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, "2"),
 	})
 	require.NoError(t, err)
@@ -326,7 +284,7 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 	}()
 
 	// Start both instances using new API
-	startCleanup1, err := instance1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(instance1, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup1(); err != nil {
@@ -334,7 +292,7 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 		}
 	}()
 
-	startCleanup2, err := instance2.StartWithCleanup(true)
+	startCleanup2, err := startWithCleanup(instance2, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup2(); err != nil {
@@ -417,14 +375,14 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 
 // testSessionRecoveryWithExistingChanges tests recovery when worktree has uncommitted changes
 func testSessionRecoveryWithExistingChanges(t *testing.T) {
-	tempRepo := setupTestRepository(t)
+	tempRepo := fixturetest.SetupTestRepository(t)
 	defer os.RemoveAll(tempRepo)
 
-	instance, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-changes-session",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, ""),
 	})
 	require.NoError(t, err)
@@ -434,7 +392,7 @@ func testSessionRecoveryWithExistingChanges(t *testing.T) {
 		}
 	}()
 
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup(); err != nil {
@@ -536,48 +494,6 @@ func uniqueTestTmuxSocket(t *testing.T, suffix string) string {
 	return name
 }
 
-// setupTestRepository creates a temporary git repository for testing
-//
-// Uses go-git directly rather than shelling out — see
-// the `prefer-go-git-over-subshells` skill.
-func setupTestRepository(t *testing.T) string {
-	t.Helper()
-	dir, err := setupTestRepositoryCommon(t.TempDir(), "# Test Repository")
-	require.NoError(t, err)
-	return dir
-}
-
-// setupTestRepositoryCommon is the shared go-git init/add/commit logic behind
-// setupTestRepository and setupTestRepositoryBench — *testing.T and
-// *testing.B report failures differently (require.NoError vs b.Fatal), so
-// each caller wraps this with its own error handling instead of taking a
-// testing.TB.
-func setupTestRepositoryCommon(dir, readmeContents string) (string, error) {
-	repo, err := git.PlainInit(dir, false)
-	if err != nil {
-		return "", err
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(readmeContents), 0644); err != nil {
-		return "", err
-	}
-
-	wt, err := repo.Worktree()
-	if err != nil {
-		return "", err
-	}
-	if _, err := wt.Add("."); err != nil {
-		return "", err
-	}
-	if _, err := wt.Commit("Initial commit", &git.CommitOptions{
-		Author: &object.Signature{Name: "Test User", Email: "test@example.com", When: time.Now()},
-	}); err != nil {
-		return "", err
-	}
-
-	return dir, nil
-}
-
 // testExistingSessionResumption tests that when a tmux session already exists,
 // the system reuses it instead of failing with "session already exists" error
 func testExistingSessionResumption(t *testing.T, tempRepo string) {
@@ -597,7 +513,7 @@ func testExistingSessionResumption(t *testing.T, tempRepo string) {
 	require.True(t, tmuxSession.DoesSessionExist(), "Tmux session should exist after start")
 
 	// Now try to create an instance with the same session name - this would previously fail
-	instance, cleanup, err := NewInstanceWithCleanup(InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionName,
 		Path:             tempRepo,
 		Program:          "bash -c 'echo resumed && sleep 30'",
@@ -614,7 +530,7 @@ func testExistingSessionResumption(t *testing.T, tempRepo string) {
 	instance.SetTmuxSession(tmuxSession)
 
 	// This should succeed by reusing the existing session instead of failing
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	require.NoError(t, err, "Should be able to start instance with existing tmux session")
 	defer func() {
 		if err := startCleanup(); err != nil {
@@ -640,11 +556,11 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	sessionName := "existing-worktree-test"
 
 	// Create first instance to set up the worktree
-	instance1, cleanup1, err := NewInstanceWithCleanup(InstanceOptions{
+	instance1, cleanup1, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionName + "-1",
 		Path:             tempRepo,
 		Program:          "bash -c 'echo first && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, "1"),
 	})
 	require.NoError(t, err)
@@ -657,7 +573,7 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	// Manually set branch to test worktree reuse
 	instance1.Branch = "feature-existing-worktree"
 
-	startCleanup1, err := instance1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(instance1, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup1(); err != nil {
@@ -671,11 +587,11 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	worktreePath1 := gitWorktree1.GetWorktreePath()
 
 	// Now try to create a second instance with the same branch - this would previously fail
-	instance2, cleanup2, err := NewInstanceWithCleanup(InstanceOptions{
+	instance2, cleanup2, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionName + "-2",
 		Path:             tempRepo,
 		Program:          "bash -c 'echo second && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, "2"),
 	})
 	require.NoError(t, err)
@@ -689,7 +605,7 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	instance2.Branch = "feature-existing-worktree"
 
 	// This should succeed by finding and reusing the existing worktree
-	startCleanup2, err := instance2.StartWithCleanup(true)
+	startCleanup2, err := startWithCleanup(instance2, true)
 	require.NoError(t, err, "Should be able to start instance with existing worktree")
 	defer func() {
 		if err := startCleanup2(); err != nil {
@@ -748,11 +664,11 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 	t.Logf("Testing full resumption scenario with session '%s' and branch '%s'", sessionTitle, branchName)
 
 	// Create initial session (first attempt)
-	instance1, cleanup1, err := NewInstanceWithCleanup(InstanceOptions{
+	instance1, cleanup1, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionTitle,
 		Path:             tempRepo,
 		Program:          "bash -c 'echo initial session && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, "1"),
 	})
 	require.NoError(t, err)
@@ -765,7 +681,7 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 	// Set the branch manually to test resumption behavior
 	instance1.Branch = branchName
 
-	startCleanup1, err := instance1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(instance1, true)
 	require.NoError(t, err, "First session creation should succeed")
 	defer func() {
 		if err := startCleanup1(); err != nil {
@@ -781,11 +697,11 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 
 	// Now simulate the user trying to create the session again (second attempt)
 	// This should reuse both the existing tmux session and worktree
-	instance2, cleanup2, err := NewInstanceWithCleanup(InstanceOptions{
+	instance2, cleanup2, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionTitle, // Same title
 		Path:             tempRepo,     // Same path
 		Program:          "bash -c 'echo resumed session && sleep 30'",
-		SessionType:      SessionTypeNewWorktree,
+		SessionType:      domain.SessionTypeNewWorktree,
 		TmuxServerSocket: uniqueTestTmuxSocket(t, "2"),
 	})
 	require.NoError(t, err)
@@ -800,7 +716,7 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 
 	// This is the critical test - this should NOT hang or fail
 	// It should reuse the existing session and worktree
-	startCleanup2, err := instance2.StartWithCleanup(true)
+	startCleanup2, err := startWithCleanup(instance2, true)
 	require.NoError(t, err, "Second session creation should succeed by reusing existing resources")
 	defer func() {
 		if err := startCleanup2(); err != nil {
@@ -862,7 +778,7 @@ func BenchmarkSessionRestorePerformance(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		sessionTitle := fmt.Sprintf("bench-session-%d", i)
 
-		instance, err := NewInstance(InstanceOptions{
+		instance, err := instance.NewInstance(instance.InstanceOptions{
 			Title:   sessionTitle,
 			Path:    tempRepo,
 			Program: "echo 'benchmark test'",
@@ -879,7 +795,7 @@ func BenchmarkSessionRestorePerformance(b *testing.B) {
 		// Simulate kill and restore. This is a directory session (no git
 		// worktree), so gitManager.GetWorktreePath() returns "" — fall back
 		// to tempRepo like the production resume path does (instance.go).
-		worktreePath := instance.gitManager.GetWorktreePath()
+		worktreePath := instance.GitManager().GetWorktreePath()
 		if worktreePath == "" {
 			worktreePath = tempRepo
 		}
@@ -903,7 +819,7 @@ func BenchmarkSessionRestorePerformance(b *testing.B) {
 // Uses go-git directly rather than shelling out — see
 // the `prefer-go-git-over-subshells` skill.
 func setupTestRepositoryBench(b *testing.B) string {
-	dir, err := setupTestRepositoryCommon(b.TempDir(), "# Benchmark Repository")
+	dir, err := fixturetest.SetupTestRepositoryCommon(b.TempDir(), "# Benchmark Repository")
 	if err != nil {
 		b.Fatal(err)
 	}

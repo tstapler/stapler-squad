@@ -2,6 +2,8 @@ package notifications
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -47,6 +49,20 @@ func publishNotification(bus *events.EventBus, sessionID string, notifType int32
 	})
 }
 
+// flushOnCancel starts the subscriber with an interval that never fires during a
+// test, so the only flush is the deterministic final one on context cancellation.
+// Publish is synchronous into the subscriber's channel, so everything published
+// before the returned func is called lands in a single coalescing window no
+// matter how slow the host is. The returned func cancels and waits for that flush.
+func flushOnCancel(bus *events.EventBus, appender Appender) (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := StartSubscriberWithInterval(ctx, bus, appender, time.Hour)
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // TestCoalescing_SameKeyWithinWindow verifies that 10 events for the same
 // (sessionID, notificationType) within the coalescing window result in
 // exactly 1 Append() call.
@@ -55,28 +71,14 @@ func TestCoalescing_SameKeyWithinWindow(t *testing.T) {
 	defer bus.Close()
 	appender := &mockAppender{}
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	// Use a short coalescing interval for testing
-	StartSubscriberWithInterval(ctx, bus, appender, 5*time.Millisecond)
+	stop := flushOnCancel(bus, appender)
 
 	// Publish 10 events for the same key rapidly
 	for i := 0; i < 10; i++ {
 		publishNotification(bus, "session-A", 1, "notif-"+string(rune('a'+i)))
 	}
 
-	// Wait for flush (coalescing interval + buffer)
-	if err := testutil.WaitForCondition(func() bool {
-		return len(appender.getRecords()) >= 1
-	}, testutil.FastWaitConfig()); err != nil {
-		// Cancel to trigger final flush and wait again
-		cancel()
-		_ = testutil.WaitForCondition(func() bool {
-			return len(appender.getRecords()) >= 1
-		}, testutil.FastWaitConfig())
-	} else {
-		cancel()
-	}
+	stop() // single deterministic flush of everything published above
 
 	records := appender.getRecords()
 	if len(records) != 1 {
@@ -94,9 +96,7 @@ func TestCoalescing_DifferentKeysFlushIndependently(t *testing.T) {
 	defer bus.Close()
 	appender := &mockAppender{}
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	StartSubscriberWithInterval(ctx, bus, appender, 5*time.Millisecond)
+	stop := flushOnCancel(bus, appender)
 
 	// Publish events for 3 different keys
 	publishNotification(bus, "session-A", 1, "notif-a1")
@@ -104,17 +104,7 @@ func TestCoalescing_DifferentKeysFlushIndependently(t *testing.T) {
 	publishNotification(bus, "session-B", 1, "notif-b1")
 	publishNotification(bus, "session-A", 2, "notif-a3") // different type
 
-	// Wait for flush (all 3 distinct keys)
-	if err := testutil.WaitForCondition(func() bool {
-		return len(appender.getRecords()) >= 3
-	}, testutil.FastWaitConfig()); err != nil {
-		cancel()
-		_ = testutil.WaitForCondition(func() bool {
-			return len(appender.getRecords()) >= 3
-		}, testutil.FastWaitConfig())
-	} else {
-		cancel()
-	}
+	stop() // single deterministic flush of everything published above
 
 	records := appender.getRecords()
 	if len(records) != 3 {
@@ -167,10 +157,7 @@ func TestCoalescing_LatestEventWins(t *testing.T) {
 	defer bus.Close()
 	appender := &mockAppender{}
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	// Use a long flush interval so both events land before any flush fires.
-	StartSubscriberWithInterval(ctx, bus, appender, 100*time.Millisecond)
+	stop := flushOnCancel(bus, appender)
 
 	// Publish both events back-to-back before the first flush window closes.
 	bus.Publish(&events.Event{
@@ -199,17 +186,7 @@ func TestCoalescing_LatestEventWins(t *testing.T) {
 		NotificationMetadata: map[string]string{"approval_id": "new"},
 	})
 
-	// Wait for the flush window to fire.
-	if err := testutil.WaitForCondition(func() bool {
-		return len(appender.getRecords()) >= 1
-	}, testutil.FastWaitConfig()); err != nil {
-		cancel()
-		_ = testutil.WaitForCondition(func() bool {
-			return len(appender.getRecords()) >= 1
-		}, testutil.FastWaitConfig())
-	} else {
-		cancel()
-	}
+	stop() // single deterministic flush of everything published above
 
 	records := appender.getRecords()
 	if len(records) != 1 {
@@ -231,10 +208,10 @@ func TestCoalescing_LatestEventWins(t *testing.T) {
 // TestCoalescing_DifferentBacklogItemsSurviveWithinWindow reproduces the bug reported
 // 2026-07-19/20 ("I keep getting a PR Creation failed notification, it doesn't show up
 // on the notification page"): every backlog-item notification call site
-// (server/services/backlog_notifier.go's EventBusNotifier.Notify and the three
+// (server/services/notify/backlog_notifier.go's EventBusNotifier.Notify and the three
 // notify* helpers in backlog_service_triage.go) used to publish with an EMPTY
 // sessionID, even though the real backlog item ID was available and only went into
-// metadata["item_id"]. Since coalesceKey is "sessionID:notificationType", two
+// metadata["item_id"]. Since coalesceKey starts with "sessionID:notificationType", two
 // DIFFERENT items' same-type notifications landing in the same coalescing window
 // collapsed to the same key and only the last one survived to the persisted store —
 // even though the live toast for the dropped one still fired.
@@ -249,9 +226,7 @@ func TestCoalescing_DifferentBacklogItemsSurviveWithinWindow(t *testing.T) {
 	defer bus.Close()
 	appender := &mockAppender{}
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	StartSubscriberWithInterval(ctx, bus, appender, 5*time.Millisecond)
+	stop := flushOnCancel(bus, appender)
 
 	const warningType = int32(8) // NOTIFICATION_TYPE_WARNING
 
@@ -282,16 +257,7 @@ func TestCoalescing_DifferentBacklogItemsSurviveWithinWindow(t *testing.T) {
 		NotificationMetadata: map[string]string{"item_id": "item-bbbb-2222"},
 	})
 
-	if err := testutil.WaitForCondition(func() bool {
-		return len(appender.getRecords()) >= 2
-	}, testutil.FastWaitConfig()); err != nil {
-		cancel()
-		_ = testutil.WaitForCondition(func() bool {
-			return len(appender.getRecords()) >= 2
-		}, testutil.FastWaitConfig())
-	} else {
-		cancel()
-	}
+	stop() // single deterministic flush of everything published above
 
 	records := appender.getRecords()
 	if len(records) != 2 {
@@ -450,5 +416,70 @@ func TestCoalescing_NonNotificationEventsIgnored(t *testing.T) {
 	records := appender.getRecords()
 	if len(records) != 0 {
 		t.Errorf("expected 0 records for non-notification events, got %d", len(records))
+	}
+}
+
+// The store lists newest-first by append order, so a flush must append in publish
+// order. A replaced key takes the position of its latest event. Enough keys that
+// map iteration cannot match by chance.
+func TestCoalescing_FlushKeepsPublishOrder(t *testing.T) {
+	t.Parallel()
+	bus := events.NewEventBus(100)
+	defer bus.Close()
+	appender := &mockAppender{}
+
+	stop := flushOnCancel(bus, appender)
+	var want []string
+	for i := range 50 {
+		session := fmt.Sprintf("session-%d", i)
+		publishNotification(bus, session, 1, "first-"+session)
+		if i > 0 {
+			want = append(want, "first-"+session)
+		}
+	}
+	publishNotification(bus, "session-0", 1, "replacement")
+	want = append(want, "replacement")
+	stop()
+
+	records := appender.getRecords()
+	got := make([]string, 0, len(records))
+	for _, r := range records {
+		got = append(got, r.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("append order differs from publish order:\n got %v\nwant %v", got, want)
+	}
+}
+
+// A generic alert for the same session and type in the same window must not
+// replace a question before it is stored.
+func TestCoalescing_QuestionSurvivesLaterAlertInSameWindow(t *testing.T) {
+	t.Parallel()
+	bus := events.NewEventBus(100)
+	defer bus.Close()
+	appender := &mockAppender{}
+	publish := func(id string, metadata map[string]string) {
+		bus.Publish(&events.Event{
+			Type:                 events.EventNotification,
+			Timestamp:            time.Now(),
+			SessionID:            "session-A",
+			NotificationID:       id,
+			NotificationType:     1,
+			NotificationMessage:  id,
+			NotificationMetadata: metadata,
+		})
+	}
+
+	stop := flushOnCancel(bus, appender)
+	publish("question", map[string]string{metaQuestionShape: "single"})
+	publish("alert", nil)
+	stop()
+
+	got := map[string]bool{}
+	for _, r := range appender.getRecords() {
+		got[r.ID] = true
+	}
+	if !got["question"] || !got["alert"] || len(got) != 2 {
+		t.Errorf("expected the question and the alert to both be stored, got %v", got)
 	}
 }

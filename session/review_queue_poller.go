@@ -1,31 +1,40 @@
 package session
 
-import "github.com/linkdata/deadlock"
-
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/linkdata/deadlock"
 	"github.com/puzpuzpuz/xsync/v4"
+
+	"github.com/tstapler/stapler-squad/internal/proflabel"
+	"github.com/tstapler/stapler-squad/internal/qos"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 // StatusProvider is the interface ReviewQueuePoller uses to fetch session status.
 // Defined at the consumption point (the poller), not the production point.
 type StatusProvider interface {
-	GetStatus(inst *Instance) InstanceStatusInfo
-	GetController(instanceTitle string) (*ClaudeController, bool)
+	GetStatus(inst statusmgr.StatusSubject) statusmgr.InstanceStatusInfo
+	GetController(instanceTitle string) (*claudectl.ClaudeController, bool)
 }
 
 // ContentProvider fetches terminal content for a session.
 // Defined at the consumption point so tests can inject fakes without tmux.
 type ContentProvider interface {
-	GetContent(inst *Instance, statusInfo InstanceStatusInfo, paneActivity map[string]time.Time) string
+	GetContent(inst *instance.Instance, statusInfo statusmgr.InstanceStatusInfo, paneActivity map[string]time.Time) string
 	EvictInstance(title string)
 }
 
@@ -41,6 +50,24 @@ type ReviewQueuePollerConfig struct {
 
 // DefaultReviewQueuePollerConfig returns sensible defaults for polling.
 func DefaultReviewQueuePollerConfig() ReviewQueuePollerConfig {
+	cfg := baseReviewQueuePollerConfig()
+	if d, ok := stalenessThresholdFromEnv(); ok {
+		cfg.StalenessThreshold = d
+	}
+	return cfg
+}
+
+// StalenessThresholdEnv overrides StalenessThreshold (a Go duration, e.g. "24h").
+// The e2e harness sets it so long-lived test servers never flag their idle
+// seed sessions stale mid-run, which raised toasts over unrelated specs.
+const StalenessThresholdEnv = "STAPLER_SQUAD_REVIEW_STALENESS_THRESHOLD"
+
+func stalenessThresholdFromEnv() (time.Duration, bool) {
+	d, err := time.ParseDuration(os.Getenv(StalenessThresholdEnv))
+	return d, err == nil && d > 0
+}
+
+func baseReviewQueuePollerConfig() ReviewQueuePollerConfig {
 	return ReviewQueuePollerConfig{
 		PollInterval:       2 * time.Second,  // Poll every 2 seconds for immediate detection
 		SlowPollInterval:   8 * time.Second,  // Back off to 8s when queue is empty
@@ -49,34 +76,6 @@ func DefaultReviewQueuePollerConfig() ReviewQueuePollerConfig {
 		StalenessThreshold: 5 * time.Minute,  // Flag if no meaningful output for 5 minutes (reverted from an undocumented 2min reduction — a single slow LLM turn routinely exceeds 2min without being stuck; see project_plans/review-gate-stale-session-rework/decisions/ADR-001-staleness-threshold-recalibration.md)
 		ReconcileInterval:  30 * time.Second, // Reconcile against tmux reality every 30 seconds
 	}
-}
-
-// ApprovalMetadata holds metadata about a pending approval for enriching review queue items.
-type ApprovalMetadata struct {
-	ApprovalID string
-	ToolName   string
-	ToolInput  map[string]interface{}
-	Cwd        string
-	Orphaned   bool
-
-	// EscalationReason and EscalationCategory explain why this request was
-	// escalated for manual review (no-match/explicit-rule/domain-age/
-	// unclassifiable/unexpected). Copied from PendingApproval via
-	// ApprovalStore.GetApprovalMetadataBySession.
-	EscalationReason   string
-	EscalationCategory string
-
-	// RiskLevel is the classifier-assigned risk level ("low"/"medium"/"high"/"critical"),
-	// copied from PendingApproval.RiskLevel. "" means not recorded — never treated as "low".
-	RiskLevel string
-}
-
-// ApprovalMetadataProvider provides approval metadata for enriching review queue items.
-// This interface decouples the poller (session package) from the ApprovalStore (services package).
-type ApprovalMetadataProvider interface {
-	// GetApprovalMetadataBySession returns approval metadata for the given session ID.
-	// Returns nil if no approvals exist for the session.
-	GetApprovalMetadataBySession(sessionID string) []ApprovalMetadata
 }
 
 // riskLevelRankTable orders RiskLevel strings by severity, highest first. Unrecorded ("")
@@ -108,7 +107,7 @@ func riskLevelRank(level string) int {
 // approval, since approvals is already in creation order.
 //
 // Panics if approvals is empty — the only call site guards with len(approvals) > 0 first.
-func highestRiskApproval(approvals []ApprovalMetadata) ApprovalMetadata {
+func highestRiskApproval(approvals []domain.ApprovalMetadata) domain.ApprovalMetadata {
 	best := approvals[0]
 	for _, a := range approvals[1:] {
 		if riskLevelRank(a.RiskLevel) > riskLevelRank(best.RiskLevel) {
@@ -121,19 +120,19 @@ func highestRiskApproval(approvals []ApprovalMetadata) ApprovalMetadata {
 // ReviewQueuePoller automatically monitors sessions and adds them to the review queue
 // when they become idle or need attention.
 type ReviewQueuePoller struct {
-	queue            *ReviewQueue
+	queue            *queue.ReviewQueue
 	statusManager    StatusProvider
 	storage          *Storage
-	instances        []*Instance
+	instances        []*instance.Instance
 	config           ReviewQueuePollerConfig
-	statusDetector   detection.TerminalDetector // For detecting status in sessions without ClaudeController
-	approvalProvider ApprovalMetadataProvider   // Optional: enriches approval items with hook metadata
-	contentProvider  ContentProvider            // Fetches and caches terminal content
-	statusDeterminer StatusDeterminer           // Evaluates whether session should be in queue
-	tmuxSocket       TmuxSocketQuerier          // Tmux server-socket queries for reconcileSessions; fakeable in tests
-	optionsSource    FlagOptionsSource          // Attention flags, read once per poll cycle; nil = all off
-	explain          suppressionExplainer       // Why-suppressed and why-skipped visibility
-	recorder         SessionEventRecorder       // Attention raised/cleared sink; nil = no-op
+	statusDetector   detection.TerminalDetector         // For detecting status in sessions without claudectl.ClaudeController
+	approvalProvider domain.ApprovalMetadataProvider    // Optional: enriches approval items with hook metadata
+	contentProvider  ContentProvider                    // Fetches and caches terminal content
+	statusDeterminer StatusDeterminer                   // Evaluates whether session should be in queue
+	tmuxSocket       tmux.SocketQuerier                 // Tmux server-socket queries for reconcileSessions; fakeable in tests
+	optionsSource    FlagOptionsSource                  // Attention flags, read once per poll cycle; nil = all off
+	explain          suppressionExplainer               // Why-suppressed and why-skipped visibility
+	recorder         sessionevents.SessionEventRecorder // Attention raised/cleared sink; nil = no-op
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -161,7 +160,7 @@ type ReviewQueuePoller struct {
 type contentCacheEntry struct {
 	cachedContent        string
 	lastSeenActivity     time.Time // last IdleDetector.lastActivity seen (controller path)
-	lastSeenPaneActivity time.Time // last #{pane_last_activity} seen (no-controller path)
+	lastSeenPaneActivity time.Time // last #{window_activity} seen (no-controller path)
 	lastPreviewTime      time.Time // fallback TTL timestamp (no-controller path)
 }
 
@@ -188,40 +187,40 @@ func (p *pollerContentProvider) EvictInstance(title string) {
 
 // NewReviewQueuePoller creates a new poller for automatically managing the review queue.
 // The storage parameter is optional (can be nil) but required for persisting LastAddedToQueue timestamps.
-func NewReviewQueuePoller(queue *ReviewQueue, statusManager StatusProvider, storage *Storage) *ReviewQueuePoller {
+func NewReviewQueuePoller(queue *queue.ReviewQueue, statusManager StatusProvider, storage *Storage) *ReviewQueuePoller {
 	return NewReviewQueuePollerWithConfig(queue, statusManager, storage, DefaultReviewQueuePollerConfig())
 }
 
 // NewReviewQueuePollerWithConfig creates a poller with custom configuration.
 // The storage parameter is optional (can be nil) but required for persisting LastAddedToQueue timestamps.
-func NewReviewQueuePollerWithConfig(queue *ReviewQueue, statusManager StatusProvider, storage *Storage, config ReviewQueuePollerConfig) *ReviewQueuePoller {
+func NewReviewQueuePollerWithConfig(queue *queue.ReviewQueue, statusManager StatusProvider, storage *Storage, config ReviewQueuePollerConfig) *ReviewQueuePoller {
 	return &ReviewQueuePoller{
 		queue:            queue,
 		statusManager:    statusManager,
 		storage:          storage,
-		instances:        make([]*Instance, 0),
+		instances:        make([]*instance.Instance, 0),
 		config:           config,
 		statusDetector:   detection.NewStatusDetector(),
 		contentProvider:  NewPollerContentProvider(),
 		statusDeterminer: NewDefaultStatusDeterminer(config),
-		tmuxSocket:       realTmuxSocketQuerier{},
+		tmuxSocket:       tmux.NewRealSocketQuerier(),
 	}
 }
 
 // SetInstances sets the list of instances to monitor.
-func (rqp *ReviewQueuePoller) SetInstances(instances []*Instance) {
+func (rqp *ReviewQueuePoller) SetInstances(instances []*instance.Instance) {
 	rqp.mu.Lock()
 	defer rqp.mu.Unlock()
 	rqp.instances = instances
 }
 
 // AddInstance adds a single instance to monitor.
-func (rqp *ReviewQueuePoller) AddInstance(instance *Instance) {
+func (rqp *ReviewQueuePoller) AddInstance(instance *instance.Instance) {
 	rqp.mu.Lock()
 	defer rqp.mu.Unlock()
 	// Stagger this session's dirty-cache TTL so sessions added in a burst
 	// (e.g. bulk startup) don't all run git-status subprocesses simultaneously.
-	instance.gitManager.PrimeDirtyCacheJitter()
+	instance.GitManager().PrimeDirtyCacheJitter()
 	rqp.instances = append(rqp.instances, instance)
 }
 
@@ -230,7 +229,7 @@ func (rqp *ReviewQueuePoller) RemoveInstance(instanceTitle string) {
 	rqp.mu.Lock()
 	defer rqp.mu.Unlock()
 
-	filtered := make([]*Instance, 0, len(rqp.instances))
+	filtered := make([]*instance.Instance, 0, len(rqp.instances))
 	var removedTitle string
 	for _, inst := range rqp.instances {
 		if inst.MatchesID(instanceTitle) {
@@ -252,7 +251,7 @@ func (rqp *ReviewQueuePoller) RemoveInstance(instanceTitle string) {
 }
 
 // SetApprovalProvider sets the approval metadata provider for enriching review queue items.
-func (rqp *ReviewQueuePoller) SetApprovalProvider(provider ApprovalMetadataProvider) {
+func (rqp *ReviewQueuePoller) SetApprovalProvider(provider domain.ApprovalMetadataProvider) {
 	rqp.mu.Lock()
 	defer rqp.mu.Unlock()
 	rqp.approvalProvider = provider
@@ -288,7 +287,7 @@ func (rqp *ReviewQueuePoller) Start(ctx context.Context) {
 	rqp.checkSessions()
 
 	rqp.wg.Add(1)
-	go rqp.pollLoop()
+	go proflabel.Do("review_queue_poller", rqp.pollLoop)
 
 	log.Info("ReviewQueuePoller started", "poll_interval", rqp.config.PollInterval)
 }
@@ -382,6 +381,10 @@ func (rqp *ReviewQueuePoller) pollLoop() {
 			}
 
 		case <-timer.C:
+			if qos.Default.Defer("review_queue_poller", qos.BackgroundMaxDeferral) {
+				timer.Reset(interval)
+				continue
+			}
 			rqp.tickCount.Add(1)
 
 			if err := rqp.checkSessionsSafe(); err != nil {
@@ -465,7 +468,7 @@ func (rqp *ReviewQueuePoller) ForceReconcile() {
 // - Stopped instances whose tmux session is found alive are revived to Active.
 func (rqp *ReviewQueuePoller) reconcileSessions() {
 	rqp.mu.RLock()
-	instances := make([]*Instance, 0, len(rqp.instances))
+	instances := make([]*instance.Instance, 0, len(rqp.instances))
 	for _, inst := range rqp.instances {
 		// Filtered before grouping/querying so a socket populated only by
 		// push-liveness instances triggers no ListSessions call at all --
@@ -521,37 +524,23 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 			// Stopped.
 			archived := inst.IsArchived()
 
-			switch Status(inst.GetStatus()) {
-			case Active:
+			switch domain.Status(inst.GetStatus()) {
+			case domain.Active:
 				// Active but tmux session gone — mark Stopped.
 				if !liveSessions[sessionName] {
 					log.Warn("reconcileSessions: managed session not found in live sessions, transitioning to Stopped", "session", inst.Title, "tmux", sessionName, "socket", serverSocket)
 					ctx2s, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					_ = inst.sendCtx(ctx2s, func(s *instanceState) {
-						// Can't use GetStatus()/Snapshot() here: this closure runs
-						// *inside* an in-flight actor command, and the published
-						// snapshot is only republished by runActor after the command
-						// returns (session/actor.go) -- Snapshot() would read the stale
-						// pre-command value. Fall back to the same i.mu.RLock()-guarded
-						// direct read transitionToLocked uses for its own status read
-						// (session/instance_state.go), which defends against legacy
-						// setters writing i.Status directly under i.mu from other
-						// goroutines while this actor command runs.
-						s.inst.mu.RLock()
-						status := s.inst.Status
-						s.inst.mu.RUnlock()
-						if status == Active {
-							if err := transitionToLocked(s, context.Background(), Stopped); err != nil {
-								log.Warn("reconcileSessions: transition to Stopped failed, using loadStatus", "session", inst.Title, "err", err)
-								s.inst.loadStatus(Stopped)
-							}
-						}
-					})
+					// The transition runs inside an in-flight actor command, where the published
+					// snapshot is stale, so TransitionToStoppedIfActiveOrLoad reads status under
+					// i.mu like transitionToLocked does.
+					if err := inst.TransitionToStoppedIfActiveOrLoad(ctx2s); err != nil {
+						log.Warn("reconcileSessions: transition to Stopped failed, using loadStatus", "session", inst.Title, "err", err)
+					}
 					cancel()
 					rqp.removeFromQueue(inst.Title)
-					inst.fireLifecycleEvent(EventExited, "reconcile-session-missing")
+					inst.FireLifecycleEvent(domain.EventExited, "reconcile-session-missing")
 				}
-			case Stopped:
+			case domain.Stopped:
 				// Stopped but tmux session is alive — revive to Active only if
 				// the wrapped program is genuinely still running. liveSessions
 				// only proves the tmux pane object exists; remain-on-exit keeps
@@ -568,26 +557,19 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 						rqp.warnArchivedLivePaneOnce(inst, sessionName, serverSocket)
 						continue
 					}
-					if dead, _, _ := inst.paneExitInfoIgnoringStatus(); dead {
+					if dead, _, _ := inst.Terminal().PaneExitInfoIgnoringStatus(); dead {
 						log.Info("reconcileSessions: stopped session's pane exists but wrapped program has exited, leaving Stopped", "session", inst.Title, "tmux", sessionName, "socket", serverSocket)
 						continue
 					}
 					log.Info("reconcileSessions: stopped session found alive, reviving to Active", "session", inst.Title, "tmux", sessionName, "socket", serverSocket)
 					ctx2s, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					_ = inst.sendCtx(ctx2s, func(s *instanceState) {
-						s.inst.mu.RLock()
-						status := s.inst.Status
-						s.inst.mu.RUnlock()
-						if status == Stopped {
-							if err := transitionToLocked(s, context.Background(), Active); err != nil {
-								log.Warn("reconcileSessions: revival to Active failed", "session", inst.Title, "err", err)
-							}
-						}
-					})
+					if err := inst.TransitionToActiveIf(ctx2s, domain.Stopped); err != nil {
+						log.Warn("reconcileSessions: revival to Active failed", "session", inst.Title, "err", err)
+					}
 					cancel()
-					inst.fireLifecycleEvent(EventStarted, "reconcile-session-revived")
+					inst.FireLifecycleEvent(domain.EventStarted, "reconcile-session-revived")
 				}
-			case Hibernated:
+			case domain.Hibernated:
 				// Hibernated sessions intentionally have no tmux session (Hibernate()
 				// explicitly kills it) -- that's the expected steady state, so do
 				// nothing when the tmux session is also gone. But if one is found
@@ -605,20 +587,13 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 					}
 					log.Warn("reconcileSessions: hibernated session found alive in tmux, resuming to Active", "session", inst.Title, "tmux", sessionName, "socket", serverSocket)
 					ctx2s, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					_ = inst.sendCtx(ctx2s, func(s *instanceState) {
-						s.inst.mu.RLock()
-						status := s.inst.Status
-						s.inst.mu.RUnlock()
-						if status == Hibernated {
-							if err := transitionToLocked(s, context.Background(), Active); err != nil {
-								log.Warn("reconcileSessions: resume from hibernation failed", "session", inst.Title, "err", err)
-							}
-						}
-					})
+					if err := inst.TransitionToActiveIf(ctx2s, domain.Hibernated); err != nil {
+						log.Warn("reconcileSessions: resume from hibernation failed", "session", inst.Title, "err", err)
+					}
 					cancel()
-					inst.fireLifecycleEvent(EventStarted, "reconcile-session-hibernated-but-alive")
+					inst.FireLifecycleEvent(domain.EventStarted, "reconcile-session-hibernated-but-alive")
 				}
-			case Crashed:
+			case domain.Crashed:
 				// Crashed sessions intentionally have no tmux session (MarkCrashed
 				// kills it before setting this status, session/instance_crash.go) --
 				// that's the expected steady state until an explicit resume. But if
@@ -632,17 +607,13 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 					}
 					log.Warn("reconcileSessions: crashed session found alive in tmux, reviving to Active", "session", inst.Title, "tmux", sessionName, "socket", serverSocket)
 					ctx2s, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					_ = inst.sendCtx(ctx2s, func(s *instanceState) {
-						if s.inst.Status == Crashed {
-							if err := transitionToLocked(s, context.Background(), Active); err != nil {
-								log.Warn("reconcileSessions: revival from crashed failed", "session", inst.Title, "err", err)
-							}
-						}
-					})
+					if err := inst.TransitionToActiveIf(ctx2s, domain.Crashed); err != nil {
+						log.Warn("reconcileSessions: revival from crashed failed", "session", inst.Title, "err", err)
+					}
 					cancel()
-					inst.fireLifecycleEvent(EventStarted, "reconcile-session-crashed-but-alive")
+					inst.FireLifecycleEvent(domain.EventStarted, "reconcile-session-crashed-but-alive")
 				}
-			case PermanentlyFailed:
+			case domain.PermanentlyFailed:
 				// Deliberately not auto-revived even if tmux is alive, unlike
 				// Stopped/Hibernated/Crashed above — PermanentlyFailed means the
 				// configurable retry policy already exhausted its attempt budget
@@ -662,14 +633,14 @@ func (rqp *ReviewQueuePoller) reconcileSessions() {
 // reaper. Keyed on Title, the codebase's conventional instance key, so
 // RemoveInstance can drop the entry alongside the content-cache eviction; a
 // rename re-arms the warning once.
-func (rqp *ReviewQueuePoller) warnArchivedLivePaneOnce(inst *Instance, sessionName, serverSocket string) {
+func (rqp *ReviewQueuePoller) warnArchivedLivePaneOnce(inst *instance.Instance, sessionName, serverSocket string) {
 	snap := inst.Snapshot()
 	if _, dup := rqp.archivedLivePaneWarned.LoadOrStore(snap.Title, struct{}{}); dup {
 		return
 	}
-	// Probed after the de-dup: paneExitInfoIgnoringStatus runs several tmux
+	// Probed after the de-dup: PaneExitInfoIgnoringStatus runs several tmux
 	// subprocesses, so it must not fire on every tick.
-	dead, _, _ := inst.paneExitInfoIgnoringStatus()
+	dead, _, _ := inst.Terminal().PaneExitInfoIgnoringStatus()
 	log.Warn("reconcileSessions: archived session still has a live tmux pane object; not reviving",
 		"session", snap.Title, "tmux", sessionName, "socket", serverSocket,
 		"status", snap.Status, "pane_process_dead", dead,
@@ -684,7 +655,7 @@ const checkSessionsConcurrency = 5
 // checkSessions checks all instances and updates the review queue.
 func (rqp *ReviewQueuePoller) checkSessions() {
 	rqp.mu.RLock()
-	instances := make([]*Instance, len(rqp.instances))
+	instances := make([]*instance.Instance, len(rqp.instances))
 	copy(instances, rqp.instances)
 	rqp.mu.RUnlock()
 
@@ -696,14 +667,14 @@ func (rqp *ReviewQueuePoller) checkSessions() {
 
 	// Fetch pane activity timestamps once for all sessions. This single subprocess call
 	// replaces per-session capture-pane calls when content hasn't changed.
-	paneActivity := batchPaneActivity("")
+	paneActivity := tmux.BatchWindowActivity("")
 
 	sem := make(chan struct{}, checkSessionsConcurrency)
 	var wg sync.WaitGroup
 	for _, inst := range instances {
 		sem <- struct{}{}
 		wg.Add(1)
-		go func(i *Instance) {
+		go func(i *instance.Instance) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			rqp.evaluateSession(i, paneActivity, opts, ruleOpts)
@@ -714,24 +685,46 @@ func (rqp *ReviewQueuePoller) checkSessions() {
 
 // previewCacheTTL is the fallback maximum age of a cached Preview() result when
 // pane activity timestamps are unavailable (e.g. tmux not running). The primary
-// invalidation mechanism is #{pane_last_activity} from batchPaneActivity(); this
+// invalidation mechanism is #{window_activity} from tmux.BatchWindowActivity(); this
 // TTL is only a safety net and is intentionally long.
 const previewCacheTTL = 30 * time.Second
+
+// groupInstancesBySocket partitions instances by their own TmuxServerSocket.
+// Callers must query each socket independently rather than assuming all
+// instances share one socket -- that assumption previously caused instances on
+// a non-default socket to falsely appear dead (or alive) based on whichever
+// socket happened to be picked, flapping their status on every reconcile pass.
+func groupInstancesBySocket(instances []*instance.Instance) map[string][]*instance.Instance {
+	bySocket := make(map[string][]*instance.Instance, 1)
+	for _, inst := range instances {
+		bySocket[inst.TmuxServerSocket] = append(bySocket[inst.TmuxServerSocket], inst)
+	}
+	return bySocket
+}
+
+// paneActivitySettled reports whether an activity timestamp is safe to use for the
+// "unchanged, skip capture-pane" shortcut. #{window_activity} has one-second
+// resolution, so output arriving after a capture within the same second as the
+// recorded timestamp would be invisible to an equality check; only timestamps
+// from an earlier second than the capture are trusted.
+func paneActivitySettled(activity, captureStart time.Time) bool {
+	return !activity.IsZero() && activity.Unix() < captureStart.Unix()
+}
 
 // GetContent returns the terminal content for inst, using a cache to avoid
 // spawning a subprocess when no new output has arrived since the last poll.
 //
-// For sessions with an active ClaudeController: the idle detector's lastActivity
+// For sessions with an active claudectl.ClaudeController: the idle detector's lastActivity
 // timestamp (driven by PTY reads, no subprocess) is the change signal.
 //
-// For sessions without a ClaudeController: #{pane_last_activity} from the
+// For sessions without a claudectl.ClaudeController: #{window_activity} from the
 // paneActivity snapshot (one `tmux list-panes -a` call shared across all sessions)
 // is the change signal. capture-pane is only called when that timestamp advances.
 // A 30s TTL acts as a fallback when paneActivity is nil (tmux unavailable).
 //
 // On error, the last cached content is returned so callers see empty string only
 // on the very first poll for a session.
-func (p *pollerContentProvider) GetContent(inst *Instance, statusInfo InstanceStatusInfo, paneActivity map[string]time.Time) string {
+func (p *pollerContentProvider) GetContent(inst *instance.Instance, statusInfo statusmgr.InstanceStatusInfo, paneActivity map[string]time.Time) string {
 	// Lock-free read: load the single bundled entry for this session.
 	entry, _ := p.cache.Load(inst.Title)
 
@@ -760,6 +753,7 @@ func (p *pollerContentProvider) GetContent(inst *Instance, statusInfo InstanceSt
 		}
 	}
 
+	captureStart := time.Now()
 	content, err := inst.Preview()
 	if err != nil {
 		log.Debug("Preview() error", "session", inst.Title, "err", err)
@@ -791,7 +785,7 @@ func (p *pollerContentProvider) GetContent(inst *Instance, statusInfo InstanceSt
 	var newPaneActivity time.Time
 	if !isController && paneActivity != nil {
 		tmuxName := inst.GetTmuxSessionName()
-		if t, ok := paneActivity[tmuxName]; ok && !t.IsZero() {
+		if t, ok := paneActivity[tmuxName]; ok && paneActivitySettled(t, captureStart) {
 			newPaneActivity = t
 		}
 	}
@@ -801,9 +795,7 @@ func (p *pollerContentProvider) GetContent(inst *Instance, statusInfo InstanceSt
 		if isController && !newActivity.IsZero() {
 			e.lastSeenActivity = newActivity
 		} else {
-			if !newPaneActivity.IsZero() {
-				e.lastSeenPaneActivity = newPaneActivity
-			}
+			e.lastSeenPaneActivity = newPaneActivity // zero forces a recapture next tick
 			e.lastPreviewTime = now
 		}
 		return e, xsync.UpdateOp
@@ -822,7 +814,7 @@ func (p *pollerContentProvider) GetContent(inst *Instance, statusInfo InstanceSt
 // permanent false ATTENTION_REASON_STALE entry (see docs/tasks/backlog-feature-improvement.md,
 // 2026-08-02 entry).
 // All other states proceed to status detection regardless of controller state.
-func (rqp *ReviewQueuePoller) shouldSkipSession(inst *Instance) bool {
+func (rqp *ReviewQueuePoller) shouldSkipSession(inst *instance.Instance) bool {
 	// Lock-free snapshot read for Hidden, Status, and ArchivedAt; Started() reads
 	// inst.started (set once during construction, not in the snapshot).
 	// Status.IsSuspended() covers Paused/Hibernated/Stopped/Crashed/PermanentlyFailed:
@@ -836,7 +828,7 @@ func (rqp *ReviewQueuePoller) shouldSkipSession(inst *Instance) bool {
 	return reason != SkipNone
 }
 
-func skipReasonOf(snap *InstanceSnapshot, started bool) SkipReason {
+func skipReasonOf(snap *domain.InstanceSnapshot, started bool) SkipReason {
 	switch {
 	case snap.Hidden:
 		return SkipHidden
@@ -851,16 +843,16 @@ func skipReasonOf(snap *InstanceSnapshot, started bool) SkipReason {
 }
 
 // SetEventRecorder wires the sink for AttentionRaised/Cleared events; nil restores the no-op.
-func (rqp *ReviewQueuePoller) SetEventRecorder(r SessionEventRecorder) {
+func (rqp *ReviewQueuePoller) SetEventRecorder(r sessionevents.SessionEventRecorder) {
 	rqp.mu.Lock()
 	defer rqp.mu.Unlock()
 	rqp.recorder = r
 }
 
-func (rqp *ReviewQueuePoller) eventRecorder() SessionEventRecorder {
+func (rqp *ReviewQueuePoller) eventRecorder() sessionevents.SessionEventRecorder {
 	rqp.mu.RLock()
 	defer rqp.mu.RUnlock()
-	return orNoopRecorder(rqp.recorder)
+	return sessionevents.OrNoopRecorder(rqp.recorder)
 }
 
 // removeFromQueue is the poller's single removal path; it records AttentionCleared for
@@ -874,7 +866,7 @@ func (rqp *ReviewQueuePoller) removeFromQueue(title string) {
 
 // addToQueue is the poller's single add path; it records AttentionRaised when the item is
 // new or its reason differs from the queued one.
-func (rqp *ReviewQueuePoller) addToQueue(item, prior *ReviewItem) {
+func (rqp *ReviewQueuePoller) addToQueue(item, prior *queue.ReviewItem) {
 	rqp.queue.Add(item)
 	if prior == nil || prior.Reason != item.Reason {
 		rqp.eventRecorder().RecordAttentionRaised(item.SessionID, item.Reason)
@@ -897,8 +889,8 @@ func (rqp *ReviewQueuePoller) currentOptions() (DeterminerOptions, RuleOptions) 
 
 // evaluateSession checks a single session and adds/removes from queue as needed, using the
 // cycle's already-resolved flag options. paneActivity is the snapshot from
-// batchPaneActivity(); nil falls back to the TTL cache.
-func (rqp *ReviewQueuePoller) evaluateSession(inst *Instance, paneActivity map[string]time.Time, opts DeterminerOptions, ruleOpts RuleOptions) {
+// tmux.BatchWindowActivity(); nil falls back to the TTL cache.
+func (rqp *ReviewQueuePoller) evaluateSession(inst *instance.Instance, paneActivity map[string]time.Time, opts DeterminerOptions, ruleOpts RuleOptions) {
 	// Skip paused, stopped, or unstarted sessions
 	if rqp.shouldSkipSession(inst) {
 		return
@@ -928,7 +920,7 @@ func (rqp *ReviewQueuePoller) evaluateSession(inst *Instance, paneActivity map[s
 
 	// If the determiner saw a clean worktree, remove any stale UncommittedChanges entry.
 	if result.CleanWorktree {
-		if existing, exists := rqp.queue.Get(snap.Title); exists && existing.Reason == ReasonUncommittedChanges {
+		if existing, exists := rqp.queue.Get(snap.Title); exists && existing.Reason == queue.ReasonUncommittedChanges {
 			log.Debug("changes committed, removing UncommittedChanges entry", "session", snap.Title)
 			rqp.removeFromQueue(snap.Title)
 		}
@@ -961,7 +953,7 @@ func (rqp *ReviewQueuePoller) evaluateSession(inst *Instance, paneActivity map[s
 }
 
 // handleDetectedRemove applies a determiner Remove action.
-func (rqp *ReviewQueuePoller) handleDetectedRemove(title string, statusInfo InstanceStatusInfo) {
+func (rqp *ReviewQueuePoller) handleDetectedRemove(title string, statusInfo statusmgr.InstanceStatusInfo) {
 	// Without a controller the raw terminal scanner can false-positive Active during a resize
 	// redraw, so keep prompt-reason items there; controller-active sessions are trusted.
 	if !statusInfo.IsControllerActive {
@@ -973,13 +965,13 @@ func (rqp *ReviewQueuePoller) handleDetectedRemove(title string, statusInfo Inst
 }
 
 // addDetectedItem builds, enriches and enqueues the review item for an Add action.
-func (rqp *ReviewQueuePoller) addDetectedItem(inst *Instance, snap *InstanceSnapshot, result DetectionResult, statusInfo InstanceStatusInfo) {
+func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *domain.InstanceSnapshot, result DetectionResult, statusInfo statusmgr.InstanceStatusInfo) {
 	reason, priority, context := result.Reason, result.Priority, result.Context
 
 	detectedAt := time.Now()
 	isUpdate := false
 	unchanged := false
-	var prior *ReviewItem
+	var prior *queue.ReviewItem
 	if existingItem, exists := rqp.queue.Get(snap.Title); exists {
 		isUpdate = true
 		prior = existingItem
@@ -1002,7 +994,7 @@ func (rqp *ReviewQueuePoller) addDetectedItem(inst *Instance, snap *InstanceSnap
 		lastActivity = snap.CreatedAt
 	}
 
-	item := &ReviewItem{
+	item := &queue.ReviewItem{
 		SessionID:   snap.Title,
 		SessionName: snap.Title,
 		Reason:      reason,
@@ -1046,11 +1038,11 @@ func (rqp *ReviewQueuePoller) addDetectedItem(inst *Instance, snap *InstanceSnap
 // ApprovalHandler.resolveSessionID stores PendingApproval.SessionID as the session's stable
 // ID (UUID when present, Title only as a fallback), but ReviewItem is keyed by Title, so
 // look up by UUID first and fall back to Title for sessions without a UUID.
-func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *ReviewItem, snap *InstanceSnapshot) {
+func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, snap *domain.InstanceSnapshot) {
 	rqp.mu.RLock()
 	provider := rqp.approvalProvider
 	rqp.mu.RUnlock()
-	if item.Reason != ReasonApprovalPending || provider == nil {
+	if item.Reason != queue.ReasonApprovalPending || provider == nil {
 		return
 	}
 	approvals := provider.GetApprovalMetadataBySession(snap.UUID)
@@ -1093,7 +1085,7 @@ func setIfNonEmpty(m map[string]string, key, val string) {
 // write is serialised with buildSnapshot) and persists it so restarts don't re-add sessions.
 // Uses UpdateInstanceLastAddedToQueue, not SaveInstances, to avoid the merge logic that would
 // restore deleted instances from disk.
-func (rqp *ReviewQueuePoller) persistLastAddedToQueue(inst *Instance, title string, writeToDB bool) {
+func (rqp *ReviewQueuePoller) persistLastAddedToQueue(inst *instance.Instance, title string, writeToDB bool) {
 	now := time.Now()
 	inst.SetLastAddedToQueue(now)
 	log.Debug("updated LastAddedToQueue timestamp", "session", title, "timestamp", now)
@@ -1138,14 +1130,14 @@ func (rqp *ReviewQueuePoller) GetMonitoredCount() int {
 // This allows external components to trigger immediate re-evaluation without waiting for
 // the next poll cycle, providing <100ms feedback on user interactions.
 // Fetches a fresh pane activity snapshot for accurate cache invalidation.
-func (rqp *ReviewQueuePoller) CheckSession(inst *Instance) {
+func (rqp *ReviewQueuePoller) CheckSession(inst *instance.Instance) {
 	opts, ruleOpts := rqp.currentOptions()
-	rqp.evaluateSession(inst, batchPaneActivity(""), opts, ruleOpts)
+	rqp.evaluateSession(inst, tmux.BatchWindowActivity(""), opts, ruleOpts)
 }
 
 // FindInstance finds an instance by session ID (exported for ReactiveQueueManager).
 // Returns nil if the instance is not found in the monitored list.
-func (rqp *ReviewQueuePoller) FindInstance(sessionID string) *Instance {
+func (rqp *ReviewQueuePoller) FindInstance(sessionID string) *instance.Instance {
 	rqp.mu.RLock()
 	defer rqp.mu.RUnlock()
 
@@ -1174,10 +1166,10 @@ func (rqp *ReviewQueuePoller) injectCachedContent(title, content string) {
 // GetInstances returns a snapshot of all live in-memory instances held by the poller.
 // Use this instead of LoadInstances() for read-only operations to avoid the side effect
 // of FromInstanceData() calling Start() on every non-paused instance.
-func (rqp *ReviewQueuePoller) GetInstances() []*Instance {
+func (rqp *ReviewQueuePoller) GetInstances() []*instance.Instance {
 	rqp.mu.RLock()
 	defer rqp.mu.RUnlock()
-	result := make([]*Instance, len(rqp.instances))
+	result := make([]*instance.Instance, len(rqp.instances))
 	copy(result, rqp.instances)
 	return result
 }

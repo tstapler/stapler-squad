@@ -8,8 +8,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -17,7 +18,7 @@ func askArgs(peer string) map[string]any {
 	return map[string]any{"peer": peer, "question": "How do I run the linter?"}
 }
 
-func (r *toolRig) openPeerRows(asker string) []*session.GuidanceRequestData {
+func (r *toolRig) openPeerRows(asker string) []*domain.GuidanceRequestData {
 	r.t.Helper()
 	rows, err := r.storage.ListOpenGuidanceRequestsByAsker(context.Background(), asker, domain.QuestionSourcePeer)
 	require.NoError(r.t, err)
@@ -29,7 +30,7 @@ func TestRequestHelp_should_CreatePeerRow_ArmAskerWake_And_PromptThePeer(t *test
 	r := newToolRig(t)
 	r.owners.facts["A"], r.owners.facts["B"] = liveOwner(), liveOwner()
 
-	m := r.call(as("A"), toolRequestHelp, askArgs("B"))
+	m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("B"))
 
 	require.True(t, m["success"].(bool), "%v", m)
 	rows := r.openPeerRows("A")
@@ -73,10 +74,10 @@ func TestRequestHelp_should_returnTypedRejectedAndCreateNoRow_When_selfTargetArc
 			r := newToolRig(t)
 			r.owners.facts["A"], r.owners.facts["B"] = liveOwner(), tt.facts
 
-			m := r.call(as("A"), toolRequestHelp, askArgs(tt.peer))
+			m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs(tt.peer))
 
-			assert.Equal(t, CodeRejected, resultCode(m))
-			assert.Equal(t, tt.wantReason, resultErrField(m, "reason"))
+			assert.Equal(t, mcpkit.CodeRejected, mcptest.ResultCode(m))
+			assert.Equal(t, tt.wantReason, mcptest.ResultErrField(m, "reason"))
 			assert.Empty(t, r.openPeerRows("A"), "no row")
 			assert.Empty(t, r.backend.scheduleCalls(), "no wake")
 			assert.EqualValues(t, 1, r.metrics.Value(wakes.MetricPeerHelp, "rejected"))
@@ -91,13 +92,13 @@ func TestRequestHelp_should_ReturnCapExceeded_When_AskerHasTooManyOpenRequests(t
 	limit := r.backend.limits.PeerOpenPerAsker
 
 	for i := range limit {
-		m := r.call(as("A"), toolRequestHelp, map[string]any{"peer": "B", "question": "question " + string(rune('a'+i))})
+		m := r.call(as("A"), mcpkit.ToolRequestHelp, map[string]any{"peer": "B", "question": "question " + string(rune('a'+i))})
 		require.True(t, m["success"].(bool), "%v", m)
 	}
-	m := r.call(as("A"), toolRequestHelp, map[string]any{"peer": "B", "question": "one too many"})
+	m := r.call(as("A"), mcpkit.ToolRequestHelp, map[string]any{"peer": "B", "question": "one too many"})
 
-	assert.Equal(t, CodeCapExceeded, resultCode(m))
-	assert.Equal(t, wakes.LimitPeerOpenPerAsker, resultErrField(m, "limit"))
+	assert.Equal(t, mcpkit.CodeCapExceeded, mcptest.ResultCode(m))
+	assert.Equal(t, wakes.LimitPeerOpenPerAsker, mcptest.ResultErrField(m, "limit"))
 	assert.Len(t, r.openPeerRows("A"), limit)
 }
 
@@ -109,9 +110,9 @@ func TestRequestHelp_should_WithdrawTheRow_When_TheAnswerWakeIsRefused(t *testin
 		return &wakes.CapExceededError{Limit: wakes.LimitPendingPerOwner}
 	}
 
-	m := r.call(as("A"), toolRequestHelp, askArgs("B"))
+	m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("B"))
 
-	assert.Equal(t, CodeCapExceeded, resultCode(m))
+	assert.Equal(t, mcpkit.CodeCapExceeded, mcptest.ResultCode(m))
 	assert.Empty(t, r.openPeerRows("A"), "the request was withdrawn, not left dangling")
 }
 
@@ -126,7 +127,7 @@ func TestRequestHelp_should_StillSucceed_And_ReportNotSent_When_PeerPromptCannot
 		return nil
 	}
 
-	m := r.call(as("A"), toolRequestHelp, askArgs("B"))
+	m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("B"))
 
 	require.True(t, m["success"].(bool), "%v", m)
 	assert.Equal(t, "not_sent", m["delivery"])
@@ -138,7 +139,7 @@ func TestRequestHelp_should_AliasCreateGuidanceRequest_When_PeerIsHuman(t *testi
 	t.Parallel()
 	r := newToolRig(t)
 
-	m := r.call(as("A"), toolRequestHelp, askArgs("human"))
+	m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("human"))
 
 	require.True(t, m["success"].(bool), "%v", m)
 	rows, _, _, err := r.storage.ListPendingGuidanceRequests(context.Background(), domain.RequestScopeSession, "A", 0)
@@ -157,9 +158,9 @@ func TestRequestHelp_should_ReturnFlagOff_When_ToolOrAnswerTriggerIsOff(t *testi
 		r.cfg.FeatureFlagScopes = map[string]map[string]bool{"agent_wake_triggers": scopes}
 		r.owners.facts["A"], r.owners.facts["B"] = liveOwner(), liveOwner()
 
-		m := r.call(as("A"), toolRequestHelp, askArgs("B"))
+		m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("B"))
 
-		assert.Equal(t, CodeFlagOff, resultCode(m), scopes)
+		assert.Equal(t, mcpkit.CodeFlagOff, mcptest.ResultCode(m), scopes)
 		assert.Empty(t, r.openPeerRows("A"))
 	}
 }
@@ -168,7 +169,7 @@ func TestRequestHelp_should_ReturnFlagOff_When_ToolOrAnswerTriggerIsOff(t *testi
 func askAndGetID(t *testing.T, r *toolRig) string {
 	t.Helper()
 	r.owners.facts["A"], r.owners.facts["B"] = liveOwner(), liveOwner()
-	m := r.call(as("A"), toolRequestHelp, askArgs("B"))
+	m := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("B"))
 	require.True(t, m["success"].(bool), "%v", m)
 	return m["request_id"].(string)
 }
@@ -179,16 +180,16 @@ func TestAnswerHelp_should_AcceptOnlyTheNamedAnswerer(t *testing.T) {
 	id := askAndGetID(t, r)
 	rowID := uuid.MustParse(id)
 
-	forged := r.call(as("C"), toolAnswerHelp, map[string]any{"request_id": id, "answer": "use approach 2"})
-	assert.Equal(t, CodeForbidden, resultCode(forged))
-	byAsker := r.call(as("A"), toolAnswerHelp, map[string]any{"request_id": id, "answer": "self-answer"})
-	assert.Equal(t, CodeForbidden, resultCode(byAsker), "the asker cannot answer its own request")
+	forged := r.call(as("C"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": id, "answer": "use approach 2"})
+	assert.Equal(t, mcpkit.CodeForbidden, mcptest.ResultCode(forged))
+	byAsker := r.call(as("A"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": id, "answer": "self-answer"})
+	assert.Equal(t, mcpkit.CodeForbidden, mcptest.ResultCode(byAsker), "the asker cannot answer its own request")
 	row, err := r.storage.GetGuidanceRequest(context.Background(), rowID)
 	require.NoError(t, err)
-	assert.Equal(t, session.GuidanceRequestStatusPending, row.Status(), "the request is unchanged")
+	assert.Equal(t, domain.GuidanceRequestStatusPending, row.Status(), "the request is unchanged")
 	assert.Empty(t, r.answeredIDs())
 
-	ok := r.call(as("B"), toolAnswerHelp, map[string]any{"request_id": id, "answer": "use approach 2"})
+	ok := r.call(as("B"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": id, "answer": "use approach 2"})
 	require.True(t, ok["success"].(bool), "%v", ok)
 	assert.Equal(t, true, ok["applied"])
 	row, err = r.storage.GetGuidanceRequest(context.Background(), rowID)
@@ -198,7 +199,7 @@ func TestAnswerHelp_should_AcceptOnlyTheNamedAnswerer(t *testing.T) {
 	assert.Equal(t, []string{id}, r.answeredIDs(), "the answer listener fires the asker's wake")
 	assert.EqualValues(t, 1, r.metrics.Value(wakes.MetricPeerHelp, "answered"))
 
-	again := r.call(as("B"), toolAnswerHelp, map[string]any{"request_id": id, "answer": "changed my mind"})
+	again := r.call(as("B"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": id, "answer": "changed my mind"})
 	assert.Equal(t, false, again["applied"])
 	assert.Equal(t, "use approach 2", again["answer"], "an answered request is not overwritten")
 }
@@ -206,19 +207,19 @@ func TestAnswerHelp_should_AcceptOnlyTheNamedAnswerer(t *testing.T) {
 func TestAnswerHelp_should_NotAnswerRequestsAddressedToTheHuman(t *testing.T) {
 	t.Parallel()
 	r := newToolRig(t)
-	human := r.call(as("A"), toolRequestHelp, askArgs("human"))
+	human := r.call(as("A"), mcpkit.ToolRequestHelp, askArgs("human"))
 	require.True(t, human["success"].(bool))
 
-	m := r.call(as("B"), toolAnswerHelp, map[string]any{"request_id": human["request_id"], "answer": "I know"})
+	m := r.call(as("B"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": human["request_id"], "answer": "I know"})
 
-	assert.Equal(t, CodeForbidden, resultCode(m))
+	assert.Equal(t, mcpkit.CodeForbidden, mcptest.ResultCode(m))
 }
 
 func TestAnswerHelp_should_ReportNotFound_And_ValidateArguments(t *testing.T) {
 	t.Parallel()
 	r := newToolRig(t)
-	missing := r.call(as("B"), toolAnswerHelp, map[string]any{"request_id": uuid.NewString(), "answer": "x"})
-	assert.Equal(t, ErrItemNotFound, resultCode(missing))
-	empty := r.call(as("B"), toolAnswerHelp, map[string]any{"request_id": "x"})
-	assert.Equal(t, ErrInvalidArgument, resultCode(empty))
+	missing := r.call(as("B"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": uuid.NewString(), "answer": "x"})
+	assert.Equal(t, mcpkit.ErrItemNotFound, mcptest.ResultCode(missing))
+	empty := r.call(as("B"), mcpkit.ToolAnswerHelp, map[string]any{"request_id": "x"})
+	assert.Equal(t, mcpkit.ErrInvalidArgument, mcptest.ResultCode(empty))
 }

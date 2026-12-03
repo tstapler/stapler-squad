@@ -9,6 +9,7 @@
     "preview": "astro preview",
     "astro": "astro",
     "sync-content": "node scripts/sync-content.mjs",
+    "check-readme-links": "node scripts/check-readme-links.mjs",
     "test": "vitest run",
     "test:unit": "vitest run tests/unit --no-coverage",
     "test:integration": "vitest run tests/integration --no-coverage",
@@ -26,6 +27,7 @@
   "dependencies": {
     "@astrojs/mdx": "8.1.0",
     "@astrojs/starlight": "^0.42.6",
+    "@fontsource/cinzel": "^5.3.0",
     "astro": "^7.2.10",
     "sharp": "^0.35.3"
   },

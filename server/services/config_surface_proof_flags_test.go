@@ -13,33 +13,47 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/claimcheck"
+	"github.com/tstapler/stapler-squad/server/services/completionreview"
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/forwardsync"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
 )
 
 // bkfFlagWriter returns a setter that writes a flag through the production RPC
 // into a config dir private to this test.
 func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 	t.Helper()
-	withIsolatedStateDir(t)
-	svc := NewFeatureFlagService()
+	svctest.WithIsolatedStateDir(t)
+	svc := flagsvc.NewFeatureFlagService()
 	return func(name string, on bool) {
 		t.Helper()
 		require.NoError(t, flagUpdate(svc, name, on))
 	}
 }
 
+func TestConfigSurfaceProof_EscapeEventsDBMigrate_ChangesMigrationEnabled(t *testing.T) {
+	set := bkfFlagWriter(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(config.EscapeEventsDBMigrateFeatureFlag, setting.(bool))
+		return config.LoadConfig().EscapeEventsDBMigrateEnabled()
+	}, false, true)
+}
+
 func TestConfigSurfaceProof_FilesFlags_ChangeServerSideGates(t *testing.T) {
 	set := bkfFlagWriter(t)
 	for name, reader := range map[string]func(context.Context) bool{
-		filesEditingFlagName:    FilesEditingEnabled,
-		filesViewerV2FlagName:   FilesViewerV2Enabled,
-		filesMergePhoneFlagName: FilesMergePhoneEnabled,
-		filesRangeReadFlagName:  FilesRangeReadEnabled,
-		filesDeltaWriteFlagName: FilesDeltaWriteEnabled,
-		filesEditLargeFlagName:  FilesEditLargeEnabled,
+		flagsvc.FilesEditingFlagName:    testFilesFlags().Editing,
+		flagsvc.FilesViewerV2FlagName:   testFilesFlags().ViewerV2,
+		flagsvc.FilesMergePhoneFlagName: testFilesFlags().MergePhone,
+		flagsvc.FilesRangeReadFlagName:  testFilesFlags().RangeRead,
+		flagsvc.FilesDeltaWriteFlagName: testFilesFlags().DeltaWrite,
+		flagsvc.FilesEditLargeFlagName:  testFilesFlags().EditLarge,
 	} {
 		t.Run(name, func(t *testing.T) {
-			assertConfigChangesBehavior(t, func(setting any) any {
+			svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 				set(name, setting.(bool))
 				return reader(t.Context())
 			}, false, true)
@@ -49,33 +63,33 @@ func TestConfigSurfaceProof_FilesFlags_ChangeServerSideGates(t *testing.T) {
 
 func TestConfigSurfaceProof_ProgramCLIFlagProbe_ChangesProbeGate(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(programCLIFlagProbeFlagName, setting.(bool))
-		return ProgramCLIFlagProbeEnabled()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(flagsvc.ProgramCLIFlagProbeFlagName, setting.(bool))
+		return flagsvc.ProgramCLIFlagProbeEnabled(testFlagRegistry())
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_GitHubIssueProgressComments_ChangesGate(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(githubIssueProgressCommentsFlagName, setting.(bool))
-		return GitHubIssueProgressCommentsEnabled()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.GithubIssueProgressCommentsFlagName, setting.(bool))
+		return forwardsync.GitHubIssueProgressCommentsEnabled(testFlagRegistry())
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_SDDDefaultPipeline_ChangesNewItemDefault(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(sddDefaultPipelineFlagName, setting.(bool))
-		return sddDefaultPipelineEnabled()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.SddDefaultPipelineFlagName, setting.(bool))
+		return flagsvc.SddDefaultPipelineEnabled(testFlagRegistry())
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_CompletionReviewer_ChangesSubscriberGate(t *testing.T) {
 	set := bkfFlagWriter(t)
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(completionReviewerFlagName, setting.(bool))
-		return completionReviewerEnabled()
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.CompletionReviewerFlagName, setting.(bool))
+		return completionreview.CompletionReviewerEnabled()
 	}, false, true)
 }
 
@@ -83,15 +97,15 @@ func TestConfigSurfaceProof_CompletionReviewer_ChangesSubscriberGate(t *testing.
 // the only thing that can turn the answer off.
 type bkfForeignClaims struct{}
 
-func (bkfForeignClaims) ForeignClaim(string) (session.ClaimRecord, bool) {
-	return session.ClaimRecord{}, true
+func (bkfForeignClaims) ForeignClaim(string) (hostclaim.ClaimRecord, bool) {
+	return hostclaim.ClaimRecord{}, true
 }
 
 func TestConfigSurfaceProof_CrossHostClaimDedup_ChangesClaimLookup(t *testing.T) {
 	set := bkfFlagWriter(t)
-	lookup := NewFlagGatedForeignClaimLookup(bkfForeignClaims{})
-	assertConfigChangesBehavior(t, func(setting any) any {
-		set(crossHostClaimDedupFlagName, setting.(bool))
+	lookup := claimcheck.NewFlagGatedForeignClaimLookup(bkfForeignClaims{})
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.CrossHostClaimDedupFlagName, setting.(bool))
 		_, found := lookup.ForeignClaim("https://example.test/issues/1")
 		return found
 	}, false, true)
@@ -100,12 +114,13 @@ func TestConfigSurfaceProof_CrossHostClaimDedup_ChangesClaimLookup(t *testing.T)
 func TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders(t *testing.T) {
 	set := bkfFlagWriter(t)
 	for name, reader := range map[string]func(*config.Config) bool{
-		config.TriageGuidanceHaltFeatureFlag:   config.EffectiveTriageGuidanceHaltEnabled,
-		config.DiagnoseNudgeFeatureFlag:        config.EffectiveDiagnoseNudgeEnabled,
-		config.AutonomousStallNudgeFeatureFlag: config.EffectiveAutonomousStallNudgeEnabled,
+		config.TriageGuidanceHaltFeatureFlag:         config.EffectiveTriageGuidanceHaltEnabled,
+		config.DiagnoseNudgeFeatureFlag:              config.EffectiveDiagnoseNudgeEnabled,
+		config.AutonomousStallNudgeFeatureFlag:       config.EffectiveAutonomousStallNudgeEnabled,
+		config.AutonomousDriverReadoptionFeatureFlag: config.EffectiveAutonomousDriverReadoption,
 	} {
 		t.Run(name, func(t *testing.T) {
-			assertConfigChangesBehavior(t, func(setting any) any {
+			svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 				set(name, setting.(bool))
 				return reader(config.LoadConfig())
 			}, false, true)
@@ -118,15 +133,15 @@ func TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders(t *testing
 func TestConfigSurfaceProof_NotificationActionFlags_ChangeEffectiveFlag(t *testing.T) {
 	set := bkfFlagWriter(t)
 	for name, decisionPoint := range map[string]string{
-		backgroundActivityFeedFlagName:    "",
-		notificationInlineActionsFlagName: scopePrefixAction + "APPROVE",
-		askUserQuestionStructuredFlagName: scopeStageRender,
-		agentWakeTriggersFlagName:         "dispatcher",
+		flagsvc.BackgroundActivityFeedFlagName:    "",
+		flagsvc.NotificationInlineActionsFlagName: flagsvc.ScopePrefixAction + "APPROVE",
+		flagsvc.AskUserQuestionStructuredFlagName: flagsvc.ScopeStageRender,
+		flagsvc.AgentWakeTriggersFlagName:         "dispatcher",
 	} {
 		t.Run(name, func(t *testing.T) {
-			assertConfigChangesBehavior(t, func(setting any) any {
+			svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 				set(name, setting.(bool))
-				return effectiveFlag(name, decisionPoint)
+				return flagsvc.FlagReader{Reg: testFlagRegistry()}.EffectiveFlag(name, decisionPoint)
 			}, false, true)
 		})
 	}
@@ -134,19 +149,30 @@ func TestConfigSurfaceProof_NotificationActionFlags_ChangeEffectiveFlag(t *testi
 
 func TestConfigSurfaceProof_Should_IncludeAllSixAttentionFlags_When_Run(t *testing.T) {
 	set := bkfFlagWriter(t)
-	for name, reader := range map[string]func(AttentionFlags) bool{
-		attentionProseQuestionDetectionFlagName:   func(f AttentionFlags) bool { return f.ProseQuestionDetection },
-		sessionEventLogFlagName:                   func(f AttentionFlags) bool { return f.SessionEventLog },
-		attentionAckBypassFixFlagName:             func(f AttentionFlags) bool { return f.AckBypassFix },
-		attentionIdleClockOutputFlagName:          func(f AttentionFlags) bool { return f.IdleClockOutput },
-		attentionProseQuestionLLMTiebreakFlagName: func(f AttentionFlags) bool { return f.ProseQuestionLLMTiebreak },
-		attentionInboxConsolidationFlagName:       func(f AttentionFlags) bool { return f.InboxConsolidation },
+	for name, reader := range map[string]func(flagsvc.AttentionFlags) bool{
+		flagsvc.AttentionProseQuestionDetectionFlagName:   func(f flagsvc.AttentionFlags) bool { return f.ProseQuestionDetection },
+		flagsvc.SessionEventLogFlagName:                   func(f flagsvc.AttentionFlags) bool { return f.SessionEventLog },
+		flagsvc.AttentionAckBypassFixFlagName:             func(f flagsvc.AttentionFlags) bool { return f.AckBypassFix },
+		flagsvc.AttentionIdleClockOutputFlagName:          func(f flagsvc.AttentionFlags) bool { return f.IdleClockOutput },
+		flagsvc.AttentionProseQuestionLLMTiebreakFlagName: func(f flagsvc.AttentionFlags) bool { return f.ProseQuestionLLMTiebreak },
+		flagsvc.AttentionInboxConsolidationFlagName:       func(f flagsvc.AttentionFlags) bool { return f.InboxConsolidation },
 	} {
 		t.Run(name, func(t *testing.T) {
-			assertConfigChangesBehavior(t, func(setting any) any {
+			svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 				set(name, setting.(bool))
-				return reader(LoadAttentionFlags())
+				return reader(flagsvc.LoadAttentionFlags(testFlagRegistry()))
 			}, false, true)
 		})
 	}
+}
+
+// The flag is written through FeatureFlagService.UpdateFeatureFlag and read back through the same
+// fresh-config read BacklogService.OnEpicPlanningComplete gates on (backlogsvc's own tests cover the
+// gate; its package cannot be imported here without a cycle).
+func TestConfigSurfaceProof_EpicIntegrationChild_ChangesReader(t *testing.T) {
+	set := bkfFlagWriter(t)
+	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
+		set(featureflags.EpicIntegrationChildFlagName, setting.(bool))
+		return config.LoadConfig().GetFeatureFlag(featureflags.EpicIntegrationChildFlagName)
+	}, false, true)
 }

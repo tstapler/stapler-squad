@@ -8,6 +8,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
@@ -20,6 +25,7 @@ type redrawManager struct {
 	ok        bool
 	err       error
 	calls     int
+	noPane    bool
 }
 
 func (m *redrawManager) CapturePaneRedraw(context.Context) (string, bool, bool, error) {
@@ -27,10 +33,34 @@ func (m *redrawManager) CapturePaneRedraw(context.Context) (string, bool, bool, 
 	return m.data, m.altScreen, m.ok, m.err
 }
 
-func redrawInstance(mgr tymux.TymuxManager, status Status) *Instance {
-	inst := &Instance{Title: "redraw", UUID: "uuid-redraw", Status: status}
-	inst.processManager = NewTymuxBackend(mgr)
-	inst.started.Store(true)
+func (m *redrawManager) HasSession() bool                       { return !m.noPane }
+func (m *redrawManager) CapturePaneContentRaw() (string, error) { return m.data, m.err }
+
+func TestInstance_RetainedPaneCaptureDoesNotRequireStarted(t *testing.T) {
+	t.Parallel()
+	for _, status := range []domain.Status{domain.Failed, domain.PermanentlyFailed, domain.Stopped, domain.Crashed} {
+		t.Run(status.String(), func(t *testing.T) {
+			t.Parallel()
+			inst := redrawInstance(&redrawManager{data: "final screen", ok: true}, status)
+			inst.SetStartedForTest(false)
+			raw, err := inst.Terminal().CapturePaneContentRaw()
+			require.NoError(t, err)
+			assert.Equal(t, "final screen", string(raw))
+			_, ok, err := inst.Terminal().CapturePaneRedraw(context.Background())
+			require.NoError(t, err)
+			assert.True(t, ok)
+			assert.False(t, inst.Started())
+			assert.Equal(t, status, inst.GetLifecycleStatus())
+			_, err = inst.CapturePaneContent()
+			assert.ErrorIs(t, err, streamhub.ErrSessionNotStarted, "semantic polling retains its start gate")
+		})
+	}
+}
+
+func redrawInstance(mgr tymux.TymuxManager, status domain.Status) *instance.Instance {
+	inst := instance.NewWithData(fields.Data{Title: "redraw", UUID: "uuid-redraw", Status: status})
+	inst.SetProcessManagerForTest(procbackend.NewTymuxBackend(mgr))
+	inst.MarkStarted()
 	return inst
 }
 
@@ -45,7 +75,7 @@ func TestTymuxBackend_CapturePaneRedraw_should_PassThroughEveryResult(t *testing
 		mgr := mgr
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			data, alt, ok, err := NewTymuxBackend(mgr).CapturePaneRedraw(context.Background())
+			data, alt, ok, err := procbackend.NewTymuxBackend(mgr).CapturePaneRedraw(context.Background())
 			assert.Equal(t, mgr.data, data)
 			assert.Equal(t, mgr.altScreen, alt)
 			assert.Equal(t, mgr.ok, ok)
@@ -57,9 +87,9 @@ func TestTymuxBackend_CapturePaneRedraw_should_PassThroughEveryResult(t *testing
 func TestInstance_CapturePaneRedraw_should_ReturnFrameAndRecordAltScreen(t *testing.T) {
 	t.Parallel()
 	mgr := &redrawManager{data: "\x1b[?1049hredraw", altScreen: true, ok: true}
-	inst := redrawInstance(mgr, Running)
+	inst := redrawInstance(mgr, domain.Active)
 
-	snap, ok, err := inst.CapturePaneRedraw(context.Background())
+	snap, ok, err := inst.Terminal().CapturePaneRedraw(context.Background())
 
 	require.NoError(t, err)
 	assert.True(t, ok)
@@ -71,9 +101,9 @@ func TestInstance_CapturePaneRedraw_should_ReturnFrameAndRecordAltScreen(t *test
 func TestInstance_CapturePaneRedraw_should_DeclineWithoutTouchingAltScreen_When_BackendHasNoState(t *testing.T) {
 	t.Parallel()
 	mgr := &redrawManager{altScreen: true, ok: false} // older daemon: no Modes
-	inst := redrawInstance(mgr, Running)
+	inst := redrawInstance(mgr, domain.Active)
 
-	snap, ok, err := inst.CapturePaneRedraw(context.Background())
+	snap, ok, err := inst.Terminal().CapturePaneRedraw(context.Background())
 
 	require.NoError(t, err)
 	assert.False(t, ok)
@@ -83,9 +113,9 @@ func TestInstance_CapturePaneRedraw_should_DeclineWithoutTouchingAltScreen_When_
 
 func TestInstance_CapturePaneRedraw_should_PropagateCaptureError(t *testing.T) {
 	t.Parallel()
-	inst := redrawInstance(&redrawManager{ok: true, err: errors.New("daemon gone")}, Running)
+	inst := redrawInstance(&redrawManager{ok: true, err: errors.New("daemon gone")}, domain.Active)
 
-	_, ok, err := inst.CapturePaneRedraw(context.Background())
+	_, ok, err := inst.Terminal().CapturePaneRedraw(context.Background())
 
 	require.Error(t, err)
 	assert.False(t, ok)
@@ -94,31 +124,31 @@ func TestInstance_CapturePaneRedraw_should_PropagateCaptureError(t *testing.T) {
 
 func TestInstance_CapturePaneRedraw_should_NotTouchPane_When_NotStartedOrPaused(t *testing.T) {
 	t.Parallel()
-	notStarted := redrawInstance(&redrawManager{ok: true}, Running)
-	notStarted.started.Store(false)
-	cases := map[string]*Instance{
+	notStarted := redrawInstance(&redrawManager{ok: true, noPane: true}, domain.Active)
+	notStarted.SetStartedForTest(false)
+	cases := map[string]*instance.Instance{
 		"not started": notStarted,
-		"paused":      redrawInstance(&redrawManager{ok: true}, Paused),
+		"paused":      redrawInstance(&redrawManager{ok: true}, domain.Paused),
 	}
 	for name, inst := range cases {
 		inst := inst
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, ok, err := inst.CapturePaneRedraw(context.Background())
+			_, ok, err := inst.Terminal().CapturePaneRedraw(context.Background())
 			assert.ErrorIs(t, err, streamhub.ErrSessionNotStarted)
 			assert.False(t, ok)
-			assert.Equal(t, 0, inst.processManager.(*TymuxBackend).mgr.(*redrawManager).calls)
+			assert.Equal(t, 0, inst.ProcessManagerForTest().(*procbackend.TymuxBackend).TymuxManager().(*redrawManager).calls)
 		})
 	}
 }
 
 func TestInstance_CapturePaneRedraw_should_DeclineWithoutTouchingPane_When_BackendHasNoCapability(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "tmuxish", UUID: "uuid-tmuxish", Status: Running}
-	inst.processManager = &fakeSendKeysProcessManager{}
-	inst.started.Store(true)
+	inst := instance.NewWithData(fields.Data{Title: "tmuxish", UUID: "uuid-tmuxish", Status: domain.Active})
+	inst.SetProcessManagerForTest(&procbackendtest.FakeSendKeysProcessManager{})
+	inst.MarkStarted()
 
-	snap, ok, err := inst.CapturePaneRedraw(context.Background())
+	snap, ok, err := inst.Terminal().CapturePaneRedraw(context.Background())
 
 	require.NoError(t, err)
 	assert.False(t, ok)

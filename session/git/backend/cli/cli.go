@@ -117,9 +117,12 @@ func (t target) exec(ctx context.Context, op backend.OperationName, strip bool, 
 	)
 	// The one sanctioned git spawn site: every Run of git is counted here, once.
 	t.spawns.Count(ctx, op, t.remote)
-	name, argv := "git", args
+	var name string
+	argv := args
 	if t.remote {
 		name, argv = remoteGitArgv(args)
+	} else {
+		name = localGitName(args)
 	}
 	if sr, ok := t.runner.(backend.StdoutRunner); ok {
 		out, err = sr.RunStdout(ctx, t.dir, name, argv...)
@@ -136,7 +139,7 @@ func (t target) exec(ctx context.Context, op backend.OperationName, strip bool, 
 }
 
 // remoteGitArgv prefixes git with `env RequiredGitEnv...`. An SSH runner cannot carry environment
-// (session.Setenv needs sshd AcceptEnv, off by default; see tmux.SSHRunner.Start), so the contract
+// (session.Setenv needs sshd AcceptEnv, off by default; see sshtransport.SSHRunner.Start), so the contract
 // is met on the command line. Local runs get the env from the local runner instead, where it is
 // scoped to git alone.
 func remoteGitArgv(args []string) (string, []string) {

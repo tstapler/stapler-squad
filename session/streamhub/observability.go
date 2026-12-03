@@ -52,9 +52,22 @@ var (
 
 	subscribersPerHubHist      metric.Int64Histogram
 	resizeNegotiationsCounter  metric.Int64Counter
+	resyncCaptureCounter       metric.Int64Counter
 	batchFlushFramesHist       metric.Int64Histogram
 	slowSubscriberDropsCounter metric.Int64Counter
 	overlapInvariantCounter    metric.Int64Counter
+	hubEventsCounter           metric.Int64Counter
+	subscriberEventsCounter    metric.Int64Counter
+)
+
+// TeardownReason labels why a hub was torn down; a fixed enum so the metric
+// label stays bounded.
+type TeardownReason string
+
+const (
+	TeardownLastSubscriber  TeardownReason = "last_subscriber"
+	TeardownControllerError TeardownReason = "controller_error"
+	TeardownForced          TeardownReason = "forced"
 )
 
 func init() {
@@ -102,6 +115,11 @@ func registerMetricsOnce() error {
 		return err
 	}
 
+	if resyncCaptureCounter, err = meter.Int64Counter("streamhub_resync_capture_total",
+		metric.WithDescription("Full-state repaint captures the hub took on its own, tagged reason (resize_settle) and outcome (published|failed|skipped_busy|skipped_idle)")); err != nil {
+		return err
+	}
+
 	if batchFlushFramesHist, err = meter.Int64Histogram("streamhub_batch_flush_frames_coalesced",
 		metric.WithDescription("Number of underlying output events folded into a single hub-side batch flush")); err != nil {
 		return err
@@ -114,6 +132,16 @@ func registerMetricsOnce() error {
 
 	if overlapInvariantCounter, err = meter.Int64Counter("streamhub_overlap_invariant_violations_total",
 		metric.WithDescription("Count of OverlapInvariant violations — must stay 0 after cutover")); err != nil {
+		return err
+	}
+
+	if hubEventsCounter, err = meter.Int64Counter("streamhub_hub_events_total",
+		metric.WithDescription("Hub lifecycle events: event=created|torn_down, reason (torn_down only) is last_subscriber|controller_error|forced")); err != nil {
+		return err
+	}
+
+	if subscriberEventsCounter, err = meter.Int64Counter("streamhub_subscriber_events_total",
+		metric.WithDescription("Subscriber events: event=attached|detached|evicted")); err != nil {
 		return err
 	}
 
@@ -155,6 +183,13 @@ func recordResizeNegotiation(changed bool) {
 // accumulates.
 func ResizeNegotiationsTotal() int64 { return resizeNegotiationsTotal.Load() }
 
+func recordResyncCapture(reason, outcome string) {
+	if resyncCaptureCounter != nil {
+		resyncCaptureCounter.Add(context.Background(), 1,
+			metric.WithAttributes(attribute.String("reason", reason), attribute.String("outcome", outcome)))
+	}
+}
+
 func recordBatchFlushFramesCoalesced(frames int) {
 	batchFlushFramesCoalescedLast.Store(int64(frames))
 	if batchFlushFramesHist != nil {
@@ -188,3 +223,32 @@ func recordOverlapInvariantViolation() {
 // stay 0 across the whole dark-launch window (plan.md's Observability
 // Plan / Success Metric).
 func OverlapInvariantViolationsTotal() int64 { return overlapInvariantViolationsCount.Load() }
+
+func recordHubCreated() {
+	if hubEventsCounter != nil {
+		hubEventsCounter.Add(context.Background(), 1, metric.WithAttributes(attribute.String("event", "created")))
+	}
+}
+
+func recordHubTeardown(reason TeardownReason) {
+	if hubEventsCounter != nil {
+		hubEventsCounter.Add(context.Background(), 1, metric.WithAttributes(
+			attribute.String("event", "torn_down"), attribute.String("reason", string(reason))))
+	}
+}
+
+func recordSubscriberAttached() { recordSubscriberEvent("attached") }
+
+func recordSubscriberRemoved(evicted bool) {
+	if evicted {
+		recordSubscriberEvent("evicted")
+		return
+	}
+	recordSubscriberEvent("detached")
+}
+
+func recordSubscriberEvent(event string) {
+	if subscriberEventsCounter != nil {
+		subscriberEventsCounter.Add(context.Background(), 1, metric.WithAttributes(attribute.String("event", event)))
+	}
+}

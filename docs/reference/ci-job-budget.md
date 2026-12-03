@@ -1,0 +1,122 @@
+# CI job budget
+
+Every job in a triggered workflow is a check run, and a job skipped by `if:` still counts. GitHub-hosted runners cap concurrent jobs per plan (Free 20, Pro 40, Team 60; this account's tier is unconfirmed, see [Limits](#github-actions-limits-and-measured-usage) and `project_plans/e2e-test-parallelization/decisions/concurrency-ceiling-finding.md`), so the number of checks per PR run is the budget, not just runner minutes.
+
+Count it from the YAML (no API, no run needed):
+
+```bash
+uv run --with pyyaml python tools/ci/count-pr-checks.py          # current workflows
+uv run --with pyyaml python tools/ci/count-pr-checks.py <dir>    # any workflows dir, e.g. a `git archive` of an older ref
+```
+
+The script is an upper bound for jobs whose skip comes from `needs:` or a `detect-changes` output.
+
+## Where each check runs
+
+| Trigger | Workflow | Notes |
+|---|---|---|
+| Every non-docs PR | `build.yml` | `detect-changes`, `prepare`, `web-checks` (smoke next+bun, built-assets, supply chain, Storybook), `test-affected`, `go-guards` (delivery gate, git oracle, install check, PTY race), the e2e jobs |
+| Every PR | `backlog-scaffolding-guard.yml` | Two always-run jobs, no `paths:` filter. `guard` (`pr-diff-guards`): API-only diff checks. `promo-guards`: depth-2 checkout, prebuilt `promoguard`, banned-term scan, binary-media guard (`allow-media` label override) and docs coverage, reading every gate input from the base blob. The workflow also fires on `labeled`/`unlabeled`; `guard` skips those events and `promo-guards` runs only for the `allow-media` label |
+| PR touching Go/web/proto paths, `main-ci.yml` or `bazel.yml` | `lint.yml` | one `lint` job (Go, web, ShellCheck, buf breaking, `make vet-tags` for opt-in build tags, the `tools/ci/testshards` guard, the `services-cap` CI wiring pin, which `bazel-guards` also runs) |
+| PR touching Go files | `goreleaser-check.yml` | config check + CGO_ENABLED=0 build smoke in one job |
+| PR touching `server/mcp/**`, `server/services/**` | `mcp-integration.yml` | one job, two sequential suites |
+| PR touching web build paths | `ux-analysis.yml` | Axe + Lighthouse |
+| PR touching `Makefile`, `make/**`, Go modules, `proto/**`, ent schema or the embedded tmux; weekly cron; manual | `fallback-canary.yml` | two parallel Bazel-free jobs: `make-only` (`make ready`, timeout 120 min) and `make-e2e` (`make build` from a clean checkout plus e2e shard 1 of 5, timeout 60 min). Split because back to back they reached the 120 min timeout; costs one extra check on matching PRs |
+| PR labelled `run-benchmarks` | `benchmark.yml` | also runs on every push to main; a failing main run opens an issue |
+| PR labelled `record-video` | `e2e-video.yml` | non-gating feature videos |
+| Push to main only | `main-ci.yml` | full-suite coverage gate (`test-tmux`, `test-rest`, `test`; packages split by `tools/ci/testshards`), 5-platform build matrix |
+| PR touching `website/**`, `tests/e2e/website-demos/**`, `tests/demo/**` or docs sources | `website-ci.yml` | one `checks` job; its smoke steps (build the server binary from the PR, record the `dashboard-lifecycle` clip, build with `TOURS_MEDIA_MODE=smoke`) are steps, not jobs, so the check count is unchanged |
+| Push to main touching website or promo paths; weekly cron; manual | `deploy-website.yml` | `decide`, `binary`, `record` (matrix: 2 shards, one check each), `build`, `mediafresh`, `termcheck-dist`, `deploy`, `publish-lkg`, `notify`. Never a PR check. A content-only push skips `binary` and `record` and ships the `promo-media-lkg` artifact |
+| Nightly / manual | `nightly.yml`, `css-differential.yml`, release workflows | `demo-publish.yml` is retired (its `demo-gifs-latest` release is no longer written) |
+
+No check is a required status check: `gh api repos/tstapler/stapler-squad/branches/main` reports `protected: false` with empty `required_status_checks`, and `gh api repos/tstapler/stapler-squad/rulesets` returns `[]`. Re-verify before relying on that.
+
+## Adding a job without blowing the budget
+
+1. **Prefer a step over a job.** A new gate that needs the same checkout, Go setup, and generated code as an existing job is a step in that job (`go-guards`, `web-checks`, `lint`). Give later steps `if: ${{ !cancelled() }}` so one failure does not hide the rest.
+2. **Keep it off PRs if it is not gating.** Benchmarks, video capture, and Lighthouse-style advisory runs belong on main, nightly, or behind a label (`pull_request: types: [labeled]` plus a job `if:` on `github.event.label.name`). If a main-only job protects a real regression class, add an alert (see `alert-on-main-failure` in `benchmark.yml`).
+3. **Use a workflow-level `paths:` / `paths-ignore:` filter, not a job `if:`.** A filtered-out workflow creates no checks; an `if:`-skipped job creates a skipped one. Do not filter out `docs/registry/**`: `test-affected` diffs it.
+4. **Put main-only jobs in `main-ci.yml`**, not behind `if: github.event_name != 'pull_request'` in a PR workflow.
+5. **Do not use a matrix for fan-out you do not need.** A matrix leg is a check. Cross-compile and OS/arch matrices run on main only.
+6. **Add `concurrency` with `cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}`** so a superseded PR run frees its jobs.
+7. Re-run `tools/ci/count-pr-checks.py` and put the before/after in the PR description.
+
+**promo-guards (promo-materials-refresh Tasks 1.1.4b0, 1.1.4b, 2.1.1b).** One job is added to the always-run guard workflow rather than steps in `guard`: `guard`'s own baseline (avg 4m, max 10.1m, per its comment) already sits at the 5-minute budget before a checkout, Go setup and build are added, so the plan's hard gate selects a separate job (numbers: `project_plans/promo-materials-refresh/implementation/spike-notes.md`). Measured with `uv run --with pyyaml python tools/ci/count-pr-checks.py` on the merged tree: 30 checks on a code PR touching every filtered path and 4 on a docs-only PR before, 31 and 5 after. The job always reports; its first step exits early (skipping the rest) only for an empty diff. Docs coverage runs here on PRs (it was a `build.yml` `test-affected` step, which made every `web-app/public/docs/**` PR run the full `build.yml`); `build.yml`'s `detect-changes` is back to `main`'s path list and the step there runs on `push` only. Until the owner sets code-owner review and requires `promo-guards` as a status check on `main`, a red guard is advisory (see ADR-003).
+
+For the promo-materials-refresh workflow change (Story 2.4.1) the PR-side count is unchanged by design: `website-ci.yml` stays one job and `demo-publish.yml` never ran on PRs. The new jobs live in `deploy-website.yml`, which has no `pull_request` trigger. Measured with `tools/ci/count-pr-checks.py`: 20 checks on a code PR touching every filtered path and 1 on a docs-only PR, before (spike notes) and after (figures predate the `origin/main` merge, which added the Bazel workflows; the current counts are in the `promo-guards` paragraph above). Put the numbers in the PR description; the matrix is 2 shards on `push` to main until the Task 0.1.1b measurement shows headroom for 4.
+
+**Ghostty double-send e2e on dependency changes (mobile-input-layer Task 5.1.1d).** `tests/e2e/mobile-input-layer.spec.ts` runs for both renderers inside the existing `e2e-bun-shard` jobs, and `detect-changes` already marks a PR touching `web-app/package.json`, `web-app/bun.lock` or `web-app/src/**` as relevant, so a ghostty-web bump runs it with no new job or check. Nothing here is a required status check (see above); if branch protection is ever added, require the `e2e-bun` aggregate job, not a per-spec job.
+
+The e2e shard count is a separate knob (`E2E_SHARD_TOTAL` in `build.yml` once #1317 lands) and is the largest remaining contributor.
+
+Within a shard, spec files are assigned by recorded duration (`tests/e2e/shard-timings.json`, `tests/e2e/scripts/shard-assign.ts`) rather than Playwright's count-based `--shard`, which once left one shard at 36 min next to others at 16. Refresh the file from the `e2e-shard-timings` artifact the `e2e (Bun build)` job uploads, taken from a full uncut run (a cut-off shard has no durations for the specs it never reached). Each shard also stops itself with `--global-timeout` inside `E2E_SHARD_BUDGET_S` (default 38 min), so an overrunning shard still writes its reports instead of being killed with none. It still fails loudly (`assert-e2e-report.mjs` names the global-timeout cut-off), and the confirmation rerun does not run for a failed shard. A missing or unusable shard plan also fails the shard; there is no count-based fallback, because mixing schemes across shards would lose and duplicate tests.
+
+### Affected-spec selection (PRs only)
+
+On a PR, `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's changed files and picks `all`, `subset` or `none`. The reasons per file are in the `e2e environment` job summary. `none` skips `e2e binary`, every shard and the `e2e (Bun build)` gate (a skipped check, same as an irrelevant PR today); `subset` shrinks the shard matrix and passes the spec list to `run-ci-shard.sh` via `E2E_SPEC_SELECTION`. A file no rule recognizes, or any shared surface (terminal/streamhub/proto/e2e harness/CI/build inputs), selects `all`. Main pushes and `workflow_dispatch` always run the full suite. The rules and their unit tests are in `select-specs.ts` and `tests/e2e/baseline/select-specs.test.ts`; replay them against recent PRs with `cd tests/e2e && bun scripts/replay-selection.ts --prs 60`. The check count is unchanged (no job added).
+
+## Full-suite shards (main only)
+
+`tools/ci/testshards` assigns every package under `./server/...`, `./session/...` and `./config/...` to one of three shards; the last, `rest`, is a catch-all, so a new package cannot be skipped. `test-tmux` runs `tmux` then `session-slice` (`session/unfinished`, `session/backlog`, `session/artifacts`) as two `go test` invocations; `test-rest` runs `rest`. No third job: a push to main can already exceed the 20-job rule below (peaks of 23, 15 and 22 on 316bafd80, 97e9483cd and 551f2bc91).
+
+Estimate behind the split, from six Main CI runs on 2026-11-26: the `test-rest` test step took 1254-1737 s of its 1800 s, `test-tmux`'s 255-399 s of 1020 s. The slice averaged 708 of 3023 package-seconds in `test-rest`; `session/unfinished` alone ran up to 392 s, so expect the slice to take about 275-400 s and both steps about 50-80% of budget. A `tmux` failure plus its rerun can leave the slice too little of the 17 minutes to finish. Re-measure after merge and move patterns in `testshards.go` if one side drifts.
+
+## Cache policy
+
+The Actions cache is capped at 10 GB per repo and evicts oldest-first past it. A PR run can read caches from its own ref and from main, never from sibling PRs, so a PR that saves a cache only ever feeds itself. Before this policy 7 `setup-go-*` entries (five of them 1.1 GB copies saved from PR refs) plus 3.3 GB of Bazel entries from one PR pushed the repo to 11.2 GB of 48 entries, and every key was a content hash only, so a saved cache was never refreshed.
+
+- **Only main writes.** `.github/actions/cache-main-writes` runs `actions/cache` on the default branch and `actions/cache/restore` everywhere else (the post-save step is skipped, and a log line says "not saving"). Use it for any cache bigger than a few MB; do not add a bare `actions/cache`.
+- **Dated keys.** `rolling: true` appends the UTC date, so the first main run of each day saves a fresh entry and PRs restore the newest one by prefix (`restore-keys`). Same-day reruns hit the exact key and do not re-save.
+- **One owner per entry.** `setup-go-cached` (Go module + build cache; `scope` `test` or `lint`, lint also holds the golangci-lint cache) restores only. The writer job (`save: 'true'`: `main-ci.yml` `test-rest`, `lint.yml` `lint`) ends with `save-go-cache`, which runs `tools/ci/trim-go-cache.sh` (drop entries unused for 7 days, cap at 5120 MB) and then `actions/cache/save`. The save is a step because `actions/cache`'s post step gets the wrong inputs when nested two composites deep ([actions/runner#2030](https://github.com/actions/runner/issues/2030): `Input required and not supplied: path`, nothing saved). `cache-main-writes` saves only when a workflow step calls it directly, so caches that go through `setup-bun` (seen in job logs) and `bazel-cache` (inferred from the same nesting) are still not saved.
+- **No replayed test results.** `setup-go-cached` exports `GOFLAGS=-count=1` to the rest of the job.
+- **Size.** `go list -race -deps -test -export` (2026-11-26, linux/amd64, go1.26.6): `./server/...` is 3100 MB of archives, 514 MB under zstd; server, session and config together 3838 MB, 653 MB; the module directories 520 MB, 144 MB (download zips of those modules are another 177 MB); non-race `./...`, what `lint` compiles, 3974 MB, 690 MB; a local golangci-lint cache 209 MB. The 5120 MB cap leaves room above those. Estimated entries: about 1.2 GB (`test`) and 1.3 GB (`lint`), so `prune-actions-caches.py` keeps one per `go-*` family on main. Only `GOCACHE` is trimmed: each day's entry is seeded from the last, so superseded module versions accumulate.
+- **Quota is tight.** On 2026-11-26 the repo was already over the 10 GB cap (11.07 GB), mostly Bazel disk entries saved from PR refs (4.2-4.5 GB each, `bazel.yml`). About 2.5 GB of Go entries adds to that pressure, so expect Bazel PR entries to be evicted sooner. If that hurts, stop PR refs saving the Bazel disk cache, or drop the `lint` save step. The sizes are estimates until main has saved once: check `gh api repos/tstapler/stapler-squad/actions/caches`.
+- **Runner image.** The key includes the image, and the writers run on `ubuntu-latest`, so jobs pinned to older images never hit.
+- **Bazel.** `bazel-cache` restores/saves the disk and repository caches and exports `BAZEL_FLAGS`. To use a remote cache later, pass its URL as that action's `remote-cache` input; nothing else changes.
+- **Bounded size.** `cache-cleanup.yml` (daily, after each Main CI run, or by hand) runs `tools/ci/prune-actions-caches.py`: newest 2 entries per family on main (1 for `go-*`), closed or 3-day-idle PR entries, then oldest-used-first down to 7.5 GB; it never deletes a family's newest main entry. A manual run is a dry run unless `apply` is set. Check the total with `gh api repos/tstapler/stapler-squad/actions/cache/usage`.
+
+## Runner utilization
+
+Heavy jobs (`prepare`, `web-checks`, `e2e-binary-bun`, `e2e-bun-shard`, `test-affected`, `go-guards`, `lint`, `mcp-integration`, `ux-analysis`, and the `main-ci.yml` test jobs) run a background sampler (`.github/actions/runner-utilization`, `tools/ci/runner-utilization.py`) and a final `if: always()` report step. Each job's summary shows cores busy, iowait, steal, peak memory, and PSI stall share, and uploads a tiny `util-<label>` artifact (7 days). Both steps swallow their own errors and cannot fail a job.
+
+Aggregate across recent runs (needs `gh`; artifacts expire after 7 days):
+
+```bash
+python3 -I tools/ci/utilization-report.py --workflow Build --event pull_request --runs 20
+python3 -I tools/ci/utilization-report.py --workflow Lint --runs 20
+# owner's machine only, never CI:
+python3 -I tools/ci/utilization-report.py --workflow Build --prom-out /var/lib/node_exporter/textfile/ci.prom
+python3 -I tools/ci/utilization-report.py --workflow Build --push-vm http://localhost:8428
+```
+
+Verdicts: `under-used` (median CPU avg < 40%), `right-sized`, `saturated` (>= 90% CPU or >= 40% CPU PSI stall), `io-bound` (iowait > 20%). Add a new heavy job by placing the sampler step right after checkout and the report step last, with a unique `label` per matrix leg.
+
+## GitHub Actions limits and measured usage
+
+Source: <https://docs.github.com/en/actions/reference/limits>, checked 2026-10-31. The repo is public, so standard-runner minutes are free (<https://docs.github.com/en/actions/administering-github-actions/usage-limits-billing-and-administration>); only the limits below bind.
+
+| Limit | Value |
+|---|---|
+| Concurrent jobs, standard runners | Free 20, Pro 40, Team 60, Enterprise 500 |
+| Concurrent macOS jobs | 5 on Free/Pro/Team (we run none: every `runs-on` is `ubuntu-*`) |
+| Job matrix | 256 jobs per workflow run |
+| Re-runs | 50 per workflow run |
+| Workflow runs queued | 500 per 10 s; trigger events 1500 per 10 s per repo |
+| Job execution time | 6 h |
+| Cache | 10 GB per repo (73 entries / 5.4 GB on 2026-10-31); 200 uploads/min, 1500 downloads/min |
+| `GITHUB_TOKEN` API rate | 1,000 requests per hour per repo |
+
+**Plan tier is unconfirmed.** `gh api user` exposes no `plan` and the token lacks the `user` scope. Across 102 sampled runs on 2026-10-31 running jobs reached exactly 40 repeatedly and never exceeded it, which suggests a 40-job cap (Pro), but that is inferred; a Free account would cap at 20. Design for 20, treat 40 as headroom.
+
+Measured on 2026-10-31 (`gh run list --limit 400`, job data for 102 runs; runners are 4 vCPU / 16 GB):
+
+| Trigger | Concurrent jobs | Critical path (median wall) |
+|---|---|---|
+| One PR (all workflows) | about 18 (Build 13 max, 11 median, plus Lint, MCP, GoReleaser, UX, Diff Guards at 1 each) | Build 17.8 min, Lint 15.3 min |
+| One push to main | about 36 after retiring `Benchmark Gate` (was about 37: Build 21, Main CI 8 then 7, Benchmarks 5, Lint 1, others) | Main CI was 47.8 min, the 45-min timeout of `Benchmark Gate (main only)`; without it the longest job is `Test (server/session/config)` at an estimated 14 min on a green run (the first of two passes in one sampled log took 816 s; the 1848 s figure included a failure rerun) |
+
+Queue wait over 819 jobs: median 2 s, p90 57 s, p99 212 s; 17.8% waited over 30 s. That is runner starvation at the cap.
+
+**Rule: a PR run must stay at or under 20 concurrent jobs, and so must a push to main** (so two PRs plus a main push fit under 40, and one run fits under a Free 20). PRs meet it today; a push to main does not and is the target for the main-CI work. Re-count with `tools/ci/count-pr-checks.py` and measure peaks from the Actions API (`started_at`/`completed_at` per job).
+
+`Benchmark Gate (main only)` in `main-ci.yml` was retired: it ran `go test -bench=. -count=5 ./...`, hit its 45-minute timeout and was cancelled on every one of the 7 Main CI runs checked on 2026-10-31, so it never saved a baseline and never compared anything. What remains on push to main is `benchmark.yml`: it runs the Go Tier 1/Tier 2, E2E perf, RPC latency and terminal throughput jobs and saves their baselines, and `alert-on-main-failure` opens an issue when a main run fails outright. Regression comparison (`benchdiff`, `fail-on-regression: 20`) runs only on `run-benchmarks`-labelled PRs, so a main-vs-previous-main Go benchmark regression is not gated anywhere today; adding a main-time compare step to `benchmark.yml` is a separate change.

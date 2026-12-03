@@ -19,8 +19,9 @@ import {
   webSocketSends,
 } from './pages/NotificationPanel';
 import { profiles } from './helpers/viewport-profiles';
+import { baseUrl } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 const ONBOARDED_KEY = 'stapler-squad:onboarded';
 const MARKER = 'TRAY-SCROLLBACK-MARKER';
 
@@ -39,7 +40,7 @@ test.describe('tray leaves the terminal untouched', () => {
       await installWebSocketSendCounter(page);
       await page.addInitScript((key) => localStorage.setItem(key, 'true'), ONBOARDED_KEY);
       await page.goto(`${BASE_URL}/?session=${session.id}`, { waitUntil: 'domcontentloaded' });
-      const textarea = page.getByRole('textbox', { name: 'Terminal input' });
+      const textarea = page.getByRole('textbox', { name: 'Terminal input' }).last();
       await expect(textarea).toBeAttached({ timeout: 20_000 });
       await expect.poll(async () => (await readTerminalFacts(page)).text, { timeout: 15_000 }).toContain(MARKER);
 

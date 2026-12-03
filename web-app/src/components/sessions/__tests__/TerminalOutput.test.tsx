@@ -12,7 +12,7 @@
  * events without mounting real xterm.js.
  */
 
-import { render, act, fireEvent, screen } from "@testing-library/react";
+import { render, act, fireEvent, screen, cleanup } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import React from "react";
 
@@ -45,6 +45,9 @@ jest.mock("../XtermTerminal", () => {
     clear: jest.Mock;
     isAltScreenActive: (() => boolean) | null;
     onAltScreenScrollUp: ((lines: number) => void) | null;
+    // ghostty-web draws to a canvas: no .xterm-viewport child, scrolling is reported via terminal.onScroll.
+    ghostty: boolean;
+    scrollListeners: Set<() => void>;
   } = {
     onResize: null,
     cols: 80,
@@ -54,6 +57,8 @@ jest.mock("../XtermTerminal", () => {
     clear: jest.fn(),
     isAltScreenActive: null,
     onAltScreenScrollUp: null,
+    ghostty: false,
+    scrollListeners: new Set(),
   };
 
   const MockXtermTerminal = ReactLib.forwardRef((props: any, ref: any) => {
@@ -73,7 +78,13 @@ jest.mock("../XtermTerminal", () => {
           buffer: { active: { viewportY: 0 } },
           scrollToBottom: jest.fn(),
           element: {
-            querySelector: () => viewportEl,
+            querySelector: () => (state.ghostty ? null : viewportEl),
+            addEventListener: () => {},
+            removeEventListener: () => {},
+          },
+          onScroll: (listener: () => void) => {
+            state.scrollListeners.add(listener);
+            return { dispose: () => state.scrollListeners.delete(listener) };
           },
         };
       },
@@ -159,6 +170,8 @@ function withPool(children: React.ReactNode) {
 }
 
 const mockXtermState = jest.requireMock("../XtermTerminal").__mockXtermState as {
+  ghostty: boolean;
+  scrollListeners: Set<() => void>;
   onResize: ((cols: number, rows: number) => void) | null;
   cols: number;
   rows: number;
@@ -246,6 +259,8 @@ function resetSharedTerminalMocks() {
   jest.spyOn(console, "warn").mockImplementation(() => {});
   jest.spyOn(console, "error").mockImplementation(() => {});
   mockXtermState.onResize = null;
+  mockXtermState.ghostty = false;
+  mockXtermState.scrollListeners.clear();
   mockXtermState.cols = 80;
   mockXtermState.rows = 24;
   mockXtermState.fit.mockClear();
@@ -562,6 +577,51 @@ describe("TerminalOutput Epic 1.4 — scroll-forward client rendering", () => {
     });
   });
 
+  // ghostty-web has no .xterm-viewport DOM scroller, so only terminal.onScroll can drive history paging.
+  describe("history paging trigger on a canvas (ghostty) terminal", () => {
+    const fireTerminalScroll = () => act(() => { mockXtermState.scrollListeners.forEach((l) => l()); });
+
+    it("requests older scrollback when the terminal reports a scroll near the top", async () => {
+      mockXtermState.ghostty = true;
+      const { streamState } = await mountAndLoadInitialContent();
+      expect(streamState.requestScrollback).not.toHaveBeenCalled();
+
+      fireTerminalScroll();
+
+      expect(streamState.requestScrollback).toHaveBeenCalledWith(0, 500);
+    });
+
+    it("does not request again while a fetch is already in flight", async () => {
+      mockXtermState.ghostty = true;
+      const { streamState } = await mountAndLoadInitialContent();
+
+      fireTerminalScroll();
+      fireTerminalScroll();
+
+      expect(streamState.requestScrollback).toHaveBeenCalledTimes(1);
+    });
+
+    it("unsubscribes from terminal.onScroll on unmount", async () => {
+      mockXtermState.ghostty = true;
+      await mountAndLoadInitialContent();
+      expect(mockXtermState.scrollListeners.size).toBeGreaterThan(0);
+
+      cleanup();
+
+      expect(mockXtermState.scrollListeners.size).toBe(0);
+    });
+
+    it("leaves the DOM scroll listener as the only trigger on an xterm terminal", async () => {
+      const { streamState } = await mountAndLoadInitialContent();
+
+      fireTerminalScroll();
+      expect(streamState.requestScrollback).not.toHaveBeenCalled();
+
+      act(() => { fireViewportEvent("scroll", {}); });
+      expect(streamState.requestScrollback).toHaveBeenCalledWith(0, 500);
+    });
+  });
+
   // ---- Story 1.4.5 (REQ-9b) — loading pill ----
   describe("Story 1.4.5 — loading pill", () => {
     async function triggerAltScreenScrollUp() {
@@ -768,6 +828,36 @@ describe("TerminalOutput Epic 1.4 — scroll-forward client rendering", () => {
     });
   });
 
+  // The server can answer a forwarded scroll with a full-pane snapshot of the same
+  // page, which the stream manager reports through onFullSnapshot.
+  describe("full-pane snapshot while forwarded history is showing", () => {
+    const PAGE = "1866 1867 1868";
+
+    async function forwardThenSnapshot(outcome: ScrollForwardOutcome, snapshotText: string) {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await act(async () => {
+        callArgs.onAppScrollback(PAGE, outcome, "Claude Code", "fwd-1", ScrollBlockedReason.SCROLL_BLOCKED_REASON_UNSPECIFIED);
+      });
+      const onFullSnapshot = mockManagerState.instance.setOnFullSnapshot.mock.calls[0][0];
+      act(() => { onFullSnapshot(`\x1b[!p\x1b[2J\x1b[H${snapshotText}`); });
+    }
+
+    it("keeps the banner when the snapshot is the echo of that page", async () => {
+      await forwardThenSnapshot(ScrollForwardOutcome.DELIVERED, PAGE);
+      expect(screen.getByTestId("scroll-source-indicator")).toBeInTheDocument();
+    });
+
+    it("keeps the no-more-history line when the snapshot is the echo of that page", async () => {
+      await forwardThenSnapshot(ScrollForwardOutcome.AT_TOP, PAGE);
+      expect(screen.getByTestId("no-more-app-history")).toBeInTheDocument();
+    });
+
+    it("clears the banner when the snapshot shows different content", async () => {
+      await forwardThenSnapshot(ScrollForwardOutcome.DELIVERED, "a fresh live screen");
+      expect(screen.queryByTestId("scroll-source-indicator")).not.toBeInTheDocument();
+    });
+  });
+
   // ---- Story 1.4.3 (REQ-11/11b) — Blocked outcome toast ----
   describe("Story 1.4.3 — Blocked outcome toast", () => {
     it("shows the MULTIPLE_VIEWERS toast with the canonical 'another viewer' copy", async () => {
@@ -820,6 +910,73 @@ describe("TerminalOutput Epic 1.4 — scroll-forward client rendering", () => {
         callArgs.onAppScrollback("", ScrollForwardOutcome.BLOCKED, "Claude Code", "fwd-1", ScrollBlockedReason.LEASE_CONTENTION);
       });
       expect(screen.getByTestId("connection-count-indicator")).not.toHaveAttribute("data-pulse", "true");
+    });
+
+    it.each([
+      ["Enter", "{Enter}"],
+      ["Space", " "],
+    ])("announces politely and dismisses from the keyboard with %s", async (_name, key) => {
+      const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+      const { callArgs } = await mountAndLoadInitialContent();
+      await act(async () => {
+        callArgs.onAppScrollback("", ScrollForwardOutcome.BLOCKED, "Claude Code", "fwd-1", ScrollBlockedReason.LEASE_CONTENTION);
+      });
+      const toast = screen.getByTestId("scroll-blocked-toast");
+      expect(toast).toHaveAttribute("role", "status");
+      expect(toast).toHaveAttribute("aria-live", "polite");
+      const dismiss = screen.getByRole("button", { name: "Got it" });
+      act(() => dismiss.focus());
+      expect(dismiss).toHaveFocus();
+
+      await user.keyboard(key);
+
+      expect(screen.queryByTestId("scroll-blocked-toast")).not.toBeInTheDocument();
+    });
+  });
+
+  async function receiveHistory(
+    callArgs: Awaited<ReturnType<typeof mountAndLoadInitialContent>>["callArgs"],
+    tooManyViewers: boolean,
+  ) {
+    await act(async () => {
+      await callArgs.onScrollbackReceived("older output", {
+        hasMore: true, oldestSequence: 0, newestSequence: 10, totalLines: 10, tooManyViewers,
+      });
+    });
+  }
+
+  describe("multiple-viewers history notice", () => {
+    it("shows a polite notice, and no toast, when history comes back flagged", async () => {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await receiveHistory(callArgs, true);
+
+      const notice = screen.getByTestId("scroll-too-many-viewers");
+      expect(notice).toHaveTextContent("this session is open in more than one tab");
+      expect(notice).toHaveAttribute("role", "status");
+      expect(notice).toHaveAttribute("aria-live", "polite");
+      expect(screen.queryByTestId("scroll-blocked-toast")).not.toBeInTheDocument();
+    });
+
+    it("clears on the next unflagged history response", async () => {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await receiveHistory(callArgs, true);
+      await receiveHistory(callArgs, false);
+
+      expect(screen.queryByTestId("scroll-too-many-viewers")).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ["DELIVERED", ScrollForwardOutcome.DELIVERED],
+      ["AT_TOP", ScrollForwardOutcome.AT_TOP],
+    ])("clears when app-history scrolling answers with %s", async (_name, outcome) => {
+      const { callArgs } = await mountAndLoadInitialContent();
+      await receiveHistory(callArgs, true);
+
+      await act(async () => {
+        callArgs.onAppScrollback("1866 1867", outcome, "Claude Code", "fwd-1", ScrollBlockedReason.SCROLL_BLOCKED_REASON_UNSPECIFIED);
+      });
+
+      expect(screen.queryByTestId("scroll-too-many-viewers")).not.toBeInTheDocument();
     });
   });
 

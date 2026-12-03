@@ -11,12 +11,25 @@ const FETCH_TIMEOUT_MS = 10_000;
 
 /** Pre-load constants: the value before the first GetFeatureFlags returns and no persisted value exists. */
 export const REQUEST_COALESCING_PRELOAD = true;
-/** Matches `defaultValue` in `knownFeatureFlags`; Story 4.1.6 flips both together. */
+/** Matches `Default` of its Spec in server/services/feature_flag_specs.go; Story 4.1.6 flips both together. */
 export const WINDOW_KEEP_ALIVE_DEFAULT = false;
 
 const PERSIST_PREFIX = "ssq:flag:";
-const PERSISTED_WS_FLAGS = ["unary_over_ws", "unary_over_ws_remote"] as const;
+const PERSISTED_WS_FLAGS = ["unary_over_ws", "unary_over_ws_remote", "terminal_ws_pool"] as const;
 const KEEP_ALIVE_FLAG = "window_keep_alive";
+/** Renderer choice is read synchronously at terminal mount, so it needs a persisted pre-load value. */
+export const GHOSTTY_RENDERER_FLAG = "ghostty_renderer";
+/** Phone input layer kill switch; pre-loaded because the renderer choice needs it synchronously. */
+export const MOBILE_INPUT_LAYER_FLAG = "mobile_input_layer";
+/** Must equal `Default` of `mobile_input_layer` in server/services/feature_flag_specs.go (a test asserts it). */
+export const MOBILE_INPUT_LAYER_DEFAULT = true;
+/**
+ * Per-origin local override written by `?mobile_input=0|1`. It lives under its own key because `persistFlags`
+ * rewrites `ssq:flag:mobile_input_layer` from the server on every refresh, which would erase the param after
+ * ~30 s. It beats the persisted server value until the user flips the flag from the feature-flag panel
+ * (`recordFlagWrite` clears it), so the two never fight.
+ */
+export const MOBILE_INPUT_OVERRIDE_KEY = "ssq:flag-override:mobile_input_layer";
 
 // `etag` is the server validator for `flags`; empty when the server sent none or a local write made the body differ.
 let cached: { at: number; flags: FeatureFlag[]; etag: string } | null = null;
@@ -70,8 +83,45 @@ function persistFlags(flags: FeatureFlag[]): void {
     const keepAlive = flags.find((f) => f.name === KEEP_ALIVE_FLAG);
     if (keepAlive) ls.setItem(PERSIST_PREFIX + KEEP_ALIVE_FLAG, keepAlive.enabled ? "1" : "0");
     else ls.removeItem(PERSIST_PREFIX + KEEP_ALIVE_FLAG);
+    // Absent or OFF must clear the key so a disabled flag reverts to xterm.js on the next load.
+    const ghostty = flags.find((f) => f.name === GHOSTTY_RENDERER_FLAG);
+    if (ghostty?.enabled) ls.setItem(PERSIST_PREFIX + GHOSTTY_RENDERER_FLAG, "1");
+    else ls.removeItem(PERSIST_PREFIX + GHOSTTY_RENDERER_FLAG);
+    // Kill switch: "0" must be stored (not removed) so the preload sees an off flag instead of the default.
+    const mobileLayer = flags.find((f) => f.name === MOBILE_INPUT_LAYER_FLAG);
+    if (mobileLayer) ls.setItem(PERSIST_PREFIX + MOBILE_INPUT_LAYER_FLAG, mobileLayer.enabled ? "1" : "0");
+    else ls.removeItem(PERSIST_PREFIX + MOBILE_INPUT_LAYER_FLAG);
   } catch {
     // Quota or privacy-mode failures only cost the pre-load hint.
+  }
+}
+
+/** The stored `?mobile_input` override, or undefined when none is set. */
+export function getMobileInputOverride(): boolean | undefined {
+  try {
+    const v = storage()?.getItem(MOBILE_INPUT_OVERRIDE_KEY);
+    return v === "1" ? true : v === "0" ? false : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function clearMobileInputOverride(): void {
+  try {
+    storage()?.removeItem(MOBILE_INPUT_OVERRIDE_KEY);
+  } catch {
+    // nothing stored we could clear
+  }
+}
+
+/** `?mobile_input=0|1` applies in this load and is stored as the override; anything else is ignored. */
+function applyMobileInputQueryParam(): void {
+  try {
+    if (typeof window === "undefined") return;
+    const v = new URLSearchParams(window.location.search).get("mobile_input");
+    if (v === "0" || v === "1") storage()?.setItem(MOBILE_INPUT_OVERRIDE_KEY, v);
+  } catch {
+    // a blocked URL or storage read just means no override
   }
 }
 
@@ -81,6 +131,26 @@ function persistFlags(flags: FeatureFlag[]): void {
  */
 export function preloadFlagValue(name: string): boolean | undefined {
   if (name === "request_coalescing") return REQUEST_COALESCING_PRELOAD;
+  if (name === MOBILE_INPUT_LAYER_FLAG) {
+    applyMobileInputQueryParam();
+    const override = getMobileInputOverride();
+    if (override !== undefined) return override;
+    try {
+      const persisted = storage()?.getItem(PERSIST_PREFIX + name);
+      if (persisted === "1") return true;
+      if (persisted === "0") return false;
+    } catch {
+      // fall through to the default
+    }
+    return MOBILE_INPUT_LAYER_DEFAULT;
+  }
+  if (name === GHOSTTY_RENDERER_FLAG) {
+    try {
+      return storage()?.getItem(PERSIST_PREFIX + name) === "1";
+    } catch {
+      return false;
+    }
+  }
   const isWs = (PERSISTED_WS_FLAGS as readonly string[]).includes(name);
   if (!isWs && name !== KEEP_ALIVE_FLAG) return undefined;
   let persisted: string | null = null;
@@ -143,6 +213,8 @@ export async function loadFlags(
  * next load refetches instead of serving the pre-write cache for up to 30 s.
  */
 export function recordFlagWrite(name: string, enabled: boolean, scope?: string): void {
+  // The user's explicit choice replaces a `?mobile_input` override so the server value governs again.
+  if (name === MOBILE_INPUT_LAYER_FLAG) clearMobileInputOverride();
   if (!cached) return;
   const flags = cached.flags.map((f) => {
     if (f.name !== name) return f;

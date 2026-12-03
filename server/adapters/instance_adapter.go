@@ -4,13 +4,18 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/terminalstate"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/cdp"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/vnc"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -27,7 +32,7 @@ var (
 	piExtensionHealthResolver   func(sessionID, program string) sessionv1.PiExtensionHealth
 )
 
-// SetPiExtensionHealthResolver wires server/services.PiExtensionHealthTracker
+// SetPiExtensionHealthResolver wires server/services/piextension.PiExtensionHealthTracker
 // (pi-support Epic 4.2) into InstanceToProto. adapters cannot import
 // server/services directly (services already imports adapters), so server.go's
 // wireDepsIntoServer supplies this closure during real server wiring, exactly
@@ -47,9 +52,31 @@ func getPiExtensionHealthResolver() func(sessionID, program string) sessionv1.Pi
 	return piExtensionHealthResolver
 }
 
+// artifactsToProto maps the stored scan blob to the wire message. A session with
+// no blob reports why: "scanning" when a transcript is linked and awaiting its
+// first scan, otherwise "not_linked". supportsTranscript is only consulted for
+// the unlinked case, since it reads program config from disk.
+func artifactsToProto(a *domain.SessionArtifactsBlob, linked bool, supportsTranscript func() bool) *sessionv1.SessionArtifacts {
+	if a == nil {
+		if linked {
+			return &sessionv1.SessionArtifacts{ScanState: string(domain.ScanStateScanning), TranscriptSupported: true}
+		}
+		return &sessionv1.SessionArtifacts{ScanState: string(domain.ScanStateNotLinked), TranscriptSupported: supportsTranscript()}
+	}
+	return &sessionv1.SessionArtifacts{
+		PrUrls:              validUTF8All(a.PRURLs),
+		CommitShas:          validUTF8All(a.CommitSHAs),
+		ExternalUrls:        validUTF8All(a.ExternalURLs),
+		LastScannedAt:       timestamppb.New(a.LastScannedAt),
+		ScanState:           string(a.State()),
+		TranscriptSupported: true,
+		Records:             artifactRecordsToProto(a.Records),
+	}
+}
+
 // InstanceToProto converts a session.Instance to a proto Session message.
 // workflowNames is an optional map from workflow UUID to workflow name; pass nil to omit workflow_name.
-func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *sessionv1.Session {
+func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *sessionv1.Session {
 	if inst == nil {
 		return nil
 	}
@@ -102,6 +129,7 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 		// GitHub integration fields
 		GithubPrNumber:  int32(snap.GitHub.GitHubPRNumber), //#nosec G115 -- GitHub PR numbers are far below int32 max
 		GithubPrUrl:     snap.GitHub.GitHubPRURL,
+		PullRequests:    SessionPullRequestsForList(snap.GitHub.PRs, snap.Branch), // slim form (K11); the legacy scalars above stay the active PR's mirror
 		GithubOwner:     snap.GitHub.GitHubOwner,
 		GithubRepo:      snap.GitHub.GitHubRepo,
 		GithubHost:      snap.GitHub.GitHubHost,
@@ -116,75 +144,25 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 		GithubPrPriority:      inst.GitHubPRPriority,
 		GithubApprovedCount:   int32(inst.GitHubApprovedCount),   //#nosec G115 -- PR review count, always small
 		GithubChangesReqCount: int32(inst.GitHubChangesReqCount), //#nosec G115 -- PR review count, always small
-		GithubCheckConclusion: inst.GitHubCheckConclusion,
+		GithubCheckConclusion: snap.ActiveCheckConclusion(),
 		GithubChecks:          checksToProto(inst.GitHubChecks),
 		GithubReviewFeedback:  reviewFeedbackToProto(inst.GitHubReviewFeedback),
 		GithubMergeable:       inst.GitHubMergeable,
 		LastPrStatusCheck:     timestamppb.New(inst.LastPRStatusCheck),
 		WorkspaceKey:          inst.WorkspaceKey(),
-		LaunchCommand:         inst.LaunchCommand,
+		LaunchCommand:         snap.LaunchCommand,
 		// Restart-from-session lineage (Story 2.3.1)
 		RestartedFromSessionId: snap.RestartedFromSessionID,
 	}
 
-	// Retry state (session-retry-backoff), fields 76-80. Read directly from
-	// the instance (not the InstanceSnapshot atomic pointer, which predates
-	// this feature) via RetrySnapshot's race-free copy.
-	rs := inst.RetrySnapshot()
-	protoSession.RetryAttempt = int32(rs.RetryAttempt)         //#nosec G115 -- retry attempt count, capped by policy
-	protoSession.RetryMaxAttempts = int32(rs.RetryMaxAttempts) //#nosec G115 -- retry attempt cap, always small
-	protoSession.LastFailureReason = rs.LastFailureReason
-	if !rs.NextRetryAt.IsZero() {
-		protoSession.NextRetryAt = timestamppb.New(rs.NextRetryAt)
-	}
-	if len(rs.RetryHistory) > 0 {
-		protoSession.RetryHistory = make([]*sessionv1.RetryAttemptRecord, len(rs.RetryHistory))
-		for i, rec := range rs.RetryHistory {
-			protoSession.RetryHistory[i] = &sessionv1.RetryAttemptRecord{
-				Attempt:   int32(rec.Attempt), //#nosec G115 -- retry attempt count, capped by policy
-				Reason:    rec.Reason,
-				Timestamp: timestamppb.New(rec.Timestamp),
-			}
-		}
-	}
+	applyRetryState(protoSession, inst)
 
-	// Convert artifact data if available
-	if snap.Artifacts != nil {
-		a := snap.Artifacts
-		protoSession.Artifacts = &sessionv1.SessionArtifacts{
-			PrUrls:        a.PRURLs,
-			CommitShas:    a.CommitSHAs,
-			ExternalUrls:  a.ExternalURLs,
-			LastScannedAt: timestamppb.New(a.LastScannedAt),
-		}
-	}
+	protoSession.Artifacts = artifactsToProto(snap.Artifacts, snap.HistoryFilePath != "", inst.SupportsTranscript)
 
-	// Convert git worktree data if available
-	wt, err := inst.GetGitWorktree()
-	if err == nil && wt != nil {
-		protoSession.GitWorktree = &sessionv1.GitWorktree{
-			RepoPath:      wt.GetRepoPath(),
-			WorktreePath:  wt.GetWorktreePath(),
-			BranchName:    wt.GetBranchName(),
-			BaseCommitSha: wt.GetBaseCommitSHA(),
-		}
-	}
-
-	// Convert diff stats if available
-	if inst.GetDiffStats() != nil {
-		stats := inst.GetDiffStats()
-		protoSession.DiffStats = &sessionv1.DiffStats{
-			Added:   int32(stats.Added),   //#nosec G115 -- diff line count, bounded well under int32 max
-			Removed: int32(stats.Removed), //#nosec G115 -- diff line count, bounded well under int32 max
-		}
-	}
-
-	// Cached "has commits ahead of base" signal (AC6) — see Instance.UpdateDiffStats.
-	protoSession.HasCommitsAhead = inst.GetHasCommitsAhead()
+	applyWorktreeAndDiff(protoSession, inst)
 
 	// Convert Claude session data if available
-	if inst.GetClaudeSession() != nil {
-		cs := inst.GetClaudeSession()
+	if cs := inst.GetClaudeSession(); cs != nil {
 		protoSession.ClaudeSession = &sessionv1.ClaudeSession{
 			SessionId:      cs.ConversationUUID,
 			ConversationId: cs.SquadSessionID,
@@ -224,8 +202,99 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 	// Exit reason — only meaningful when status == SESSION_STATUS_CRASHED.
 	protoSession.ExitReason = snap.ExitReason
 
+	applyBrowserStreamStates(protoSession, inst)
+
+	applyStatusDetection(protoSession, inst, snap)
+
+	// Hidden flag — system/background sessions excluded from default list/review queue.
+	protoSession.Hidden = snap.Hidden
+	protoSession.Pinned = snap.Pinned
+	protoSession.TerminalReadOnly, _ = terminalstate.TerminalInputBlock(snap)
+
+	// Workflow linkage, name, and archive state.
+	protoSession.WorkflowId = snap.WorkflowID
+	if snap.WorkflowID != "" && workflowNames != nil {
+		protoSession.WorkflowName = workflowNames[snap.WorkflowID]
+	}
+	if snap.ArchivedAt != nil {
+		protoSession.ArchivedAt = timestamppb.New(*snap.ArchivedAt)
+	}
+
+	// remote_name (field 76): host badge for a remote session (ssh-remote-workspaces
+	// Epic 6.2). Derived live from ExecutionTarget rather than a persisted field --
+	// see the proto field's doc comment for why (ExecutionTarget is `json:"-"`, not
+	// reconstructed across a restart). Empty (the zero value) for a LocalTarget.
+	if remoteTarget, ok := inst.GetExecutionTarget().(proccontract.RemoteExecutionTarget); ok {
+		protoSession.RemoteName = remoteTarget.Target().Name
+	}
+
+	// pi approval-extension health (pi-support Epic 4.2) — derived live at read
+	// time via the injected resolver, never persisted. Left at the zero value
+	// (PI_EXTENSION_HEALTH_UNSPECIFIED) when unwired (e.g. tests) or when the
+	// resolver itself determines this isn't a pi session / the flag is off.
+	if resolver := getPiExtensionHealthResolver(); resolver != nil {
+		protoSession.PiExtensionHealth = resolver(protoSession.Id, snap.Program)
+	}
+
+	applySessionGoal(protoSession, inst)
+
+	return protoSession
+}
+
+// applyRetryState copies the session-retry-backoff fields (76-80).
+func applyRetryState(protoSession *sessionv1.Session, inst *instance.Instance) {
+	// Retry state (session-retry-backoff), fields 76-80. Read directly from
+	// the instance (not the InstanceSnapshot atomic pointer, which predates
+	// this feature) via RetrySnapshot's race-free copy.
+	rs := inst.RetrySnapshot()
+	protoSession.RetryAttempt = int32(rs.RetryAttempt)         //#nosec G115 -- retry attempt count, capped by policy
+	protoSession.RetryMaxAttempts = int32(rs.RetryMaxAttempts) //#nosec G115 -- retry attempt cap, always small
+	protoSession.LastFailureReason = rs.LastFailureReason
+	if !rs.NextRetryAt.IsZero() {
+		protoSession.NextRetryAt = timestamppb.New(rs.NextRetryAt)
+	}
+	if len(rs.RetryHistory) > 0 {
+		protoSession.RetryHistory = make([]*sessionv1.RetryAttemptRecord, len(rs.RetryHistory))
+		for i, rec := range rs.RetryHistory {
+			protoSession.RetryHistory[i] = &sessionv1.RetryAttemptRecord{
+				Attempt:   int32(rec.Attempt), //#nosec G115 -- retry attempt count, capped by policy
+				Reason:    rec.Reason,
+				Timestamp: timestamppb.New(rec.Timestamp),
+			}
+		}
+	}
+}
+
+// applyWorktreeAndDiff copies git worktree, diff stats and the commits-ahead signal.
+func applyWorktreeAndDiff(protoSession *sessionv1.Session, inst *instance.Instance) {
+	// Convert git worktree data if available
+	wt, err := inst.GetGitWorktree()
+	if err == nil && wt != nil {
+		protoSession.GitWorktree = &sessionv1.GitWorktree{
+			RepoPath:      wt.GetRepoPath(),
+			WorktreePath:  wt.GetWorktreePath(),
+			BranchName:    wt.GetBranchName(),
+			BaseCommitSha: wt.GetBaseCommitSHA(),
+		}
+	}
+
+	// Convert diff stats if available
+	if inst.GetDiffStats() != nil {
+		stats := inst.GetDiffStats()
+		protoSession.DiffStats = &sessionv1.DiffStats{
+			Added:   int32(stats.Added),   //#nosec G115 -- diff line count, bounded well under int32 max
+			Removed: int32(stats.Removed), //#nosec G115 -- diff line count, bounded well under int32 max
+		}
+	}
+
+	// Cached "has commits ahead of base" signal (AC6) — see Instance.UpdateDiffStats.
+	protoSession.HasCommitsAhead = inst.GetHasCommitsAhead()
+}
+
+// applyBrowserStreamStates copies the VNC and CDP browser-streaming state.
+func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// VNC / browser-passthrough state.
-	if vncMgr := inst.VNCManager(); vncMgr != nil {
+	if vncMgr := inst.Display().VNCManager(); vncMgr != nil {
 		vncState := vncMgr.State()
 		protoSession.VncState = &sessionv1.VNCState{
 			Status:                mapVNCStatus(vncState.Status),
@@ -236,16 +305,19 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 	}
 
 	// CDP / browser-streaming state.
-	if cdpMgr := inst.CDPManager(); cdpMgr != nil {
+	if cdpMgr := inst.Display().CDPManager(); cdpMgr != nil {
 		cdpState := cdpMgr.State()
 		protoSession.CdpState = &sessionv1.CDPState{
 			Status: mapCDPStatus(cdpState.Status),
 		}
 	}
+}
 
+// applyStatusDetection copies SubStatus, DetectedStatus/Context, ContextHealth and SubagentCount.
+func applyStatusDetection(protoSession *sessionv1.Session, inst *instance.Instance, snap *domain.InstanceSnapshot) {
 	// Compute status info once for SubStatus + DetectedStatus + DetectedContext.
-	var statusInfo session.InstanceStatusInfo
-	if snap.Status == session.Active {
+	var statusInfo statusmgr.InstanceStatusInfo
+	if snap.Status == domain.Active {
 		if mgr := inst.GetStatusManager(); mgr != nil {
 			statusInfo = mgr.GetStatus(inst)
 		}
@@ -263,7 +335,7 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 
 	// ContextHealth / ContextHealthReason (fields 97–98): left UNSPECIFIED until a
 	// verdict with enough samples exists (e.g. never for non-Claude sessions).
-	if snap.ContextHealth.Level != tokens.HealthUnknown {
+	if snap.ContextHealth.Level != domain.HealthUnknown {
 		protoSession.ContextHealth = tokens.ContextHealthLevelToProto(snap.ContextHealth.Level)
 		protoSession.ContextHealthReason = snap.ContextHealth.Reason
 	}
@@ -273,39 +345,13 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 	// already 0 by construction when the controller is inactive or status isn't
 	// WaitingForAgent, so a guard here would be a no-op.
 	protoSession.SubagentCount = int32(statusInfo.SubagentCount) //#nosec G115 -- detector-derived count of a handful of shells/monitors, always small
+}
 
-	// Hidden flag — system/background sessions excluded from default list/review queue.
-	protoSession.Hidden = snap.Hidden
-	protoSession.Pinned = snap.Pinned
-
-	// Workflow linkage, name, and archive state.
-	protoSession.WorkflowId = snap.WorkflowID
-	if snap.WorkflowID != "" && workflowNames != nil {
-		protoSession.WorkflowName = workflowNames[snap.WorkflowID]
-	}
-	if snap.ArchivedAt != nil {
-		protoSession.ArchivedAt = timestamppb.New(*snap.ArchivedAt)
-	}
-
-	// remote_name (field 76): host badge for a remote session (ssh-remote-workspaces
-	// Epic 6.2). Derived live from ExecutionTarget rather than a persisted field --
-	// see the proto field's doc comment for why (ExecutionTarget is `json:"-"`, not
-	// reconstructed across a restart). Empty (the zero value) for a LocalTarget.
-	if remoteTarget, ok := inst.GetExecutionTarget().(session.RemoteExecutionTarget); ok {
-		protoSession.RemoteName = remoteTarget.Target().Name
-	}
-
-	// pi approval-extension health (pi-support Epic 4.2) — derived live at read
-	// time via the injected resolver, never persisted. Left at the zero value
-	// (PI_EXTENSION_HEALTH_UNSPECIFIED) when unwired (e.g. tests) or when the
-	// resolver itself determines this isn't a pi session / the flag is off.
-	if resolver := getPiExtensionHealthResolver(); resolver != nil {
-		protoSession.PiExtensionHealth = resolver(protoSession.Id, snap.Program)
-	}
-
+// applySessionGoal copies the goal summary set via the set_session_goal MCP tool.
+func applySessionGoal(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// Session goal summary — populated when a goal has been set via set_session_goal MCP tool.
-	if g := inst.GetSessionGoal(); g != nil {
-		tasksJSON, _ := session.EncodeTasks(g.Tasks) // empty string on error is safe
+	if g := inst.Goal().Get(); g != nil {
+		tasksJSON, _ := sessiongoal.EncodeTasks(g.Tasks) // empty string on error is safe
 		protoSession.Goal = &sessionv1.SessionGoalSummary{
 			GoalText:   g.Goal,
 			Status:     g.Status,
@@ -315,8 +361,6 @@ func InstanceToProto(inst *session.Instance, workflowNames map[string]string) *s
 			UpdatedAt:  timestamppb.New(g.UpdatedAt),
 		}
 	}
-
-	return protoSession
 }
 
 // mapVNCStatus converts a vnc.VNCStatus to the proto VNCStatus enum.
@@ -356,8 +400,8 @@ func mapCDPStatus(status cdp.CDPStatus) sessionv1.CDPStatus {
 // toProtoSubStatusFromInfo derives the SubStatus proto enum from pre-computed status info.
 // Returns SUB_STATUS_UNSPECIFIED for non-Active sessions or when no detection data is available.
 // Rate limit state takes precedence over ClaudeController-detected sub-status.
-func toProtoSubStatusFromInfo(basicStatus session.Status, rateLimitState int, info session.InstanceStatusInfo) sessionv1.SubStatus {
-	if basicStatus != session.Active {
+func toProtoSubStatusFromInfo(basicStatus domain.Status, rateLimitState int, info statusmgr.InstanceStatusInfo) sessionv1.SubStatus {
+	if basicStatus != domain.Active {
 		return sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED
 	}
 	// Rate limit state takes precedence.
@@ -417,25 +461,25 @@ func rateLimitStateToProto(state ratelimit.RateLimitState) sessionv1.RateLimitSt
 // comment for why this is enforced at the code level here rather than via the
 // linter, which is deliberately disabled repo-wide for iota-typed switches with
 // intentional default arms).
-func StatusToProto(status session.Status) (sessionv1.SessionStatus, error) {
+func StatusToProto(status domain.Status) (sessionv1.SessionStatus, error) {
 	switch status {
-	case session.Active:
+	case domain.Active:
 		return sessionv1.SessionStatus_SESSION_STATUS_ACTIVE, nil // wire value 1 (same as legacy RUNNING)
-	case session.Paused:
+	case domain.Paused:
 		return sessionv1.SessionStatus_SESSION_STATUS_PAUSED, nil
-	case session.Creating:
+	case domain.Creating:
 		return sessionv1.SessionStatus_SESSION_STATUS_CREATING, nil
-	case session.Stopped:
+	case domain.Stopped:
 		return sessionv1.SessionStatus_SESSION_STATUS_STOPPED, nil
-	case session.Hibernated:
+	case domain.Hibernated:
 		return sessionv1.SessionStatus_SESSION_STATUS_HIBERNATED, nil
-	case session.Restoring:
+	case domain.Restoring:
 		return sessionv1.SessionStatus_SESSION_STATUS_RESTORING, nil
-	case session.Crashed:
+	case domain.Crashed:
 		return sessionv1.SessionStatus_SESSION_STATUS_CRASHED, nil
-	case session.PermanentlyFailed:
+	case domain.PermanentlyFailed:
 		return sessionv1.SessionStatus_SESSION_STATUS_PERMANENTLY_FAILED, nil
-	case session.Failed:
+	case domain.Failed:
 		return sessionv1.SessionStatus_SESSION_STATUS_FAILED, nil
 	default:
 		return sessionv1.SessionStatus_SESSION_STATUS_UNSPECIFIED, fmt.Errorf("adapters.StatusToProto: unrecognized session.Status %d", int(status))
@@ -447,7 +491,7 @@ func StatusToProto(status session.Status) (sessionv1.SessionStatus, error) {
 // (it should never happen — every session.Status value is handled above) and
 // mapped to UNSPECIFIED rather than propagated, matching this wrapper's
 // original no-error contract.
-func statusToProto(status session.Status) sessionv1.SessionStatus {
+func statusToProto(status domain.Status) sessionv1.SessionStatus {
 	proto, err := StatusToProto(status)
 	if err != nil {
 		log.Error("statusToProto: unrecognized session.Status", "status", int(status), "err", err)
@@ -482,13 +526,13 @@ func StatusStringToProto(status string) sessionv1.SessionStatus {
 }
 
 // sessionTypeToProto converts session.SessionType to proto SessionType enum.
-func sessionTypeToProto(sessionType session.SessionType) sessionv1.SessionType {
+func sessionTypeToProto(sessionType domain.SessionType) sessionv1.SessionType {
 	switch sessionType {
-	case session.SessionTypeDirectory:
+	case domain.SessionTypeDirectory:
 		return sessionv1.SessionType_SESSION_TYPE_DIRECTORY
-	case session.SessionTypeNewWorktree:
+	case domain.SessionTypeNewWorktree:
 		return sessionv1.SessionType_SESSION_TYPE_NEW_WORKTREE
-	case session.SessionTypeExistingWorktree:
+	case domain.SessionTypeExistingWorktree:
 		return sessionv1.SessionType_SESSION_TYPE_EXISTING_WORKTREE
 	default:
 		return sessionv1.SessionType_SESSION_TYPE_UNSPECIFIED
@@ -496,15 +540,15 @@ func sessionTypeToProto(sessionType session.SessionType) sessionv1.SessionType {
 }
 
 // reviveOutcomeToProto converts session.ReviveOutcome to the proto ReviveOutcome enum.
-func reviveOutcomeToProto(outcome session.ReviveOutcome) sessionv1.ReviveOutcome {
+func reviveOutcomeToProto(outcome domain.ReviveOutcome) sessionv1.ReviveOutcome {
 	switch outcome {
-	case session.ReviveOutcomeResumeLive:
+	case domain.ReviveOutcomeResumeLive:
 		return sessionv1.ReviveOutcome_REVIVE_OUTCOME_RESUME_LIVE
-	case session.ReviveOutcomeResumeRecovered:
+	case domain.ReviveOutcomeResumeRecovered:
 		return sessionv1.ReviveOutcome_REVIVE_OUTCOME_RESUME_RECOVERED
-	case session.ReviveOutcomeFreshExpected:
+	case domain.ReviveOutcomeFreshExpected:
 		return sessionv1.ReviveOutcome_REVIVE_OUTCOME_FRESH_EXPECTED
-	case session.ReviveOutcomeFreshLostHistory:
+	case domain.ReviveOutcomeFreshLostHistory:
 		return sessionv1.ReviveOutcome_REVIVE_OUTCOME_FRESH_LOST_HISTORY
 	default:
 		return sessionv1.ReviveOutcome_REVIVE_OUTCOME_UNSPECIFIED
@@ -514,45 +558,45 @@ func reviveOutcomeToProto(outcome session.ReviveOutcome) sessionv1.ReviveOutcome
 // ProtoToStatus converts proto SessionStatus enum to session.Status.
 // Legacy wire values from older clients (READY=2, NEEDS_APPROVAL=5, LOADING=3) are
 // mapped to the appropriate new lifecycle states.
-func ProtoToStatus(status sessionv1.SessionStatus) session.Status {
+func ProtoToStatus(status sessionv1.SessionStatus) domain.Status {
 	switch status {
 	case sessionv1.SessionStatus_SESSION_STATUS_ACTIVE:
 		// Also handles RUNNING(1) which shares the same integer wire value.
-		return session.Active
+		return domain.Active
 	case 2: // SESSION_STATUS_READY — deprecated legacy wire value → Active
-		return session.Active
+		return domain.Active
 	case 5: // SESSION_STATUS_NEEDS_APPROVAL — deprecated legacy wire value → Active (sub-status only now)
-		return session.Active
+		return domain.Active
 	case 3: // SESSION_STATUS_LOADING — deprecated legacy wire value → Creating
-		return session.Creating
+		return domain.Creating
 	case sessionv1.SessionStatus_SESSION_STATUS_CREATING:
-		return session.Creating
+		return domain.Creating
 	case sessionv1.SessionStatus_SESSION_STATUS_PAUSED:
-		return session.Paused
+		return domain.Paused
 	case sessionv1.SessionStatus_SESSION_STATUS_STOPPED:
-		return session.Stopped
+		return domain.Stopped
 	case sessionv1.SessionStatus_SESSION_STATUS_HIBERNATED:
-		return session.Hibernated
+		return domain.Hibernated
 	case sessionv1.SessionStatus_SESSION_STATUS_RESTORING:
-		return session.Restoring
+		return domain.Restoring
 	case sessionv1.SessionStatus_SESSION_STATUS_CRASHED:
 		// Collateral fix: this case was missing before session-retry-backoff
 		// touched this switch — a round-tripped CRASHED session silently fell
 		// to the default: below and reopened as Creating.
-		return session.Crashed
+		return domain.Crashed
 	case sessionv1.SessionStatus_SESSION_STATUS_PERMANENTLY_FAILED:
-		return session.PermanentlyFailed
+		return domain.PermanentlyFailed
 	default:
-		return session.Creating // Default to Creating for unknown statuses
+		return domain.Creating // Default to Creating for unknown statuses
 	}
 }
 
 // instanceTypeToProto converts session.InstanceType to proto InstanceType enum.
-func instanceTypeToProto(instanceType session.InstanceType) sessionv1.InstanceType {
+func instanceTypeToProto(instanceType domain.InstanceType) sessionv1.InstanceType {
 	switch instanceType {
-	case session.InstanceTypeManaged:
+	case domain.InstanceTypeManaged:
 		return sessionv1.InstanceType_INSTANCE_TYPE_MANAGED
-	case session.InstanceTypeExternal:
+	case domain.InstanceTypeExternal:
 		return sessionv1.InstanceType_INSTANCE_TYPE_EXTERNAL
 	default:
 		return sessionv1.InstanceType_INSTANCE_TYPE_UNSPECIFIED
@@ -560,7 +604,7 @@ func instanceTypeToProto(instanceType session.InstanceType) sessionv1.InstanceTy
 }
 
 // checksToProto converts the itemized GitHub statusCheckRollup into proto GithubCheckItem messages.
-func checksToProto(checks []github.CheckItem) []*sessionv1.GithubCheckItem {
+func checksToProto(checks []domain.GitHubCheckItem) []*sessionv1.GithubCheckItem {
 	out := make([]*sessionv1.GithubCheckItem, len(checks))
 	for i, c := range checks {
 		out[i] = &sessionv1.GithubCheckItem{Name: c.Name, Context: c.Context, State: c.State, Status: c.Status, Conclusion: c.Conclusion}
@@ -569,7 +613,7 @@ func checksToProto(checks []github.CheckItem) []*sessionv1.GithubCheckItem {
 }
 
 // reviewFeedbackToProto converts the itemized GitHub PR review list into proto GithubReviewFeedback messages.
-func reviewFeedbackToProto(reviews []github.ReviewItem) []*sessionv1.GithubReviewFeedback {
+func reviewFeedbackToProto(reviews []domain.GitHubReviewItem) []*sessionv1.GithubReviewFeedback {
 	out := make([]*sessionv1.GithubReviewFeedback, len(reviews))
 	for i, r := range reviews {
 		out[i] = &sessionv1.GithubReviewFeedback{Author: r.Author, State: r.State, Body: r.Body}
@@ -578,7 +622,7 @@ func reviewFeedbackToProto(reviews []github.ReviewItem) []*sessionv1.GithubRevie
 }
 
 // externalMetadataToProto converts session.ExternalInstanceMetadata to proto ExternalInstanceMetadata.
-func externalMetadataToProto(metadata *session.ExternalInstanceMetadata) *sessionv1.ExternalInstanceMetadata {
+func externalMetadataToProto(metadata *domain.ExternalInstanceMetadata) *sessionv1.ExternalInstanceMetadata {
 	if metadata == nil {
 		return nil
 	}

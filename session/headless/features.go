@@ -49,7 +49,7 @@ const (
 )
 
 // AllowedFeatureKeys is the set of feature keys accepted by the MCP-exposed RunHeadlessCall path
-// (server/services/headless_service.go). FeatureKeyTriage is intentionally excluded — triage calls
+// (server/services/backlogmisc/headless_service.go). FeatureKeyTriage is intentionally excluded — triage calls
 // go through BacklogService.TriggerTriage → Pool.CallBlocking directly, bypassing the
 // MCP gate. This prevents triage from being triggered via the public headless API.
 var AllowedFeatureKeys = map[FeatureKey]bool{
@@ -226,7 +226,7 @@ const CodebaseReadAllowedTools = "Read,Grep,Glob"
 // whatever text was last written and exits, discarding any subagent that reports
 // running "in the background" rather than actually blocking the call until done.
 // This paragraph is deliberately in the shared system prompt (not only the
-// sdd-mode-specific TriagePromptTemplate in pipeline_mode_seed.go) so the same
+// sdd-mode-specific TriagePromptTemplate in pipelinemode/pipeline_mode_seed.go) so the same
 // guard applies to every pipeline mode's triage content, not just "sdd" — see that
 // file's sddTriagePromptTemplate for the mode-specific reinforcement of the same
 // rule.
@@ -407,7 +407,7 @@ Always end your output with a '## Active Task' heading naming the concrete next 
 // session package's ClaudeConversationMessage type here: session already
 // imports session/headless (e.g. session/backlog_lifecycle.go), so the
 // reverse import would be a cycle. Callers in package session pass in their
-// session.TranscriptWindow's Head/Middle/Tail slices converted to this
+// summaries.TranscriptWindow's Head/Middle/Tail slices converted to this
 // structurally-equivalent (Role, Content) shape.
 type HandoffTranscriptMessage struct {
 	Role    string
@@ -442,7 +442,7 @@ func renderHandoffMessages(messages []HandoffTranscriptMessage, placeholder stri
 // Tail-derived "## Active Task" section is still needed either way.
 //
 // Takes head/middle/tail as []HandoffTranscriptMessage rather than a
-// session.TranscriptWindow: see HandoffTranscriptMessage's doc comment for
+// summaries.TranscriptWindow: see HandoffTranscriptMessage's doc comment for
 // why (import cycle — session already imports session/headless).
 //
 // The returned string always begins with referenceOnlyPrefix, verbatim, so a

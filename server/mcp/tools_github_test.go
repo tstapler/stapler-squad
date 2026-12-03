@@ -11,25 +11,20 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	gh "github.com/tstapler/stapler-squad/github"
-	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/testutil/wait"
 	"github.com/zalando/go-keyring"
+
+	gh "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
-// resetGhBaseURL is defined once for the package in tools_backlog_test.go
+// mcptest.ResetGhBaseURL is defined once for the package in tools_backlog_test.go
 // (it overrides githubpkg.GhBaseURL — same package as gh here, aliased
 // differently per file) and reused here rather than redeclared.
-
-// mustRepoRef builds a github.com gh.RepoRef for owner/repo, failing the
-// test immediately on the (owner=="" || repo=="") construction error rather
-// than threading that impossible-in-practice error through every call site.
-func mustRepoRef(t *testing.T, owner, repo string) gh.RepoRef {
-	t.Helper()
-	ref, err := gh.NewRepoRef(owner, repo)
-	require.NoError(t, err)
-	return ref
-}
 
 // --- NewPRVerification (gap: plan.md Task 2.1 describes this behavior but
 // names no dedicated test for it — see validation.md) ---
@@ -41,7 +36,7 @@ func mustRepoRef(t *testing.T, owner, repo string) gh.RepoRef {
 // construction passes through unchanged.
 func TestNewPRVerification_should_ForceMatchedFalse_When_MatchedTrueButNotExists(t *testing.T) {
 	t.Run("illegal construction is coerced", func(t *testing.T) {
-		v := NewPRVerification(false, true, "some-branch", gh.PRStateOpen, "tstapler")
+		v := mcpkit.NewPRVerification(false, true, "some-branch", gh.PRStateOpen, "tstapler")
 		assert.False(t, v.Exists)
 		assert.False(t, v.Matched, "matched must be forced to false when exists=false")
 		// Non-invariant fields are carried through unvalidated.
@@ -51,7 +46,7 @@ func TestNewPRVerification_should_ForceMatchedFalse_When_MatchedTrueButNotExists
 	})
 
 	t.Run("legal construction passes through unchanged", func(t *testing.T) {
-		v := NewPRVerification(true, true, "some-branch", gh.PRStateMerged, "tstapler")
+		v := mcpkit.NewPRVerification(true, true, "some-branch", gh.PRStateMerged, "tstapler")
 		assert.True(t, v.Exists)
 		assert.True(t, v.Matched)
 		assert.Equal(t, "some-branch", v.ActualHeadBranch)
@@ -60,7 +55,7 @@ func TestNewPRVerification_should_ForceMatchedFalse_When_MatchedTrueButNotExists
 	})
 
 	t.Run("exists=true, matched=false is legal (the fallback-branch case) and passes through", func(t *testing.T) {
-		v := NewPRVerification(true, false, "feature/y", gh.PRStateOpen, "tstapler")
+		v := mcpkit.NewPRVerification(true, false, "feature/y", gh.PRStateOpen, "tstapler")
 		assert.True(t, v.Exists)
 		assert.False(t, v.Matched)
 	})
@@ -100,10 +95,10 @@ func TestVerifyPRMatchesBranch_should_ReturnMatchedTrue_When_HeadBranchEqualsExp
 		_ = json.NewEncoder(w).Encode(body)
 	}))
 	defer ts.Close()
-	defer resetGhBaseURL(ts)()
+	defer mcptest.ResetGhBaseURL(ts)()
 	t.Setenv("GITHUB_TOKEN", "fake-token")
 
-	v, err := VerifyPRMatchesBranch(context.Background(), mustRepoRef(t, "tstapler", "stapler-squad"), 326, "feature/ci-status-diff-viewer")
+	v, err := mcpkit.VerifyPRMatchesBranch(context.Background(), mcptest.HTTPGitHub{}, mcptest.MustRepoRef(t, "tstapler", "stapler-squad"), 326, "feature/ci-status-diff-viewer")
 	require.NoError(t, err)
 	assert.True(t, v.Exists)
 	assert.True(t, v.Matched)
@@ -121,12 +116,12 @@ func TestVerifyPRMatchesBranch_should_ReturnError_When_GetPRByNumberFails(t *tes
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer ts.Close()
-	defer resetGhBaseURL(ts)()
+	defer mcptest.ResetGhBaseURL(ts)()
 	t.Setenv("GITHUB_TOKEN", "fake-token")
 
-	v, err := VerifyPRMatchesBranch(context.Background(), mustRepoRef(t, "tstapler", "stapler-squad"), 326, "feature/ci-status-diff-viewer")
+	v, err := mcpkit.VerifyPRMatchesBranch(context.Background(), mcptest.HTTPGitHub{}, mcptest.MustRepoRef(t, "tstapler", "stapler-squad"), 326, "feature/ci-status-diff-viewer")
 	require.Error(t, err)
-	assert.Equal(t, PRVerification{}, v)
+	assert.Equal(t, mcpkit.PRVerification{}, v)
 }
 
 // --- create_session_for_pr existing-session short-circuit (async-session-
@@ -186,7 +181,7 @@ func seedUserPRCacheWithOnePR(t *testing.T, owner, repo string, prNumber int, br
 		}
 	}))
 	t.Cleanup(ts.Close)
-	t.Cleanup(resetGhBaseURL(ts))
+	t.Cleanup(mcptest.ResetGhBaseURL(ts))
 	t.Setenv("GITHUB_TOKEN", "fake-token")
 
 	// Start (not a bare Refresh off an unstarted cache -- c.ctx is nil until
@@ -236,12 +231,12 @@ func TestCreateSessionForPR_should_ReturnExistingSession_When_PRAlreadyHasOne(t 
 	)
 	cache := seedUserPRCacheWithOnePR(t, owner, repo, prNumber, branch, sessionTitle)
 
-	store := &stubStore{instances: []*session.Instance{
-		{Title: sessionTitle, Path: t.TempDir(), Status: session.Active, Program: "claude"},
+	store := &mcptest.StubStore{Instances: []*instance.Instance{
+		instance.NewWithData(fields.Data{Title: sessionTitle, Path: t.TempDir(), Status: domain.Active, Program: "claude"}),
 	}}
 	ghHandlers := &githubHandlers{cache: cache, store: store, svc: nil}
 
-	res, err := ghHandlers.createSessionForPR(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := ghHandlers.createSessionForPR(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"owner":     owner,
 		"repo":      repo,
 		"branch":    branch,
@@ -249,7 +244,7 @@ func TestCreateSessionForPR_should_ReturnExistingSession_When_PRAlreadyHasOne(t 
 	}))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected the short-circuit's success result, got: %+v", m)
 	sessionField, ok := m["session"].(map[string]interface{})
 	require.True(t, ok, "expected a session in the short-circuit result")
@@ -281,7 +276,7 @@ func createSessionForPRArgs(t *testing.T, title string, prNumber int, extra map[
 		"repo":      "stapler-squad",
 		"branch":    fmt.Sprintf("feature/program-test-%d", prNumber),
 		"pr_number": float64(prNumber),
-		"path":      initGitRepo(t),
+		"path":      mcptest.InitGitRepo(t),
 		"title":     title,
 	}
 	for k, v := range extra {
@@ -294,19 +289,18 @@ func createSessionForPRArgs(t *testing.T, title string, prNumber int, extra map[
 // pins AC2: create_session_for_pr must accept a custom program, for parity
 // with create_session's identical AC1 coverage.
 func TestCreateSessionForPR_should_AcceptCustomProgram_When_RegisteredViaUpsertProgramConfig(t *testing.T) {
-	resetCreateSessionLimiterForTest(t)
 	ghHandlers := newProgramTestGithubHandlers(t)
 	upsertTestCustomProgram(t, ghHandlers.svc)
 
-	res, err := ghHandlers.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "program-pr-test-custom", 101, map[string]interface{}{
+	res, err := ghHandlers.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "program-pr-test-custom", 101, map[string]interface{}{
 		"program": testCustomProgramID,
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() {
-		destroyMCPCreatedSession(t, &lifecycleHandlers{svc: ghHandlers.svc}, m["session"].(map[string]interface{})["id"].(string))
+		destroyMCPCreatedSession(t, ghHandlers.svc, m["session"].(map[string]interface{})["id"].(string))
 	})
 	assert.Empty(t, m["program_warning"])
 }
@@ -314,18 +308,17 @@ func TestCreateSessionForPR_should_AcceptCustomProgram_When_RegisteredViaUpsertP
 // TestCreateSessionForPR_should_AcceptAiderUnchanged_When_ProgramIsExplicitlyAider
 // is AC3's parity regression pin for create_session_for_pr.
 func TestCreateSessionForPR_should_AcceptAiderUnchanged_When_ProgramIsExplicitlyAider(t *testing.T) {
-	resetCreateSessionLimiterForTest(t)
 	ghHandlers := newProgramTestGithubHandlers(t)
 
-	res, err := ghHandlers.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "program-pr-test-aider", 102, map[string]interface{}{
+	res, err := ghHandlers.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "program-pr-test-aider", 102, map[string]interface{}{
 		"program": "aider",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() {
-		destroyMCPCreatedSession(t, &lifecycleHandlers{svc: ghHandlers.svc}, m["session"].(map[string]interface{})["id"].(string))
+		destroyMCPCreatedSession(t, ghHandlers.svc, m["session"].(map[string]interface{})["id"].(string))
 	})
 	assert.Empty(t, m["program_warning"])
 }
@@ -333,16 +326,15 @@ func TestCreateSessionForPR_should_AcceptAiderUnchanged_When_ProgramIsExplicitly
 // TestCreateSessionForPR_should_DefaultToClaudeProgram_When_ProgramOmitted
 // pins AC3's default-unchanged claim, parity with create_session.
 func TestCreateSessionForPR_should_DefaultToClaudeProgram_When_ProgramOmitted(t *testing.T) {
-	resetCreateSessionLimiterForTest(t)
 	ghHandlers := newProgramTestGithubHandlers(t)
 
-	res, err := ghHandlers.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "program-pr-test-default", 103, nil)))
+	res, err := ghHandlers.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "program-pr-test-default", 103, nil)))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() {
-		destroyMCPCreatedSession(t, &lifecycleHandlers{svc: ghHandlers.svc}, m["session"].(map[string]interface{})["id"].(string))
+		destroyMCPCreatedSession(t, ghHandlers.svc, m["session"].(map[string]interface{})["id"].(string))
 	})
 	assert.Empty(t, m["program_warning"], "the default program must never itself warn")
 }
@@ -350,18 +342,17 @@ func TestCreateSessionForPR_should_DefaultToClaudeProgram_When_ProgramOmitted(t 
 // TestCreateSessionForPR_should_SetProgramWarning_When_ProgramNotInKnownList
 // pins AC4's non-fatal-warning mechanism, parity with create_session.
 func TestCreateSessionForPR_should_SetProgramWarning_When_ProgramNotInKnownList(t *testing.T) {
-	resetCreateSessionLimiterForTest(t)
 	ghHandlers := newProgramTestGithubHandlers(t)
 
-	res, err := ghHandlers.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "program-pr-test-typo", 104, map[string]interface{}{
+	res, err := ghHandlers.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "program-pr-test-typo", 104, map[string]interface{}{
 		"program": "clade",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "an unrecognized program must warn, not reject, got: %+v", m)
 	t.Cleanup(func() {
-		destroyMCPCreatedSession(t, &lifecycleHandlers{svc: ghHandlers.svc}, m["session"].(map[string]interface{})["id"].(string))
+		destroyMCPCreatedSession(t, ghHandlers.svc, m["session"].(map[string]interface{})["id"].(string))
 	})
 	warning, _ := m["program_warning"].(string)
 	assert.Contains(t, warning, "clade")

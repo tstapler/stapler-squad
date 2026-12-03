@@ -1,0 +1,100 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "backlogstore",
+    srcs = [
+        "ac_audit.go",
+        "ac_criterion_writers.go",
+        "activity_note.go",
+        "backfill.go",
+        "chain_fire.go",
+        "dependency_queries.go",
+        "dependency_writers.go",
+        "diagnose.go",
+        "guidance_port.go",
+        "hooks.go",
+        "integration_attribution.go",
+        "integration_child_writer.go",
+        "item_delete.go",
+        "item_queries.go",
+        "item_reads_guidance.go",
+        "item_session_progress.go",
+        "item_session_queries.go",
+        "item_session_updates.go",
+        "item_session_writers.go",
+        "item_update.go",
+        "lookup.go",
+        "mappers.go",
+        "nil_if_empty.go",
+        "progress_notes.go",
+        "publish.go",
+        "source_filter.go",
+        "sources.go",
+        "status_event.go",
+        "status_writers.go",
+        "store.go",
+        "stuck_queries.go",
+        "stuck_writers.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/backlogstore",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//log",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/markerstore",
+        "//tools/bzl/ent",
+        "//tools/bzl/ent:acauditevent",
+        "//tools/bzl/ent:backlogactivitynote",
+        "//tools/bzl/ent:backlogitem",
+        "//tools/bzl/ent:backlogitemdependency",
+        "//tools/bzl/ent:backlogprogressnote",
+        "//tools/bzl/ent:backlogstage",
+        "//tools/bzl/ent:backlogstatusevent",
+        "//tools/bzl/ent:backlogstuckstate",
+        "//tools/bzl/ent:itemsession",
+        "//tools/bzl/ent:itemsource",
+        "//tools/bzl/ent:predicate",
+        "//tools/bzl/ent:reviewverdict",
+        "//tools/bzl/ent:session",
+        "//tools/bzl/ent:sourcesyncevent",
+        "//tools/bzl/ent:stagetransition",
+        "@com_github_gofrs_flock//:flock",
+        "@com_github_google_uuid//:uuid",
+        "@io_entgo_ent//dialect/sql",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":backlogstore",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "backlogstore_test",
+    srcs = [
+        "activity_note_test.go",
+        "backfill_test.go",
+        "hooks_test.go",
+    ],
+    embed = [":backlogstore"],
+    deps = [
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//tools/bzl/ent",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by session's legacy item-PR reader scan and server/services' workflow-bypass scanners.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

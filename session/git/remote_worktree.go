@@ -54,7 +54,7 @@ func WithRemoteHost(host string) RemoteWorktreeOption {
 }
 
 // NewRemoteWorktreeOps constructs a RemoteWorktreeOps that runs every command
-// through runner (a *tmux.SSHRunner in production, tmux.LocalRunner{} or a
+// through runner (a *sshtransport.SSHRunner in production, tmux.LocalRunner{} or a
 // test spy in tests). Git operations go through the backend (WithGitBackend);
 // non-git commands (test -d, the sh -c init script) use runner directly.
 func NewRemoteWorktreeOps(runner tmux.CommandRunner, opts ...RemoteWorktreeOption) *RemoteWorktreeOps {
@@ -154,7 +154,7 @@ func (r *RemoteWorktreeOps) RemoveWorktree(ctx context.Context, w RemoteWorktree
 
 // InitializeProjectDirectory mirrors session.SessionTypeNewProject's local
 // init flow (InitializeProjectDirectory in util.go, driven by
-// session/instance_worktree.go's setupFirstTimeWorktree) on a remote host: a
+// session/gitwt's Provision) on a remote host: a
 // no-op if projectPath is already a git repo, otherwise create the directory,
 // `git init`, and make an initial commit (git worktrees need at least one commit
 // to exist before a worktree can be added against them).
@@ -196,7 +196,7 @@ func (r *RemoteWorktreeOps) InitializeProjectDirectory(ctx context.Context, proj
 	// (`[ -e .git ]` above already prevents the normal re-run case) — mirrors
 	// createInitialCommit's repoHasAnyRef guard in util.go.
 	script := fmt.Sprintf(`set -e
-export LC_ALL=C GIT_TERMINAL_PROMPT=0
+export %[2]s
 mkdir -p %[1]s
 cd %[1]s
 if [ -e .git ]; then
@@ -211,7 +211,7 @@ printf '%%s' '# Project gitignore
 ' > .gitignore
 git add .gitignore
 git -c user.name='Stapler Squad' -c user.email='stapler-squad@localhost' commit -m 'Initial commit'
-`, posixShellQuote(projectPath))
+`, posixShellQuote(projectPath), requiredGitEnvExports())
 
 	if out, err := r.runner.Run(ctx, "", "sh", "-c", script); err != nil {
 		return fmt.Errorf("remote project init failed at %s: %s (%w)", projectPath, bytesToTrimmedString(out), err)
@@ -219,12 +219,23 @@ git -c user.name='Stapler Squad' -c user.email='stapler-squad@localhost' commit 
 	return nil
 }
 
+// requiredGitEnvExports renders backend.RequiredGitEnv as quoted arguments for `export`, because an
+// SSH session cannot carry the environment a local git process gets.
+func requiredGitEnvExports() string {
+	env := backend.RequiredGitEnv()
+	quoted := make([]string, len(env))
+	for i, kv := range env {
+		quoted[i] = posixShellQuote(kv)
+	}
+	return strings.Join(quoted, " ")
+}
+
 // posixShellQuote POSIX-single-quotes s so it survives the remote `sh -c` this
 // file builds unmodified regardless of embedded spaces or shell metacharacters
 // (a project path is not attacker-controlled in practice, but quoting it
 // defensively costs nothing and avoids depending on that assumption staying
 // true). Deliberately package-local rather than reusing session/tmux's
-// unexported shellQuote in ssh_runner.go, which this package cannot import
+// unexported shellQuote in session/sshtransport/ssh_runner.go, which this package cannot import
 // (unexported, different package) — same escaping strategy (close quote,
 // literal quote, reopen quote), independently duplicated because it is a
 // three-line pure function, not worth promoting to a shared export for one

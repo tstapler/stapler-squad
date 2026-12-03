@@ -7,14 +7,25 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+
+	"entgo.io/ent"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // testDBCounter guarantees each createTestStorage call gets a uniquely-named
@@ -64,7 +75,7 @@ func TestCreateTestStorage_SecondConnectionSeesSameData(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	er := storage.repo
+	er := storage.Repo
 
 	// newTestInstance alone (bare directory-mode, no gitManager.worktree) never
 	// produces a worktrees table row -- SaveInstances only persists a worktree
@@ -74,12 +85,12 @@ func TestCreateTestStorage_SecondConnectionSeesSameData(t *testing.T) {
 	// disk, since it returns non-nil whenever any of repoPath/worktreePath/
 	// branchName is non-empty.
 	inst := newTestInstance("shared-cache-visibility-test")
-	inst.gitManager.worktree = git.NewGitWorktreeFromStorage(
+	inst.GitManager().Worktree = git.NewGitWorktreeFromStorage(
 		"/tmp/test", "/tmp/test", "shared-cache-visibility-test", "placeholder-branch",
 		"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-	require.NoError(t, storage.SaveInstances([]*Instance{inst}))
+	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
-	db, err := sql.Open("sqlite", er.dbPath)
+	db, err := sql.Open("sqlite", er.DbPath)
 	require.NoError(t, err)
 	defer db.Close()
 
@@ -98,18 +109,18 @@ func TestStorage_UUID_PersistedThroughAddAndLoad(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "uuid-roundtrip",
 		UUID:      "my-stable-uuid",
 		Path:      "/tmp/test",
-		Status:    Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	// Paused sets started=true internally, which is required for SaveInstances.
 	// We use the same fast-path that FromInstanceData takes.
-	inst.started.Store(true)
+	inst.MarkStarted()
 
 	require.NoError(t, storage.AddInstance(inst))
 
@@ -132,16 +143,16 @@ func TestStorage_Backend_PersistedThroughAddAndLoad(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "backend-roundtrip",
 		Path:      "/tmp/test",
-		Status:    Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-		Backend:   BackendTymux,
-	}
-	inst.started.Store(true)
+		Backend:   domain.BackendTymux,
+	})
+	inst.MarkStarted()
 
 	require.NoError(t, storage.AddInstance(inst))
 
@@ -149,7 +160,7 @@ func TestStorage_Backend_PersistedThroughAddAndLoad(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, loaded, 1)
 
-	assert.Equal(t, BackendTymux, loaded[0].Backend,
+	assert.Equal(t, domain.BackendTymux, loaded[0].Backend,
 		"Backend must survive AddInstance → LoadInstances round-trip through the ent repository")
 }
 
@@ -160,16 +171,16 @@ func TestStorage_UUID_StableAcrossMultipleLoads(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "multi-load",
 		UUID:      "consistent-uuid",
 		Path:      "/tmp/test",
-		Status:    Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
-	inst.started.Store(true)
+	})
+	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 
 	first, err := storage.LoadInstances()
@@ -195,16 +206,16 @@ func TestStorage_UUID_MigrationAssignsAndPersists(t *testing.T) {
 	defer cleanup()
 
 	// Insert a legacy session with no UUID (simulating pre-UUID schema data).
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "legacy-no-uuid",
 		UUID:      "", // explicitly empty — legacy session
 		Path:      "/tmp/test",
-		Status:    Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
-	inst.started.Store(true)
+	})
+	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 
 	// First load: migration assigns a new UUID.
@@ -232,18 +243,18 @@ func TestStorage_UUID_MigrationAssignsAndPersists(t *testing.T) {
 // This is the specific lookup that was failing with "session not found" after restart.
 func TestReviewQueuePoller_FindInstanceByUUID(t *testing.T) {
 	t.Parallel()
-	queue := NewReviewQueue()
-	statusMgr := NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusMgr, nil)
 
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "my-session-title",
 		UUID:    "test-uuid-lookup",
-		Status:  Paused,
+		Status:  domain.Paused,
 		Program: "claude",
-	}
-	inst.started.Store(true)
-	poller.SetInstances([]*Instance{inst})
+	})
+	inst.MarkStarted()
+	poller.SetInstances([]*instance.Instance{inst})
 
 	found := poller.FindInstance("test-uuid-lookup")
 	require.NotNil(t, found, "FindInstance must find session by UUID")
@@ -255,26 +266,26 @@ func TestReviewQueuePoller_FindInstanceByUUID(t *testing.T) {
 // pre-existing instances.
 func TestReviewQueuePoller_AddInstanceByUUID(t *testing.T) {
 	t.Parallel()
-	queue := NewReviewQueue()
-	statusMgr := NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePoller(queue, statusMgr, nil)
 
-	existing := &Instance{
+	existing := instance.NewWithData(fields.Data{
 		Title:   "existing-session",
 		UUID:    "existing-uuid",
-		Status:  Paused,
+		Status:  domain.Paused,
 		Program: "claude",
-	}
-	existing.started.Store(true)
-	poller.SetInstances([]*Instance{existing})
+	})
+	existing.MarkStarted()
+	poller.SetInstances([]*instance.Instance{existing})
 
-	newcomer := &Instance{
+	newcomer := instance.NewWithData(fields.Data{
 		Title:   "new-session",
 		UUID:    "new-uuid",
-		Status:  Paused,
+		Status:  domain.Paused,
 		Program: "claude",
-	}
-	newcomer.started.Store(true)
+	})
+	newcomer.MarkStarted()
 	poller.AddInstance(newcomer)
 
 	// Both sessions must be findable.
@@ -290,7 +301,7 @@ func TestReviewQueuePoller_AddInstanceByUUID(t *testing.T) {
 func TestDiffStatsDataSerializationExcludesContent(t *testing.T) {
 	t.Parallel()
 	// Create DiffStatsData with content
-	stats := DiffStatsData{
+	stats := domain.DiffStatsData{
 		Added:   10,
 		Removed: 5,
 		Content: "diff --git a/file.txt b/file.txt\n--- a/file.txt\n+++ b/file.txt\n@@ -1,5 +1,10 @@\n+new line\n",
@@ -328,7 +339,7 @@ func TestDiffStatsDataBackwardCompatibility(t *testing.T) {
 	}`
 
 	// Parse into DiffStatsData
-	var stats DiffStatsData
+	var stats domain.DiffStatsData
 	err := json.Unmarshal([]byte(oldJSON), &stats)
 	require.NoError(t, err)
 
@@ -345,10 +356,10 @@ func TestDiffStatsDataBackwardCompatibility(t *testing.T) {
 func TestInstanceDataSaveExcludesDiffContent(t *testing.T) {
 	t.Parallel()
 	// Create InstanceData with diff stats including content
-	data := InstanceData{
+	data := domain.InstanceData{
 		Title: "test-session",
 		Path:  "/test/path",
-		DiffStats: DiffStatsData{
+		DiffStats: domain.DiffStatsData{
 			Added:   25,
 			Removed: 10,
 			Content: "large diff content that should not be persisted to reduce file size...",
@@ -411,7 +422,7 @@ func TestInstanceDataLoadWithDiffContent(t *testing.T) {
 	}`
 
 	// Parse into InstanceData
-	var data InstanceData
+	var data domain.InstanceData
 	err := json.Unmarshal([]byte(oldJSON), &data)
 	require.NoError(t, err)
 
@@ -429,16 +440,16 @@ func TestInstanceDataLoadWithDiffContent(t *testing.T) {
 }
 
 // newTestInstance returns a minimal Paused Instance ready for AddInstance.
-func newTestInstance(title string) *Instance {
-	inst := &Instance{
+func newTestInstance(title string) *instance.Instance {
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
-		Status:    Paused,
+		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
-	inst.started.Store(true)
+	})
+	inst.MarkStarted()
 	return inst
 }
 
@@ -616,8 +627,8 @@ func TestStorage_UpdateInstance(t *testing.T) {
 	err := storage.UpdateInstance(inst)
 	require.NoError(t, err)
 
-	// ListInstanceData uses LoadMinimal, which intentionally skips the Tags
-	// edge (see LoadOptions.LoadTags doc comment) — read back via LoadInstances
+	// ListInstanceData uses domain.LoadMinimal, which intentionally skips the Tags
+	// edge (see domain.LoadOptions.LoadTags doc comment) — read back via LoadInstances
 	// instead, which eager-loads tags, to verify persistence.
 	instances, err := storage.LoadInstances()
 	require.NoError(t, err)
@@ -680,9 +691,9 @@ func TestListSessionRecords_WhenSessionIsWorktree_ExpectPathIsResolvedWorktreeDi
 
 	inst := newTestInstance("worktree-session-records")
 	inst.UUID = "33333333-3333-3333-3333-333333333333"
-	inst.gitManager.worktree = git.NewGitWorktreeFromStorage(
+	inst.GitManager().Worktree = git.NewGitWorktreeFromStorage(
 		"/repo", "/repo/../worktrees/worktree-session-records", "worktree-session-records", "backlog/some-item", "abc123def")
-	require.NoError(t, storage.SaveInstances([]*Instance{inst}))
+	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
 	records := storage.ListSessionRecords()
 	require.Len(t, records, 1)
@@ -699,11 +710,181 @@ func TestListSessionRecords_WhenSessionHasNoWorktree_ExpectPathIsIdentityPath(t 
 	defer cleanup()
 
 	inst := newTestInstance("plain-session-records")
-	require.NoError(t, storage.SaveInstances([]*Instance{inst}))
+	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
 	records := storage.ListSessionRecords()
 	require.Len(t, records, 1)
 	assert.Equal(t, inst.Path, records[0].Path)
+}
+
+// The conversation UUID is an eager-loaded edge, and every consumer keys token
+// usage on it.
+func TestListSessionRecords_should_CarryTheConversationID_When_TheSessionHasAClaudeSession(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "with-conversation", UUID: "with-conversation-uuid", Path: "/tmp/test", Program: "claude",
+		Status: domain.Paused, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conversation-1"},
+	}))
+
+	records := storage.ListSessionRecords()
+
+	require.Len(t, records, 1)
+	assert.Equal(t, "conversation-1", records[0].ConversationID)
+}
+
+// Only the conversation UUID is used, so the metadata edge is not worth a query.
+func TestListSessionRecords_should_NotLoadClaudeMetadata(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "with-metadata", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conversation-m", Metadata: map[string]string{"k": "v"}},
+	}))
+	var queries atomic.Int32
+	storage.GetEntClient().ClaudeMetadata.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			queries.Add(1)
+			return next.Query(ctx, q)
+		})
+	}))
+
+	records := storage.ListSessionRecords()
+
+	require.Len(t, records, 1)
+	assert.Equal(t, "conversation-m", records[0].ConversationID)
+	assert.Zero(t, queries.Load())
+}
+
+// Pricing one item's sessions must not read every session.
+func TestConversationIDsFor_should_ResolveOnlyTheRequestedSessions(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	for _, row := range []domain.InstanceData{
+		{Title: "has-uuid", UUID: "uuid-1", ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-1"}},
+		{Title: "old-title-key", ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-2"}},
+		{Title: "unrequested", UUID: "uuid-3", ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-3"}},
+		{Title: "no-conversation", UUID: "uuid-4"},
+	} {
+		row.Path, row.Program, row.Status = "/tmp/test", "claude", domain.Paused
+		row.CreatedAt, row.UpdatedAt = time.Now(), time.Now()
+		require.NoError(t, storage.CreateInstanceData(context.Background(), row))
+	}
+
+	got, err := storage.ConversationIDsFor(context.Background(), []string{"uuid-1", "old-title-key", "uuid-4", "missing"})
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"uuid-1": "conv-1", "old-title-key": "conv-2"}, got)
+	empty, err := storage.ConversationIDsFor(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Empty(t, empty)
+}
+
+// The caller may hold a session's title or its UUID; both must find it.
+func TestConversationIDsFor_should_AnswerToTheTitleAndTheUUID_OfASessionWithBoth(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+		Title: "named", UUID: "uuid-named", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-named"},
+	}))
+
+	byTitle, err := storage.ConversationIDsFor(context.Background(), []string{"named"})
+	require.NoError(t, err)
+	byUUID, err := storage.ConversationIDsFor(context.Background(), []string{"uuid-named"})
+	require.NoError(t, err)
+
+	assert.Equal(t, map[string]string{"named": "conv-named"}, byTitle)
+	assert.Equal(t, map[string]string{"uuid-named": "conv-named"}, byUUID)
+}
+
+// The preferred row speaks for its id even with no conversation: an older row's
+// conversation is not its usage.
+func TestConversationIDsFor_should_NotFallBackToAnOlderRow_When_ThePreferredOneHasNoConversation(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, row := range []domain.InstanceData{
+		{Title: "older-with-conversation", UUID: "shared", CreatedAt: base, ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-old"}},
+		{Title: "newer-without", UUID: "shared", CreatedAt: base.Add(time.Hour)},
+	} {
+		row.Path, row.Program, row.Status, row.UpdatedAt = "/tmp/test", "claude", domain.Paused, row.CreatedAt
+		require.NoError(t, storage.CreateInstanceData(context.Background(), row))
+	}
+
+	got, err := storage.ConversationIDsFor(context.Background(), []string{"shared"})
+
+	require.NoError(t, err)
+	assert.Empty(t, got)
+}
+
+// Rows that share a UUID resolve to the one ListSessionRecords prefers.
+func TestConversationIDsFor_should_PreferTheNewestUnarchivedRow_When_UUIDsRepeat(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	archived := base.Add(72 * time.Hour)
+	for _, row := range []struct {
+		title      string
+		created    time.Time
+		archivedAt *time.Time
+	}{
+		{"a-oldest", base, nil},
+		{"b-archived-newest", base.Add(48 * time.Hour), &archived},
+		{"c-newest-in-use", base.Add(24 * time.Hour), nil},
+	} {
+		require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+			Title: row.title, UUID: "repeated", Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+			CreatedAt: row.created, UpdatedAt: row.created, ArchivedAt: row.archivedAt,
+			ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "conv-" + row.title},
+		}))
+	}
+
+	got, err := storage.ConversationIDsFor(context.Background(), []string{"repeated"})
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"repeated": "conv-c-newest-in-use"}, got)
+}
+
+// A resumed conversation has one row per session; usage goes to the one in use.
+func TestListSessionRecords_should_PreferTheNewestUnarchivedSession_When_AConversationIsShared(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	archived := base.Add(72 * time.Hour)
+	for _, row := range []struct {
+		title      string
+		created    time.Time
+		archivedAt *time.Time
+	}{
+		{"oldest", base, nil},
+		{"archived-newest", base.Add(48 * time.Hour), &archived},
+		{"newest-in-use", base.Add(24 * time.Hour), nil},
+	} {
+		require.NoError(t, storage.CreateInstanceData(context.Background(), domain.InstanceData{
+			Title: row.title, UUID: row.title, Path: "/tmp/test", Program: "claude", Status: domain.Paused,
+			CreatedAt: row.created, UpdatedAt: row.created, ArchivedAt: row.archivedAt,
+			ClaudeSession: domain.ClaudeSessionData{ConversationUUID: "shared"},
+		}))
+	}
+
+	records := storage.ListSessionRecords()
+	order := make([]string, 0, len(records))
+	for _, r := range records {
+		order = append(order, r.SessionID)
+	}
+
+	assert.Equal(t, []string{"newest-in-use", "oldest", "archived-newest"}, order)
 }
 
 // TestStorage_ArchiveInstanceDataByID_should_setArchivedAt_When_SessionExistsInStorageOnly
@@ -726,7 +907,7 @@ func TestStorage_ArchiveInstanceDataByID_should_setArchivedAt_When_SessionExists
 	data, err := storage.FindInstanceDataByID("storage-only-session")
 	require.NoError(t, err)
 	require.NotNil(t, data.ArchivedAt, "ArchivedAt should be set after archiving")
-	assert.Equal(t, Stopped, data.Status, "Status should transition to Stopped")
+	assert.Equal(t, domain.Stopped, data.Status, "Status should transition to Stopped")
 }
 
 // TestStorage_ArchiveInstanceDataByID_should_preserveOtherFields_When_Archiving guards the
@@ -734,7 +915,7 @@ func TestStorage_ArchiveInstanceDataByID_should_setArchivedAt_When_SessionExists
 // struct: a future refactor that built a bare InstanceData{ID, ArchivedAt, Status} instead
 // of mutating a fresh FindInstanceDataByID read would pass every other test here (they only
 // assert ArchivedAt/Status) while silently clobbering every other field via
-// EntRepository.Update's guarded-optional-field pattern (empty/zero fields get cleared).
+// instancestore.Instances.Update's guarded-optional-field pattern (empty/zero fields get cleared).
 func TestStorage_ArchiveInstanceDataByID_should_preserveOtherFields_When_Archiving(t *testing.T) {
 	t.Parallel()
 	storage, cleanup := createTestStorage(t)
@@ -823,11 +1004,11 @@ func TestStorage_SaveInstancesSync(t *testing.T) {
 	// Mutate fields that the Ent schema supports.
 	inst.Tags = []string{"sync-tag"}
 	inst.Category = "sync-category"
-	err := storage.SaveInstancesSync([]*Instance{inst})
+	err := storage.SaveInstancesSync([]*instance.Instance{inst})
 	require.NoError(t, err)
 
-	// ListInstanceData uses LoadMinimal, which intentionally skips the Tags
-	// edge (see LoadOptions.LoadTags doc comment) — read back via LoadInstances
+	// ListInstanceData uses domain.LoadMinimal, which intentionally skips the Tags
+	// edge (see domain.LoadOptions.LoadTags doc comment) — read back via LoadInstances
 	// instead, which eager-loads tags, to verify persistence.
 	instances, err := storage.LoadInstances()
 	require.NoError(t, err)
@@ -850,7 +1031,7 @@ func TestStorage_should_RoundTripRuleTagProvenance_When_SessionSavedAndReloaded(
 	inst.Tags = []string{"Bugfix"}
 	inst.RuleTagProvenance = map[string]string{"Bugfix": "seed-bugfix"}
 	inst.SuppressedRuleTags = map[string]bool{"Suppressed": true}
-	require.NoError(t, storage.SaveInstancesSync([]*Instance{inst}))
+	require.NoError(t, storage.SaveInstancesSync([]*instance.Instance{inst}))
 
 	instances, err := storage.LoadInstances()
 	require.NoError(t, err)
@@ -895,10 +1076,10 @@ func TestSaveInstances_WorktreeDataQueryableImmediately(t *testing.T) {
 
 	inst := newTestInstance("worktree-session")
 	inst.UUID = "11111111-1111-1111-1111-111111111111"
-	inst.gitManager.worktree = git.NewGitWorktreeFromStorage(
+	inst.GitManager().Worktree = git.NewGitWorktreeFromStorage(
 		"/repo", "/repo/../worktrees/worktree-session", "worktree-session", "backlog/some-item", "abc123def")
 
-	require.NoError(t, storage.SaveInstances([]*Instance{inst}))
+	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
 	wt, err := storage.GetWorktreeDataBySessionUUID(context.Background(), inst.UUID)
 	require.NoError(t, err)
@@ -916,10 +1097,10 @@ func TestSaveInstances_SkipsNotYetStartedInstance(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &Instance{Title: "not-started", Path: "/tmp/test", UUID: "22222222-2222-2222-2222-222222222222"}
+	inst := instance.NewWithData(fields.Data{Title: "not-started", Path: "/tmp/test", UUID: "22222222-2222-2222-2222-222222222222"})
 	require.False(t, inst.Started())
 
-	require.NoError(t, storage.SaveInstances([]*Instance{inst}))
+	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
 	instances, err := storage.LoadInstances()
 	require.NoError(t, err)
@@ -933,7 +1114,7 @@ func TestSaveInstances_SkipsNotYetStartedInstance(t *testing.T) {
 func TestDiffStatsDataRoundTrip(t *testing.T) {
 	t.Parallel()
 	// Original data with content
-	original := DiffStatsData{
+	original := domain.DiffStatsData{
 		Added:   42,
 		Removed: 17,
 		Content: "This content should not survive the round trip...",
@@ -944,7 +1125,7 @@ func TestDiffStatsDataRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 
 	// Deserialize
-	var loaded DiffStatsData
+	var loaded domain.DiffStatsData
 	err = json.Unmarshal(jsonBytes, &loaded)
 	require.NoError(t, err)
 
@@ -965,9 +1146,9 @@ func TestSetBacklogItemPRAndTransition_should_TransitionAndPersistPR_When_ItemIn
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := storage.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "Ship it",
-		Status: string(BacklogStatusReview),
+		Status: string(domain.BacklogStatusReview),
 	})
 	require.NoError(t, err)
 
@@ -976,7 +1157,7 @@ func TestSetBacklogItemPRAndTransition_should_TransitionAndPersistPR_When_ItemIn
 
 	fetched, err := storage.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
-	assert.Equal(t, string(BacklogStatusPRPending), fetched.Status)
+	assert.Equal(t, string(domain.BacklogStatusPRPending), fetched.Status)
 	assert.Equal(t, 55, fetched.PrNumber)
 	assert.Equal(t, "https://github.com/tstapler/stapler-squad/pull/55", fetched.PrURL)
 }
@@ -989,14 +1170,14 @@ func TestSetBacklogItemPRAndTransition_should_NoOp_When_AlreadyPRPendingSamePR(t
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := storage.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "Already shipped",
-		Status: string(BacklogStatusPRPending),
+		Status: string(domain.BacklogStatusPRPending),
 	})
 	require.NoError(t, err)
 	prURL := "https://github.com/tstapler/stapler-squad/pull/55"
 	prNum := 55
-	updated, err := storage.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNum}, nil)
+	updated, err := storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNum}, nil)
 	require.NoError(t, err)
 
 	err = storage.RawSetBacklogItemPRAndTransition(ctx, updated, prURL, prNum, "Implemented the feature.", nil)
@@ -1021,9 +1202,9 @@ func TestSetBacklogItemPRAndTransition_should_ReturnError_When_StorageWriteFails
 	require.NoError(t, err)
 
 	ctx := context.Background()
-	item, err := storage.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "Ship it",
-		Status: string(BacklogStatusReview),
+		Status: string(domain.BacklogStatusReview),
 	})
 	require.NoError(t, err)
 
@@ -1042,18 +1223,18 @@ func TestSetBacklogItemPRAndTransition_should_RejectPrecondition_When_ObservedSt
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := storage.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "Not ready for a PR yet",
-		Status: string(BacklogStatusIdea),
+		Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
 
 	err = storage.RawSetBacklogItemPRAndTransition(ctx, item, "https://github.com/tstapler/stapler-squad/pull/55", 55, "Too early.", nil)
-	require.ErrorIs(t, err, ErrPreconditionFailed)
+	require.ErrorIs(t, err, domain.ErrPreconditionFailed)
 
 	fetched, err := storage.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
-	assert.Equal(t, string(BacklogStatusIdea), fetched.Status, "an invalid starting status must never be transitioned")
+	assert.Equal(t, string(domain.BacklogStatusIdea), fetched.Status, "an invalid starting status must never be transitioned")
 	assert.Equal(t, 0, fetched.PrNumber)
 }
 
@@ -1068,9 +1249,9 @@ func TestSetBacklogItemPRAndTransition_should_RejectStaleObserved_When_Concurren
 	defer cleanup()
 	ctx := context.Background()
 
-	item, err := storage.CreateBacklogItem(ctx, BacklogItemData{
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "Ship it",
-		Status: string(BacklogStatusReview),
+		Status: string(domain.BacklogStatusReview),
 	})
 	require.NoError(t, err)
 
@@ -1079,15 +1260,15 @@ func TestSetBacklogItemPRAndTransition_should_RejectStaleObserved_When_Concurren
 	// updated_at (ent's UpdateDefault), which is enough to invalidate a
 	// pinned-snapshot CAS.
 	title := "Retitled by a concurrent winner"
-	_, err = storage.UpdateBacklogItem(ctx, item.ID, BacklogItemUpdate{Title: &title}, nil)
+	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{Title: &title}, nil)
 	require.NoError(t, err)
 
 	err = storage.RawSetBacklogItemPRAndTransition(ctx, item /* stale */, "https://github.com/tstapler/stapler-squad/pull/55", 55, "Implemented the feature.", nil)
-	require.ErrorIs(t, err, ErrPreconditionFailed)
+	require.ErrorIs(t, err, domain.ErrPreconditionFailed)
 
 	fetched, err := storage.GetBacklogItem(ctx, item.ID)
 	require.NoError(t, err)
-	assert.Equal(t, string(BacklogStatusReview), fetched.Status, "a stale observed snapshot must never win the CAS")
+	assert.Equal(t, string(domain.BacklogStatusReview), fetched.Status, "a stale observed snapshot must never win the CAS")
 	assert.Equal(t, 0, fetched.PrNumber)
 }
 
@@ -1099,25 +1280,25 @@ func TestUpdateInstanceIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T)
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "epoch-match",
 		UUID:      "uuid-epoch-match",
 		Path:      "/tmp/test",
-		Status:    Creating,
+		Status:    domain.Creating,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
-	applied, err := storage.UpdateInstanceIfEpoch(context.Background(), "uuid-epoch-match", 0, Active, "")
+	applied, err := storage.UpdateInstanceIfEpoch(context.Background(), "uuid-epoch-match", 0, domain.Active, "")
 	require.NoError(t, err)
 	assert.True(t, applied)
 
 	loaded, err := storage.LoadInstances()
 	require.NoError(t, err)
 	require.Len(t, loaded, 1)
-	assert.Equal(t, Active, loaded[0].Status, "the persisted row must now read Active")
+	assert.Equal(t, domain.Active, loaded[0].Status, "the persisted row must now read Active")
 }
 
 // TestUpdateInstanceIfEpoch_should_ReturnFalse_When_EpochIsStale covers Task
@@ -1129,28 +1310,51 @@ func TestUpdateInstanceIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "epoch-stale",
 		UUID:      "uuid-epoch-stale",
 		Path:      "/tmp/test",
-		Status:    Creating,
+		Status:    domain.Creating,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 
 	// The persisted row's creation_epoch defaults to 0; present a stale
 	// captured value of 2 (as if a cancel had already bumped it past this
 	// caller's captured value).
-	applied, err := storage.UpdateInstanceIfEpoch(context.Background(), "uuid-epoch-stale", 2, Active, "")
+	applied, err := storage.UpdateInstanceIfEpoch(context.Background(), "uuid-epoch-stale", 2, domain.Active, "")
 	require.NoError(t, err)
 	assert.False(t, applied)
 
 	loaded, err := storage.LoadInstances()
 	require.NoError(t, err)
 	require.Len(t, loaded, 1)
-	assert.Equal(t, Creating, loaded[0].Status, "the persisted row must be unchanged when epochs mismatch")
+	assert.Equal(t, domain.Creating, loaded[0].Status, "the persisted row must be unchanged when epochs mismatch")
+}
+
+// A late writer of an older epoch must not reopen the fence a later retry closed,
+// and a full-row save must leave it alone.
+func TestAdvanceCreationEpoch_should_NeverLowerTheStoredEpoch(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	inst := newTestInstance("epoch-monotonic")
+	require.NoError(t, storage.AddInstance(inst))
+	ctx := context.Background()
+
+	applied, err := storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 3)
+	require.NoError(t, err)
+	assert.True(t, applied)
+	applied, err = storage.AdvanceCreationEpoch(ctx, "epoch-monotonic", 2)
+	require.NoError(t, err)
+	assert.False(t, applied)
+	require.NoError(t, storage.UpdateInstance(inst))
+
+	data, err := storage.FindInstanceDataByID("epoch-monotonic")
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, data.CreationEpoch)
 }
 
 // ── Epic 2.2: TaggingRule Storage CRUD ──────────────────────────────────────
@@ -1162,7 +1366,7 @@ func TestStorage_UpsertTaggingRule_should_PersistRow_When_ValidDataGiven(t *test
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	err := storage.UpsertTaggingRule(context.Background(), TaggingRuleData{
+	err := storage.UpsertTaggingRule(context.Background(), domain.TaggingRuleData{
 		RuleID:        "seed-bugfix",
 		Name:          "Bugfix branch",
 		BranchPattern: "^(bugfix|fix)/",
@@ -1186,7 +1390,7 @@ func TestStorage_DeleteTaggingRule_should_RemoveRow_When_RuleIDExists(t *testing
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	require.NoError(t, storage.UpsertTaggingRule(context.Background(), TaggingRuleData{
+	require.NoError(t, storage.UpsertTaggingRule(context.Background(), domain.TaggingRuleData{
 		RuleID:        "seed-bugfix",
 		Name:          "Bugfix branch",
 		BranchPattern: "^(bugfix|fix)/",
@@ -1226,7 +1430,7 @@ func TestStorage_UpsertTaggingRule_should_NotDuplicateOrCorrupt_When_TwoConcurre
 	defer cleanup()
 
 	const ruleID = "concurrent-rule"
-	writeA := TaggingRuleData{
+	writeA := domain.TaggingRuleData{
 		RuleID:        ruleID,
 		Name:          "Writer A",
 		BranchPattern: "^a/",
@@ -1235,7 +1439,7 @@ func TestStorage_UpsertTaggingRule_should_NotDuplicateOrCorrupt_When_TwoConcurre
 		Enabled:       true,
 		Source:        "seed",
 	}
-	writeB := TaggingRuleData{
+	writeB := domain.TaggingRuleData{
 		RuleID:        ruleID,
 		Name:          "Writer B",
 		BranchPattern: "^b/",
@@ -1287,7 +1491,7 @@ func TestStorage_DismissFinding_RoundTripsThroughRealEntBackedSQLite(t *testing.
 	require.NoError(t, err)
 	assert.Empty(t, ids)
 
-	require.NoError(t, storage.DismissFinding(ctx, DismissedFindingData{
+	require.NoError(t, storage.DismissFinding(ctx, domain.DismissedFindingData{
 		FindingID:      "finding-abc123",
 		SessionID:      "sess-1",
 		ConversationID: "conv-1",
@@ -1309,7 +1513,7 @@ func TestStorage_DismissFinding_WhenCalledTwiceWithSameID_ExpectIdempotent(t *te
 	defer cleanup()
 	ctx := context.Background()
 
-	data := DismissedFindingData{FindingID: "finding-dup", SessionID: "sess-1", FindingType: 1}
+	data := domain.DismissedFindingData{FindingID: "finding-dup", SessionID: "sess-1", FindingType: 1}
 	require.NoError(t, storage.DismissFinding(ctx, data))
 	require.NoError(t, storage.DismissFinding(ctx, data))
 
@@ -1319,7 +1523,7 @@ func TestStorage_DismissFinding_WhenCalledTwiceWithSameID_ExpectIdempotent(t *te
 }
 
 // TestSaveInstances_should_PersistSelfHealedStoppedStatus_When_ArchivedActiveRoundTrips
-// pins the interaction the ADR-001 backfill depends on: fromInstanceData's
+// pins the interaction the ADR-001 backfill depends on: instanceFromData's
 // archived guard heals an Active+archived row to Stopped *and* sets
 // started=true, and saveInstancesToRepo only writes instances where Started()
 // is true — so the heal actually reaches the database on the next
@@ -1331,16 +1535,16 @@ func TestSaveInstances_should_PersistSelfHealedStoppedStatus_When_ArchivedActive
 	defer cleanup()
 
 	archivedAt := time.Now()
-	inst := &Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:      "archived-active-roundtrip",
 		Path:       "/tmp/test",
-		Status:     Active,
+		Status:     domain.Active,
 		Program:    "claude",
 		CreatedAt:  time.Now(),
 		UpdatedAt:  time.Now(),
 		ArchivedAt: &archivedAt,
-	}
-	inst.started.Store(true)
+	})
+	inst.MarkStarted()
 	require.NoError(t, storage.AddInstance(inst))
 
 	loaded, err := storage.LoadInstances()
@@ -1350,7 +1554,126 @@ func TestSaveInstances_should_PersistSelfHealedStoppedStatus_When_ArchivedActive
 
 	persisted, err := storage.FindInstanceDataByID("archived-active-roundtrip")
 	require.NoError(t, err)
-	assert.Equal(t, Stopped, persisted.Status,
+	assert.Equal(t, domain.Stopped, persisted.Status,
 		"the archived Active row must be self-healed to Stopped and that heal must be persisted")
 	require.NotNil(t, persisted.ArchivedAt, "archival itself must be untouched by the heal")
+}
+
+func TestGetWorktreeDataBySessionUUIDs_Should_MatchSingleLookup_InOneQuery(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+
+	a := newTestInstance("batch-a")
+	a.UUID = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	a.GitManager().Worktree = git.NewGitWorktreeFromStorage("/repo", "/wt/a", "batch-a", "backlog/a", "sha-a")
+	b := newTestInstance("batch-b")
+	b.UUID = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	b.GitManager().Worktree = git.NewGitWorktreeFromStorage("/repo", "/wt/b", "batch-b", "backlog/b", "sha-b")
+	noWT := newTestInstance("batch-dir")
+	noWT.UUID = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+	require.NoError(t, storage.SaveInstances([]*instance.Instance{a, b, noWT}))
+
+	var queries atomic.Int64
+	storage.GetEntClient().Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			queries.Add(1)
+			return next.Query(ctx, q)
+		})
+	}))
+
+	uuids := []string{a.UUID, b.UUID, noWT.UUID, "dddddddd-dddd-dddd-dddd-dddddddddddd"}
+	got, err := storage.GetWorktreeDataBySessionUUIDs(context.Background(), uuids)
+	require.NoError(t, err)
+	assert.Len(t, got, 2, "no-worktree and unknown sessions are absent")
+	for _, id := range []string{a.UUID, b.UUID} {
+		want, err := storage.GetWorktreeDataBySessionUUID(context.Background(), id)
+		require.NoError(t, err)
+		assert.Equal(t, want, got[id])
+	}
+
+	queries.Store(0)
+	_, err = storage.GetWorktreeDataBySessionUUIDs(context.Background(), uuids)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), queries.Load(), "one session query plus its worktree eager-load, not one per uuid")
+}
+
+// prLoadFixture creates a persisted Paused session row with an optional legacy PR.
+func prLoadFixture(t *testing.T, storage *Storage, title, uuid, owner, repo string, legacyNumber int) {
+	t.Helper()
+	data := domain.InstanceData{
+		Title: title, UUID: uuid, Path: "/tmp/test", Status: domain.Paused, Program: "claude",
+		CreatedAt: time.Now(), UpdatedAt: time.Now(), GitHubOwner: owner, GitHubRepo: repo,
+	}
+	if legacyNumber > 0 {
+		data.GitHubPRNumber = legacyNumber
+		data.GitHubPRURL = fmt.Sprintf("https://github.com/%s/%s/pull/%d", owner, repo, legacyNumber)
+	}
+	require.NoError(t, storage.Repo.Create(context.Background(), data))
+}
+
+func TestLoadInstances_ShouldBulkHydrate_WhenTwoHundredSessions(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	const n = 200
+	for i := 0; i < n; i++ {
+		uuid := fmt.Sprintf("uuid-%03d", i)
+		prLoadFixture(t, storage, fmt.Sprintf("bulk-%03d", i), uuid, "acme", "app", 0)
+		_, err := storage.Repo.UpsertSessionPR(context.Background(), domain.SessionPROwner(uuid),
+			fixturetest.MustPRRef(t, "", "acme", "app", 1000+i), domain.PRLink{Source: domain.AttachSourceManual, Initial: domain.PRInitial{State: domain.PRStateOpen}})
+		require.NoError(t, err)
+	}
+
+	var loaded []*instance.Instance
+	stmts := countStatementsMatching(t, storage.Repo, func(q string) bool {
+		return strings.Contains(q, "session_prs") || strings.Contains(q, "pull_request_states")
+	}, func(counted *EntRepository) {
+		var err error
+		loaded, err = (&Storage{Repo: counted}).LoadInstances()
+		require.NoError(t, err)
+	})
+
+	require.Len(t, loaded, n)
+	assert.LessOrEqual(t, stmts, int64(2), "link+state queries must be 2*ceil(n/500)")
+	for _, inst := range loaded {
+		require.Len(t, inst.Snapshot().GitHub.PRs, 1, "hydrated before the first snapshot publish: %s", inst.Title)
+		assert.True(t, inst.Snapshot().GitHub.HasPRLinks)
+	}
+}
+
+func TestLoadSaveLoad_ShouldKeepUnrepresentedLegacyNumber_WhenSkippedClass(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	// No owner/repo resolved: the legacy number can never become a link (skipped class).
+	prLoadFixture(t, storage, "skipped", "uuid-skipped", "", "", 41)
+	// A represented legacy number for contrast.
+	prLoadFixture(t, storage, "represented", "uuid-represented", "acme", "app", 42)
+	_, err := storage.Repo.UpsertSessionPR(context.Background(), domain.SessionPROwner("uuid-represented"),
+		fixturetest.MustPRRef(t, "", "acme", "app", 42), domain.PRLink{Source: domain.AttachSourceBackfill})
+	require.NoError(t, err)
+
+	byTitle := func(insts []*instance.Instance) map[string]*instance.Instance {
+		m := map[string]*instance.Instance{}
+		for _, i := range insts {
+			m[i.Title] = i
+		}
+		return m
+	}
+	want := sessionMirror(t, storage, "skipped")
+	require.Equal(t, 41, want.GitHubPRNumber)
+	for round := 0; round < 2; round++ {
+		loaded, err := storage.LoadInstances()
+		require.NoError(t, err)
+		m := byTitle(loaded)
+		require.True(t, m["skipped"].Snapshot().GitHub.LegacyPRUnrepresented, "round %d: flag lost", round)
+		require.False(t, m["represented"].Snapshot().GitHub.LegacyPRUnrepresented)
+		for _, inst := range loaded {
+			require.NoError(t, storage.UpdateInstance(inst)) // full save
+		}
+		row := sessionMirror(t, storage, "skipped")
+		assert.Equal(t, want.GitHubPRNumber, row.GitHubPRNumber, "round %d", round)
+		assert.Equal(t, want.GitHubPRURL, row.GitHubPRURL, "round %d", round)
+	}
 }

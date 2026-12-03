@@ -21,6 +21,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session/unfinished/gogitstore"
+	"github.com/tstapler/stapler-squad/session/unfinished/internal/commitwalk"
 	"github.com/tstapler/stapler-squad/session/unfinished/repostate"
 	"golang.org/x/sync/singleflight"
 )
@@ -67,8 +68,8 @@ var blobCacheTotalTargetFraction int64 = 8 // 1/8th of the repoCache budget
 // cache lives inside one cachedRepo, whose total cost that constant already
 // budgets for.
 const (
-	blobCacheMaxBytesFloor   = 2 * 1024 * 1024              // 2MB: room for a handful of typical changed files
-	blobCacheMaxBytesCeiling = approxBytesPerCachedRepo / 4 // 24MB
+	blobCacheMaxBytesFloor   = 2 * 1024 * 1024  // 2MB: room for a handful of typical changed files
+	blobCacheMaxBytesCeiling = 24 * 1024 * 1024 // independent of approxBytesPerCachedRepo (blob caches are the one per-entry cost that is not ~150 B/file)
 )
 
 // effectiveBlobCacheMaxBytes returns the current per-repo blobCache cap,
@@ -216,36 +217,35 @@ type reachableSetEntry struct {
 // misconfigured or miscalculated budget can never regress past this number —
 // the real day-to-day cap is effectiveCacheBudgetBytes()/approxBytesPerCachedRepo,
 // which is normally far smaller than this.
-const repoCacheMaxEntries = 100
+//
+// 512 because the scanner visits every worktree each cycle (200+ on the
+// development host): an LRU smaller than that population evicts every entry
+// just before its next use, so each scan cold-opened ~80 repos (config parse,
+// index decode, HEAD tree walk) -- measured 12,024 cold opens / 11,992
+// evictions at 152 scan cycles with the cache pinned at 32 entries.
+const repoCacheMaxEntries = 512
 
 // repoCacheTTL is the duration after which an unaccessed repo entry is evicted.
 // 30 minutes covers the scanner's poll cycle comfortably while bounding memory.
 const repoCacheTTL = 30 * time.Minute
 
-// approxBytesPerCachedRepo estimates the memory cost of one open *cachedRepo,
-// dominated by go-git's internal packfile index + object LRU cache. Measured
-// empirically (see ClearCache's doc comment / prior profiling sessions) at
-// ~96 MB per repo. This is an estimate, not a measurement of any single repo —
-// it drives a budget-based eviction policy, not exact accounting.
-const approxBytesPerCachedRepo = 96 * 1024 * 1024
+// approxBytesPerCachedRepo estimates the memory cost of one open *cachedRepo.
+// Measured 2026-11-08 by forcing GC around HasUncommitted+DiffShortstat on a
+// fresh reader: 0.3 MB + ~150 B per tracked file (1k files 0.4 MB, 10k 1.7 MB,
+// 50k 7.1 MB); 25 real worktrees of this repo averaged 2.4 MB. The shared
+// object cache and pack index live in gogitstore, not in the entry, so the
+// old 96 MB figure (a per-worktree PlainOpen cost) overstated it 13-200x and
+// capped the cache at 32 entries. 8 MB covers a 50k-file repo; larger
+// monorepo entries are still bounded by the heap-pressure tiers below.
+const approxBytesPerCachedRepo = 8 * 1024 * 1024
 
 // repoCacheMemoryBudgetBytes is the default byte budget for repoCache under
-// normal (non-pressured) conditions. Deliberately far below the
-// repoCacheMaxEntries*approxBytesPerCachedRepo ceiling (~9.6 GB): this process
-// runs alongside many other memory-hungry tools on a single host, and a
-// scanner cache has no business claiming multiple GB of that budget on its
-// own.
-//
-// 3 GB covers roughly 32 simultaneously "hot" repos at the ~96 MB estimate --
-// doubled from an original 1.5 GB/16-repo budget after live /debug/blob-cache
-// stats on a host running dozens of concurrent sessions showed a 0.07% hit
-// rate (77 hits / 117330 misses): with more actively-scanned repos than the
-// cache had room for, every poll cycle evicted and reopened a cold repo,
-// wiping its per-repo blobCache before the next poll could ever hit it. This
-// is a size trade-off, not a fix for unbounded growth -- the
-// high/severeMemoryPressureThreshold tiers below still shrink this budget
-// under real process memory pressure, so a host that can't afford the extra
-// headroom degrades gracefully rather than OOMing.
+// normal (non-pressured) conditions: 3 GB / approxBytesPerCachedRepo = 384
+// entries, enough for every scanned worktree on a busy host. Earlier history:
+// the budget was doubled 1.5 GB -> 3 GB (16 -> 32 repos) to fight a 0.07%
+// blob-cache hit rate, but the cause was the 96 MB per-entry overestimate, not
+// the budget. The high/severe pressure tiers below still shrink it against the
+// process's real heap.
 const repoCacheMemoryBudgetBytes = 3072 * 1024 * 1024
 
 // highMemoryPressureThreshold/severeMemoryPressureThreshold gate
@@ -391,6 +391,22 @@ func releaseGogitstoreRef(entry *cachedRepo) {
 	}
 }
 
+// evictRepoEntry removes exactly entry from repoCache and does the matching
+// accounting. CompareAndDelete makes the removal exactly-once: sync.Map.Range
+// is not a snapshot, so concurrent prune/ClearCache passes can both reach the
+// same entry (or reach a key since re-stored with a fresh entry), and an
+// unconditional Delete let each of them decrement repoCacheSize for one
+// increment. Only the caller that actually removed the entry accounts for it.
+func (g *GoGitVCSReader) evictRepoEntry(key string, entry *cachedRepo) bool {
+	if !g.repoCache.CompareAndDelete(key, entry) {
+		return false
+	}
+	atomic.AddInt64(&g.repoCacheSize, -1)
+	atomic.AddInt64(&g.repoCacheEvictions, 1)
+	releaseGogitstoreRef(entry)
+	return true
+}
+
 // pruneRepoCache evicts entries not accessed within repoCacheTTL, then trims
 // the oldest entries if the cache still exceeds the current memory-derived
 // budget (effectiveCacheMaxEntries) — NOT a flat constant, so the effective
@@ -414,10 +430,7 @@ func (g *GoGitVCSReader) pruneRepoCache() {
 		entry := v.(*cachedRepo)
 		ts := atomic.LoadInt64(&entry.accessedAtNs)
 		if ts < cutoff {
-			g.repoCache.Delete(k)
-			atomic.AddInt64(&g.repoCacheSize, -1)
-			atomic.AddInt64(&g.repoCacheEvictions, 1)
-			releaseGogitstoreRef(entry)
+			g.evictRepoEntry(k.(string), entry)
 		} else {
 			live = append(live, liveEntry{k.(string), ts, entry})
 		}
@@ -432,10 +445,7 @@ func (g *GoGitVCSReader) pruneRepoCache() {
 			return cmp.Compare(a.accessedAtNs, b.accessedAtNs)
 		})
 		for _, e := range live[:int64(len(live))-maxEntries] {
-			g.repoCache.Delete(e.key)
-			atomic.AddInt64(&g.repoCacheSize, -1)
-			atomic.AddInt64(&g.repoCacheEvictions, 1)
-			releaseGogitstoreRef(e.entry)
+			g.evictRepoEntry(e.key, e.entry)
 		}
 	}
 
@@ -479,10 +489,7 @@ func (g *GoGitVCSReader) PruneToMemoryBudget() {
 // ones and forces needless re-opens for anything still actively in use.
 func (g *GoGitVCSReader) ClearCache() {
 	g.repoCache.Range(func(k, v any) bool {
-		g.repoCache.Delete(k)
-		atomic.AddInt64(&g.repoCacheSize, -1)
-		atomic.AddInt64(&g.repoCacheEvictions, 1)
-		releaseGogitstoreRef(v.(*cachedRepo))
+		g.evictRepoEntry(k.(string), v.(*cachedRepo))
 		return true
 	})
 	g.dropAllRepoStates()
@@ -532,7 +539,7 @@ type GoGitVCSReader struct {
 	// Eliminates packfile-reader lock contention on repeated commit log walks.
 	commitMessagesCache lazyMap[commitMessagesKey, commitMessagesEntry]
 
-	// reachableSetCache caches reachableSet results, one entry per worktreePath,
+	// reachableSetCache caches ReachableSet results, one entry per worktreePath,
 	// validated by the entry's baseHash. Per-worktree scoping prevents a shallow
 	// clone and its full-clone origin (same base hash, different reachable set)
 	// from sharing one set. The set is an expensive O(N) walk, but immutable for
@@ -779,8 +786,8 @@ func RepoCacheStatsSnapshot() RepoCacheStats {
 const perRepoObjectCacheSize = 12 * cache.MiByte
 
 // mmapIndexFeatureFlag is the feature-flag name gating gogitstore's
-// mmap-backed .idx loader — see server/services/feature_flag_service.go's
-// knownFeatureFlags and session/unfinished/design/mmap-activation-runbook.md.
+// mmap-backed .idx loader — see server/services/flagsvc/feature_flag_service.go's
+// the flag Specs and session/unfinished/design/mmap-activation-runbook.md.
 const mmapIndexFeatureFlag = "unfinished:mmap-index"
 
 // gogitstoreRegistry returns the shared gogitstore.Registry, creating it on
@@ -1101,7 +1108,7 @@ func (g *GoGitVCSReader) CommitMessages(ctx context.Context, worktreePath, base 
 // cachedReachableSet returns the set of all commits reachable from baseHash,
 // reusing the worktree's cached set while its base hash is unchanged.
 // Known limit: a shallow clone deepened in place keeps its truncated set until
-// the base moves or the process restarts (cosmetic, see maxReachableSetCommits).
+// the base moves or the process restarts (cosmetic, see MaxReachableSetCommits).
 // On a cache miss one caller per (worktree, base) acquires entry.mu and runs the
 // walk; concurrent callers with other CommitMessages limits wait for its result.
 // The returned map must not be mutated by callers.
@@ -1116,7 +1123,7 @@ func (g *GoGitVCSReader) cachedReachableSet(entry *cachedRepo, worktreePath stri
 			return set, nil
 		}
 		entry.mu.Lock()
-		set, err := reachableSet(entry.repo, baseHash)
+		set, err := commitwalk.ReachableSet(entry.repo, baseHash)
 		entry.mu.Unlock()
 		if err != nil {
 			return nil, err
@@ -1288,11 +1295,15 @@ func (g *GoGitVCSReader) openRepoEntry(path string) (*cachedRepo, error) {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	entry := &cachedRepo{repo: repo, accessedAtNs: now}
+	// Count before publishing: a concurrent eviction can only decrement after
+	// the entry is visible, so the gauge never dips below zero. A lost race
+	// undoes the provisional increment.
+	atomic.AddInt64(&g.repoCacheSize, 1)
 	actual, loaded := g.repoCache.LoadOrStore(path, entry)
 	if !loaded {
-		atomic.AddInt64(&g.repoCacheSize, 1)
 		atomic.AddInt64(&g.repoCacheColdOpens, 1)
 	} else {
+		atomic.AddInt64(&g.repoCacheSize, -1)
 		// Another goroutine won the race to store the canonical entry for
 		// this path first. The repo we just opened here — and its
 		// WorktreeStorer's claim on the shared gogitstore Registry entry —

@@ -1,0 +1,48 @@
+# Soak ledger (Story 7.6): one row per Bazel PR run, appended by the soak job.
+# Rule (tools/bzl/soak, `soak-check`): over the last soak_runs_n runs, zero unattributed failures, zero
+# bazel-real failures in the last soak_consecutive_green_k runs, and PARITY: PASS.
+# Failure attribution: flake (needs bug: BUG-<n>) | bazel-real | infra | generated-file-race (reported
+# separately, driven to zero by Story 7.8). Values below are the owner-confirmed defaults (owner-attestations.yaml).
+schema: 1
+soak_runs_n: 30
+soak_consecutive_green_k: 10
+queue_timeout_seconds: 900
+runs:
+  - run_id: nightly-42952269557-1
+    result: fail
+  - run_id: nightly-43147714636-1
+    result: fail
+  - run_id: nightly-43358438943-1
+    result: fail
+  - run_id: nightly-43551133646-1
+    result: pass
+  - run_id: nightly-43672023655-1
+    result: pass
+  - run_id: nightly-43798111440-1
+    result: fail
+  - run_id: nightly-44009658793-1
+    result: pass
+  - run_id: nightly-44229927905-1
+    result: fail
+  - run_id: nightly-44450912660-1
+    result: pass
+  - run_id: nightly-44667242763-1
+    result: fail
+  - run_id: nightly-44860683284-1
+    result: pass
+  - run_id: nightly-44980276284-1
+    result: fail
+  - run_id: nightly-45105741744-1
+    result: fail
+  - run_id: nightly-45539610716-1
+    result: pass
+  - run_id: nightly-45748529526-1
+    result: fail
+  - run_id: nightly-46102456034-1
+    result: fail
+  - run_id: nightly-46346999008-1
+    result: fail
+  - run_id: nightly-46802861080-1
+    result: pass
+  - run_id: nightly-47028081095-1
+    result: fail

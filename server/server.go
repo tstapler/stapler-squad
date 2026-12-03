@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"entgo.io/ent/dialect"
+
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
@@ -13,8 +16,11 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	pkganalytics "github.com/tstapler/stapler-squad/pkg/analytics"
 	"github.com/tstapler/stapler-squad/pkg/buildinfo"
+	"github.com/tstapler/stapler-squad/profiling"
+	"github.com/tstapler/stapler-squad/server/actuator"
 	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/analytics"
+	"github.com/tstapler/stapler-squad/server/analytics/escapedb"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/handlers"
 	"github.com/tstapler/stapler-squad/server/interceptors"
@@ -23,17 +29,63 @@ import (
 	"github.com/tstapler/stapler-squad/server/notifications"
 	"github.com/tstapler/stapler-squad/server/push"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/adminmisc"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/backlogmisc"
+	"github.com/tstapler/stapler-squad/server/services/capturetap"
+	"github.com/tstapler/stapler-squad/server/services/completionreview"
+	"github.com/tstapler/stapler-squad/server/services/devtools"
+	"github.com/tstapler/stapler-squad/server/services/diagnosesvc"
+	"github.com/tstapler/stapler-squad/server/services/domainage"
+	"github.com/tstapler/stapler-squad/server/services/escapecode"
+	"github.com/tstapler/stapler-squad/server/services/federation"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/forwardsync"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
+	"github.com/tstapler/stapler-squad/server/services/healthnotify"
+	"github.com/tstapler/stapler-squad/server/services/hookrecv"
+	"github.com/tstapler/stapler-squad/server/services/importsvc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/piextension"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/remote"
+	"github.com/tstapler/stapler-squad/server/services/searchrpc"
+	"github.com/tstapler/stapler-squad/server/services/sessionbundle"
+	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
+	"github.com/tstapler/stapler-squad/server/services/sessionretention"
+	"github.com/tstapler/stapler-squad/server/services/sessionstream"
+	"github.com/tstapler/stapler-squad/server/services/summaryrpc"
+	"github.com/tstapler/stapler-squad/server/services/uploads"
+	"github.com/tstapler/stapler-squad/server/services/wakerpc"
+	"github.com/tstapler/stapler-squad/server/services/webhooktrigger"
+	"github.com/tstapler/stapler-squad/server/services/wsconn"
 	"github.com/tstapler/stapler-squad/server/web"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/autonomous"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/hostclaim"
+	"github.com/tstapler/stapler-squad/session/importer"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/memory"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/prmirror"
+	"github.com/tstapler/stapler-squad/session/programkind"
+	"github.com/tstapler/stapler-squad/session/prpoller"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/sessionpr"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/streamhub"
+	"github.com/tstapler/stapler-squad/session/summaries"
+	"github.com/tstapler/stapler-squad/session/sweeper"
 	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/session/unfinished"
 	"github.com/tstapler/stapler-squad/telemetry"
 
-	"github.com/google/uuid"
 	"net"
 	"net/http"
 	"os"
@@ -43,9 +95,10 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"connectrpc.com/connect"
 	"connectrpc.com/otelconnect"
-	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 )
 
 // Server manages the HTTP server with ConnectRPC handlers.
@@ -57,32 +110,36 @@ type Server struct {
 	addr                       atomic.Pointer[string]
 	httpServer                 *http.Server
 	mux                        *http.ServeMux
-	wsUnaryBridge              atomic.Pointer[services.UnaryWsBridge] // serves /actuator/ws-unary; set when the bridge is built
-	unfinishedScanner          *unfinished.Scanner                    // serves /actuator/unfinished-scanner; nil without deps
-	tlsConfig                  *tls.Config                            // non-nil when TLS is enabled
-	authMiddleware             func(http.Handler) http.Handler        // nil when auth is disabled
-	requiresAuth               bool                                   // explicit: a real validator is wired
-	dispatchersMu              sync.RWMutex                           // guards dispatchers
-	dispatchers                map[string]http.Handler                // listener name -> dispatcher the unary WS bridge re-enters
-	httpsURL                   atomic.Pointer[string]                 // set when remote access is enabled
-	hostnames                  atomic.Pointer[[]string]               // detected LAN hostnames; published add-only via SetHostnames, read lock-free via GetHostnames
-	verifiedHostnames          atomic.Pointer[[]string]               // forward-verified subset; replaced wholesale via ReplaceVerifiedHostnames, read lock-free via GetVerifiedHostnames
-	origins                    []string                               // allowed CORS origins
-	shutdownHooks              []func()                               // called before HTTP server stops
-	connCtxCancel              context.CancelFunc                     // cancels BaseContext → closes active streams on shutdown
-	availablePrograms          []string                               // cached once at startup; programs change only on system changes
-	startedAt                  time.Time                              // set once in newServerBase; used to gate orphan notification pruning until instance data has had time to load
-	approvalHandler            *services.ApprovalHandler              // set in wireDepsIntoServer; exposed only for wiring regression tests (same-package field access, e.g. TestWireDepsIntoServer_SharesSingleSlackNotifierInstance...)
-	slackInteractiveDisabled   bool                                   // set in wireDepsIntoServer; see ServeHTTP's doc comment for why this can't be expressed as an s.mux registration
-	finalStatsFlush            func()                                 // delivery-gate stats flush; deferred at the top of Shutdown
-	backgroundTasksWG          sync.WaitGroup                         // joined by Shutdown() — every goroutine wireDepsIntoServer starts (sweepers, pollers, watchers, tickers)
-	backgroundTasksJoinTimeout time.Duration                          // bounds Shutdown's join of backgroundTasksWG; defaults to defaultBackgroundTasksJoinTimeout, overridable in tests
-	selfAuthMu                 sync.RWMutex                           // guards selfAuthPaths
-	selfAuthPaths              []func(path string) bool               // routes that authenticate every request themselves; the remote listener's passkey middleware steps aside for them (see SelfAuthenticatedPath)
-	hookIPC                    *hookIPCState                          // resident instance-scoped PreToolUse classifier; started with the HTTP server
+	wsUnaryBridge              atomic.Pointer[wsconn.UnaryWsBridge]     // serves /actuator/ws-unary; set when the bridge is built
+	terminalMuxBridge          atomic.Pointer[wsconn.TerminalMuxBridge] // serves /actuator/terminal-mux
+	unfinishedScanner          *unfinished.Scanner                      // serves /actuator/unfinished-scanner; nil without deps
+	prLinkGC                   *sessionpr.SessionPRLinkGC               // orphan session-PR link collector; nil without storage
+	tlsConfig                  *tls.Config                              // non-nil when TLS is enabled
+	authMiddleware             func(http.Handler) http.Handler          // nil when auth is disabled
+	requiresAuth               bool                                     // explicit: a real validator is wired
+	dispatchersMu              sync.RWMutex                             // guards dispatchers
+	dispatchers                map[string]http.Handler                  // listener name -> dispatcher the unary WS bridge re-enters
+	httpsURL                   atomic.Pointer[string]                   // set when remote access is enabled
+	hostnames                  atomic.Pointer[[]string]                 // detected LAN hostnames; published add-only via SetHostnames, read lock-free via GetHostnames
+	trustedProxyHosts          atomic.Pointer[[]string]                 // hostnames of a trusted same-box reverse proxy; see trusted_proxy_hosts.go
+	verifiedHostnames          atomic.Pointer[[]string]                 // forward-verified subset; replaced wholesale via ReplaceVerifiedHostnames, read lock-free via GetVerifiedHostnames
+	origins                    []string                                 // allowed CORS origins
+	shutdownHooks              []func()                                 // called before HTTP server stops
+	closeAfterJoin             []func()                                 // run after background tasks join (databases whose writers those tasks drive)
+	connCtxCancel              context.CancelFunc                       // cancels BaseContext → closes active streams on shutdown
+	availablePrograms          []string                                 // cached once at startup; programs change only on system changes
+	startedAt                  time.Time                                // set once in newServerBase; used to gate orphan notification pruning until instance data has had time to load
+	approvalHandler            *approvals.ApprovalHandler               // set in wireDepsIntoServer; exposed only for wiring regression tests (same-package field access, e.g. TestWireDepsIntoServer_SharesSingleSlackNotifierInstance...)
+	slackInteractiveDisabled   bool                                     // set in wireDepsIntoServer; see ServeHTTP's doc comment for why this can't be expressed as an s.mux registration
+	finalStatsFlush            func()                                   // delivery-gate stats flush; deferred at the top of Shutdown
+	backgroundTasksWG          sync.WaitGroup                           // joined by Shutdown() — every goroutine wireDepsIntoServer starts (sweepers, pollers, watchers, tickers)
+	backgroundTasksJoinTimeout time.Duration                            // bounds Shutdown's join of backgroundTasksWG; defaults to defaultBackgroundTasksJoinTimeout, overridable in tests
+	selfAuthMu                 sync.RWMutex                             // guards selfAuthPaths
+	selfAuthPaths              []func(path string) bool                 // routes that authenticate every request themselves; the remote listener's passkey middleware steps aside for them (see SelfAuthenticatedPath)
+	hookIPC                    *hookIPCState                            // resident instance-scoped PreToolUse classifier; started with the HTTP server
 
 	// workflowEngineSoak is what /actuator/workflow-engine reads; set via SetWorkflowEngineSoakSource.
-	workflowEngineSoak atomic.Pointer[WorkflowEngineSoakSource]
+	workflowEngineSoak atomic.Pointer[actuator.WorkflowEngineSoakSource]
 }
 
 // ServeHTTP makes *Server an http.Handler wrapping s.mux. Beyond delegating,
@@ -140,6 +197,7 @@ func newServerBase(addr string) (*Server, context.Context) {
 			// — see that file's doc comment for why this is the natural place
 			// to maintain the count.
 			ConnState: trackHTTPConnState,
+			ErrorLog:  serverErrorLog(listenerMain),
 		},
 	}
 	srv.addr.Store(&addr)
@@ -173,7 +231,7 @@ func NewServerWithDeps(addr string, deps *ServerDependencies) *Server {
 	srv, connCtx := newServerBase(addr)
 	wireDepsIntoServer(srv, deps, connCtx)
 	registerStaticRoutes(srv)
-	srv.registerChangelogHandlers().Start(connCtx)
+	srv.registerChangelogHandlers(deps.SessionService).Start(connCtx)
 	return srv
 }
 
@@ -196,9 +254,36 @@ func (s *Server) joinAfterCancel(ctx context.Context, join func()) {
 }
 
 // sessionHealthCheckInterval is how often SessionHealthChecker polls for dead
-// tmux panes and stale sessions. With failureThreshold (session/health.go) at 2
+// tmux panes and stale sessions. With failureThreshold (session/autonomous/health.go) at 2
 // consecutive misses, a dead pane surfaces within ~2x this interval.
 const sessionHealthCheckInterval = 15 * time.Second
+
+// liveSessionCount reports how many sessions own goroutines (Active or Creating; hibernated,
+// paused, stopped and failed ones hold none) and whether the review-queue poller has been given its
+// instances yet. Until it first holds one the count is unknown, so the leak watch does not judge the
+// process against an empty budget during startup; once seen, an empty poller is a real zero.
+func liveSessionCount(deps *ServerDependencies) func() (int, bool) {
+	var populated atomic.Bool
+	return func() (int, bool) {
+		if deps.ReviewQueuePoller == nil {
+			return 0, false
+		}
+		all := deps.ReviewQueuePoller.GetInstances()
+		if len(all) > 0 {
+			populated.Store(true)
+		}
+		if !populated.Load() {
+			return 0, false
+		}
+		n := 0
+		for _, inst := range all {
+			if inst.IsActive() || inst.IsCreating() {
+				n++
+			}
+		}
+		return n, true
+	}
+}
 
 // wireDepsIntoServer wires pre-built ServerDependencies into srv: starts background
 // components, registers shutdown hooks, and mounts all ConnectRPC/HTTP handlers.
@@ -208,6 +293,11 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.hookIPC = newHookIPCState(deps)
 	srv.unfinishedScanner = deps.UnfinishedScanner
 	srv.shutdownHooks = append(srv.shutdownHooks, srv.hookIPC.Close)
+
+	// Always-on goroutine leak watch; /actuator/health reads its verdict.
+	srv.goBackground(func() {
+		profiling.RunGoroutineWatch(serverCtx, profiling.DefaultGoroutineWatch, profiling.GoroutineSampleInterval, liveSessionCount(deps))
+	})
 
 	// Start background components
 	srv.goBackground(func() {
@@ -220,6 +310,27 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.joinAfterCancel(serverCtx, deps.PRStatusPoller.Wait)
 	log.Info("PRStatusPoller started")
 
+	if deps.Storage != nil {
+		mirrorReconciler := prmirror.NewReconciler(deps.PRStatusPoller.GetInstances, deps.Storage)
+		mirrorReconciler.Start(serverCtx)
+		srv.joinAfterCancel(serverCtx, mirrorReconciler.Wait)
+
+		// The collector gates itself on session_multi_pr each pass, so it is
+		// always started and does nothing while the flag is off.
+		if gc := deps.Storage.NewSessionPRLinkGC(0); gc != nil {
+			gc.Start(serverCtx)
+			srv.joinAfterCancel(serverCtx, gc.Wait)
+			srv.prLinkGC = gc
+		}
+	}
+
+	if deps.StopPRMaintenance != nil {
+		srv.joinAfterCancel(serverCtx, deps.StopPRMaintenance)
+	}
+	if deps.StopBootInit != nil {
+		srv.joinAfterCancel(serverCtx, deps.StopBootInit)
+	}
+
 	if deps.SessionTagClassificationPoller != nil {
 		deps.SessionTagClassificationPoller.Start(serverCtx)
 		srv.joinAfterCancel(serverCtx, deps.SessionTagClassificationPoller.Wait)
@@ -231,14 +342,16 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// started-but-tmux-missing instances, marking dead panes Crashed/Stopped so
 	// the UI can surface a banner instead of raw pane text. Previously this
 	// checker was constructed only in tests and never actually started in
-	// production -- see session/health.go.
+	// production -- see session/autonomous/health.go.
 	if deps.Storage != nil {
-		healthChecker := session.NewSessionHealthChecker(deps.Storage, session.WithDeadPaneRecorder(deps.SessionService.DeadPaneRecorder()))
+		healthChecker := autonomous.NewSessionHealthChecker(deps.Storage, autonomous.WithDeadPaneRecorder(deps.SessionService.DeadPaneRecorder()))
 		srv.goBackground(func() {
 			healthChecker.ScheduledHealthCheck(sessionHealthCheckInterval, serverCtx.Done())
 		})
 		log.Info("SessionHealthChecker started", "interval", sessionHealthCheckInterval)
 	}
+
+	srv.shutdownHooks = append(srv.shutdownHooks, repopath.StopWorktreeEnricher)
 
 	// Start HistoryLinker: detects Claude JSONL files and links conversation
 	// UUIDs to sessions so cold restore can use --resume on restart.
@@ -374,7 +487,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 			notifStore.SetSessionExistenceLookup(buildSessionExistenceLookup(storage, srv.startedAt))
 
 			// Wire the notification decision lister into SessionSummaryGenerator now
-			// that notifStore exists — session/session_summary_service.go's
+			// that notifStore exists — session/summaries/session_summary_service.go's
 			// SetNotificationLister doc comment explains why this is late-bound rather
 			// than passed at construction (dependencies.go builds the generator before
 			// notifStore exists).
@@ -393,11 +506,14 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		srv.startGateStatsWriter(serverCtx, deps, gate, configDir, configErr)
 	}
 	srv.startLeaseWedgeWatcher(serverCtx, deps)
+	deps.SessionService.StartSearchIndexSync(serverCtx)
+	deps.SessionService.StartArchivedSessionReaper(serverCtx)
+	srv.shutdownHooks = append(srv.shutdownHooks, deps.SessionService.WaitSearchIndexSync)
 
 	// Initialize push notification service.
 	if configErr == nil {
-		pushService := services.NewPushService(configDir)
-		pushHandler := services.NewPushHandler(pushService)
+		pushService := push.NewPushService(configDir)
+		pushHandler := push.NewPushHandler(pushService)
 		pushHandler.RegisterRoutes(srv.mux)
 		var pushOpts []push.DeliveryOption
 		if gate := deps.SessionService.DeliveryGate(); gate != nil {
@@ -478,27 +594,36 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	deps.SessionService.SetTmuxStreamerManager(deps.TmuxStreamerManager)
 
 	// Register ConnectRPC WebSocket handler (must come before unary handler)
-	wsHandler := services.NewConnectRPCWebSocketHandler(
+	wsHandler := wsconn.NewConnectRPCWebSocketHandler(
 		deps.SessionService, deps.ScrollbackManager, deps.TmuxStreamerManager,
 	)
 	wsPath := "/api" + sessionv1connect.SessionServiceStreamTerminalProcedure
 	srv.mux.HandleFunc(wsPath, wsHandler.HandleWebSocket)
 	log.Info("Registered ConnectRPC WebSocket handler", "path", wsPath)
 
+	// Shared terminal sockets (ADR-033). Clients use it only behind the terminal_ws_pool flag.
+	muxPool := wsconn.TerminalMuxPoolSizeFromEnv()
+	muxBridge := wsconn.NewTerminalMuxBridgeForHandler(wsHandler, muxPool,
+		wsconn.WithTerminalMuxOriginPolicy(access.ListenerRemote, srv.wsUnaryRemoteOriginPolicy()),
+		wsconn.WithTerminalMuxDispatchers(srv.unaryDispatcher))
+	srv.terminalMuxBridge.Store(muxBridge)
+	srv.mux.Handle(wsconn.TerminalMuxPath, muxBridge)
+	log.Info("Registered terminal mux", "path", wsconn.TerminalMuxPath, "poolSize", muxPool)
+
 	// Register VNC browser-passthrough WebSocket proxy.
 	// Use ReviewQueuePoller (in-memory) rather than Storage (SQLite) for session lookup.
-	vncProxy := services.NewVNCProxyHandler(deps.ReviewQueuePoller)
+	vncProxy := devtools.NewVNCProxyHandler(deps.ReviewQueuePoller)
 	srv.mux.HandleFunc("/api/sessions/{id}/vnc", vncProxy.HandleWebSocket)
 	log.Info("Registered VNC WebSocket proxy at /api/sessions/{id}/vnc")
 
 	// Register CDP browser-streaming WebSocket handler.
 	// Use ReviewQueuePoller (in-memory) rather than Storage (SQLite) for session lookup.
-	cdpStream := services.NewCDPStreamHandler(deps.ReviewQueuePoller)
+	cdpStream := devtools.NewCDPStreamHandler(deps.ReviewQueuePoller)
 	srv.mux.HandleFunc("/api/sessions/{id}/cdp-stream", cdpStream.HandleWebSocket)
 	log.Info("Registered CDP stream WebSocket handler at /api/sessions/{id}/cdp-stream")
 
 	// Register one-shot element inspection for Browser Passthrough (CDP).
-	inspectElement := services.NewInspectElementHandler(deps.ReviewQueuePoller)
+	inspectElement := devtools.NewInspectElementHandler(deps.ReviewQueuePoller)
 	srv.mux.HandleFunc("POST /api/sessions/{id}/inspect-element", inspectElement.ServeHTTP)
 	log.Info("Registered element inspect handler at POST /api/sessions/{id}/inspect-element")
 
@@ -507,21 +632,21 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		ConnectOptions(deps.ErrorRegistry),
 		connect.WithInterceptors(interceptors.NewScopedFeatureFlagInterceptor(
 			"programs:cli-flag-probe",
-			services.ProgramCLIFlagProbeEnabled,
-			services.ProgramCLIFlagProbeGatedMethod,
-		)),
+			programCLIFlagProbeGate(deps.SessionService),
+			flagsvc.ProgramCLIFlagProbeGatedMethod,
+		), interceptors.NewFederatedSessionGuard()),
 	)
 	// Build the capture tap registry now so an env-enabled tap logs its ACTIVE warning at startup.
 	_ = streamhub.DefaultTapRegistry()
 	path, handler := sessionv1connect.NewSessionServiceHandler(deps.SessionService, sessionOpts...)
-	handler = services.WithRequestHost(handler)
+	handler = capturetap.WithRequestHost(handler)
 	handler = withFileBodyLimits(handler)
 	apiPath := "/api" + path
 
 	// Register StreamingWSBridge for server-streaming Watch* RPCs so browsers use
 	// WebSocket instead of HTTP long-polling, avoiding the 6-connection-per-origin limit.
 	// Exact-path registration takes priority over the prefix-registered general handler.
-	wsBridge := services.NewStreamingWSBridge(handler)
+	wsBridge := wsconn.NewStreamingWSBridge(handler)
 	watchSessionsPath := "/api" + sessionv1connect.SessionServiceWatchSessionsProcedure
 	watchReviewQueuePath := "/api" + sessionv1connect.SessionServiceWatchReviewQueueProcedure
 	watchWorkflowsPath := "/api" + sessionv1connect.SessionServiceWatchWorkflowsProcedure
@@ -533,12 +658,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Unary multiplex over one socket (Epic 5). Calls re-enter the listener's
 	// dispatcher (published by Start/StartRemote); the remote listener upgrades only
 	// with an authenticated session and an allow-listed Origin.
-	unaryBridge := services.NewUnaryWsBridge(srv.unaryDispatcher,
-		services.WithUnaryOriginPolicy(services.ListenerRemote, srv.wsUnaryRemoteOriginPolicy()))
+	unaryBridge := wsconn.NewUnaryWsBridge(srv.unaryDispatcher,
+		wsconn.WithUnaryOriginPolicy(access.ListenerRemote, srv.wsUnaryRemoteOriginPolicy()))
 	srv.wsUnaryBridge.Store(unaryBridge)
-	srv.mux.Handle(services.UnaryWsPath, unaryBridge)
+	srv.mux.Handle(wsconn.UnaryWsPath, unaryBridge)
 	// HTTP request batching (flag batch_unary): same per-call re-entry as the bridge.
-	srv.mux.Handle(services.UnaryBatchPath, services.NewUnaryBatchHandler(srv.unaryDispatcher))
+	srv.mux.Handle(wsconn.UnaryBatchPath, wsconn.NewUnaryBatchHandler(srv.unaryDispatcher))
 
 	srv.RegisterConnectHandler(apiPath, http.StripPrefix("/api", handler))
 
@@ -553,7 +678,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		// doc comment) — otherwise it's one more long-lived HTTP/1.1 connection
 		// competing with WatchSessions/WatchReviewQueue/etc. for the browser's
 		// 6-connections-per-origin budget.
-		uwWsBridge := services.NewStreamingWSBridge(uwHandler)
+		uwWsBridge := wsconn.NewStreamingWSBridge(uwHandler)
 		watchUnfinishedWorkPath := "/api" + sessionv1connect.UnfinishedWorkServiceWatchUnfinishedWorkProcedure
 		srv.mux.Handle(watchUnfinishedWorkPath, uwWsBridge.Handler("/api"))
 		log.Info("Registered StreamingWSBridge", "watchUnfinishedWork", watchUnfinishedWorkPath)
@@ -561,7 +686,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 	// Register SessionSummaryService handler.
 	if deps.SessionSummaryGenerator != nil {
-		sessionSummaryService := services.NewSessionSummaryService(deps.SessionSummaryGenerator, deps.SessionService)
+		sessionSummaryService := summaryrpc.NewSessionSummaryService(deps.SessionSummaryGenerator, deps.SessionService)
 		ssPath, ssHandler := sessionv1connect.NewSessionSummaryServiceHandler(sessionSummaryService, ConnectOptions(deps.ErrorRegistry)...)
 		ssAPIPath := "/api" + ssPath
 		srv.RegisterConnectHandler(ssAPIPath, http.StripPrefix("/api", ssHandler))
@@ -570,7 +695,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 	// Register HandoffSummaryService handler (Story 2.2.1).
 	if deps.HandoffSummaryGenerator != nil {
-		handoffSummaryService := services.NewHandoffSummaryService(deps.HandoffSummaryGenerator)
+		handoffSummaryService := summaryrpc.NewHandoffSummaryService(deps.HandoffSummaryGenerator)
 		hsPath, hsHandler := sessionv1connect.NewHandoffSummaryServiceHandler(handoffSummaryService, ConnectOptions(deps.ErrorRegistry)...)
 		hsAPIPath := "/api" + hsPath
 		srv.RegisterConnectHandler(hsAPIPath, http.StripPrefix("/api", hsHandler))
@@ -586,10 +711,18 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 		// Bridge WatchInsights over WebSocket too — see StreamingWSBridge's doc
 		// comment (avoids the browser's 6-connections-per-origin HTTP/1.1 limit).
-		insightsWsBridge := services.NewStreamingWSBridge(insightsHandler)
+		insightsWsBridge := wsconn.NewStreamingWSBridge(insightsHandler)
 		watchInsightsPath := "/api" + sessionv1connect.InsightsServiceWatchInsightsProcedure
 		srv.mux.Handle(watchInsightsPath, insightsWsBridge.Handler("/api"))
 		log.Info("Registered StreamingWSBridge", "watchInsights", watchInsightsPath)
+	}
+
+	// Register BacklogFlowService handler (backlog flow observability).
+	if deps.BacklogFlowService != nil {
+		flowPath, flowHandler := sessionv1connect.NewBacklogFlowServiceHandler(deps.BacklogFlowService, ConnectOptions(deps.ErrorRegistry)...)
+		flowAPIPath := "/api" + flowPath
+		srv.RegisterConnectHandler(flowAPIPath, http.StripPrefix("/api", flowHandler))
+		log.Info("Registered BacklogFlowService handler", "path", flowAPIPath)
 	}
 
 	// Register GitHubUserService handler (GitHub Work Continuity feature).
@@ -603,7 +736,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		// call through the WS transport (see createSessionWatchTransport), so an
 		// unbridged one fails to connect.
 		watchUserPRsPath := "/api" + sessionv1connect.GitHubUserServiceWatchUserPRsProcedure
-		srv.mux.Handle(watchUserPRsPath, services.NewStreamingWSBridge(ghHandler).Handler("/api"))
+		srv.mux.Handle(watchUserPRsPath, wsconn.NewStreamingWSBridge(ghHandler).Handler("/api"))
 		log.Info("Registered StreamingWSBridge", "watchUserPRs", watchUserPRsPath)
 	}
 
@@ -613,7 +746,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// external deps, so it's constructed inline rather than threaded
 	// through ServerDependencies.
 	{
-		tymuxRolloutSvc := services.NewTymuxRolloutService()
+		tymuxRolloutSvc := adminmisc.NewTymuxRolloutService()
 		tymuxRolloutPath, tymuxRolloutHandler := sessionv1connect.NewTymuxRolloutServiceHandler(tymuxRolloutSvc, ConnectOptions(deps.ErrorRegistry)...)
 		tymuxRolloutAPIPath := "/api" + tymuxRolloutPath
 		srv.RegisterConnectHandler(tymuxRolloutAPIPath, http.StripPrefix("/api", tymuxRolloutHandler))
@@ -625,22 +758,19 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// TymuxRolloutService's registration). Storage-backed, so it's threaded
 	// through deps.Storage rather than constructed with zero args like the
 	// config-only rollout services above.
-	var guidanceRequestSvc *services.GuidanceRequestService
-	var wakeTriggerSvc *services.WakeTriggerService
+	var guidanceRequestSvc *guidance.GuidanceRequestService
+	var wakeTriggerSvc *wakerpc.WakeTriggerService
 	if deps.Storage != nil {
-		// deps.BacklogService is passed only when non-nil: a nil *BacklogService
-		// boxed into the TriageRespawner interface would be a non-nil interface
-		// wrapping a nil pointer, defeating GuidanceRequestService's own
-		// triageRespawner == nil guard and panicking on first use.
-		var triageRespawner services.TriageRespawner
-		if deps.BacklogService != nil {
-			triageRespawner = deps.BacklogService
-		}
-		guidanceRequestSvc = services.NewGuidanceRequestService(deps.Storage, deps.EventBus, triageRespawner)
+		failInterruptedGuidanceDeliveries(deps) // before any attempt can start
+		guidanceRequestSvc = newGuidanceRequestService(deps)
 		wakeTriggerSvc = registerWakeTriggerService(srv, deps, guidanceRequestSvc)
 		if deps.SessionService != nil {
+			var backlogTransitions notifyactions.BacklogTransitioner // stays nil unless set: a boxed nil *BacklogService would defeat the nil check
+			if deps.BacklogService != nil {
+				backlogTransitions = deps.BacklogService
+			}
 			deps.SessionService.WireNotificationActions(services.NotificationActionWiring{
-				Storage: deps.Storage, Guidance: guidanceRequestSvc, Backlog: deps.BacklogService, Cancels: wakeTriggerSvc,
+				Storage: deps.Storage, Guidance: guidanceRequestSvc, Backlog: backlogTransitions, Cancels: wakeTriggerSvc,
 			})
 		}
 		guidanceRequestPath, guidanceRequestHandler := sessionv1connect.NewGuidanceRequestServiceHandler(guidanceRequestSvc, ConnectOptions(deps.ErrorRegistry)...)
@@ -651,15 +781,15 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 	// Register DiagnosticService handler ("Diagnose & Nudge", backlog item
 	// 68964304): AssembleDiagnosticBundle/DispatchDiagnose. deps.SessionService
-	// satisfies services.DiagnosticSpawner (SpawnDiagnosticSession); a nil
+	// satisfies diagnosesvc.DiagnosticSpawner (SpawnDiagnosticSession); a nil
 	// *SessionService (same nil-interface-boxing hazard the GuidanceRequestService
 	// block above documents) is guarded by only assigning it when non-nil.
 	if deps.Storage != nil {
-		var diagnosticSpawner services.DiagnosticSpawner
+		var diagnosticSpawner diagnosesvc.DiagnosticSpawner
 		if deps.SessionService != nil {
 			diagnosticSpawner = deps.SessionService
 		}
-		diagnosticSvc := services.NewDiagnosticService(deps.Storage, diagnosticSpawner)
+		diagnosticSvc := diagnosesvc.NewDiagnosticService(deps.Storage, diagnosticSpawner)
 		diagnosticSvc.SetPoller(deps.ReviewQueuePoller)
 		diagnosticSvc.SetExternalDiscovery(deps.ExternalDiscovery)
 		diagnosticPath, diagnosticHandler := sessionv1connect.NewDiagnosticServiceHandler(diagnosticSvc, ConnectOptions(deps.ErrorRegistry)...)
@@ -677,15 +807,15 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		// Wrap concrete pointers in their interface types here so a nil concrete
 		// pointer becomes a nil interface value — not a non-nil interface holding
 		// a nil pointer, which would bypass the nil guards inside SessionBundleService.
-		var bundleCtxHistory services.ContextHistoryReader
+		var bundleCtxHistory sessionbundle.ContextHistoryReader
 		if deps.CtxHistoryStore != nil {
 			bundleCtxHistory = deps.CtxHistoryStore
 		}
-		var bundleScrollback services.ScrollbackReader
+		var bundleScrollback sessionbundle.ScrollbackReader
 		if deps.ScrollbackManager != nil {
 			bundleScrollback = deps.ScrollbackManager
 		}
-		bundleSvc := services.NewSessionBundleService(deps.Storage, bundleCtxHistory, bundleScrollback)
+		bundleSvc := sessionbundle.NewSessionBundleService(analytics.NewBundleStorage(deps.Storage, deps.AnalyticsEntClient), bundleCtxHistory, bundleScrollback)
 		bundleSvc.SetPoller(deps.ReviewQueuePoller)
 		bundleSvc.SetExternalDiscovery(deps.ExternalDiscovery)
 		bundlePath, bundleHandler := sessionv1connect.NewSessionBundleServiceHandler(bundleSvc, ConnectOptions(deps.ErrorRegistry)...)
@@ -706,7 +836,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		log.Error("Failed to create known_hosts store, RemoteService disabled", "err", khErr)
 	} else {
 		keyStore := sshremote.NewKeyStore()
-		remoteSvc := services.NewRemoteService(knownHosts, keyStore, config.LoadConfig)
+		remoteSvc := remote.NewRemoteService(knownHosts, keyStore, config.LoadConfig)
 		remotePath, remoteHandler := sessionv1connect.NewRemoteServiceHandler(remoteSvc, ConnectOptions(deps.ErrorRegistry)...)
 		remoteAPIPath := "/api" + remotePath
 		srv.RegisterConnectHandler(remoteAPIPath, http.StripPrefix("/api", remoteHandler))
@@ -722,7 +852,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 		// Start one RemoteHealthProber per configured remote (ssh-remote-workspaces
 		// Epic 6.4, Task 6.4.1c), closing the loop for Epic 6.2's connection
-		// indicator: each prober shares tmux.DefaultSSHClientPool() -- the SAME
+		// indicator: each prober shares sshtransport.DefaultSSHClientPool() -- the SAME
 		// process-wide pool a session's own SSHRunner/RemoteApprovalRelay for
 		// that remote already uses -- so this never opens a dedicated connection
 		// of its own (BuildRemoteHealthProber's doc comment). healthPublisher is
@@ -741,15 +871,15 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		})
 		remotesCfg := config.LoadConfig().Remotes
 		for i := range remotesCfg {
-			remote := &remotesCfg[i]
-			prober, proberErr := services.BuildRemoteHealthProber(serverCtx, remote, tmux.DefaultSSHClientPool(), knownHosts, keyStore, healthPublisher)
+			rc := &remotesCfg[i]
+			prober, proberErr := remote.BuildRemoteHealthProber(serverCtx, rc, sshtransport.DefaultSSHClientPool(), knownHosts, keyStore, healthPublisher)
 			if proberErr != nil {
-				log.Error("failed to build RemoteHealthProber, connection indicator will not update live for this remote", "remote", remote.Name, "err", proberErr)
+				log.Error("failed to build RemoteHealthProber, connection indicator will not update live for this remote", "remote", rc.Name, "err", proberErr)
 				continue
 			}
 			prober.Start(serverCtx)
 			srv.shutdownHooks = append(srv.shutdownHooks, prober.Stop)
-			log.Info("RemoteHealthProber started", "remote", remote.Name)
+			log.Info("RemoteHealthProber started", "remote", rc.Name)
 		}
 	}
 
@@ -760,7 +890,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	if deps.BacklogService != nil {
 		blOpts := append(
 			ConnectOptions(deps.ErrorRegistry),
-			connect.WithInterceptors(interceptors.NewFeatureFlagInterceptor("backlog", services.BacklogFlagEnabled)),
+			connect.WithInterceptors(interceptors.NewFeatureFlagInterceptor("backlog", flagsvc.BacklogFlagEnabled)),
 		)
 		blPath, blHandler := sessionv1connect.NewBacklogServiceHandler(deps.BacklogService, blOpts...)
 		blAPIPath := "/api" + blPath
@@ -772,7 +902,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		// limit). Wraps blHandler directly so the feature-flag interceptor
 		// above still applies (StreamingWSBridge calls handler.ServeHTTP for
 		// both transports).
-		blWsBridge := services.NewStreamingWSBridge(blHandler)
+		blWsBridge := wsconn.NewStreamingWSBridge(blHandler)
 		watchBacklogItemsPath := "/api" + sessionv1connect.BacklogServiceWatchBacklogItemsProcedure
 		srv.mux.Handle(watchBacklogItemsPath, blWsBridge.Handler("/api"))
 		log.InfoLog().Printf("Registered StreamingWSBridge for watchBacklogItems at %s", watchBacklogItemsPath)
@@ -791,7 +921,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		log.Info("WorkflowScheduler started")
 	}
 	startWakes(serverCtx, srv, deps, guidanceRequestSvc, wakeTriggerSvc) // ADR-006 wake timer; server/wakes_module.go
-	startPRWatch(serverCtx, srv, deps)                                   // PR watch inbox consumer; server/prwatch_module.go
+	startPRWatch(serverCtx, srv, deps)                                   // PR watch inbox consumer; server/prwatchhost
 
 	// Register BacklogService shutdown so in-flight triage goroutines are signalled
 	// to stop acquiring new semaphore slots and existing calls can complete cleanly.
@@ -803,14 +933,15 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Requires both the session ent client and a workflow repository.
 	if deps.WorkflowRepo != nil && deps.Storage != nil {
 		if entClient := deps.Storage.GetEntClient(); entClient != nil {
-			workflows.StartRetentionEnforcer(serverCtx, entClient, deps.WorkflowRepo, time.Hour, &srv.backgroundTasksWG)
+			workflows.StartRetentionEnforcer(serverCtx, entClient, deps.WorkflowRepo, time.Hour, &srv.backgroundTasksWG,
+				workflows.WithLiveSessionStopper(liveSessionStopper(deps.ReviewQueuePoller)))
 			log.Info("WorkflowRetentionEnforcer started")
 		}
 	}
 
 	// Register HeadlessService handler (nil guard: pool may be absent if claude not found).
 	if deps.HeadlessPool != nil {
-		hlSvc := services.NewHeadlessService(deps.HeadlessPool)
+		hlSvc := backlogmisc.NewHeadlessService(deps.HeadlessPool)
 		hlPath, hlHandler := sessionv1connect.NewHeadlessServiceHandler(hlSvc, ConnectOptions(deps.ErrorRegistry)...)
 		hlAPIPath := "/api" + hlPath
 		srv.RegisterConnectHandler(hlAPIPath, http.StripPrefix("/api", hlHandler))
@@ -821,7 +952,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// the selector's backends report their own availability).
 	{
 		llmPath, llmHandler := sessionv1connect.NewLLMBackendServiceHandler(
-			services.NewLLMBackendService(deps.LLMSelector), ConnectOptions(deps.ErrorRegistry)...)
+			backlogmisc.NewLLMBackendService(deps.LLMSelector), ConnectOptions(deps.ErrorRegistry)...)
 		srv.RegisterConnectHandler("/api"+llmPath, http.StripPrefix("/api", llmHandler))
 		log.Info("Registered LLMBackendService handler", "path", "/api"+llmPath)
 	}
@@ -830,7 +961,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// re-reads config.json each reconcile).
 	{
 		quotaPath, quotaHandler := sessionv1connect.NewQuotaServiceHandler(
-			services.NewQuotaSettingsService(), ConnectOptions(deps.ErrorRegistry)...)
+			quota.NewQuotaSettingsService(), ConnectOptions(deps.ErrorRegistry)...)
 		srv.RegisterConnectHandler("/api"+quotaPath, http.StripPrefix("/api", quotaHandler))
 		log.Info("Registered QuotaService handler", "path", "/api"+quotaPath)
 	}
@@ -847,13 +978,13 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// CodeUnimplemented rather than the CodeNotFound used by the
 	// config-persisted "backlog" flag, since this is an unshipped/opt-in
 	// capability rather than a togglable UI feature.
-	suspendedStore, err := session.NewSuspendedProcessStore()
+	suspendedStore, err := importer.NewSuspendedProcessStore()
 	if err != nil {
 		log.Error("failed to create suspended process store, import-external-session disabled", "error", err)
-	} else if err := session.ReconcileSuspendedProcesses(serverCtx, suspendedStore, deps.Storage); err != nil {
+	} else if err := importer.ReconcileSuspendedProcesses(serverCtx, suspendedStore, deps.Storage); err != nil {
 		log.Error("failed to reconcile suspended processes from a prior server incarnation", "error", err)
 	}
-	importSvc := services.NewImportServiceWithRealInspector(deps.Storage, deps.Registry, deps.HistoryLinker, suspendedStore)
+	importSvc := importsvc.NewImportServiceWithRealInspector(deps.Storage, deps.Registry, deps.HistoryLinker, suspendedStore)
 	importOpts := append(
 		ConnectOptions(deps.ErrorRegistry),
 		connect.WithInterceptors(interceptors.NewScopedFeatureFlagInterceptor(
@@ -874,7 +1005,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	log.Info("Unified WebSocket handler configured for external session support")
 
 	// Register external approval endpoints
-	externalWsHandler := services.NewExternalWebSocketHandler(
+	externalWsHandler := sessionstream.NewExternalWebSocketHandler(
 		deps.ExternalDiscovery,
 		deps.TmuxStreamerManager,
 		deps.ExternalApprovalMonitor,
@@ -906,7 +1037,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 
 	// Register Claude Code HTTP hook approval endpoint
-	approvalHandler := services.NewApprovalHandler(
+	approvalHandler := approvals.NewApprovalHandler(
 		deps.SessionService.GetApprovalStore(),
 		deps.Storage,
 		deps.EventBus,
@@ -921,7 +1052,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Wire the lazy base-URL resolver into the hook injector (hook_injector.go); both
 	// InjectHookConfig's PermissionRequest URL and InjectHooksConfig's stop/pre-tool-use/
 	// post-tool-use/prompt-submit endpoints resolve through this single shared mechanism.
-	services.SetHookBaseURLFn(hookBaseURLFn)
+	approvals.SetHookBaseURLFn(hookBaseURLFn)
 	// PR-body footers identify this instance from any of the owner's machines, so they
 	// must never carry the loopback listen address hookBaseURLFn returns.
 	if deps.BacklogLifecycleListener != nil {
@@ -944,9 +1075,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	approvalHandler.SetQueueChecker(deps.ReviewQueuePoller)
 	// Wire the classifier and analytics store for auto-approve/deny before manual review
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
-	approvalHandler.SetAnalyticsStore(deps.SessionService.GetAnalyticsStore())
+	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
 	// Wire the domain age checker (enabled by default) for newly-registered domain escalation
-	approvalHandler.SetDomainChecker(services.NewDomainAgeChecker(true))
+	// Shared with the PreToolUse IPC classifier so one cache serves both hooks.
+	domainChecker := domainage.NewDomainAgeChecker(true)
+	approvalHandler.SetDomainChecker(domainChecker)
+	srv.hookIPC.setDomainChecker(domainChecker, deps.SessionService)
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.
@@ -992,7 +1126,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// config.FeaturePiSupport as its first line and 404s when the flag is
 	// off — so with the flag off this never records into piHealthTracker's
 	// in-memory map, matching every other pi surface.
-	piHealthTracker := services.NewPiExtensionHealthTracker()
+	piHealthTracker := piextension.NewPiExtensionHealthTracker()
 	approvalHandler.SetPiExtensionHealthTracker(piHealthTracker)
 	srv.mux.HandleFunc("/api/hooks/pi-extension-loaded", approvalHandler.HandlePiExtensionLoaded)
 	log.Info("Registered pi approval-extension health-ping handler at /api/hooks/pi-extension-loaded")
@@ -1001,13 +1135,13 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// adapters can't import services directly (services already imports
 	// adapters), so server.go is the one place that can wire the two together.
 	adapters.SetPiExtensionHealthResolver(func(sessionID, program string) sessionv1.PiExtensionHealth {
-		if !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) || !session.IsPi(program) {
+		if !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) || !programkind.IsPi(program) {
 			return sessionv1.PiExtensionHealth_PI_EXTENSION_HEALTH_UNSPECIFIED
 		}
 		switch piHealthTracker.HealthFor(sessionID) {
-		case services.PiExtensionHealthLoaded:
+		case piextension.PiExtensionHealthLoaded:
 			return sessionv1.PiExtensionHealth_PI_EXTENSION_HEALTH_LOADED
-		case services.PiExtensionHealthFailed:
+		case piextension.PiExtensionHealthFailed:
 			return sessionv1.PiExtensionHealth_PI_EXTENSION_HEALTH_FAILED
 		default:
 			return sessionv1.PiExtensionHealth_PI_EXTENSION_HEALTH_UNKNOWN
@@ -1016,10 +1150,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Evict a destroyed session's tracker entry (pi-support Epic 4.2 MAJOR 1
 	// fix) -- session cannot import server/services directly (services
 	// already imports session), so this is the mirror-image of the resolver
-	// wiring just above: session.Instance.Destroy() calls this closure via
-	// session.SetPiExtensionHealthForgetter, and server.go is the one place
+	// wiring just above: instance.Instance.Destroy() calls this closure via
+	// pisession.SetPiExtensionHealthForgetter, and server.go is the one place
 	// that can wire the two packages together.
-	session.SetPiExtensionHealthForgetter(func(sessionID string) {
+	pisession.SetPiExtensionHealthForgetter(func(sessionID string) {
 		piHealthTracker.Forget(sessionID)
 	})
 	// Wire the same ApprovalHandler as the PermissionRequestHandler every
@@ -1033,7 +1167,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Register non-approval hook receivers (stop, pre/post-tool-use, prompt-submit,
 	// post-tool-use-drift-check — the BUG-044 follow-up steering hook, wired only
 	// into autonomous backlog work sessions by spawnSessionAfterGates)
-	hookReceiver := services.NewHookReceiver()
+	hookReceiver := hookrecv.NewHookReceiver()
 	if deps.SessionService != nil {
 		hookReceiver.SetPostToolUseObserver(deps.SessionService.ObservePostToolUse)
 	}
@@ -1060,7 +1194,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// config.LoadConfig() on every request (see its constructor doc comment),
 	// so only the route's presence/absence is decided here at boot.
 	if config.LoadConfig().Slack.ApprovalEnabled {
-		slackInteractiveHandler := services.NewSlackInteractiveHandler(deps.SessionService)
+		slackInteractiveHandler := notify.NewSlackInteractiveHandler(deps.SessionService)
 		srv.mux.HandleFunc("/api/hooks/slack-interactive", slackInteractiveHandler.Handle)
 		log.Info("Registered Slack interactive-approvals handler at /api/hooks/slack-interactive")
 	} else {
@@ -1092,9 +1226,9 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		if webhookCfg.GetFeatureFlag("webhook_triggers") {
 			// deps.BacklogLifecycleListener is nil-guarded (rather than passed directly)
 			// to avoid boxing a nil *session.BacklogLifecycleListener into a non-nil
-			// services.PRFixEventRouter interface value (a "typed nil" — handlePRFixEvent's
+			// webhooktrigger.PRFixEventRouter interface value (a "typed nil" — handlePRFixEvent's
 			// `h.prFixRouter == nil` check would then never trip).
-			var prFixRouter services.PRFixEventRouter
+			var prFixRouter webhooktrigger.PRFixEventRouter
 			if deps.BacklogLifecycleListener != nil {
 				prFixRouter = deps.BacklogLifecycleListener
 			}
@@ -1104,10 +1238,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 			// alongside the existing prFixRouter dispatch. deps.WorktreePRPoller may
 			// be nil (not constructed when no GitHub token is available at startup);
 			// the adapter itself nil-guards it.
-			pollerInvalidator := session.NewPollerInvalidationAdapter(deps.PRStatusPoller, deps.WorktreePRPoller)
-			githubWebhookHandler := services.NewGitHubWebhookHandler(deps.WorkflowRepo, deps.WorkflowScheduler, deps.TriggerFireEventRepo, webhookCfg, prFixRouter, pollerInvalidator)
+			pollerInvalidator := prpoller.NewPollerInvalidationAdapter(deps.PRStatusPoller, deps.WorktreePRPoller)
+			githubWebhookHandler := webhooktrigger.NewGitHubWebhookHandler(deps.WorkflowRepo, deps.WorkflowScheduler, deps.TriggerFireEventRepo, webhookCfg, prFixRouter, pollerInvalidator)
 			githubWebhookHandler.RegisterRoutes(srv.mux)
-			genericWebhookHandler := services.NewGenericWebhookHandler(deps.WorkflowRepo, deps.WorkflowScheduler, deps.TriggerFireEventRepo, webhookCfg)
+			genericWebhookHandler := webhooktrigger.NewGenericWebhookHandler(deps.WorkflowRepo, deps.WorkflowScheduler, deps.TriggerFireEventRepo, webhookCfg)
 			genericWebhookHandler.RegisterRoutes(srv.mux)
 			log.Info("Registered webhook-trigger receivers at POST /webhooks/{github,{slug}}")
 		} else {
@@ -1132,7 +1266,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 
 	// Register session-aware image upload endpoint (multipart/form-data, saves to worktree).
-	sessionUploadHandler := services.NewSessionImageUploadHandler(deps.Storage, deps.ReviewQueuePoller)
+	sessionUploadHandler := uploads.NewSessionImageUploadHandler(deps.Storage, deps.ReviewQueuePoller)
 	srv.mux.HandleFunc("POST /api/v1/upload-image", sessionUploadHandler.HandleUpload)
 	log.Info("Registered session image upload handler at POST /api/v1/upload-image")
 
@@ -1142,16 +1276,14 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	//
 	// deps.BacklogService is nil-guarded here (mirroring the other three
 	// nil-checks on this same field in this function) rather than passed
-	// directly: boxing a nil *services.BacklogService straight into the
-	// session.AutoReopenSpawner interface parameter would produce a non-nil
+	// directly (see mcpAutoReopener): boxing a nil *backlogsvc.BacklogService
+	// straight into the interface parameter would produce a non-nil
 	// interface value around a nil pointer — submitReviewVerdict's own
 	// `h.autoReopener != nil` guard would then read true, and calling
 	// AutoReopenAfterFailedReview would panic on the nil receiver instead of
 	// being skipped.
-	var autoReopener session.AutoReopenSpawner
-	if deps.BacklogService != nil {
-		autoReopener = deps.BacklogService
-	}
+	autoReopener := mcpAutoReopener(deps.BacklogService)
+	backlogRPC := mcpBacklogRPC(deps.BacklogService)
 	// Reuses the same liveness primitive wired onto BacklogLifecycleListener
 	// (see newSessionLivenessChecker's doc comment in dependencies.go) so
 	// link_session_to_item's exclusivity check doesn't trust a stale
@@ -1160,7 +1292,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	if deps.Registry != nil {
 		mcpLiveCheck = newSessionLivenessChecker(deps.SessionService.FindLiveInstance, deps.Registry)
 	}
-	mcpHTTPHandler := servermcp.NewHTTPHandler(deps.Storage, deps.SessionService, deps.ScrollbackManager, deps.Storage, deps.EventBus, deps.UserPRCache, deps.BacklogEnabledCheck, autoReopener, deps.BacklogService, mcpLiveCheck)
+	mcpHTTPHandler := servermcp.NewHTTPHandler(deps.Storage, mcpSessionRPC(deps.SessionService), deps.ScrollbackManager, deps.Storage, deps.EventBus, deps.BacklogEnabledCheck, autoReopener, backlogRPC, mcpLiveCheck, mcpCoreOptions(deps)...)
 	// Wrap with middleware that injects session UUID from X-Stapler-Session-UUID header.
 	mcpWithUUID := newMCPIdentityMiddleware(mcpHTTPHandler, deps.SessionService)
 	srv.mux.Handle("/mcp", mcpWithUUID)
@@ -1176,24 +1308,24 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.shutdownHooks = append(srv.shutdownHooks, deps.SessionService.Shutdown)
 
 	// Start background expiration cleanup for pending approvals
-	services.StartExpirationCleanup(serverCtx, deps.SessionService.GetApprovalStore(), &srv.backgroundTasksWG)
+	approvals.StartExpirationCleanup(serverCtx, deps.SessionService.GetApprovalStore(), &srv.backgroundTasksWG)
 
 	// Register Escape Code Analytics handler for debugging terminal rendering
-	escapeCodeHandler := services.NewEscapeCodeHandler()
+	escapeCodeHandler := escapecode.NewEscapeCodeHandler()
 	escapeCodeHandler.RegisterRoutes(srv.mux)
 	log.Info("Registered Escape Code Analytics handlers at /api/debug/escape-codes/*")
 
 	// Register runtime log-level handler (used by the debug menu in the web UI)
-	logLevelHandler := services.NewLogLevelHandler()
+	logLevelHandler := adminmisc.NewLogLevelHandler()
 	logLevelHandler.RegisterRoutes(srv.mux)
 	log.Info("Registered log-level handler at /api/debug/log-level")
 
-	services.NewClientLogHandler().RegisterRoutes(srv.mux)
+	adminmisc.NewClientLogHandler().RegisterRoutes(srv.mux)
 	log.Info("Registered client-log handler at /api/client-logs")
-	log.Info("server deploy id", "deploy_id", services.DeployID())
+	log.Info("server deploy id", "deploy_id", events.DeployID())
 
 	// Register Circuit Breaker debug handler for observability
-	cbHandler := services.NewCircuitBreakerHandler()
+	cbHandler := adminmisc.NewCircuitBreakerHandler()
 	cbHandler.RegisterRoutes(srv.mux)
 	log.Info("Registered Circuit Breaker debug handler at /api/debug/circuit-breakers")
 
@@ -1203,41 +1335,18 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// (every cross-host lookup reports "not-registered") only if configDir
 	// couldn't be determined.
 	if deps.Storage != nil {
-		var hostResolver services.HostResolver
+		var hostResolver federation.HostResolver
 		if configErr == nil {
-			hostResolver = services.NewRegistryHostResolver(configDir, session.DefaultHostRegistryTTL)
+			hostResolver = federation.NewRegistryHostResolver(configDir, hostclaim.DefaultHostRegistryTTL)
 		} else {
 			log.Warn("Deep-link resolver falling back to unimplemented host resolver: config dir unavailable", "err", configErr)
 		}
-		deepLinkResolver := services.NewDeepLinkResolver(deps.Storage, hostResolver)
+		deepLinkResolver := federation.NewDeepLinkResolver(deps.Storage, hostResolver)
 		deepLinkResolver.RegisterRoutes(srv.mux)
 		log.Info("Registered deep-link resolver at /api/deep-link/resolve")
 	}
 
-	// Register the backlog debug seed endpoints ONLY for the e2e test server
-	// (STAPLER_SQUAD_INSTANCE=e2e-local) — lets the Playwright suite seed
-	// BacklogStuckState rows and queued backlog items directly, bypassing the
-	// reconciler's real thresholds and the real WIP-cap spawn flow. Never
-	// registered outside that instance.
-	if os.Getenv("STAPLER_SQUAD_INSTANCE") == "e2e-local" && deps.Storage != nil {
-		backlogSeedHandler := services.NewBacklogDebugSeedHandler(deps.Storage)
-		backlogSeedHandler.RegisterRoutes(srv.mux)
-		log.Info("Registered backlog debug seed handlers at /api/debug/backlog/seed-stuck, /api/debug/backlog/seed-queued, /api/debug/backlog/seed-headless-triage-session, /api/debug/backlog/seed-work-item-session, and /api/debug/backlog/seed-work-session-with-worktree (e2e-local only)")
-
-		// Registered for project_plans/backlog-event-driven-updates's Playwright
-		// e2e layer — lets tests mutate a backlog item directly through the
-		// storage layer (create/transition/update/archive/delete), simulating a
-		// second actor (reconciler, another tab) without walking a real
-		// TransitionBacklogItemStatus RPC through its engine/gate checks.
-		backlogMutateHandler := services.NewBacklogDebugMutateHandler(deps.Storage)
-		backlogMutateHandler.RegisterRoutes(srv.mux)
-		log.Info("Registered backlog debug mutate handlers at /api/debug/backlog/mutate-* (e2e-local only)")
-
-		if deps.SessionService != nil {
-			services.NewGuidanceDebugSeedHandler(deps.SessionService, deps.Storage).RegisterRoutes(srv.mux)
-			log.Info("Registered guidance debug seed handler at /api/debug/guidance/seed-question (e2e-local only)")
-		}
-	}
+	registerE2EDebugRoutes(srv.mux, os.Getenv, deps)
 
 	// Wire analytics provider: SQLite when DB client is available, log-only fallback otherwise.
 	var analyticsProvider analytics.AnalyticsProvider
@@ -1253,17 +1362,33 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	cfg := config.LoadConfig()
 	if deps.AnalyticsEntClient != nil {
 		analytics.StartRetentionEnforcer(serverCtx, deps.AnalyticsEntClient,
-			cfg.AnalyticsMaxRowsOrDefault(), cfg.AnalyticsMaxAgeDaysOrDefault(),
-			cfg.EscapeAnalyticsRetentionDays, cfg.EscapeAnalyticsMaxRowsPerSession, &srv.backgroundTasksWG)
+			cfg.AnalyticsMaxRowsOrDefault(), cfg.AnalyticsMaxAgeDaysOrDefault(), &srv.backgroundTasksWG)
 		log.Info("Analytics retention enforcer started", "maxRows", cfg.AnalyticsMaxRowsOrDefault(), "maxAgeDays", cfg.AnalyticsMaxAgeDaysOrDefault())
+	}
+	// Escape events have their own database and retention.
+	var escapeDriver dialect.Driver // nil keeps escape analytics on raw rows only (tests wire a client without the DB handle)
+	if deps.EscapeEventsDB != nil {
+		escapeDriver = deps.EscapeEventsDB.Driver()
+	}
+	if deps.EscapeEventsClient != nil {
+		escapedb.NewRetention(deps.EscapeEventsClient, escapeDriver, escapedb.RetentionConfig{
+			RawRetentionDays:  cfg.EscapeAnalyticsRetentionDays,
+			MaxRowsPerSession: cfg.EscapeAnalyticsMaxRowsPerSession,
+		}).Start(serverCtx, &srv.backgroundTasksWG)
+		srv.closeAfterJoin = append(srv.closeAfterJoin, func() {
+			if err := deps.EscapeEventsClient.Close(); err != nil {
+				log.Warn("escape events DB close failed", "err", err)
+			}
+		})
+		srv.startEscapeEventsMigration(serverCtx, deps, cfg)
 	}
 
 	srv.startDBMaintenance(serverCtx, deps)
 
 	// Start escape analytics batch writer and register it as the global writer.
 	// New ResponseStream instances (created per session) will pick it up via GetGlobalEscapeWriter().
-	if deps.AnalyticsEntClient != nil && cfg.EscapeAnalyticsCaptureLevel != "off" {
-		escapeWriter := analytics.NewEscapeEventBatchWriter(deps.AnalyticsEntClient, cfg.EscapeAnalyticsMaxRowsPerSession)
+	if escapeDriver != nil && cfg.EscapeAnalyticsCaptureLevel != "off" {
+		escapeWriter := escapedb.NewEscapeEventBatchWriter(escapeDriver)
 		srv.goBackground(func() { escapeWriter.Start(serverCtx) })
 		pkganalytics.SetGlobalEscapeWriter(escapeWriter)
 		log.Info("Escape analytics batch writer started",
@@ -1274,10 +1399,11 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		log.Info("Escape analytics disabled (no DB client or captureLevel=off)")
 	}
 
-	// Wire analytics ent client into SessionService for escape analytics RPC handlers.
-	if deps.AnalyticsEntClient != nil {
-		deps.SessionService.SetAnalyticsClient(deps.AnalyticsEntClient)
-		log.Info("Wired analytics ent client into SessionService for escape analytics RPCs")
+	// Wire the escape-events ent client into SessionService for escape analytics RPC handlers.
+	if deps.EscapeEventsClient != nil {
+		deps.SessionService.SetEscapeEventsClient(deps.EscapeEventsClient)
+		deps.SessionService.SetEscapeAggregateReader(escapedb.NewReader(deps.EscapeEventsClient, escapeDriver, escapedb.RollupTiers{RawDays: cfg.EscapeAnalyticsRetentionDays}, nil))
+		log.Info("Wired escape events ent client into SessionService for escape analytics RPCs")
 	}
 
 	// Start EventBus analytics subscriber (maps session lifecycle events to analytics records).
@@ -1290,15 +1416,15 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// BacklogService's plugin registry/key provider so behavior matches
 	// TriggerSync; both are nil-safe when the backlog feature isn't wired.
 	if deps.BacklogService != nil {
-		forwardSyncDone := services.StartBacklogGitHubForwardSyncSubscriber(serverCtx, deps.EventBus, deps.BacklogService.Registry(), deps.BacklogService.SyncLoopForForwardSync(), deps.Storage)
+		forwardSyncDone := forwardsync.StartBacklogGitHubForwardSyncSubscriber(serverCtx, deps.EventBus, deps.BacklogService.Registry(), deps.BacklogService.SyncLoopForForwardSync(), deps.Storage)
 		srv.backgroundTasksWG.Go(func() { <-forwardSyncDone })
 
-		progressSyncDone := services.StartBacklogGitHubProgressSyncSubscriber(serverCtx, deps.EventBus, services.GitHubIssueProgressCommentsEnabled, deps.BacklogService.Registry(), deps.BacklogService.SyncLoopForForwardSync(), deps.Storage)
+		progressSyncDone := startProgressSyncSubscriber(serverCtx, deps.EventBus, githubProgressCommentsGate(deps.SessionService), deps.BacklogService.Registry(), deps.BacklogService.SyncLoopForForwardSync(), deps.Storage)
 		srv.backgroundTasksWG.Go(func() { <-progressSyncDone })
 
 		// Completion reviewer (rollout flag backlog:completion-reviewer, default off): reads the
 		// flag per event, so it is live-togglable from Settings > Feature Flags.
-		completionReviewDone := services.StartCompletionReviewerSubscriber(serverCtx, deps.EventBus, deps.Storage, services.NewHeadlessCompletionReviewCall(), services.NewFileMemoryStore(), &services.EventBusNotifier{Bus: deps.EventBus})
+		completionReviewDone := completionreview.StartCompletionReviewerSubscriber(serverCtx, deps.EventBus, deps.Storage, completionreview.NewHeadlessCompletionReviewCall(), completionreview.NewFileMemoryStore(), &notify.EventBusNotifier{Bus: deps.EventBus})
 		srv.backgroundTasksWG.Go(func() { <-completionReviewDone })
 	}
 
@@ -1329,32 +1455,45 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.mux.HandleFunc("/api/files/raw", fileSvc.ServeFileRaw)
 	log.Info("Registered raw file download handler at /api/files/raw")
 
-	// Local file browser — serves arbitrary local filesystem paths.
+	// Local file browser and path pickers, bounded by browsePolicy.
 	// Auth is provided by the existing middleware chain:
 	// local HTTP = no auth; remote HTTPS = WebAuthn required.
-	localFileSvc := services.NewLocalFileService()
+	browsePolicy := newBrowsePolicy(cfg, liveInstances(deps))
+	deps.SessionService.SetBrowsePolicy(browsePolicy)
+	localFileSvc := searchrpc.NewLocalFileService(browsePolicy)
 	srv.mux.HandleFunc("/api/local/files/list", localFileSvc.ListLocalDirectory)
 	srv.mux.Handle("/api/local/serve/", http.StripPrefix("/api/local/serve", http.HandlerFunc(localFileSvc.ServeLocalFile)))
 	log.Info("Registered local file browser at /api/local/files/list and /api/local/serve/")
 
 	// pi-support (Epic 2.1, Story 2.1.2): reports whether the global pi approval
 	// extension is installed, so the settings UI can gate its disable-flag warning.
-	piExtensionStatusSvc := services.NewPiExtensionStatusService()
+	piExtensionStatusSvc := piextension.NewPiExtensionStatusService()
 	srv.mux.HandleFunc("/api/pi-extension-status", piExtensionStatusSvc.HandlePiExtensionStatus)
 
 	// Register backlog attachment upload endpoint — durable image attachments
 	// for backlog item descriptions, served back via /api/local/serve/.
 	if backlogAttachmentDir, err := cfg.BacklogAttachmentDirOrDefault(); err != nil {
 		log.Error("[Server] cannot resolve backlog attachment dir", "err", err)
-	} else if backlogAttachmentHandler, err := services.NewBacklogAttachmentUploadHandler(backlogAttachmentDir); err != nil {
+	} else if backlogAttachmentHandler, err := uploads.NewBacklogAttachmentUploadHandler(backlogAttachmentDir); err != nil {
 		log.Error("[Server] cannot create backlog attachment upload handler", "dir", backlogAttachmentDir, "err", err)
 	} else {
 		srv.mux.HandleFunc("POST /api/v1/upload-backlog-attachment", backlogAttachmentHandler.HandleUpload)
 		log.Info("Registered backlog attachment upload handler at POST /api/v1/upload-backlog-attachment", "dir", backlogAttachmentDir)
 	}
 
+	// Workflow-run image attachments: same validated uploader, own directory.
+	// RunWorkflow only accepts paths inside this directory.
+	if workflowAttachmentDir, err := cfg.WorkflowAttachmentDirOrDefault(); err != nil {
+		log.Error("[Server] cannot resolve workflow attachment dir", "err", err)
+	} else if workflowAttachmentHandler, err := uploads.NewWorkflowAttachmentUploadHandler(workflowAttachmentDir); err != nil {
+		log.Error("[Server] cannot create workflow attachment upload handler", "dir", workflowAttachmentDir, "err", err)
+	} else {
+		srv.mux.HandleFunc("POST /api/v1/upload-workflow-attachment", workflowAttachmentHandler.HandleWorkflowUpload)
+		log.Info("Registered workflow attachment upload handler at POST /api/v1/upload-workflow-attachment", "dir", workflowAttachmentDir)
+	}
+
 	// One-time best-effort sweep of the launch-prompt temp-file cache
-	// (session/instance_tmux.go's promptArg). Instance.Destroy() and
+	// (session/launch's promptArg). Instance.Destroy() and
 	// promptFileCleanupDelay's timer both clean up individual files during
 	// normal operation; this sweep catches orphans left behind by a crash or
 	// an unclean shutdown.
@@ -1383,12 +1522,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 	// Start hibernation sweeper (auto-hibernates idle sessions and prunes stale checkpoints).
 	if cfg.Hibernation.Enabled {
-		sweeper := session.NewHibernationSweeper(deps.Storage, cfg, memory.NewGopsutilReader())
+		hibSweeper := sweeper.NewHibernationSweeper(deps.Storage, cfg, memory.NewGopsutilReader())
 		if deps.ReviewQueuePoller != nil {
-			sweeper.SetLiveProvider(deps.ReviewQueuePoller)
+			hibSweeper.SetLiveProvider(deps.ReviewQueuePoller)
 		}
-		deps.SessionService.SetMemoryCacheReader(sweeper)
-		srv.goBackground(func() { sweeper.Start(serverCtx) })
+		deps.SessionService.SetMemoryCacheReader(hibSweeper)
+		srv.goBackground(func() { hibSweeper.Start(serverCtx) })
 		log.Info("Hibernation sweeper started",
 			"idle_timeout_minutes", cfg.Hibernation.IdleTimeoutMinutes)
 	}
@@ -1399,7 +1538,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// instance (OrphanedTmuxSweeper.Start re-checks this itself; ReviewQueuePoller
 	// nil-check here just avoids starting a sweeper that could never sweep).
 	if deps.ReviewQueuePoller != nil {
-		orphanSweeper := session.NewOrphanedTmuxSweeper()
+		orphanSweeper := sweeper.NewOrphanedTmuxSweeper()
 		orphanSweeper.SetLiveProvider(deps.ReviewQueuePoller)
 		srv.goBackground(func() { orphanSweeper.Start(serverCtx) })
 	}
@@ -1416,7 +1555,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Start session retention sweeper (deletes archived sessions past the retention
 	// window once they pass safety checks — see SessionRetentionSweeper doc comment).
 	if cfg.SessionRetention.EnabledOrDefault() {
-		retentionSweeper := services.NewSessionRetentionSweeper(deps.Storage, cfg, deps.SessionService)
+		retentionSweeper := sessionretention.NewSessionRetentionSweeper(deps.Storage, cfg, deps.SessionService)
 		srv.goBackground(func() { retentionSweeper.Start(serverCtx) })
 		log.Info("Session retention sweeper started",
 			"retention_days", cfg.SessionRetention.RetentionDaysOrDefault())
@@ -1426,7 +1565,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// ACTIVE session crosses the configured stale threshold — see StaleSessionNotifier doc
 	// comment).
 	if deps.ReviewQueuePoller != nil {
-		staleNotifier := services.NewStaleSessionNotifier(deps.ReviewQueuePoller, deps.EventBus)
+		staleNotifier := healthnotify.NewStaleSessionNotifier(deps.ReviewQueuePoller, deps.EventBus,
+			healthnotify.Ports{DerivePriority: notify.DerivePriority})
 		srv.goBackground(func() { staleNotifier.Start(serverCtx) })
 		log.Info("Stale session notifier started",
 			"threshold_minutes", cfg.StaleSession.ThresholdMinutesOrDefault(),
@@ -1437,7 +1577,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// creation-progress timestamp has exceeded the configured threshold to
 	// Failed/Stale -- see StaleCreationSweeper doc comment, Epic 4.1).
 	if deps.ReviewQueuePoller != nil && deps.Storage != nil {
-		staleCreationSweeper := services.NewStaleCreationSweeper(deps.ReviewQueuePoller, deps.Storage, deps.EventBus)
+		staleCreationSweeper := sessioncreate.NewStaleCreationSweeper(deps.ReviewQueuePoller, deps.Storage, deps.EventBus)
 		srv.goBackground(func() { staleCreationSweeper.Start(serverCtx) })
 		log.Info("Stale creation sweeper started",
 			"threshold_minutes", cfg.CreationStale.ThresholdMinutesOrDefault())
@@ -1457,7 +1597,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// MemoryPressureNotifier doc comment). No-ops on non-Linux (telemetry.CgroupMemoryUsageRatio
 	// always reports unavailable there).
 	if deps.ReviewQueuePoller != nil {
-		memNotifier := services.NewMemoryPressureNotifier(deps.ReviewQueuePoller, deps.EventBus)
+		memNotifier := healthnotify.NewMemoryPressureNotifier(deps.ReviewQueuePoller, deps.EventBus,
+			healthnotify.Ports{DerivePriority: notify.DerivePriority})
 		srv.goBackground(func() { memNotifier.Start(serverCtx) })
 		log.Info("Memory pressure notifier started")
 	}
@@ -1472,7 +1613,7 @@ func registerStaticRoutes(srv *Server) {
 	// Register file upload endpoint — saves clipboard files to a temp directory
 	// so the terminal process can reference them by path (e.g. for Claude Code image paste).
 	pasteDir := filepath.Join(os.TempDir(), "stapler-paste")
-	fileHandler := services.NewFileUploadHandler(pasteDir)
+	fileHandler := uploads.NewFileUploadHandler(pasteDir)
 	srv.mux.HandleFunc("/api/upload/file", fileHandler.HandleUpload)
 	log.Info("Registered file upload handler at /api/upload/file", "dir", pasteDir)
 
@@ -1621,13 +1762,9 @@ func (s *Server) Start(ctx context.Context) error {
 	// Build middleware chain:
 	// otelhttp -> logging -> CORS -> gzip -> [auth] -> mux
 	localDispatcher := s.localDispatcherWith(guardedProcedures)
-	s.setUnaryDispatcher(services.ListenerLocal, localDispatcher)
-	handler := otelhttp.NewHandler(
-		wrapOuterMiddleware(localDispatcher, s.origins),
-		"stapler-squad-http",
-		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
-	)
-	s.httpServer.Handler = handler
+	s.setUnaryDispatcher(access.ListenerLocal, localDispatcher)
+	handler := instrumentHTTP(wrapOuterMiddleware(localDispatcher, s.origins), "stapler-squad-http")
+	s.httpServer.Handler = stampArrival(handler)
 
 	scheme := "http"
 	if s.tlsConfig != nil {
@@ -1643,7 +1780,13 @@ func (s *Server) Start(ctx context.Context) error {
 			log.Info("Starting server", "scheme", scheme, "addr", s.GetAddr())
 			log.Info("Web UI", "url", scheme+"://"+s.GetAddr())
 			log.Info("Health check", "url", scheme+"://"+s.GetAddr()+"/health")
-			err = s.httpServer.ListenAndServeTLS("", "")
+			ln, lerr := net.Listen("tcp", s.GetAddr())
+			if lerr != nil {
+				errCh <- lerr
+				return
+			}
+			markListenerUp()
+			err = s.httpServer.ServeTLS(meterListener(listenerMain, ln), "", "")
 		} else {
 			ln, lerr := listenLoopbackAware(s.GetAddr())
 			if lerr != nil {
@@ -1652,12 +1795,13 @@ func (s *Server) Start(ctx context.Context) error {
 			}
 			resolvedAddr := ln.Addr().String()
 			s.addr.Store(&resolvedAddr)
+			markListenerUp()
 			// Log the real, OS-assigned address (never the pre-bind ":0"
 			// request) now that the listener has actually bound.
 			log.Info("Starting server", "scheme", scheme, "addr", resolvedAddr)
 			log.Info("Web UI", "url", scheme+"://"+resolvedAddr)
 			log.Info("Health check", "url", scheme+"://"+resolvedAddr+"/health")
-			err = s.httpServer.Serve(ln)
+			err = s.httpServer.Serve(meterListener(listenerMain, ln))
 		}
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -1687,7 +1831,7 @@ const shutdownHooksTimeout = 30 * time.Second
 // zombie_detector.go's ScanZombies shells out to `ps` under its own 10s
 // timeout, so this value is not generous headroom above that — a stuck `ps`
 // call can consume the whole budget. Kept at 10s to match stopJoinTimeout's
-// order of magnitude (session/pty_discovery.go) rather than guessing a larger
+// order of magnitude (session/ptydiscovery/pty_discovery.go) rather than guessing a larger
 // number; revisit if the join-timeout warning fires in practice.
 //
 // This is the production default, set on Server.backgroundTasksJoinTimeout by
@@ -1703,6 +1847,13 @@ func (s *Server) Shutdown() error {
 	if s.finalStatsFlush != nil {
 		defer s.finalStatsFlush()
 	}
+	// Return every pane the QoS hints boosted or demoted to Normal: tymuxd keeps hints until it
+	// restarts, so a stopped squad must not leave one behind.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		tymux.ResetPaneActivities(ctx)
+	}()
 	// Cancel the server's BaseContext first so active streaming connections
 	// (ConnectRPC terminal streams) see a done context and close themselves,
 	// preventing context deadline exceeded on the graceful shutdown below.
@@ -1735,6 +1886,15 @@ func (s *Server) Shutdown() error {
 	// while they're still mid-tick (backlog item 81e82fee-9528-4dc9-a513-1040b4dee2ec).
 	if !syncutil.WaitWithTimeout(&s.backgroundTasksWG, s.backgroundTasksJoinTimeout) {
 		log.Warn("[shutdown] background tasks (sweepers, pollers, watchers, subscribers, tmux tickers) did not all exit within timeout", "timeout", s.backgroundTasksJoinTimeout)
+	} else {
+		// Writers have drained and stopped; close (and checkpoint) their databases once
+		// in-flight RPC handlers are done too. Skipped on a join timeout, where a task
+		// may still be writing; WAL replays on next open.
+		defer func() {
+			for _, closeFn := range s.closeAfterJoin {
+				closeFn()
+			}
+		}()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1857,9 +2017,9 @@ func (s *Server) GetVerifiedHostnames() []string {
 // construction are honored.
 func (s *Server) LocalWriteVerdictConfig() middleware.VerdictConfig {
 	return middleware.VerdictConfig{
-		VerifiedHosts:  s.GetVerifiedHostnames,
+		VerifiedHosts:  s.guardVerifiedHosts,
 		ListenAddr:     s.GetAddr,
-		AllowedOrigins: s.GetOrigins,
+		AllowedOrigins: s.guardOrigins,
 	}
 }
 
@@ -1871,6 +2031,12 @@ func (s *Server) SetOrigins(origins []string) {
 // GetOrigins returns the allowed CORS origins.
 func (s *Server) GetOrigins() []string {
 	return s.origins
+}
+
+// isE2EInstance reports whether this is the Playwright suite's server; it gates
+// every test-only surface (debug seed handlers, the UI's e2e hooks).
+func isE2EInstance() bool {
+	return os.Getenv("STAPLER_SQUAD_INSTANCE") == "e2e-local"
 }
 
 // registerServerInfoHandler registers the /api/server-info endpoint which exposes
@@ -1912,6 +2078,8 @@ func (s *Server) registerServerInfoHandler() {
 			// instance layout for why more than one of these can be running
 			// on the same machine at once).
 			BinaryPath string `json:"binary_path,omitempty"`
+			// E2EHooks lets the UI install its test-only triggers; absent in production.
+			E2EHooks bool `json:"e2e_hooks,omitempty"`
 		}
 
 		configDir, err := config.GetConfigDir()
@@ -1935,6 +2103,7 @@ func (s *Server) registerServerInfoHandler() {
 			Commit:     buildinfo.Commit,
 			Worktree:   buildinfo.Worktree == "true",
 			BinaryPath: binaryPath,
+			E2EHooks:   isE2EInstance(),
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -1949,7 +2118,8 @@ var localExemptPaths = []string{"/health"}
 
 func (s *Server) hostGuardConfig() middleware.HostGuardConfig {
 	return middleware.HostGuardConfig{
-		AllowedOrigins: s.GetOrigins,
+		AllowedOrigins: s.guardOrigins,
+		AllowedHosts:   s.trustedProxyHostList,
 		ExemptPaths:    localExemptPaths,
 	}
 }
@@ -1969,7 +2139,7 @@ func (s *Server) remoteDispatcher(authMW func(http.Handler) http.Handler, requir
 	if authMW != nil {
 		inner = authMW(inner)
 	}
-	return s.stampRequest(services.ListenerRemote, requiresAuth)(inner)
+	return s.stampRequest(access.ListenerRemote, requiresAuth)(inner)
 }
 
 // setUnaryDispatcher publishes the listener's dispatcher for the unary WebSocket
@@ -1996,8 +2166,8 @@ func (s *Server) unaryDispatcher(listener string) http.Handler {
 // stampRequest stamps the raw request record and the in-handler verdict's live
 // inputs on the context for both chains.
 func (s *Server) stampRequest(listener string, requiresAuth bool) func(http.Handler) http.Handler {
-	record := services.WithRequestRecord(listener, requiresAuth)
-	verdict := services.WithLocalWriteVerdictConfig(s.LocalWriteVerdictConfig())
+	record := access.WithRequestRecord(listener, requiresAuth)
+	verdict := access.WithLocalWriteVerdictConfig(s.LocalWriteVerdictConfig())
 	return func(next http.Handler) http.Handler { return record(verdict(next)) }
 }
 
@@ -2006,8 +2176,8 @@ func (s *Server) stampRequest(listener string, requiresAuth bool) func(http.Hand
 func (s *Server) probeGuardConfig() middleware.ProbeGuardConfig {
 	return middleware.ProbeGuardConfig{
 		LoopbackBound:  func() bool { return middleware.ListenAddrIsLoopback(s.GetAddr()) },
-		AllowedOrigins: s.GetOrigins,
-		AllowedHosts:   s.GetHostnames,
+		AllowedOrigins: s.guardOrigins,
+		AllowedHosts:   s.guardHosts,
 	}
 }
 
@@ -2017,17 +2187,14 @@ func (s *Server) probeGuardConfig() middleware.ProbeGuardConfig {
 // then runs the server in a background goroutine until ctx is cancelled.
 func (s *Server) StartRemote(ctx context.Context, remoteAddr string, tlsCfg *tls.Config, authMW func(http.Handler) http.Handler, requiresAuth bool) error {
 	remoteDispatcher := s.remoteDispatcher(authMW, requiresAuth)
-	s.setUnaryDispatcher(services.ListenerRemote, remoteDispatcher)
-	handler := otelhttp.NewHandler(
-		wrapOuterMiddleware(remoteDispatcher, s.origins),
-		"stapler-squad-remote",
-		otelhttp.WithMessageEvents(otelhttp.ReadEvents, otelhttp.WriteEvents),
-	)
+	s.setUnaryDispatcher(access.ListenerRemote, remoteDispatcher)
+	handler := instrumentHTTP(wrapOuterMiddleware(remoteDispatcher, s.origins), "stapler-squad-remote")
 
 	remoteSrv := &http.Server{
 		Addr:         remoteAddr,
-		Handler:      handler,
+		Handler:      stampArrival(handler),
 		TLSConfig:    tlsCfg,
+		ErrorLog:     serverErrorLog(listenerRemote),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 0,
 		IdleTimeout:  60 * time.Second,
@@ -2053,7 +2220,7 @@ func (s *Server) StartRemote(ctx context.Context, remoteAddr string, tlsCfg *tls
 			}
 		}()
 
-		if serveErr := remoteSrv.ServeTLS(ln, "", ""); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		if serveErr := remoteSrv.ServeTLS(meterListener(listenerRemote, ln), "", ""); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			log.Error("Remote HTTPS server error", "err", serveErr)
 		}
 	}()
@@ -2062,18 +2229,18 @@ func (s *Server) StartRemote(ctx context.Context, remoteAddr string, tlsCfg *tls
 }
 
 // notificationDecisionListerAdapter adapts *notifications.NotificationHistoryStore.List
-// to session.NotificationDecisionLister, which BuildDecisionsSnapshot
-// (session/session_summary_snapshot.go) needs. session cannot import
+// to summaries.NotificationDecisionLister, which BuildDecisionsSnapshot
+// (session/summaries/session_summary_snapshot.go) needs. session cannot import
 // server/notifications directly (server/notifications -> server/events ->
-// pkg/events -> session is a real import cycle — see session.DecisionRecord's doc
+// pkg/events -> session is a real import cycle — see summaries.DecisionRecord's doc
 // comment), so this thin adapter lives here where both packages are already
 // imported.
 type notificationDecisionListerAdapter struct {
 	store *notifications.NotificationHistoryStore
 }
 
-// ListDecisionRecords implements session.NotificationDecisionLister.
-func (a *notificationDecisionListerAdapter) ListDecisionRecords(_ context.Context, sessionID string) ([]session.DecisionRecord, error) {
+// ListDecisionRecords implements summaries.NotificationDecisionLister.
+func (a *notificationDecisionListerAdapter) ListDecisionRecords(_ context.Context, sessionID string) ([]summaries.DecisionRecord, error) {
 	records, _, err := a.store.List(notifications.ListOptions{
 		SessionID: sessionID,
 		Limit:     notifications.MaxNotifications, // unpaginated — need every record for this session
@@ -2081,9 +2248,9 @@ func (a *notificationDecisionListerAdapter) ListDecisionRecords(_ context.Contex
 	if err != nil {
 		return nil, err
 	}
-	out := make([]session.DecisionRecord, len(records))
+	out := make([]summaries.DecisionRecord, len(records))
 	for i, r := range records {
-		out[i] = session.DecisionRecord{
+		out[i] = summaries.DecisionRecord{
 			NotificationType: r.NotificationType,
 			ApprovalDecision: r.Metadata["approval_decision"],
 		}
@@ -2096,7 +2263,7 @@ func (a *notificationDecisionListerAdapter) ListDecisionRecords(_ context.Contex
 // than in session, per this repo's interface-pollution convention, so a fake with
 // no real *session.Storage (and no ent-backed repository) can stand in for tests.
 type instanceDataLister interface {
-	ListInstanceData() ([]session.InstanceData, error)
+	ListInstanceData() ([]domain.InstanceData, error)
 }
 
 // pruneOrphanedMinUptime gates buildSessionExistenceLookup's returned func so a
@@ -2223,6 +2390,39 @@ func ConnectOptions(registry interceptors.ErrorRecorder) []connect.HandlerOption
 		connect.WithInterceptors(
 			interceptors.NewErrorRecorderInterceptor(registry),
 			otelInterceptor,
+			interceptors.NewClientGoneInterceptor(),
+			interceptors.NewDBQueryCountInterceptor(),
+			interceptors.NewRequestFlowInterceptor(),
 		),
 	}
+}
+
+// liveSessionStopper kills the pane of the in-memory instance with this title and workflow
+// and marks it archived so it cannot be revived or write Active back over the archived row.
+// An instance with output newer than staleBefore is left alone (the DB timestamp can lag).
+// No matching in-memory instance means nothing to stop.
+func liveSessionStopper(poller *session.ReviewQueuePoller) workflows.LiveSessionStopper {
+	return func(title, workflowID string, staleBefore time.Time) error {
+		if poller == nil {
+			return nil
+		}
+		return stopStuckInstance(poller.GetInstances(), title, workflowID, staleBefore)
+	}
+}
+
+func stopStuckInstance(insts []*instance.Instance, title, workflowID string, staleBefore time.Time) error {
+	for _, inst := range insts {
+		if snap := inst.Snapshot(); snap.Title != title || snap.WorkflowID != workflowID || inst.IsArchived() {
+			continue
+		}
+		if t := inst.LastMeaningfulOutputTime(); t.After(staleBefore) {
+			return workflows.ErrSessionStillActive
+		}
+		if err := inst.KillSession(); err != nil {
+			return err
+		}
+		inst.SetArchivedAtIfNilAndStop(time.Now()) // also flips in-memory Status so a later save cannot write Active over the Stopped row
+		return nil
+	}
+	return nil
 }

@@ -1,5 +1,5 @@
 // Package tymux contains the TymuxBackend implementation of session.ProcessManager
-// (session/backend_tymux.go), which delegates to a tymuxd instance over gRPC via the
+// (session/procbackend/backend_tymux.go), which delegates to a tymuxd instance over gRPC via the
 // generated Connect-Go client in github.com/tstapler/tymux/clients/go.
 package tymux
 
@@ -13,9 +13,9 @@ import (
 
 // TymuxManager is the interface satisfied by the concrete tymux gRPC session
 // implementation (tymuxGRPCSession, session.go). It mirrors session.ProcessManager's
-// exact method set so TymuxBackend (session/backend_tymux.go) can forward every call
+// exact method set so TymuxBackend (session/procbackend/backend_tymux.go) can forward every call
 // one-to-one, the same shape TmuxBackend/TmuxManager use for the tmux backend
-// (session/tmux_backend.go, session/tmux_process_manager.go).
+// (session/procbackend/tmux_backend.go, session/procbackend/tmux_process_manager.go).
 //
 // Defined as its own interface here (rather than the session package's ProcessManager
 // directly) because session/tymux is imported BY the session package — depending on
@@ -32,6 +32,21 @@ type TymuxManager interface {
 	// the pane -- tymux's equivalent of TmuxManager's baked-in-program
 	// SetSession(). Call it before Start().
 	SetCommand(command launchcmd.LaunchCommand)
+
+	// SetSessionLabel records a per-Instance label that Start() folds into the
+	// tymuxd session name so Instances sharing one directory get distinct
+	// sessions. Call before Start()/RestoreWithWorkDir(); empty keeps Name == dir.
+	SetSessionLabel(label string)
+
+	// SetStoredSessionID hands RestoreWithWorkDir the daemon session id persisted
+	// with the Instance record, so restore is immune to label (title) changes.
+	// Empty means an old record: fall back to label, then legacy Name == dir.
+	SetStoredSessionID(id string)
+
+	// PersistedSessionID is the daemon session id to save with the Instance
+	// record: the live id, else a loaded-but-not-yet-restored id, and "" once the
+	// session was closed.
+	PersistedSessionID() string
 
 	// AppendEnv adds KEY=VALUE entries to the environment the next Start()
 	// passes to tymuxd. Later entries for the same key replace earlier ones;

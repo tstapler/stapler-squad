@@ -11,6 +11,19 @@ export default defineConfig({
 	integrations: [
 		starlight({
 			title: 'Stapler Squad',
+			// The app's own Grimdark theme (web-app/src/styles/theme.css.ts); dark only.
+			customCss: ['./src/styles/grimdark.css', './src/styles/tours.css'],
+			components: {
+				ThemeSelect: './src/components/NoThemeSelect.astro',
+				// Tour pages (ADR-001): breadcrumb/meta row and clip/steps/footer; pass through for every other page.
+				PageTitle: './src/components/overrides/TourPageTitle.astro',
+				MarkdownContent: './src/components/overrides/TourMarkdownContent.astro',
+			},
+			favicon: '/favicon.svg',
+			// One dark code theme: with Expressive Code's default light+dark pair the
+			// light tokens (e.g. #3b61b0, 3.22:1) render on this dark-only theme and
+			// fail axe's contrast check.
+			expressiveCode: { themes: ['vitesse-dark'] },
 			// Task 4.4.2a: src/pages/404.astro (built on <StarlightPage>) replaces
 			// Starlight's own built-in 404 route, which otherwise collides with it
 			// at the same "/404" pattern (Astro build warning, promoted to a hard
@@ -31,6 +44,9 @@ export default defineConfig({
 					label: 'Features',
 					items: [{ slug: 'help/features' }],
 				},
+				// Smoke-mode unrecorded tours are excluded at the docs loader
+				// (content.config.ts), so they never reach this group.
+				{ label: 'Tours', collapsed: true, items: [{ autogenerate: { directory: 'tours' } }] },
 				{
 					// Explicit slug list (not `autogenerate: { directory: 'help' }`)
 					// because help/ also holds getting-started.md and features.mdx,
@@ -58,6 +74,9 @@ export default defineConfig({
 			// to every page: the search-trigger button (every page's header) and
 			// code blocks (most docs pages, this project's InstallCommand.astro).
 			head: [
+				{ tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '32x32', href: `${SITE_BASE}/favicon-32.png` } },
+				{ tag: 'link', attrs: { rel: 'apple-touch-icon', href: `${SITE_BASE}/apple-touch-icon.png` } },
+				{ tag: 'meta', attrs: { name: 'theme-color', content: '#0c0a08' } },
 				{
 					tag: 'script',
 					content: `

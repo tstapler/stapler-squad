@@ -41,7 +41,7 @@ func migratedTemplateDBURI() (string, error) {
 		// NewEntRepository's pool recycles its connection after an hour
 		// (SetConnMaxLifetime). Pin a second connection with no lifetime limit so the
 		// template survives a long-running test process.
-		keeper, err := sql.Open("sqlite", dsn)
+		keeper, err := sql.Open("sqlite", dsn) //nolint:norawdb in-memory test fixture helper
 		if err != nil {
 			templateDBErr = err
 			return
@@ -138,17 +138,17 @@ func TestBackdateCreationProgress(t *testing.T, storage *Storage, uuid string, w
 // comment) that later ent reads depend on.
 func TestBackdateItemSessionCreatedAt(t *testing.T, storage *Storage, itemSessionID string, when time.Time) error {
 	t.Helper()
-	if storage.repo == nil {
+	if storage.Repo == nil {
 		return fmt.Errorf("TestBackdateItemSessionCreatedAt: storage has no repository")
 	}
 
-	dsn := sqlitedsn.New(storage.repo.dbPath).
+	dsn := sqlitedsn.New(storage.Repo.DbPath).
 		WithWAL().
 		WithBusyTimeout(5000 * time.Millisecond).
 		WithForeignKeysShort().
 		WithEntTimeCompat().
 		Build()
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite", dsn) //nolint:norawdb in-memory test fixture helper
 	if err != nil {
 		return fmt.Errorf("TestBackdateItemSessionCreatedAt: open: %w", err)
 	}
@@ -225,11 +225,4 @@ func TestFailMarkStuckWrites(t *testing.T, storage *Storage) {
 			return next.Mutate(ctx, m)
 		})
 	})
-}
-
-// TestSetAutonomousDriverRunID gives an unstarted driver a run id, so a service
-// test can tell two registered drivers apart without a headless pool.
-func TestSetAutonomousDriverRunID(t *testing.T, d *AutonomousDriver, id uint64) {
-	t.Helper()
-	d.runID.Store(id)
 }

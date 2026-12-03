@@ -25,7 +25,8 @@ import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
 import { WindowTabStrip, type WindowTabStripHandle } from "@/components/window/WindowTabStrip";
 import { WindowKeepAliveHost, type WindowRenderContext } from "@/components/pane/WindowKeepAliveHost";
 import { ConnectingPlaceholder } from "@/components/window/ConnectingPlaceholder";
-import { getAllLeaves } from "@/lib/pane/paneUtils";
+import { getAllLeaves, getMountedLeaves } from "@/lib/pane/paneUtils";
+import { useViewport } from "@/components/providers/ViewportProvider";
 import { useWindowsController } from "@/lib/window/useWindowsController";
 import { WindowHostSlot, useWindowsContext, type WindowHostInputs } from "@/lib/window/WindowsProvider";
 import {
@@ -36,7 +37,7 @@ import {
 } from "@/lib/window/useWindowFocusMemory";
 import { containsPaneId } from "@/lib/pane/paneUtils";
 import { WindowOverview } from "@/components/window/WindowOverview";
-import { CockpitActionsProvider } from "@/lib/contexts/CockpitActionsContext";
+import { CockpitActionsProvider, type CockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { SessionViewModeProvider } from "@/lib/contexts/SessionViewModeContext";
 import { useSessionViewMode } from "@/lib/hooks/useSessionViewMode";
 import { usePageView } from "@/lib/analytics/usePageView";
@@ -130,6 +131,10 @@ function HomeContent() {
     pinSession,
     unpinSession,
     retrySession,
+    archiveSession,
+    unarchiveSession,
+    hibernateSession,
+    resumeHibernatedSession,
     clearConversationState,
     createCheckpoint,
     listCheckpoints,
@@ -169,6 +174,9 @@ function HomeContent() {
   // touch/swipe never focus a terminal, everything else lands in the target's last-focused pane.
   const handleWindowSwitchCommitted = (id: WindowId, trigger: WindowSwitchTrigger) => {
     if (focusKindForTrigger(trigger) !== "pane") return;
+    // Double-clicking an inactive tab switches to it first; stealing focus now would blur and commit the inline rename.
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && active.closest('[role="tablist"]')) return;
     const target = windows.find((w) => w.id === id);
     if (!target) return;
     const remembered = windowFocusMemory.recall(id)?.paneId;
@@ -232,14 +240,17 @@ function HomeContent() {
     (sessionId: string) => paneSessionsRef.current.find((s) => s.id === sessionId)?.title,
     []
   );
+  const { isMobile, isFoldable } = useViewport();
+  const isNarrow = isMobile || isFoldable;
+  // Only mounted panes ever publish a connection status; waiting on the rest never ends.
   const connectingSessionsFor = useCallback(
-    (root: Parameters<typeof getAllLeaves>[0]) =>
-      getAllLeaves(root).flatMap((leaf) =>
+    ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
+      getMountedLeaves(root, focusedPaneId, isNarrow).flatMap((leaf) =>
         leaf.viewKind === "session-detail" && leaf.sessionId
           ? [{ id: leaf.sessionId, title: getSessionTitle(leaf.sessionId) ?? leaf.sessionId.slice(0, 8) }]
           : [],
       ),
-    [getSessionTitle]
+    [getSessionTitle, isNarrow]
   );
   useShortcut("window.overview", {
     key: "o",
@@ -423,6 +434,22 @@ function HomeContent() {
     await deleteSession(sessionId);
   }, [selectedSessionId, closeSession, track, deleteSession]);
 
+  // The event stream does not carry archive state to the client store, so refetch (including
+  // archived; the list filters them client-side) to pick up the new archivedAt/status.
+  const handleArchiveSession = useCallback(async (sessionId: string): Promise<boolean> => {
+    track({ name: "session_archived", category: "user_action" });
+    const ok = await archiveSession(sessionId);
+    if (ok) await listSessions({ includeArchived: true });
+    return ok;
+  }, [track, archiveSession, listSessions]);
+
+  const handleUnarchiveSession = useCallback(async (sessionId: string): Promise<boolean> => {
+    track({ name: "session_unarchived", category: "user_action" });
+    const ok = await unarchiveSession(sessionId);
+    if (ok) await listSessions({ includeArchived: true });
+    return ok;
+  }, [track, unarchiveSession, listSessions]);
+
   // Handle new workspace on same project
   const handleNewWorkspaceSession = useCallback((sessionId: string) => {
     track({ name: "session_new_workspace_initiated", category: "user_action" });
@@ -596,7 +623,7 @@ function HomeContent() {
     },
   });
 
-  const cockpitActions = useMemo(() => ({
+  const cockpitActions = useMemo<CockpitActions>(() => ({
     onSessionClick: handleSessionClick,
     onDeleteSession: handleDeleteSession,
     onPauseSession: pauseSession,
@@ -606,7 +633,11 @@ function HomeContent() {
     onNewWorkspaceSession: handleNewWorkspaceSession,
     onRenameSession: renameSession,
     onRestartSession: restartSession,
+    onHibernateSession: (id: string) => void hibernateSession(id),
+    onResumeFromHibernation: (id: string) => void resumeHibernatedSession(id),
     onRetryNowSession: retrySession,
+    onArchiveSession: handleArchiveSession,
+    onUnarchiveSession: handleUnarchiveSession,
     onUpdateTags: handleUpdateTags,
     onNewSession: handleNewSession,
     onCreateCheckpoint: createCheckpoint,
@@ -622,13 +653,13 @@ function HomeContent() {
   }), [
     handleSessionClick, handleDeleteSession, pauseSession, handleResumeRequest,
     handleDirectResume, handleCloneSession, handleNewWorkspaceSession, renameSession,
-    restartSession, retrySession, handleUpdateTags, handleNewSession, createCheckpoint,
+    restartSession, retrySession, handleArchiveSession, handleUnarchiveSession, hibernateSession, resumeHibernatedSession, handleUpdateTags, handleNewSession, createCheckpoint,
     listCheckpoints, forkSession, handleSetRateLimitEnabled,
     handleToggleAutonomousMode, handleTogglePinned, handleToggleAutoApprove, handleSteerAutonomousSession, clearConversationState, listSessions,
   ]);
 
   const renderConnecting = (w: NamedWindow, { active }: { active: boolean }) => (
-    <ConnectingPlaceholder sessions={connectingSessionsFor(w.paneState.root)} active={active} />
+    <ConnectingPlaceholder sessions={connectingSessionsFor(w.paneState)} active={active} />
   );
   const renderWindow = (w: NamedWindow, { active, externalAssign }: WindowRenderContext<typeof externalSessionAssign>) =>
     lookup && active ? (

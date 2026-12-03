@@ -26,6 +26,20 @@ export const IDEMPOTENT_METHODS = {
     "ListAliases",
     "ListSessions",
     "ListPendingApprovals",
+    "GetNotificationHistory",
+    "GetTmuxVersionStatus",
+    "GetSessionDefaults",
+    "ListProjects",
+    "GetReviewQueue",
+    "GetSession",
+    "ListStuckBacklogItems",
+    // BacklogFlowService reads: aggregates over a window, safe to share or re-send.
+    "GetFlowSummary",
+    "ListDeadlockCandidates",
+    "ListThrashEpisodes",
+    "GetItemFlowTimeline",
+    "CompareFlowWindows",
+    "ListFlowDrilldown",
   ],
   /** Safe to re-send after a transport failure. */
   replayable: [
@@ -39,6 +53,21 @@ export const IDEMPOTENT_METHODS = {
     "GetFileTransportCapabilities",
     "ListShells",
     "ListWorkflows",
+    "ListPendingApprovals",
+    "GetNotificationHistory",
+    "GetTmuxVersionStatus",
+    "GetSessionDefaults",
+    "ListProjects",
+    "GetReviewQueue",
+    "GetSession",
+    "ListStuckBacklogItems",
+    // BacklogFlowService reads: aggregates over a window, safe to share or re-send.
+    "GetFlowSummary",
+    "ListDeadlockCandidates",
+    "ListThrashEpisodes",
+    "GetItemFlowTimeline",
+    "CompareFlowWindows",
+    "ListFlowDrilldown",
   ],
   /** May be sent over the unary WebSocket; must equal ws-unary-allowlist.json's wsUnaryAllowed. */
   wsEligible: [
@@ -51,6 +80,14 @@ export const IDEMPOTENT_METHODS = {
     "ListShells",
     "ListWorkflows",
     "ListProgramsConfig",
+    "ListPendingApprovals",
+    "GetNotificationHistory",
+    "GetTmuxVersionStatus",
+    "GetSessionDefaults",
+    "ListProjects",
+    "GetReviewQueue",
+    "GetSession",
+    "ListStuckBacklogItems",
   ],
   /**
    * May join an HTTP request batch: cheap reads only, equal to the server's batchAllowed.

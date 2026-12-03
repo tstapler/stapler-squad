@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
 // TestRunBacklogItemUpdatedAtUTCBackfill_should_NormalizePreExistingLocalRows_When_Called
@@ -28,7 +29,7 @@ func TestRunBacklogItemUpdatedAtUTCBackfill_should_NormalizePreExistingLocalRows
 	localTime := time.Date(2026, 1, 15, 10, 30, 0, 123456789, time.FixedZone("PDT", -7*60*60))
 	require.NotEqual(t, time.UTC, localTime.Location())
 
-	created, err := repo.client.BacklogItem.Create().
+	created, err := repo.Client.BacklogItem.Create().
 		SetTitle("pre-fix item with Local updated_at").
 		SetStatus("review").
 		SetUpdatedAt(localTime).
@@ -38,7 +39,7 @@ func TestRunBacklogItemUpdatedAtUTCBackfill_should_NormalizePreExistingLocalRows
 
 	require.NoError(t, runBacklogItemUpdatedAtUTCBackfill(ctx, repo))
 
-	migrated, err := repo.client.BacklogItem.Get(ctx, created.ID)
+	migrated, err := repo.Client.BacklogItem.Get(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, time.UTC, migrated.UpdatedAt.Location(), "backfill must normalize the row to UTC")
 	assert.True(t, migrated.UpdatedAt.Equal(localTime), "backfill must preserve the exact same instant, not just reformat arbitrarily")
@@ -54,7 +55,7 @@ func TestRunBacklogItemUpdatedAtUTCBackfill_should_BeIdempotent_When_RunTwice(t 
 	defer cleanup()
 	ctx := context.Background()
 
-	created, err := repo.CreateBacklogItem(ctx, BacklogItemData{Title: "freshly created item"})
+	created, err := repo.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "freshly created item"})
 	require.NoError(t, err)
 	require.Equal(t, time.UTC, created.UpdatedAt.Location(), "a freshly created item must already be UTC under the fixed schema default")
 

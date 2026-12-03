@@ -1,0 +1,810 @@
+package backlogsvc
+
+// backlog_service.go — core struct, constructor, setter methods, and shared helpers
+// for BacklogService. RPC handlers are split across:
+//   - reads/                      (read and watch handlers)
+//   - backlog_service_lifecycle.go (state-mutation handlers)
+//   - backlog_service_triage.go   (session spawning and automatic remediation)
+//   - triage/                     (headless triage, re-review, chat and intent handlers)
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/tstapler/stapler-squad/session/backlogaux"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/workflowengine"
+
+	"github.com/google/uuid"
+
+	"github.com/tstapler/stapler-squad/config"
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/reads"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
+	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
+	"github.com/tstapler/stapler-squad/server/workflows"
+	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/tokens"
+	"github.com/tstapler/stapler-squad/session/wtconsistency"
+)
+
+// SessionCreator allows BacklogService to spawn sessions without importing handler internals.
+type SessionCreator interface {
+	// CreateDirectorySession creates a directory-type session at path. See
+	// SessionSpawnOptions.ProgramOverride's doc comment for how program overrides apply.
+	CreateDirectorySession(ctx context.Context, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error)
+	// CreateWorktreeSession spawns a session inside an already-created git worktree at
+	// worktreePath. repoPath is the parent repo used for program resolution; worktreePath
+	// must already exist on disk before this is called.
+	CreateWorktreeSession(ctx context.Context, repoPath, worktreePath string, opts domain.SessionSpawnOptions) (*instance.Instance, error)
+}
+
+// RepoWatchRemover lets BacklogService tell the background unfinished-changes
+// scanner (session/unfinished.Scanner) to stop watching a repo path once its
+// worktree has been removed from disk — see BUG-034. Without this, the
+// scanner's watch list only ever grows: every worktree it was ever told about
+// (via session auto-spider) keeps getting rescanned on every tick forever,
+// even long after the session/item that created it finished and its worktree
+// was deleted. Nil-safe: BacklogService degrades gracefully (the repo just
+// stays watched a little longer, until the scanner's own self-pruning
+// backstop catches it) when not wired.
+type RepoWatchRemover interface {
+	RemoveRepo(repoPath string)
+}
+
+// itemSourceBackend is a narrow interface for item source persistence; satisfied by *session.Storage.
+type itemSourceBackend interface {
+	CreateItemSource(ctx context.Context, data backlogdto.ItemSourceData) (*backlogdto.ItemSourceData, error)
+	UpdateItemSource(ctx context.Context, id string, update backlogdto.ItemSourceUpdate) (*backlogdto.ItemSourceData, error)
+}
+
+// BacklogService handles Backlog RPCs.
+type BacklogService struct {
+	// ConfigHandlers serves the workflow-configuration RPCs and owns their late-set
+	// repositories and engines; its methods are promoted.
+	*workflowcfg.ConfigHandlers
+	// DeliveryHandlers serves the ship RPCs and owns PR-fix/verdict steering state
+	// and the late-set steerer and one-shot runner; its methods are promoted.
+	*steer.DeliveryHandlers
+	// ReadHandlers serves the read and watch RPCs; its methods are promoted.
+	*reads.ReadHandlers
+	// TriageHandlers serves the triage, re-review, chat and intent RPCs and owns the
+	// headless pool, the in-flight triage set and their late setters; its methods are promoted.
+	*triage.TriageHandlers
+
+	storage           *session.Storage
+	cleanup           *cleanupWiring
+	sourceBackend     itemSourceBackend
+	sessionCreator    SessionCreator
+	sessionStopper    sessionports.SessionStopper
+	autonomousStarter sessionports.AutonomousDriverStarter
+	// repoWatchRemover tells the unfinished-changes scanner to stop watching a
+	// worktree path once it's removed from disk (BUG-034). nil-safe — wired via
+	// SetRepoWatchRemover.
+	repoWatchRemover RepoWatchRemover
+	// staleWorkInspector snapshots and nudges a stale work session before
+	// RemediateStaleWorkSession restarts it. nil keeps the plain restart.
+	staleWorkInspector autonomysvc.StaleWorkInspector
+	// julesDispatcher drives DispatchToJules (backlog_service_jules.go). nil
+	// (the default — Jules disabled, or its dependencies unresolvable at
+	// startup) makes DispatchToJules return CodeFailedPrecondition pointing at
+	// Settings → Jules, mirroring checkEgressConsent's own message for the
+	// same underlying condition; wired via SetJulesDispatcher
+	// (server/dependencies.go, Task 2.4.4a).
+	julesDispatcher julesrpc.JulesDispatcher
+	cfg             *config.Config
+	flags           *featureflags.Registry
+	// repoSettings looks up a repo's merge settings for the stuck report; nil
+	// (the default) skips the lookup so every item reports UNSPECIFIED.
+	repoSettings RepoSettingsLookup
+	// repoSettingsFast, when set, serves non-refresh stuck reports from cache
+	// without waiting on GitHub; refresh=true still uses repoSettings.
+	repoSettingsFast RepoSettingsLookup
+	engine           domain.WorkflowEngine
+	// worktreeMu serializes context-file writes to the same worktree path so that
+	// concurrent SpawnSessionFromItem / AttachSessionToItem calls cannot produce
+	// a partially-written .claude/backlog-context.md.
+	worktreeMu sync.Mutex
+
+	// cfgMu guards concurrent reads of the two backlog-concurrency fields on cfg
+	// (MaxConcurrentBacklogWorkItems, MaxAutoReworkIterations) against
+	// DefaultsService.UpdateGlobalDefaults's writes to that SAME *config.Config
+	// instance (wired via ConfigMu()/server/dependencies.go's
+	// SetSharedBacklogConfig call) — see maxConcurrentBacklogWorkItems and
+	// maxAutoReworkIterations. Previously cfg was a snapshot loaded once at
+	// process start with no writer ever touching it, so raising the WIP cap via
+	// Settings had zero runtime effect until a restart (PR #199 review F1).
+	cfgMu sync.RWMutex
+
+	// dequeueMu serializes the entire body of DequeueNextQueuedItems so the two
+	// independent, unsynchronized call paths — BacklogLifecycleListener.
+	// onSessionExited's `go l.triggerDequeue(...)` and the periodic
+	// ReconcileStuck sweep — can never run concurrently and jointly overshoot
+	// the WIP cap by each computing freeSlots from their own stale snapshot
+	// (PR #199 review F2).
+	dequeueMu sync.Mutex
+
+	// spawnGuard holds the in-memory part of the dequeue spawn-failure backoff
+	// (backlog_service_dequeue_backoff.go).
+	spawnGuard dequeueSpawnGuard
+
+	// claimWiring holds the cross_host_claim_dedup checker and dispute resolver
+	// (backlog_service_claim.go). It is atomic because SetClaimChecker runs at
+	// startup while RPCs and the dequeue sweep already read it. nil means
+	// unimplemented: everything reads as unclaimed. claimDedupFlag overrides the
+	// live feature-flag read (tests only).
+	claimWiring    atomic.Pointer[claimWiring]
+	claimDedupFlag func() bool
+	// epicIntegrationFlag overrides the epic_integration_child_enabled read; tests only.
+	epicIntegrationFlag func() bool
+	// integrationFailMu serializes OnIntegrationChildFailed (rare; one global lock is enough).
+	integrationFailMu sync.Mutex
+
+	// spawnInFlight is a per-backlog-item "at most one work-session spawn in
+	// flight" set, keyed by item ID, storing struct{} — the same LoadOrStore/
+	// Delete atomic check-and-set idiom as review_queue_manager.go's
+	// autoCreatePRInFlight field. SpawnSessionFromItem's read (ListItemSessions)
+	// -> check (hasActiveWorkSession) -> write (CreateItemSession) sequence is
+	// not otherwise atomic: two concurrent SpawnSessionFromItem calls for the
+	// SAME item (e.g. the autonomous-driver respawn path racing a periodic
+	// reconciliation sweep or a manual retrigger) can both read "no active work
+	// session" before either has inserted its new ItemSession row, and both
+	// proceed to spawn — confirmed live on 2026-07-19 (item d3227302 had two
+	// literal overlapping "work" role ItemSessions). The isReopen path is the
+	// most exposed: it skips SpawnSessionFromItem's own
+	// TransitionBacklogItemStatus call entirely (only fresh, non-reopen spawns
+	// transition ready->in_progress), so it has none of the optimistic-
+	// concurrency protection (ExpectedUpdatedAt precondition) that already
+	// protects AutoReopenAfterFailedReview / AutoReopenForPRFix's review/
+	// pr_pending->in_progress transitions from double-firing.
+	//
+	// A sync.Map of per-item *sync.Mutex was considered and rejected: it would
+	// leak one mutex per distinct item ID for the life of the process, whereas
+	// this set is self-cleaning (LoadOrStore on entry, Delete via defer on
+	// exit) and never grows past the number of spawns genuinely in flight at
+	// once. This is a single-process server (see CLAUDE.md's architecture
+	// overview) so an in-process guard is sufficient; a DB-level uniqueness
+	// constraint was not needed. See SpawnSessionFromItem for the guarded
+	// section.
+	spawnInFlight sync.Map
+
+	// modelFamilies resolves a stage executor's "family:<alias>" Model value
+	// (e.g. "family:opus") to a concrete model ID via session.ResolveModel,
+	// mirroring server/workflows.Scheduler's own modelFamilies field.
+	// Defaults to workflows.DefaultModelFamilies() in NewBacklogService;
+	// overridable via SetModelFamilies from the same
+	// model_family_overrides.json dependencies.go loads for the Scheduler, so
+	// both fire paths resolve a given alias identically.
+	modelFamilies map[string]string
+
+	shutdownCancel context.CancelFunc
+
+	// budgetWarnedItems tracks, per item ID, whether the work-stage soft
+	// budget warning (Story 4.2.3, ADR-003) has already fired for that item's
+	// current over-threshold streak — deduped for the process lifetime so a
+	// recurring poll/push of WatchBacklogItems/GetBacklogItem doesn't re-log
+	// on every read while an item stays over threshold. Mirrors
+	// InsightsService.warnNewUnpricedFamilies' per-process-lifetime dedup
+	// convention. checkWorkStageBudget deletes an item's entry once its cost
+	// drops back under threshold, so a future re-crossing warns again.
+	budgetWarnedItems sync.Map
+
+	// pluginRegistry and syncKeyFunc back TriggerSync / GetSyncHistory. Both are
+	// optional: if pluginRegistry is nil, TriggerSync degrades to CodeUnimplemented
+	// the same way sessionCreator-dependent RPCs degrade when unwired.
+	pluginRegistry *session.PluginRegistry
+	syncKeyFunc    func() ([]byte, error)
+
+	// syncFeatureEnabled reports whether the backlog feature (and therefore its
+	// sync capability) is currently enabled. Optional: if nil, TriggerSync is
+	// never gated by feature state (matches the other ItemSource RPCs, which
+	// also don't self-gate). Wired to BacklogController.IsEnabled in production
+	// so a manually-triggered sync can't run while the feature is toggled off.
+	syncFeatureEnabled func() bool
+
+	// resolveGitHubInput resolves a GitHub URL/shorthand to a local clone path,
+	// cloning it if necessary. Defaults to session.ResolveGitHubInput; overridable
+	// via SetGitHubResolver so tests don't need real network/git access.
+	resolveGitHubInput func(input string) (string, *repopath.GitHubRef, error)
+
+	// tokenStore and pricing power per-session cost estimates surfaced in the UI.
+	tokenStore tokens.TokenStoreReader
+	pricing    *tokens.PricingTable
+
+	// eventBus publishes operator-facing notifications (e.g. rework-iteration-cap hit).
+	// Optional — nil means those notifications are disabled.
+	eventBus *events.EventBus
+
+	// pipelineEngine resolves a BacklogItemData.PipelineMode's slash-command
+	// set / prompts, and (via ContentHashFor) the content hash snapshotted
+	// onto a new ItemSession at session-start (Epic 1.6). Wired by
+	// NewBacklogService's constructor (Epic 1.5); may still be nil in tests
+	// that don't pass one, so every call site that reads it must nil-check
+	// and degrade to the built-in default pipeline rather than panic. See
+	// triagePromptFor/reviewPromptFor/initialPromptFor below and
+	// SpawnSessionFromItem/TriggerTriage's nil-guarded ContentHashFor reads
+	// in backlog_service_triage.go.
+	pipelineEngine pipeline.PipelineEngine
+}
+
+// SetRepoSettingsLookup wires the repo-settings lookup used to populate the
+// auto-merge fields of the stuck report. nil disables the lookup.
+func (s *BacklogService) SetRepoSettingsLookup(l RepoSettingsLookup) {
+	s.repoSettings = l
+}
+
+// SetRepoSettingsNonBlockingLookup wires the cache-only lookup used when the
+// stuck report is not force-refreshed, keeping GitHub off the handler path.
+func (s *BacklogService) SetRepoSettingsNonBlockingLookup(l RepoSettingsLookup) {
+	s.repoSettingsFast = l
+}
+
+// PipelineEngine returns the PipelineEngine injected at construction (nil if none was
+// wired). Exported for the pointer-equality integration test proving BacklogService and
+// BacklogLifecycleListener share a single PipelineEngine instance (Story 1.5.1).
+func (s *BacklogService) PipelineEngine() pipeline.PipelineEngine {
+	return s.pipelineEngine
+}
+
+// WorkflowEngine returns the engine injected at construction. Exported for the
+// production-wiring test (server/dependencies_workflow_engine_test.go).
+func (s *BacklogService) WorkflowEngine() domain.WorkflowEngine {
+	return s.engine
+}
+
+// ConfigMu exposes the mutex guarding cfg's backlog-concurrency fields so
+// server/dependencies.go can wire the exact same mutex into
+// DefaultsService.SetSharedBacklogConfig — see cfgMu's doc comment on the
+// BacklogService struct for why this must be shared, not merely the same
+// *config.Config pointer.
+func (s *BacklogService) ConfigMu() *sync.RWMutex {
+	return &s.cfgMu
+}
+
+// EnterpriseHosts returns the statically-configured GitHub Enterprise
+// hostnames (normalized, github.com excluded), for callers that need to
+// recognize GHE PR/issue URLs — e.g. server/mcp/backlogtools/tools_backlog.go's
+// reportPRCreated and importGitHubIssue, which otherwise fall back to
+// session.ParseGitHubURL's github.com-only matching and silently fail to
+// recognize any GHE host. Mirrors SessionService.enterpriseHosts, minus that
+// method's additional union with cached-account hosts (BacklogService has no
+// UserPRCache dependency) — extend this if/when that's needed here too.
+// Read under cfgMu's read lock for the same reason as
+// maxConcurrentBacklogWorkItems below.
+func (s *BacklogService) EnterpriseHosts() []string {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	configuredHosts := s.cfg.GetGitHubEnterpriseHosts()
+	hosts := make([]string, 0, len(configuredHosts))
+	seen := make(map[string]bool, len(configuredHosts))
+	for _, h := range configuredHosts {
+		host := domain.NormalizeHost(h.Host)
+		if host == "" || domain.IsGitHubCom(host) || seen[host] {
+			continue
+		}
+		seen[host] = true
+		hosts = append(hosts, host)
+	}
+	return hosts
+}
+
+// maxConcurrentBacklogWorkItems reads cfg.MaxConcurrentBacklogWorkItemsOrDefault()
+// under cfgMu's read lock so a concurrent DefaultsService.UpdateGlobalDefaults
+// write (propagated via SetSharedBacklogConfig) is always observed by the next
+// call rather than requiring a process restart (PR #199 review F1).
+func (s *BacklogService) maxConcurrentBacklogWorkItems() int {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.MaxConcurrentBacklogWorkItemsOrDefault()
+}
+
+// maxAutoReworkIterations reads cfg.MaxAutoReworkIterationsOrDefault() under
+// cfgMu's read lock — see maxConcurrentBacklogWorkItems's doc comment.
+func (s *BacklogService) maxAutoReworkIterations() int {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.MaxAutoReworkIterationsOrDefault()
+}
+
+// triageSplitBudget reads the diff-budget thresholds under cfgMu's read lock, so an
+// in-place update of the shared *config.Config applies to the next TriggerTriage.
+// No Settings UI writes these keys yet; they are config.json-only.
+func (s *BacklogService) triageSplitBudget() (maxLines, maxFiles int) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.TriageSplitMaxLinesOrDefault(), s.cfg.TriageSplitMaxFilesOrDefault()
+}
+
+// autoSpawnReadyItemsEnabled reads cfg.AutoSpawnReadyItemsOrDefault() under
+// cfgMu's read lock — see maxConcurrentBacklogWorkItems's doc comment.
+func (s *BacklogService) autoSpawnReadyItemsEnabled() bool {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.AutoSpawnReadyItemsOrDefault()
+}
+
+// Admit reports whether a new trigger-fired session may be created right now, per the
+// same MaxConcurrentBacklogWorkItems WIP cap SpawnSessionFromItem's own gate enforces
+// (backlog_service_triage.go). Implements server/workflows.AdmissionGate — wired into
+// Scheduler at construction (server/dependencies.go) so Scheduler.FireNow/FireTrigger
+// can no longer bypass this cap (webhook-triggers Epic 1.3, closing the collateral
+// debt the 2026-07-12 OOM incident's WIP limit was meant to prevent everywhere).
+func (s *BacklogService) Admit(ctx context.Context) (bool, error) {
+	liveCount, err := s.countLiveBacklogWorkSessions(ctx)
+	if err != nil {
+		return false, fmt.Errorf("count live work sessions: %w", err)
+	}
+	return liveCount < s.maxConcurrentBacklogWorkItems(), nil
+}
+
+// SetEventBus wires in the event bus used to publish operator-facing notifications.
+func (s *BacklogService) SetEventBus(b *events.EventBus) {
+	s.eventBus = b
+}
+
+// NewBacklogService creates a BacklogService with all optional dependencies.
+// storage and sourceBackend are typically the same (*session.Storage).
+// sessionCreator and cfg may be nil; handlers degrade gracefully when absent.
+//
+// Degradation contract: If creator is nil, RPCs that spawn sessions will return
+// CodeUnimplemented. This is expected in test environments where a real session
+// manager is unavailable.
+func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *config.Config, engine domain.WorkflowEngine, pipelineEngine pipeline.PipelineEngine, pipelineModeRepo stagecfg.PipelineModeRepository) *BacklogService {
+	if engine == nil {
+		engine = workflowengine.NewDefaultWorkflowEngine()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &BacklogService{
+		storage:            storage,
+		sourceBackend:      storage,
+		sessionCreator:     creator,
+		cfg:                cfg,
+		flags:              flagsvc.FlagRegistry(),
+		engine:             engine,
+		pipelineEngine:     pipelineEngine,
+		shutdownCancel:     cancel,
+		resolveGitHubInput: repopath.ResolveGitHubInput,
+		modelFamilies:      workflows.DefaultModelFamilies(),
+		cleanup:            newCleanupWiring(storage),
+	}
+	s.ConfigHandlers = workflowcfg.New(workflowcfg.Deps{
+		Storage:               storage,
+		Engine:                engine,
+		PipelineEngine:        func() pipeline.PipelineEngine { return s.pipelineEngine },
+		PipelineModeRepo:      pipelineModeRepo,
+		HasUnresolvedBlockers: s.HasUnresolvedBlockers,
+		IsCodeShippedToMain:   s.isCodeShippedToMain,
+	})
+	s.DeliveryHandlers = steer.New(steer.Deps{
+		Storage:                             storage,
+		ShutdownCtx:                         ctx,
+		EventBus:                            func() *events.EventBus { return s.eventBus },
+		ScopeOn:                             s.cleanup.scopeOn,
+		RuleLProbe:                          s.cleanup.ruleLProbe,
+		AutoReopenAfterFailedReview:         s.AutoReopenAfterFailedReview,
+		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
+		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
+		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+	})
+	s.ReadHandlers = reads.New(reads.Deps{
+		Storage:              storage,
+		Engine:               engine,
+		EventBus:             func() *events.EventBus { return s.eventBus },
+		TokenData:            func() (tokens.TokenStoreReader, *tokens.PricingTable) { return s.tokenStore, s.pricing },
+		EnterpriseHosts:      s.EnterpriseHosts,
+		AttachDependencies:   s.attachDependencies,
+		AttachPRSet:          s.attachPRSet,
+		BuildCostLookup:      s.buildCostLookup,
+		CheckWorkStageBudget: s.checkWorkStageBudget,
+	})
+	s.TriageHandlers = triage.New(triage.Deps{
+		Storage:        storage,
+		Config:         cfg,
+		Engine:         engine,
+		ShutdownCtx:    ctx,
+		SessionCreator: creator,
+
+		EventBus:          func() *events.EventBus { return s.eventBus },
+		SessionStopper:    func() sessionports.SessionStopper { return s.sessionStopper },
+		AutonomousStarter: func() sessionports.AutonomousDriverStarter { return s.autonomousStarter },
+		PipelineEngine:    func() pipeline.PipelineEngine { return s.pipelineEngine },
+		LivenessEngine:    s.LivenessEngine,
+		ModelFamilies:     func() map[string]string { return s.modelFamilies },
+
+		BuildCostLookup:               s.buildCostLookup,
+		CreateBacklogItem:             s.CreateBacklogItem,
+		SpawnSessionFromItem:          s.SpawnSessionFromItem,
+		TombstoneOrphanTriageSessions: s.tombstoneOrphanTriageSessions,
+		MaybeSplitOversized:           s.maybeSplitOversized,
+		ResolveCodebaseWorkDir:        s.resolveCodebaseWorkDir,
+		GetWorkSessionDiffTruncated:   s.getWorkSessionDiffTruncated,
+		ArchiveItemWorkSessions:       s.archiveItemWorkSessions,
+		StampBaseCommit:               s.stampBaseCommit,
+		NotifyTransitionFailed:        s.notifyTransitionFailed,
+		IsCodeShippedToMain:           s.isCodeShippedToMain,
+	})
+	return s
+}
+
+// SetModelFamilies replaces the family alias -> concrete model ID map used to
+// resolve a stage executor's "family:<alias>" Model value. See the
+// modelFamilies field's doc comment.
+func (s *BacklogService) SetModelFamilies(families map[string]string) {
+	s.modelFamilies = families
+}
+
+// claimantHostID returns the stable per-host/per-instance identifier for the
+// process performing a backlog claim or attach, for cross-host provenance on
+// ItemSession rows. It is distinct from STAPLER_SQUAD_INSTANCE (a config
+// namespace, not an identity) and from session/contexts.go's cloud InstanceID
+// (cloud-only, not populated for local/dev). Returns "" on any failure so a
+// claim/attach never fails just because host-identity persistence did.
+func (s *BacklogService) claimantHostID() string {
+	if s.cfg == nil {
+		return ""
+	}
+	id, err := s.cfg.GetOrCreateClaimantHostID()
+	if err != nil {
+		log.WarningLog().Printf("[claimantHostID] failed to resolve claimant host id: %v", err)
+		return ""
+	}
+	return id
+}
+
+// SetPluginRegistry wires the item-source plugin registry, enabling TriggerSync.
+func (s *BacklogService) SetPluginRegistry(registry *session.PluginRegistry) {
+	s.pluginRegistry = registry
+}
+
+// SetSyncKeyFunc wires the encryption key provider used to decrypt item source
+// tokens during a manual sync. May be left nil if no sources use encrypted
+// tokens; SyncByID degrades gracefully (see session.SyncLoop.decryptConfigToken).
+func (s *BacklogService) SetSyncKeyFunc(keyFunc func() ([]byte, error)) {
+	s.syncKeyFunc = keyFunc
+}
+
+// SetSyncFeatureEnabledCheck wires a callback TriggerSync uses to refuse
+// running while the backlog feature is disabled. Pass nil (the default) to
+// leave TriggerSync ungated.
+func (s *BacklogService) SetSyncFeatureEnabledCheck(check func() bool) {
+	s.syncFeatureEnabled = check
+}
+
+// Shutdown cancels the service's background context, unblocking any goroutines
+// waiting on the triage semaphore.
+func (s *BacklogService) Shutdown() {
+	s.shutdownCancel()
+}
+
+// SetStaleWorkInspector wires the optional inspect-and-nudge step of RemediateStaleWorkSession.
+func (s *BacklogService) SetStaleWorkInspector(i autonomysvc.StaleWorkInspector) {
+	s.staleWorkInspector = i
+}
+
+// SetSessionStopper wires the optional session stopper used to kill orphaned sessions on re-triage.
+func (s *BacklogService) SetSessionStopper(stopper sessionports.SessionStopper) {
+	s.sessionStopper = stopper
+}
+
+// GetSessionStopper returns the wired SessionStopper, or nil. Added
+// alongside GetSessionSteerer since SetSessionStopper had the identical
+// untested-wiring gap (pre-mortem.md P2 #5) — fixing both costs one extra
+// assertion in the same test, not a second test file.
+func (s *BacklogService) GetSessionStopper() sessionports.SessionStopper {
+	return s.sessionStopper
+}
+
+// SetFlagRegistry injects the registry flag defaults resolve against; call at startup, before serving.
+func (s *BacklogService) SetFlagRegistry(reg *featureflags.Registry) { s.flags = reg }
+
+// FlagRegistry returns the registry flag defaults resolve against.
+func (s *BacklogService) FlagRegistry() *featureflags.Registry { return s.flags }
+
+// SetRepoWatchRemover wires the optional unfinished-changes scanner hook used
+// to stop watching a worktree path once it's cleaned up (BUG-034).
+func (s *BacklogService) SetRepoWatchRemover(remover RepoWatchRemover) {
+	s.repoWatchRemover = remover
+}
+
+// SetAutonomousDriverStarter wires the optional autonomous driver starter.
+// When set, SpawnSessionFromItem with autonomous=true will start an AutonomousDriver on the spawned instance.
+func (s *BacklogService) SetAutonomousDriverStarter(starter sessionports.AutonomousDriverStarter) {
+	s.autonomousStarter = starter
+}
+
+// SetTokenStore wires cost-estimation data. Optional: if not set, cost fields remain 0.
+func (s *BacklogService) SetTokenStore(ts tokens.TokenStoreReader, pt *tokens.PricingTable) {
+	s.tokenStore = ts
+	s.pricing = pt
+}
+
+// buildCostLookup returns a function that maps a tmux session UUID to its estimated
+// USD cost. TokenStore keys by Claude conversation UUID (JSONL filename), so we
+// resolve via session records. Returns a no-op func when token data is unavailable.
+func (s *BacklogService) buildCostLookup() func(tmuxUUID string) float64 {
+	if s.tokenStore == nil || s.pricing == nil || s.storage == nil {
+		return nil
+	}
+	convIDByTmux := make(map[string]string)
+	for _, rec := range s.storage.ListSessionRecords() {
+		if rec.SessionID != "" && rec.ConversationID != "" {
+			convIDByTmux[rec.SessionID] = rec.ConversationID
+		}
+	}
+	ts := s.tokenStore
+	pt := s.pricing
+	return func(tmuxUUID string) float64 {
+		convID := convIDByTmux[tmuxUUID]
+		if convID == "" {
+			return 0
+		}
+		r := ts.GetByUUID(convID)
+		if r == nil {
+			return 0
+		}
+		cost, _ := pt.EstimateCost(r)
+		return cost
+	}
+}
+
+// SetGitHubResolver overrides how GitHub URLs are resolved to local clone paths.
+// Used by tests to avoid real network/git access; production wiring uses the
+// session.ResolveGitHubInput default set in NewBacklogService.
+func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *repopath.GitHubRef, error)) {
+	s.resolveGitHubInput = fn
+}
+
+// resolveRepoPathInput resolves a GitHub URL/shorthand repo_path to a local clone
+// path, cloning it if necessary (mirrors SessionService.CreateSession's handling
+// of GitHub URLs). Plain filesystem paths pass through unchanged.
+func (s *BacklogService) resolveRepoPathInput(input string) (string, error) {
+	if input == "" {
+		return input, nil
+	}
+	if !repopath.IsGitHubURL(input) {
+		// "scheme://" input no recognizer accepts (e.g. "https://github.com/") is
+		// never a usable filesystem path. Configured GHE URLs still pass through
+		// unchanged, as before.
+		if strings.Contains(input, "://") && !s.isEnterpriseGitHubURL(input) {
+			return "", fmt.Errorf("repo_path %q is not a local path or a recognized GitHub URL", input)
+		}
+		return input, nil
+	}
+	localPath, _, err := s.resolveGitHubInput(input)
+	if err != nil {
+		return "", fmt.Errorf("failed to resolve GitHub URL %q: %w", input, err)
+	}
+	return localPath, nil
+}
+
+func (s *BacklogService) isEnterpriseGitHubURL(input string) bool {
+	if s.cfg == nil {
+		return false
+	}
+	return repopath.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
+}
+
+// commitAndPushItemWorktrees commits any dirty work and pushes branches to the remote
+// for all work-role item sessions. Called BEFORE status transitions to ensure changes
+// are durable before the item is marked done. Errors are logged but not returned.
+func (s *BacklogService) commitAndPushItemWorktrees(ctx context.Context, sessions []backlogdto.ItemSessionSummary) {
+	for _, is := range sessions {
+		if is.SessionUUID == "" || is.Role != string(instance.SessionRoleWork) {
+			continue
+		}
+		wt, err := s.storage.GetWorktreeDataBySessionUUID(ctx, is.SessionUUID)
+		if err != nil || wt.WorktreePath == "" {
+			continue
+		}
+		g := git.NewGitWorktreeFromStorage(wt.RepoPath, wt.WorktreePath, wt.SessionName, wt.BranchName, wt.BaseCommitSHA)
+		commitMsg := fmt.Sprintf("[claudesquad] save work before done (session %s)", is.SessionUUID)
+		if commitErr := g.CommitChanges(commitMsg); commitErr != nil {
+			log.WarningLog().Printf("[commitAndPushItemWorktrees] commit failed path=%s: %v", wt.WorktreePath, commitErr)
+		}
+		if pushErr := g.PushBranch(); pushErr != nil {
+			log.WarningLog().Printf("[commitAndPushItemWorktrees] push failed path=%s: %v", wt.WorktreePath, pushErr)
+		}
+	}
+}
+
+// cleanupItemWorktrees removes git worktrees for work-role item sessions.
+// Call commitAndPushItemWorktrees first to ensure changes are durable.
+// Errors are logged but do not fail the caller — cleanup is best-effort.
+func (s *BacklogService) cleanupItemWorktrees(ctx context.Context, sessions []backlogdto.ItemSessionSummary) session.CleanupOutcome {
+	return s.cleanupItemWorktreesExcept(ctx, sessions, "")
+}
+
+// cleanupItemWorktreesExcept is cleanupItemWorktrees with one path exempted from
+// removal. It is the single choke point for backlog-driven worktree removal: the
+// PRCleanupGate runs first and blocks (removing nothing) while a PR tied to the
+// worktrees is not terminal or the current-round session is live, and again
+// immediately before each removal. It also owns backlog-scaffolding cleanup
+// (CleanupSlashCommands, CleanupBacklogContextFile) for every worktree it removes —
+// a second responsibility beyond worktree removal itself; see CleanupSlashCommands'
+// doc comment for why that's safe here. Reopen/rework spawns reuse the same
+// "backlog/<item>" branch and worktree directory across revisions (see
+// SpawnSessionFromItem step 10's comment), so exceptPath keeps the one path the
+// brand-new session just started using while still clearing genuinely stale
+// worktrees from earlier, differently-named revisions.
+func (s *BacklogService) cleanupItemWorktreesExcept(ctx context.Context, sessions []backlogdto.ItemSessionSummary, exceptPath string) session.CleanupOutcome {
+	return s.cleanupWorktrees(ctx, sessions, exceptPath, session.GateOptions{})
+}
+
+func (s *BacklogService) cleanupWorktrees(ctx context.Context, sessions []backlogdto.ItemSessionSummary, exceptPath string, opts session.GateOptions) session.CleanupOutcome {
+	if out, blocked := s.gateOutcome(ctx, sessions, opts); blocked {
+		return out
+	}
+	failed := false
+	for _, is := range sessions {
+		if is.SessionUUID == "" || is.Role != string(instance.SessionRoleWork) {
+			continue
+		}
+		wt, err := s.storage.GetWorktreeDataBySessionUUID(ctx, is.SessionUUID)
+		if err != nil {
+			continue
+		}
+		if wt.WorktreePath == "" {
+			s.warnMissingWorktreeRow(is)
+			continue
+		}
+		if exceptPath != "" && wt.WorktreePath == exceptPath {
+			continue
+		}
+		// Re-check right before removal: a PR attach or session resume can land
+		// between the first check and this removal (review C8).
+		if out, blocked := s.gateOutcome(ctx, sessions, opts); blocked {
+			return out
+		}
+		if !s.removeWorktree(wt) {
+			failed = true
+		}
+	}
+	if failed {
+		return session.CleanupOutcome{Status: session.CleanupFailed}
+	}
+	return session.CleanupDoneOutcome()
+}
+
+// removeWorktree deletes one worktree (scaffolding first) and reports success.
+func (s *BacklogService) removeWorktree(wt domain.GitWorktreeData) bool {
+	// Scaffolding first: if Cleanup below fails or the path isn't a removable
+	// worktree, the item-pinned /backlog:* files must not outlive the item.
+	_ = pipeline.CleanupSlashCommands(wt.WorktreePath)
+	_ = pipeline.CleanupBacklogContextFile(wt.WorktreePath)
+	if cleanErr := s.cleanup.remove(wt); cleanErr != nil {
+		log.WarningLog().Printf("[cleanupItemWorktrees] failed to cleanup worktree path=%s: %v", wt.WorktreePath, cleanErr)
+		return false
+	}
+	// The worktree directory is gone — stop the unfinished-changes scanner
+	// from rescanning it forever (BUG-034). Only after Cleanup succeeds: a
+	// failed cleanup means the path may still be a real worktree worth
+	// watching.
+	if s.repoWatchRemover != nil {
+		s.repoWatchRemover.RemoveRepo(wt.WorktreePath)
+	}
+	return true
+}
+
+// warnMissingWorktreeRow surfaces a work session that expected a worktree but has no row.
+func (s *BacklogService) warnMissingWorktreeRow(is backlogdto.ItemSessionSummary) {
+	// Epic 2.1: previously silently skipped here even when a worktree row was
+	// expected. Extra lookup needed since ItemSessionSummary lacks
+	// SessionType/Branch; a lookup failure falls back to silent skip.
+	sessionData, lookupErr := s.storage.FindInstanceDataByID(is.SessionUUID)
+	if lookupErr != nil || !wtconsistency.ExpectsWorktree(*sessionData) {
+		return
+	}
+	log.Warn("[cleanupItemWorktreesExcept] worktree row missing but expected",
+		"session_id", is.SessionUUID, "item_id", is.BacklogItemID)
+	if s.eventBus != nil {
+		s.eventBus.Publish(events.NewNotificationEvent(
+			is.BacklogItemID, "", uuid.New().String(),
+			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
+			notify.DerivePriority(true, true), // urgent, important — cleanup silently could not find anything to remove
+			"Worktree row missing during item archival",
+			fmt.Sprintf("Session %s expected a git worktree but has no worktree row, so its on-disk directory (if any) could not be cleaned up.", is.SessionUUID),
+			map[string]string{"item_id": is.BacklogItemID},
+		))
+	}
+}
+
+// CleanupTerminalItem removes git worktrees and archives/kills the tmux panes
+// of every work/review session on itemID — the same synchronous cleanup
+// TransitionBacklogItemStatus runs inline on a terminal transition, exported
+// so it can also be invoked from the session/ package (see
+// session.WorktreeCleaner) by internal transition paths that call the
+// storage layer directly (bounce-to-done, PR-merge done) and would otherwise
+// depend solely on the 60s reconcileTerminalItemSessions safety-net sweep.
+// Best-effort: a listing failure is logged, never returned. The returned outcome
+// is the worktree step's; archival is never gated by open PRs (OOM 2026-07-29) but
+// skips a live current-round work session (RULE L), whose pane and worktree are
+// held together.
+func (s *BacklogService) CleanupTerminalItem(ctx context.Context, itemID string) session.CleanupOutcome {
+	sessions, err := s.storage.ListItemSessions(ctx, itemID)
+	if err != nil {
+		log.WarningLog().Printf("[CleanupTerminalItem] ListItemSessions item=%s: %v", itemID, err)
+		return session.CleanupOutcome{Status: session.CleanupFailed, Reason: err.Error()}
+	}
+	outcome := s.cleanupItemWorktrees(ctx, sessions)
+	archivable, _ := session.SplitLiveCurrentRound(ctx, s.cleanup.ruleLProbe(), time.Now(), sessions)
+	s.archiveItemWorkSessions(ctx, archivable)
+	return outcome
+}
+
+// archiveItemWorkSessions soft-archives every work- or review-role session in
+// sessions so it stops accumulating in the default session list, and kills its live
+// tmux pane so the underlying claude process (and its MCP server subprocess fleet)
+// doesn't keep running indefinitely — ArchiveSessionByUUID alone only hides the
+// session from the UI, it does not stop it (root cause of the 2026-07-29 OOM:
+// dozens of superseded/completed work AND review sessions still live). Worktree
+// cleanup is handled separately by cleanupItemWorktreesExcept, so this uses
+// KillTmuxPaneOnly (pane only), not StopSessionByUUID (which also destroys the
+// worktree). Review sessions are included because they leak the same way work
+// sessions do — a review session that already wrote its verdict (the precondition
+// for reaching either call site below) has no further reason to stay alive, but
+// nothing else stops it. Callers are: (1) terminal status transitions (done/
+// archived), where every session for the item is superseded, and (2) rework
+// respawns, where only the sessions loaded *before* the new spawn (i.e. every prior
+// round, including the review session whose FAIL verdict triggered the reopen) are
+// passed in — the brand-new session is never included. Nil-safe (sessionStopper may
+// be unwired, e.g. in tests) and best-effort: archival/kill failures are logged, not
+// returned, matching cleanupItemWorktreesExcept's contract.
+func (s *BacklogService) archiveItemWorkSessions(ctx context.Context, sessions []backlogdto.ItemSessionSummary) {
+	if s.sessionStopper == nil {
+		return
+	}
+	for _, is := range sessions {
+		if is.SessionUUID == "" || !instance.IsTmuxBackedSessionRole(is.Role) {
+			continue
+		}
+		if err := s.sessionStopper.ArchiveSessionByUUID(ctx, is.SessionUUID); err != nil {
+			log.WarningLog().Printf("[archiveItemWorkSessions] failed to archive session=%s: %v", is.SessionUUID, err)
+		}
+		if err := s.sessionStopper.KillTmuxPaneOnly(ctx, is.SessionUUID); err != nil {
+			log.WarningLog().Printf("[archiveItemWorkSessions] failed to kill tmux pane session=%s: %v", is.SessionUUID, err)
+		}
+	}
+}
+
+// checkWorkStageBudget evaluates the per-item soft budget threshold (ADR-003)
+// for an active work-stage session at live-cost-recompute time (Story 4.2.3)
+// — called from WatchBacklogItems's snapshot/live paths and GetBacklogItem,
+// the smallest set of call sites that already recompute an item's live
+// TotalEstimatedCostUsd on a recurring/subscribed basis. Deduped via
+// budgetWarnedItems so a repeated poll while still over threshold doesn't
+// re-log; deleting the item's entry once its cost drops back under threshold
+// lets a future re-crossing warn again. No-ops when thresholdUSD is nil.
+func (s *BacklogService) checkWorkStageBudget(itemID string, thresholdUSD *float64, totalCostUSD float64) {
+	thresholdUSD = backlogkernel.EffectiveBudgetThreshold(thresholdUSD)
+	if thresholdUSD == nil {
+		return
+	}
+	if !backlogaux.EvaluateBudgetThreshold(itemID, "work", thresholdUSD, totalCostUSD) {
+		s.budgetWarnedItems.Delete(itemID)
+		return
+	}
+	if _, alreadyWarned := s.budgetWarnedItems.LoadOrStore(itemID, struct{}{}); alreadyWarned {
+		return
+	}
+	log.WarningLog().Printf("[BudgetWarning] item=%s stage=work threshold=%.2f spent=%.2f", itemID, *thresholdUSD, totalCostUSD)
+}

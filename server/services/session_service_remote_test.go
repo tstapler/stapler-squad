@@ -11,10 +11,10 @@ package services
 // `git branch`/`git worktree add`/`tmux ...` invocations, and there is no
 // meaningful way to verify CreateSession's orchestration of them without a
 // real shell and real git/tmux binaries on the other end. This mirrors
-// session/git/remote_worktree_test.go and session/tmux/ssh_test_server_test.go's
+// session/git/remote_worktree_test.go and session/sshtransport/ssh_test_server_test.go's
 // own real-exec test servers -- duplicated here (not imported) since _test.go
 // files aren't importable across package boundaries, same as
-// remote_service_test.go's startRemoteTestSSHServer already documents.
+// remote/remote_service_test.go's startRemoteTestSSHServer already documents.
 
 import (
 	"context"
@@ -42,14 +42,17 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	gitutil "github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
 // remoteSessionTestSSHServer is this file's own minimal in-process SSH server,
-// separate from remote_service_test.go's startRemoteTestSSHServer (whose
+// separate from remote/remote_service_test.go's startRemoteTestSSHServer (whose
 // handler just exits(0) -- fine for TOFU-flow tests, useless here since these
 // tests need real git/tmux command execution).
 type remoteSessionTestSSHServer struct {
@@ -60,7 +63,7 @@ type remoteSessionTestSSHServer struct {
 // realExecSessionSSHHandler runs s.RawCommand() through a real shell, wiring
 // stdin/stdout/stderr directly to the SSH session -- mirrors
 // session/git/ssh_test_server_test.go's testGitSSHHandler and
-// session/tmux/ssh_test_server_test.go's realExecSSHHandler.
+// session/sshtransport/ssh_test_server_test.go's realExecSSHHandler.
 func realExecSessionSSHHandler(s gliderssh.Session) {
 	raw := s.RawCommand()
 	if raw == "" {
@@ -115,7 +118,7 @@ func startTmuxFailingTestSSHServer(t *testing.T) *remoteSessionTestSSHServer {
 // carry more commands, closely simulating a connection that dies partway
 // through a multi-command sequence. Used for Task 4.2.1f's "connection drops
 // during compensating cleanup" case: unlike startMaxSessionsTestServer
-// (session/tmux/ssh_test_server_test.go), which limits CONCURRENT open
+// (session/sshtransport/ssh_test_server_test.go), which limits CONCURRENT open
 // channels and releases the budget as each closes, this counter is
 // cumulative and never released -- SSHRunner opens and closes one channel
 // per command, so a concurrent-limit of any size would never actually reject
@@ -212,7 +215,7 @@ func newRemoteSessionFixture(t *testing.T, srv *remoteSessionTestSSHServer) *rem
 	keyring.MockInit()
 
 	testDir := t.TempDir()
-	withIsolatedStateDirPath(t, testDir)
+	svctest.WithIsolatedStateDirPath(t, testDir)
 
 	repoPath := t.TempDir()
 	initRemoteSessionTestRepo(t, repoPath)
@@ -266,12 +269,23 @@ func remoteHasSessionViaIndependentDial(t *testing.T, srv *remoteSessionTestSSHS
 	require.NoError(t, err)
 	defer sess.Close()
 
-	cmd := "tmux has-session -t " + sessionName
-	if serverSocket != "" {
-		cmd = "tmux -L " + serverSocket + " has-session -t " + sessionName
-	}
-	err = sess.Run(cmd)
+	err = sess.Run(remoteTmuxCommand(serverSocket, "has-session", "-t", sessionName))
 	return err == nil
+}
+
+// remoteTmuxCommand builds a tmux invocation with the same binary production
+// uses (tmux.Binary(), honoring TMUX_BIN). A bare "tmux" resolves to the host's
+// distro tmux wherever TMUX_BIN pins a different build (CI), and a client of a
+// different version than the server fails with a protocol-version mismatch.
+func remoteTmuxCommand(serverSocket string, args ...string) string {
+	cmd := []string{launchcmd.Quote(tmux.Binary())}
+	if serverSocket != "" {
+		cmd = append(cmd, "-L", launchcmd.Quote(serverSocket))
+	}
+	for _, a := range args {
+		cmd = append(cmd, launchcmd.Quote(a))
+	}
+	return strings.Join(cmd, " ")
 }
 
 // TestCreateSession_RemoteTarget_UnknownRemoteName_ReturnsInvalidArgument is
@@ -281,7 +295,7 @@ func remoteHasSessionViaIndependentDial(t *testing.T, srv *remoteSessionTestSSHS
 // must reject the request before attempting to dial anything.
 func TestCreateSession_RemoteTarget_UnknownRemoteName_ReturnsInvalidArgument(t *testing.T) {
 	testDir := t.TempDir()
-	withIsolatedStateDirPath(t, testDir)
+	svctest.WithIsolatedStateDirPath(t, testDir)
 	require.NoError(t, config.SaveConfig(&config.Config{}))
 
 	fix := setupForkTestFixture(t)
@@ -344,7 +358,7 @@ func TestCreateSession_RemoteTarget_CreatesRemoteWorktreeAndTmuxSession(t *testi
 	// ExecutionTarget is in-memory-only (json:"-": a live SSH connection can't
 	// be serialized), so this reads the live instance CreateSession registered
 	// with the poller rather than storage.
-	var found *session.Instance
+	var found *instance.Instance
 	for _, inst := range fix.poller.GetInstances() {
 		if inst.Title == "remote-create-worktree" {
 			found = inst
@@ -352,7 +366,7 @@ func TestCreateSession_RemoteTarget_CreatesRemoteWorktreeAndTmuxSession(t *testi
 		}
 	}
 	require.NotNil(t, found, "created instance must be registered with the poller")
-	require.True(t, found.ExecutionTarget != nil && found.ExecutionTarget.IsRemote(),
+	require.True(t, found.GetExecutionTarget().IsRemote(),
 		"Instance.ExecutionTarget.IsRemote() must be true for a remote-created session")
 }
 
@@ -412,7 +426,7 @@ func TestCreateSession_RemoteTarget_NewWorktree_BranchesFromDefaultBranch_NotAmb
 	require.Equal(t, defaultBranchSHA.String(), strings.TrimSpace(string(out)),
 		"new worktree must branch from the default branch's tip, not the ambient checked-out divergent branch")
 
-	var found *session.Instance
+	var found *instance.Instance
 	for _, inst := range fix.poller.GetInstances() {
 		if inst.Title == "remote-diverge-check" {
 			found = inst
@@ -541,7 +555,7 @@ func TestCreateSession_RemoteTarget_ExistingWorktree_AttachesWithoutCreatingNewO
 	require.Len(t, entries, 1, "CreateSession must not create a new worktree for session_type=existing_worktree")
 	require.Equal(t, "already-there", entries[0].Name())
 
-	var found *session.Instance
+	var found *instance.Instance
 	for _, inst := range fix.poller.GetInstances() {
 		if inst.Title == "remote-existing-worktree" {
 			found = inst
@@ -549,7 +563,7 @@ func TestCreateSession_RemoteTarget_ExistingWorktree_AttachesWithoutCreatingNewO
 		}
 	}
 	require.NotNil(t, found, "created instance must be registered with the poller")
-	require.True(t, found.ExecutionTarget != nil && found.ExecutionTarget.IsRemote())
+	require.True(t, found.GetExecutionTarget().IsRemote())
 
 	// Persistence must actually succeed with a non-empty branch: a remote
 	// ExistingWorktree/Directory session has no caller-supplied branch, and

@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"path"
 	"reflect"
@@ -73,7 +74,8 @@ func Auth(validator AuthValidator, opts ...AuthOption) func(http.Handler) http.H
 				return
 			}
 
-			if !isAuthenticated(r, validator) {
+			kind := authenticatedKind(r, validator)
+			if kind == "" {
 				// API call → 401 JSON
 				if isAPIPath(r.URL.Path) {
 					w.Header().Set("Content-Type", "application/json")
@@ -82,13 +84,32 @@ func Auth(validator AuthValidator, opts ...AuthOption) func(http.Handler) http.H
 					return
 				}
 				// Browser navigations → redirect to login page
-				http.Redirect(w, r, "/login", http.StatusFound)
+				http.Redirect(w, r, loginRedirectLocation(r), http.StatusFound)
 				return
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), credentialKindKey{}, kind)))
 		})
 	}
+}
+
+// maxCookieLookups mirrors server/auth.maxPresentedSessionTokens (see its tradeoff note).
+const maxCookieLookups = 32
+
+type credentialKindKey struct{}
+
+// Credential kinds recorded by Auth. They say which credential was presented, nothing more: a
+// session cookie can be minted from the local API token, and a bearer token may be either.
+const (
+	CredentialCookie = "cookie"
+	CredentialBearer = "bearer"
+)
+
+// AuthCredentialKind returns the credential Auth validated for this request (CredentialCookie or
+// CredentialBearer), or "" when auth is disabled or the path was exempt. "" never means "agent".
+func AuthCredentialKind(ctx context.Context) string {
+	v, _ := ctx.Value(credentialKindKey{}).(string)
+	return v
 }
 
 // isExempt returns true for paths that must be accessible before login.
@@ -122,6 +143,10 @@ var exemptPeerPaths = map[string]struct{}{
 	"/internal/host-advertisement":  {},
 	"/internal/claim-advertisement": {},
 	"/internal/claim-lookup":        {},
+	// /internal/session-federation/sessions requires a signed request from an
+	// enrolled host (HostRegistry.AuthorizePeerRequest) and is read-only.
+	"/internal/session-federation/sessions": {},
+	"/internal/session-federation/terminal": {},
 }
 
 func isExempt(r *http.Request) bool {
@@ -154,19 +179,29 @@ func isAPIPath(path string) bool {
 	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/actuator/")
 }
 
-func isAuthenticated(r *http.Request, validator AuthValidator) bool {
-	// Cookie
-	if cookie, err := r.Cookie("cs_auth"); err == nil && cookie.Value != "" {
+// authenticatedKind returns the credential that validated, or "".
+func authenticatedKind(r *http.Request, validator AuthValidator) string {
+	// Any live cs_auth wins: a stale or planted duplicate must not hide the real session. At most
+	// maxCookieLookups distinct values are tried (each takes the session lock); the rest are ignored.
+	tried := map[string]bool{}
+	for _, cookie := range r.Cookies() {
+		if cookie.Name != "cs_auth" || cookie.Value == "" || tried[cookie.Value] {
+			continue
+		}
+		tried[cookie.Value] = true
 		if validator.ValidateAuthSession(cookie.Value) {
-			return true
+			return CredentialCookie
+		}
+		if len(tried) == maxCookieLookups {
+			break
 		}
 	}
 	// Bearer token (API/headless clients)
 	auth := r.Header.Get("Authorization")
 	if len(auth) > 7 && auth[:7] == "Bearer " {
 		if validator.ValidateAuthSession(auth[7:]) {
-			return true
+			return CredentialBearer
 		}
 	}
-	return false
+	return ""
 }

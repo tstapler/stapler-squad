@@ -2,8 +2,9 @@
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { V1_DESKTOP, V2_PORTRAIT } from './helpers/viewport-profiles';
+import { baseUrl } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || process.env.BASE_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 
 async function openOmnibar(page: import('@playwright/test').Page, typed: string) {
   // Suppress the app-wide onboarding walkthrough; its overlay intercepts clicks.
@@ -78,7 +79,11 @@ for (const profile of [V1_DESKTOP, V2_PORTRAIT]) {
     test('submit button is reachable by keyboard', async ({ page }) => {
       const textarea = await openCompose(page, 'keyboard path');
       await textarea.focus();
-      // Tab order inside the widget: Attach image -> Cancel -> Create.
+      // Tab order inside the widget: Repository -> Explore with AI -> Attach image -> Cancel -> Create.
+      await page.keyboard.press('Tab');
+      await expect(page.getByTestId('backlog-compose-repo')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByTestId('backlog-compose-explore')).toBeFocused();
       await page.keyboard.press('Tab');
       await expect(page.getByTestId('backlog-compose-attach')).toBeFocused();
       await page.keyboard.press('Tab');

@@ -10,11 +10,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/tagpoller"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zalando/go-keyring"
 
+	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
+	"github.com/tstapler/stapler-squad/session/search"
+
 	"connectrpc.com/connect"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -23,17 +32,21 @@ import (
 	logpkg "github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	serverevents "github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/prwatch"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/prwatchhost"
+	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/headless"
+	"github.com/tstapler/stapler-squad/session/prpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/wtconsistency"
 )
 
 // TestWireDepsIntoServer_SharesSingleSlackNotifierInstance_AcrossReactiveQueueManagerApprovalHandlerAndSessionService
 // is the regression test for commit 13ad9c260, which fixed a split-brain bug
 // where SessionService's SlackConfigService constructed and used its own
-// private *services.SlackNotifier instead of the shared instance wired into
+// private *notify.SlackNotifier instead of the shared instance wired into
 // ReactiveQueueManager/ApprovalHandler (server.go's wireDepsIntoServer,
 // server/server.go:559/563: approvalHandler.SetSlackNotifier(deps.SlackNotifier)
 // / deps.SessionService.SetSlackNotifier(deps.SlackNotifier)). Left
@@ -45,7 +58,7 @@ import (
 // BuildDependencies, which never constructs ApprovalHandler -- that only
 // happens inside wireDepsIntoServer). ApprovalHandler.SlackNotifierForTest and
 // SessionService.SlackNotifierForTest are minimal test-only accessors added
-// for exactly this assertion (server/services/approval_handler.go,
+// for exactly this assertion (server/services/approvals/approval_handler.go,
 // server/services/session_service.go) -- ReactiveQueueManager needs no such
 // accessor since it lives in this same package and its unexported
 // slackNotifier field is reachable directly from a same-package test.
@@ -72,9 +85,9 @@ func TestWireDepsIntoServer_SharesSingleSlackNotifierInstance_AcrossReactiveQueu
 		t.Fatal("expected SessionService to be wired")
 	}
 
-	if deps.ReactiveQueueMgr.slackNotifier != deps.SlackNotifier {
+	if deps.ReactiveQueueMgr.SlackNotifier() != deps.SlackNotifier {
 		t.Errorf("ReactiveQueueManager.slackNotifier is not the same instance as deps.SlackNotifier: got %p, want %p",
-			deps.ReactiveQueueMgr.slackNotifier, deps.SlackNotifier)
+			deps.ReactiveQueueMgr.SlackNotifier(), deps.SlackNotifier)
 	}
 	if srv.approvalHandler.SlackNotifierForTest() != deps.SlackNotifier {
 		t.Errorf("ApprovalHandler's SlackNotifier is not the same instance as deps.SlackNotifier: got %p, want %p",
@@ -106,6 +119,7 @@ func TestBuildDependencies_should_WireGeminiCaller_When_GeminiBinaryDetected(t *
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 
 	require.NotNil(t, deps.GeminiCaller, "expected GeminiCaller to be wired when the gemini binary is detected at startup")
 	assert.True(t, deps.GeminiCaller.Available())
@@ -197,6 +211,7 @@ func TestBuildRuntimeDeps_should_ShareSinglePipelineEngineInstance_When_Construc
 	if err != nil {
 		t.Fatalf("BuildDependencies: %v", err)
 	}
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 
 	if deps.BacklogService == nil {
 		t.Fatal("expected BacklogService to be wired")
@@ -218,11 +233,11 @@ func TestBuildRuntimeDeps_should_ShareSinglePipelineEngineInstance_When_Construc
 		t.Fatal("expected BacklogLifecycleListener.PipelineEngine() to be non-nil")
 	}
 
-	backlogCaching, ok := backlogSvcEngine.(*session.CachingPipelineEngine)
+	backlogCaching, ok := backlogSvcEngine.(*pipeline.CachingPipelineEngine)
 	if !ok {
 		t.Fatalf("expected BacklogService.PipelineEngine() to be a *session.CachingPipelineEngine, got %T", backlogSvcEngine)
 	}
-	listenerCaching, ok := listenerEngine.(*session.CachingPipelineEngine)
+	listenerCaching, ok := listenerEngine.(*pipeline.CachingPipelineEngine)
 	if !ok {
 		t.Fatalf("expected BacklogLifecycleListener.PipelineEngine() to be a *session.CachingPipelineEngine, got %T", listenerEngine)
 	}
@@ -244,6 +259,7 @@ func TestBuildRuntimeDeps_should_PopulateBacklogLifecycleListener_When_ServerBoo
 	if err != nil {
 		t.Fatalf("BuildDependencies: %v", err)
 	}
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 
 	if deps.BacklogLifecycleListener == nil {
 		t.Fatal("expected BacklogLifecycleListener to be wired")
@@ -273,6 +289,7 @@ func TestBuildRuntimeDeps_should_WireSessionSteererAndSessionStopper_When_Server
 	if err != nil {
 		t.Fatalf("BuildDependencies: %v", err)
 	}
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 	if deps.BacklogService.GetSessionSteerer() == nil {
 		t.Fatal("expected SessionSteerer to be wired onto BacklogService")
 	}
@@ -296,6 +313,7 @@ func TestBuildRuntimeDeps_should_CallReconcileSynchronouslyAtBoot_When_BacklogFl
 	if err != nil {
 		t.Fatalf("BuildDependencies: %v", err)
 	}
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 	if deps.QuotaGate == nil {
 		t.Fatal("expected QuotaGate to be wired onto ServerDependencies")
 	}
@@ -325,6 +343,7 @@ func TestBuildRuntimeDeps_should_ReadLiveConfigOnEveryCfgFnCall_When_ConfigJSONC
 	if err != nil {
 		t.Fatalf("BuildDependencies: %v", err)
 	}
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 	if deps.QuotaGate == nil {
 		t.Fatal("expected QuotaGate to be wired onto ServerDependencies")
 	}
@@ -363,7 +382,7 @@ func TestReconcileTicker_should_KeepRunningReconcileStuck_When_QuotaGateReconcil
 }
 
 // TestWorktreeConsistencySweeperWiring_should_StartAndStopWithoutPanicking_When_DependenciesBuiltNarrow
-// is Task 1.3.2b's wiring smoke test for the session.StartWorktreeConsistencySweeper call
+// is Task 1.3.2b's wiring smoke test for the wtconsistency.StartWorktreeConsistencySweeper call
 // added alongside the 60s reconcile ticker above (server/dependencies.go): confirms the
 // sweeper goroutine starts and returns cleanly on ctx cancellation. Deliberately builds a
 // narrow session/events/config dependency set rather than calling server.BuildDependencies()
@@ -377,12 +396,12 @@ func TestWorktreeConsistencySweeperWiring_should_StartAndStopWithoutPanicking_Wh
 	storage, err := session.NewStorageWithRepository(repo)
 	require.NoError(t, err)
 
-	notifier := &services.EventBusNotifier{Bus: events.NewEventBus(100)}
+	notifier := &notify.EventBusNotifier{Bus: events.NewEventBus(100)}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
-		session.StartWorktreeConsistencySweeper(ctx, storage, notifier, config.LoadConfig)
+		wtconsistency.StartWorktreeConsistencySweeper(ctx, storage, notifier, config.LoadConfig)
 		close(done)
 	}()
 
@@ -399,7 +418,7 @@ func TestWorktreeConsistencySweeperWiring_should_StartAndStopWithoutPanicking_Wh
 // backlogSvc.SetSyncFeatureEnabledCheck (Story 2.3.2) indirectly via
 // TriggerSync — not a reimplementation of the &&. Per plan.md Task 2.3.2b,
 // ShouldThrottleForeground's own sliding-window behavior is covered directly
-// in server/services/quota_gate_test.go; this test only confirms the
+// in server/services/quota/quota_gate_test.go; this test only confirms the
 // composed checker, when unthrottled, still behaves identically to today's
 // bare backlogCtrl.IsEnabled() (i.e. the throttle never fires when nothing
 // foreground is observed).
@@ -408,6 +427,7 @@ func TestSetSyncFeatureEnabledCheck_should_MatchPlainIsEnabled_When_NotThrottled
 	if err != nil {
 		t.Fatalf("BuildDependencies: %v", err)
 	}
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // joins deps' background goroutines before the state dir is removed
 	if deps.QuotaGate == nil || deps.BacklogService == nil {
 		t.Fatal("expected QuotaGate and BacklogService to be wired")
 	}
@@ -470,6 +490,8 @@ func TestServerDependencies_should_DegradeFeatureNotServer_When_KeychainUnreadab
 	deps, err := BuildDependencies()
 	require.NoError(t, err, "an unreadable keychain must degrade the Jules feature, not fail server startup")
 
+	newShutdownOnCleanupServer(t, "localhost:0", deps) // stop deps' background writers before the state dir is removed
+
 	assert.Nil(t, deps.JulesSessionPoller, "an unreadable keychain must leave the Jules poller unconstructed")
 	assert.NotNil(t, deps.SessionService, "every other subsystem must be unaffected")
 	assert.NotNil(t, deps.BacklogService, "every other subsystem must be unaffected")
@@ -511,7 +533,7 @@ func TestWireDepsIntoServer_should_StartPollerExactlyOnce_When_HeadlessPoolPrese
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
-	deps.SessionTagClassificationPoller = session.NewSessionTagClassificationPoller(noopTagPoolClient{}, classifier.NewTaggingEngine())
+	deps.SessionTagClassificationPoller = tagpoller.NewSessionTagClassificationPoller(noopTagPoolClient{}, classifier.NewTaggingEngine())
 	require.False(t, deps.SessionTagClassificationPoller.Running(), "poller must not be running before the server wires it up")
 
 	newShutdownOnCleanupServer(t, "localhost:0", deps)
@@ -520,8 +542,8 @@ func TestWireDepsIntoServer_should_StartPollerExactlyOnce_When_HeadlessPoolPrese
 }
 
 func TestAnnotateUserPRCache_should_PopulateStatusAndLastActiveFromSnapshot_When_RunningAndPausedInstances(t *testing.T) {
-	inst, err := session.NewInstance(session.InstanceOptions{
-		Title: "s-run", Path: t.TempDir(), Program: "true", SessionType: session.SessionTypeDirectory,
+	inst, err := instance.NewInstance(instance.InstanceOptions{
+		Title: "s-run", Path: t.TempDir(), Program: "true", SessionType: domain.SessionTypeDirectory,
 	})
 	require.NoError(t, err)
 	snap := inst.Snapshot()
@@ -530,9 +552,9 @@ func TestAnnotateUserPRCache_should_PopulateStatusAndLastActiveFromSnapshot_When
 
 	// A paused session (worktree removed, branch kept) still reports a status.
 	paused := *snap
-	paused.Status = session.Paused
+	paused.Status = domain.Paused
 	assert.Equal(t, githubpkg.LinkedSessionPaused, linkedStatusFor(paused.Status))
-	assert.Equal(t, githubpkg.LinkedSessionStopped, linkedStatusFor(session.Crashed))
+	assert.Equal(t, githubpkg.LinkedSessionStopped, linkedStatusFor(domain.Crashed))
 }
 
 func TestAnnotateUserPRCache_should_LogUnmatchedSessionCount_When_SessionsHaveBranchButNoPR(t *testing.T) {
@@ -545,11 +567,11 @@ func TestAnnotateUserPRCache_should_LogUnmatchedSessionCount_When_SessionsHaveBr
 	cache := githubpkg.NewUserPRCache()
 	cache.SeedPRsForTest([]githubpkg.UserPR{{Owner: "acme", Repo: "api", Number: 1, HeadRef: "has-pr"}})
 
-	poller := session.NewPRStatusPoller(nil)
+	poller := prpoller.NewPRStatusPoller(nil)
 	titles := []string{"no-pr-one", "no-pr-two"}
-	instances := make([]*session.Instance, 0, len(titles))
+	instances := make([]*instance.Instance, 0, len(titles))
 	for _, title := range titles {
-		inst, err := session.NewInstance(session.InstanceOptions{
+		inst, err := instance.NewInstance(instance.InstanceOptions{
 			Title:       title,
 			Path:        t.TempDir(),
 			Program:     "echo",
@@ -578,6 +600,7 @@ func TestBuildDependencies_should_WireNudgeCollaborators_When_DepsBuilt(t *testi
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
 	require.NotNil(t, deps.GitHubUserService)
+	newShutdownOnCleanupServer(t, "localhost:0", deps)
 
 	resp, err := deps.GitHubUserService.NudgeSessionForPR(context.Background(), connect.NewRequest(&sessionv1.NudgeSessionForPRRequest{
 		Pr:        &sessionv1.PRKey{Owner: "acme", Repo: "api", Number: 1},
@@ -636,23 +659,23 @@ func TestParseShadowVerifyEvery(t *testing.T) {
 // status route answering "not running" even though the module compiled.
 func TestBuildRuntimeDeps_should_WirePRWatchStatusProviderAndClearOnShutdown_When_ServerBoots(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	SetPRWatchStatusProvider(nil)
+	prwatchhost.SetStatusProvider(nil)
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
 	srv := NewServerWithDeps("localhost:0", deps)
-	require.NotNil(t, currentPRWatchStatusProvider(), "startPRWatch must install the status provider")
-	st := currentPRWatchStatusProvider()()
+	require.NotNil(t, prwatchhost.CurrentStatusProvider(), "startPRWatch must install the status provider")
+	st := prwatchhost.CurrentStatusProvider()()
 	assert.False(t, st.Polls, "flag defaults off: nothing polls")
 
 	require.NoError(t, srv.Shutdown())
-	assert.Nil(t, currentPRWatchStatusProvider(), "shutdown must clear the provider")
+	assert.Nil(t, prwatchhost.CurrentStatusProvider(), "shutdown must clear the provider")
 }
 
 // TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLIsNotLoopback (R7).
 func TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLIsNotLoopback(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	SetPRWatchStatusProvider(nil)
+	prwatchhost.SetStatusProvider(nil)
 	cfg := config.LoadConfig()
 	cfg.InboxPRWatch.URL = "http://example.com:8789"
 	cfg.FeatureFlags = map[string]bool{config.FeatureInboxPRWatch: true}
@@ -663,8 +686,143 @@ func TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLI
 	newShutdownOnCleanupServer(t, "localhost:0", deps)
 
 	// No poller, but status reports why instead of staying silent.
-	provider := currentPRWatchStatusProvider()
+	provider := prwatchhost.CurrentStatusProvider()
 	require.NotNil(t, provider, "status must show the non-loopback state")
 	assert.Equal(t, prwatch.InboxStateNonLoopback, provider().InboxState)
 	assert.NotNil(t, deps.SessionService, "the server still boots")
+}
+
+// The scan handler used to seed the legacy PR number from the first PR URL it found.
+// ADR-004: a URL the scanner merely found is not polled, so no link and no number
+// change appear, whatever the session already holds.
+func TestOnScanComplete_ShouldNotSeedSessionPR_WhenFlagOn(t *testing.T) {
+	for name, held := range map[string]int{"session with no PR": 0, "session holding #11": 11} {
+		t.Run(name, func(t *testing.T) {
+			inst := instance.NewWithData(fields.Data{Title: "scan-no-seed", UUID: "uuid-scan-no-seed", GitHubOwner: "acme", GitHubRepo: "app"})
+			if held > 0 {
+				inst.GitHubPRNumber = held
+			}
+			handler := artifactScanCompleteHandler(func() []*instance.Instance { return []*instance.Instance{inst} }, serverevents.NewEventBus(4))
+
+			handler("scan-no-seed", &domain.SessionArtifactsBlob{PRURLs: []string{"https://github.com/acme/app/pull/99"}})
+
+			gh := inst.Snapshot().GitHub
+			assert.Empty(t, gh.PRs)
+			assert.Equal(t, held, gh.GitHubPRNumber)
+			assert.NotNil(t, inst.Snapshot().Artifacts, "the blob is still attached")
+		})
+	}
+}
+
+// A finished scan makes its session searchable without a restart (Story 9.1 "Incremental").
+func TestIndexScannedArtifacts_ShouldMakeANewScanSearchable_WithoutRestart(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "indexed", UUID: "uuid-indexed"})
+	idx := search.NewArtifactIndex(nil)
+	handler := indexScannedArtifacts(func() []*instance.Instance { return []*instance.Instance{inst} }, idx)
+
+	handler("indexed", &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-fresh"}}})
+	hits := idx.Search("feat-fresh", 5)
+	require.Len(t, hits, 1)
+	assert.Equal(t, "uuid-indexed", hits[0].SessionID)
+
+	handler("someone-else", &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-ignored"}}})
+	assert.Equal(t, 1, idx.DocCount(), "a title with no live session indexes nothing")
+}
+
+func TestBuildArtifactIndexInBackground_ShouldWaitForTheListener_ThenIndexStoredBlobs(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{
+		Title: "stored", UUID: "uuid-stored",
+		Artifacts: &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-stored"}}},
+	})
+	idx := search.NewArtifactIndex(nil)
+	ready := make(chan struct{})
+	buildArtifactIndexInBackground(func() []*instance.Instance {
+		return []*instance.Instance{inst, instance.NewWithData(fields.Data{Title: "no-blob", UUID: "u2"})}
+	}, idx, ready)
+
+	assert.Zero(t, idx.DocCount(), "nothing is indexed before the listener is up")
+	close(ready)
+	require.Eventually(t, func() bool { return idx.DocCount() == 1 }, 5*time.Second, 5*time.Millisecond)
+}
+
+func TestWireDepsIntoServer_should_StartSessionPRLinkGC_When_StoragePresent(t *testing.T) {
+	envtest.NewIsolatedStateDir(t)
+
+	deps, err := BuildDependencies()
+	require.NoError(t, err)
+
+	srv := newShutdownOnCleanupServer(t, "localhost:0", deps)
+
+	require.NotNil(t, srv.prLinkGC, "wireDepsIntoServer must construct the orphan session-PR link collector")
+	assert.True(t, srv.prLinkGC.Started(), "and start it")
+}
+
+// TestBuildRuntimeDeps_should_WireQuotaGatePorts_When_RateLimitPausesBacklog pins the
+// composition-root port: a quota pause publishes at the hub's urgent priority.
+func TestBuildRuntimeDeps_should_WireQuotaGatePorts_When_RateLimitPausesBacklog(t *testing.T) {
+	envtest.NewIsolatedStateDir(t)
+	t.Setenv("STAPLER_SQUAD_INSTANCE", "shared")
+	require.NoError(t, config.UpdateConfig(func(cfg *config.Config) error {
+		cfg.Quota.Enabled = true
+		cfg.ApplyFeatureFlag("backlog", true)
+		return nil
+	}))
+
+	deps, err := BuildDependencies()
+	require.NoError(t, err)
+	newShutdownOnCleanupServer(t, "localhost:0", deps)
+	require.True(t, deps.BacklogEnabledCheck(), "precondition: backlog enabled at boot")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, _ := deps.EventBus.Subscribe(ctx)
+	deps.QuotaGate.RecordRateLimitEvent(time.Now())
+	deps.QuotaGate.Reconcile(ctx)
+
+	assert.False(t, deps.BacklogEnabledCheck(), "the gate disables the real BacklogController")
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case ev := <-ch:
+			if ev.NotificationTitle != "Backlog Automation Paused" {
+				continue
+			}
+			assert.Equal(t, int32(sessionv1.NotificationPriority_NOTIFICATION_PRIORITY_URGENT), ev.NotificationPriority)
+			return
+		case <-deadline:
+			t.Fatal("no pause notification published")
+		}
+	}
+}
+
+// TestBuildRuntimeDeps_should_WireQuotaGateIntoServices_When_Booted pins the three
+// composition-root hookups whose loss is silent: SetQuotaGate (the hard rate-limit
+// signal), the boot-time Reconcile and the "backlog" flag's status detail.
+func TestBuildRuntimeDeps_should_WireQuotaGateIntoServices_When_Booted(t *testing.T) {
+	envtest.NewIsolatedStateDir(t)
+	t.Setenv("STAPLER_SQUAD_INSTANCE", "shared")
+	cfg := config.LoadConfig()
+	cfg.Quota.Enabled = true // no token budget: reactive-only, which the gate reports and logs
+	require.NoError(t, config.SaveConfig(cfg))
+	logs := &logpkg.SyncBuffer{}
+	prev := logpkg.SetSlogDefaultForTest(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { logpkg.SetSlogDefaultForTest(prev) })
+
+	deps, err := BuildDependencies()
+	require.NoError(t, err)
+	newShutdownOnCleanupServer(t, "localhost:0", deps)
+
+	assert.Same(t, deps.QuotaGate, deps.SessionService.QuotaGateForTest(), "SessionService feeds rate limits to the gate")
+	assert.Contains(t, logs.String(), "QuotaGate: observed 5h token usage", "boot-time Reconcile ran")
+	resp, err := deps.SessionService.GetFeatureFlags(context.Background(),
+		connect.NewRequest(&sessionv1.GetFeatureFlagsRequest{}))
+	require.NoError(t, err)
+	details := map[string]string{}
+	for _, f := range resp.Msg.GetFlags() {
+		details[f.GetName()] = f.GetStatusDetail()
+	}
+	assert.Equal(t, deps.QuotaGate.StatusDetail(), details["backlog"])
+	assert.Contains(t, details["backlog"], "Reactive-only mode")
 }

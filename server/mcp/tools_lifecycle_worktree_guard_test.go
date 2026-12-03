@@ -9,11 +9,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -42,20 +50,29 @@ func (e *liveSessionExecutor) Output(_ *exec.Cmd) ([]byte, error) {
 // newWorktreeGuardHandlers wires a real *services.SessionService (the field is a
 // concrete type, so there is no seam to stub OtherLiveSessionInsideWorktree
 // behind) to a poller holding occupants, and returns lifecycleHandlers over it.
-func newWorktreeGuardHandlers(t *testing.T, occupants ...*session.Instance) *lifecycleHandlers {
+func newWorktreeGuardHandlers(t *testing.T, occupants ...*instance.Instance) *lifecycleHandlers {
 	t.Helper()
 	envtest.NewIsolatedStateDir(t)
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	bus := events.NewEventBus(16)
 	svc := services.NewSessionService(storage, bus)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
+	// Registered first so it runs after Shutdown: Shutdown joins the async creation pipeline
+	// that starts a created session's driver, which would otherwise keep polling config.json
+	// from the process-wide state dir after this test's TempDir is gone.
+	t.Cleanup(func() {
+		for _, inst := range poller.GetInstances() {
+			inst.Driver().Stop()
+			inst.Driver().Join()
+		}
+	})
 	t.Cleanup(func() { bus.Close() })
 	t.Cleanup(func() { svc.Shutdown() })
 
-	poller := session.NewReviewQueuePoller(session.NewReviewQueue(), session.NewInstanceStatusManager(), nil)
 	poller.SetInstances(occupants)
 	svc.SetReviewQueuePoller(poller)
 
-	return &lifecycleHandlers{store: storage, svc: svc}
+	return &lifecycleHandlers{store: storage, svc: realSession{svc}}
 }
 
 // newLiveOccupant builds an instance whose tmux backend reports alive and whose
@@ -63,9 +80,9 @@ func newWorktreeGuardHandlers(t *testing.T, occupants ...*session.Instance) *lif
 // SetTmuxSession only takes effect once the constructor has wired a TmuxBackend.
 // A nil PtyFactory is safe — neither the liveness probe nor the pane-path lookup
 // touches it.
-func newLiveOccupant(t *testing.T, title, paneCWD string) *session.Instance {
+func newLiveOccupant(t *testing.T, title, paneCWD string) *instance.Instance {
 	t.Helper()
-	inst, err := session.NewInstance(session.InstanceOptions{Title: title, Path: t.TempDir()})
+	inst, err := instance.NewInstance(instance.InstanceOptions{Title: title, Path: t.TempDir()})
 	require.NoError(t, err)
 	inst.SetTmuxSession(tmux.NewTmuxSessionWithDeps(title, "true", nil, &liveSessionExecutor{
 		sessionName: tmux.NewSessionName(title, tmux.TmuxPrefix).String(),
@@ -77,8 +94,8 @@ func newLiveOccupant(t *testing.T, title, paneCWD string) *session.Instance {
 // newWorktreeTargetInstance builds the pause/stop target: a session whose
 // GetEffectiveRootDir resolves to worktreePath, which both pause_session and
 // stop_session would delete.
-func newWorktreeTargetInstance(uuid, worktreePath string) *session.Instance {
-	inst := &session.Instance{Title: "guard-target-" + uuid, UUID: uuid, Path: worktreePath, Status: session.Active}
+func newWorktreeTargetInstance(uuid, worktreePath string) *instance.Instance {
+	inst := instance.NewWithData(fields.Data{Title: "guard-target-" + uuid, UUID: uuid, Path: worktreePath, Status: domain.Active})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(worktreePath, worktreePath, "guard-target", "guard-branch", ""))
 	return inst
 }
@@ -108,10 +125,10 @@ func TestRefuseIfWorktreeSharedWithOtherLiveSession_BlocksWhenSiblingStillRunnin
 	res := lh.refuseIfWorktreeSharedWithOtherLiveSession(target)
 
 	require.NotNil(t, res, "a worktree still occupied by another live session must not be deleted")
-	parsed := parseResult(t, res)
+	parsed := mcptest.ParseResult(t, res)
 	errObj, ok := parsed["error"].(map[string]interface{})
 	require.True(t, ok, "blocked result must carry an MCPError, got %v", parsed)
-	assert.Equal(t, ErrConflict, errObj["code"])
+	assert.Equal(t, mcpkit.ErrConflict, errObj["code"])
 	assert.Contains(t, errObj["message"], sibling.UUID, "the message must name the session that has to be stopped first")
 }
 
@@ -125,7 +142,7 @@ func TestRefuseIfWorktreeSharedWithOtherLiveSession_AllowsWhenNothingElseOccupie
 	lh := newWorktreeGuardHandlers(t, elsewhere)
 
 	t.Run("directory session has no worktree to protect", func(t *testing.T) {
-		plain := &session.Instance{Title: "guard-plain", UUID: "uuid-plain", Path: worktree, Status: session.Active}
+		plain := instance.NewWithData(fields.Data{Title: "guard-plain", UUID: "uuid-plain", Path: worktree, Status: domain.Active})
 		require.False(t, plain.HasGitWorktree(), "test setup: this instance must have no worktree")
 		assert.Nil(t, lh.refuseIfWorktreeSharedWithOtherLiveSession(plain))
 	})

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
 
@@ -161,12 +162,9 @@ func TestFirstPaint_should_DiscardQueuedFramesAndOrderPaintBeforeLiveOutput(t *t
 	id := hub.AttachSubscriber(&orderedTransport{log}, streamhub.SubscriberCapability{ManualFirstPaint: true})
 	defer hub.DetachSubscriber(id)
 
+	// No writer runs before FirstPaint, so this frame can only reach the log ahead of "paint"
+	// if the hub queued it; the exact-order assertion below catches that.
 	hub.Broadcast([]byte("stale-before-capture"))
-	select {
-	case <-log.added:
-		t.Fatalf("a ManualFirstPaint subscriber must send nothing before FirstPaint, got %v", log.snapshot())
-	case <-time.After(200 * time.Millisecond): // a running writer would have sent it by now
-	}
 
 	err := hub.FirstPaint(id, func() error {
 		log.add("paint")
@@ -231,10 +229,11 @@ func TestFirstPaint_should_BlockResizeUntilPaintReturns(t *testing.T) {
 	resized := make(chan struct{})
 	go func() { hub.RequestResize(context.Background(), voter, mustSize(t, 100, 30)); close(resized) }()
 
+	require.Eventually(t, resizeParkedOnLock, 5*time.Second, time.Millisecond, "the resize never reached the lock")
 	select {
 	case <-resized:
 		t.Fatal("resize completed while a first paint was in flight")
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	if got := c.setWindowSizeCalls.Load(); got != 0 {
 		t.Fatalf("SetWindowSize ran %d times during the first paint", got)
@@ -246,6 +245,20 @@ func TestFirstPaint_should_BlockResizeUntilPaintReturns(t *testing.T) {
 	if got := c.setWindowSizeCalls.Load(); got == 0 {
 		t.Fatal("resize never ran after the paint returned")
 	}
+}
+
+// resizeParkedOnLock reports whether a goroutine inside RequestResize is blocked acquiring a
+// mutex, which is how the test knows the resize is waiting on the in-flight paint.
+func resizeParkedOnLock() bool {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, "(*StreamHub).RequestResize") && strings.Contains(g, "sync.(*Mutex).Lock") &&
+			(strings.Contains(g, "SemacquireMutex") || strings.Contains(g, "lockSlow")) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestApplyNegotiatedSize_should_SkipCapture_When_EverySubscriberAwaitsFirstPaint(t *testing.T) {
@@ -276,7 +289,8 @@ func TestApplyNegotiatedSize_should_SkipCapture_When_EverySubscriberAwaitsFirstP
 // on resizeApplyMu or a slow capture) must not trip the slow-subscriber eviction.
 func TestFirstPaint_should_NotEvictAwaitingSubscriber_When_BurstOutlastsSlowGrace(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	hub := streamhub.NewStreamHub("s", newFakeSessionController(),
+	clock := streamhub.NewFakeClock(time.Unix(0, 0))
+	hub := streamhub.NewStreamHub("s", newFakeSessionController(), streamhub.WithClock(clock),
 		streamhub.WithTeardownGrace(time.Hour), streamhub.WithSlowSubscriberGrace(20*time.Millisecond))
 	log := newOrderLog()
 	id := hub.AttachSubscriber(&orderedTransport{log}, streamhub.SubscriberCapability{ManualFirstPaint: true})
@@ -285,7 +299,7 @@ func TestFirstPaint_should_NotEvictAwaitingSubscriber_When_BurstOutlastsSlowGrac
 	for i := 0; i < 300; i++ { // more than the 100-deep queue
 		hub.Broadcast([]byte("burst"))
 	}
-	time.Sleep(200 * time.Millisecond) //nolint:notimesleeptest the hub's slow-subscriber grace is an internal wall-clock timer; the test proves it does not fire
+	clock.Advance(200 * time.Millisecond) // fires the slow-grace timer, which must spare an awaiting subscriber
 
 	ran := false
 	err := hub.FirstPaint(id, func() error { ran = true; log.add("paint"); return nil })
@@ -296,10 +310,12 @@ func TestFirstPaint_should_NotEvictAwaitingSubscriber_When_BurstOutlastsSlowGrac
 
 func TestFirstPaint_should_EvictSubscriber_When_NeverPaintedWithinMaxAwait(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	hub := streamhub.NewStreamHub("s", newFakeSessionController(),
+	clock := streamhub.NewFakeClock(time.Unix(0, 0))
+	hub := streamhub.NewStreamHub("s", newFakeSessionController(), streamhub.WithClock(clock),
 		streamhub.WithTeardownGrace(time.Hour), streamhub.WithFirstPaintMaxAwait(30*time.Millisecond))
 	tr := streamhub.NewMemoryTransport()
 	id := hub.AttachSubscriber(tr, streamhub.SubscriberCapability{ManualFirstPaint: true})
+	clock.Advance(30 * time.Millisecond)
 	require.Eventually(t, tr.IsClosed, 5*time.Second, time.Millisecond, "max-await eviction must close the transport")
 	require.ErrorIs(t, hub.FirstPaint(id, func() error { return nil }), streamhub.ErrUnknownSubscriber)
 }
@@ -325,20 +341,22 @@ func TestFirstPaint_should_DeliverFrameBroadcastDuringPaintAfterPaint(t *testing
 type seqTransport struct {
 	mu     sync.Mutex
 	events []string
+	// lastSeq is the highest numeric frame delivered; frames arrive in order, so it bounds how
+	// many frames a producer has outstanding in the hub's queue.
+	lastSeq atomic.Int64
 }
 
 func (s *seqTransport) Send(d []byte) error {
 	s.mu.Lock()
 	s.events = append(s.events, string(d))
 	s.mu.Unlock()
+	if n, err := strconv.ParseInt(string(d), 10, 64); err == nil {
+		for cur := s.lastSeq.Load(); n > cur && !s.lastSeq.CompareAndSwap(cur, n); cur = s.lastSeq.Load() {
+		}
+	}
 	return nil
 }
 func (s *seqTransport) Close() error { return nil }
-func (s *seqTransport) count() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.events)
-}
 func (s *seqTransport) snapshot() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -349,7 +367,8 @@ func (s *seqTransport) snapshot() []string {
 // nothing may be evicted or lost, and every frame follows the paint in order.
 func TestFirstPaint_should_HoldEveryFrameInOrder_When_LongPaintOutlastsSlowGrace(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	hub := streamhub.NewStreamHub("s", newFakeSessionController(),
+	clock := streamhub.NewFakeClock(time.Unix(0, 0))
+	hub := streamhub.NewStreamHub("s", newFakeSessionController(), streamhub.WithClock(clock),
 		streamhub.WithTeardownGrace(time.Hour), streamhub.WithSlowSubscriberGrace(20*time.Millisecond))
 	tr := &seqTransport{}
 	id := hub.AttachSubscriber(tr, streamhub.SubscriberCapability{ManualFirstPaint: true})
@@ -360,7 +379,7 @@ func TestFirstPaint_should_HoldEveryFrameInOrder_When_LongPaintOutlastsSlowGrace
 		for i := 0; i < n; i++ {
 			hub.Broadcast([]byte(fmt.Sprintf("f%03d", i)))
 		}
-		time.Sleep(150 * time.Millisecond) //nolint:notimesleeptest the paint must outlast the hub's internal wall-clock slow-subscriber grace
+		clock.Advance(150 * time.Millisecond) // the paint outlasts the slow-subscriber grace
 		_ = tr.Send([]byte("paint"))
 		return nil
 	}))
@@ -375,14 +394,15 @@ func TestFirstPaint_should_HoldEveryFrameInOrder_When_LongPaintOutlastsSlowGrace
 
 func TestFirstPaint_should_NotEvict_When_MaxAwaitExpiresMidPaint(t *testing.T) {
 	defer goleak.VerifyNone(t)
-	hub := streamhub.NewStreamHub("s", newFakeSessionController(),
+	clock := streamhub.NewFakeClock(time.Unix(0, 0))
+	hub := streamhub.NewStreamHub("s", newFakeSessionController(), streamhub.WithClock(clock),
 		streamhub.WithTeardownGrace(time.Hour), streamhub.WithFirstPaintMaxAwait(20*time.Millisecond))
 	tr := &seqTransport{}
 	id := hub.AttachSubscriber(tr, streamhub.SubscriberCapability{ManualFirstPaint: true})
 	defer hub.DetachSubscriber(id)
 
 	require.NoError(t, hub.FirstPaint(id, func() error {
-		time.Sleep(150 * time.Millisecond) //nolint:notimesleeptest the paint must outlast the hub's internal wall-clock max-await timer
+		clock.Advance(150 * time.Millisecond) // the paint outlasts the max-await window
 		return nil
 	}))
 	hub.Broadcast([]byte("live"))
@@ -424,8 +444,8 @@ func runFirstPaintRace(t *testing.T, it int) {
 	defer hub.DetachSubscriber(id)
 
 	var seq atomic.Int64
-	var painted atomic.Bool
-	var paintSeq atomic.Int64 // frames up to this are in the capture, never delivered after the paint
+	var captured atomic.Bool    // set once the capture has read its sequence number
+	var captureSeq atomic.Int64 // frames up to this are in the capture; some were dropped, never delivered
 	stop := make(chan struct{})
 	prodDone := make(chan struct{})
 	go func() {
@@ -439,11 +459,13 @@ func runFirstPaintRace(t *testing.T, it int) {
 			n := seq.Add(1)
 			hub.Broadcast([]byte(strconv.FormatInt(n, 10)))
 			runtime.Gosched()
-			for !painted.Load() && seq.Load() >= 1500 { // stay under the paint-backlog limit while the capture runs
+			for !captured.Load() && seq.Load() >= 1500 { // stay under the paint-backlog limit until the capture is taken
 				runtime.Gosched()
 			}
-			// Once painting is over, stay within the 100-deep queue so the stress cannot trip slow eviction.
-			for painted.Load() && seq.Load()-paintSeq.Load()-int64(tr.count()) > 60 {
+			// Keep frames outstanding well inside the 100-deep queue: a full queue legitimately drops
+			// (and repaints), which is not the gap this test hunts. Bounding on delivery, not on a flag the
+			// test goroutine sets after FirstPaint returns, leaves no window for a starved writer to be outrun.
+			for captured.Load() && seq.Load()-max(captureSeq.Load(), tr.lastSeq.Load()) > 60 {
 				runtime.Gosched()
 			}
 		}
@@ -455,14 +477,14 @@ func runFirstPaintRace(t *testing.T, it int) {
 	var snapSeq int64
 	require.NoError(t, hub.FirstPaint(id, func() error {
 		snapSeq = seq.Load()
+		captureSeq.Store(snapSeq)
+		captured.Store(true)
 		for i := 0; i < it%7*50; i++ { // capture/write latency
 			runtime.Gosched()
 		}
 		_ = tr.Send([]byte("paint"))
 		return nil
 	}))
-	paintSeq.Store(snapSeq)
-	painted.Store(true)
 	for seq.Load() < snapSeq+20 { // let the producer run past the capture
 		runtime.Gosched()
 	}
@@ -489,7 +511,110 @@ func runFirstPaintRace(t *testing.T, it int) {
 		}
 		return m
 	}
-	require.Eventually(t, func() bool { return len(missing()) == 0 }, 5*time.Second, time.Millisecond,
-		"iteration %d: frames after the capture (saw %d, last %d) were lost: missing %v, events %d, first %v", it, snapSeq, last, missing(), len(tr.snapshot()), tr.snapshot()[:min(6, len(tr.snapshot()))])
+	// testify evaluates msgAndArgs before it starts polling, while delivery is still in flight (a
+	// racing slice of the growing event list panics), so build the detail only after a failure.
+	if !assert.Eventually(t, func() bool { return len(missing()) == 0 }, 5*time.Second, time.Millisecond) {
+		events := tr.snapshot()
+		t.Fatalf("iteration %d: frames after the capture (saw %d, last %d) were lost: missing %v, events %d, first %v",
+			it, snapSeq, last, missing(), len(events), events[:min(6, len(events))])
+	}
 	require.Equal(t, "paint", tr.snapshot()[0], "iteration %d", it)
+}
+
+// gatedTransport blocks each Send until the test releases it, announcing every Send on entered,
+// so a test steps a "slow but moving" or "stalled" client without sleeping.
+type gatedTransport struct {
+	entered chan struct{}
+	gate    chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func newGatedTransport() *gatedTransport {
+	return &gatedTransport{entered: make(chan struct{}, 4096), gate: make(chan struct{}, 4096), closed: make(chan struct{})}
+}
+
+func (g *gatedTransport) Send([]byte) error {
+	g.entered <- struct{}{}
+	select {
+	case <-g.gate:
+		return nil
+	case <-g.closed:
+		return errors.New("closed")
+	}
+}
+func (g *gatedTransport) Close() error { g.once.Do(func() { close(g.closed) }); return nil }
+
+// replayHub returns a hub whose subscriber has painted with `held` frames queued during the paint;
+// on return the writer is inside the first Send of that held batch (so the pending list is swapped
+// and drainLimit is one queue, 4 frames).
+func replayHub(t *testing.T, held int) (*streamhub.StreamHub, *streamhub.FakeClock, *gatedTransport, streamhub.SubscriberID) {
+	t.Helper()
+	clock := streamhub.NewFakeClock(time.Unix(0, 0))
+	hub := streamhub.NewStreamHub("s", newFakeSessionController(), streamhub.WithClock(clock),
+		streamhub.WithTeardownGrace(time.Hour), streamhub.WithSubscriberBufferSize(4),
+		streamhub.WithSlowSubscriberGrace(20*time.Millisecond))
+	tr := newGatedTransport()
+	id := hub.AttachSubscriber(tr, streamhub.SubscriberCapability{ManualFirstPaint: true})
+	require.NoError(t, hub.FirstPaint(id, func() error {
+		for i := 0; i < held; i++ {
+			hub.Broadcast([]byte("held"))
+		}
+		return nil
+	}))
+	<-tr.entered
+	return hub, clock, tr, id
+}
+
+// A socket that stalls right after the paint must still be evicted: frames held during the paint
+// and replayed by the writer may not bypass the slow-subscriber grace.
+func TestFirstPaint_should_EvictSubscriber_When_TransportStallsDuringReplay(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	hub, clock, _, _ := replayHub(t, 3)
+
+	for i := 0; i < 5; i++ { // past the 4-frame replay limit, so the grace timer arms
+		hub.Broadcast([]byte("live"))
+	}
+	clock.Advance(20 * time.Millisecond)
+
+	require.Zero(t, hub.SubscriberCount(), "a stalled replay must trip the slow-subscriber eviction")
+	require.Equal(t, int64(1), hub.SlowSubscriberDropsTotal())
+}
+
+// A client that is slow but moving through one long held batch is not stalled: pending only shrinks
+// at batch boundaries, so progress inside the batch must be what the stall check looks at.
+func TestFirstPaint_should_NotEvictSubscriber_When_ReplayIsSlowButProgressing(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	hub, clock, tr, _ := replayHub(t, 3)
+
+	for i := 0; i < 5; i++ {
+		hub.Broadcast([]byte("live"))
+	}
+	tr.gate <- struct{}{} // the first held frame goes out ...
+	<-tr.entered          // ... and the writer is on the second
+	clock.Advance(20 * time.Millisecond)
+	require.Equal(t, 1, hub.SubscriberCount(), "a replay that moved within the grace must not be evicted")
+	require.Zero(t, hub.SlowSubscriberDropsTotal())
+
+	hub.Broadcast([]byte("live")) // still over the limit: re-arms, and this time nothing moves
+	clock.Advance(20 * time.Millisecond)
+	require.Zero(t, hub.SubscriberCount(), "a replay that then stopped moving must be evicted")
+	require.Equal(t, int64(1), hub.SlowSubscriberDropsTotal())
+}
+
+// A bulk burst makes huge batch units; the held list is bounded by bytes as well as by count.
+func TestFirstPaint_should_Fail_When_PaintBacklogExceedsByteBound(t *testing.T) {
+	defer goleak.VerifyNone(t)
+	hub := streamhub.NewStreamHub("s", newFakeSessionController(), streamhub.WithTeardownGrace(time.Hour))
+	id := hub.AttachSubscriber(&seqTransport{}, streamhub.SubscriberCapability{ManualFirstPaint: true})
+	defer hub.DetachSubscriber(id)
+
+	big := make([]byte, 1<<20) // shared, never copied by the hub
+	err := hub.FirstPaint(id, func() error {
+		for i := 0; i < 40; i++ { // 40 MiB, far fewer than the frame-count bound
+			hub.Broadcast(big)
+		}
+		return nil
+	})
+	require.Error(t, err, "bytes held past the bound must fail the paint, not grow without limit")
 }

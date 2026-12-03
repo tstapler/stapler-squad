@@ -5,50 +5,15 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // --- Story 1.1: Construction guarantee ---
 
 // TestSnapshotNonNilAfterNewInstance verifies that all 4 construction paths populate the snapshot.
-
-func TestSnapshotNonNilAfterNewInstance(t *testing.T) {
-	t.Parallel()
-	inst, err := NewInstance(InstanceOptions{
-		Title:   "snapshot-test-new",
-		Path:    t.TempDir(),
-		Program: "echo",
-	})
-	if err != nil {
-		t.Fatalf("NewInstance: %v", err)
-	}
-	if inst.Snapshot() == nil {
-		t.Fatal("Snapshot() is nil after NewInstance")
-	}
-	if inst.Snapshot().Title != "snapshot-test-new" {
-		t.Fatalf("Snapshot().Title = %q, want %q", inst.Snapshot().Title, "snapshot-test-new")
-	}
-}
-
-func TestSnapshotNonNilAfterSessionToInstance(t *testing.T) {
-	t.Parallel()
-	s := &Session{
-		Title:     "session-to-instance",
-		Status:    Creating,
-		Program:   "echo",
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-	}
-	inst := SessionToInstance(s)
-	if inst == nil {
-		t.Fatal("SessionToInstance returned nil")
-	}
-	if inst.Snapshot() == nil {
-		t.Fatal("Snapshot() is nil after SessionToInstance")
-	}
-	if inst.Snapshot().Title != "session-to-instance" {
-		t.Fatalf("Snapshot().Title = %q", inst.Snapshot().Title)
-	}
-}
 
 // --- Story 1.2: Mutator snapshot freshness ---
 
@@ -88,8 +53,8 @@ func TestSnapshotReflectsSetLastMeaningfulOutput(t *testing.T) {
 func TestSnapshotReflectsForceStatus(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance(t)
-	inst.ForceStatus(Paused)
-	if inst.Snapshot().Status != Paused {
+	inst.ForceStatus(domain.Paused)
+	if inst.Snapshot().Status != domain.Paused {
 		t.Fatalf("Snapshot().Status = %v, want Paused", inst.Snapshot().Status)
 	}
 }
@@ -152,7 +117,7 @@ func TestSnapshotReflectsSetGitHubPRNumber(t *testing.T) {
 func TestCreationProgressActorRouted(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance(t)
-	li := NewLiveInstance(inst)
+	li := instance.NewLiveInstance(inst)
 	defer li.Stop()
 
 	inst.SetCreationProgress("Starting session...")
@@ -178,7 +143,7 @@ func TestCreationProgressActorRouted(t *testing.T) {
 func TestSetProgramActorRouted(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance(t)
-	li := NewLiveInstance(inst)
+	li := instance.NewLiveInstance(inst)
 	defer li.Stop()
 
 	inst.SetProgram("agy")
@@ -196,12 +161,12 @@ func TestSetProgramActorRouted(t *testing.T) {
 func TestSetAutonomousCompleteActorRouted(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance(t)
-	li := NewLiveInstance(inst)
+	li := instance.NewLiveInstance(inst)
 	defer li.Stop()
 
 	inst.AutonomousMode = true
 	inst.AutonomousTurn = 5
-	inst.snapshot.Store(buildSnapshot(inst))
+	inst.PublishSnapshotForTest()
 
 	inst.SetAutonomousComplete(true)
 
@@ -221,7 +186,7 @@ func TestSnapshotReflectsClearConversationState(t *testing.T) {
 	t.Parallel()
 	inst := minimalInstance(t)
 	inst.HistoryFilePath = "/some/path"
-	inst.snapshot.Store(buildSnapshot(inst)) // prime snapshot with the path
+	inst.PublishSnapshotForTest() // prime snapshot with the path
 	if inst.Snapshot().HistoryFilePath == "" {
 		t.Skip("prime failed — HistoryFilePath not in snapshot")
 	}
@@ -278,7 +243,7 @@ func TestInstanceSnapshot_should_DeepCopyRuleTagProvenance_When_SnapshotTaken(t 
 	t.Parallel()
 	inst := minimalInstance(t)
 	inst.RuleTagProvenance = map[string]string{"Bugfix": "seed-bugfix"}
-	inst.snapshot.Store(buildSnapshot(inst))
+	inst.PublishSnapshotForTest()
 	snap := inst.Snapshot()
 
 	snap.RuleTagProvenance["Bugfix"] = "mutated"
@@ -292,7 +257,7 @@ func TestInstanceSnapshot_should_DeepCopySuppressedRuleTags_When_SnapshotTaken(t
 	t.Parallel()
 	inst := minimalInstance(t)
 	inst.SuppressedRuleTags = map[string]bool{"Bugfix": true}
-	inst.snapshot.Store(buildSnapshot(inst))
+	inst.PublishSnapshotForTest()
 	snap := inst.Snapshot()
 
 	snap.SuppressedRuleTags["Bugfix"] = false
@@ -307,18 +272,37 @@ func TestInstanceSnapshot_should_DeepCopySuppressedRuleTags_When_SnapshotTaken(t
 }
 
 // minimalInstance builds a bare Instance safe for unit tests (no tmux, no disk I/O).
-func minimalInstance(t *testing.T) *Instance {
+func minimalInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	i := &Instance{
+	i := instance.NewWithData(fields.Data{
 		Title:       t.Name(),
-		Status:      Creating,
+		Status:      domain.Creating,
 		Program:     "echo",
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 		IsManaged:   true,
-		Permissions: GetManagedPermissions(),
-	}
-	i.tagManager = NewTagManager(&i.Tags)
-	finishInstanceConstruction(i)
+		Permissions: domain.GetManagedPermissions(),
+	})
+	i.InitTagManagerForTest()
+	instance.FinishInstanceConstruction(i)
 	return i
+}
+
+func TestSetRetryProgressRepublishesSnapshotWithDeepCopiedHistory(t *testing.T) {
+	t.Parallel()
+	inst := minimalInstance(t)
+	now := time.Now()
+	inst.SetRetryProgress(func(rs *domain.RetryState) {
+		rs.RetryAttempt = 2
+		rs.LastFailureReason = "crashed"
+		rs.RecordAttempt(2, "crashed", now)
+	})
+	snap := inst.Snapshot()
+	if snap.Retry.RetryAttempt != 2 || snap.Retry.LastFailureReason != "crashed" || len(snap.Retry.RetryHistory) != 1 {
+		t.Fatalf("snapshot did not republish retry state: %+v", snap.Retry)
+	}
+	inst.SetRetryProgress(func(rs *domain.RetryState) { rs.RecordAttempt(3, "stalled", now) })
+	if len(snap.Retry.RetryHistory) != 1 {
+		t.Fatalf("earlier snapshot history aliased the live slice: %+v", snap.Retry.RetryHistory)
+	}
 }

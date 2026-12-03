@@ -8,13 +8,20 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/credkit"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/workflowrpc"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tokens"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // wireAutoArchiveCallback registers a lifecycle listener that auto-archives a
@@ -24,7 +31,7 @@ import (
 // item never reaches either (stuck, orphaned, or manually abandoned) would
 // otherwise never get ArchivedAt set and would accumulate forever, since
 // SessionRetentionSweeper only ever considers archived sessions.
-func (s *SessionService) wireAutoArchiveCallback(inst *session.Instance) {
+func (s *SessionService) wireAutoArchiveCallback(inst *instance.Instance) {
 	if inst == nil {
 		return
 	}
@@ -37,11 +44,11 @@ func (s *SessionService) wireAutoArchiveCallback(inst *session.Instance) {
 // autoArchiveListener implements session.LifecycleListener to archive workflow sessions on exit.
 type autoArchiveListener struct {
 	svc  *SessionService
-	inst *session.Instance
+	inst *instance.Instance
 }
 
-func (l *autoArchiveListener) OnLifecycleEvent(event session.LifecycleEvent, _ string) {
-	if event == session.EventExited {
+func (l *autoArchiveListener) OnLifecycleEvent(event domain.LifecycleEvent, _ string) {
+	if event == domain.EventExited {
 		go l.svc.maybeAutoArchive(l.inst)
 	}
 }
@@ -49,7 +56,7 @@ func (l *autoArchiveListener) OnLifecycleEvent(event session.LifecycleEvent, _ s
 // wireColdRestoreOutcomeListener registers a lifecycle listener that notifies
 // the user when a cold restore was forced fresh despite the session having
 // previously captured conversation history (session-revive-uuid-loss AC3).
-func (s *SessionService) wireColdRestoreOutcomeListener(inst *session.Instance) {
+func (s *SessionService) wireColdRestoreOutcomeListener(inst *instance.Instance) {
 	if inst == nil {
 		return
 	}
@@ -60,11 +67,11 @@ func (s *SessionService) wireColdRestoreOutcomeListener(inst *session.Instance) 
 // session.ReasonColdRestoreLostHistory as a durable, user-visible notification.
 type coldRestoreOutcomeListener struct {
 	svc  *SessionService
-	inst *session.Instance
+	inst *instance.Instance
 }
 
-func (l *coldRestoreOutcomeListener) OnLifecycleEvent(event session.LifecycleEvent, reason string) {
-	if event == session.EventStarted && reason == session.ReasonColdRestoreLostHistory {
+func (l *coldRestoreOutcomeListener) OnLifecycleEvent(event domain.LifecycleEvent, reason string) {
+	if event == domain.EventStarted && reason == domain.ReasonColdRestoreLostHistory {
 		l.svc.onColdRestoreLostHistory(l.inst)
 	}
 }
@@ -72,14 +79,15 @@ func (l *coldRestoreOutcomeListener) OnLifecycleEvent(event session.LifecycleEve
 // onColdRestoreLostHistory publishes a durable WARNING notification for inst
 // when a cold restore could not recover its previous conversation history.
 // Hidden instances are filtered by the delivery gate (routine WARNING).
-func (s *SessionService) onColdRestoreLostHistory(inst *session.Instance) {
+func (s *SessionService) onColdRestoreLostHistory(inst *instance.Instance) {
 	linkedItemID := s.rateLimitLinkedItemID(inst)
+	instTitle := inst.Snapshot().Title // lock-free read; bare inst.Title races with actor setters
 	notifID := fmt.Sprintf("cold-restore-lost-history-%s", inst.UUID)
 	s.eventBus.Publish(events.NewNotificationEvent(
-		inst.UUID, inst.Title, notifID,
+		inst.UUID, instTitle, notifID,
 		int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING),
-		derivePriority(false, true), // urgent, important — real context loss, but not a drop-everything alert
-		fmt.Sprintf("Session %q started fresh — previous conversation could not be resumed", inst.Title),
+		notify.DerivePriority(false, true), // urgent, important — real context loss, but not a drop-everything alert
+		fmt.Sprintf("Session %q started fresh — previous conversation could not be resumed", instTitle),
 		"The session's tmux pane restarted and the previous conversation history could not be found on disk. Earlier context is not available.",
 		events.SessionScopedMetadata(nil, linkedItemID),
 	))
@@ -89,26 +97,55 @@ func (s *SessionService) onColdRestoreLostHistory(inst *session.Instance) {
 // SessionUpdatedEvent whenever a session exits unexpectedly (PTY EOF, process
 // crash, reconcile). Without this, the frontend WatchSessions stream never
 // learns the session stopped, leaving the "Thinking…" chip visible indefinitely.
-func (s *SessionService) wireSessionExitedPublisher(inst *session.Instance) {
+func (s *SessionService) wireSessionExitedPublisher(inst *instance.Instance) {
 	if inst == nil {
 		return
 	}
 	inst.RegisterLifecycleListener(&sessionExitedPublisher{svc: s, inst: inst})
+	inst.RegisterLifecycleListener(&sessionStartedPublisher{svc: s, inst: inst})
+}
+
+// sessionStartedPublisher publishes a SessionUpdatedEvent once a start completes
+// (status already Active), covering restarts that publish nothing themselves
+// (automated retry in session/instance/retry_state.go) so terminal streams attached while
+// the session was down can upgrade without waiting for a client frame.
+type sessionStartedPublisher struct {
+	svc  *SessionService
+	inst *instance.Instance
+}
+
+func (l *sessionStartedPublisher) OnLifecycleEvent(event domain.LifecycleEvent, _ string) {
+	if event != domain.EventStarted {
+		return
+	}
+	go l.publishIfActive()
+}
+
+// publishIfActive publishes only for a live, un-archived Active instance: the review
+// queue poller fires EventStarted even when its transition failed, and that must not
+// emit a status update on every reconcile cycle.
+func (l *sessionStartedPublisher) publishIfActive() bool {
+	snap := l.inst.Snapshot()
+	if snap.Status != domain.Active || snap.ArchivedAt != nil {
+		return false
+	}
+	l.svc.eventBus.Publish(events.NewSessionUpdatedEvent(l.inst, []string{"status"}))
+	return true
 }
 
 // sessionExitedPublisher publishes a SessionUpdatedEvent and saves the instance
 // when a session exits so the frontend receives the updated Stopped status.
 type sessionExitedPublisher struct {
 	svc  *SessionService
-	inst *session.Instance
+	inst *instance.Instance
 }
 
-func (l *sessionExitedPublisher) OnLifecycleEvent(event session.LifecycleEvent, _ string) {
-	if event != session.EventExited {
+func (l *sessionExitedPublisher) OnLifecycleEvent(event domain.LifecycleEvent, _ string) {
+	if event != domain.EventExited {
 		return
 	}
 	go func() {
-		_ = l.svc.storage.SaveInstances([]*session.Instance{l.inst})
+		_ = l.svc.storage.SaveInstances([]*instance.Instance{l.inst})
 		l.svc.eventBus.Publish(events.NewSessionUpdatedEvent(l.inst, []string{"status"}))
 		// Status is already Crashed here: MarkCrashed completes its transition
 		// before firing EventExited, and this goroutine reads it afterwards.
@@ -121,7 +158,7 @@ func (l *sessionExitedPublisher) OnLifecycleEvent(event session.LifecycleEvent, 
 // the poll cycle. Also publishes a session update event so WatchSessions clients receive
 // the detection state change without waiting for the next poll cycle.
 // Safe to call before or after the controller is started.
-func (s *SessionService) wireStatusChangeCallback(inst *session.Instance) {
+func (s *SessionService) wireStatusChangeCallback(inst *instance.Instance) {
 	if inst == nil || s.reviewQueueSvc == nil {
 		return
 	}
@@ -148,7 +185,7 @@ const rateLimitLookupTimeout = 2 * time.Second
 // wireRateLimitCallbacks registers server-level callbacks on an Instance so that
 // rate-limit detection and recovery events are published to the event bus and
 // trigger desktop push notifications.
-func (s *SessionService) wireRateLimitCallbacks(inst *session.Instance) {
+func (s *SessionService) wireRateLimitCallbacks(inst *instance.Instance) {
 	if inst == nil {
 		return
 	}
@@ -170,7 +207,7 @@ func (s *SessionService) wireRateLimitCallbacks(inst *session.Instance) {
 // (via concStorage), bounded by rateLimitLookupTimeout. Returns "" when the
 // instance isn't backlog-linked, when concStorage is nil (fake InstanceStore
 // backing, e.g. in some test setups), or when the lookup fails/times out.
-func (s *SessionService) rateLimitLinkedItemID(inst *session.Instance) string {
+func (s *SessionService) rateLimitLinkedItemID(inst *instance.Instance) string {
 	if s.concStorage == nil {
 		return ""
 	}
@@ -178,7 +215,7 @@ func (s *SessionService) rateLimitLinkedItemID(inst *session.Instance) string {
 	defer cancel()
 	itemSession, err := s.concStorage.GetItemSessionBySessionUUID(lookupCtx, inst.UUID)
 	if err != nil {
-		if !errors.Is(err, session.ErrNotFound) {
+		if !errors.Is(err, domain.ErrNotFound) {
 			log.Warn("wireRateLimitCallbacks: ItemSession lookup failed", "session", inst.UUID, "err", err)
 		}
 		return ""
@@ -188,19 +225,20 @@ func (s *SessionService) rateLimitLinkedItemID(inst *session.Instance) string {
 
 // onRateLimitDetected publishes the rate-limit-detected notification for inst.
 // Hidden instances are filtered by the delivery gate (routine WARNING).
-func (s *SessionService) onRateLimitDetected(inst *session.Instance, sessionID string, resetTime time.Time) {
+func (s *SessionService) onRateLimitDetected(inst *instance.Instance, sessionID string, resetTime time.Time) {
 	linkedItemID := s.rateLimitLinkedItemID(inst)
+	instTitle := inst.Snapshot().Title // lock-free read; bare inst.Title races with actor setters
 
 	var resetMsg string
 	if !resetTime.IsZero() {
 		resetMsg = fmt.Sprintf(" — resumes at %s", resetTime.Format("3:04 PM"))
 	}
-	title := fmt.Sprintf("Session \"%s\" rate limited%s", inst.Title, resetMsg)
+	title := fmt.Sprintf("Session \"%s\" rate limited%s", instTitle, resetMsg)
 	notifID := fmt.Sprintf("rl-detect-%s", sessionID)
 	s.eventBus.Publish(events.NewNotificationEvent(
-		sessionID, inst.Title, notifID,
-		int32(8),                   // NotificationType_WARNING
-		derivePriority(true, true), // urgent, important — the session just stopped making progress right now
+		sessionID, instTitle, notifID,
+		int32(8),                          // NotificationType_WARNING
+		notify.DerivePriority(true, true), // urgent, important — the session just stopped making progress right now
 		title,
 		fmt.Sprintf("Session hit the usage limit%s.", resetMsg),
 		events.SessionScopedMetadata(nil, linkedItemID),
@@ -213,7 +251,7 @@ func (s *SessionService) onRateLimitDetected(inst *session.Instance, sessionID s
 	// gated on inst.Hidden (unlike the notification above) — a rate limit hit
 	// by a hidden/headless session still consumes real account quota.
 	if s.quotaGate != nil {
-		s.quotaGate.recordRateLimitEvent(time.Now())
+		s.quotaGate.RecordRateLimitEvent(time.Now())
 	}
 }
 
@@ -226,13 +264,14 @@ func (s *SessionService) onRateLimitDetected(inst *session.Instance, sessionID s
 // function branching on success internally); the wireRateLimitCallbacks
 // dispatch closure picks the function that matches the outcome instead of
 // passing a flag.
-func (s *SessionService) onRateLimitRecoverySucceeded(inst *session.Instance, sessionID string) {
+func (s *SessionService) onRateLimitRecoverySucceeded(inst *instance.Instance, sessionID string) {
 	linkedItemID := s.rateLimitLinkedItemID(inst)
+	instTitle := inst.Snapshot().Title // lock-free read; bare inst.Title races with actor setters
 	s.eventBus.Publish(events.NewNotificationEvent(
-		sessionID, inst.Title, fmt.Sprintf("rl-recover-%s", sessionID),
+		sessionID, instTitle, fmt.Sprintf("rl-recover-%s", sessionID),
 		int32(10), // NotificationType_INFO
-		derivePriority(false, false),
-		fmt.Sprintf("Session \"%s\" resumed after rate limit", inst.Title),
+		notify.DerivePriority(false, false),
+		fmt.Sprintf("Session \"%s\" resumed after rate limit", instTitle),
 		"Session auto-resumed after rate limit expiry.",
 		events.SessionScopedMetadata(nil, linkedItemID),
 	))
@@ -242,13 +281,14 @@ func (s *SessionService) onRateLimitRecoverySucceeded(inst *session.Instance, se
 // onRateLimitRecoveryFailed is onRateLimitRecoverySucceeded's failure
 // counterpart -- see its doc comment. errMsg is the auto-resume failure
 // reason, surfaced in the notification body.
-func (s *SessionService) onRateLimitRecoveryFailed(inst *session.Instance, sessionID, errMsg string) {
+func (s *SessionService) onRateLimitRecoveryFailed(inst *instance.Instance, sessionID, errMsg string) {
 	linkedItemID := s.rateLimitLinkedItemID(inst)
+	instTitle := inst.Snapshot().Title // lock-free read; bare inst.Title races with actor setters
 	s.eventBus.Publish(events.NewNotificationEvent(
-		sessionID, inst.Title, fmt.Sprintf("rl-recover-%s", sessionID),
+		sessionID, instTitle, fmt.Sprintf("rl-recover-%s", sessionID),
 		int32(9), // NotificationType_FAILURE
-		derivePriority(true, true),
-		fmt.Sprintf("Session \"%s\" failed to resume after rate limit", inst.Title),
+		notify.DerivePriority(true, true),
+		fmt.Sprintf("Session \"%s\" failed to resume after rate limit", instTitle),
 		fmt.Sprintf("Auto-resume failed: %s", errMsg),
 		events.SessionScopedMetadata(nil, linkedItemID),
 	))
@@ -257,13 +297,24 @@ func (s *SessionService) onRateLimitRecoveryFailed(inst *session.Instance, sessi
 
 // wireClaudeSessionIDCallback registers a callback on inst so that when the
 // session driver captures a Claude session_id, the instance is persisted.
-func (s *SessionService) wireClaudeSessionIDCallback(inst *session.Instance) {
+func (s *SessionService) wireClaudeSessionIDCallback(inst *instance.Instance) {
 	if inst == nil {
 		return
 	}
 	inst.SetClaudeSessionIDSavedCallback(func() {
-		_ = s.storage.SaveInstances([]*session.Instance{inst})
+		_ = s.storage.SaveInstances([]*instance.Instance{inst})
 	})
+	// A pi session is saved with a narrow update keyed by UUID, not SaveInstances: its create
+	// fallback would duplicate a row mid-rename and re-create one mid-delete.
+	if piStore, ok := s.storage.(interface {
+		UpdateInstancePiSession(sessionUUID string, pi domain.PiSessionData) error
+	}); ok {
+		inst.SetPiSessionSavedCallback(func(pi domain.PiSessionData) {
+			if err := piStore.UpdateInstancePiSession(inst.Snapshot().UUID, pi); err != nil {
+				log.Warn("failed to persist pi session", "session", inst.Snapshot().Title, "err", err)
+			}
+		})
+	}
 }
 
 // logClientEntry writes a single browser log entry to the server log.
@@ -364,13 +415,13 @@ func (s *SessionService) UpdateFeatureFlag(
 
 // SetWorkflowService injects the workflow sub-service using deferred setter injection.
 // Must be called after both SessionService and WorkflowService are constructed.
-func (s *SessionService) SetWorkflowService(svc *WorkflowService) {
+func (s *SessionService) SetWorkflowService(svc *workflowrpc.WorkflowService) {
 	s.workflowSvc = svc
 }
 
 // SetWorkflowRepository injects the workflow repository used to populate the meta cache.
 // Must be called after both SessionService and WorkflowRepository are constructed.
-func (s *SessionService) SetWorkflowRepository(repo session.WorkflowRepository) {
+func (s *SessionService) SetWorkflowRepository(repo stagecfg.WorkflowRepository) {
 	s.workflowRepo = repo
 	s.refreshWorkflowMetaCache(context.Background())
 }
@@ -478,45 +529,6 @@ func (s *SessionService) ListTriggerFireEvents(ctx context.Context, req *connect
 	return s.workflowSvc.ListTriggerFireEvents(ctx, req)
 }
 
-// GetDetectionEvents returns recent status-detection events for a session's Claude controller.
-// Used by the debug panel (FR-8) — returns an empty list when the session has no active controller.
-func (s *SessionService) GetDetectionEvents(ctx context.Context, req *connect.Request[sessionv1.GetDetectionEventsRequest]) (*connect.Response[sessionv1.GetDetectionEventsResponse], error) {
-	inst := s.findInstance(req.Msg.SessionId)
-	if inst == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session %q not found", req.Msg.SessionId))
-	}
-
-	limit := int(req.Msg.Limit)
-	if limit <= 0 {
-		limit = 20
-	}
-	if limit > 100 {
-		limit = 100
-	}
-
-	if s.statusManager == nil {
-		return connect.NewResponse(&sessionv1.GetDetectionEventsResponse{}), nil
-	}
-
-	controller, ok := s.statusManager.GetController(inst.Title)
-	if !ok || controller == nil {
-		return connect.NewResponse(&sessionv1.GetDetectionEventsResponse{}), nil
-	}
-
-	events := controller.GetStatusDetector().RecentEvents(limit)
-	protoEvents := make([]*sessionv1.DetectionEventProto, 0, len(events))
-	for _, e := range events {
-		protoEvents = append(protoEvents, &sessionv1.DetectionEventProto{
-			SessionId:       e.SessionID,
-			Timestamp:       timestamppb.New(e.Timestamp),
-			MatchedPattern:  e.MatchedPattern,
-			MatchedCategory: e.MatchedCategory,
-			ResultStatus:    int32(e.ResultStatus), //#nosec G115 -- small enum value (DetectedStatus)
-		})
-	}
-	return connect.NewResponse(&sessionv1.GetDetectionEventsResponse{Events: protoEvents}), nil
-}
-
 // +api: session:archive
 // ArchiveSession soft-archives a session by setting archived_at.
 // Archived sessions are excluded from the default ListSessions response.
@@ -538,9 +550,10 @@ func (s *SessionService) ArchiveSession(
 	if err := inst.ArchiveWithStop(now); err != nil {
 		log.Warn("failed to transition archived session to Stopped", "session", req.Msg.SessionId, "err", err)
 	}
-	if err := s.storage.SaveInstances([]*session.Instance{inst}); err != nil {
+	if err := s.storage.SaveInstances([]*instance.Instance{inst}); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save session: %w", err))
 	}
+	s.releaseArchivedProcesses(ctx, inst)
 	// Notifies event-driven cleanup (ReactiveQueueManager evicting any stale review-queue entry), mirroring ArchiveSessionByUUID.
 	s.eventBus.Publish(events.NewSessionArchivedEvent(inst.UUID))
 	return connect.NewResponse(&sessionv1.ArchiveSessionResponse{}), nil
@@ -568,15 +581,12 @@ func (s *SessionService) GetProviderLimits(
 		provider = "openai"
 	}
 
-	var limits ProviderLimits
+	var limits credkit.ProviderLimits
 	var found bool
 	if s.capacityMonitor != nil {
 		limits, found = s.capacityMonitor.GetSessionLimits(inst.Title)
 		if !found {
-			s.capacityMonitor.mu.RLock()
-			globalLimits := s.capacityMonitor.current[provider]
-			client, ok := s.capacityMonitor.clients[provider]
-			s.capacityMonitor.mu.RUnlock()
+			globalLimits, client, ok := s.capacityMonitor.ProviderLimits(provider)
 
 			limits = globalLimits
 			limits.Provider = provider
@@ -586,7 +596,7 @@ func (s *SessionService) GetProviderLimits(
 			}
 		}
 	} else {
-		limits = ProviderLimits{
+		limits = credkit.ProviderLimits{
 			Provider:  provider,
 			Model:     inst.Program,
 			Available: true,
@@ -630,7 +640,7 @@ func (s *SessionService) GetProviderLimits(
 // and falling back to the plain NewSessionUpdatedEvent otherwise. Shared by UpdateSession's
 // end-of-handler publish and UpdateSessionProgram (the capacity-monitor auto-fallback path)
 // so the two program-switch entry points publish identically instead of drifting.
-func (s *SessionService) publishSessionUpdatedEvent(instance *session.Instance, updatedFields []string) {
+func (s *SessionService) publishSessionUpdatedEvent(instance *instance.Instance, updatedFields []string) {
 	if s.statusManager != nil {
 		statusInfo := s.statusManager.GetStatus(instance)
 		if statusInfo.IsControllerActive {
@@ -656,7 +666,7 @@ func (s *SessionService) UpdateSessionProgram(ctx context.Context, sessionID str
 	}
 
 	changed, _, err := inst.SwitchProgram(ctx, newProgram, func() error {
-		return s.storage.SaveInstances([]*session.Instance{inst})
+		return s.storage.SaveInstances([]*instance.Instance{inst})
 	})
 	if !changed {
 		return nil
@@ -678,18 +688,21 @@ func (s *SessionService) SetResolveConversationUUID(fn func(ctx context.Context,
 // SetTokenStoreReader wires the global parsed token store into the capacity monitor.
 func (s *SessionService) SetTokenStoreReader(store tokens.TokenStoreReader) {
 	if s.capacityMonitor != nil {
-		s.capacityMonitor.tokenStore = store
+		s.capacityMonitor.SetTokenStoreReader(store)
 	}
 }
 
 // SetQuotaGate wires the account-wide quota gate so onRateLimitDetected can
 // feed it the hard/reactive override signal.
-func (s *SessionService) SetQuotaGate(g *QuotaGate) {
+func (s *SessionService) SetQuotaGate(g *quota.QuotaGate) {
 	s.quotaGate = g
 }
 
-// GetInstances returns all managed (poller-tracked) live instances, satisfying InstancePoller.
-func (s *SessionService) GetInstances() []*session.Instance {
+// QuotaGateForTest lets package server check the composition root called SetQuotaGate.
+func (s *SessionService) QuotaGateForTest() *quota.QuotaGate { return s.quotaGate }
+
+// GetInstances returns all managed (poller-tracked) live instances, satisfying capacity.InstancePoller.
+func (s *SessionService) GetInstances() []*instance.Instance {
 	return s.allInstances()
 }
 

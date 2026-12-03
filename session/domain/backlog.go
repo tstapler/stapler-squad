@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -18,6 +20,16 @@ type TransitionDenial struct {
 }
 
 const transitionDeniedPrefix = "transition denied: "
+
+// DequeueSpawnFailedContextPrefix starts the context of a spawn_failed row opened by
+// DequeueNextQueuedItems' spawn backoff (item rolled back to ready/queued). It tells that
+// use apart from the review-reopen one (item stranded in_progress after a failed rollback).
+const DequeueSpawnFailedContextPrefix = "dequeue spawn failed: "
+
+// IsDequeueSpawnFailedContext reports whether a spawn_failed row came from the dequeue backoff.
+func IsDequeueSpawnFailedContext(ctx string) bool {
+	return strings.HasPrefix(ctx, DequeueSpawnFailedContextPrefix)
+}
 
 // FormatTransitionDeniedContext renders d plus free-text detail as
 // "transition denied: caller=.. from=.. to=.. denied_reason=..; <detail>".
@@ -89,6 +101,10 @@ const (
 	// StuckReasonReworkCap: the auto-rework loop hit maxAutoReworkIterations
 	// and parked the item for manual action.
 	StuckReasonReworkCap StuckReason = "rework_cap"
+	// StuckReasonOversizedScope: TriggerTriage found the item's estimated scope over
+	// the configured diff budget, split it into sibling items and parked the original.
+	// The row doubles as the idempotency record that stops a re-split.
+	StuckReasonOversizedScope StuckReason = "oversized_scope"
 	// StuckReasonAbandonedReview: a review-status item has a review verdict on
 	// record but nothing active in flight.
 	StuckReasonAbandonedReview StuckReason = "abandoned_review"
@@ -120,14 +136,12 @@ const (
 	// ephemeral notification (onAutonomousDriverComplete), invisible to the
 	// Unfinished tab's durable stuck-reason system.
 	StuckReasonAutonomousStuck StuckReason = "autonomous_stuck"
-	// StuckReasonSpawnFailed: AutoReopenAfterFailedReview transitioned an item
-	// to in_progress, then SpawnSessionFromItem failed AND the scoped rollback
-	// to "review" also failed (its precondition no longer matched — something
-	// else touched the item in the interim). Previously this left the item
-	// silently stranded at in_progress with no work session and no visible
-	// error (server/services/backlog_service_triage.go's rollback branch only
-	// logged it) — invisible to every other stuck detector, since none of them
-	// check "in_progress with zero live sessions and no error surfaced."
+	// StuckReasonSpawnFailed: SpawnSessionFromItem failed after an item was moved to
+	// in_progress. Callers: AutoReopenAfterFailedReview (rollback -> review),
+	// AutoReopenForPRFix (rollback -> pr_pending), DequeueNextQueuedItems (rollback ->
+	// fromStatus). In the first two, and in Dequeue when its rollback also fails, the row
+	// marks an item stranded at in_progress with no session; after a successful Dequeue
+	// rollback it instead carries the retry backoff.
 	StuckReasonSpawnFailed StuckReason = "spawn_failed"
 	// StuckReasonPlanNotApproved: DequeueNextQueuedItems' planning gate
 	// (SkipPlanning=false, PlanApproved=false) refuses to claim a queued item
@@ -204,7 +218,7 @@ const (
 	// existing reopen/park decision, never gating it — a misfiring heuristic
 	// here cannot newly stall an item that would otherwise proceed. Both
 	// predicates carry documented false-positive sources (see their doc
-	// comments in session/stuck_decisions.go); the UI should present this as a
+	// comments in session/backlog/stuck/decisions.go); the UI should present this as a
 	// hint to verify, not a confident verdict.
 	StuckReasonLikelyFlaky StuckReason = "likely_flaky"
 	// StuckReasonBlockedByDependency: DequeueNextQueuedItems' dependency gate
@@ -221,7 +235,7 @@ const (
 	StuckReasonBlockedByDependency StuckReason = "blocked_by_dependency"
 	// StuckReasonMultipleReasons: a synthetic, aggregate reason marking an
 	// item that has multiReasonThreshold or more *other*, non-escalation
-	// stuck reasons open simultaneously (session/stuck_decisions.go's
+	// stuck reasons open simultaneously (session/backlog/stuck/decisions.go's
 	// isMultiReasonEscalated). Set/resolved by reconcileMultiReasonEscalation
 	// (session/backlog_lifecycle_stuck.go) as the count of open non-escalation
 	// reasons crosses the threshold in either direction. Deliberately excludes
@@ -253,7 +267,7 @@ const (
 	// RespawnBlockedActive here would render BlockerChip's fixed "Auto-
 	// respawn skipped" label for a strictly worse outcome (attempted and
 	// failed). Set/resolved by notifyActiveSessionSteered
-	// (server/services/backlog_service_pr_fix_steer.go); the two reasons are
+	// (server/services/backlogsvc/steer/pr_fix_steer.go); the two reasons are
 	// mutually exclusive per item — each path resolves the other.
 	StuckReasonSteerFailed StuckReason = "steer_failed"
 	// StuckReasonGateTimeout: a custom-transition gate check (any GateKind, not
@@ -280,7 +294,7 @@ const (
 	StuckReasonWorktreeInconsistent StuckReason = "worktree_inconsistent"
 	// StuckReasonRepeatedNoopDispatch: an item with a PASS verdict, sitting in
 	// review/in_progress, has had N consecutive work sessions end with no new
-	// commits (session/stuck_decisions.go's isRepeatedNoopDispatch). Set by
+	// commits (session/backlog/stuck/decisions.go's isRepeatedNoopDispatch). Set by
 	// reconcileRepeatedNoopDispatch; while open, the dispatcher
 	// (BacklogService.spawnSessionAfterGates) refuses to spawn another work
 	// session so the loop cannot continue unattended. Resolved when the item
@@ -295,7 +309,7 @@ const (
 	// per-tick log line on an item that sits in pr_pending forever.
 	StuckReasonMergedPRUnverified StuckReason = "merged_pr_unverified"
 	// StuckReasonVerdictUndelivered: steerWorkSessionWithVerdict
-	// (server/services/backlog_service_verdict_steer.go) attempted to deliver a
+	// (server/services/backlogsvc/steer/verdict_steer.go) attempted to deliver a
 	// recorded review verdict to the item's live work session as a steer and
 	// could not — the work session never went idle within
 	// defaultVerdictSteerReadyTimeout, is a hidden/background session (read-only
@@ -353,6 +367,7 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonMergedPRUnverified,
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
+	StuckReasonOversizedScope,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -365,7 +380,8 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonRespawnBlockedActive, StuckReasonLikelyFlaky, StuckReasonBlockedByDependency,
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
-		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied:
+		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
+		StuckReasonOversizedScope:
 		return true
 	}
 	return false
@@ -415,6 +431,41 @@ func (t QuestionType) IsValid() bool {
 	return false
 }
 
+// OwnerActionQuestionPrefix marks a GuidanceRequest raised by request_owner_action; the UI
+// keys its "waiting for your decision" treatment off it.
+const OwnerActionQuestionPrefix = "[Owner action] "
+
+// OwnerActionWaiveResponse is the allowed response that, when the owner picks it on a
+// request_owner_action raised with waive_criterion_index, waives that criterion.
+const OwnerActionWaiveResponse = "Waive criterion"
+
+var ownerActionWaiverMarker = regexp.MustCompile(`^\[waive AC (\d+)\] `)
+
+// FormatOwnerActionWaiver is the marker a waiver-bearing owner-action question carries
+// after OwnerActionQuestionPrefix, so the target criterion survives in the existing row
+// and is visible to the owner.
+func FormatOwnerActionWaiver(criterionIndex int) string {
+	return fmt.Sprintf("[waive AC %d] ", criterionIndex)
+}
+
+// ParseOwnerActionWaiver returns the criterion a request_owner_action question asks to
+// waive, or ok=false when questionText is not a waiver-bearing owner-action question.
+func ParseOwnerActionWaiver(questionText string) (criterionIndex int, ok bool) {
+	rest, found := strings.CutPrefix(questionText, OwnerActionQuestionPrefix)
+	if !found {
+		return 0, false
+	}
+	m := ownerActionWaiverMarker.FindStringSubmatch(rest)
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
 // AcStatus represents the status of a single acceptance criterion.
 type AcStatus string
 
@@ -423,16 +474,22 @@ const (
 	AcStatusInProgress AcStatus = "in_progress"
 	AcStatusDone       AcStatus = "done"
 	AcStatusFail       AcStatus = "fail"
+	// AcStatusWaived is set only through WaiveAcCriterion (audited), never by an agent's
+	// report_progress or a whole-list rewrite. It satisfies the completion gates like AcStatusDone.
+	AcStatusWaived AcStatus = "waived"
 )
 
 // IsValid reports whether s is a known AC status value.
 func (s AcStatus) IsValid() bool {
 	switch s {
-	case AcStatusPending, AcStatusInProgress, AcStatusDone, AcStatusFail:
+	case AcStatusPending, AcStatusInProgress, AcStatusDone, AcStatusFail, AcStatusWaived:
 		return true
 	}
 	return false
 }
+
+// IsSatisfied reports whether the criterion no longer blocks completion: done or waived.
+func (s AcStatus) IsSatisfied() bool { return s == AcStatusDone || s == AcStatusWaived }
 
 // BacklogCategory is a validated string-backed enum classifying a backlog
 // item into a coarse bucket (bugfix/feature/chore/refactor). It is purely a
@@ -482,8 +539,14 @@ func (j AcCriteriaJSON) IsEmpty() bool { return j == "" }
 type AcCriterion struct {
 	Index  int      `json:"index"`
 	Text   string   `json:"text"`
-	Status AcStatus `json:"status"` // pending, in_progress, done, fail
+	Status AcStatus `json:"status"` // pending, in_progress, done, fail, waived
 	Note   string   `json:"note,omitempty"`
+	// WaiverReason is the mandatory justification when Status is waived.
+	WaiverReason string `json:"waiver_reason,omitempty"`
+	// WaivedBy and WaivedAt record who waived (AcActor.Label) and when (RFC 3339 UTC); display
+	// copies of the authoritative AcAuditEvent row.
+	WaivedBy string `json:"waived_by,omitempty"`
+	WaivedAt string `json:"waived_at,omitempty"`
 }
 
 // ParseAcCriteria deserializes acceptance criteria from a JSON string.
@@ -540,6 +603,41 @@ type CriterionVerdict struct {
 	CriterionIndex int           `json:"criterion_index"`
 	Outcome        ReviewOutcome `json:"outcome"`
 	Evidence       string        `json:"evidence"`
+	// FailureClass says why a non-PASS criterion did not pass; empty means NOT_DONE.
+	FailureClass FailureClass `json:"failure_class,omitempty"`
+	// ProposedWaiver is the reviewer's recommendation that the owner waive this criterion.
+	ProposedWaiver bool `json:"proposed_waiver,omitempty"`
+}
+
+// FailureClass separates "the worker has more to do" from reasons more rework cannot fix.
+type FailureClass string
+
+const (
+	FailureClassNotDone          FailureClass = "NOT_DONE"
+	FailureClassCannotVerify     FailureClass = "CANNOT_VERIFY"
+	FailureClassUnrelatedFailure FailureClass = "UNRELATED_FAILURE"
+	FailureClassEnvironmental    FailureClass = "ENVIRONMENTAL"
+	FailureClassWrongBranch      FailureClass = "WRONG_BRANCH"
+	FailureClassUnattainable     FailureClass = "UNATTAINABLE"
+)
+
+// IsValid reports whether c is a known class; the empty class is valid and means NOT_DONE.
+func (c FailureClass) IsValid() bool {
+	switch c {
+	case "", FailureClassNotDone, FailureClassCannotVerify, FailureClassUnrelatedFailure,
+		FailureClassEnvironmental, FailureClassWrongBranch, FailureClassUnattainable:
+		return true
+	}
+	return false
+}
+
+// NeedsOwner reports whether another worker round cannot resolve this verdict, so the owner
+// must decide (waive, fix the environment, or correct the criterion).
+func (v CriterionVerdict) NeedsOwner() bool {
+	if v.Outcome == ReviewOutcomePass {
+		return false
+	}
+	return v.ProposedWaiver || (v.FailureClass != "" && v.FailureClass != FailureClassNotDone)
 }
 
 // AggregateOutcome computes the overall outcome from a slice of CriterionVerdicts.
@@ -682,7 +780,7 @@ var (
 // BacklogItemTransitionInput carries the fields needed by TransitionGuard.
 type BacklogItemTransitionInput struct {
 	// ItemID is the BacklogItem's own ID (string form, matching
-	// session.BacklogItemData.ID). Added for Epic 2.4's
+	// backlogdto.BacklogItemData.ID). Added for Epic 2.4's
 	// ConfiguredWorkflowEngine.PendingGates, which must look up a stateful
 	// gate's persisted GateSatisfactionRecord by (item, gate) — TransitionGuard
 	// itself never reads this field. Zero value ("") is safe for every

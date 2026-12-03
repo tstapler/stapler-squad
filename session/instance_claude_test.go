@@ -5,6 +5,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
+	"github.com/tstapler/stapler-squad/session/procbackend"
 )
 
 // TestInstance_SetHistoryInfo_FiresCallback_When_UUIDChanges guards the fix
@@ -22,7 +28,7 @@ func TestInstance_SetHistoryInfo_FiresCallback_When_UUIDChanges(t *testing.T) {
 	inst.SetHistoryInfo("conv-uuid-1", "/path/to/history.jsonl")
 
 	assert.Equal(t, 1, fired, "expected callback to fire once when the UUID changes")
-	assert.Equal(t, "conv-uuid-1", inst.claudeSession.ConversationUUID)
+	assert.Equal(t, "conv-uuid-1", inst.GetClaudeSession().ConversationUUID)
 	assert.Equal(t, "/path/to/history.jsonl", inst.HistoryFilePath)
 }
 
@@ -63,7 +69,7 @@ func TestInstance_SetHistoryInfo_SkipsCallback_When_OnlyHistoryPathChanges(t *te
 // fires recoverFromStaleResume whenever an exiting session's tail contains
 // Claude's "No conversation found with session ID", and it calls
 // RecoverFromStopped() + Start(false) directly, bypassing every other guard
-// (it is not a fromInstanceData copy, not boot-time, not reconcileSessions,
+// (it is not a instanceFromData copy, not boot-time, not reconcileSessions,
 // not healthCheckSkipReason, and not restartForRetry).
 //
 // It is reachable for archived sessions because KillTmuxPaneOnly closes the
@@ -75,24 +81,32 @@ func TestRecoverFromStaleResume_should_NotRestart_When_InstanceArchived(t *testi
 	t.Run("archived_is_not_restarted", func(t *testing.T) {
 		t.Parallel()
 		archivedAt := time.Now()
-		mock := &mockTmuxManager{}
-		inst := &Instance{Title: "archived-stale-resume", Status: Stopped, ArchivedAt: &archivedAt}
-		inst.processManager = NewTmuxBackend(mock)
+		mock := &procbackendtest.MockTmuxManager{}
+		inst := instance.NewWithData(fields.Data{Title: "archived-stale-resume", Status: domain.Stopped, ArchivedAt: &archivedAt})
+		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
-		inst.recoverFromStaleResume()
+		inst.RecoverFromStaleResumeForTest()
 
-		assert.Equal(t, 0, mock.startCalls, "an archived session must not be restarted on a stale --resume exit")
-		assert.Equal(t, Stopped, inst.Snapshot().Status, "the archived session's status must be left alone")
+		assert.Equal(t, 0, mock.StartCalls, "an archived session must not be restarted on a stale --resume exit")
+		assert.Equal(t, domain.Stopped, inst.Snapshot().Status, "the archived session's status must be left alone")
 	})
 
 	t.Run("not_archived_is_restarted_control", func(t *testing.T) {
 		t.Parallel()
-		mock := &mockTmuxManager{}
-		inst := &Instance{Title: "live-stale-resume", Status: Stopped}
-		inst.processManager = NewTmuxBackend(mock)
+		mock := &procbackendtest.MockTmuxManager{}
+		inst := instance.NewWithData(fields.Data{Title: "live-stale-resume", Status: domain.Stopped})
+		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
-		inst.recoverFromStaleResume()
+		inst.RecoverFromStaleResumeForTest()
 
-		assert.Positive(t, mock.startCalls, "control: a live session must still recover from a stale --resume uuid")
+		assert.Positive(t, mock.StartCalls, "control: a live session must still recover from a stale --resume uuid")
+	})
+}
+
+// makeTestInstance creates a minimal Instance for testing (no tmux, not started).
+func makeTestInstance(title string) *instance.Instance {
+	return instance.NewWithData(fields.Data{
+		Title:  title,
+		Status: domain.Active,
 	})
 }

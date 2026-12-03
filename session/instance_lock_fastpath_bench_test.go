@@ -1,6 +1,12 @@
 package session
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
+)
 
 // BenchmarkStopController_NoOpFastPath benchmarks the common case where no
 // controller is registered. Enforcement for the mutex-profile fix: the
@@ -10,8 +16,8 @@ import "testing"
 // load even uncontended.
 func BenchmarkStopController_NoOpFastPath(b *testing.B) {
 	b.ReportAllocs()
-	inst := &Instance{Title: "bench-stop-controller"}
-	inst.SetStatusManager(NewInstanceStatusManager())
+	inst := instance.NewWithData(fields.Data{Title: "bench-stop-controller"})
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	b.ResetTimer()
 	for b.Loop() {

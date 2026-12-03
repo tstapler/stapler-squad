@@ -1,0 +1,112 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "domain",
+    srcs = [
+        "ac_actor.go",
+        "analytics_data.go",
+        "approval_metadata.go",
+        "artifact_records.go",
+        "artifacts_blob.go",
+        "autonomous_stop.go",
+        "backlog.go",
+        "backlog_crypto.go",
+        "backlog_jules_end_reason.go",
+        "backlog_limits.go",
+        "backlog_shared.go",
+        "backlog_sync_fields.go",
+        "context_health.go",
+        "creation_outcome.go",
+        "errors.go",
+        "gate_config.go",
+        "gate_status.go",
+        "gate_structural.go",
+        "github_host.go",
+        "github_pr_items.go",
+        "guidance_cancel_reason.go",
+        "guidance_request_data.go",
+        "guidance_request_source.go",
+        "headless_roles.go",
+        "instance_data.go",
+        "instance_snapshot.go",
+        "instance_types.go",
+        "instance_values.go",
+        "integration_credential.go",
+        "load_options.go",
+        "pr_legacy_mirror.go",
+        "pr_link.go",
+        "pr_set.go",
+        "pr_values.go",
+        "process_manager_backend.go",
+        "project_data.go",
+        "review_state.go",
+        "rule_data.go",
+        "rule_spec.go",
+        "session_roles.go",
+        "session_spawn_options.go",
+        "session_type.go",
+        "status.go",
+        "terminal_status.go",
+        "tmux_name_title.go",
+        "transition_actor.go",
+        "transition_callers.go",
+        "update_skip.go",
+        "uuid.go",
+        "wake_trigger.go",
+        "wake_trigger_data.go",
+        "workflow_engine_iface.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/domain",
+    visibility = ["//visibility:public"],
+    deps = ["@com_github_google_uuid//:uuid"],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":domain",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "domain_test",
+    srcs = [
+        "ac_actor_test.go",
+        "autonomous_stop_test.go",
+        "backlog_crypto_test.go",
+        "backlog_test.go",
+        "gate_config_test.go",
+        "github_host_test.go",
+        "guidance_request_source_test.go",
+        "headless_roles_test.go",
+        "load_options_test.go",
+        "mux_external_permissions_test.go",
+        "purity_test.go",
+        "tmux_name_title_test.go",
+        "transition_actor_test.go",
+        "uuid_test.go",
+        "wake_trigger_test.go",
+    ],
+    embed = [":domain"],
+    deps = [
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by session's wake-polling guard, which scans Go sources for the client-side wake tool.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+        "//session/flow:__pkg__",
+    ],
+)
+
+# Read by tools/lint/silenttransition's registry-drift test.
+exports_files(
+    ["transition_callers.go"],
+    visibility = ["//tools/lint/silenttransition:__pkg__"],
+)

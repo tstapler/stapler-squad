@@ -12,11 +12,17 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // warnCollector is an injected slog handler that records messages (never the
@@ -55,7 +61,7 @@ type gatedNotifFixture struct {
 // holding one hidden and one visible session.
 func newGatedNotifFixture(t *testing.T, flagOn bool) *gatedNotifFixture {
 	t.Helper()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	bus := events.NewEventBus(64)
 	t.Cleanup(bus.Close)
 	lg, logs := newWarnCollector()
@@ -72,12 +78,12 @@ func newGatedNotifFixture(t *testing.T, flagOn bool) *gatedNotifFixture {
 	svc.notificationSvc.SetDeliveryGate(gate)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	hidden := &session.Instance{Title: "review-h", UUID: "uuid-hidden", Hidden: true}
-	visible := &session.Instance{Title: "work-v", UUID: "uuid-visible"}
-	poller := session.NewReviewQueuePoller(session.NewReviewQueue(), session.NewInstanceStatusManager(), nil)
-	poller.SetInstances([]*session.Instance{hidden, visible})
+	hidden := instance.NewWithData(fields.Data{Title: "review-h", UUID: "uuid-hidden", Hidden: true})
+	visible := instance.NewWithData(fields.Data{Title: "work-v", UUID: "uuid-visible"})
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
+	poller.SetInstances([]*instance.Instance{hidden, visible})
 	svc.SetReviewQueuePoller(poller)
-	gate.SeedFromInstances([]*session.Instance{hidden, visible})
+	gate.SeedFromInstances([]*instance.Instance{hidden, visible})
 
 	mux := http.NewServeMux()
 	path, handler := sessionv1connect.NewSessionServiceHandler(svc)

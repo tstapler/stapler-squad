@@ -7,8 +7,9 @@ const _features = [
   // FEATURE_CATALOG['logs-expand'], // TODO: add to catalog
 ] as const;
 import { test, expect } from '@playwright/test';
+import { baseUrl } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 
 test.describe('log-viewer', () => {
   test.beforeEach(async ({ page }) => {
@@ -83,7 +84,8 @@ test.describe('log-viewer', () => {
   test('log-viewer_should_filterToErrorOnly_When_errorChipSelected', async ({ page }) => {
     // LevelFilterChips renders a group of buttons with aria-pressed attribute.
     // The ERROR chip is one of them.
-    const errorChip = page.getByRole('button', { name: 'ERROR' });
+    // exact: each ERROR row also carries a "Filter by ERROR" badge button.
+    const errorChip = page.getByRole('button', { name: 'ERROR', exact: true });
     await expect(errorChip).toBeVisible();
 
     // Initially not pressed (no filter active)

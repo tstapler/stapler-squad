@@ -5,7 +5,10 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/itemsessions"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
 // supersededSessionSweeperCheckInterval mirrors StaleCreationSweeper's cadence
@@ -18,8 +21,9 @@ const supersededSessionSweeperCheckInterval = 60 * time.Second
 // accumulated a superseded session, ListItemSessions to read each item's round
 // history.
 type supersededSessionStore interface {
-	ListBacklogItems(ctx context.Context, filter session.BacklogItemFilter) ([]session.BacklogItemData, error)
-	ListItemSessions(ctx context.Context, itemID string) ([]session.ItemSessionSummary, error)
+	ListBacklogItems(ctx context.Context, filter backlogdto.BacklogItemFilter) ([]backlogdto.BacklogItemData, error)
+	ListItemSessions(ctx context.Context, itemID string) ([]backlogdto.ItemSessionSummary, error)
+	ArchivedSessionUUIDs(ctx context.Context, uuids []string) (map[string]bool, error)
 }
 
 // SupersededSessionSweeper is a ticker-driven defense-in-depth sweeper
@@ -34,11 +38,11 @@ type supersededSessionStore interface {
 // retry, and this sweeper is the self-heal; (2) it converges on rows already
 // persisted as stale, not just ones created after this sweeper exists.
 //
-// "Which round is current" is decided by findSupersededSessions, which
-// reuses findMostRecentSessions' latest-CreatedAt-wins tie-break -- the same
+// "Which round is current" is decided by itemsessions.FindSupersededSessions, which
+// reuses itemsessions.FindMostRecentSessions' latest-CreatedAt-wins tie-break -- the same
 // helper TriggerReReview itself already calls to find the prior review round
 // to archive -- rather than this sweeper re-deriving its own, third
-// definition of "current" (see findSupersededSessions' doc comment for why
+// definition of "current" (see itemsessions.FindSupersededSessions' doc comment for why
 // that's a distinct question from spawnSessionAfterGates' EndedAt/IsSessionLive-based
 // "is a work session already open" guards, and why archiveIfNotLive's own
 // liveness check, not tie-break agreement, is what protects a genuinely-live
@@ -50,14 +54,14 @@ type supersededSessionStore interface {
 // every tick, so a session that goes idle later is picked up on a later pass.
 type SupersededSessionSweeper struct {
 	storage supersededSessionStore
-	stopper SessionStopper
+	stopper sessionports.SessionStopper
 }
 
 // NewSupersededSessionSweeper constructs a sweeper. Both parameters are
 // consulted every tick and may be nil during startup wiring -- sweep() is a
 // no-op if either is unset, mirroring SessionStopper's own nil-safety
 // convention used throughout BacklogService.
-func NewSupersededSessionSweeper(storage supersededSessionStore, stopper SessionStopper) *SupersededSessionSweeper {
+func NewSupersededSessionSweeper(storage supersededSessionStore, stopper sessionports.SessionStopper) *SupersededSessionSweeper {
 	return &SupersededSessionSweeper{storage: storage, stopper: stopper}
 }
 
@@ -85,28 +89,45 @@ func (s *SupersededSessionSweeper) Start(ctx context.Context) {
 }
 
 // sweep scans every in_progress/review backlog item's session history and
-// archives any tmux-backed session findSupersededSessions identifies as not
+// archives any tmux-backed session itemsessions.FindSupersededSessions identifies as not
 // the current round for its role, skipping any that are still confirmed-live.
 func (s *SupersededSessionSweeper) sweep(ctx context.Context) {
 	if s.storage == nil || s.stopper == nil {
 		return
 	}
 
-	items, err := s.storage.ListBacklogItems(ctx, session.BacklogItemFilter{
-		Statuses: []string{string(session.BacklogStatusInProgress), string(session.BacklogStatusReview)},
+	items, err := s.storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{
+		Statuses: []string{string(domain.BacklogStatusInProgress), string(domain.BacklogStatusReview)},
 	})
 	if err != nil {
 		log.Warn("superseded session sweeper: ListBacklogItems failed", "err", err)
 		return
 	}
 
+	var superseded []backlogdto.ItemSessionSummary
 	for _, item := range items {
 		sessions, err := s.storage.ListItemSessions(ctx, item.ID)
 		if err != nil {
 			log.Warn("superseded session sweeper: ListItemSessions failed", "item", item.ID, "err", err)
 			continue
 		}
-		for _, is := range findSupersededSessions(sessions) {
+		superseded = append(superseded, itemsessions.FindSupersededSessions(sessions)...)
+	}
+	// Already-archived sessions stay superseded forever; one batched lookup
+	// replaces an IsSessionLive plus an archive-by-id query per session per tick.
+	uuids := make([]string, 0, len(superseded))
+	for _, is := range superseded {
+		if is.SessionUUID != "" {
+			uuids = append(uuids, is.SessionUUID)
+		}
+	}
+	archived, err := s.storage.ArchivedSessionUUIDs(ctx, uuids)
+	if err != nil {
+		log.Warn("superseded session sweeper: ArchivedSessionUUIDs failed", "err", err)
+		archived = nil // fall back to checking every session
+	}
+	for _, is := range superseded {
+		if !archived[is.SessionUUID] {
 			s.archiveIfNotLive(ctx, is)
 		}
 	}
@@ -118,7 +139,7 @@ func (s *SupersededSessionSweeper) sweep(ctx context.Context) {
 // is itself the actor-setter-routed, no-op-if-already-archived call
 // (SetArchivedAtIfNilAndStop or its storage-only fallback) -- see its doc
 // comment; this never performs a raw Status write.
-func (s *SupersededSessionSweeper) archiveIfNotLive(ctx context.Context, is session.ItemSessionSummary) {
+func (s *SupersededSessionSweeper) archiveIfNotLive(ctx context.Context, is backlogdto.ItemSessionSummary) {
 	if is.SessionUUID == "" {
 		return
 	}

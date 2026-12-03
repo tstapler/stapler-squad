@@ -7,14 +7,25 @@
 // second a11y-tooling choice.
 import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { loadTourExpectations } from './helpers/tour-expectations';
 
 // Relative, non-"/"-prefixed paths: see playwright.config.ts's baseURL
 // comment for why a leading "/" here would silently drop the
 // "/stapler-squad" base path and scan the wrong (404) page.
+//
+// Story 3.1.3: the /tours/ index plus every BUILT tour page. In a PR smoke build
+// only the hero tour is built, so this is the index plus that one page; the
+// deploy build scans all tours.
+const tours = loadTourExpectations();
+const TOUR_PAGES: Record<string, string> =
+	tours.sources === 0
+		? {}
+		: { toursIndex: 'tours/', ...Object.fromEntries(tours.built.map((t) => [`tour-${t.slug}`, `tours/${t.slug}/`])) };
 const PAGES = {
 	landing: '',
 	gettingStarted: 'help/getting-started/',
-} as const;
+	...TOUR_PAGES,
+};
 
 /** Same format tests/e2e/accessibility.spec.ts uses for its console.error dump. */
 function formatViolation(v: import('axe-core').Result): string {
@@ -82,6 +93,21 @@ test.describe('Accessibility (WCAG 2.1 AA) — stapler-squad-website', () => {
 			expect(results.violations).toHaveLength(0);
 		});
 	}
+
+	// The theme is dark only, but Starlight still sets data-theme from the OS
+	// preference, so a light-OS visitor must get the same dark palette: any
+	// variable the theme forgets to pin falls back to its light value.
+	test.describe('lightOsPreference', () => {
+		test.use({ colorScheme: 'light' });
+		for (const [label, path] of Object.entries(PAGES)) {
+			test(`themeContrast_should_PassWcagAA_When_OsPrefersLight (${label})`, async ({ page }) => {
+				await page.goto(path, { waitUntil: 'load' });
+				const results = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
+				logViolations(`${path} (${label}, light OS)`, results.violations);
+				expect(results.violations).toHaveLength(0);
+			});
+		}
+	});
 
 	// design/ux.md §5 criterion 19: the combined CI gate -- Lighthouse
 	// accessibility/performance/best-practices >=0.90 (enforced separately

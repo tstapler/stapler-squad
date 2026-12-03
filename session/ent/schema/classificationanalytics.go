@@ -53,7 +53,7 @@ func (ClassificationAnalytics) Fields() []ent.Field {
 			Optional(),
 		// source identifies which agent's hook produced this permission request
 		// ("claude" or "pi"). Defaulted to "claude" at the recording boundary
-		// (server/services/approval_handler.go) for rows from before this field
+		// (server/services/approvals/approval_handler.go) for rows from before this field
 		// existed and for Claude's unmodified curl hook, which never sends the
 		// field at all. See pi-support Epic 4.3.
 		field.String("source").
@@ -72,10 +72,11 @@ func (ClassificationAnalytics) Edges() []ent.Edge {
 // Indexes of the ClassificationAnalytics.
 func (ClassificationAnalytics) Indexes() []ent.Index {
 	return []ent.Index{
-		index.Fields("session_id"),
-		index.Fields("decision"),
-		index.Fields("risk_level"),
-		index.Fields("rule_id"),
+		// Only created_at and (command_program, created_at) serve a query (the
+		// ListAnalytics* readers in session/ent_repository.go). session_id, decision,
+		// risk_level and rule_id were never a WHERE/ORDER BY target, so each cost a
+		// B-tree insert per row plus space (~9-11 MB each on a 425k-row table) for nothing.
+		// Existing databases drop them via obsoleteIndexes (ent migrations are additive).
 		index.Fields("created_at"),
 		index.Fields("command_program", "created_at"), // NEW: AC-2
 	}

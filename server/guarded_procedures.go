@@ -5,7 +5,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/server/middleware"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/access"
 )
 
 // probeProcedurePath is the full request path of ProbeProgram as seen by the
@@ -15,6 +15,11 @@ const probeProcedurePath = "/api" + sessionv1connect.SessionServiceProbeProgramP
 // nudgeProcedurePath is the full request path of the write-capable
 // NudgeSessionForPR, guarded like ProbeProgram on the unauthenticated listener.
 const nudgeProcedurePath = "/api" + sessionv1connect.GitHubUserServiceNudgeSessionForPRProcedure
+
+// askFixProcedurePath is the full request path of AskSessionToFixPullRequest, the
+// session-scoped sibling of the nudge: it types a prompt into a pane, so it gets
+// the nudge's probe verdict on the unauthenticated listener.
+const askFixProcedurePath = "/api" + sessionv1connect.SessionServiceAskSessionToFixPullRequestProcedure
 
 // pruneProcedurePath is the full request path of PruneHiddenSessionNotifications,
 // guarded whole (dry run and apply) with the rebinding profile.
@@ -34,17 +39,37 @@ const replyProcedurePath = "/api" + sessionv1connect.SessionServiceReplyToPendin
 // Origin/rebinding verdict like every other write RPC (ADR-031).
 const writeFileProcedurePath = "/api" + sessionv1connect.SessionServiceWriteFileProcedure
 
+// updateClaudeConfigProcedurePath writes agent settings under ~/.claude, guarded like WriteFile.
+const updateClaudeConfigProcedurePath = "/api" + sessionv1connect.SessionServiceUpdateClaudeConfigProcedure
+
 // guardedProcedures is the LocalWriteGuard set. A new member names its profile;
 // ProbeProgram and the nudge keep the original probe verdict byte for byte.
 var guardedProcedures = map[string]middleware.GuardProfile{
-	probeProcedurePath: middleware.ProfileProbe,
-	nudgeProcedurePath: middleware.ProfileProbe,
-	pruneProcedurePath: middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServiceContinueTCCEnrichmentProcedure: middleware.ProfileRebinding,
+	probeProcedurePath:  middleware.ProfileProbe,
+	nudgeProcedurePath:  middleware.ProfileProbe,
+	askFixProcedurePath: middleware.ProfileProbe,
+	pruneProcedurePath:  middleware.ProfileRebinding,
 
 	updateFlagProcedurePath: middleware.ProfileRebinding,
 	replyProcedurePath:      middleware.ProfileRebinding,
 
 	writeFileProcedurePath: middleware.ProfileRebinding,
+
+	updateClaudeConfigProcedurePath: middleware.ProfileRebinding,
+
+	// Host-changing actions the web UI starts: tmux server restart and hook install.
+	"/api" + sessionv1connect.SessionServiceRestartTmuxServerProcedure: middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServiceInstallHooksProcedure:      middleware.ProfileRebinding,
+
+	// Session/item PR link writes (session_multi_pr). Called from the browser
+	// like UpdateFeatureFlag and WriteFile, so they take the same rebinding
+	// profile (POST + Host/Origin verdict; no loopback-bind condition).
+	"/api" + sessionv1connect.SessionServiceAttachSessionPullRequestProcedure:   middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServiceDetachSessionPullRequestProcedure:   middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServicePinSessionPullRequestProcedure:      middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServiceRefreshSessionPullRequestsProcedure: middleware.ProfileRebinding,
+	"/api" + sessionv1connect.SessionServiceDetachItemPullRequestProcedure:      middleware.ProfileRebinding,
 
 	// Config writes that change engine or gate behavior on the unauthenticated
 	// local listener (Task 2.1.1e). Reads (Get*/List*) stay unguarded.
@@ -118,7 +143,7 @@ func (s *Server) localDispatcherWith(procedures map[string]middleware.GuardProfi
 		})(inner)
 	}
 	inner = middleware.HostGuard(s.hostGuardConfig())(inner)
-	return s.stampRequest(services.ListenerLocal, s.requiresAuth)(inner)
+	return s.stampRequest(access.ListenerLocal, s.requiresAuth)(inner)
 }
 
 // wrapOuterMiddleware adds the HTTP-only outer layers (Logging, CORS, gzip)

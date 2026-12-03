@@ -74,11 +74,24 @@ import type {
   XtermTerminalProps,
 } from "@/components/sessions/XtermTerminal";
 import type { ScrollMode } from "@/lib/terminal/scrollRouting";
+import { GHOSTTY_RENDERER_FLAG, MOBILE_INPUT_LAYER_FLAG, preloadFlagValue } from "@/lib/features/flagStore";
+import { resolveRenderer } from "@/lib/terminal/rendererPolicy";
+import { shouldAttachMobileInput } from "@/lib/terminal/mobileInput/platform";
+import { NO_MODIFIERS } from "@/lib/terminal/mobileInput/keymap";
+import type { MobileInputHost, MobileInputRendererProps } from "@/lib/terminal/mobileInput/useMobileInput";
+import type { SendResult } from "@/lib/terminal/mobileInput/types";
 import * as styles from "./TerminalPool.css";
+
+type TerminalRenderer = React.ForwardRefExoticComponent<XtermTerminalProps & React.RefAttributes<XtermTerminalHandle>>;
 
 const XtermTerminal = lazy(() =>
   import("@/components/sessions/XtermTerminal").then((m) => ({ default: m.XtermTerminal }))
-) as React.ForwardRefExoticComponent<XtermTerminalProps & React.RefAttributes<XtermTerminalHandle>>;
+) as TerminalRenderer;
+
+// A separate lazy chunk: ghostty-web's JS+WASM is only fetched when the `ghostty_renderer` flag is on.
+const GhosttyTerminal = lazy(() =>
+  import("@/components/sessions/GhosttyTerminal").then((m) => ({ default: m.GhosttyTerminal }))
+) as TerminalRenderer;
 
 export const DEFAULT_TERMINAL_POOL_MAX_SIZE = 8;
 
@@ -86,6 +99,17 @@ export const DEFAULT_TERMINAL_POOL_MAX_SIZE = 8;
 // meaningful -- always 5000 regardless of what any individual consumer might
 // otherwise request (Task 3.3). Never overridden per-entry.
 const POOLED_SCROLLBACK = 5000;
+
+// An entry nobody has pinned yet is a consumer mid-render (its pin effect has not run); the LRU sweep
+// must not evict it, or that consumer keeps an orphan with no portal and a handle that never readies.
+const UNPINNED_NEW_ENTRY_GRACE_MS = 10_000;
+
+// After the fast rAF poll gives up, retry on a slow timer: 1s, 2s, 4s, ... capped at 10s.
+const FIT_RETRY_BASE_MS = 1000;
+const FIT_RETRY_MAX_MS = 10_000;
+
+// ghostty-web WASM init budget before the pool falls back to xterm.js.
+const GHOSTTY_LOAD_TIMEOUT_MS = 15_000;
 
 // Fit-on-show retry cap (Bug 2, see usePooledTerminal's docking effect) --
 // bounds the poll to ~5s at 60fps before giving up and logging a warning,
@@ -114,16 +138,20 @@ interface PoolEntry {
   /** True while hostEl is appended to a live consumer's dock anchor rather than parked in the graveyard. Gates backend resize forwarding (Task 3.5 / Bug 7). */
   docked: boolean;
   lastAccessed: number;
+  /** Creation time; with `everPinned`, protects a not-yet-mounted entry from eviction (see evictLRU). */
+  createdAt: number;
+  /** True once any consumer's mount effect pinned this entry. */
+  everPinned: boolean;
   // Ref-mirrors for the currently-attached consumer's callbacks, updated by
   // usePooledTerminal on every render (same ref-mirror idiom TerminalOutput.tsx
   // already uses throughout). Stable wrapper functions below close over these
   // so <XtermTerminal>'s own props never need to change identity.
-  onDataRef: React.RefObject<((data: string) => void) | null>;
+  onDataRef: React.RefObject<((data: string) => SendResult | void) | null>;
   onResizeRef: React.RefObject<((cols: number, rows: number) => void) | null>;
   isAltScreenActiveRef: React.RefObject<(() => boolean) | null>;
   onAltScreenScrollUpRef: React.RefObject<((lines: number) => void) | null>;
   // Stable wrappers passed as <XtermTerminal> props, created once per entry.
-  stableOnData: (data: string) => void;
+  stableOnData: (data: string) => SendResult | void;
   stableOnResize: (cols: number, rows: number) => void;
   stableIsAltScreenActive: () => boolean;
   stableOnAltScreenScrollUp: (lines: number) => void;
@@ -135,6 +163,13 @@ interface PoolEntry {
   onScrollModeChangeRef: React.RefObject<((mode: ScrollMode) => void) | null>;
   scrollGesture: ScrollGestureProps;
   stableOnScrollModeChange: (mode: ScrollMode) => void;
+  /** The consumer's mobile-input-layer host, behind a stable delegate (see usePooledTerminalCallbacks). */
+  mobileInputHostRef: React.RefObject<MobileInputHost | null>;
+  stableMobileInputHost: MobileInputHost;
+  /** Snapshot handed to the renderer; null while no consumer has the layer active. Re-snapshotted like `scrollGesture`. */
+  mobileInput: MobileInputRendererProps | null;
+  /** Bumped each time a new consumer mounts against this entry; the layer treats a change as pool reuse. */
+  consumerGeneration: number;
   /** False while the consumer's window is hidden (keep-alive): the terminal skips fit and yields its WebGL slot. Docking is unaffected. */
   windowActive: boolean;
 }
@@ -142,8 +177,11 @@ interface PoolEntry {
 interface TerminalPoolContextValue {
   maxSize: number;
   getOrCreateEntry: (sessionId: string) => PoolEntry;
-  /** Call from an effect (never during render) after getOrCreateEntry -- see useEntryLifecycle's doc comment. */
-  registerEntry: () => void;
+  /**
+   * Call from an effect (never during render) after getOrCreateEntry -- see useEntryLifecycle's doc comment.
+   * Pass the consumer's entry to re-adopt it if it was evicted from the pool between render and effect.
+   */
+  registerEntry: (entry?: PoolEntry) => void;
   pin: (sessionId: string) => void;
   unpin: (sessionId: string) => void;
   dock: (sessionId: string, anchor: HTMLElement) => void;
@@ -174,10 +212,26 @@ function createEntry(sessionId: string): PoolEntry {
   hostEl.className = styles.host;
   hostEl.dataset.pooledSessionId = sessionId;
 
-  const onDataRef: React.RefObject<((data: string) => void) | null> = { current: null };
+  const onDataRef: React.RefObject<((data: string) => SendResult | void) | null> = { current: null };
   const onResizeRef: React.RefObject<((cols: number, rows: number) => void) | null> = { current: null };
   const isAltScreenActiveRef: React.RefObject<(() => boolean) | null> = { current: null };
   const onAltScreenScrollUpRef: React.RefObject<((lines: number) => void) | null> = { current: null };
+  const mobileInputHostRef: React.RefObject<MobileInputHost | null> = { current: null };
+  // No consumer means nothing can receive the bytes: report a drop and stay read-only.
+  const stableMobileInputHost: MobileInputHost = {
+    onData: (bytes, seq) => mobileInputHostRef.current?.onData(bytes, seq) ?? "dropped",
+    getModifiers: () => mobileInputHostRef.current?.getModifiers() ?? NO_MODIFIERS,
+    consumeModifiers: () => mobileInputHostRef.current?.consumeModifiers(),
+    isReadOnly: () => mobileInputHostRef.current?.isReadOnly() ?? true,
+    onAnomaly: (kind) => mobileInputHostRef.current?.onAnomaly?.(kind),
+    onDiagnostic: (entry) => mobileInputHostRef.current?.onDiagnostic?.(entry),
+    onDeferredWaiting: (n) => mobileInputHostRef.current?.onDeferredWaiting?.(n),
+    onPasteFlattened: () => mobileInputHostRef.current?.onPasteFlattened?.(),
+    onReadOnlyTap: () => mobileInputHostRef.current?.onReadOnlyTap?.(),
+    get describedBy() {
+      return mobileInputHostRef.current?.describedBy;
+    },
+  };
   const scrollGestureSourceRef: React.RefObject<ScrollGestureProps | null> = { current: null };
   const onScrollModeChangeRef: React.RefObject<((mode: ScrollMode) => void) | null> = { current: null };
   const src = () => scrollGestureSourceRef.current;
@@ -198,11 +252,13 @@ function createEntry(sessionId: string): PoolEntry {
     pinCount: 0,
     docked: false,
     lastAccessed: Date.now(),
+    createdAt: Date.now(),
+    everPinned: false,
     onDataRef,
     onResizeRef,
     isAltScreenActiveRef,
     onAltScreenScrollUpRef,
-    stableOnData: (data) => onDataRef.current?.(data),
+    stableOnData: (data) => (onDataRef.current ? onDataRef.current(data) : "dropped"),
     // Task 3.5 / Bug 7 — onResizeRef is only ever populated (non-null) while
     // the entry is docked for a foreground consumer, see usePooledTerminal;
     // a resize firing on a backgrounded/parked entry is a plain no-op here.
@@ -213,6 +269,10 @@ function createEntry(sessionId: string): PoolEntry {
     onScrollModeChangeRef,
     scrollGesture,
     stableOnScrollModeChange: (mode) => onScrollModeChangeRef.current?.(mode),
+    mobileInputHostRef,
+    stableMobileInputHost,
+    mobileInput: null,
+    consumerGeneration: 0,
     windowActive: true,
   };
 }
@@ -252,6 +312,7 @@ function useEntryLifecycle(maxSize: number) {
     let victim: PoolEntry | null = null;
     for (const entry of entriesRef.current.values()) {
       if (entry.pinCount > 0 || entry.docked) continue; // never evict a live consumer (Bug: "evicted while still displayed")
+      if (!entry.everPinned && Date.now() - entry.createdAt < UNPINNED_NEW_ENTRY_GRACE_MS) continue; // consumer still mid-render
       if (!victim || entry.lastAccessed < victim.lastAccessed) victim = entry;
     }
     if (!victim) return false; // pool is "full" of pinned/docked entries -- allowed to exceed maxSize rather than evict something on-screen
@@ -275,7 +336,11 @@ function useEntryLifecycle(maxSize: number) {
   }, [maxSize, evictLRU]);
 
   // See this function's doc comment -- call only from an effect.
-  const registerEntry = useCallback(() => {
+  const registerEntry = useCallback((entry?: PoolEntry) => {
+    // Re-adopt an entry evicted between its consumer's render and effect, so its portal (and handle) exists.
+    if (entry && !entriesRef.current.has(entry.sessionId)) {
+      entriesRef.current.set(entry.sessionId, entry);
+    }
     setEntryVersion((v) => v + 1);
   }, []);
 
@@ -288,7 +353,10 @@ function useDockingActions(entriesRef: React.RefObject<Map<string, PoolEntry>>, 
 
   const pin = useCallback((sessionId: string) => {
     const entry = entriesRef.current.get(sessionId);
-    if (entry) entry.pinCount += 1;
+    if (entry) {
+      entry.pinCount += 1;
+      entry.everPinned = true;
+    }
   }, [entriesRef]);
 
   const unpin = useCallback((sessionId: string) => {
@@ -345,17 +413,47 @@ export function TerminalPoolProvider({ children, maxSize = DEFAULT_TERMINAL_POOL
   const graveyardRef = useRef<HTMLDivElement | null>(null);
   const { entriesRef, entryVersion, contextValue, dockedIds } = usePoolManager(maxSize, graveyardRef);
 
-  // Preload xterm.js eagerly (mirrors TerminalOutput.tsx's prior per-mount
+  // Renderer is chosen once per page load from the flags (flipping one mid-session would discard every
+  // pooled terminal's scrollback). The one exception is the automatic ghostty -> xterm fallback below.
+  const [Renderer, setRenderer] = useState<TerminalRenderer>(() =>
+    resolveRenderer({
+      ghosttyFlag: preloadFlagValue(GHOSTTY_RENDERER_FLAG) === true,
+      mobileLayerFlag: preloadFlagValue(MOBILE_INPUT_LAYER_FLAG) === true,
+      attachable: shouldAttachMobileInput(),
+    }) === "ghostty"
+      ? GhosttyTerminal
+      : XtermTerminal,
+  );
+
+  // Preload the chosen renderer eagerly (mirrors TerminalOutput.tsx's prior per-mount
   // preload, now hoisted to the pool since it's the sole mount point).
   useEffect(() => {
-    void import("@/components/sessions/XtermTerminal");
-  }, []);
+    if (Renderer !== GhosttyTerminal) {
+      void import("@/components/sessions/XtermTerminal");
+      return;
+    }
+    // A ghostty chunk/WASM that fails or hangs would leave every pooled terminal blank, so fall back to xterm.
+    let done = false;
+    const fallback = (why: string, err?: unknown) => {
+      if (done) return;
+      done = true;
+      console.error(`[TerminalPool] ghostty renderer unavailable (${why}); falling back to xterm.js`, err);
+      setRenderer(() => XtermTerminal);
+    };
+    const timer = setTimeout(() => fallback(`no response after ${GHOSTTY_LOAD_TIMEOUT_MS}ms`), GHOSTTY_LOAD_TIMEOUT_MS);
+    import("@/components/sessions/GhosttyTerminal")
+      .then((m) => m.loadGhostty?.())
+      .then(() => { done = true; })
+      .catch((err) => fallback("load failed", err))
+      .finally(() => clearTimeout(timer));
+    return () => { done = true; clearTimeout(timer); };
+  }, [Renderer]);
 
   const portals = useMemo(() => {
     return Array.from(entriesRef.current.values()).map((entry) =>
       createPortal(
         <Suspense fallback={null} key={entry.sessionId}>
-          <XtermTerminal
+          <Renderer
             ref={entry.handleRef}
             onData={entry.stableOnData}
             onResize={entry.stableOnResize}
@@ -367,6 +465,7 @@ export function TerminalPoolProvider({ children, maxSize = DEFAULT_TERMINAL_POOL
             isAltScreenActive={entry.stableIsAltScreenActive}
             onAltScreenScrollUp={entry.stableOnAltScreenScrollUp}
             windowActive={entry.windowActive}
+            mobileInput={entry.mobileInput ?? undefined}
           />
         </Suspense>,
         entry.hostEl
@@ -374,7 +473,7 @@ export function TerminalPoolProvider({ children, maxSize = DEFAULT_TERMINAL_POOL
     );
     // entryVersion (not entriesRef, a ref) is the real dependency -- see its declaration.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entryVersion]);
+  }, [entryVersion, Renderer]);
 
   return (
     <TerminalPoolContext.Provider value={contextValue}>
@@ -418,11 +517,13 @@ export interface UsePooledTerminalResult {
  * when the observer next reports a real size. FIT_ON_SHOW_MAX_ATTEMPTS still
  * caps the visible-but-not-ready polling.
  */
-function fitOnShow(entry: PoolEntry, anchor: HTMLElement, sessionId: string): () => void {
+function fitOnShow(entry: PoolEntry, anchor: HTMLElement, sessionId: string, pool: TerminalPoolContextValue): () => void {
   let settled = false;
   let rafId: number | null = null;
   let attempts = 0;
   let hidden = false;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retryDelay = FIT_RETRY_BASE_MS;
 
   const tryFit = () => {
     rafId = null;
@@ -442,7 +543,17 @@ function fitOnShow(entry: PoolEntry, anchor: HTMLElement, sessionId: string): ()
     }
     attempts += 1;
     if (attempts >= FIT_ON_SHOW_MAX_ATTEMPTS) {
-      console.warn(`[TerminalPool] Gave up waiting to fit ${sessionId} after ${attempts} frames (handle ready: ${!!handle}, size: ${width}x${height})`);
+      console.warn(`[TerminalPool] Gave up waiting to fit ${sessionId} after ${attempts} frames (handle ready: ${!!handle}, size: ${width}x${height}); retrying in ${retryDelay}ms`);
+      // A missing handle means the entry's portal is not mounted (e.g. evicted); re-adopt it, then keep retrying slowly.
+      if (!handle) pool.registerEntry(entry);
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (settled || hidden) return;
+        attempts = 0;
+        rafId = requestAnimationFrame(tryFit);
+      }, retryDelay);
+      retryDelay = Math.min(retryDelay * 2, FIT_RETRY_MAX_MS);
       return;
     }
     rafId = requestAnimationFrame(tryFit);
@@ -469,6 +580,7 @@ function fitOnShow(entry: PoolEntry, anchor: HTMLElement, sessionId: string): ()
   return () => {
     settled = true;
     if (rafId !== null) cancelAnimationFrame(rafId);
+    if (retryTimer !== null) clearTimeout(retryTimer);
     observer.disconnect();
   };
 }
@@ -506,8 +618,8 @@ export function usePooledTerminal(
   // getOrCreateEntry's synchronous render-time call; see useEntryLifecycle's
   // doc comment for why.
   useEffect(() => {
-    pool.registerEntry();
-  }, [pool, sessionId]);
+    pool.registerEntry(entry);
+  }, [pool, sessionId, entry]);
 
   // Pin for this consumer's mount lifetime (keeps the entry out of LRU
   // eviction while something is actually displaying it, even backgrounded --
@@ -540,7 +652,7 @@ export function usePooledTerminal(
     const anchor = dockRef.current;
     if (!anchor) return;
     pool.dock(sessionId, anchor);
-    const cancelFit = fitOnShow(entry, anchor, sessionId);
+    const cancelFit = fitOnShow(entry, anchor, sessionId, pool);
     return () => {
       cancelFit();
       // Also fires on unmount (not just isVisible->false) -- without this an
@@ -554,8 +666,14 @@ export function usePooledTerminal(
   return { xtermRef: entry.handleRef, warmRef: entry.warmRef };
 }
 
+/** The consumer's side of the mobile input layer; omit it when the layer is not active. */
+export interface PooledMobileInput {
+  host: MobileInputHost;
+  isConnected: boolean;
+}
+
 export interface PooledTerminalCallbacks {
-  onData: (data: string) => void;
+  onData: (data: string) => SendResult | void;
   onResize: (cols: number, rows: number) => void;
   isAltScreenActive: () => boolean;
   onAltScreenScrollUp: (lines: number) => void;
@@ -564,6 +682,7 @@ export interface PooledTerminalCallbacks {
   onScrollModeChange?: (mode: ScrollMode) => void;
   /** Defaults to true; false when the owning window is hidden (Story 4.1.3e). */
   windowActive?: boolean;
+  mobileInput?: PooledMobileInput;
 }
 
 /**
@@ -577,7 +696,7 @@ export interface PooledTerminalCallbacks {
 export function usePooledTerminalCallbacks(
   sessionId: string,
   isVisible: boolean,
-  { onData, onResize, isAltScreenActive, onAltScreenScrollUp, scrollGesture, onScrollModeChange, windowActive = true }: PooledTerminalCallbacks
+  { onData, onResize, isAltScreenActive, onAltScreenScrollUp, scrollGesture, onScrollModeChange, windowActive = true, mobileInput }: PooledTerminalCallbacks
 ): void {
   const pool = useTerminalPoolContext();
   // Entry must already exist -- usePooledTerminal (called earlier in the
@@ -641,4 +760,40 @@ export function usePooledTerminalCallbacks(
     entry.scrollGesture = { ...cur, scrollOverride, gestureScrollEnabled, tuiScrollPolicy, connectionEpoch };
     pool.registerEntry();
   }, [entry, pool, scrollOverride, gestureScrollEnabled, tuiScrollPolicy, connectionEpoch]);
+
+  usePooledMobileInput(entry, sessionId, isVisible, mobileInput);
+}
+
+/** Registers the consumer's layer host and re-snapshots the renderer's props when a primitive changes. */
+function usePooledMobileInput(entry: PoolEntry, sessionId: string, isVisible: boolean, mobileInput: PooledMobileInput | undefined): void {
+  const pool = useTerminalPoolContext();
+  const host = mobileInput?.host ?? null;
+  const isConnected = mobileInput?.isConnected ?? false;
+  const present = mobileInput !== undefined;
+
+  // A new consumer mounting against a warm entry is the pool-reuse boundary.
+  useEffect(() => {
+    if (present) entry.consumerGeneration += 1;
+  }, [entry, present]);
+
+  useEffect(() => {
+    entry.mobileInputHostRef.current = host;
+    return () => {
+      if (entry.mobileInputHostRef.current === host) entry.mobileInputHostRef.current = null;
+    };
+  }, [entry, host]);
+
+  useEffect(() => {
+    const cur = entry.mobileInput;
+    if (!present) {
+      if (cur === null) return;
+      entry.mobileInput = null;
+      pool.registerEntry();
+      return;
+    }
+    const reuseKey = entry.consumerGeneration;
+    if (cur && cur.sessionId === sessionId && cur.isConnected === isConnected && cur.visible === isVisible && cur.reuseKey === reuseKey) return;
+    entry.mobileInput = { host: entry.stableMobileInputHost, sessionId, isConnected, visible: isVisible, reuseKey };
+    pool.registerEntry();
+  }, [entry, pool, present, sessionId, isConnected, isVisible]);
 }

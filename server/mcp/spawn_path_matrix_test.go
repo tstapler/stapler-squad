@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,8 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/envtest"
-	"github.com/tstapler/stapler-squad/server/services"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 // Spawn-path matrix of Story 4.9 (ADR-007 rule 0): for each way a client can
@@ -23,9 +27,29 @@ import (
 
 const matrixMCPURL = "http://localhost:8543/mcp"
 
+// identityProbe records the identity the middleware put in the request context.
+type identityProbe struct {
+	claimed, verified     string
+	claimedOK, verifiedOK bool
+}
+
+func (p *identityProbe) ServeHTTP(_ http.ResponseWriter, r *http.Request) {
+	p.claimed, p.claimedOK = mcpkit.SessionUUIDFromContext(r.Context())
+	p.verified, p.verifiedOK = mcpkit.VerifiedCallerSessionUUID(r.Context())
+}
+
+func probeRequest(t *testing.T, mw http.Handler, headers map[string]string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	mw.ServeHTTP(httptest.NewRecorder(), req)
+}
+
 type matrixEnv struct {
 	dir    string
-	proofs *services.McpProofs
+	proofs *approvals.McpProofs
 	mw     http.Handler
 	probe  *identityProbe
 }
@@ -36,15 +60,15 @@ type matrixEnv struct {
 func newMatrixEnv(t *testing.T) *matrixEnv {
 	t.Helper()
 	dir := envtest.NewIsolatedStateDir(t)
-	keys, err := services.NewHookProofs(dir)
+	keys, err := approvals.NewHookProofs(dir)
 	require.NoError(t, err)
-	proofs := services.NewMcpProofs(keys, dir)
-	session.SetMCPProofProvider(proofs.Provider())
-	t.Cleanup(func() { session.SetMCPProofProvider(nil) })
+	proofs := approvals.NewMcpProofs(keys, dir)
+	launch.SetMCPProofProvider(proofs.Provider())
+	t.Cleanup(func() { launch.SetMCPProofProvider(nil) })
 	probe := &identityProbe{}
 	return &matrixEnv{
 		dir: dir, proofs: proofs, probe: probe,
-		mw: NewIdentityMiddleware(probe, proofs.Verify, func(string) bool { return true }),
+		mw: mcpkit.NewIdentityMiddleware(probe, proofs.Verify, func(string) bool { return true }),
 	}
 }
 
@@ -58,7 +82,7 @@ func (e *matrixEnv) send(t *testing.T, headers map[string]string) (verified stri
 
 func (e *matrixEnv) launch(t *testing.T, program, uuid, resume string, mcpURL string) string {
 	t.Helper()
-	inst := &session.Instance{Program: program, UUID: uuid}
+	inst := instance.NewWithData(fields.Data{Program: program, UUID: uuid})
 	inst.SetMCPServerURLProvider(func() string { return mcpURL })
 	return inst.BuildLaunchCommandForTest(resume)
 }
@@ -121,7 +145,7 @@ func TestSpawnPathMatrix_ClaudeTmuxSessions_should_Verify(t *testing.T) {
 
 		headers := claudeConfigHeaders(t, cmd)
 		assert.Equal(t, uuid, e.send(t, headers), name)
-		assert.NotContains(t, cmd, headers[session.MCPProofHeader], "proof never in argv: %s", name)
+		assert.NotContains(t, cmd, headers[launch.MCPProofHeader], "proof never in argv: %s", name)
 	}
 }
 
@@ -133,9 +157,9 @@ func TestSpawnPathMatrix_ClaudeStdioProxy_should_VerifyWhenProofFilePresent(t *t
 	headers := ProxyHeaders()
 	assert.Equal(t, "claude-proxy", e.send(t, headers))
 
-	require.NoError(t, os.Remove(session.MCPProofFilePath(e.dir, "claude-proxy")))
+	require.NoError(t, os.Remove(launch.MCPProofFilePath(e.dir, "claude-proxy")))
 	headers = ProxyHeaders()
-	assert.NotContains(t, headers, session.MCPProofHeader, "no proof file, no header")
+	assert.NotContains(t, headers, launch.MCPProofHeader, "no proof file, no header")
 	assert.Equal(t, "", e.send(t, headers))
 	assert.Equal(t, "claude-proxy", e.probe.claimed, "pre-existing tools still see the claimed uuid")
 }
@@ -147,7 +171,7 @@ func TestSpawnPathMatrix_OpenCode_should_VerifyThroughPerSessionConfigFile(t *te
 
 	headers := openCodeConfigHeaders(t, cmd)
 	assert.Equal(t, "oc-1", e.send(t, headers))
-	assert.NotContains(t, cmd, headers[session.MCPProofHeader], "proof never in argv")
+	assert.NotContains(t, cmd, headers[launch.MCPProofHeader], "proof never in argv")
 	assert.Equal(t, "", e.send(t, map[string]string{"X-Stapler-Session-UUID": "oc-1"}), "forged uuid without the proof")
 }
 
@@ -158,7 +182,7 @@ func TestSpawnPathMatrix_HarnessesWithoutProofSupport_should_StayUnverifiedWithN
 		cmd := e.launch(t, program, uuid, "", matrixMCPURL)
 		assert.NotContains(t, cmd, "--mcp-config", program)
 		assert.NotContains(t, cmd, "OPENCODE_CONFIG", program)
-		assert.False(t, session.MCPProofFilePresent(e.dir, uuid), "%s must have no proof file", program)
+		assert.False(t, launch.MCPProofFilePresent(e.dir, uuid), "%s must have no proof file", program)
 
 		// Whatever it tries over the stdio proxy carries no proof.
 		t.Setenv("STAPLER_SESSION_UUID", uuid)
@@ -171,7 +195,7 @@ func TestSpawnPathMatrix_SsqMuxSession_should_StayUnverified(t *testing.T) {
 	// External/IDE sessions are never launched by buildLaunchCommand, so no
 	// provider call and no proof file exist for them.
 	t.Setenv("STAPLER_SESSION_UUID", "mux-1")
-	assert.False(t, session.MCPProofFilePresent(e.dir, "mux-1"))
+	assert.False(t, launch.MCPProofFilePresent(e.dir, "mux-1"))
 	assert.Equal(t, "", e.send(t, ProxyHeaders()))
 }
 
@@ -182,15 +206,15 @@ func TestSpawnPathMatrix_FailClosedPaths_should_StayUnverified(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(e.dir, "mcp"), []byte("x"), 0o600))
 	cmd := e.launch(t, "claude", "claude-wf", "", matrixMCPURL)
 	headers := claudeConfigHeaders(t, cmd)
-	assert.NotContains(t, headers, session.MCPProofHeader)
+	assert.NotContains(t, headers, launch.MCPProofHeader)
 	assert.Equal(t, "", e.send(t, headers))
 
 	// Nil provider (boot window before wiring): the session keeps no proof.
 	require.NoError(t, os.Remove(filepath.Join(e.dir, "mcp")))
-	session.SetMCPProofProvider(nil)
+	launch.SetMCPProofProvider(nil)
 	cmd = e.launch(t, "claude", "claude-nil", "", matrixMCPURL)
 	headers = claudeConfigHeaders(t, cmd)
-	assert.NotContains(t, headers, session.MCPProofHeader)
+	assert.NotContains(t, headers, launch.MCPProofHeader)
 	assert.Equal(t, "", e.send(t, headers))
 }
 
@@ -210,19 +234,19 @@ func TestSpawnPathMatrix_ProofOfDeletedSession_should_NotVerify(t *testing.T) {
 	require.Equal(t, "claude-del", e.send(t, headers))
 
 	live := map[string]bool{}
-	mw := NewIdentityMiddleware(e.probe, e.proofs.Verify, func(id string) bool { return live[id] })
+	mw := mcpkit.NewIdentityMiddleware(e.probe, e.proofs.Verify, func(id string) bool { return live[id] })
 	*e.probe = identityProbe{}
 	probeRequest(t, mw, headers)
 	assert.False(t, e.probe.verifiedOK, "the still-HMAC-valid proof of a deleted session is refused")
 
 	e.proofs.RemoveFiles("claude-del")
-	assert.NoFileExists(t, session.MCPProofFilePath(e.dir, "claude-del"))
+	assert.NoFileExists(t, launch.MCPProofFilePath(e.dir, "claude-del"))
 	assert.NoFileExists(t, filepath.Join(e.dir, "mcp", "claude-del.json"))
 }
 
 func TestSpawnPathMatrix_RunStdioInProcess_should_HaveNoVerifiedIdentity(t *testing.T) {
 	t.Parallel()
 	// In-process RunStdio has no HTTP middleware: only the unverified claim is set.
-	_, ok := verifiedCallerSessionUUID(WithSessionUUID(t.Context(), "stdio-1"))
+	_, ok := mcpkit.VerifiedCallerSessionUUID(mcpkit.WithSessionUUID(t.Context(), "stdio-1"))
 	assert.False(t, ok)
 }

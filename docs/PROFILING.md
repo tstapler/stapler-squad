@@ -163,7 +163,14 @@ make profile-goroutines
 
 ### Detect Leaks
 
-Goroutine leaks appear as a count that grows monotonically without bound. The server's `MonitorGoroutines` function (in `profiling/profiling.go`) logs goroutine counts every 30 seconds when `--profile` is active and warns when count exceeds 100.
+Goroutine leaks appear as a count that grows monotonically without bound. The server always runs a leak watch (`profiling.GoroutineWatch`, sampled every 30 seconds, no `--profile` needed). Its budget is 200 + 35 goroutines per Active or Creating session (hibernated, paused, stopped and failed sessions hold none). Measured 2026-11-09: a fresh idle instance runs 149-156 goroutines, and the live service ran 575-579 with 19 active sessions (about 23 each). The watch:
+
+- logs a WARN when the count first exceeds 1.5x the budget ("elevated");
+- logs an ERROR, and `/actuator/health` reports `runtime` as `degraded`, once it has stayed above 1.5x the budget for 30 minutes ("sustained");
+- logs an ERROR and sets `state` to `drifting` (health stays `ok` until the constants have soaked in production) when the session-adjusted count has risen steadily, at least 40 goroutines/hour and 100 in total with R-squared of 0.8 or better, over at least 90 minutes of a 2 hour window, even while inside the limit;
+- does the same immediately if the count exceeds a hard ceiling, 2000 or twice the budget, whichever is larger.
+
+A short spike above budget never degrades health, and the 30-minute clock only resets after the count has stayed under the limit for 5 minutes. Until the session poller first holds an instance the watch skips its samples instead of judging against an empty budget (a server that has never had a session therefore only gets the ceiling check); after that, zero sessions is a real zero. `/actuator/health` shows `goroutines`, `state`, `sessions`, `expected`, `limit`, `elevated_for_s` and `drift_per_hour` under `components.runtime.detail`.
 
 To track manually:
 
@@ -189,7 +196,7 @@ The `debug=2` dump includes goroutine creation call sites (`created by ...`), wh
 
 ## Block Profiling
 
-Block profiling records events where goroutines blocked on synchronization primitives (channels, mutexes, select). Requires `--profile` to be active (the server calls `runtime.SetBlockProfileRate(1)` when enabled).
+Block profiling records events where goroutines blocked on synchronization primitives (channels, mutexes, select). Requires `--profile` to be active (the server calls `runtime.SetBlockProfileRate(rate)` when enabled; `--profile-block-rate`, default 1000 ns, 1 = every event).
 
 ### Capture
 
@@ -229,7 +236,7 @@ Common block patterns:
 
 ## Mutex Profiling
 
-Mutex profiling records contention on `sync.Mutex` and `sync.RWMutex`. Also enabled automatically when `--profile` is active (`runtime.SetMutexProfileFraction(1)`).
+Mutex profiling records contention on `sync.Mutex` and `sync.RWMutex`. Also enabled automatically when `--profile` is active (`runtime.SetMutexProfileFraction(n)`; `--profile-mutex-fraction`, default 10, 1 = every event).
 
 ### Capture
 
@@ -481,7 +488,7 @@ grep "trace" ~/.stapler-squad/logs/stapler-squad.log | tail -5
 
 **Block or mutex profiles empty**
 
-Both require `--profile` to be active at startup (the flag calls `SetBlockProfileRate(1)` and `SetMutexProfileFraction(1)`). These cannot be enabled at runtime after the fact.
+Both require `--profile` to be active at startup (the flag calls `SetBlockProfileRate` and `SetMutexProfileFraction` with the `--profile-block-rate` and `--profile-mutex-fraction` values). These cannot be enabled at runtime after the fact.
 
 **go tool pprof web UI port conflict**
 

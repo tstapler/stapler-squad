@@ -1,0 +1,13 @@
+--- a/foreign_cc/private/framework.bzl
++++ b/foreign_cc/private/framework.bzl
+@@ -792,6 +792,10 @@
+         # sometimes the log file is not created, we do not want our script to fail because of this
+         "##touch## \"$$BUILD_LOG$$\"",
+         "##redirect_out_err## \"$$BUILD_SCRIPT$$\" \"$$BUILD_LOG$$\"",
++        # Reached only on success (a failure exits first and cleanup_on_failure prints the log). The log embeds
++        # the output base and sandbox paths and is a declared output, so keeping it makes the action
++        # non-reproducible across machines and clean builds.
++        "echo \"rules_foreign_cc: build log omitted on success; it embeds output-base and sandbox paths\" > \"$$BUILD_LOG$$\"",
+     ]
+     build_command = "\n".join([
+         shebang(ctx),

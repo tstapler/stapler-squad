@@ -10,7 +10,11 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/session/domain"
+	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // classifyPauseResumeErr maps a Pause()/Resume() error to the appropriate connect
@@ -18,11 +22,11 @@ import (
 // (FailedPrecondition, not a 500); anything else is an unexpected operational
 // failure (git/tmux errors) and stays CodeInternal.
 func classifyPauseResumeErr(err error, opDesc string) *connect.Error {
-	var transErr session.ErrInvalidTransition
+	var transErr domain.ErrInvalidTransition
 	if errors.As(err, &transErr) ||
-		errors.Is(err, session.ErrPauseNotPermitted) ||
-		errors.Is(err, session.ErrResumeNotPermitted) ||
-		errors.Is(err, session.ErrDirtyStateUnknown) {
+		errors.Is(err, instancepkg.ErrPauseNotPermitted) ||
+		errors.Is(err, instancepkg.ErrResumeNotPermitted) ||
+		errors.Is(err, instancepkg.ErrDirtyStateUnknown) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("failed to %s session: %w", opDesc, err))
 	}
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to %s session: %w", opDesc, err))
@@ -32,9 +36,9 @@ func classifyPauseResumeErr(err error, opDesc string) *connect.Error {
 // using the same permission/state-machine-rejection-vs-operational-failure split as
 // classifyPauseResumeErr.
 func classifyStopErr(err error, opDesc string) *connect.Error {
-	var transErr session.ErrInvalidTransition
-	if errors.As(err, &transErr) || errors.Is(err, session.ErrPauseNotPermitted) ||
-		errors.Is(err, session.ErrDirtyStateUnknown) {
+	var transErr domain.ErrInvalidTransition
+	if errors.As(err, &transErr) || errors.Is(err, instancepkg.ErrPauseNotPermitted) ||
+		errors.Is(err, instancepkg.ErrDirtyStateUnknown) {
 		return connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("failed to %s session: %w", opDesc, err))
 	}
 	return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to %s session: %w", opDesc, err))
@@ -45,7 +49,7 @@ func classifyStopErr(err error, opDesc string) *connect.Error {
 // instances already uses that title. Returns false (no error) when msg.Title
 // is nil, empty, or unchanged -- a no-op the caller treats as "nothing to
 // record".
-func applyTitleRename(msg *sessionv1.UpdateSessionRequest, instance *session.Instance, instances []*session.Instance) (bool, error) {
+func applyTitleRename(msg *sessionv1.UpdateSessionRequest, instance *instancepkg.Instance, instances []*instancepkg.Instance) (bool, error) {
 	if msg.Title == nil || *msg.Title == "" || *msg.Title == instance.Title {
 		return false, nil
 	}
@@ -62,13 +66,17 @@ func applyTitleRename(msg *sessionv1.UpdateSessionRequest, instance *session.Ins
 // repeated field is indistinguishable from "not provided", so clients send
 // tags=[""] to clear all tags. Returns false (no error) when msg.Tags is
 // empty -- a no-op the caller treats as "nothing to record".
-func applyTagsUpdate(msg *sessionv1.UpdateSessionRequest, instance *session.Instance) (bool, error) {
+func applyTagsUpdate(msg *sessionv1.UpdateSessionRequest, instance *instancepkg.Instance) (bool, error) {
 	if len(msg.Tags) == 0 {
 		return false, nil
 	}
 	tags := msg.Tags
 	if len(tags) == 1 && tags[0] == "" {
 		tags = nil // Clear all tags
+	}
+	tags, err := instance.MergeClientTags(tags)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	if err := instance.SetTags(tags); err != nil {
 		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update tags: %w", err))
@@ -85,14 +93,14 @@ func applyTagsUpdate(msg *sessionv1.UpdateSessionRequest, instance *session.Inst
 // classifyStopErr/classifyPauseResumeErr. Returns false (no error) when
 // msg.Status is unset/UNSPECIFIED or already matches instance's current
 // status -- a no-op the caller treats as "nothing to record".
-func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionRequest, instance *session.Instance) (bool, error) {
+func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionRequest, instance *instancepkg.Instance) (bool, error) {
 	if msg.Status == nil || *msg.Status == sessionv1.SessionStatus_SESSION_STATUS_UNSPECIFIED {
 		return false, nil
 	}
 	targetStatus := adapters.ProtoToStatus(*msg.Status)
 
 	switch {
-	case targetStatus == session.Stopped && instance.Status != session.Stopped:
+	case targetStatus == domain.Stopped && instance.Status != domain.Stopped:
 		if err := s.RefuseIfWorktreeSharedWithOtherLiveSession(instance); err != nil {
 			return false, err
 		}
@@ -104,7 +112,7 @@ func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionReque
 			return false, classifyStopErr(err, "stop")
 		}
 		return true, nil
-	case targetStatus == session.Paused && instance.Status != session.Paused:
+	case targetStatus == domain.Paused && instance.Status != domain.Paused:
 		if err := s.RefuseIfWorktreeSharedWithOtherLiveSession(instance); err != nil {
 			return false, err
 		}
@@ -115,17 +123,19 @@ func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionReque
 		// pattern, and avoids stamping the reason on a request that got rejected
 		// (permission denied, invalid transition).
 		if msg.PauseReason == nil || *msg.PauseReason == "" {
-			instance.SetPauseReason(session.PauseReasonManual)
+			instance.SetPauseReason(instancepkg.PauseReasonManual)
 		} else {
 			instance.SetPauseReason(*msg.PauseReason)
 		}
 		return true, nil
-	case targetStatus != session.Paused && instance.Status == session.Paused:
+	case targetStatus != domain.Paused && instance.Status == domain.Paused:
 		// Resume from paused state
+		undoReopen := instance.ReopenAfterKill()
 		if err := instance.Resume(); err != nil {
+			undoReopen()
 			return false, classifyPauseResumeErr(err, "resume")
 		}
-		RefreshInstanceHookProof(instance)
+		approvals.RefreshInstanceHookProof(instance)
 		// Clear pause reason only after a successful resume.
 		instance.SetPauseReason("")
 		return true, nil
@@ -151,9 +161,9 @@ func (s *SessionService) UpdateSession(
 	// Use the live poller list to avoid LoadInstances side-effects (Start() on Active
 	// sessions) that can silently drop sessions if tmux is unavailable, which would then
 	// clobber the poller's complete list via SetInstances.
-	var instances []*session.Instance
-	if s.reviewQueuePoller != nil {
-		instances = s.reviewQueuePoller.GetInstances()
+	var instances []*instancepkg.Instance
+	if s.ReviewQueuePoller != nil {
+		instances = s.ReviewQueuePoller.GetInstances()
 	} else {
 		var loadErr error
 		instances, loadErr = s.loadInstancesWithWiring()
@@ -184,9 +194,9 @@ func (s *SessionService) UpdateSession(
 	// (SetTitleDirect/SetCategory publish immediately via snapshot.Store, not staged
 	// until SaveInstances) — otherwise a rejected request could still leave title/category
 	// changes visible to concurrent readers.
-	if req.Msg.Note != nil && len(*req.Msg.Note) > session.MaxNoteLength {
+	if req.Msg.Note != nil && len(*req.Msg.Note) > instancepkg.MaxNoteLength {
 		return nil, connect.NewError(connect.CodeInvalidArgument,
-			fmt.Errorf("note exceeds maximum length of %d bytes", session.MaxNoteLength))
+			fmt.Errorf("note exceeds maximum length of %d bytes", instancepkg.MaxNoteLength))
 	}
 
 	// Track which fields are being updated for event publishing
@@ -258,7 +268,7 @@ func (s *SessionService) UpdateSession(
 			metaTitle, metaCategory, metaNote = nil, nil, nil
 		}
 		changed, _, switchErr := instance.SwitchProgram(ctx, *req.Msg.Program, func() error {
-			return s.storage.SaveInstances([]*session.Instance{instance})
+			return s.storage.SaveInstances([]*instancepkg.Instance{instance})
 		})
 		if changed {
 			updatedFields = append(updatedFields, "program")
@@ -281,8 +291,8 @@ func (s *SessionService) UpdateSession(
 	// controller) so the change takes effect immediately without a restart.
 	if req.Msg.RateLimitEnabled != nil {
 		instance.SetRateLimitEnabled(*req.Msg.RateLimitEnabled)
-		if s.reviewQueuePoller != nil {
-			if liveInst := s.reviewQueuePoller.FindInstance(req.Msg.Id); liveInst != nil {
+		if s.ReviewQueuePoller != nil {
+			if liveInst := s.ReviewQueuePoller.FindInstance(req.Msg.Id); liveInst != nil {
 				liveInst.SetRateLimitEnabled(*req.Msg.RateLimitEnabled)
 			}
 		}
@@ -301,7 +311,7 @@ func (s *SessionService) UpdateSession(
 		if instance.AutonomousMode {
 			s.StartAutonomousDriverForInstance(instance)
 		} else {
-			s.autonomousSvc.stopAndDeregisterDriver(instance.Title)
+			s.AutonomousSvc.StopDriverForSession(instance.Title)
 		}
 		updatedFields = append(updatedFields, "autonomous_mode")
 		sideEffectChanged = true
@@ -310,14 +320,14 @@ func (s *SessionService) UpdateSession(
 	// Handle auto-approve toggle. Restart-on-Active-change (serialized against a
 	// concurrent program switch via restartTriggerMu) is handled inside SetAutoApprove.
 	// Same server-side invariant as CreateSession: auto_approve=true is rejected for an
-	// agent yoloFlagFor can't inject a bypass flag for, not just disabled client-side.
+	// agent programkind.YoloFlagFor can't inject a bypass flag for, not just disabled client-side.
 	if req.Msg.AutoApprove != nil && *req.Msg.AutoApprove != instance.AutoApprove {
-		if *req.Msg.AutoApprove && !session.AutoApproveSupported(instance.Program) {
+		if *req.Msg.AutoApprove && !programkind.AutoApproveSupported(instance.Program) {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("auto_approve is not supported for program %q", instance.Program))
 		}
 		if err := instance.SetAutoApprove(*req.Msg.AutoApprove, func() error {
-			return s.storage.SaveInstances([]*session.Instance{instance})
+			return s.storage.SaveInstances([]*instancepkg.Instance{instance})
 		}); err != nil {
 			log.Error("[UpdateSession] failed to restart session after auto-approve change", "session", instance.Title, "err", err)
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart session after auto-approve change: %w", err))
@@ -334,9 +344,9 @@ func (s *SessionService) UpdateSession(
 	// decision above already chose between the visible path and the audited
 	// O7 backlog-link path.
 	if req.Msg.SteerMessage != nil && *req.Msg.SteerMessage != "" {
-		if len(*req.Msg.SteerMessage) > session.MaxSteerMessageLength {
+		if len(*req.Msg.SteerMessage) > instancepkg.MaxSteerMessageLength {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
-				fmt.Errorf("steer_message exceeds maximum length of %d bytes", session.MaxSteerMessageLength))
+				fmt.Errorf("steer_message exceeds maximum length of %d bytes", instancepkg.MaxSteerMessageLength))
 		}
 		if err := s.runSteer(ctx, steer, instance, *req.Msg.SteerMessage); err != nil {
 			return nil, steerErrorToConnect(err)
@@ -364,7 +374,7 @@ func (s *SessionService) UpdateSession(
 		}
 	}
 	if sideEffectChanged {
-		if err := s.storage.SaveInstances([]*session.Instance{instance}); err != nil {
+		if err := s.storage.SaveInstances([]*instancepkg.Instance{instance}); err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save instance: %w", err))
 		}
 	}
@@ -382,12 +392,12 @@ func (s *SessionService) UpdateSession(
 // notifySteerSent logs and publishes the "steering input sent" notification
 // shared by both the autonomous and non-autonomous steer branches in
 // UpdateSession.
-func (s *SessionService) notifySteerSent(instance *session.Instance, steerMessage string) {
+func (s *SessionService) notifySteerSent(instance *instancepkg.Instance, steerMessage string) {
 	log.Info("[UpdateSession] steering message sent", "session", instance.Title)
 	s.eventBus.Publish(events.NewNotificationEvent(
 		instance.UUID, instance.Title, fmt.Sprintf("steer-%s", instance.UUID),
-		int32(10),                    // NotificationType_INFO
-		derivePriority(false, false), // urgent, important — confirms a user-initiated action, no decision needed
+		int32(10),                           // NotificationType_INFO
+		notify.DerivePriority(false, false), // urgent, important — confirms a user-initiated action, no decision needed
 		"Steering input sent",
 		fmt.Sprintf("%s: %s", instance.Title, steerMessage),
 		nil,

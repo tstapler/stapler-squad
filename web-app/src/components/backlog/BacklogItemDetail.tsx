@@ -12,6 +12,8 @@ import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { useAnalytics } from "@/lib/analytics";
 import { useCurrentWorkSession } from "@/lib/backlog/currentWorkSession";
 import { useStuckBacklogItems } from "@/lib/hooks/useStuckBacklogItems";
+import { useDiagnoseAction } from "@/lib/hooks/useDiagnoseAction";
+import { StuckReason } from "@/gen/session/v1/backlog_pb";
 import { summarizeStuckItemGroup } from "@/components/backlog-stuck/stuckReason";
 import { classifySessionKind } from "@/lib/backlog/sessionKind";
 import { resolvePipelineModeDisplay } from "@/lib/backlog/pipelineModeDisplay";
@@ -38,6 +40,7 @@ import { ConnectionIndicator } from "./ConnectionIndicator";
 import { ItemClaimBanner } from "./ItemClaimBanner";
 import { BacklogItemForm } from "./BacklogItemForm";
 import { AcCriteriaSection } from "./detail/AcCriteriaSection";
+import { WorkflowSuggestionsSection } from "./detail/WorkflowSuggestionsSection";
 import { InlineError } from "./InlineError";
 import { TriageLoadingIndicator } from "./TriageLoadingIndicator";
 import { TriageReviewPanel } from "./TriageReviewPanel";
@@ -47,15 +50,18 @@ import { BacklogFileBrowserModal } from "./BacklogFileBrowserModal";
 import { JulesDispatchDialog } from "./JulesDispatchDialog";
 import { LifecycleSummary } from "./detail/LifecycleSummary";
 import { DependenciesSection } from "./detail/DependenciesSection";
+import { IntegrationCheckSection } from "./detail/IntegrationCheckSection";
 import { PlanningSection } from "./detail/PlanningSection";
 import { ReviewingSection } from "./detail/ReviewingSection";
 import { LastReviewResultSection } from "./detail/LastReviewResultSection";
+import { useItemPullRequestActions } from "@/lib/hooks/useItemPullRequestActions";
 import { PullRequestSection } from "./detail/PullRequestSection";
 import { SourceSection } from "./detail/SourceSection";
 import { DescriptionSection } from "./detail/DescriptionSection";
 import { ActionsSection } from "./detail/ActionsSection";
 import { PlanVerdictBox } from "./PlanVerdictBox";
 import { derivePlanReviewStatus } from "@/lib/backlog/planReviewStatus";
+import { prAssociationToast } from "@/lib/backlog/prAssociationToast";
 import { resolveJulesDispatchGate } from "@/lib/backlog/julesDispatchGate";
 import { PlanArtifactsSection } from "./detail/PlanArtifactsSection";
 import { VersionControlSection } from "./detail/VersionControlSection";
@@ -144,7 +150,10 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
     archiveBacklogItem,
     unarchiveBacklogItem,
     deleteBacklogItem,
+    dismissWorkflowSuggestion,
     updateBacklogItem,
+    waiveAcceptanceCriterion,
+    associatePullRequest,
     listPipelineModes,
     lastError,
   } = useBacklogService();
@@ -273,6 +282,15 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
   const stuckItemGroup = item ? stuckItems.filter((i) => i.itemId === item.id) : [];
   const stuckSummary = summarizeStuckItemGroup(stuckItemGroup);
   const stuckItem = stuckSummary?.primary;
+  // Diagnose & Nudge from this screen. A stuck item carries its primary StuckReason so the
+  // agent gets the nudge action space; a healthy one is diagnose-only (UNSPECIFIED).
+  const { dispatchDiagnose } = useDiagnoseAction();
+  const diagnoseItemId = item?.id;
+  const handleDiagnose = useCallback(async (): Promise<string> => {
+    if (!diagnoseItemId) throw new Error("No item loaded.");
+    const resp = await dispatchDiagnose(diagnoseItemId, stuckItem?.reason ?? StuckReason.UNSPECIFIED);
+    return resp.diagnosticSessionUuid;
+  }, [dispatchDiagnose, diagnoseItemId, stuckItem?.reason]);
 
   // Version control state for the most recent work session's worktree.
   const latestWorkSession = useCurrentWorkSession(item);
@@ -795,6 +813,13 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
             break;
           }
           case "restart_session":
+            if (
+              item.status === "pr_pending" &&
+              item.linkedSessions.some((s) => !s.endedAt) &&
+              !confirm("A session is still running for this item. Stop it and start a new work session?")
+            ) {
+              break;
+            }
             await spawnSessionFromItem(item.id, { force: true });
             break;
           case "approve_plan":
@@ -915,6 +940,15 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
       if (mountedRef.current) setActionLoading(null);
     }
   }, [item, notesValue, updateBacklogItem, currentFlags]);
+
+  const handleWaiveCriterion = useCallback(
+    async (criterionIndex: number, reason: string) => {
+      if (!item) return;
+      const updated = await waiveAcceptanceCriterion(item.id, criterionIndex, reason);
+      if (updated) setItem(updated);
+    },
+    [item, waiveAcceptanceCriterion]
+  );
 
   const handleUpdateItem = useCallback(
     async (data: BacklogItemInput) => {
@@ -1300,13 +1334,8 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
       const toastKey = `${item.id}:manual_associate_pr`;
       setActionLoading("manual_associate_pr");
       try {
-        const updated = await updateBacklogItem(item.id, { ...currentFlags(), prUrl, prNumber });
-        if (!updated) {
-          const msg = lastError?.message ?? "Failed to link PR — please try again.";
-          showActionToast(msg, "error", toastKey);
-          throw new Error(msg);
-        }
-        showActionToast(`PR #${prNumber} linked — item moved to pr_pending.`, "success", toastKey);
+        const { association } = await associatePullRequest(item.id, { ...currentFlags(), prUrl, prNumber });
+        showActionToast(prAssociationToast(association, prNumber), "success", toastKey);
         await load();
       } catch (e) {
         showActionToast(getErrorMessage(e, "PR association failed."), "error", toastKey);
@@ -1315,8 +1344,14 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
         if (mountedRef.current) setActionLoading(null);
       }
     },
-    [item, updateBacklogItem, lastError, load, currentFlags, showActionToast]
+    [item, associatePullRequest, load, currentFlags, showActionToast]
   );
+
+  const itemPrActions = useItemPullRequestActions({
+    itemId: item?.id ?? "",
+    associate: handleManualAssociatePR,
+    onChanged: load,
+  });
 
   const handleGateSkip = useCallback(async () => {
     if (!item) return;
@@ -1602,14 +1637,16 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
           item={item}
           actionLoading={actionLoading}
           latestWorkSession={latestWorkSession}
-          showManualReview={showManualReview}
-          manualReviewOutcome={manualReviewOutcome}
-          manualReviewSummary={manualReviewSummary}
+          manualReview={{
+            show: showManualReview,
+            outcome: manualReviewOutcome,
+            summary: manualReviewSummary,
+            onOutcomeChange: setManualReviewOutcome,
+            onSummaryChange: setManualReviewSummary,
+            onSubmit: () => { void handleManualReviewSubmit(); },
+            onCancel: () => { setShowManualReview(false); setManualReviewSummary(""); },
+          }}
           onAction={handleAction}
-          onManualReviewOutcomeChange={setManualReviewOutcome}
-          onManualReviewSummaryChange={setManualReviewSummary}
-          onManualReviewSubmit={() => { void handleManualReviewSubmit(); }}
-          onManualReviewCancel={() => { setShowManualReview(false); setManualReviewSummary(""); }}
           terminalState={terminalState}
           julesDispatchGate={julesDispatchGate}
           onDispatchToJulesClick={(event) => {
@@ -1618,6 +1655,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
           }}
           activeWorkSessionCount={activeWorkSessionCount}
           onSendBackWithFeedback={handleSendBackWithFeedback}
+          diagnose={{ run: handleDiagnose, reasonLabel: stuckItem ? String(stuckItem.reason) : "none" }}
         />
 
         {/* ADR-005: "what's blocking this transition" gate checklist —
@@ -1627,6 +1665,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
         <GateBlockingSection item={item} />
 
         <DependenciesSection item={item} onItemClick={onItemClick} />
+        <IntegrationCheckSection item={item} onItemClick={onItemClick} />
 
         {/* Durable guidance requests scoped to this item (AC3) — same shared
             component also embedded in TriageReviewPanel and SessionDetailView.
@@ -1791,6 +1830,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
             Artifacts, so every Collapsible-wrapped section (including
             Reviewing/Pull Request, extracted in Story 3.1.2) can share one
             contiguous Radix Root. */}
+        <WorkflowSuggestionsSection item={item} onDismiss={dismissWorkflowSuggestion} />
         <CollapsibleGroup value={openSectionKeys} onValueChange={handleGroupValueChange}>
           {/* Same gates as the three Decision sections below */}
           {(item.status === "review" || item.status === "pr_pending" || !!item.gateVerdict) && (
@@ -1819,15 +1859,14 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
             <LastReviewResultSection item={item} defaultExpanded={lastReviewResultExpanded} />
           )}
 
-          {item.status === "pr_pending" && (
-            <PullRequestSection
-              item={item}
-              actionLoading={actionLoading}
-              onMarkDone={() => handleAction("mark_done")}
-              readOnly={terminalState !== null}
-              stuckReasons={stuckItemGroup.map((i) => i.reason)}
-            />
-          )}
+          <PullRequestSection
+            item={item}
+            actionLoading={actionLoading}
+            onMarkDone={() => handleAction("mark_done")}
+            readOnly={terminalState !== null}
+            stuckReasons={stuckItemGroup.map((i) => i.reason)}
+            prActions={itemPrActions}
+          />
 
           <GroupLabel>Reference</GroupLabel>
           {item.externalUrl && (
@@ -1843,7 +1882,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
 
           <DescriptionSection item={item} defaultExpanded={descriptionExpanded} />
 
-          <AcCriteriaSection item={item} defaultExpanded={acCriteriaExpanded} />
+          <AcCriteriaSection item={item} defaultExpanded={acCriteriaExpanded} onWaive={handleWaiveCriterion} />
 
           {item.planArtifactsPath && (
             <PlanArtifactsSection item={item} defaultExpanded={planArtifactsExpanded} />
@@ -1897,6 +1936,7 @@ export function BacklogItemDetail({ itemId, onClose, onItemClick }: BacklogItemD
             steeringSessionId={steeringSessionId}
             authReconnectRequired={julesConfig?.authReconnectRequired ?? false}
             getSession={getSession}
+            onRestartWork={item.status === "pr_pending" ? () => handleAction("restart_session") : undefined}
           />
 
           <WorkflowHistorySection item={item} defaultExpanded={workflowExpanded} />

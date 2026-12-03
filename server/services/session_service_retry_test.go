@@ -10,7 +10,11 @@ import (
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -18,7 +22,7 @@ import (
 // mirrors TestRestartSession_EmptyID's shape for the new RetrySession RPC.
 func TestSessionService_RetrySession_should_ReturnInvalidArgument_When_IDEmpty(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -34,7 +38,7 @@ func TestSessionService_RetrySession_should_ReturnInvalidArgument_When_IDEmpty(t
 // mirrors TestRestartSession_SessionNotFound's shape.
 func TestSessionService_RetrySession_should_ReturnNotFound_When_SessionDoesNotExist(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
@@ -52,13 +56,13 @@ func TestSessionService_RetrySession_should_ReturnNotFound_When_SessionDoesNotEx
 // generic internal error (design/ux.md Surface 4).
 func TestSessionService_RetrySession_should_ReturnFailedPrecondition_When_RetryAlreadyInFlight(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -83,19 +87,52 @@ func TestSessionService_RetrySession_should_ReturnFailedPrecondition_When_RetryA
 	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
 }
 
+func TestSessionService_RetrySession_should_ReturnFailedPrecondition_When_SessionIsArchived(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	eventBus := events.NewEventBus(100)
+	svc := NewSessionService(storage, eventBus)
+	t.Cleanup(func() { svc.Shutdown() })
+
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
+	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
+	svc.SetReviewQueuePoller(poller)
+
+	resp, err := svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
+		Title:   "retry-archived-test-session",
+		Path:    t.TempDir(),
+		Program: "true",
+	}))
+	require.NoError(t, err)
+	t.Cleanup(func() { destroyCreatedSession(t, svc, resp.Msg.Session.Id) })
+
+	inst := svc.FindLiveInstance(resp.Msg.Session.Id)
+	require.NotNil(t, inst)
+	require.True(t, inst.SetArchivedAtIfNil(time.Now()))
+
+	_, retryErr := svc.RetrySession(context.Background(), connect.NewRequest(&sessionv1.RetrySessionRequest{
+		Id: resp.Msg.Session.Id,
+	}))
+	var connectErr *connect.Error
+	require.ErrorAs(t, retryErr, &connectErr)
+	assert.Equal(t, connect.CodeFailedPrecondition, connectErr.Code())
+	assert.Contains(t, connectErr.Message(), "archived")
+}
+
 // TestSessionService_RetrySession_should_RestartImmediately_When_SessionIsPermanentlyFailed
 // covers the RPC's success path (AC6) — the three tests above only assert
 // error-mapping branches (empty ID, not-found, retry-already-in-flight), none
 // of which exercise the happy path that actually restarts a session.
 func TestSessionService_RetrySession_should_RestartImmediately_When_SessionIsPermanentlyFailed(t *testing.T) {
 	t.Parallel()
-	storage := createTestStorage(t)
+	storage := svctest.CreateTestStorage(t)
 	eventBus := events.NewEventBus(100)
 	svc := NewSessionService(storage, eventBus)
 	t.Cleanup(func() { svc.Shutdown() })
 
-	queue := session.NewReviewQueue()
-	statusMgr := session.NewInstanceStatusManager()
+	queue := queue.NewReviewQueue()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 
@@ -125,7 +162,7 @@ func TestSessionService_RetrySession_should_RestartImmediately_When_SessionIsPer
 	// (see pipelineEventuallyTimeout's doc comment in
 	// session_creation_pipeline_test.go for the same pattern/root cause).
 	wait.RequireEventually(t, func() bool {
-		return session.Status(inst.GetStatus()) == session.Active
+		return domain.Status(inst.GetStatus()) == domain.Active
 	}, 10*time.Second, 10*time.Millisecond, "session should reach Active before the test forces PermanentlyFailed")
 	// Simulate a session that has exhausted its automated retries and is
 	// sitting in the terminal give-up state RetryNow must be able to revive.

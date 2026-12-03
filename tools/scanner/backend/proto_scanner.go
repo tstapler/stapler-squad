@@ -47,6 +47,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"GetClaudeHistoryDetail":    "history:get-detail",
 	"GetClaudeHistoryMessages":  "history:get-messages",
 	"SearchClaudeHistory":       "history:search",
+	"StreamSearchClaudeHistory": "history:stream-search",
 	"GetPRInfo":                 "pr:get-info",
 	"GetPRComments":             "pr:get-comments",
 	"PostPRComment":             "pr:post-comment",
@@ -180,6 +181,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"DeletePipelineMode":          "backlog:delete-pipeline-mode",
 	"GetPipelineMode":             "backlog:get-pipeline-mode",
 	"ListPipelineModes":           "backlog:list-pipeline-modes",
+	"CreateEpicIntegrationChild":  "backlog:create-epic-integration-child",
 	"AddBacklogItemDependency":    "backlog:add-item-dependency",
 	"RemoveBacklogItemDependency": "backlog:remove-item-dependency",
 	"ListBacklogItemDependencies": "backlog:list-item-dependencies",
@@ -234,14 +236,15 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"UpsertProgramConfig": "program_config:upsert",
 	"DeleteProgramConfig": "program_config:delete",
 	// Session lifecycle RPCs
-	"ArchiveSession":          "session:archive",
-	"UnarchiveSession":        "session:unarchive",
-	"PinSession":              "session:pin",
-	"UnpinSession":            "session:unpin",
-	"HibernateSession":        "session:hibernate",
-	"ResumeHibernatedSession": "session:resume-hibernated",
-	"ResumeCrashedSession":    "session:resume-crashed",
-	"WriteToSession":          "session:write",
+	"ArchiveSession":            "session:archive",
+	"UnarchiveSession":          "session:unarchive",
+	"PinSession":                "session:pin",
+	"UnpinSession":              "session:unpin",
+	"HibernateSession":          "session:hibernate",
+	"ResumeHibernatedSession":   "session:resume-hibernated",
+	"ResumeCrashedSession":      "session:resume-crashed",
+	"WriteToSession":            "session:write",
+	"ClearTerminalStatusIfLive": "session:clear-terminal-status-if-live",
 	// Async session creation cancel/retry RPCs (async-session-creation Epic 6.3,
 	// Story 6.3.1) -- match the existing "// +api: session:cancel-creation" /
 	// "// +api: session:retry-creation" markers in session_service.go verbatim,
@@ -253,6 +256,24 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// "session:save-bundle" markers in session_bundle_service.go verbatim.
 	"ExportSessionBundle": "session:export-bundle",
 	"SaveSessionBundle":   "session:save-bundle",
+	// Session PR set RPCs: match the "// +api: session:*-pr" markers in
+	// session_service_pr_refs.go verbatim.
+	"PinSessionPullRequest":      "session:pin-pr",
+	"DetachSessionPullRequest":   "session:detach-pr",
+	"AttachSessionPullRequest":   "session:attach-pr",
+	"AskSessionToFixPullRequest": "session:ask-to-fix-pr",
+	"DetachItemPullRequest":      "session:detach-item-pr",
+	"RefreshSessionPullRequests": "session:refresh-prs",
+	// Registry files predate these entries and carry the method name as their
+	// feature ID; mapping to the same string keeps those IDs stable.
+	"ListSessionArtifacts":      "ListSessionArtifacts",
+	"RescanSessionArtifacts":    "RescanSessionArtifacts",
+	"SearchSessionArtifacts":    "SearchSessionArtifacts",
+	"FindSessionsByPullRequest": "FindSessionsByPullRequest",
+	"GetTCCEnrichmentStatus":    "GetTCCEnrichmentStatus",
+	"ContinueTCCEnrichment":     "ContinueTCCEnrichment",
+	"WaiveAcceptanceCriterion":  "WaiveAcceptanceCriterion",
+	"ListAcAuditEvents":         "ListAcAuditEvents",
 	// Shell RPCs
 	"SpawnShell":   "shell:spawn",
 	"DeleteShell":  "shell:delete",
@@ -314,7 +335,8 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"GetConfigFileRules":    "rules:get-config-file",
 	"SaveRulesToConfigFile": "rules:save-to-config-file",
 	// Backlog item lifecycle RPCs
-	"DeleteBacklogItem": "backlog:delete-item",
+	"DeleteBacklogItem":         "backlog:delete-item",
+	"DismissWorkflowSuggestion": "backlog:dismiss-workflow-suggestion",
 	// Backlog real-time streaming RPC (backlog-event-driven-updates Epic 1.1/3.1)
 	"WatchBacklogItems": "backlog:watch",
 	// Import external session RPCs (ImportService in import.proto)
@@ -333,7 +355,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// remote.proto was omitted from registry-generate-backend's explicit proto
 	// enumeration until this mapping was added (ssh-remote-workspaces Phase 6
 	// Epic 6.3, Story 6.3.1) -- these RPCs' // +api: markers in
-	// remote_service.go already used these exact kebab-case ids, so the ids
+	// remote/remote_service.go already used these exact kebab-case ids, so the ids
 	// here must match verbatim or ScanProto's method-name fallback would
 	// produce a second, non-marker-matching id and file.
 	"TestRemoteConnection":   "remote:test-connection",
@@ -358,7 +380,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// remote.proto/headless.proto above, caught by TestMethodToIDCompleteness's
 	// glob. Wired fully (map entry + Makefile enumeration) like remote.proto,
 	// not left as a followup like headless.proto, since it was cheap here.
-	// Tagging-classifier RPCs (tagging_classifier_service.go).
+	// Tagging-classifier RPCs (session_service_escape_tagging.go delegates to taggingrules).
 	"GetTaggingClassifierConfig":    "tagging-classifier:get-config",
 	"UpdateTaggingClassifierConfig": "tagging-classifier:update-config",
 	"GetBackgroundModels":           "background-models:get",
@@ -372,7 +394,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// LivenessDefinition CRUD RPCs (Epic 1.3 of backlog-custom-workflow-stages)
 	// -- pre-existing collateral debt found by TestMethodToIDCompleteness
 	// while wiring Epic 2.7's own methodToID entries below: these markers
-	// (server/services/backlog_service_liveness.go) existed since Epic 1.3
+	// (now server/services/backlogsvc/workflowcfg/liveness.go) existed since Epic 1.3
 	// but were never added here, so ScanProto's method-name fallback had
 	// been producing flat, non-marker-matching files (CreateLivenessDefinition.json
 	// etc.) instead of docs/registry/features/backend/backlog/*.json --
@@ -384,36 +406,42 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListLivenessDefinitions":  "backlog:list-liveness-definitions",
 	// Stage/StageTransition/TransitionGate CRUD RPCs (Epic 2.7 of
 	// backlog-custom-workflow-stages) -- must match the "// +api:
-	// backlog:*" markers in server/services/backlog_service_stages.go and
-	// backlog_service_transitions.go verbatim, or ScanProto's method-name
+	// backlog:*" markers in server/services/backlogsvc/workflowcfg/stages.go and
+	// transitions.go verbatim, or ScanProto's method-name
 	// fallback produces a second, non-marker-matching id and file (see the
 	// SearchGitHubRepos comment above for the failure mode).
-	"CreateStage":           "backlog:create-stage",
-	"UpdateStage":           "backlog:update-stage",
-	"DeleteStage":           "backlog:delete-stage",
-	"GetStage":              "backlog:get-stage",
-	"ListStages":            "backlog:list-stages",
-	"CreateStageTransition": "backlog:create-stage-transition",
-	"UpdateStageTransition": "backlog:update-stage-transition",
-	"DeleteStageTransition": "backlog:delete-stage-transition",
-	"GetStageTransition":    "backlog:get-stage-transition",
-	"ListStageTransitions":  "backlog:list-stage-transitions",
-	"CreateTransitionGate":  "backlog:create-transition-gate",
-	"UpdateTransitionGate":  "backlog:update-transition-gate",
-	"DeleteTransitionGate":  "backlog:delete-transition-gate",
-	"GetTransitionGate":     "backlog:get-transition-gate",
-	"ListTransitionGates":   "backlog:list-transition-gates",
-	"RecordGateApproval":    "backlog:record-gate-approval",
-	"GetPendingGates":       "backlog:get-pending-gates",
+	"CreateStage":            "backlog:create-stage",
+	"UpdateStage":            "backlog:update-stage",
+	"DeleteStage":            "backlog:delete-stage",
+	"GetStage":               "backlog:get-stage",
+	"ListStages":             "backlog:list-stages",
+	"CreateStageTransition":  "backlog:create-stage-transition",
+	"UpdateStageTransition":  "backlog:update-stage-transition",
+	"DeleteStageTransition":  "backlog:delete-stage-transition",
+	"GetStageTransition":     "backlog:get-stage-transition",
+	"ListStageTransitions":   "backlog:list-stage-transitions",
+	"GetFlowSummary":         "backlog:get-flow-summary",
+	"ListDeadlockCandidates": "backlog:list-deadlock-candidates",
+	"ListThrashEpisodes":     "backlog:list-thrash-episodes",
+	"GetItemFlowTimeline":    "backlog:get-item-flow-timeline",
+	"CompareFlowWindows":     "backlog:compare-flow-windows",
+	"ListFlowDrilldown":      "backlog:list-flow-drilldown",
+	"CreateTransitionGate":   "backlog:create-transition-gate",
+	"UpdateTransitionGate":   "backlog:update-transition-gate",
+	"DeleteTransitionGate":   "backlog:delete-transition-gate",
+	"GetTransitionGate":      "backlog:get-transition-gate",
+	"ListTransitionGates":    "backlog:list-transition-gates",
+	"RecordGateApproval":     "backlog:record-gate-approval",
+	"GetPendingGates":        "backlog:get-pending-gates",
 	// Tmux client/server version mismatch RPCs (session.proto) -- pre-existing
 	// collateral debt found by TestMethodToIDCompleteness: must match the
-	// "// +api: tmux:*" markers in server/services/tmux_version_status_service.go
+	// "// +api: tmux:*" markers in server/services/tmuxadmin/service.go
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"GetTmuxVersionStatus": "tmux:version-status",
 	"RestartTmuxServer":    "tmux:restart-server",
 	// Durable guidance-request RPCs (GuidanceRequestService in
 	// guidance_request.proto, #809) -- must match the "// +api:
-	// guidance-request:*" markers in server/services/guidance_request_service.go
+	// guidance-request:*" markers in server/services/guidance/guidance_request_service.go
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"CreateGuidanceRequest":          "guidance-request:create",
 	"AnswerGuidanceRequest":          "guidance-request:answer",
@@ -421,7 +449,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListGuidanceRequests":           "guidance-request:list",
 	"ListAllPendingGuidanceRequests": "guidance-request:list-all-pending",
 	// WakeTriggerService (wake_trigger.proto): must match the "// +api:
-	// wake-trigger:*" markers in server/services/wake_trigger_service.go.
+	// wake-trigger:*" markers in server/services/wakerpc/wake_trigger_service.go.
 	"ListWakeTriggers":       "wake-trigger:list",
 	"CancelWakeTrigger":      "wake-trigger:cancel",
 	"CreateOperatorReminder": "wake-trigger:remind",
@@ -433,7 +461,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"DismissFinding": "DismissFinding",
 	// Diagnose & Nudge RPCs (DiagnosticService in diagnose.proto, backlog item
 	// 68964304) -- must match the "// +api: session:diagnose-*" markers in
-	// server/services/diagnostic_service.go verbatim, same failure mode as
+	// server/services/diagnosesvc/diagnostic_service.go verbatim, same failure mode as
 	// the SearchGitHubRepos comment above.
 	"AssembleDiagnosticBundle": "session:diagnose-assemble-bundle",
 	"DispatchDiagnose":         "session:diagnose-dispatch",

@@ -39,6 +39,50 @@ const ProgramGemini = "gemini"
 const defaultAttachCols = 220
 const defaultAttachRows = 50
 
+// StartDirArg escapes dir for tmux's -c, which expands formats such as #{HOME}.
+func StartDirArg(dir string) string { return strings.ReplaceAll(dir, "#", "##") }
+
+// sizedNewSessionArgs builds "new-session ... command ; resize-window ; set-option -u window-size".
+// Version-specific: tmux 3.4 sizes a new window from another attached client (possibly 10x6),
+// ignoring -x/-y, and the reflow on the first wide attach can erase early output. 3.6a honors
+// -x/-y. On 3.4 a program can still read the old size if it starts before the resize reaches it.
+// A failure after new-session leaves the session running command (see isDuplicateSession).
+func sizedNewSessionArgs(session, workDir string, flags []string, command ...string) []string {
+	cols, rows := strconv.Itoa(defaultAttachCols), strconv.Itoa(defaultAttachRows)
+	args := append([]string{"new-session", "-d", "-s", session, "-x", cols, "-y", rows}, flags...)
+	args = append(append(args, "-c", StartDirArg(workDir)), command...)
+	return append(args,
+		";", "resize-window", "-t", session, "-x", cols, "-y", rows,
+		";", "set-option", "-w", "-t", session, "-u", "window-size")
+}
+
+// sessionKnownAbsent runs a has-session command and reports true only when tmux positively says
+// there is no such session. A timeout or any other failure is unknown, never "absent".
+func sessionKnownAbsent(e executor.Executor, hasSession *exec.Cmd) bool {
+	out, err := e.CombinedOutput(hasSession)
+	return err != nil && (strings.Contains(string(out), "can't find session") || serverNotRunning(out))
+}
+
+// isDuplicateSession reports that new-session refused the name, so the session is not ours to kill.
+func isDuplicateSession(stderr string) bool {
+	return strings.Contains(stderr, "duplicate session")
+}
+
+// runCapturingStderr runs cmd with stderr in a scratch file, not a pipe: "new-session -d" forks a
+// server that inherits the fds, so a buffer capture would wait forever for EOF.
+func runCapturingStderr(cmd *exec.Cmd, run func() error) (string, error) {
+	file, tmpErr := os.CreateTemp("", "tmux-new-session-stderr-*")
+	if tmpErr != nil {
+		return "", run()
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	cmd.Stderr = file
+	err := run()
+	data, _ := os.ReadFile(file.Name())
+	return strings.TrimSpace(string(data)), err
+}
+
 // TmuxSession represents a managed tmux session
 type TmuxSession struct {
 	// Initialized by NewTmuxSession
@@ -371,10 +415,17 @@ func ToStaplerSquadTmuxName(str string) string {
 
 func toStaplerSquadTmuxNameWithPrefix(str string, prefix string) string {
 	str = whiteSpaceRegex.ReplaceAllString(str, "")
-	str = strings.ReplaceAll(str, ".", "_") // tmux replaces all . with _
-	str = strings.ReplaceAll(str, ":", "_") // colons are special in tmux (session:window.pane)
+	str = SafeSessionName(str) // one "_" each, before the next pass collapses runs
 	str = nonSafeTmuxNameChar.ReplaceAllString(str, "_")
-	return fmt.Sprintf("%s%s", prefix, str)
+	return SafeSessionName(prefix) + str
+}
+
+var tmuxTargetSyntax = strings.NewReplacer(".", "_", ":", "_")
+
+// SafeSessionName replaces "." and ":", which tmux either renames (3.4, 3.6a) or keeps but
+// cannot target (3.8), so the name asked for is the name later commands can address.
+func SafeSessionName(name string) string {
+	return tmuxTargetSyntax.Replace(name)
 }
 
 // SessionName is a sanitized tmux session identifier — the only string form that is
@@ -450,7 +501,7 @@ func (t *TmuxSession) ResetExitOnce() {
 	t.controlModeSubMu.Lock()
 	t.controlModeRefCount = 0
 	t.controlModeCmd = nil
-	t.controlModeRemoteProc = nil
+	t.dropRemoteProcLocked()
 	t.controlModeExited = false
 	t.controlModeSubMu.Unlock()
 }
@@ -503,6 +554,20 @@ func ListAllSessions(serverSocket string) (map[string]bool, error) {
 	return sessions, nil
 }
 
+// FormatSep separates fields in tmux -F formats whose output we parse. Never use a
+// tab: tmux 3.8 prints it as "_" when no UTF-8 locale is set (the launchd service has
+// none), silently fusing fields. '|' is printable ASCII and cannot occur in a session
+// name (see nonSafeTmuxNameChar), so splitting on it is unambiguous.
+const FormatSep = "|"
+
+// UTF8Env returns env with a UTF-8 LC_ALL appended so tmux does not mangle
+// control characters in its output when the process has no locale. Only the exec
+// path is affected (control-mode replies are not locale-filtered); callers must
+// still use FormatSep rather than rely on it. C.UTF-8 was verified on macOS tmux 3.8.
+func UTF8Env(env []string) []string {
+	return append(env, "LC_ALL=C.UTF-8")
+}
+
 // PaneDeadStatus reports whether a pane's wrapped program has exited
 // (remain-on-exit placeholder), and its exit code/signal when it has.
 type PaneDeadStatus struct {
@@ -515,12 +580,12 @@ type PaneDeadStatus struct {
 // serverSocket in a single tmux invocation, keyed by session name. Intended
 // for bulk health checks (SessionHealthChecker) that would otherwise issue
 // one `display-message` subprocess call per session per tick -- see
-// session/health.go's checkInstances, which groups instances by socket and
+// session/autonomous/health.go's checkInstances, which groups instances by socket and
 // calls this once per socket per tick instead of once per session.
 // Returns ErrServerDown when the tmux server is not running.
 func BatchPaneDeadStatus(serverSocket string) (map[string]PaneDeadStatus, error) {
 	args := prependSocket(serverSocket, []string{"list-panes", "-a", "-F",
-		"#{session_name}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}"})
+		"#{session_name}" + FormatSep + "#{pane_dead}" + FormatSep + "#{pane_dead_status}" + FormatSep + "#{pane_dead_signal}"})
 	listCtx, listCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer listCancel()
 	out, err := runGated(listCtx, serverSocket, func() ([]byte, error) {
@@ -537,15 +602,23 @@ func BatchPaneDeadStatus(serverSocket string) (map[string]PaneDeadStatus, error)
 		return nil, fmt.Errorf("BatchPaneDeadStatus: %w", err)
 	}
 
+	return parsePaneDeadStatuses(string(out)), nil
+}
+
+// parsePaneDeadStatuses parses BatchPaneDeadStatus's list-panes output, keyed by session name.
+func parsePaneDeadStatuses(out string) map[string]PaneDeadStatus {
 	statuses := make(map[string]PaneDeadStatus)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if line == "" {
 			continue
 		}
-		fields := strings.SplitN(line, "\t", 4)
-		if len(fields) != 4 {
+		// Split from the right so a name containing the separator stays intact.
+		fields := strings.Split(line, FormatSep)
+		if len(fields) < 4 {
 			continue
 		}
+		n := len(fields)
+		fields = []string{strings.Join(fields[:n-3], FormatSep), fields[n-3], fields[n-2], fields[n-1]}
 		name := fields[0]
 		dead := fields[1] == "1"
 		// A session's window can have multiple panes; a session counts as
@@ -563,7 +636,7 @@ func BatchPaneDeadStatus(serverSocket string) (map[string]PaneDeadStatus, error)
 		}
 		statuses[name] = status
 	}
-	return statuses, nil
+	return statuses
 }
 
 // checkServerNotRunning runs tmux list-sessions directly (bypassing any circuit breaker)
@@ -621,7 +694,7 @@ func (s Socket) String() string { return string(s) }
 // caller intentionally targeting a specific server, is always honored). An empty
 // socket -- historically "the real shared default socket" everywhere in this
 // package, including in code that enumerates or kills ALL sessions on it
-// (ReconcileOrphanedTmuxSessions, batchPaneActivity, health checks) -- resolves to
+// (ReconcileOrphanedTmuxSessions, BatchWindowActivity, health checks) -- resolves to
 // a per-process isolated socket inside a `go test` binary instead.
 //
 // Before this existed, "empty string" meant the real default socket unconditionally,
@@ -656,11 +729,19 @@ const maxEnvSocketLen = 64
 
 var envSocketPattern = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._-]*$`)
 
-// ValidateEnvSocket reports whether name is usable as a tmux -L socket name:
+// ValidateSocketName reports whether name is usable as a tmux -L socket name:
 // 1-64 chars of [A-Za-z0-9._-], not starting with "-", and not "." or ".." (never a path or a flag).
-func ValidateEnvSocket(name string) error {
+func ValidateSocketName(name string) error {
 	if len(name) == 0 || len(name) > maxEnvSocketLen || !envSocketPattern.MatchString(name) || name == "." || name == ".." {
-		return fmt.Errorf("invalid %s %q: want 1-%d chars of [A-Za-z0-9._-]", EnvSocketVar, name, maxEnvSocketLen)
+		return fmt.Errorf("invalid tmux socket name %q: want 1-%d chars of [A-Za-z0-9._-]", name, maxEnvSocketLen)
+	}
+	return nil
+}
+
+// ValidateEnvSocket is ValidateSocketName for the value of EnvSocketVar.
+func ValidateEnvSocket(name string) error {
+	if err := ValidateSocketName(name); err != nil {
+		return fmt.Errorf("%s: %w", EnvSocketVar, err)
 	}
 	return nil
 }
@@ -1467,45 +1548,40 @@ func (t *TmuxSession) filterStatusLine(content string) string {
 
 // detectPromptInContent checks if the given content contains a prompt from the configured program
 func (t *TmuxSession) detectPromptInContent(content string) bool {
-	switch t.programKind {
+	return DetectPromptInContent(t.programKind, content)
+}
+
+// DetectPromptInContent reports whether content contains an approval prompt for kind.
+func DetectPromptInContent(kind ProgramKind, content string) bool {
+	switch kind {
 	case KindClaude:
-		// Claude Code approval dialogs have a distinctive pattern:
-		// An arrow selector (❯) followed by numbered options (1., 2., 3.)
-		// This is more reliable than checking for specific text that might change.
-		//
-		// Example:
-		// ❯ 1. Yes
-		//   2. Yes, allow all edits during this session (shift+tab)
-		//   3. No, and tell Claude what to do differently (esc)
-
-		// Check for the arrow selector with numbered option pattern
-		// Look for: arrow (❯) followed by number and period (1., 2., etc.) on subsequent lines
-		if strings.Contains(content, "❯") {
-			// If we have the arrow, check for numbered options nearby
-			// Split into lines and look for the pattern
-			lines := strings.Split(content, "\n")
-			for i, line := range lines {
-				if strings.Contains(line, "❯") {
-					// Found the arrow, check next few lines for numbered options
-					for j := i; j < i+5 && j < len(lines); j++ {
-						trimmed := strings.TrimSpace(lines[j])
-						// Check for numbered options (1., 2., 3., etc.)
-						if len(trimmed) > 0 && (trimmed[0] >= '1' && trimmed[0] <= '9') &&
-							len(trimmed) > 1 && trimmed[1] == '.' {
-							return true
-						}
-					}
-				}
-			}
-		}
-
-		// Fallback: Check for legacy patterns in case the UI changes
-		return strings.Contains(content, "No, and tell Claude what to do differently") ||
+		return hasClaudeApprovalOptions(content) ||
+			strings.Contains(content, "No, and tell Claude what to do differently") ||
 			strings.Contains(content, "Yes, allow all edits during this session")
 	case KindAider:
 		return strings.Contains(content, "(Y)es/(N)o/(D)on't ask again")
 	case KindGemini:
 		return strings.Contains(content, "Yes, allow once")
+	}
+	return false
+}
+
+func hasClaudeApprovalOptions(content string) bool {
+	if !strings.Contains(content, "❯") {
+		return false
+	}
+	lines := strings.Split(content, "\n")
+	for i, line := range lines {
+		if !strings.Contains(line, "❯") {
+			continue
+		}
+		// Numbered choices within five lines of the selector identify an approval dialog.
+		for _, option := range lines[i:min(i+5, len(lines))] {
+			trimmed := strings.TrimSpace(option)
+			if len(trimmed) > 1 && trimmed[0] >= '1' && trimmed[0] <= '9' && trimmed[1] == '.' {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -1942,7 +2018,7 @@ func (t *TmuxSession) SetDetachedSize(width, height int) error {
 // ([1, 65535]) before the narrowing int->uint16 conversion, so an
 // out-of-range or negative value can't silently wrap around into a bogus
 // terminal size. Exported so session/instance_tmux.go and
-// session/native_process_manager.go (which build pty.Winsize themselves,
+// session/procbackend/native_process_manager.go (which build pty.Winsize themselves,
 // outside this package) share one implementation instead of duplicating it.
 func ClampWinsizeDim(v int) uint16 {
 	switch {
@@ -2331,76 +2407,41 @@ func (t *TmuxSession) DoesSessionExistNoCache() bool {
 	return v.(bool)
 }
 
-// RefreshClient sends a refresh signal to the tmux client,
-// forcing the process running inside to redraw at current dimensions.
-// This is critical after resizing to update cursor positions and line wrapping.
+// RefreshClient forces the process running inside the pane to redraw at the
+// current dimensions, by sending SIGWINCH to the pane's PID.
+//
+// It deliberately does not call "refresh-client -t <session>": -t names a
+// *client* (tmux matches it against client names/ttys only, cmd_find_client in
+// cmd-find.c, unchanged 3.4 -> 3.8), so a session name always fails with
+// "can't find client", over control mode and as a subprocess alike.
 func (t *TmuxSession) RefreshClient() error {
-	// CM path: send refresh-client over the existing control mode connection.
-	if t.cmEnabledForBackground() {
-		ctx, cancel := cmCtx()
-		defer cancel()
-		if _, cmErr := t.sendCMCommand(ctx, "refresh-client", "-t", t.sanitizedName); cmErr == nil {
-			return nil
-		}
-		// Fall through to subprocess path if CM fails (open question: refresh-client
-		// targeting the CM connection itself may behave differently).
-		log.Debug("RefreshClient CM path failed, falling back to subprocess", "session", t.sanitizedName)
-	}
-
-	// Methods 1/2 below both go through t.cmdExec, which is always local
-	// (see buildTmuxCommandContext's doc comment) -- there is no
-	// commandRunner()-routed equivalent of the circuit-breaker-gated
-	// *exec.Cmd path t.cmdExec.Run/Output require. For a remote session that
-	// already reached here (i.e. the CM path above either wasn't available
-	// or failed), Method 1 would run "refresh-client" against the LOCAL
-	// tmux server -- a no-op at best -- and Method 2 would compound it by
-	// resolving a LOCAL pane PID and sending kill -WINCH for that PID via
-	// t.commandRunner() (which IS remote), targeting a PID on the wrong
-	// host entirely. Refusing outright is strictly safer than silently
-	// doing either: previously-accepted as a known gap "to resolve when
-	// Phase 4 actually wires RefreshClient into a live remote session" (see
-	// git blame) -- ssh-remote-workspaces Phase 4 Epic 4.4 is that phase;
-	// the CM path above is the actual fix (tmux resize-window/refresh-client
-	// travel over the SSH-backed control-mode connection once
-	// startRemoteControlMode is running), so this refusal is the fallback's
-	// fallback, only reached if CM itself is down.
+	// display-message below goes through t.cmdExec, which is always local
+	// (see buildTmuxCommandContext's doc comment), and the kill goes through
+	// t.commandRunner(); for a remote session that would resolve a LOCAL pane
+	// PID and signal it on the REMOTE host. Refuse instead.
 	if t.commandRunner().IsRemote() {
-		return fmt.Errorf("refresh-client: control mode unavailable for remote session %q and there is no local-subprocess fallback for a remote host", t.sanitizedName)
+		return fmt.Errorf("refresh-client: no remote implementation for session %q (display-message/kill would target the wrong host)", t.sanitizedName)
 	}
 
-	// Method 1: Use refresh-client command (preferred)
-	cmd := t.buildTmuxCommand("refresh-client", "-t", t.sanitizedName)
-	refreshErr := runGatedErr(context.Background(), t.serverSocket, func() error {
-		return t.cmdExec.Run(cmd)
+	cmd := t.buildTmuxCommand("display-message", "-p", "-t", t.sanitizedName, "#{pane_pid}")
+	output, err := runGated(context.Background(), t.serverSocket, func() ([]byte, error) {
+		return t.cmdExec.Output(cmd)
 	})
-	if err := refreshErr; err != nil {
-		log.Warn("refresh-client failed, trying alternative", "session", t.sanitizedName, "err", err)
-
-		// Method 2: Send SIGWINCH via kill command
-		cmd = t.buildTmuxCommand("display-message", "-p", "-t", t.sanitizedName, "#{pane_pid}")
-		output, err := runGated(context.Background(), t.serverSocket, func() ([]byte, error) {
-			return t.cmdExec.Output(cmd)
-		})
-		if err != nil {
-			return fmt.Errorf("failed to get pane PID: %w", err)
-		}
-
-		panePID := strings.TrimSpace(string(output))
-		winchCtx, winchCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer winchCancel()
-		// Deliberately NOT wrapped via wrapRemoteCommand: "kill" never reads
-		// $TERM or $TMUX, so the wrapper closes no pitfall here (unlike the
-		// real tmux invocations in listSessionsRaw/EnsureRemoteSession) --
-		// wrapping it would be mechanical over-application of "every
-		// commandRunner() call gets wrapped" rather than "every tmux call
-		// gets wrapped". t.commandRunner() is LocalRunner{} on this path
-		// (the IsRemote() guard above already returned for a remote one),
-		// so this always targets the same host panePID was resolved on.
-		if _, err := t.commandRunner().Run(winchCtx, "", "kill", "-WINCH", panePID); err != nil {
-			return fmt.Errorf("failed to send SIGWINCH: %w", err)
-		}
+	if err != nil {
+		return fmt.Errorf("failed to get pane PID: %w", err)
 	}
 
+	panePID := strings.TrimSpace(string(output))
+	winchCtx, winchCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer winchCancel()
+	// Deliberately NOT wrapped via wrapRemoteCommand: "kill" never reads
+	// $TERM or $TMUX, so the wrapper closes no pitfall here. t.commandRunner()
+	// is LocalRunner{} on this path (the IsRemote() guard above already
+	// returned for a remote one), so this targets the host panePID was
+	// resolved on.
+	if _, err := t.commandRunner().Run(winchCtx, "", "kill", "-WINCH", panePID); err != nil {
+		return fmt.Errorf("failed to send SIGWINCH: %w", err)
+	}
 	return nil
 }
 
@@ -2461,7 +2502,7 @@ func (t *TmuxSession) CapturePaneContent() (string, error) {
 // rather than only giving up on waiting for a free gate slot. Added for the
 // SessionDriver polling path (session.PreviewContext), whose stop channel
 // needs to interrupt a capture-pane call already in flight, not just abandon
-// the wait for one — see session/session_driver.go's stop/join mechanism.
+// the wait for one — see session/driver/session_driver.go's stop/join mechanism.
 func (t *TmuxSession) CapturePaneContentContext(ctx context.Context) (string, error) {
 	// Short-circuit on a session already known gone via the cached/coalesced
 	// DoesSessionExist() check, instead of forking capture-pane and letting it
@@ -2565,27 +2606,20 @@ func (t *TmuxSession) CapturePaneContentRawPriority(ctx context.Context) (string
 	})
 	if err != nil {
 		log.Warn("failed to capture raw pane content for session (fast lane)", t.capturePaneFailureLogArgs(err)...)
-		return "", fmt.Errorf("error capturing raw pane content for session '%s': %v", t.sanitizedName, err)
+		return "", fmt.Errorf("error capturing raw pane content for session '%s': %w", t.sanitizedName, err)
 	}
 	return sanitizeUTF8String(output), nil
 }
 
-// RefreshClientPriority mirrors RefreshClient's Method 1 subprocess path but
-// routes through the resync exec-gate fast lane (runGatedFastLane) instead of
-// the default pool (Epic 4.2). Unlike RefreshClient, it does not attempt the
-// control-mode path or the SIGWINCH fallback (Method 2) — resync's priority
-// caller wants a bounded, fast-lane-only refresh, not the full fallback
-// chain.
-//
-// ctx is caller-supplied — see CapturePaneContentRawPriority's doc comment:
-// handleCurrentPaneRequest calls this up to 3 times per resync, and all 3
-// must share one overall deadline rather than each getting its own fresh
-// ResyncFastLaneTimeout allowance.
-func (t *TmuxSession) RefreshClientPriority(ctx context.Context) error {
-	return runFastLaneSubprocessErr(ctx, t.serverSocket, func(ctx context.Context) error {
-		cmd := t.buildTmuxCommandContext(ctx, "refresh-client", "-t", t.sanitizedName)
-		return t.cmdExec.Run(cmd)
-	})
+// RefreshClientPriority is the resync fast lane's refresh step. It spawns
+// nothing: the previous body ran "refresh-client -t <session>", which tmux
+// always rejects with "can't find client" (-t takes a client, not a session;
+// see RefreshClient), so each call cost a failed fork plus a Warn log and
+// refreshed nothing. Returning nil keeps the observable behaviour (no redraw
+// signal is sent on this lane) without the fork. ctx is unused; the signature
+// stays so the resync caller's shared-deadline plumbing is unchanged.
+func (t *TmuxSession) RefreshClientPriority(_ context.Context) error {
+	return nil
 }
 
 // CapturePaneContentRaw captures the pane content with ANSI codes preserved and WITHOUT joining wrapped lines.
@@ -2613,7 +2647,7 @@ func (t *TmuxSession) CapturePaneContentRaw() (string, error) {
 		recordFailure(time.Now())
 		t.invalidateExistsCache()
 		log.Warn("failed to capture raw pane content for session", "session", t.sanitizedName, "err", err)
-		return "", fmt.Errorf("error capturing raw pane content: %v", err)
+		return "", fmt.Errorf("error capturing raw pane content: %w", err)
 	}
 	return sanitizeUTF8String(output), nil
 }
@@ -3047,7 +3081,7 @@ func (t *TmuxSession) ExitStatus() (code int, signal string, ok bool) {
 		ctx, cancel := cmCtx()
 		defer cancel()
 		body, cmErr := t.sendCMCommand(ctx,
-			"display-message", "-p", "-t", t.sanitizedName, "'#{pane_dead_status}\t#{pane_dead_signal}'")
+			"display-message", "-p", "-t", t.sanitizedName, "'#{pane_dead_status}"+FormatSep+"#{pane_dead_signal}'")
 		if cmErr == nil {
 			if parsedCode, parsedSignal, parsedOK := parseExitStatus(body); parsedOK {
 				return parsedCode, parsedSignal, true
@@ -3057,7 +3091,7 @@ func (t *TmuxSession) ExitStatus() (code int, signal string, ok bool) {
 		}
 	}
 	cmd := t.buildTmuxCommand("display-message", "-p", "-t", t.sanitizedName,
-		"#{pane_dead_status}\t#{pane_dead_signal}")
+		"#{pane_dead_status}"+FormatSep+"#{pane_dead_signal}")
 	output, err := runGated(context.Background(), t.serverSocket, func() ([]byte, error) {
 		return t.cmdExec.Output(cmd)
 	})
@@ -3067,11 +3101,11 @@ func (t *TmuxSession) ExitStatus() (code int, signal string, ok bool) {
 	return parseExitStatus(string(output))
 }
 
-// parseExitStatus parses the "<status>\t<signal>" body produced by
-// `display-message -p '#{pane_dead_status}\t#{pane_dead_signal}'`, whether it
+// parseExitStatus parses the "<status>|<signal>" body produced by
+// `display-message -p '#{pane_dead_status}|#{pane_dead_signal}'`, whether it
 // arrived via a CM command reply or raw subprocess output.
 func parseExitStatus(raw string) (code int, signal string, ok bool) {
-	parts := strings.SplitN(strings.TrimRight(raw, "\n"), "\t", 2)
+	parts := strings.SplitN(strings.TrimRight(raw, "\n"), FormatSep, 2)
 	statusStr := strings.TrimSpace(parts[0])
 	if statusStr == "" {
 		// Empty means the pane is still alive (or the format variables aren't

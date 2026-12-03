@@ -6,13 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
 )
 
 // RegisterRoutes registers all /auth/* endpoints on mux.
@@ -20,8 +20,8 @@ import (
 // know which server issued the cert (e.g. "myhost.local").
 // remotePort is the HTTPS port used when building invite URLs.
 //
-// With RequireLocalAuth, /auth/status stops treating loopback RemoteAddr as
-// proof of identity (see status).
+// With RequireLocalAuth, /auth/status reports auth as required to every caller
+// (see openToCaller).
 func RegisterRoutes(mux *http.ServeMux, waHandler *Handler, sessions *SessionManager, store *CredentialStore, setup *SetupManager, invites *InviteManager, tlsCAPath, primaryDomain string, remotePort int, opts ...RouteOption) {
 	h := &httpHandlers{
 		wa:            waHandler,
@@ -32,6 +32,7 @@ func RegisterRoutes(mux *http.ServeMux, waHandler *Handler, sessions *SessionMan
 		caPath:        tlsCAPath,
 		primaryDomain: primaryDomain,
 		remotePort:    remotePort,
+		listener:      DefaultListenerResolver,
 	}
 	for _, o := range opts {
 		o(h)
@@ -60,65 +61,91 @@ type httpHandlers struct {
 	caPath        string
 	primaryDomain string
 	remotePort    int
-	// requireLocalAuth disables the loopback-RemoteAddr shortcut in status.
+	// requireLocalAuth makes status report the real auth state on every listener, local included.
 	requireLocalAuth bool
+	listener         ListenerResolver
+	headerHint       string
+	// isTrustedProxyHost feeds the Secure decision for cookies set or cleared
+	// on requests that are not stamped remote.
+	isTrustedProxyHost func(string) bool
+	metrics            *authMetrics
 }
 
 // RouteOption customizes RegisterRoutes.
 type RouteOption func(*httpHandlers)
 
-// RequireLocalAuth makes /auth/status report the real auth state to loopback
-// callers too.
+// RequireLocalAuth makes /auth/status report the real auth state on the local
+// listener too, instead of treating every caller it admits as authenticated.
 func RequireLocalAuth(on bool) RouteOption {
 	return func(h *httpHandlers) { h.requireLocalAuth = on }
 }
 
-// IsLocalhostRequest returns true when the request originates from the loopback
-// interface (127.0.0.1 or ::1). Auth is not required for local access. Exported
-// so main.go's loopback-only manual redetect-hostnames endpoint (Task 4.2.2a)
-// can reuse the same check rather than duplicating it.
+// IsLocalhostRequest reports whether the caller is on this machine: a loopback socket
+// peer whose forwarding headers, if any, name this machine. Exported for main.go's
+// manual redetect-hostnames endpoint.
 func IsLocalhostRequest(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
+	return middleware.PeerIsLoopback(r.RemoteAddr) && middleware.ForwardedClientIsThisHost(r.Header)
+}
+
+// openToCaller reports whether status may say no login is needed, which follows what the
+// serving listener enforces. Without require_local_auth the local listener serves every
+// caller it admits, proxied ones included; the remote listener serves none of them.
+func (h *httpHandlers) openToCaller(r *http.Request) bool {
+	if h.requireLocalAuth {
+		return false
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	listener := ListenerUnknown
+	if h.listener != nil {
+		listener = h.listener(r)
+	}
+	switch listener {
+	case ListenerLocal:
+		return middleware.PeerIsLoopback(r.RemoteAddr)
+	case ListenerRemote:
+		return false
+	default:
+		return IsLocalhostRequest(r)
+	}
 }
 
 // status returns the current auth configuration state.
 // Used by the frontend to decide what to show (setup page, login, or nothing).
-// Requests from localhost always get auth_enabled=false so the local UI never
-// requires a passkey — only remote (HTTPS) clients need to authenticate.
+// Callers of an open listener get auth_enabled=false, so the local UI never
+// requires a passkey (see openToCaller).
 func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 
-	// Local clients bypass auth entirely.
-	if IsLocalhostRequest(r) && !h.requireLocalAuth {
-		jsonResponse(w, map[string]interface{}{
-			"auth_enabled":    false,
-			"has_credentials": h.store.HasCredentials(),
-			"authenticated":   true,
-			"setup_active":    h.setup.IsActive(),
-		})
+	st := SessionStatus{HasCredentials: h.store.HasCredentials(), SetupActive: h.setup.IsActive()}
+
+	if h.openToCaller(r) {
+		st.Authenticated = true
+		st.setLoginMethods(nil, "")
+		writeStatus(w, st)
 		return
 	}
 
-	// Check if caller is already authenticated
-	authenticated := false
-	if token, err := getAuthToken(r); err == nil {
-		authenticated = h.sessions.ValidateAuthSession(token)
+	st.AuthEnabled = h.wa != nil || h.requireLocalAuth
+	if token, err := getAuthToken(r, h.sessions.ValidateAuthSession); err == nil {
+		st.Authenticated = h.sessions.ValidateAuthSession(token)
 	}
+	st.decorateWithCookieSession(r, h.sessions, h.sessions.now())
+	st.setLoginMethods(h.loginMethods(), h.headerHint)
+	writeStatus(w, st)
+}
 
-	jsonResponse(w, map[string]interface{}{
-		"auth_enabled":    h.wa != nil || h.requireLocalAuth,
-		"has_credentials": h.store.HasCredentials(),
-		"authenticated":   authenticated,
-		"setup_active":    h.setup.IsActive(),
-	})
+// loginMethods lists what is mounted on the shared mux, not per listener.
+func (h *httpHandlers) loginMethods() []string {
+	var m []string
+	if h.requireLocalAuth {
+		m = append(m, loginMethodLocalCode)
+	}
+	if h.wa != nil {
+		m = append(m, loginMethodPasskey)
+	}
+	return m
 }
 
 // beginRegistration starts a WebAuthn registration ceremony.
@@ -260,11 +287,13 @@ func (h *httpHandlers) finishLogin(w http.ResponseWriter, r *http.Request) {
 
 	token, err := h.wa.FinishLogin(ceremonyKey, r)
 	if err != nil {
+		h.metrics.recordLogin(SessionMethodPasskey, false)
 		log.Error("auth: finish login failed", "err", err)
 		http.Error(w, fmt.Sprintf("login failed: %v", err), http.StatusUnauthorized)
 		return
 	}
 
+	h.metrics.recordLogin(SessionMethodPasskey, true)
 	setAuthCookie(w, token)
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -276,20 +305,8 @@ func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if token, err := getAuthToken(r); err == nil {
-		h.sessions.RevokeAuthSession(token)
-	}
-
-	// Clear cookie
-	http.SetCookie(w, &http.Cookie{
-		Name:     AuthCookieName,
-		Value:    "",
-		Path:     "/",
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
+	recordLogoutAudit(r, h.sessions, h.listener, h.metrics)
+	revokeAndClearCookie(w, r, h.sessions, sessionCookieAttrs(r, CookiePolicyPasskeyRemote, h.isTrustedProxyHost, h.listener), true)
 
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -333,7 +350,7 @@ func (h *httpHandlers) serveCACert(w http.ResponseWriter, r *http.Request) {
 // a valid setup token, or a valid invite token in the query string.
 // Tokens are NOT consumed here — consume them explicitly after the ceremony.
 func (h *httpHandlers) isAuthorised(r *http.Request) bool {
-	if token, err := getAuthToken(r); err == nil {
+	if token, err := getAuthToken(r, h.sessions.ValidateAuthSession); err == nil {
 		if h.sessions.ValidateAuthSession(token) {
 			return true
 		}
@@ -353,38 +370,101 @@ func (h *httpHandlers) isAuthorised(r *http.Request) bool {
 // long-lived auth session cookie or Bearer token (not a setup/invite token).
 // Used for endpoints that require an already-authenticated user.
 func (h *httpHandlers) isAuthorisedBySession(r *http.Request) bool {
-	token, err := getAuthToken(r)
+	token, err := getAuthToken(r, h.sessions.ValidateAuthSession)
 	if err != nil {
 		return false
 	}
 	return h.sessions.ValidateAuthSession(token)
 }
 
-// getAuthToken extracts the auth token from the cookie or Authorization header.
-func getAuthToken(r *http.Request) (string, error) {
-	// Cookie (browser clients)
-	if cookie, err := r.Cookie(AuthCookieName); err == nil && cookie.Value != "" {
-		return cookie.Value, nil
+// maxPresentedSessionTokens caps the distinct cs_auth values tried per request; the rest are
+// ignored. A sibling origin can flood the cookie jar, so a low cap could lock out a user whose live
+// value sorts after it; a lookup is only a mutex-guarded map hit, so 32 is cheap.
+const maxPresentedSessionTokens = 32
+
+// presentedSessionTokens returns up to maxPresentedSessionTokens distinct non-empty cs_auth values
+// the request carries, in order. A planted or stale duplicate cookie must not hide a live one, so
+// readers take all of them.
+func presentedSessionTokens(r *http.Request) []string {
+	var tokens []string
+	seen := map[string]bool{}
+	for _, c := range r.Cookies() {
+		if c.Name == AuthCookieName && c.Value != "" && !seen[c.Value] {
+			seen[c.Value] = true
+			tokens = append(tokens, c.Value)
+			if len(tokens) == maxPresentedSessionTokens {
+				break
+			}
+		}
 	}
-	// Bearer token (API/headless clients)
-	authHeader := r.Header.Get("Authorization")
-	if len(authHeader) > 7 && authHeader[:7] == "Bearer " {
-		return authHeader[7:], nil
+	return tokens
+}
+
+// getAuthToken extracts the auth token from the cookies or Authorization header. With several
+// cs_auth cookies it returns the first that valid accepts; when none does and a Bearer token
+// validates it returns that, matching middleware.Auth. valid may be nil, then the first cookie
+// (or the Bearer) is returned unchecked.
+func getAuthToken(r *http.Request, valid func(string) bool) (string, error) {
+	bearer := ""
+	if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " {
+		bearer = authHeader[7:]
+	}
+	tokens := presentedSessionTokens(r)
+	if valid != nil {
+		for _, t := range tokens {
+			if valid(t) {
+				return t, nil
+			}
+		}
+		if bearer != "" && valid(bearer) {
+			return bearer, nil
+		}
+	}
+	if len(tokens) > 0 {
+		return tokens[0], nil
+	}
+	if bearer != "" {
+		return bearer, nil
 	}
 	return "", fmt.Errorf("no auth token")
 }
 
-func setAuthCookie(w http.ResponseWriter, token string) {
-	http.SetCookie(w, &http.Cookie{
+// newSessionCookie builds the cs_auth cookie carrying token for AuthTokenTTL.
+func newSessionCookie(token string, attrs cookieAttrs) *http.Cookie {
+	return &http.Cookie{
 		Name:     AuthCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(AuthTokenTTL().Seconds()),
 		Expires:  time.Now().Add(AuthTokenTTL()),
 		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
+		Secure:   attrs.Secure,
+		SameSite: attrs.SameSite,
+	}
+}
+
+// revokeAndClearCookie revokes every distinct presented cs_auth value (a stale
+// duplicate cookie must not survive logout), the Bearer token too when
+// revokeBearer is set, and expires the cookie.
+func revokeAndClearCookie(w http.ResponseWriter, r *http.Request, sm *SessionManager, attrs cookieAttrs, revokeBearer bool) {
+	revoked := map[string]bool{}
+	for _, t := range presentedSessionTokens(r) {
+		revoked[t] = true
+		sm.RevokeAuthSession(t)
+	}
+	if revokeBearer {
+		if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 && authHeader[:7] == "Bearer " && !revoked[authHeader[7:]] {
+			sm.RevokeAuthSession(authHeader[7:])
+		}
+	}
+	c := newSessionCookie("", attrs)
+	c.MaxAge = -1
+	c.Expires = time.Time{}
+	http.SetCookie(w, c)
+}
+
+func setAuthCookie(w http.ResponseWriter, token string) {
+	http.SetCookie(w, newSessionCookie(token, passkeyRemoteAttrs))
 }
 
 // generateInvite creates a new one-time invite token. Requires an authenticated

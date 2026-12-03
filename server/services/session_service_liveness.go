@@ -13,9 +13,13 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -23,11 +27,21 @@ import (
 // or nil if the poller is not wired or the session is not found. Use this instead of
 // LoadInstances() for read-only and mutation operations that need the live instance
 // (with its PTY handles and controller state).
-func (s *SessionService) FindLiveInstance(id string) *session.Instance {
-	if s.reviewQueuePoller == nil {
+func (s *SessionService) FindLiveInstance(id string) *instance.Instance {
+	if s.ReviewQueuePoller == nil {
 		return nil
 	}
-	return s.reviewQueuePoller.FindInstance(id)
+	return s.ReviewQueuePoller.FindInstance(id)
+}
+
+// LiveSnapshot implements session.LiveSnapshotSource for the live-work probe: the
+// lock-free Snapshot() of a session tracked live in this process.
+func (s *SessionService) LiveSnapshot(sessionUUID string) (*domain.InstanceSnapshot, bool) {
+	inst := s.findLifecycleInstance(nil, sessionUUID)
+	if inst == nil {
+		return nil, false
+	}
+	return inst.Snapshot(), true
 }
 
 // findInstanceByID returns the first of instances whose MatchesID(id) is
@@ -35,7 +49,7 @@ func (s *SessionService) FindLiveInstance(id string) *session.Instance {
 // below that resolves a request's Id (UUID or legacy title) against an
 // already-loaded instance list (an already-live FindLiveInstance miss, a
 // LoadInstances() call, or the poller's GetInstances() snapshot).
-func findInstanceByID(instances []*session.Instance, id string) *session.Instance {
+func findInstanceByID(instances []*instance.Instance, id string) *instance.Instance {
 	for _, inst := range instances {
 		if inst.MatchesID(id) {
 			return inst
@@ -59,15 +73,15 @@ func (s *SessionService) SessionProgram(sessionUUID string) (string, bool) {
 // TestSafeIdleStatusContexts_MatchClaudeIdlePatternDescriptions (which pins
 // it against claude.go's actual pattern descriptions) needs no change. The
 // allowlist itself now lives in the session package so
-// session/nudge_gate.go's CheckNudgeEligible can share it instead of
+// session/autonomous/nudge_gate.go's CheckNudgeEligible can share it instead of
 // maintaining a second copy — see session.SafeIdleStatusContexts's doc
 // comment.
-var safeIdleStatusContexts = session.SafeIdleStatusContexts
+var safeIdleStatusContexts = autonomous.SafeIdleStatusContexts
 
 // isSafeSteerStatus reports whether a detection result is safe for an
 // unattended PTY write — see session.IsSafeSteerStatus's doc comment.
 func isSafeSteerStatus(status detection.DetectedStatus, statusContext string) bool {
-	return session.IsSafeSteerStatus(status, statusContext)
+	return autonomous.IsSafeSteerStatus(status, statusContext)
 }
 
 // IsHiddenSession implements SessionSteerer: true only for a live instance that
@@ -114,7 +128,7 @@ func (s *SessionService) SteerActiveSession(ctx context.Context, sessionUUID, me
 // No-op (not an error) if the session doesn't exist anywhere or is already archived, so
 // callers can invoke this unconditionally from a sweep without extra existence checks.
 func (s *SessionService) ArchiveSessionByUUID(ctx context.Context, sessionUUID string) error {
-	inst := s.FindLiveInstance(sessionUUID)
+	inst := s.findLifecycleInstance(nil, sessionUUID)
 	if inst == nil {
 		if s.concStorage == nil {
 			return nil // fake InstanceStore (tests) — no storage-only fallback available
@@ -134,8 +148,8 @@ func (s *SessionService) ArchiveSessionByUUID(ctx context.Context, sessionUUID s
 		// unrelated mutation happens to call SaveInstances for it.
 		if archived {
 			log.Info("ArchiveSessionByUUID: archived via storage-only fallback (session not in live poller)", "uuid", sessionUUID)
-			if reInst := s.FindLiveInstance(sessionUUID); reInst != nil {
-				if err := s.storage.SaveInstances([]*session.Instance{reInst}); err != nil {
+			if reInst := s.findLifecycleInstance(nil, sessionUUID); reInst != nil {
+				if err := s.storage.SaveInstances([]*instance.Instance{reInst}); err != nil {
 					return fmt.Errorf("failed to re-save resumed session %s after storage fallback race: %w", sessionUUID, err)
 				}
 			}
@@ -148,9 +162,10 @@ func (s *SessionService) ArchiveSessionByUUID(ctx context.Context, sessionUUID s
 	if !inst.SetArchivedAtIfNilAndStop(time.Now()) {
 		return nil // already archived
 	}
-	if err := s.storage.SaveInstances([]*session.Instance{inst}); err != nil {
+	if err := s.storage.SaveInstances([]*instance.Instance{inst}); err != nil {
 		return fmt.Errorf("failed to save archived session %s: %w", sessionUUID, err)
 	}
+	s.releaseArchivedProcesses(ctx, inst)
 	// Notifies event-driven cleanup (ReactiveQueueManager evicting any stale
 	// review-queue entry) that this session left the live/visible set, mirroring
 	// DeleteSession's EventSessionDeleted publish below.
@@ -161,13 +176,13 @@ func (s *SessionService) ArchiveSessionByUUID(ctx context.Context, sessionUUID s
 // stopGuardrailSession ends the backlog ItemSession with reason (so the
 // orchestrator's reconcilers see why it stopped and can respawn or flag the
 // item) and then kills the live session.
-func stopGuardrailSession(ctx context.Context, st *session.Storage, inst *session.Instance, reason string) error {
+func stopGuardrailSession(ctx context.Context, st *session.Storage, inst *instance.Instance, reason string) error {
 	var endErr error
 	is, err := st.GetItemSessionBySessionUUID(ctx, inst.Snapshot().UUID)
 	switch {
 	case err == nil:
 		endErr = st.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now(), reason)
-	case !errors.Is(err, session.ErrNotFound): // not-found = not backlog-linked, nothing to end
+	case !errors.Is(err, domain.ErrNotFound): // not-found = not backlog-linked, nothing to end
 		endErr = err
 	}
 	// Kill even if the end-reason write failed; both errors reach the caller.
@@ -213,7 +228,7 @@ func (s *SessionService) StopSessionByUUID(ctx context.Context, sessionUUID stri
 // touches the worktree) and StopSessionByUUID's existing best-effort,
 // error-dropped cleanup call sites, but not a source of truth for worktree
 // deletion.
-func (s *SessionService) findConfirmedLiveInstance(sessionUUID string) *session.Instance {
+func (s *SessionService) findConfirmedLiveInstance(sessionUUID string) *instance.Instance {
 	if inst := s.FindLiveInstance(sessionUUID); inst != nil {
 		return inst
 	}
@@ -224,11 +239,11 @@ func (s *SessionService) findConfirmedLiveInstance(sessionUUID string) *session.
 	if err != nil || data == nil {
 		return nil
 	}
-	shadow, err := session.FromInstanceDataDeferred(*data)
+	shadow, err := instance.FromInstanceDataDeferred(*data)
 	if err != nil {
 		return nil
 	}
-	if !shadow.IsBackendProcessAlive() {
+	if !shadow.Terminal().IsLiveOrStoredSessionLive() {
 		return nil
 	}
 	log.Warn("findConfirmedLiveInstance: session missing from live poller map but tmux/process truth check confirms it is still alive", "uuid", sessionUUID)
@@ -281,18 +296,19 @@ func canonicalizeAbsPath(path string) (string, error) {
 // work — the exact situation the operator had to route around by killing
 // tmux panes directly during the 2026-09-12 incident this guards against.
 func (s *SessionService) OtherLiveSessionInsideWorktree(excludeUUID, worktreePath string) (blockingUUID string, blocked bool) {
-	if s.reviewQueuePoller == nil || worktreePath == "" {
+	if s.ReviewQueuePoller == nil || worktreePath == "" {
 		return "", false
 	}
 	cleanTarget, err := canonicalizeAbsPath(worktreePath)
 	if err != nil {
 		return "", false
 	}
-	for _, inst := range s.reviewQueuePoller.GetInstances() {
-		if inst == nil || inst.UUID == excludeUUID || !inst.IsBackendProcessAlive() {
+	for _, inst := range s.ReviewQueuePoller.GetInstances() {
+		// Not IsLiveOrStoredSessionLive: a pane-less view has no cwd to compare, so its probe is a wasted RPC.
+		if inst == nil || inst.UUID == excludeUUID || !inst.Terminal().IsBackendProcessAlive() {
 			continue
 		}
-		cwd, cwdErr := inst.GetCurrentWorkingDirectory()
+		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
 		if cwdErr != nil || cwd == "" {
 			continue
 		}
@@ -329,21 +345,22 @@ type conversationOwnershipQuery struct {
 // signature makes them easy to transpose at a call site with no compiler
 // signal (kibitzer primitive-obsession).
 func (s *SessionService) ConversationOwnedByOtherLiveSession(q conversationOwnershipQuery) (ownerUUID string, ownedByOther bool) {
-	if s.reviewQueuePoller == nil || q.conversationUUID == "" || q.path == "" {
+	if s.ReviewQueuePoller == nil || q.conversationUUID == "" || q.path == "" {
 		return "", false
 	}
 	cleanTarget, err := canonicalizeAbsPath(q.path)
 	if err != nil {
 		return "", false
 	}
-	for _, inst := range s.reviewQueuePoller.GetInstances() {
-		if inst == nil || inst.UUID == q.selfUUID || !inst.IsBackendProcessAlive() {
+	for _, inst := range s.ReviewQueuePoller.GetInstances() {
+		// Not IsLiveOrStoredSessionLive: the cwd check below needs a live pane, which a pane-less view lacks.
+		if inst == nil || inst.UUID == q.selfUUID || !inst.Terminal().IsBackendProcessAlive() {
 			continue
 		}
 		if inst.GetClaudeConversationUUID() != q.conversationUUID {
 			continue
 		}
-		cwd, cwdErr := inst.GetCurrentWorkingDirectory()
+		cwd, cwdErr := inst.Terminal().GetCurrentWorkingDirectory()
 		if cwdErr != nil || cwd == "" {
 			continue
 		}
@@ -409,7 +426,7 @@ func (s *SessionService) claimConversationUUID(candidateUUID, selfUUID string) (
 // every worktree-deleting path: MCP pause/stop, RPC UpdateSession, and
 // DeleteSession. inst may be nil (no live Instance to inspect) — returns
 // nil, same as a non-worktree session.
-func (s *SessionService) RefuseIfWorktreeSharedWithOtherLiveSession(inst *session.Instance) error {
+func (s *SessionService) RefuseIfWorktreeSharedWithOtherLiveSession(inst *instance.Instance) error {
 	if inst == nil || !inst.HasGitWorktree() {
 		return nil
 	}
@@ -464,11 +481,6 @@ func (s *SessionService) KillTmuxPaneOnly(ctx context.Context, sessionUUID strin
 // readSessionOwnerUUID is a seam so tests don't need a live tmux server.
 var readSessionOwnerUUID = tmux.ReadSessionOwnerUUID
 
-// ErrTmuxKillRefused is returned by KillTmuxSessionByTitle when the pane's
-// owner couldn't be verified as one of the allowed UUIDs. Callers that treat
-// a refused kill as non-fatal can check it with errors.Is.
-var ErrTmuxKillRefused = errors.New("tmux kill refused: pane owner not verified")
-
 // isTmuxSessionAbsentText reports whether tmux output/error text means the
 // session (or its server) no longer exists.
 func isTmuxSessionAbsentText(text string) bool {
@@ -489,7 +501,7 @@ func isTmuxSessionAbsentText(text string) bool {
 //
 // The kill only proceeds if the pane's STAPLER_SESSION_UUID is in
 // allowedOwnerUUIDs; a name match alone can hit an unrelated Instance's pane
-// (ce71ad1a). Otherwise it returns ErrTmuxKillRefused.
+// (ce71ad1a). Otherwise it returns sessionports.ErrTmuxKillRefused.
 func (s *SessionService) KillTmuxSessionByTitle(ctx context.Context, title string, allowedOwnerUUIDs ...string) error {
 	return killTmuxSessionByTitle(ctx, title, false, allowedOwnerUUIDs)
 }
@@ -503,7 +515,7 @@ func killTmuxSessionByTitle(ctx context.Context, title string, allowUnmarked boo
 	name := stapleSquadTmuxName(title)
 
 	if !tmuxSessionKillAllowed(ctx, name, allowedOwnerUUIDs, allowUnmarked) {
-		return fmt.Errorf("%w: %q", ErrTmuxKillRefused, name)
+		return fmt.Errorf("%w: %q", sessionports.ErrTmuxKillRefused, name)
 	}
 
 	killCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -567,50 +579,4 @@ func stapleSquadTmuxName(title string) string {
 	sanitized = strings.ReplaceAll(sanitized, ".", "_")
 	sanitized = strings.ReplaceAll(sanitized, ":", "_")
 	return "staplersquad_" + sanitized
-}
-
-// rejectRemoteTildePath rejects a `~`-prefixed path for a remote-host
-// location (req.Msg.Remote set) instead of expanding it against
-// os.UserHomeDir(), which would resolve to this server process's own home
-// directory, not the remote host's -- found in pre-ship review. The remote
-// host's real home directory isn't resolvable here without an extra SSH
-// round trip, so callers targeting a remote host should pass an absolute
-// path instead.
-//
-// Split from expandLocalTildePath below (Fowler's Remove Flag Argument):
-// callers pick the function that matches their target instead of passing a
-// remote bool flag.
-func rejectRemoteTildePath(path string) (string, error) {
-	if path == "~" || strings.HasPrefix(path, "~/") {
-		return "", fmt.Errorf("path %q: ~ is not supported for remote sessions -- use an absolute path on the remote host", path)
-	}
-	return path, nil
-}
-
-// expandLocalTildePath expands a leading "~" or "~/" in path against this
-// process's local home directory. Falls back to returning path unchanged if
-// the home directory can't be resolved, or if the expanded result would
-// escape the home directory via path traversal.
-func expandLocalTildePath(path string) (string, error) {
-	if path == "~" {
-		if home, err := os.UserHomeDir(); err == nil {
-			return home, nil
-		} else {
-			log.Warn("expandLocalTildePath: failed to resolve home directory", "err", err)
-		}
-	}
-	if strings.HasPrefix(path, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			expanded := filepath.Join(home, path[2:])
-			// Guard against path traversal: reject any result that escapes the home directory.
-			if !strings.HasPrefix(expanded, home+string(filepath.Separator)) && expanded != home {
-				log.Warn("expandLocalTildePath: path traversal rejected", "input", path)
-				return path, nil
-			}
-			return expanded, nil
-		} else {
-			log.Warn("expandLocalTildePath: failed to resolve home directory", "err", err)
-		}
-	}
-	return path, nil
 }

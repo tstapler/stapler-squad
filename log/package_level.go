@@ -26,12 +26,15 @@ var packageLevels atomic.Pointer[map[string]slog.Level] //nolint:gochecknoglobal
 // packageLevels.Load().
 var packageLevelsMu sync.Mutex //nolint:gochecknoglobals
 
+// NormalizePackagePath returns the module-relative form of pkg, the key overrides are stored under.
+func NormalizePackagePath(pkg string) string { return strings.TrimPrefix(pkg, modulePrefix) }
+
 // SetPackageLevel sets a minimum log level for one package (and, by prefix,
 // its subpackages unless they have a more specific override — the same
 // hierarchical-logger convention as Java's log4j/logback). Pass a path
 // relative to the module root, e.g. "session/tmux" or "server/services".
 func SetPackageLevel(pkg string, level LogLevel) {
-	pkg = strings.TrimPrefix(pkg, modulePrefix)
+	pkg = NormalizePackagePath(pkg)
 	packageLevelsMu.Lock()
 	defer packageLevelsMu.Unlock()
 	next := copyPackageLevels()
@@ -42,7 +45,7 @@ func SetPackageLevel(pkg string, level LogLevel) {
 // ClearPackageLevel removes a package's override, falling back to the global
 // runtime level (or a less-specific ancestor override) for that package.
 func ClearPackageLevel(pkg string) {
-	pkg = strings.TrimPrefix(pkg, modulePrefix)
+	pkg = NormalizePackagePath(pkg)
 	packageLevelsMu.Lock()
 	defer packageLevelsMu.Unlock()
 	next := copyPackageLevels()

@@ -5,6 +5,10 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/questionkit"
 )
 
 // guidance_runtime_wiring.go binds the hook-question mirror, the dialog-gone
@@ -18,20 +22,20 @@ const (
 )
 
 // wireDialogCanary installs the canary once and returns it.
-func (s *SessionService) wireDialogCanary() *DialogMatchCanary {
+func (s *SessionService) wireDialogCanary() *questionkit.DialogMatchCanary {
 	if c := s.dialogCanary.Load(); c != nil {
 		return c
 	}
-	count := func(result DialogMatchResult, version string) {
+	count := func(result questionkit.DialogMatchResult, version string) {
 		if s.deliveryGate != nil {
 			s.deliveryGate.Metrics().Add(deliverygate.CounterQuestionDialogMatch, string(result), version)
 		}
 	}
 	notify := func() {
-		(&EventBusNotifier{Bus: s.eventBus}).NotifySession(canaryNoticeSession, canaryNoticeTitle, canaryNoticeMessage,
+		(&notify.EventBusNotifier{Bus: s.eventBus}).NotifySession(canaryNoticeSession, canaryNoticeTitle, canaryNoticeMessage,
 			int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING), false, true)
 	}
-	c := NewDialogMatchCanary(nil, count, notify)
+	c := questionkit.NewDialogMatchCanary(nil, count, notify)
 	if !s.dialogCanary.CompareAndSwap(nil, c) {
 		return s.dialogCanary.Load()
 	}
@@ -41,10 +45,10 @@ func (s *SessionService) wireDialogCanary() *DialogMatchCanary {
 // SetGuidanceMirror installs the durable hook-question mirror: the router
 // re-registers an expired question through it, a terminal-answer receipt clears
 // through it, and a hook create that hits the cap re-verifies through it.
-func (s *SessionService) SetGuidanceMirror(m *GuidanceHookMirror) {
+func (s *SessionService) SetGuidanceMirror(m *questionkit.GuidanceHookMirror) {
 	if m != nil {
 		m.SetPaneCapture(s.PaneCapture)
-		m.SetCardRetirer(historyItemResolver{store: s.GetNotificationStore()}.ResolveGuidanceNotifications)
+		m.SetCardRetirer(notifyactions.NewNotificationResolver(s.GetNotificationStore()).ResolveGuidanceNotifications)
 	}
 	s.guidanceMirror.Store(m)
 }
@@ -54,28 +58,32 @@ func (s *SessionService) PaneCapture(ctx context.Context, sessionUUID string) (s
 	return s.ackCapture(ctx, sessionUUID, false)
 }
 
-// ensureRegistered re-registers an expired hook question from its durable row,
-// through the explicit mirror when given and otherwise the installed one.
-func (s *SessionService) ensureRegistered(explicit *GuidanceHookMirror) func(context.Context, QuestionKey) bool {
-	return func(ctx context.Context, key QuestionKey) bool {
-		m := explicit
-		if m == nil {
-			m = s.guidanceMirror.Load()
-		}
-		return m != nil && m.EnsureRegistered(ctx, key)
+// GuidanceSeedPorts binds the e2e question seed route to this service's live sessions.
+func (s *SessionService) GuidanceSeedPorts() guidance.SeedPorts {
+	return guidance.SeedPorts{
+		SessionID: func(id string) (string, bool) {
+			inst := s.findInstance(id)
+			if inst == nil {
+				return "", false
+			}
+			return inst.GetStableID(), true
+		},
+		Mirror: s.GuidanceMirror,
 	}
 }
 
 // deliveryProbes reads unconfirmed answers from the detector and session
 // liveness from the live service. acks may be nil.
-func (s *SessionService) deliveryProbes(acks *GuidanceAckDetector) DeliveryProbes {
-	phase := func(sessionUUID string) answerPhase { return s.answerSessions()(sessionUUID).phase }
-	p := DeliveryProbes{
-		SessionEnded:    func(sessionUUID string) bool { return phase(sessionUUID) != phaseLive },
-		SessionArchived: func(sessionUUID string) bool { return phase(sessionUUID) == phaseArchived },
-	}
+func (s *SessionService) deliveryProbes(acks *guidance.GuidanceAckDetector) guidance.DeliveryProbes {
+	replies := s.replyService()
+	p := guidance.DeliveryProbes{SessionEnded: replies.SessionEnded, SessionArchived: replies.SessionArchived}
 	if acks != nil {
 		p.Unconfirmed = acks.Unconfirmed
 	}
 	return p
+}
+
+// GuidanceMirror returns the installed hook mirror, or nil before SetGuidanceMirror.
+func (s *SessionService) GuidanceMirror() *questionkit.GuidanceHookMirror {
+	return s.guidanceMirror.Load()
 }

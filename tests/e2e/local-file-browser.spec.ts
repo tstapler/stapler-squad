@@ -1,14 +1,15 @@
 // @feature local-file-browser
 import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
+import { baseUrl, testDir } from './helpers/base-url';
+import { browsableRoot } from './helpers/test-server';
 
-const BASE_URL = process.env.TEST_SERVER_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 const FILES_URL = `${BASE_URL}/files`;
 
 // ── Test data setup ──────────────────────────────────────────────────────────
-// A real temp directory covering every acceptance criterion in one fixture:
+// A real directory under the server's browsable root (its own test dir, not the real home), covering every acceptance criterion in one fixture:
 // a symlinked subdirectory, a broken symlink, a special-character filename,
 // and enough entries to exercise the truncation cap.
 
@@ -16,7 +17,10 @@ let rootDir: string;
 let subDir: string;
 
 test.beforeAll(() => {
-  rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sq-e2e-filebrowser-'));
+  const base = testDir();
+  if (!base) throw new Error('the e2e server did not publish its test dir');
+  fs.mkdirSync(browsableRoot(base), { recursive: true });
+  rootDir = fs.mkdtempSync(path.join(browsableRoot(base), 'sq-e2e-filebrowser-'));
   subDir = path.join(rootDir, 'real-subdir');
   fs.mkdirSync(subDir);
   fs.writeFileSync(path.join(subDir, 'inside.txt'), 'hello from inside\n');
@@ -37,7 +41,7 @@ test.describe('local-file-browser', () => {
 
     await page.locator('[data-testid="file-browser-entry"]', { hasText: 'link-to-subdir/' }).click();
 
-    await expect(page.getByTestId('file-browser-path-input')).toHaveValue(subDir);
+    await expect(page.getByTestId('file-browser-path-input')).toHaveValue(path.join(rootDir, 'link-to-subdir')); // the server keeps the symlink path; it only resolves isDir
     await expect(page.locator('[data-testid="file-browser-entry"]', { hasText: 'inside.txt' })).toBeVisible();
   });
 
@@ -60,10 +64,10 @@ test.describe('local-file-browser', () => {
   });
 
   test('local-file-browser > path bar offers autocomplete suggestions while typing', async ({ page }) => {
-    await page.goto(`${FILES_URL}/?path=${encodeURIComponent(os.tmpdir())}`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`${FILES_URL}/?path=${encodeURIComponent(rootDir)}`, { waitUntil: 'domcontentloaded' });
 
     const input = page.getByTestId('file-browser-path-input');
-    await input.fill(rootDir.slice(0, -3));
+    await input.fill(path.join(rootDir, 'real-sub'));
 
     await expect(page.getByRole('listbox')).toBeVisible({ timeout: 5000 });
   });

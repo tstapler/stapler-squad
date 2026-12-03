@@ -11,10 +11,11 @@ import fs from 'fs';
 import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { SessionClient } from './helpers/session-client';
 import { DIALOG_QUESTION, fakePaneSession, postToolUseInTerminal, readGuidanceRow, seedQuestionCard } from './helpers/notification-action-seed';
-import { INLINE_ACTIONS_FLAG, QuestionCard, openNotificationTray, setFeatureFlag } from './pages/NotificationPanel';
+import { INLINE_ACTIONS_FLAG, QuestionCard, markAllNotificationsRead, openNotificationTray, sendNotification, setFeatureFlag } from './pages/NotificationPanel';
 import { profiles } from './helpers/viewport-profiles';
+import { baseUrl } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 const STRUCTURED_FLAG = 'askuserquestion_structured';
 const HOOK = 'ask_user_question_hook';
 const ACK_TIMEOUT = 30_000;
@@ -32,6 +33,7 @@ test.afterAll(async ({ request }) => {
   // The shared server outlives this file; other specs expect the legacy buttons.
   await setFeatureFlag(request, BASE_URL, INLINE_ACTIONS_FLAG, false);
   await setFeatureFlag(request, BASE_URL, STRUCTURED_FLAG, false);
+  await markAllNotificationsRead(request, BASE_URL);
 });
 
 const receivedKey = (keyFile: string) => (fs.existsSync(keyFile) ? fs.readFileSync(keyFile, 'utf8') : '');
@@ -104,6 +106,26 @@ test.describe('question cards (desktop)', () => {
     await expect(option).toHaveAttribute('aria-disabled', 'true');
   });
 
+  test('question_card_should_stay_answerable_when_a_newer_input_required_alert_arrives_for_its_session', async ({ page, request }) => {
+    const client = new SessionClient(BASE_URL);
+    const { title, keyFile } = await fakePaneSession(client, unique('alert-after-question'));
+    const seeded = await seedQuestionCard(request, BASE_URL, { sessionId: title, source: HOOK, questions: [{ ...DIALOG_QUESTION, multiSelect: false }] });
+    await openNotificationTray(page, BASE_URL);
+    const card = new QuestionCard(page, title);
+    await card.reveal();
+    // What the review queue sends once it detects the same dialog on the pane.
+    const alert = 'Selection prompt with numbered options';
+    await sendNotification(request, BASE_URL, { sessionId: seeded.sessionUuid, type: 'INPUT_REQUIRED', title: `Input Required: ${title}`, message: alert });
+    // It is a Needs-you arrival: shown at once, or behind "N new" while something is engaged.
+    const alertRow = page.getByTestId('notification-tray').getByTestId('tray-row').filter({ hasText: alert }).first();
+    await expect(alertRow.or(page.getByTestId('tray-new-pill')).first()).toBeVisible();
+
+    await card.press(card.option('Red'));
+
+    await expect.poll(() => receivedKey(keyFile), { message: 'the fake pane received the digit' }).toBe('1');
+    await expect(card.deliveryText).toHaveText('Answered: Red', { timeout: ACK_TIMEOUT });
+  });
+
   test('retry_anyway_should_reverify_the_dialog_and_write_one_more_key_when_the_first_answer_left_it_showing', async ({ page, request }) => {
     const client = new SessionClient(BASE_URL);
     const { title, keyFile } = await fakePaneSession(client, unique('sticky-pane'), 'sticky');
@@ -145,9 +167,13 @@ test.describe('question cards (desktop)', () => {
 
     await card.press(card.group(new RegExp(cache.replace('?', '\\?'))).getByRole('button', { name: 'Redis' }));
     // Submit stays activatable while incomplete (aria-disabled, not disabled) so it can name what is missing.
-    await card.press(card.submit, { force: true });
+    // A click can land on a row that is still re-rendering and be lost (CI saw Submit focused, nothing validated);
+    // submitting an incomplete form only validates, so pressing again until it reports is safe.
     const second = card.row.getByTestId('question-group-1');
-    await expect(second).toHaveAttribute('aria-invalid', 'true');
+    await expect(async () => {
+      await card.press(card.submit, { force: true });
+      await expect(second).toHaveAttribute('aria-invalid', 'true', { timeout: 1_500 });
+    }).toPass({ timeout: 15_000 });
     await expect(card.row.getByTestId('question-error-1')).toHaveText('Choose at least one option');
     expect(await second.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 

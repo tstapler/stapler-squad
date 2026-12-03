@@ -22,6 +22,18 @@
 
 set -euo pipefail
 
+for tool in ffmpeg ffprobe rsvg-convert bc; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "SKIP: $tool not installed; demo-post-process tests need ffmpeg, ffprobe, rsvg-convert and bc"
+    exit 0
+  fi
+done
+
+if ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libvpx-vp9; then
+  echo "SKIP: ffmpeg has no libvpx-vp9 encoder"
+  exit 0
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 POSTPROCESS="$SCRIPT_DIR/demo-post-process.sh"
 
@@ -356,6 +368,18 @@ test_demoPostProcess_should_ProduceValidWebmWithTitleCardFrame_When_RunAgainstSa
 }
 
 echo "=== demo-post-process.test.sh ==="
+test_demoPostProcess_should_SkipGifAndLeaveSiblingsAlone_When_NoGifFlagGiven() {
+  local dir="$WORK/nogif"
+  make_fixture "$dir" "clip.webm" 2
+  echo sentinel > "$dir/demo.gif"
+  "$POSTPROCESS" --no-gif "$dir/clip.webm" &>/dev/null || { fail "NoGif: script failed"; return; }
+  if [[ "$(cat "$dir/demo.gif")" == "sentinel" ]]; then
+    ok "demoPostProcess_should_SkipGifAndLeaveSiblingsAlone_When_NoGifFlagGiven"
+  else
+    fail "NoGif: demo.gif was rewritten despite --no-gif"
+  fi
+}
+
 test_demoPostProcess_should_BuildDrawtextFilterGraph_When_TitleCardFlagProvided
 test_demoPostProcess_should_FallBackToCapitalizedSpecName_When_TitleCardTextNotProvided
 test_demoPostProcess_should_UseSetptsFrameOffset_When_PacingStageApplied
@@ -363,6 +387,7 @@ test_demoPostProcess_should_ProduceByteIdenticalOutput_When_RunTwiceAgainstSameI
 test_demoPostProcess_should_MatchPreEpicBaseline_When_NoFlagsGiven
 test_demoPostProcess_should_PrependTitleCardAfterTrim_When_BothFlagsGiven
 test_demoPostProcess_should_ProduceValidWebmWithTitleCardFrame_When_RunAgainstSampleCapturedVideo
+test_demoPostProcess_should_SkipGifAndLeaveSiblingsAlone_When_NoGifFlagGiven
 
 echo
 echo "=== $PASS passed, $FAIL failed ==="

@@ -35,7 +35,7 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
-	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -48,7 +48,7 @@ import (
 // window-change notifications via pty.Setsize. realExecSessionSSHHandler
 // itself never does this (CreateSession's own remote commands -- git,
 // SSHRunner.Run/Start -- never request a pty, per
-// session/tmux/tmux_remote_test.go's TestNewSessionA_AgainstExistingSession_
+// session/sshtransport/remote_session_test.go's TestNewSessionA_AgainstExistingSession_
 // FailsOverNonPTYChannel), so a real "tmux attach-session" (no -C) run
 // against a plain-piped, non-tty stdin/stdout would fail termios/isatty
 // checks and never forward keystrokes into the pane -- exactly the gap this
@@ -163,11 +163,7 @@ func remoteCapturePaneContains(t *testing.T, srv *remoteSessionTestSSHServer, se
 	}
 	defer sess.Close()
 
-	cmd := "tmux capture-pane -p -t " + sessionName
-	if serverSocket != "" {
-		cmd = "tmux -L " + serverSocket + " capture-pane -p -t " + sessionName
-	}
-	out, err := sess.CombinedOutput(cmd)
+	out, err := sess.CombinedOutput(remoteTmuxCommand(serverSocket, "capture-pane", "-p", "-t", sessionName))
 	if err != nil {
 		return false
 	}
@@ -201,7 +197,7 @@ func TestStreamTerminal_RemoteSession_InputReachesRemotePTY(t *testing.T) {
 		return remoteHasSessionViaIndependentDial(t, srv, sessionName, fix.svc.testTmuxServerSocket)
 	}, 10*time.Second, 200*time.Millisecond, "remote tmux session must exist before streaming")
 
-	var found *session.Instance
+	var found *instance.Instance
 	wait.RequireEventually(t, func() bool {
 		for _, inst := range fix.poller.GetInstances() {
 			if inst.Title == "remote-stream-input" {
@@ -211,7 +207,7 @@ func TestStreamTerminal_RemoteSession_InputReachesRemotePTY(t *testing.T) {
 		}
 		return false
 	}, 15*time.Second, 100*time.Millisecond, "created remote instance must appear in the poller and report Started()")
-	require.True(t, found.ExecutionTarget != nil && found.ExecutionTarget.IsRemote(),
+	require.True(t, found.GetExecutionTarget().IsRemote(),
 		"sanity check: this test only proves the fix if the instance is actually remote")
 
 	httpSrv := newBidiStreamTestServerForSvc(t, fix.svc)
@@ -278,7 +274,7 @@ func TestStreamTerminal_RemoteSession_InputReachesRemotePTY(t *testing.T) {
 // ends the goroutine); recovery is the client noticing its stream ended and
 // calling StreamTerminal again. This test proves the piece that's actually
 // new/remote-specific: a FRESH StreamTerminal call after the SSH connection
-// dies redials through SSHClientPool (session/tmux/ssh_pool.go's
+// dies redials through SSHClientPool (session/sshtransport/ssh_pool.go's
 // GetOrDial/evictIfCurrent) and reaches the SAME still-running remote tmux
 // session again, rather than getting permanently stuck handing back a dead
 // connection.
@@ -372,7 +368,7 @@ func TestStreamTerminal_RemoteSession_RecoversAfterConnectionKilledMidStream(t *
 	cancel1()
 
 	// Wait for the pool's own internal Client.Wait() watcher
-	// (session/tmux/ssh_pool.go's register/evictIfCurrent) to actually
+	// (session/sshtransport/ssh_pool.go's register/evictIfCurrent) to actually
 	// evict deadClient BEFORE attempting reconnection. Skipping this and
 	// racing a reconnect attempt against the not-yet-evicted entry is not
 	// merely flaky: SSHRunner.newSession's own doc comment records that a

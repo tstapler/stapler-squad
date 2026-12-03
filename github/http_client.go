@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"golang.org/x/sync/singleflight"
 
@@ -20,11 +22,11 @@ import (
 )
 
 // githubPriorityAdmissionFlagName gates AdmitOrigin's rejection branch below.
-// server/services/feature_flag_service.go's knownFeatureFlags registers this
+// server/services/flagsvc/feature_flag_specs.go's flag Specs registers this
 // same literal under its own githubPriorityAdmissionFlagName constant — github
 // cannot import server/services (that would be a cycle; server/services
 // already imports github), so the name is duplicated here rather than shared,
-// mirroring session/instance_tmux.go's terminalResyncExecGateFastLaneFlagName
+// mirroring session/pane/capture.go's terminalResyncExecGateFastLaneFlagName
 // precedent. Keep both constants' string values in sync if this flag is ever
 // renamed. Default off — see plan.md's Risk Control section for the dated
 // flip trigger.
@@ -276,7 +278,7 @@ func newGHRequestForHost(ctx context.Context, host, path string) (*http.Request,
 // when no host/username is specified; a non-github.com host without a
 // username resolves to any token configured for that host.
 func getGHTokenForAccount(ctx context.Context, account AccountRef) string {
-	if account.Host == "" || IsGitHubCom(account.Host) {
+	if account.Host == "" || domain.IsGitHubCom(account.Host) {
 		if account.Username != "" {
 			if tok := GetKeychainTokenForAccount(account.Host, account.Username); tok != "" {
 				return tok

@@ -63,12 +63,6 @@ Switch between 8 grouping strategies — tag, category, status, branch, path, pr
 
 ---
 
-## Workspace Switcher
-
-Manage multiple project contexts from one UI. Each workspace gets its own isolated session state, configuration, and approval history.
-
----
-
 ## Bulk Actions
 
 Select multiple sessions and act on them together — pause, resume, delete, or tag in one operation.
@@ -85,7 +79,7 @@ Structured triage for every pending agent action. Review diffs and approve or re
 
 ## Auto-Approval Rules
 
-42 built-in rules block dangerous operations automatically. Read-only commands, safe git operations, and common dev tasks are pre-approved out of the box.
+100+ built-in rules block dangerous operations automatically. Read-only commands, safe git operations, and common dev tasks are pre-approved out of the box.
 
 ![Auto-Approval Rules](../assets/demo-recording/06-rules.png)
 

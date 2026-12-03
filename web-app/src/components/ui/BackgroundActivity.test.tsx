@@ -67,7 +67,10 @@ describe("BackgroundActivity", () => {
     window.localStorage.clear();
     resetReviewedMarksForTests();
   });
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.useRealTimers(); // a failed assertion in a fake-timer test must not leak into the next one
+    jest.restoreAllMocks();
+  });
 
   it("background_section_should_render_loading_none_error_offline_states_without_a_spinner_on_empty", () => {
     const loading = setup([], { loading: true, lastUpdatedAt: null });
@@ -377,17 +380,17 @@ describe("BackgroundActivity", () => {
 
   it("BackgroundActivity_should_commitAtMost120RowsAndCollapseOlder_When_500Sessions480Old", () => {
     const rows = buildActivityRows([], makeStoppedSessions(500, 480));
-    const commits: number[] = [];
+    let commits = 0;
     render(
-      <React.Profiler id="bg" onRender={(_id, _phase, actual) => commits.push(actual)}>
+      <React.Profiler id="bg" onRender={() => (commits += 1)}>
         <BackgroundActivity {...propsFor(rows)} />
       </React.Profiler>,
     );
-    expect(commits).toHaveLength(1);
+    expect(commits).toBe(1);
+    // Bounded rendered rows (not wall-clock Profiler time) is the deterministic proxy for render cost.
     expect(screen.getAllByTestId("background-row").length).toBeLessThanOrEqual(120);
     const older = screen.getByRole("button", { name: "Older (480)" });
     expect(older).toHaveAttribute("aria-expanded", "false");
-    expect(commits[0]).toBeLessThan(process.env.CI ? 1000 : 100);
     fireEvent.click(older);
     expect(screen.getAllByTestId("background-row")).toHaveLength(120);
     fireEvent.click(screen.getByRole("button", { name: "Show all (480)" }));

@@ -756,6 +756,18 @@ export const riskLabel = style({
   color: vars.color.textSecondary,
 });
 
+export const trayEntryBell = style({
+  ...chipBase,
+  width: "44px",
+  minWidth: "44px",
+  padding: 0,
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: "4px",
+  selectors: { "&:hover": { background: vars.color.hoverBackground } },
+});
+
 /** The single phone tray entry: one mounted node whose content changes in place (D10). */
 export const trayEntry = style({
   display: "flex",
@@ -791,4 +803,6 @@ export const deckBehindTray = style({
  */
 export const deckBesideTray = style({
   right: "calc(min(400px, 40vw) + 16px)",
+  // Cards slide in and out from the right, which here crosses the tray: clip at its edge so they cannot take its clicks.
+  clipPath: "inset(-100vh -16px -100vh -100vw)",
 });

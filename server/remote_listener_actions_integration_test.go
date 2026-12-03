@@ -19,7 +19,14 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/notifyactions"
+	"github.com/tstapler/stapler-squad/server/services/qareply"
+	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // Story 2.8 / ADR-004 / Spike S6: InvokeNotificationAction through the real
@@ -39,7 +46,7 @@ func (v cookieValidator) ValidateAuthSession(tok string) bool { return tok == v.
 
 // countingPane stands in for the tmux pane: every keystroke is counted.
 type countingPane struct {
-	session.ProcessManager
+	proccontract.ProcessManager
 	sends atomic.Int32
 }
 
@@ -49,29 +56,29 @@ type actionFakes struct {
 	approvals, guidance, backlog, wakes, peers atomic.Int32
 }
 
-func (f *actionFakes) ResolveApproval(context.Context, services.ApprovalChoice) (services.ActionResult, error) {
+func (f *actionFakes) ResolveApproval(context.Context, notifyactions.ApprovalChoice) (questionkit.ActionResult, error) {
 	f.approvals.Add(1)
-	return services.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
+	return questionkit.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
 }
 
-func (f *actionFakes) AnswerGuidance(context.Context, string, string) (services.ActionResult, error) {
+func (f *actionFakes) AnswerGuidance(context.Context, string, string) (questionkit.ActionResult, error) {
 	f.guidance.Add(1)
-	return services.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
+	return questionkit.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
 }
 
-func (f *actionFakes) Decide(context.Context, services.BacklogDecision) (services.ActionResult, error) {
+func (f *actionFakes) Decide(context.Context, notifyactions.BacklogDecision) (questionkit.ActionResult, error) {
 	f.backlog.Add(1)
-	return services.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
+	return questionkit.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
 }
 
-func (f *actionFakes) CancelWake(context.Context, string) (services.ActionResult, error) {
+func (f *actionFakes) CancelWake(context.Context, string) (questionkit.ActionResult, error) {
 	f.wakes.Add(1)
-	return services.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
+	return questionkit.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_APPLIED}, nil
 }
 
-func (f *actionFakes) CancelPeerHelp(context.Context, string) (services.ActionResult, error) {
+func (f *actionFakes) CancelPeerHelp(context.Context, string) (questionkit.ActionResult, error) {
 	f.peers.Add(1)
-	return services.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_ALREADY_RESOLVED}, nil
+	return questionkit.ActionResult{Outcome: sessionv1.ActionOutcome_ACTION_OUTCOME_ALREADY_RESOLVED}, nil
 }
 
 type remoteActionEnv struct {
@@ -81,7 +88,7 @@ type remoteActionEnv struct {
 	pane   *countingPane
 	remote http.Handler
 	local  http.Handler
-	qkey   services.QuestionKey
+	qkey   questionkit.QuestionKey
 }
 
 func newRemoteActionEnv(t *testing.T) *remoteActionEnv {
@@ -106,20 +113,20 @@ func newRemoteActionEnv(t *testing.T) *remoteActionEnv {
 	t.Cleanup(svc.Shutdown)
 
 	pane := &countingPane{}
-	inst := session.NewStartedInstanceForTest(t, "review-hidden", pane)
+	inst := instance.NewStartedInstanceForTest(t, "review-hidden", pane)
 	inst.UUID, inst.Hidden = "uuid-hidden", true
-	poller := session.NewReviewQueuePoller(session.NewReviewQueue(), session.NewInstanceStatusManager(), nil)
-	poller.SetInstances([]*session.Instance{inst})
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
+	poller.SetInstances([]*instance.Instance{inst})
 	svc.SetReviewQueuePoller(poller)
 
-	q := services.PendingQuestion{QuestionID: "q1", SessionUUID: "uuid-hidden"}
+	q := questionkit.PendingQuestion{QuestionID: "q1", SessionUUID: "uuid-hidden"}
 	q.Dialog.Labels = []string{"Redis", "Memcached"}
 	svc.PendingQuestions().Register(q)
 
 	f := &actionFakes{}
-	svc.SetNotificationActionDispatcher(services.NewNotificationActionDispatcher(services.ActionDelegates{
-		Approvals: f, Questions: svc.WireAnswerRouter(services.AnswerRouterDeps{}), Guidance: f, Backlog: f, Cancels: f,
-	}, nil))
+	svc.SetNotificationActionDispatcher(notifyactions.NewNotificationActionDispatcher(notifyactions.ActionDelegates{
+		Approvals: f, Questions: svc.WireAnswerRouter(qareply.AnswerRouterDeps{}), Guidance: f, Backlog: f, Cancels: f,
+	}, nil, svc.FeatureFlagRegistry()))
 
 	srv, _ := newChainTestServer(t, "localhost:8543")
 	path, handler := sessionv1connect.NewSessionServiceHandler(svc)
@@ -128,7 +135,7 @@ func newRemoteActionEnv(t *testing.T) *remoteActionEnv {
 		srv: srv, svc: svc, fakes: f, pane: pane,
 		remote: srv.remoteChain(middleware.Auth(cookieValidator{token: remoteSessionCookie}), true),
 		local:  srv.localChain(),
-		qkey:   services.QuestionKey{SessionUUID: "uuid-hidden", QuestionID: "q1"},
+		qkey:   questionkit.QuestionKey{SessionUUID: "uuid-hidden", QuestionID: "q1"},
 	}
 }
 
@@ -239,4 +246,18 @@ func TestRemoteChain_ShouldRefuseTierBAgain_WhenRetriedWithSameIdempotencyKey(t 
 		assert.Equal(t, sessionv1.ActionOutcome_ACTION_OUTCOME_FORBIDDEN, resp.Outcome)
 	}
 	assert.Zero(t, e.pane.sends.Load())
+}
+
+func TestRemoteChain_ShouldReturn401WithZeroPaneWrites_WhenTierBEnabledButUnauthenticated(t *testing.T) {
+	e := newRemoteActionEnv(t)
+	require.NoError(t, config.LoadConfig().SetFeatureFlagScope("notification_inline_actions", "channel:remote:tierB", true))
+	req := actionReq(sessionv1.ActionKind_ACTION_KIND_ANSWER_QUESTION, "k1", &sessionv1.NotificationActionParams{Answer: "Redis"})
+	req.TargetKey = "q1"
+
+	code, _ := e.post(t, e.remote, remoteHost, false, req)
+
+	assert.Equal(t, http.StatusUnauthorized, code)
+	assert.Zero(t, e.pane.sends.Load(), "no pane write")
+	_, stillPending := e.svc.PendingQuestions().Peek(e.qkey)
+	assert.True(t, stillPending)
 }

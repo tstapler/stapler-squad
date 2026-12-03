@@ -11,6 +11,10 @@ import (
 // four workflow-engine mode flags (Task 1.5.9c) are proved through the
 // production per-class reader in backlog_gate_classes_test.go.
 var configSurfaceProofs = map[surfaceID]proofEntry{
+	"flag:tcc:enrichment-pre-consent": {
+		testName:   "TestConfigSurfaceProof_TCCEnrichmentConsent_ChangesStartupGate",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"quota.enabled": {
 		testName:   "TestConfigSurfaceProof_QuotaEnabled_ChangesQuotaMode",
 		entrypoint: "QuotaSettingsService.UpdateQuotaConfig",
@@ -183,6 +187,22 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_UpdateTransitionGate_KindConfigAndOrder_ChangeHandlerAnswer",
 		entrypoint: "BacklogService.UpdateTransitionGate",
 	},
+	"flag:epic_integration_child_enabled": {
+		testName:   "TestConfigSurfaceProof_EpicIntegrationChild_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:session_multi_pr": {
+		testName:   "TestConfigSurfaceProof_SessionMultiPR_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:artifact_scan_v2": {
+		testName:   "TestConfigSurfaceProof_ArtifactScanV2_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:goal_mode": {
+		testName:   "TestConfigSurfaceProof_GoalMode_ChangesReader",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:agent_wake_triggers": {
 		testName:   "TestConfigSurfaceProof_NotificationActionFlags_ChangeEffectiveFlag",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
@@ -209,6 +229,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	},
 	"flag:attention_prose_question_llm_tiebreak": {
 		testName:   "TestConfigSurfaceProof_Should_IncludeAllSixAttentionFlags_When_Run",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:autonomous_driver_readoption": {
+		testName:   "TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:autonomous_stall_nudge_enabled": {
@@ -293,7 +317,15 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:handoff-summary": {
-		exempt: "read-only mirror: HandoffSummaryFeatureController.Enable and Disable refuse (feature_flag_service.go), so UpdateFeatureFlag cannot flip it; the real setting is config.json handoff_summary.enabled, read via HandoffSummaryConfig.EnabledOrDefault, which is not a feature_flags surface",
+		exempt: "read-only mirror: HandoffSummaryFeatureController.Enable and Disable refuse (flagsvc/feature_flag_service.go), so UpdateFeatureFlag cannot flip it; the real setting is config.json handoff_summary.enabled, read via HandoffSummaryConfig.EnabledOrDefault, which is not a feature_flags surface",
+	},
+	"flag:driver_pane_activity_gate": {
+		testName:   "TestConfigSurfaceProof_DriverPaneActivityGate_ChangesDriverGateSetting",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
+	"flag:escape_events_db_migrate": {
+		testName:   "TestConfigSurfaceProof_EscapeEventsDBMigrate_ChangesMigrationEnabled",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
 	"flag:hidden_session_gate": {
 		testName:   "TestConfigSurfaceProof_HiddenSessionGate_ChangesDeliveryGateCache",
@@ -332,8 +364,35 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 	"flag:unary_over_ws_remote": {
 		exempt: "client-only: no Go reader; the web client gates unary RPCs over WebSocket on remote-access origins on it (client reader lands with the unary-over-WS transport story via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
 	},
+	"flag:terminal_ws_pool": {
+		exempt: "client-only: no Go reader; the web client gates the shared terminal socket pool on it (web-app/src/lib/transport/terminal-socket.ts via flagStore), and the server only persists and echoes the value through GetFeatureFlags; the /api/ws/terminal-mux endpoint is always mounted (advertised size 0 makes it answer 404) and covered by ws_terminal_mux_test.go",
+	},
 	"flag:batch_unary": {
 		exempt: "client-only: no Go reader; the web client gates request batching on it (web-app/src/lib/api/batchTransport.ts via flagStore), and the server only persists and echoes the value through GetFeatureFlags; the batch endpoint itself is always mounted and deny-by-default per call",
+	},
+	"flag:history_search_streaming": {
+		exempt: "client-only: no Go reader; the web client gates the streaming history search on it (web-app/src/lib/hooks/useHistoryFullTextSearch.ts via useFeatureFlag), and the server only persists and echoes the value through GetFeatureFlags; the streaming RPC itself is always mounted and covered by server/services/searchrpc/search_service_streaming_test.go",
+	},
+	"flag:diagnose-session-panel": {
+		exempt: "client-only: no Go reader; the web client gates DiagnoseSessionPanel and WorkflowSuggestionsSection on it (web-app/src/components/backlog/detail via useFeatureFlag), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:ghostty_renderer": {
+		exempt: "client-only: no Go reader; the web client picks the terminal renderer (xterm.js vs ghostty-web) on it (web-app/src/lib/terminal/TerminalPool.tsx via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_layer": {
+		exempt: "client-only: no Go reader; the web client attaches the Android phone input layer and picks the terminal renderer on it (web-app/src/lib/terminal/rendererPolicy.ts) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_queue": {
+		exempt: "client-only: no Go reader; the web client gates the offline keystroke queue sub-feature on it (client reader lands with Phase 3) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_diagnostics": {
+		exempt: "client-only: no Go reader; the web client gates the full diagnostics sheet on it (client reader lands with Phase 4.1) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_compose": {
+		exempt: "client-only: no Go reader; the web client gates the compose box on it (client reader lands with Phase 4.2) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
+	},
+	"flag:mobile_input_edit_context": {
+		exempt: "client-only: no Go reader; the web client gates the EditContext path on it (client reader lands with Phase 6) (via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
 	},
 	"flag:window_keep_alive": {
 		exempt: "client-only: no Go reader; the web client gates window keep-alive on it (client reader lands with the window keep-alive story via flagStore), and the server only persists and echoes the value through GetFeatureFlags",
@@ -417,7 +476,7 @@ func TestConfigSurfaceProofs_EveryRegisteredSurfaceHasEntry_WhenFieldsEnumerated
 	if got := len(pendingSurfaces); got != pendingCeiling {
 		t.Errorf("pendingSurfaces has %d entries, pendingCeiling is %d: delete pending lines and lower the ceiling together; never add", got, pendingCeiling)
 	}
-	errs := validateConfigSurfaces(allConfigSurfaces(), configSurfaceProofs, pendingSurfaces, testFuncBodies(t, "."))
+	errs := validateConfigSurfaces(allConfigSurfaces(), configSurfaceProofs, pendingSurfaces, testFuncBodies(t, servicesSourceDirs(t)...))
 	if len(errs) > 0 {
 		t.Fatalf("config surface proof violations:\n%s", strings.Join(errs, "\n"))
 	}

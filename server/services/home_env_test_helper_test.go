@@ -1,58 +1,111 @@
 package services
 
 import (
+	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 )
 
-// homeEnvMu guards every test in this package that mutates the process-global
-// HOME environment variable. HOME is read live (uncached) by
-// config.GetConfigDirForDir via os.UserHomeDir() (config/config.go:125), so a
-// writer that resolves its path under another test's HOME could plausibly make
-// t.TempDir()'s end-of-test os.RemoveAll fail with "directory not empty". That
-// mechanism is a hypothesis: the flake has not been reproduced on main.
-//
-// The lock is belt-and-braces: t.Setenv panics in parallel tests and serial
-// tests run one at a time, so two mutators rarely overlap. It does NOT stop a
-// goroutine leaked from one test from reading HOME live during another test —
-// that reader side takes no lock. Any new test in this package that reads or
-// writes HOME should go through withFakeHome/withFakeHomeAsFile;
-// TestNoBareEnvMutationInServicesTests enforces that.
-var homeEnvMu sync.Mutex
-
-// homeLock / stateLock pair each mutex with the holder record that makes
-// acquisition re-entrant per test — see envLock.acquire.
-var (
-	homeLock  = &envLock{mu: &homeEnvMu}
-	stateLock = &envLock{mu: &stateEnvMu}
-)
-
-// withFakeHome points HOME at a fresh temp directory for the duration of t,
-// serialized against every other HOME-mutating test in this package via
-// homeEnvMu. The lock is acquired before HOME is touched and released via
-// t.Cleanup, so it is always released even if t later calls t.Fatal.
-func withFakeHome(t *testing.T) string {
+// walkSourceDirs returns root and every Go-source directory beneath it, so a
+// scanner covers a new leaf under server/services/<leaf>/ with no edit. It
+// skips fixture, vendored and hidden directories at any depth; no generated-code
+// convention exists under server/services, so "gen" is scanned.
+func walkSourceDirs(t testing.TB, root string) []string {
 	t.Helper()
-	// Lock before t.TempDir() so the dir is created under the lock.
-	homeLock.acquire(t)
-	return withFakeHomePath(t, t.TempDir())
+	var dirs []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		if path != root {
+			switch name := d.Name(); {
+			case name == "testdata", name == "vendor", name == "node_modules", strings.HasPrefix(name, "."):
+				return filepath.SkipDir
+			}
+		}
+		dirs = append(dirs, path)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", root, err)
+	}
+	sort.Strings(dirs)
+	return dirs
 }
 
-// withFakeHomePath is withFakeHome for tests that already have (or must
-// pre-populate) the directory HOME should point at.
-func withFakeHomePath(t *testing.T, home string) string {
-	t.Helper()
-	homeLock.acquire(t)
+// servicesSourceDirs is walkSourceDirs over this package and all its leaves.
+func servicesSourceDirs(t testing.TB) []string { return walkSourceDirs(t, ".") }
 
-	t.Setenv("HOME", home)
-	return home
+// nonScannedServicesDirs lists directory names (at any depth) the scanners skip by design.
+var nonScannedServicesDirs = map[string]string{
+	"testdata": "fixtures, not Go source",
+}
+
+func TestServicesScannerDiscovery_WalksNewLeafDirs_WhenOneIsAdded(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, d := range []string{"newleaf", "newleaf/inner", "testdata/x", ".hidden", "vendor/v"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := walkSourceDirs(t, root)
+	want := []string{root, filepath.Join(root, "newleaf"), filepath.Join(root, "newleaf", "inner")}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("walkSourceDirs = %v, want %v", got, want)
+	}
+}
+
+// TestServicesScannerDiscovery_CoversEveryLeafDir fails when any directory
+// holding .go files, at any depth under server/services, is neither scanned nor
+// under a name documented in nonScannedServicesDirs.
+func TestServicesScannerDiscovery_CoversEveryLeafDir(t *testing.T) {
+	t.Parallel()
+	scanned := map[string]bool{}
+	for _, d := range servicesSourceDirs(t) {
+		scanned[filepath.ToSlash(d)] = true
+	}
+	withGo := map[string]bool{}
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".go") {
+			withGo[filepath.ToSlash(filepath.Dir(path))] = true
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir := range withGo {
+		if scanned[dir] || excludedByName(dir) {
+			continue
+		}
+		t.Errorf("dir %s holds .go files but is not scanned; fix walkSourceDirs or list its name in nonScannedServicesDirs", dir)
+	}
+	for _, leaf := range []string{"backlogsvc", "wsconn", "sessionretention", "webhooktrigger", "unfinishedwork"} {
+		if !scanned[leaf] {
+			t.Errorf("known leaf %s not scanned", leaf)
+		}
+	}
+}
+
+func excludedByName(dir string) bool {
+	for _, seg := range strings.Split(dir, "/") {
+		if _, ok := nonScannedServicesDirs[seg]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // withFakeHomeAsFile points HOME at a regular file rather than a directory,
@@ -60,7 +113,7 @@ func withFakeHomePath(t *testing.T, home string) string {
 // homeEnvMu like withFakeHome.
 func withFakeHomeAsFile(t *testing.T) string {
 	t.Helper()
-	homeLock.acquire(t)
+	svctest.HomeLock.Acquire(t)
 
 	tmpFile, err := os.CreateTemp("", "not-a-dir-*")
 	if err != nil {
@@ -76,40 +129,6 @@ func withFakeHomeAsFile(t *testing.T) string {
 	return name
 }
 
-// stateEnvMu guards every test in this package that mutates the process-global
-// STAPLER_SQUAD_TEST_DIR environment variable, which config.GetConfigDirForDir
-// reads live (Priority 1). It exists for the same reason as homeEnvMu: a
-// background goroutine from one test that re-resolves its config path after a
-// different test has reassigned the variable writes into (or expects) a
-// directory that other test owns and is tearing down. Use withIsolatedStateDir
-// rather than a bare t.Setenv or envtest.NewIsolatedStateDir.
-//
-// Lock order: by convention withFakeHome before withIsolatedStateDir. It is
-// advisory: serial tests never overlap, so no deadlock is possible today.
-var stateEnvMu sync.Mutex
-
-// withIsolatedStateDir points STAPLER_SQUAD_TEST_DIR at a fresh temp directory
-// for the duration of t, serialized against every other state-dir-mutating test
-// in this package via stateEnvMu. The lock is released via t.Cleanup, so it is
-// released even if t later calls t.Fatal. Like t.Setenv, it must be called
-// before t.Parallel(). Repeat calls on one *testing.T (or its subtests) are
-// safe: lock acquisition is re-entrant and the latest value wins.
-func withIsolatedStateDir(t *testing.T) string {
-	t.Helper()
-	stateLock.acquire(t)
-	return withIsolatedStateDirPath(t, t.TempDir())
-}
-
-// withIsolatedStateDirPath is withIsolatedStateDir for tests that already have
-// (or must pre-populate) the directory, e.g. to seed a config.json first.
-func withIsolatedStateDirPath(t *testing.T, dir string) string {
-	t.Helper()
-	stateLock.acquire(t)
-
-	t.Setenv("STAPLER_SQUAD_TEST_DIR", dir)
-	return dir
-}
-
 // TestWithFakeHome_ReleasesLockOnSuccessiveCalls proves homeEnvMu is released
 // after each call by acquiring it from two successive subtests; a helper that
 // failed to release via t.Cleanup would deadlock here. Each call runs in its
@@ -117,13 +136,13 @@ func withIsolatedStateDirPath(t *testing.T, dir string) string {
 func TestWithFakeHome_ReleasesLockOnSuccessiveCalls(t *testing.T) {
 	var first, second string
 	t.Run("first", func(t *testing.T) {
-		first = withFakeHome(t)
+		first = svctest.WithFakeHome(t)
 		if first == "" {
 			t.Fatal("withFakeHome returned empty path")
 		}
 	})
 	t.Run("second", func(t *testing.T) {
-		second = withFakeHome(t)
+		second = svctest.WithFakeHome(t)
 		if second == "" {
 			t.Fatal("withFakeHome returned empty path")
 		}
@@ -139,13 +158,13 @@ func TestWithFakeHome_ReleasesLockOnSuccessiveCalls(t *testing.T) {
 func TestWithIsolatedStateDir_ReleasesLockOnSuccessiveCalls(t *testing.T) {
 	var first, second string
 	t.Run("first", func(t *testing.T) {
-		first = withIsolatedStateDir(t)
+		first = svctest.WithIsolatedStateDir(t)
 		if first == "" || os.Getenv("STAPLER_SQUAD_TEST_DIR") != first {
 			t.Fatalf("STAPLER_SQUAD_TEST_DIR = %q, want %q", os.Getenv("STAPLER_SQUAD_TEST_DIR"), first)
 		}
 	})
 	t.Run("second", func(t *testing.T) {
-		second = withIsolatedStateDirPath(t, t.TempDir())
+		second = svctest.WithIsolatedStateDirPath(t, t.TempDir())
 		if second == "" {
 			t.Fatal("withIsolatedStateDirPath returned empty path")
 		}
@@ -155,65 +174,13 @@ func TestWithIsolatedStateDir_ReleasesLockOnSuccessiveCalls(t *testing.T) {
 	}
 }
 
-// WithFakeHome and WithIsolatedStateDir re-export the helpers above for this
-// directory's external services_test package, which cannot see unexported
-// identifiers but shares the same test binary (and therefore must share the
-// same mutexes).
-func WithFakeHome(t *testing.T) string { t.Helper(); return withFakeHome(t) }
-
-func WithIsolatedStateDir(t *testing.T) string { t.Helper(); return withIsolatedStateDir(t) }
-
-// envLock is a mutex plus a record of which test holds it, so the holder (and
-// its subtests) can re-enter instead of deadlocking on a lock it already owns.
-type envLock struct {
-	mu     *sync.Mutex
-	guard  sync.Mutex // protects holder
-	holder string     // t.Name() of the holder; "" when unheld
-}
-
-func (l *envLock) heldBy(name string) bool {
-	l.guard.Lock()
-	defer l.guard.Unlock()
-	return l.holder != "" && (name == l.holder || strings.HasPrefix(name, l.holder+"/"))
-}
-
-func (l *envLock) setHolder(name string) {
-	l.guard.Lock()
-	l.holder = name
-	l.guard.Unlock()
-}
-
-// acquire takes the mutex for the duration of t, releasing it via t.Cleanup.
-// It is re-entrant per test: if t is the current holder, or a subtest of it
-// (t.Name() has the holder's name plus "/" as a prefix), it returns without
-// locking, so helper-of-helper call chains and subtests that call
-// withFakeHome/withIsolatedStateDir again cannot self-deadlock. The holder's
-// own t.Cleanup releases the lock, and t.Setenv (called by the caller) restores
-// the variable per-t in LIFO order. Only the first acquirer registers cleanup.
-//
-// Lock order is home, then state; the reverse is not enforced because serial
-// tests never overlap, but keep it so a future parallel-capable helper cannot
-// deadlock.
-func (l *envLock) acquire(t *testing.T) {
-	t.Helper()
-	if l.heldBy(t.Name()) {
-		return
-	}
-	l.mu.Lock()
-	l.setHolder(t.Name())
-	t.Cleanup(func() {
-		l.setHolder("")
-		l.mu.Unlock()
-	})
-}
-
 // TestEnvLock_ReentrantWithinOneTestAndSubtests proves a helper called twice in
 // one test, and again from a subtest, does not block on its own lock.
 func TestEnvLock_ReentrantWithinOneTestAndSubtests(t *testing.T) {
-	a := withIsolatedStateDir(t)
-	b := withIsolatedStateDir(t) // would deadlock without re-entrancy
-	h1 := withFakeHome(t)
-	h2 := withFakeHome(t)
+	a := svctest.WithIsolatedStateDir(t)
+	b := svctest.WithIsolatedStateDir(t) // would deadlock without re-entrancy
+	h1 := svctest.WithFakeHome(t)
+	h2 := svctest.WithFakeHome(t)
 	if a == b || h1 == h2 {
 		t.Fatal("expected distinct temp dirs per call")
 	}
@@ -221,7 +188,7 @@ func TestEnvLock_ReentrantWithinOneTestAndSubtests(t *testing.T) {
 		t.Fatalf("STAPLER_SQUAD_TEST_DIR = %q, want latest %q", got, b)
 	}
 	t.Run("sub", func(t *testing.T) {
-		c := withIsolatedStateDir(t)
+		c := svctest.WithIsolatedStateDir(t)
 		if os.Getenv("STAPLER_SQUAD_TEST_DIR") != c {
 			t.Fatal("subtest did not set STAPLER_SQUAD_TEST_DIR")
 		}
@@ -234,22 +201,32 @@ func TestEnvLock_ReentrantWithinOneTestAndSubtests(t *testing.T) {
 // withIsolatedStateDir. Without this guard the migration decays as new tests
 // are added.
 func TestNoBareEnvMutationInServicesTests(t *testing.T) {
-	// The helper file itself, and the one documented exception that needs raw,
-	// uncontended control of both variables (see its doc comment).
+	// The helper file itself, and the documented exceptions that need raw,
+	// uncontended control of both variables (see their doc comments).
+	// inttest is its own test binary, so its helper definitions are the
+	// leaf's counterpart of the helper file above.
 	exempt := map[string]bool{
 		"home_env_test_helper_test.go":         true,
 		"session_service_search_index_test.go": true,
+		"inttest/env_helpers_test.go":          true,
 	}
 	guarded := map[string]bool{"HOME": true, "STAPLER_SQUAD_TEST_DIR": true}
 	setters := map[string]bool{"Setenv": true, "Unsetenv": true}
 
-	files, err := filepath.Glob("*_test.go")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no *_test.go files found (err=%v); guard would pass vacuously", err)
+	var files []string
+	for _, dir := range servicesSourceDirs(t) {
+		matches, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+		if err != nil {
+			t.Fatalf("glob %s: %v", dir, err)
+		}
+		if dir == "." && len(matches) == 0 {
+			t.Fatalf("no *_test.go files found in %s; guard would pass vacuously", dir)
+		}
+		files = append(files, matches...)
 	}
 	fset := token.NewFileSet()
 	for _, file := range files {
-		if exempt[file] {
+		if exempt[filepath.ToSlash(file)] {
 			continue
 		}
 		f, err := parser.ParseFile(fset, file, nil, 0)

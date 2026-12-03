@@ -62,6 +62,9 @@ export const leafContainer = recipe({
     outline: "2px solid transparent",
     outlineOffset: "-2px",
     transition: "outline-color 120ms ease",
+    selectors: {
+      "&[data-drop-active='true']": { outline: `2px dashed ${vars.color.primary}`, background: vars.color.hoverBackground },
+    },
   },
   variants: {
     focused: {
@@ -79,6 +82,7 @@ export const leafContainer = recipe({
 export const leafZoomed = style({
   position: "absolute",
   inset: 0,
+  // eslint-disable-next-line no-restricted-syntax -- local stacking inside the pane, not a global layer
   zIndex: 10,
   background: vars.color.background,
 });
@@ -111,6 +115,8 @@ export const sessionListScroll = style({
   flex: 1,
   overflowY: "auto",
   minHeight: 0,
+  paddingRight: "var(--tray-clearance, 0px)",
+  paddingLeft: "var(--tray-clearance-left, 0px)",
 });
 
 export const resetLayoutBar = style({

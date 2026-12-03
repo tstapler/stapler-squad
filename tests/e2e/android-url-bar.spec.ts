@@ -15,8 +15,9 @@ const _features = [
  * the reduced viewport and the page produces no horizontal overflow.
  */
 import { test, expect } from '@playwright/test';
+import { baseUrl } from './helpers/base-url';
 
-const BASE_URL = process.env.TEST_SERVER_URL || 'http://localhost:8544';
+const BASE_URL = baseUrl();
 
 // Pixel 6 Pro in portrait. The second viewport simulates the URL bar visible,
 // which reduces usable height by ~66 px (the bar's CSS-pixel height on this device).
@@ -64,11 +65,19 @@ test.describe('android-url-bar-overflow', () => {
     await page.setViewportSize(ANDROID_URL_BAR);
     await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10_000 });
 
+    // Wait for the client render, or an empty page would pass.
+    await expect(page.getByRole('navigation', { name: 'Bottom navigation' })).toBeVisible();
+
     const overflowingFixed = await page.evaluate((viewportHeight) => {
-      const fixed = Array.from(document.querySelectorAll('*')).filter((el) => {
-        const style = window.getComputedStyle(el);
-        return style.position === 'fixed';
-      });
+      // Closed bottom sheets park below the viewport with translateY(100%); only these two, and only while parked.
+      const isParkedDrawer = (el: Element) => {
+        if (!el.matches('[data-testid="notification-tray"], [aria-label="More navigation"]')) return false;
+        const shiftY = new DOMMatrix(window.getComputedStyle(el).transform).m42;
+        return shiftY >= el.getBoundingClientRect().height - 1;
+      };
+      const fixed = Array.from(document.querySelectorAll('*')).filter(
+        (el) => window.getComputedStyle(el).position === 'fixed' && !isParkedDrawer(el),
+      );
       return fixed
         .map((el) => {
           const r = el.getBoundingClientRect();
@@ -78,5 +87,27 @@ test.describe('android-url-bar-overflow', () => {
     }, ANDROID_URL_BAR.height);
 
     expect(overflowingFixed).toHaveLength(0);
+  });
+  // The pane strip above the nav sits at `100dvh - --bottom-nav-height`. The nav's padding-bottom is the
+  // safe-area inset, which gesture-nav phones apply late or change on rotation; a stale published height
+  // leaves the strip under the nav (seen as the pane switcher half hidden on Android).
+  test('--bottom-nav-height follows the nav when its safe-area padding changes', async ({ page }) => {
+    await page.setViewportSize(ANDROID_URL_BAR);
+    await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 10_000 });
+    const bottomNav = page.getByRole('navigation', { name: 'Bottom navigation' });
+    await expect(bottomNav).toBeVisible();
+
+    await bottomNav.evaluate((el) => {
+      (el as HTMLElement).style.paddingBottom = '42px';
+    });
+
+    await expect
+      .poll(() =>
+        bottomNav.evaluate((el) => {
+          const published = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bottom-nav-height'));
+          return published - (el as HTMLElement).offsetHeight;
+        }),
+      )
+      .toBe(0);
   });
 });

@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/internal/termlat"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -227,4 +229,140 @@ func TestFailedRegistrationFallsBackToNoopInstruments(t *testing.T) {
 			cm.observe(context.Background(), ev)
 		}
 	})
+}
+
+func TestObserve_should_AggregateAndConsumeRoutineFallbacks_ButStoreRealOnes(t *testing.T) {
+	cm, _ := newTestClientMetrics(t)
+	ctx := context.Background()
+
+	routine := Event{EventName: eventWsUnaryFallback, Labels: map[string]string{"reason": "not-eligible", "count": "40"}}
+	assert.True(t, cm.observe(ctx, routine), "routine HTTP routing must not become an analytics row per flush")
+
+	real := Event{EventName: eventWsUnaryFallback, Labels: map[string]string{"reason": "ws-call-timeout"}}
+	assert.False(t, cm.observe(ctx, real), "true fallbacks keep being stored")
+}
+
+func attrString(t *testing.T, p metricdata.DataPoint[int64], key string) string {
+	t.Helper()
+	v, ok := p.Attributes.Value(attribute.Key(key))
+	require.True(t, ok, key)
+	return v.AsString()
+}
+
+func TestClientMetrics_ShouldAcceptCmInputAndImeAnomaly_When_FixedEnumValues(t *testing.T) {
+	t.Parallel()
+	cm, r := newTestClientMetrics(t)
+	ctx := context.Background()
+	assert.True(t, cm.observe(ctx, Event{EventName: eventInput, Labels: map[string]string{"event": "emitted", "renderer": "xterm", "count": "7"}}))
+	assert.True(t, cm.observe(ctx, Event{EventName: eventInput, Labels: map[string]string{"event": "dropped_disconnected", "renderer": "ghostty"}}))
+	for _, kind := range []string{"orphaned_input", "rewrite_bound_exceeded", "unrecognized_sequence", "stuck_composition", "selection_in_region", "duplicate_suppressed"} {
+		assert.True(t, cm.observe(ctx, Event{EventName: eventImeAnomaly, Labels: map[string]string{"kind": kind, "renderer": "xterm"}}), kind)
+	}
+	got := collect(t, r)
+	in := sumPoints(got["client.input"])
+	require.Len(t, in, 2)
+	byEvent := map[string]int64{}
+	for _, p := range in {
+		byEvent[attrString(t, p, "event")] = p.Value
+	}
+	assert.Equal(t, map[string]int64{"emitted": 7, "dropped_disconnected": 1}, byEvent, "count weights the increment, default 1")
+	assert.Len(t, sumPoints(got["client.ime_anomaly"]), 6)
+	assert.NotContains(t, got, "client.metrics.rejected")
+}
+
+func TestClientMetrics_ShouldRejectEvent_When_RendererFooOrKindNotInImeAnomalyEnum(t *testing.T) {
+	t.Parallel()
+	cm, r := newTestClientMetrics(t)
+	ctx := context.Background()
+	for _, ev := range []Event{
+		{EventName: eventInput, Labels: map[string]string{"event": "emitted", "renderer": "foo"}},
+		{EventName: eventInput, Labels: map[string]string{"event": "typed-secret", "renderer": "xterm"}},
+		{EventName: eventImeAnomaly, Labels: map[string]string{"kind": "not_a_kind", "renderer": "xterm"}},
+		{EventName: eventImeAnomaly, Labels: map[string]string{"kind": "orphaned_input", "renderer": "foo"}},
+		{EventName: eventImeAnomaly, Labels: map[string]string{"kind": "orphaned_input", "renderer": "xterm", "text": "hunter2"}},
+	} {
+		assert.True(t, cm.observe(ctx, ev), "rejected cm.* events are still consumed, never stored")
+	}
+	got := collect(t, r)
+	assert.NotContains(t, got, "client.input", "no series is created from an unknown label value")
+	pts := sumPoints(got["client.ime_anomaly"])
+	require.Len(t, pts, 1, "only the event with valid enums, whose stray label key is ignored, is counted")
+	assert.Equal(t, 2, pts[0].Attributes.Len(), "exported attributes are exactly kind and renderer")
+	rej := sumPoints(got["client.metrics.rejected"])
+	var total int64
+	for _, p := range rej {
+		total += p.Value
+	}
+	assert.Equal(t, int64(4), total, "four bad values rejected; extra unknown label keys are ignored, not exported")
+}
+
+func TestClientMetrics_ShouldCapInputCount_When_SenderClaimsHugeBatch(t *testing.T) {
+	t.Parallel()
+	cm, r := newTestClientMetrics(t)
+	cm.observe(context.Background(), Event{EventName: eventInput, Labels: map[string]string{"event": "emitted", "renderer": "xterm", "count": "999999999"}})
+	assert.Equal(t, int64(maxInputCount), sumPoints(collect(t, r)["client.input"])[0].Value)
+}
+
+func termTotal(stage, backend, listener string) uint64 {
+	for _, s := range termlat.Default.Report() {
+		if s.Stage == stage && s.Backend == backend && s.Listener == listener {
+			return s.Total
+		}
+	}
+	return 0
+}
+
+func TestTermLatencyFeedsRecorderAndRejectsServerStages(t *testing.T) {
+	cm, r := newTestClientMetrics(t)
+	ctx := context.Background()
+	before := termTotal(termlat.StageEchoPaint, "tymux", "local")
+
+	assert.True(t, cm.observe(ctx, Event{EventName: eventTermLatency, DurationMs: ms(42),
+		Labels: map[string]string{"stage": "echo_paint", "backend": "tymux", "listener": "local"}}))
+	assert.Equal(t, before+1, termTotal(termlat.StageEchoPaint, "tymux", "local"))
+
+	serverTotal := termTotal(termlat.StageInputTotal, "tymux", "local")
+	cm.observe(ctx, Event{EventName: eventTermLatency, DurationMs: ms(1),
+		Labels: map[string]string{"stage": "input_total", "backend": "tymux", "listener": "local"}})
+	cm.observe(ctx, Event{EventName: eventTermLatency, Labels: map[string]string{"stage": "echo_paint"}})
+	assert.Equal(t, serverTotal, termTotal(termlat.StageInputTotal, "tymux", "local"), "a browser cannot write server-side stages")
+
+	var rejected int64
+	for _, dp := range sumPoints(collect(t, r)["client.metrics.rejected"]) {
+		rejected += dp.Value
+	}
+	assert.Equal(t, int64(2), rejected)
+}
+
+func TestTermLatencyRejectsThrottledTabValues(t *testing.T) {
+	cm, _ := newTestClientMetrics(t)
+	before := termTotal(termlat.StageTTFPFirstPaint, "tymux", "local")
+	cm.observe(context.Background(), Event{EventName: eventTermLatency, DurationMs: ms(maxTermLatencyMs + 1),
+		Labels: map[string]string{"stage": "ttfp_first_paint", "backend": "tymux", "listener": "local"}})
+	assert.Equal(t, before, termTotal(termlat.StageTTFPFirstPaint, "tymux", "local"))
+}
+
+func TestTermLatencyAcceptsTheBrowserDecompositionStages(t *testing.T) {
+	cm, _ := newTestClientMetrics(t)
+	for _, stage := range []string{termlat.StageInputQueue, termlat.StageEchoRender, termlat.StageWSBufferedKiB, termlat.StageEventLoopLag} {
+		before := termTotal(stage, "unknown", "local")
+		assert.True(t, cm.observe(context.Background(), Event{EventName: eventTermLatency, DurationMs: ms(7),
+			Labels: map[string]string{"stage": stage, "listener": "local"}}))
+		assert.Equal(t, before+1, termTotal(stage, "unknown", "local"), stage)
+	}
+}
+
+func TestTermResyncEventIsCountedByBoundedReason(t *testing.T) {
+	cm, _ := newTestClientMetrics(t)
+	count := func() uint64 {
+		for _, c := range termlat.Default.ResyncCounts() {
+			if c.Reason == termlat.ResyncSkippedFresh && c.Backend == "unknown" {
+				return c.Total
+			}
+		}
+		return 0
+	}
+	before := count()
+	assert.True(t, cm.observe(context.Background(), Event{EventName: eventTermResync, Labels: map[string]string{"reason": "skipped_fresh"}}))
+	assert.Equal(t, before+1, count())
 }

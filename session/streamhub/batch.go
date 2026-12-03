@@ -83,6 +83,11 @@ var batchScratchPool = sync.Pool{New: func() any { b := make([]byte, 0, 4096); r
 // BatchWindowOption configures a BatchWindow at construction time.
 type BatchWindowOption func(*BatchWindow)
 
+// withBatchClock routes the ceiling timer through c.
+func withBatchClock(c Clock) BatchWindowOption {
+	return func(b *BatchWindow) { b.clock = c }
+}
+
 // WithMaxBatchWindow overrides MaxBatchWindow — tests use this to shrink the
 // ceiling so ceiling-flush assertions run in milliseconds.
 func WithMaxBatchWindow(d time.Duration) BatchWindowOption {
@@ -97,16 +102,22 @@ func WithMaxBatchWindow(d time.Duration) BatchWindowOption {
 // subscribers are attached, either at the caller's next TryFlush
 // (opportunistic) or after maxWindow elapses since the first buffered byte
 // (ceiling), whichever comes first. Exactly one BatchWindow exists per hub,
-// so exactly one accumulation buffer and one *time.Timer exist per hub too,
+// so exactly one accumulation buffer and one Timer exist per hub too,
 // never one per subscriber.
 type BatchWindow struct {
 	onFlush   func(BroadcastUnit)
 	maxWindow time.Duration
+	clock     Clock
 	seq       sequenceCounter
+
+	// deliverMu is taken (while mu is still held) before a flush's bytes leave the buffer's
+	// critical section and held through onFlush, so deliveries happen in the order the bytes
+	// were taken even when the ceiling timer and a TryFlush caller race.
+	deliverMu sync.Mutex
 
 	mu         sync.Mutex
 	buf        *[]byte
-	timer      *time.Timer
+	timer      Timer
 	frameCount int // number of Add calls folded into the pending window so far
 
 	// flushCount and timersArmed are test-only instrumentation for Task
@@ -126,6 +137,7 @@ func NewBatchWindow(onFlush func(BroadcastUnit), opts ...BatchWindowOption) *Bat
 	b := &BatchWindow{
 		onFlush:   onFlush,
 		maxWindow: MaxBatchWindow,
+		clock:     realClock{},
 		buf:       buf,
 	}
 	for _, opt := range opts {
@@ -151,12 +163,20 @@ func (b *BatchWindow) Add(data []byte) {
 	}
 }
 
+// SetMaxWindow changes the ceiling for windows armed from now on; a window already pending keeps
+// the ceiling it was armed with.
+func (b *BatchWindow) SetMaxWindow(d time.Duration) {
+	b.mu.Lock()
+	b.maxWindow = d
+	b.mu.Unlock()
+}
+
 // armCeilingLocked starts the ceiling timer. Callers must hold b.mu; only
 // called from Add's empty-to-non-empty transition, so at most one
 // outstanding timer exists per BatchWindow at any time.
 func (b *BatchWindow) armCeilingLocked() {
 	b.timersArmed.Add(1)
-	b.timer = time.AfterFunc(b.maxWindow, b.onCeilingExpired)
+	b.timer = b.clock.AfterFunc(b.maxWindow, b.onCeilingExpired)
 }
 
 // onCeilingExpired runs on the timer goroutine once maxWindow has elapsed
@@ -209,11 +229,26 @@ func (b *BatchWindow) flushLocked(reason FlushReason) {
 	fresh := batchScratchPool.Get().(*[]byte)
 	*fresh = (*fresh)[:0]
 	b.buf = fresh
+	b.deliverMu.Lock()
+	defer b.deliverMu.Unlock()
 	b.mu.Unlock()
 
 	batchScratchPool.Put(scratch)
 	b.flushCount.Add(1)
 	b.onFlush(BroadcastUnit{Seq: b.seq.next(), Data: data, Reason: reason, FramesCoalesced: frames})
+}
+
+// Discard drops any pending accumulated bytes without delivering them, for a caller about to
+// publish a snapshot that already contains them: flushing them after it would apply them twice.
+func (b *BatchWindow) Discard() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.timer != nil {
+		b.timer.Stop()
+		b.timer = nil
+	}
+	*b.buf = (*b.buf)[:0]
+	b.frameCount = 0
 }
 
 // Bypass immediately delivers data as its own BroadcastUnit, stamped with
@@ -224,6 +259,8 @@ func (b *BatchWindow) flushLocked(reason FlushReason) {
 // already-pending batch still flushes later on its own normal schedule;
 // Bypass never cancels or folds into it.
 func (b *BatchWindow) Bypass(data []byte) {
+	b.deliverMu.Lock()
+	defer b.deliverMu.Unlock()
 	b.onFlush(BroadcastUnit{Seq: b.seq.next(), Data: data, Reason: FlushBypass, FramesCoalesced: 1})
 }
 

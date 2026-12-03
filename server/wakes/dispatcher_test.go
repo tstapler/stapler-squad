@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
 
 type fakeBacklog struct {
@@ -88,7 +89,7 @@ func (r *dispatcherRig) eventually(cond func() bool) {
 	require.Eventually(r.t, cond, 5*time.Second, 5*time.Millisecond)
 }
 
-func backlogRow(t *testing.T, r *dispatcherRig, item, kind string, o rowOpts) *session.WakeTriggerData {
+func backlogRow(t *testing.T, r *dispatcherRig, item, kind string, o rowOpts) *domain.WakeTriggerData {
 	t.Helper()
 	o.spec = domain.BacklogEventSpec{ItemID: item, Kind: kind}
 	o.nextFire = nil
@@ -99,7 +100,7 @@ func verdictEvent(item string) *events.Event {
 	return &events.Event{
 		Type: events.EventBacklogItemChanged,
 		BacklogItemPayload: &events.BacklogItemEventPayload{
-			Kind: events.BacklogChangeVerdictRecorded, Item: &session.BacklogItemData{ID: item},
+			Kind: events.BacklogChangeVerdictRecorded, Item: &backlogdto.BacklogItemData{ID: item},
 		},
 	}
 }
@@ -206,7 +207,9 @@ func TestDispatcher_should_NotRequeueHeldClaim_When_PeriodicReconcileRunsButDoRe
 	r := newDispatcherRig(t)
 	r.steerer.setReady("owner-1", false) // owner busy
 	r.start(r.d)
-	row := claimedRow(t, r.repo, t0, rowOpts{})
+	// Not yet due, so the running timer cannot claim it before this test's own claim.
+	later := t0.Add(time.Hour)
+	row := claimedRow(t, r.repo, t0, rowOpts{spec: domain.AtSpec{At: later}, nextFire: &later})
 	r.d.dispatchClaimed(context.Background(), row)
 	require.True(t, r.d.Delivery().Holds(row.ID))
 
