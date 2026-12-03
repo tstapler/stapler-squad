@@ -637,10 +637,9 @@ func (l *BacklogLifecycleListener) shipViaAgentOrFallback(ctx context.Context, i
 			fmt.Errorf("could not parse a PR number from the one-shot ship output"))
 		return
 	}
-	if !l.acceptsItemOutputPR(ctx, item, prURL, prNumber) {
-		l.stayInReviewAndNotify(ctx, item.ID, item.Title,
-			fmt.Sprintf("agent-driven ship reported a PR that can't be tied to this item (%q)", prURL),
-			fmt.Errorf("PR not recorded"))
+	if accepted, checkErr := l.acceptsItemOutputPR(ctx, item, prURL, prNumber); !accepted {
+		l.stayInReviewTitled(ctx, "PR not recorded", item.ID, item.Title,
+			fmt.Sprintf("agent-driven ship reported %q", prURL), outputPRRejection(checkErr))
 		return
 	}
 	if updateErr := l.storage.SetItemPRFieldsWithLink(ctx, item.ID, prURL, prNumber, domain.AttachSourcePRCreationService); updateErr != nil {
@@ -964,11 +963,16 @@ func (l *BacklogLifecycleListener) warmRepoSettings(seam RepoSettingsSeam, ref g
 // issue (auth, network, branch protection, a storage error) and let the next
 // review pass retry.
 func (l *BacklogLifecycleListener) stayInReviewAndNotify(ctx context.Context, itemID, itemTitle, reason string, err error) {
+	l.stayInReviewTitled(ctx, "PR creation failed", itemID, itemTitle, reason, err)
+}
+
+// stayInReviewTitled is stayInReviewAndNotify for a failure that is not PR creation.
+func (l *BacklogLifecycleListener) stayInReviewTitled(ctx context.Context, toastTitle, itemID, itemTitle, reason string, err error) {
 	log.WarningLog().Printf("[BacklogLifecycle] item=%s: %s: %v — leaving in review", itemID, reason, err)
 
 	notifyToast := func() {
 		l.notify(itemID,
-			"PR creation failed",
+			toastTitle,
 			fmt.Sprintf("%s — %s: %v. Retry or investigate manually.", itemTitle, reason, err),
 			7,          // sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR
 			true, true, // urgent, important
@@ -1205,6 +1209,10 @@ var unrecoverableByMergeSignatures = []string{
 	"you don't have push access",
 	"you are not permitted to push",
 	"signed commits",
+	// Another repo's PR that will not pick up the branch, or that agent output
+	// named without tying it to the item: merging and pushing again helps neither.
+	"open a follow-up pr",
+	outputPRRejected,
 }
 
 // isNonFastForwardRecoverable reports whether failureContext (a push_failed
@@ -1299,7 +1307,7 @@ func (l *BacklogLifecycleListener) attemptPushRemediation(ctx context.Context, i
 		log.InfoLog().Printf("[BacklogLifecycle] attemptPushRemediation item=%s: recorded failure (%q) doesn't look like a non-fast-forward rejection; skipping merge+retry", itemID, failureContext)
 		l.notify(itemID,
 			"Automated push retry skipped",
-			fmt.Sprintf("%s — the recorded push failure (%s) doesn't look like something a fetch+merge retry can fix (looks like an auth/permission/branch-protection issue). Investigate manually, then use Reset to try again automatically.", itemTitle, failureContext),
+			fmt.Sprintf("%s — the recorded push failure (%s) is not something a fetch+merge retry can fix. Investigate manually, then use Reset to try again automatically.", itemTitle, failureContext),
 			7,          // sessionv1.NotificationType_NOTIFICATION_TYPE_ERROR
 			true, true, // urgent, important — a genuine dead end needing manual investigation
 		)
@@ -1426,8 +1434,15 @@ func (l *BacklogLifecycleListener) RecordPRCreatedOutOfBand(ctx context.Context,
 		// else, leave it alone rather than fighting the item's real owner.
 		return
 	}
-	if !l.acceptsItemOutputPR(ctx, item, prURL, prNumber) {
-		log.WarningLog().Printf("[BacklogLifecycle] RecordPRCreatedOutOfBand item=%s: %q can't be tied to this item, not recorded", item.ID, prURL)
+	if accepted, checkErr := l.acceptsItemOutputPR(ctx, item, prURL, prNumber); !accepted {
+		rejection := outputPRRejection(checkErr)
+		log.WarningLog().Printf("[BacklogLifecycle] RecordPRCreatedOutOfBand item=%s %q: %v", item.ID, prURL, rejection)
+		l.notify(item.ID,
+			"PR not recorded",
+			fmt.Sprintf("%s — %s was not recorded on this item: %v.", item.Title, prURL, rejection),
+			8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+			false, true, // urgent, important
+		)
 		return
 	}
 

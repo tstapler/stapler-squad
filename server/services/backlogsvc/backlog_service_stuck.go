@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/stuck"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -320,12 +321,23 @@ func (s *BacklogService) remediationActionByReason(reason domain.StuckReason) fu
 			return s.AutoReopenForPRFix(ctx, itemID, "Manually triggered reopen — item was stuck in pr_pending with no PR reference (BUG-040)")
 		}
 	case domain.StuckReasonPRNeedsFix:
-		return func(ctx context.Context, itemID string) error {
-			return s.AutoReopenForPRFix(ctx, itemID, "Manually triggered PR fix retry — PR has failing CI, blocking reviews, or a merge conflict")
-		}
+		return s.retryPRFix
 	default:
 		return nil
 	}
+}
+
+// SetPRVerifier wires the PR ownership check retryPRFix uses.
+func (s *BacklogService) SetPRVerifier(l *backlog.BacklogLifecycleListener) { s.prVerifier = l }
+
+// retryPRFix is the operator's "Retry now" for pr_needs_fix.
+func (s *BacklogService) retryPRFix(ctx context.Context, itemID string) error {
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err != nil {
+		return fmt.Errorf("load item: %w", err)
+	}
+	return s.AutoReopenForPRFix(ctx, itemID, s.prVerifier.UnverifiedPRDisclaimer(ctx, item)+
+		"Manually triggered PR fix retry — PR has failing CI, blocking reviews, or a merge conflict")
 }
 
 // TriggerRemediationNow immediately runs the reason-specific remediation

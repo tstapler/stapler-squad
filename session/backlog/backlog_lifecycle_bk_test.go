@@ -2381,11 +2381,12 @@ type fakePRCreator struct {
 	// pre-flight path need to set this explicitly.
 	noCommitsAheadOfMain     bool
 	hasCommitsAheadOfMainErr error
+	commitErr                error
 }
 
 func (f *fakePRCreator) CommitChanges(commitMessage string) error {
 	f.commitCalled = true
-	return nil
+	return f.commitErr
 }
 
 func (f *fakePRCreator) PushBranch() error {

@@ -33,11 +33,17 @@ import (
 // LastCommitSha/IsCommitOnMain check).
 func newTrackedWorkSession(t *testing.T, storage *session.Storage, itemID, repoPath, branchName, lastCommitSHA string) {
 	t.Helper()
+	newTrackedWorkSessionOn(t, storage, itemID, git.NewGitWorktreeFromStorage(repoPath, repoPath+"/../wt", "tracked-work-session", branchName, "abc123"), lastCommitSHA)
+}
+
+// newTrackedWorkSessionOn is newTrackedWorkSession with the worktree given.
+func newTrackedWorkSessionOn(t *testing.T, storage *session.Storage, itemID string, worktree *git.GitWorktree, lastCommitSHA string) {
+	t.Helper()
 	ctx := context.Background()
 
 	inst := newTestInstance("tracked-work-session")
 	inst.UUID = uuid.New().String()
-	inst.GitManager().Worktree = git.NewGitWorktreeFromStorage(repoPath, repoPath+"/../wt", "tracked-work-session", branchName, "abc123")
+	inst.GitManager().Worktree = worktree
 	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
 	is, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{

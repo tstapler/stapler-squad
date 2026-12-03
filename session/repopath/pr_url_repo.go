@@ -2,9 +2,12 @@ package repopath
 
 import (
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/kevinburke/ssh_config"
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -59,7 +62,7 @@ func originNamesRepo(repoPath string, ref github.RepoRef) bool {
 	}
 	remote := splitRemoteURL(raw)
 	path := strings.TrimSuffix(strings.Trim(remote.path, "/"), ".git")
-	return strings.EqualFold(path, ref.String()) && remote.hostIs(ref.Host())
+	return strings.EqualFold(path, ref.String()) && remote.hostIs(ref.Host(), userSSHHostName)
 }
 
 // remoteURL is the part of a git remote that identifies a repo.
@@ -84,18 +87,67 @@ func splitRemoteURL(raw string) remoteURL {
 	return remoteURL{host: before[strings.LastIndex(before, "@")+1:], path: after, overSSH: true}
 }
 
-// hostIs reports whether the remote's host stands for prHost. Over SSH an
-// ssh_config alias also counts: a dotless name, or "<prHost>-<suffix>".
-func (r remoteURL) hostIs(prHost string) bool {
+// hostIs reports whether the remote's host stands for prHost. Over SSH it may be
+// an alias: sshHostName's answer decides, and an alias with none counts only
+// when it is named after prHost.
+func (r remoteURL) hostIs(prHost string, sshHostName func(alias string) string) bool {
 	if r.host == "" {
 		return false
 	}
 	host, want := domain.NormalizeHost(r.host), domain.NormalizeHost(prHost)
-	if host == want || host == "ssh."+want {
+	if isHost(host, want) {
 		return true
 	}
-	suffix, prefixed := strings.CutPrefix(host, want+"-")
-	return r.overSSH && (!strings.Contains(host, ".") || (prefixed && !strings.Contains(suffix, ".")))
+	if !r.overSSH {
+		return false
+	}
+	if real := sshHostName(r.host); real != "" {
+		return isHost(domain.NormalizeHost(real), want)
+	}
+	return aliasNamedAfter(host, want)
+}
+
+func isHost(host, want string) bool { return host == want || host == "ssh."+want }
+
+// aliasNamedAfter reports "<want>-<suffix>", and for github.com any dotless
+// "github..." name.
+func aliasNamedAfter(alias, want string) bool {
+	if suffix, ok := strings.CutPrefix(alias, want+"-"); ok {
+		return !strings.Contains(suffix, ".")
+	}
+	return want == domain.GitHubComHost && strings.HasPrefix(alias, "github") && !strings.Contains(alias, ".")
+}
+
+// userSSHHostName is the HostName ssh_config gives alias, from the user's file
+// then the system's; "" when neither does or can be parsed.
+func userSSHHostName(alias string) string {
+	paths := []string{"/etc/ssh/ssh_config"}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append([]string{filepath.Join(home, ".ssh", "config")}, paths...)
+	}
+	for _, path := range paths {
+		if name := sshConfigHostName(path, alias); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+func sshConfigHostName(path, alias string) string {
+	f, err := os.Open(path) //nolint:gosec // the two standard ssh_config locations
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = f.Close() }()
+	cfg, err := ssh_config.Decode(f)
+	if err != nil {
+		return ""
+	}
+	name, err := cfg.Get(alias, "HostName")
+	if err != nil {
+		return ""
+	}
+	return strings.ReplaceAll(name, "%h", alias)
 }
 
 // CrossRepoPR returns the PR's repo when it cannot be shown to be repoPath's

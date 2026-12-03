@@ -500,6 +500,28 @@ func TestHandlePRFixEvent_should_CallRouterAndPersistFiredSuccess_When_DeliveryA
 	requirePersistedOutcome(t, infra, bodyDeliveryKey(body), "fired_success")
 }
 
+func TestHandlePRFixEvent_should_RouteTheDeliveryHost_When_PayloadNamesOne(t *testing.T) {
+	infra := svctest.NewWebhookTestInfra(t)
+	infra.Cfg.FeatureFlags["pr_event_webhooks"] = true
+	newGitHubPushWorkflow(t, infra, "gh-host", "s3cr3t", "tstapler/stapler-squad", "main", "x")
+	router := &fakePRFixEventRouter{matched: true}
+	h := NewGitHubWebhookHandler(infra.WorkflowRepo, infra.Scheduler, infra.FireEvents, infra.Cfg, router, nil)
+
+	body := jsonBody(t, map[string]interface{}{
+		"action": "completed",
+		"check_run": map[string]interface{}{
+			"conclusion":    "failure",
+			"pull_requests": []interface{}{map[string]interface{}{"number": float64(189)}},
+		},
+		"repository": map[string]interface{}{"full_name": "tstapler/stapler-squad", "html_url": "https://ghe.example.com/tstapler/stapler-squad"},
+	})
+	rec := doPRFixEventRequest(t, h, "check_run", body, "delivery-host", sign("s3cr3t", body))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 1, router.callCount())
+	assert.Equal(t, "ghe.example.com", router.calls[0].host)
+}
+
 // TestHandlePRFixEvent_should_CallInvalidateForEventOncePerPRNumber_When_CheckRunEventReceived
 // is Task 5.3.1f's integration test: a verified check_run delivery for a
 // tracked PR must also invoke GitHubPollerInvalidator, as a second consumer of

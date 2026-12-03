@@ -5,6 +5,7 @@ package backlog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -17,6 +18,19 @@ import (
 	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
+// outputPRRejected is the reason given for a PR from agent output that did not
+// verify as the item's.
+const outputPRRejected = "nothing ties it to this item's work; to attach it, call report_pr_created with override_reason from the item's work session"
+
+// outputPRRejection explains why a PR from agent output was not recorded;
+// checkErr is set when the check itself failed.
+func outputPRRejection(checkErr error) error {
+	if checkErr != nil {
+		return fmt.Errorf("it could not be checked (%w); retry, or attach it with report_pr_created from the item's work session", checkErr)
+	}
+	return errors.New(outputPRRejected)
+}
+
 // keptCrossRepoPR ships rework for an item whose tracked PR is in another repo:
 // it commits and pushes the workspace branch, but never creates or replaces the
 // PR, enables auto-merge or requests review, which would all act on this repo.
@@ -27,7 +41,7 @@ func (l *BacklogLifecycleListener) keptCrossRepoPR(ctx context.Context, item *ba
 		return false
 	}
 	if err := l.pushCrossRepoRework(ctx, item, is); err != nil {
-		l.stayInReviewAndNotify(ctx, item.ID, item.Title,
+		l.stayInReviewTitled(ctx, "Cross-repo PR needs you", item.ID, item.Title,
 			fmt.Sprintf("tracked PR #%d in %s may not have the latest work", item.PrNumber, repo), err)
 		return true
 	}
@@ -44,29 +58,32 @@ func (l *BacklogLifecycleListener) keptCrossRepoPR(ctx context.Context, item *ba
 	return true
 }
 
-// pushCrossRepoRework commits and pushes the session's workspace branch. It
-// errors when that leaves commits the tracked PR will not pick up.
+// pushCrossRepoRework commits the session's workspace branch and pushes it when
+// it has commits the tracked PR lacks. It errors when the PR will not pick them up.
 func (l *BacklogLifecycleListener) pushCrossRepoRework(ctx context.Context, item *backlogdto.BacklogItemData, is backlogdto.ItemSessionSummary) error {
 	wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, is.SessionUUID)
-	if wtErr != nil || wt.WorktreePath == "" {
+	if wtErr != nil {
+		return fmt.Errorf("read the session's worktree: %w", wtErr)
+	}
+	if wt.WorktreePath == "" {
 		return nil // no local work to push
 	}
+	info, err := l.getPRByNumberFinder()(ctx, wt.RepoPath, item.PrURL, item.PrNumber)
+	if err != nil {
+		return fmt.Errorf("could not look up the PR before pushing branch %s: %w", wt.BranchName, err)
+	}
 	g := l.getPRCreatorFactory()(wt.RepoPath, wt.WorktreePath, wt.SessionName, wt.BranchName, wt.BaseCommitSHA)
-	if commitErr := g.CommitChanges(prePRCommitMessage(item.Title)); commitErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] pushCrossRepoRework commit item=%s: %v", item.ID, commitErr)
+	if err := g.CommitChanges(prePRCommitMessage(item.Title)); err != nil {
+		return fmt.Errorf("commit failed: %w", err)
+	}
+	tip := l.storage.ResolveLatestWorkCommit(ctx, is.SessionUUID, wt.RepoPath)
+	if tip != "" && (tip == info.HeadSHA || tip == wt.BaseCommitSHA) {
+		return nil // nothing the PR lacks; pushing could recreate a deleted branch
 	}
 	if err := g.PushBranch(); err != nil {
 		return fmt.Errorf("push failed: %w", err)
 	}
-	info, err := l.getPRByNumberFinder()(ctx, wt.RepoPath, item.PrURL, item.PrNumber)
-	if err != nil {
-		return fmt.Errorf("could not check that the PR picked up branch %s: %w", wt.BranchName, err)
-	}
 	if prFollowsBranch(info, item.PrURL, wt) {
-		return nil
-	}
-	tip := l.storage.ResolveLatestWorkCommit(ctx, is.SessionUUID, wt.RepoPath)
-	if tip != "" && (tip == info.HeadSHA || tip == wt.BaseCommitSHA) {
 		return nil
 	}
 	return fmt.Errorf("branch %s was pushed to origin, but the PR is %s with head %q; open a follow-up PR from that branch and report it",
@@ -85,7 +102,7 @@ func prFollowsBranch(info *github.PRInfo, prURL string, wt domain.GitWorktreeDat
 }
 
 // authoredBySelf reports whether author is the login this server is
-// authenticated as on prURL's host. An unknown login reports false.
+// authenticated as on prURL's host. An unknown login is an error.
 func (l *BacklogLifecycleListener) authoredBySelf(ctx context.Context, prURL, author string) (bool, error) {
 	ref, ok := repopath.PRURLRepo(prURL)
 	if !ok {
@@ -95,7 +112,23 @@ func (l *BacklogLifecycleListener) authoredBySelf(ctx context.Context, prURL, au
 	if err != nil {
 		return false, fmt.Errorf("resolve own GitHub login: %w", err)
 	}
-	return login != "" && author == login, nil
+	if login == "" {
+		return false, fmt.Errorf("not authenticated to GitHub, so authorship of %s is unknown", prURL)
+	}
+	return author == login, nil
+}
+
+// UnverifiedPRDisclaimer is the warning to prepend to a fix session's context
+// when itemID's tracked PR is in another repo and does not verify as the item's;
+// "" otherwise. A nil listener verifies nothing.
+func (l *BacklogLifecycleListener) UnverifiedPRDisclaimer(ctx context.Context, item *backlogdto.BacklogItemData) string {
+	if _, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath); !cross {
+		return ""
+	}
+	if l != nil && l.verifyPRAssociationForFixSpawn(ctx, item.ID, item.RepoPath, item.PrURL, item.PrNumber) {
+		return ""
+	}
+	return unverifiedPRAssociationDisclaimer
 }
 
 // AcceptsOutputPR reports whether a PR URL read from agent output may be
@@ -119,15 +152,16 @@ func (l *BacklogLifecycleListener) AcceptsOutputPR(ctx context.Context, repoPath
 	return err == nil && matches
 }
 
-// acceptsItemOutputPR is AcceptsOutputPR judged against item's latest work session.
-func (l *BacklogLifecycleListener) acceptsItemOutputPR(ctx context.Context, item *backlogdto.BacklogItemData, prURL string, prNumber int) bool {
+// acceptsItemOutputPR is AcceptsOutputPR judged against item's latest work
+// session. The error is set when the PR could not be checked.
+func (l *BacklogLifecycleListener) acceptsItemOutputPR(ctx context.Context, item *backlogdto.BacklogItemData, prURL string, prNumber int) (bool, error) {
 	if _, ok := repopath.PRURLRepo(prURL); !ok {
-		return false
+		return false, nil
 	}
 	if _, cross := repopath.CrossRepoPR(prURL, item.RepoPath); !cross {
-		return true
+		return true, nil
 	}
-	return l.verifyPRAssociationForFixSpawn(ctx, item.ID, item.RepoPath, prURL, prNumber)
+	return l.verifyPRAssociation(ctx, item.ID, item.RepoPath, prURL, prNumber)
 }
 
 // holdUnverifiedCrossRepoPR keeps an unverified PR from another repo out of fix
