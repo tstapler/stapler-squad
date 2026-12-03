@@ -46,9 +46,9 @@ func (i *Instance) MarkCrashed(exitReason string) error {
 		if status := s.inst.liveStatus(); status != domain.Active {
 			return domain.ErrInvalidTransition{From: status, To: domain.Crashed}
 		}
-		s.inst.mu.Lock()
+		s.inst.mu().Lock()
 		s.inst.ExitReason = exitReason
-		s.inst.mu.Unlock()
+		s.inst.mu().Unlock()
 		return transitionToLocked(s, context.Background(), domain.Crashed)
 	})
 	if err == nil {
@@ -84,6 +84,10 @@ func (i *Instance) MarkExitedNormally() error {
 // Start(false) takes the cold-restore path and threads --resume automatically
 // when a conversation UUID is known (see ClaudeCommandBuilder).
 func (i *Instance) ResumeFromCrash(ctx context.Context) error {
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
+	i.reopenForRevival()
 	return i.sendSyncErr(func(s *instanceState) error {
 		return transitionToLocked(s, ctx, domain.Active)
 	})
@@ -95,18 +99,18 @@ func (i *Instance) ResumeFromCrash(ctx context.Context) error {
 // resumeFromHibernationLocked.
 func resumeFromCrashLocked(s *instanceState, _ context.Context) {
 	i := s.inst
-	i.started.Store(false)
+	i.started().Store(false)
 	go func() {
 		if err := i.Start(false); err != nil {
 			log.Error("crash resume: failed to start session", "session", i.Title, "err", err.Error())
 			i.send(func(s *instanceState) {
-				// Hold i.mu across the write and buildSnapshot — see runActor's doc
+				// Hold i.mu across the write and buildSnapshot — see record.Attach's doc
 				// comment in actor.go for why this must not be a bare unlocked write.
-				s.inst.mu.Lock()
+				s.inst.mu().Lock()
 				s.inst.loadStatus(domain.Crashed)
 				snap := BuildSnapshot(s.inst)
-				s.inst.mu.Unlock()
-				s.inst.snapshot.Store(snap)
+				s.inst.snapshot().Store(snap)
+				s.inst.mu().Unlock()
 			})
 			return
 		}

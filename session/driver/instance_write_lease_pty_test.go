@@ -13,10 +13,12 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/term"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
-	"golang.org/x/term"
 )
 
 // ptyWritePM routes SendKeys to a real PTY master and makes Close close one end
@@ -64,7 +66,7 @@ func TestWedgedWrite_ShouldKeepTheLeaseAndPauseAndDeleteShouldCompleteWhileItIsW
 				stuckDialogProcessManager: &stuckDialogProcessManager{dialogText: "idle"},
 				master:                    master, slave: slave, closeSlave: tc.closeSlave,
 			}
-			inst := (&instance.Instance{Title: "wedged-" + tc.name, Status: domain.Active, Permissions: domain.GetManagedPermissions()}).WithProcessManagerForTest(pm)
+			inst := (instance.NewWithData(fields.Data{Title: "wedged-" + tc.name, Status: domain.Active, Permissions: domain.GetManagedPermissions()})).WithProcessManagerForTest(pm)
 			inst.MarkStarted()
 			inst.SetLeaseFlag(&writelease.LeaseFlag{})
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
 
@@ -18,10 +19,10 @@ import (
 // transition to Failed when the async creation pipeline (Epic 2.2) fails.
 func TestTransitionTo_should_AllowCreatingToFailed_When_PipelineFails(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-creating-to-failed",
 		Status: domain.Creating,
-	}
+	})
 
 	err := inst.transitionTo(context.Background(), domain.Failed)
 
@@ -34,10 +35,10 @@ func TestTransitionTo_should_AllowCreatingToFailed_When_PipelineFails(t *testing
 // Creating<->Failed pair.
 func TestTransitionTo_should_RejectStoppedToFailed_When_StoppedIsTerminal(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-stopped-to-failed",
 		Status: domain.Stopped,
-	}
+	})
 
 	err := inst.transitionTo(context.Background(), domain.Failed)
 
@@ -51,10 +52,10 @@ func TestTransitionTo_should_RejectStoppedToFailed_When_StoppedIsTerminal(t *tes
 // TryStartRetry builds on this FSM edge).
 func TestTransitionTo_should_AllowFailedToCreating_When_RetryRequested(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-failed-to-creating",
 		Status: domain.Failed,
-	}
+	})
 
 	err := inst.transitionTo(context.Background(), domain.Creating)
 
@@ -67,10 +68,10 @@ func TestTransitionTo_should_AllowFailedToCreating_When_RetryRequested(t *testin
 // skip straight back to Active.
 func TestTransitionTo_should_RejectFailedToActive_When_MustGoThroughCreatingFirst(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-failed-to-active",
 		Status: domain.Failed,
-	}
+	})
 
 	err := inst.transitionTo(context.Background(), domain.Active)
 
@@ -86,7 +87,7 @@ func TestTransitionTo_should_RejectFailedToActive_When_MustGoThroughCreatingFirs
 // sendSyncErr the same way that closure will call it.
 func TestFailureReason_should_RoundTrip_When_SetViaLockedHelper(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-failure-reason", Status: domain.Failed}
+	inst := NewWithData(fields.Data{Title: "test-failure-reason", Status: domain.Failed})
 
 	assert.Empty(t, inst.FailureReason(), "failureReason must be empty before it is ever set")
 
@@ -107,7 +108,7 @@ func TestFailureReason_should_RoundTrip_When_SetViaLockedHelper(t *testing.T) {
 // and empty/Creating for a fresh one.
 func TestStatusAndFailureReason_should_ReturnBothFieldsFromOneActorRoundTrip_When_Called(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-status-and-failure-reason", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "test-status-and-failure-reason", Status: domain.Creating})
 
 	status, reason := inst.StatusAndFailureReason()
 	assert.Equal(t, domain.Creating, status)
@@ -131,7 +132,7 @@ func TestStatusAndFailureReason_should_ReturnBothFieldsFromOneActorRoundTrip_Whe
 // the progress-text write (not a second mailbox round-trip).
 func TestSetCreationProgress_should_UpdateTimestamp_When_Called(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-creation-progress-timestamp", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "test-creation-progress-timestamp", Status: domain.Creating})
 
 	require.True(t, inst.CreationProgressUpdatedAt().IsZero(), "timestamp must be zero before the first call")
 
@@ -175,7 +176,7 @@ func TestIsHotRestoreRecoverable_MatchesRecoverFromStopped(t *testing.T) {
 		status := status
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{Title: "test-hot-restore-recoverable", Status: status}
+			inst := NewWithData(fields.Data{Title: "test-hot-restore-recoverable", Status: status})
 
 			predicted := inst.IsHotRestoreRecoverable()
 			inst.RecoverFromStopped()
@@ -221,7 +222,7 @@ func TestInstance_IsArchived_should_ReadPublishedSnapshot_When_ArchivedAtSet(t *
 			t.Parallel()
 			// ArchivedAt must be set before anything calls Snapshot(): the first
 			// call caches its lazily-built value (see Snapshot's doc comment).
-			inst := &Instance{Title: "archived-predicate-" + tt.name, Status: tt.status, ArchivedAt: tt.archivedAt}
+			inst := NewWithData(fields.Data{Title: "archived-predicate-" + tt.name, Status: tt.status, ArchivedAt: tt.archivedAt})
 			assert.Equal(t, tt.want, inst.IsArchived())
 		})
 	}
@@ -234,7 +235,7 @@ func TestInstance_IsArchived_should_ReadPublishedSnapshot_When_ArchivedAtSet(t *
 // false for the rest of the process lifetime.
 func TestInstance_IsArchived_should_SeeTheWrite_When_SetViaActorSetter(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "archived-via-actor-setter", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "archived-via-actor-setter", Status: domain.Stopped})
 	require.False(t, inst.IsArchived(), "precondition: not archived")
 
 	require.True(t, inst.SetArchivedAtIfNil(time.Now()), "first archive should apply (CAS)")
@@ -245,7 +246,7 @@ func TestInstance_IsArchived_should_SeeTheWrite_When_SetViaActorSetter(t *testin
 
 // TestGetDetectedStatusInfo_should_ReturnUnknownAndFalse_When_NoStatusManagerSet
 // covers the mgr == nil early return -- no other scroll_gate_test.go instance
-// hits it, since newScrollGateTestInstance always calls SetStatusManager.
+// hits it, since the scroll test helpers always call SetStatusManager.
 func TestGetDetectedStatusInfo_should_ReturnUnknownAndFalse_When_NoStatusManagerSet(t *testing.T) {
 	t.Parallel()
 	inst := &Instance{}
@@ -258,12 +259,12 @@ func TestGetDetectedStatusInfo_should_ReturnUnknownAndFalse_When_NoStatusManager
 
 func TestTransitionTo_Touch_Should_AdvanceLastMeaningfulChangeBeforeSnapshot_When_StatusChanges(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "touch-transition", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "touch-transition", Status: domain.Creating})
 	before := inst.Snapshot().LastMeaningfulChangeAt
 
-	inst.mu.Lock()
+	inst.mu().Lock()
 	err := inst.transitionTo(context.Background(), domain.Failed)
-	inst.mu.Unlock()
+	inst.mu().Unlock()
 
 	require.NoError(t, err)
 	got := inst.Snapshot().LastMeaningfulChangeAt
@@ -273,7 +274,7 @@ func TestTransitionTo_Touch_Should_AdvanceLastMeaningfulChangeBeforeSnapshot_Whe
 
 func TestUpdateTimestamps_Should_NotAdvanceLastMeaningfulChange_When_RenameOrPin(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "touch-rename", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "touch-rename", Status: domain.Active})
 	before := inst.Snapshot().LastMeaningfulChangeAt
 
 	require.NoError(t, inst.SetPinned(true))
@@ -284,7 +285,7 @@ func TestUpdateTimestamps_Should_NotAdvanceLastMeaningfulChange_When_RenameOrPin
 
 func TestRecordTurnEnd_Should_AdvanceLastMeaningfulChange_When_TurnEnded(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "touch-turn", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "touch-turn", Status: domain.Active})
 	before := inst.Snapshot().LastMeaningfulChangeAt
 
 	inst.RecordTurnEnd("done", domain.TurnEndSourceHook)

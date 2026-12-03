@@ -2,7 +2,7 @@
 /**
  * REQ-3b (validation.md's Requirement -> Test Mapping): AppScrollGate has no
  * user-identity parameter at all (only subscriberCount int, see
- * session/scroll_gate.go), so it cannot and does not distinguish "two
+ * session/scrollfwd/gate.go), so it cannot and does not distinguish "two
  * different people" from "one person, two tabs" — this is the committed
  * Phase-1 behavior (pre-mortem P1 #5 — accepted limitation, not a gap), not
  * a bug this spec is trying to catch. This repo has no multi-account concept
@@ -28,7 +28,7 @@ test.describe('scroll-forward same-user two tabs (REQ-3b)', () => {
   test.beforeEach(hubGatedBeforeEach);
   test.afterEach(hubGatedAfterEach);
 
-  test('two BrowserContexts authenticated as the same user should still block scroll-forwarding while both are open', async ({
+  test('two BrowserContexts authenticated as the same user should fall back to terminal history while both are open', async ({
     page,
     browser,
   }) => {
@@ -43,12 +43,13 @@ test.describe('scroll-forward same-user two tabs (REQ-3b)', () => {
     // tab/device rather than a second distinct person.
     const { contextB } = await attachSecondViewer(browser, detailA, session.id);
     try {
-      // Identical MULTIPLE_VIEWERS blocked toast as the two-distinct-viewers
-      // case (UX-AC-4's Case 1) — the gate has no way to tell these apart.
-      const toast = detailA.getScrollBlockedToast();
-      await scrollUpUntilVisible(page, detailA, () => expect(toast).toBeVisible({ timeout: 2500 }));
-      await expect(toast).toHaveAttribute('data-blocked-reason', 'MULTIPLE_VIEWERS');
-      await expect(detailA.getConnectionCountIndicator()).toHaveAttribute('data-pulse', 'true');
+      // The same fallback two distinct viewers would get — the gate has no way
+      // to tell these apart.
+      const notice = detailA.getTooManyViewersNotice();
+      await scrollUpUntilVisible(page, detailA, () => expect(notice).toBeVisible({ timeout: 2500 }));
+      await expect(notice).toHaveText('Showing terminal history: this session is open in more than one tab.');
+      await expect(detailA.getScrollSourceIndicator()).not.toBeAttached();
+      await expect(detailA.getScrollBlockedToast()).not.toBeAttached();
     } finally {
       // Closing the second tab...
       await contextB.close();

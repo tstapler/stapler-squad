@@ -406,42 +406,23 @@ func (h *ApprovalHandler) HandlePermissionRequest(w http.ResponseWriter, r *http
 	// request (e.g. h.classifier == nil) as safe. See pre-mortem.md Failure #1.
 	var classified bool
 
-	// Domain age check: if a Bash command is contacting a newly-registered domain,
-	// escalate immediately regardless of other rules.
-	if h.domainChecker != nil {
-		if cmd, ok := payload.ToolInput["command"].(string); ok && cmd != "" {
-			domains := domainage.ExtractDomainsFromCommand(cmd)
-			for _, domain := range domains {
-				isNew, err := h.domainChecker.IsNewlyRegistered(r.Context(), domain)
-				if err != nil {
-					// Silenced on purpose: a single domain's check failing doesn't abort the
-					// whole request. But it means the reviewer sees whatever the classifier
-					// decides afterward (no-match/explicit-rule) with no indication a domain
-					// check was attempted and came back inconclusive for this domain.
-					log.Warn("[ApprovalHandler] domain age check error", "domain", domain, "err", err)
-					continue
-				}
-				if isNew {
-					threshDays := int(h.domainChecker.NewDomainThreshold().Hours() / 24)
-					reason := fmt.Sprintf("Domain %q was registered within the last %d days — possible phishing or supply-chain risk.", domain, threshDays)
-					log.ForSession(sessionID).Info("[ApprovalHandler] escalating — newly-registered domain", "tool", payload.ToolName, "domain", domain, "escalation_category", "domain-age")
-					domainEscalation := classifier.ClassificationResult{
-						Decision:  classifier.Escalate,
-						RiskLevel: classifier.RiskHigh,
-						RuleID:    classifier.RuleIDNewDomainCheck,
-						RuleName:  "New Domain Check",
-						Reason:    reason,
-					}
-					if h.analyticsStore != nil {
-						h.analyticsStore.RecordFromResult(payload, domainEscalation, sessionID, "", 0, source)
-					}
-					// Fall through to manual review queue (do NOT return here).
-					escalation = domainEscalation
-					classified = true
-					goto createApproval
-				}
-			}
+	// Domain age check: if a command is contacting a newly-registered domain,
+	// escalate immediately regardless of other rules. A domain whose age cannot be
+	// determined is escalated after the rules run, so a rule deny still applies.
+	command, _ := payload.ToolInput["command"].(string)
+	domains := checkDomains(r.Context(), h.domainChecker, command, interactiveSession(h.liveFinder, sessionID))
+	if domains.newDomain != "" {
+		log.ForSession(sessionID).Info("[ApprovalHandler] escalating — newly-registered domain", "tool", payload.ToolName, "domain", domains.newDomain, "escalation_category", "domain-age")
+		escalation = newDomainResult(h.domainChecker, domains.newDomain)
+		classified = true
+		if h.analyticsStore != nil {
+			h.analyticsStore.RecordFromResult(payload, escalation, sessionID, "", 0, source)
 		}
+		// Fall through to manual review queue (do NOT return here).
+		goto createApproval
+	}
+	if domains.unverified != "" && h.classifier == nil {
+		escalation, classified = unverifiedDomainResult(domains.unverified), true
 	}
 
 	// AskUserQuestion: fire an informational notification so the user knows to check the
@@ -490,6 +471,9 @@ func (h *ApprovalHandler) HandlePermissionRequest(w http.ResponseWriter, r *http
 			}
 		}
 		result := h.classifier.Classify(payload, classCtx)
+		if domains.unverified != "" && result.Decision != classifier.AutoDeny {
+			result = unverifiedDomainResult(domains.unverified)
+		}
 		durationMs := time.Since(start).Milliseconds()
 
 		if h.analyticsStore != nil {
@@ -871,16 +855,22 @@ func (h *ApprovalHandler) resolveSessionID(headerVal, cwd string) string {
 	bestID := ""
 	bestLen := 0
 	for _, d := range instances {
-		if p := d.Path; p != "" && strings.HasPrefix(cwd, p) && len(p) > bestLen {
+		if p := d.Path; p != "" && withinDir(cwd, p) && len(p) > bestLen {
 			bestID = notify.StableIDForData(d)
 			bestLen = len(p)
 		}
-		if wd := d.WorkingDir; wd != "" && strings.HasPrefix(cwd, wd) && len(wd) > bestLen {
+		if wd := d.WorkingDir; wd != "" && withinDir(cwd, wd) && len(wd) > bestLen {
 			bestID = notify.StableIDForData(d)
 			bestLen = len(wd)
 		}
 	}
 	return bestID
+}
+
+// withinDir reports whether path is dir or below it, on a path-segment boundary.
+func withinDir(path, dir string) bool {
+	dir = strings.TrimRight(dir, "/")
+	return path == dir || strings.HasPrefix(path, dir+"/")
 }
 
 // writeDeferDecision returns an empty HTTP 200 with no body.

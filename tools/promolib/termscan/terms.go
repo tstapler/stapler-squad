@@ -68,3 +68,12 @@ func IsPublishedPath(path string) bool {
 	}
 	return false
 }
+
+// RedactTerms replaces every banned term in s, so a log line can name a file whose own
+// name contains one without printing it (CI logs are public).
+func RedactTerms(s string) string {
+	for _, t := range BannedTermSet() {
+		s = t.re.ReplaceAllString(s, "(redacted)")
+	}
+	return s
+}

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestToInstanceData_PreservesBackend verifies that Instance.Backend (a
@@ -18,7 +19,7 @@ func TestToInstanceData_PreservesBackend(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 
-	instance := &Instance{
+	instance := NewWithData(fields.Data{
 		Title:     "backend-roundtrip",
 		Path:      "/path/to/repo",
 		Status:    domain.Paused,
@@ -26,7 +27,7 @@ func TestToInstanceData_PreservesBackend(t *testing.T) {
 		UpdatedAt: now,
 		Program:   "claude",
 		Backend:   domain.BackendTymux,
-	}
+	})
 
 	data := instance.ToInstanceData()
 	if data.Backend != domain.BackendTymux {
@@ -144,7 +145,7 @@ func TestClearLoggedMissingWorktree_AllowsReWarnAfterSessionRecreated(t *testing
 // ToInstanceData used to dereference the resulting nil snapshot.
 func TestToInstanceData_should_ReturnCurrentFields_When_ActorAlreadyStopped(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "actor-stopped", Path: "/path/to/repo", Status: domain.Creating, Program: "claude"}
+	inst := NewWithData(fields.Data{Title: "actor-stopped", Path: "/path/to/repo", Status: domain.Creating, Program: "claude"})
 	li := NewLiveInstance(inst)
 	li.Stop()
 

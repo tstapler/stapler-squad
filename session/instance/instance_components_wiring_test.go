@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/display"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/driverrun"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/restartguard"
 	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/vnc"
@@ -101,15 +102,18 @@ func newDisplayFixture(t *testing.T) displayFixture {
 		cdp: &loggingCDP{log: log},
 		log: log,
 	}
-	f.inst = &Instance{
-		Title:          "display-wiring",
-		Program:        "sleep 300",
-		Path:           t.TempDir(),
-		Status:         domain.Creating,
-		SessionType:    domain.SessionTypeDirectory,
-		Permissions:    domain.GetManagedPermissions(),
-		processManager: f.pm,
-	}
+	f.inst = func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "display-wiring",
+			Program:     "sleep 300",
+			Path:        t.TempDir(),
+			Status:      domain.Creating,
+			SessionType: domain.SessionTypeDirectory,
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.processManager = f.pm
+		return built
+	}()
 	f.inst.displayState = display.NewState(f.vnc, f.cdp)
 	return f
 }
@@ -176,7 +180,7 @@ func TestDestroy_should_StopDisplaysAndRefuseNewDriver_When_Started(t *testing.T
 // Session creation can still be about to start a driver when an unstarted session is deleted.
 func TestDestroy_should_RefuseNewDriver_When_NeverStarted(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "never-started"}
+	inst := NewWithData(fields.Data{Title: "never-started"})
 
 	require.NoError(t, inst.Destroy())
 
@@ -202,7 +206,7 @@ func TestDisplayStateChange_should_NotifyStatusListener_When_ManagerReportsIt(t 
 
 func TestComponentHosts_should_ReadThisInstance_When_Asked(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "host-title", UUID: "host-uuid"}
+	inst := NewWithData(fields.Data{Title: "host-title", UUID: "host-uuid"})
 
 	assert.Equal(t, "host-uuid", displayHost{inst}.StableID())
 	assert.Equal(t, "host-title", displayHost{inst}.Title())
@@ -236,7 +240,7 @@ func TestStart_should_TripRestartGuard_When_SpawnKeepsFailing(t *testing.T) {
 
 func TestGoal_should_ReadWhatThisInstanceCached_When_Set(t *testing.T) {
 	t.Parallel()
-	inst, other := &Instance{Title: "a"}, &Instance{Title: "b"}
+	inst, other := NewWithData(fields.Data{Title: "a"}), NewWithData(fields.Data{Title: "b"})
 
 	inst.Goal().SetCached(&sessiongoal.SessionGoalData{Goal: "mine"})
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 )
 
@@ -28,7 +29,7 @@ func TestSnapshotNonNilAfterNewInstance(t *testing.T) {
 
 func TestBuildSnapshot_ShouldCopyPRsDeeply_WhenPublished(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "pr-snap", Path: t.TempDir(), Program: "echo", Branch: "feat/x"}
+	inst := instance.NewWithData(fields.Data{Title: "pr-snap", Path: t.TempDir(), Program: "echo", Branch: "feat/x"})
 	instance.FinishInstanceConstruction(inst)
 	ref := fixturetest.MustPRRef(t, "", "acme", "app", 12)
 	inst.PRs = []domain.PRView{{StateID: 1, Ref: ref, State: domain.PRStateOpen, HeadBranch: "feat/x"}}
@@ -57,7 +58,7 @@ func TestBuildSnapshot_ShouldCopyPRsDeeply_WhenPublished(t *testing.T) {
 
 func TestToInstanceData_ShouldCarryPRFlagsOut_WhenSnapshotHasLinks(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "pr-out", Path: t.TempDir(), Program: "echo"}
+	inst := instance.NewWithData(fields.Data{Title: "pr-out", Path: t.TempDir(), Program: "echo"})
 	inst.PRs = []domain.PRView{{StateID: 1, Ref: fixturetest.MustPRRef(t, "", "acme", "app", 12), State: domain.PRStateOpen}}
 	inst.LegacyPRUnrepresented, inst.HasPRLinks = true, true
 	instance.FinishInstanceConstruction(inst)

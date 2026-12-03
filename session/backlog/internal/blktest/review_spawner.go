@@ -5,8 +5,10 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // MockReviewGateSpawner is a mock implementation of reviewgate.ReviewGateSpawner for testing.
@@ -43,7 +45,7 @@ func (m *MockReviewGateSpawner) SpawnReviewSession(ctx context.Context, item *ba
 	if m.Instance != nil {
 		return m.Instance, nil
 	}
-	return &instance.Instance{UUID: uuid.New().String()}, nil
+	return instance.NewWithData(fields.Data{UUID: uuid.New().String()}), nil
 }
 
 // CallCount returns the number of times SpawnReviewSession has been called, under

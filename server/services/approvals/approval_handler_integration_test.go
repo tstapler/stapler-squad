@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -21,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/testutil"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -386,7 +388,7 @@ func newHandlerWithStorage(t *testing.T) (*ApprovalHandler, *session.Storage) {
 func addPausedInstanceWithUUID(t *testing.T, storage *session.Storage, title, uuid, path string) {
 	t.Helper()
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		UUID:      uuid,
 		Path:      path,
@@ -394,7 +396,7 @@ func addPausedInstanceWithUUID(t *testing.T, storage *session.Storage, title, uu
 		Program:   "claude",
 		CreatedAt: now,
 		UpdatedAt: now,
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 }
 
@@ -444,7 +446,7 @@ func TestHandlePermissionRequest_StaleCIStatus_TreatedAsUnknown(t *testing.T) {
 
 	const uuid = "cccccccc-1111-2222-3333-ffffffffffff"
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:                 "stale-ci-session",
 		UUID:                  uuid,
 		Path:                  "/projects/stale-ci",
@@ -454,8 +456,8 @@ func TestHandlePermissionRequest_StaleCIStatus_TreatedAsUnknown(t *testing.T) {
 		UpdatedAt:             now,
 		GitHubPRNumber:        42,
 		GitHubCheckConclusion: "success",
-		LastPRStatusCheck:     now.Add(-3 * time.Minute), // > 2x pollInterval (120s)
-	}
+		LastPRStatusCheck:     now.Add(-3 * time.Minute), // > 2x pollInterval (120s),
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	h.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: inst})
 
@@ -488,7 +490,7 @@ func TestHandlePermissionRequest_FreshCIStatus_Populated(t *testing.T) {
 
 	const uuid = "dddddddd-1111-2222-3333-ffffffffffff"
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:                 "fresh-ci-session",
 		UUID:                  uuid,
 		Path:                  "/projects/fresh-ci",
@@ -498,8 +500,8 @@ func TestHandlePermissionRequest_FreshCIStatus_Populated(t *testing.T) {
 		UpdatedAt:             now,
 		GitHubPRNumber:        42,
 		GitHubCheckConclusion: "success",
-		LastPRStatusCheck:     now, // fresh
-	}
+		LastPRStatusCheck:     now, // fresh,
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	h.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: inst})
 

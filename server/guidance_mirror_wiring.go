@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"time"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
@@ -13,6 +14,18 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
+
+// failInterruptedGuidanceDeliveries fails the keystroke answers a dead process left
+// pending. No attempt survives a restart, so it runs once at boot, before anything
+// can start one, and needs only the guidance rows.
+func failInterruptedGuidanceDeliveries(deps *ServerDependencies) {
+	if deps.Storage == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	guidance.FailInterruptedDeliveries(ctx, deps.Storage)
+}
 
 // newGuidanceRequestService builds the guidance RPC service. deps.Storage must be non-nil.
 func newGuidanceRequestService(deps *ServerDependencies) *guidance.GuidanceRequestService {

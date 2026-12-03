@@ -9,6 +9,7 @@ go_library(
     deps = [
         "//log",
         "//session/instance",
+        "//session/prset",
         "//telemetry",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_metric//:metric",
@@ -31,6 +32,7 @@ go_test(
     deps = [
         "//session/domain",
         "//session/instance",
+        "//session/prset",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

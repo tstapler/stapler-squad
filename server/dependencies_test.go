@@ -12,6 +12,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 
 	"github.com/stretchr/testify/assert"
@@ -697,7 +698,7 @@ func TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLI
 func TestOnScanComplete_ShouldNotSeedSessionPR_WhenFlagOn(t *testing.T) {
 	for name, held := range map[string]int{"session with no PR": 0, "session holding #11": 11} {
 		t.Run(name, func(t *testing.T) {
-			inst := &instance.Instance{Title: "scan-no-seed", UUID: "uuid-scan-no-seed", GitHubOwner: "acme", GitHubRepo: "app"}
+			inst := instance.NewWithData(fields.Data{Title: "scan-no-seed", UUID: "uuid-scan-no-seed", GitHubOwner: "acme", GitHubRepo: "app"})
 			if held > 0 {
 				inst.GitHubPRNumber = held
 			}
@@ -716,7 +717,7 @@ func TestOnScanComplete_ShouldNotSeedSessionPR_WhenFlagOn(t *testing.T) {
 // A finished scan makes its session searchable without a restart (Story 9.1 "Incremental").
 func TestIndexScannedArtifacts_ShouldMakeANewScanSearchable_WithoutRestart(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "indexed", UUID: "uuid-indexed"}
+	inst := instance.NewWithData(fields.Data{Title: "indexed", UUID: "uuid-indexed"})
 	idx := search.NewArtifactIndex(nil)
 	handler := indexScannedArtifacts(func() []*instance.Instance { return []*instance.Instance{inst} }, idx)
 
@@ -731,11 +732,15 @@ func TestIndexScannedArtifacts_ShouldMakeANewScanSearchable_WithoutRestart(t *te
 
 func TestBuildArtifactIndexInBackground_ShouldWaitForTheListener_ThenIndexStoredBlobs(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "stored", UUID: "uuid-stored",
-		Artifacts: &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-stored"}}}}
+	inst := instance.NewWithData(fields.Data{
+		Title: "stored", UUID: "uuid-stored",
+		Artifacts: &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-stored"}}},
+	})
 	idx := search.NewArtifactIndex(nil)
 	ready := make(chan struct{})
-	buildArtifactIndexInBackground(func() []*instance.Instance { return []*instance.Instance{inst, {Title: "no-blob", UUID: "u2"}} }, idx, ready)
+	buildArtifactIndexInBackground(func() []*instance.Instance {
+		return []*instance.Instance{inst, instance.NewWithData(fields.Data{Title: "no-blob", UUID: "u2"})}
+	}, idx, ready)
 
 	assert.Zero(t, idx.DocCount(), "nothing is indexed before the listener is up")
 	close(ready)
@@ -759,9 +764,11 @@ func TestWireDepsIntoServer_should_StartSessionPRLinkGC_When_StoragePresent(t *t
 func TestBuildRuntimeDeps_should_WireQuotaGatePorts_When_RateLimitPausesBacklog(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
 	t.Setenv("STAPLER_SQUAD_INSTANCE", "shared")
-	cfg := config.LoadConfig()
-	cfg.Quota.Enabled = true
-	require.NoError(t, cfg.SetFeatureFlag("backlog", true))
+	require.NoError(t, config.UpdateConfig(func(cfg *config.Config) error {
+		cfg.Quota.Enabled = true
+		cfg.ApplyFeatureFlag("backlog", true)
+		return nil
+	}))
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)

@@ -19,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -63,7 +64,7 @@ func TestNewServerWithDeps_should_WireCaptureTapHostAndDiagnosticPorts(t *testin
 	require.NoError(t, err)
 	_, err = deps.Storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: "wired-uuid", SessionRole: instance.SessionRoleDiagnose})
 	require.NoError(t, err)
-	live := &instance.Instance{UUID: "wired-uuid", Title: "wired-session", Program: "wired-program", Status: domain.Paused}
+	live := instance.NewWithData(fields.Data{UUID: "wired-uuid", Title: "wired-session", Program: "wired-program", Status: domain.Paused})
 	deps.ReviewQueuePoller.AddInstance(live)
 	t.Cleanup(func() { deps.ReviewQueuePoller.RemoveInstance(live.Title) })
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
@@ -12,7 +13,7 @@ import (
 // A session reloaded after a rename must address the tmux session it already has.
 func TestWireTmuxSession_should_UsePinnedTitle_When_SessionWasRenamed(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "after-rename", TmuxTitle: "before-rename"}
+	inst := NewWithData(fields.Data{Title: "after-rename", TmuxTitle: "before-rename"})
 	pm := &recordingLaunchPM{}
 	inst.processManager = pm
 
@@ -31,14 +32,14 @@ func (r *recordingLaunchPM) WireLaunch(spec proccontract.LaunchSpec) { r.wired =
 
 func TestRename_should_PinOnlyTheFirstTitle_When_SessionHasStarted(t *testing.T) {
 	t.Parallel()
-	started := &Instance{Title: "first"}
-	started.started.Store(true)
+	started := NewWithData(fields.Data{Title: "first"})
+	started.started().Store(true)
 	assert.NoError(t, started.Rename("second"))
 	assert.NoError(t, started.Rename("third"))
 	assert.Equal(t, "first", started.Snapshot().TmuxTitle)
 
 	// No tmux session exists yet, so its name can still follow the title.
-	pending := &Instance{Title: "first"}
+	pending := NewWithData(fields.Data{Title: "first"})
 	assert.NoError(t, pending.Rename("second"))
 	assert.Empty(t, pending.Snapshot().TmuxTitle)
 }

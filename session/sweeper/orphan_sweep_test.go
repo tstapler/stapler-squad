@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -214,7 +216,7 @@ type namedPM struct {
 func (p namedPM) GetSessionIdentifier() string { return p.id }
 
 func liveInstance(tmuxName string) *instance.Instance {
-	return (&instance.Instance{Title: tmuxName}).WithProcessManagerForTest(namedPM{id: tmuxName})
+	return (instance.NewWithData(fields.Data{Title: tmuxName})).WithProcessManagerForTest(namedPM{id: tmuxName})
 }
 
 func sweepNow() time.Time { return time.Unix(2_000_000_000, 0) }

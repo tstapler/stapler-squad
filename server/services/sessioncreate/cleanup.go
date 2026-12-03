@@ -78,11 +78,15 @@ func CleanupPartialCreation(instance *instancepkg.Instance, force bool) error {
 	// fully-started session): that branch must still unconditionally destroy
 	// a live session the user explicitly asked to delete.
 	var errs []error
-	if instance.TmuxSessionExists() {
+	if instance.Terminal().TmuxSessionExists() {
 		log.Warn("CleanupPartialCreation: tmux session is alive despite instance.Started()==false; skipping kill (defense-in-depth guard)",
 			"session", instance.Title)
-	} else if err := instance.KillSession(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to kill tmux session: %w", err))
+	} else {
+		// Destroy() is skipped here, and a shell can exist before the session finishes starting.
+		instance.StopShells()
+		if err := instance.KillSession(); err != nil {
+			errs = append(errs, fmt.Errorf("failed to kill tmux session: %w", err))
+		}
 	}
 
 	if worktreePath := instance.GetEffectiveRootDir(); instance.HasGitWorktree() && worktreeLooksAlive(worktreePath) {

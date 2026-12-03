@@ -9,6 +9,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	pkgevents "github.com/tstapler/stapler-squad/pkg/events"
@@ -18,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -63,10 +65,10 @@ func TestSendNotification_ResolvesSessionTitleToStableID(t *testing.T) {
 
 	const sessionTitle = "stelekit"
 	const sessionUUID = "aaaabbbb-cccc-dddd-eeee-ffffffffffff"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: sessionTitle,
 		UUID:  sessionUUID,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	// Subscribe to the event bus before sending.
@@ -133,7 +135,7 @@ func TestSendNotification_PollerMissFallsBackToStorage(t *testing.T) {
 
 	const sessionTitle = "stapler-squad-perf"
 	const sessionUUID = "14c67dc3-a950-4863-b01a-e4abe58045d1"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     sessionTitle,
 		UUID:      sessionUUID,
 		Path:      t.TempDir(),
@@ -141,7 +143,7 @@ func TestSendNotification_PollerMissFallsBackToStorage(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -203,7 +205,7 @@ func TestSendNotification_SuppressesLowPriorityForHiddenSession(t *testing.T) {
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "hidden-review-session"
-	inst := &instance.Instance{Title: sessionTitle, UUID: "hidden-uuid", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: "hidden-uuid", Hidden: true})
 	poller.SetInstances([]*instance.Instance{inst})
 	installOnGate(bus, deliverygate.Entry{UUID: "hidden-uuid", Title: sessionTitle, Hidden: true, Kind: deliverygate.KindReview})
 
@@ -259,7 +261,7 @@ func TestSendNotification_SuppressesLowPriorityForHiddenSession_ViaStorageFallba
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "hidden-review-session-storage-fallback"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     sessionTitle,
 		UUID:      "hidden-uuid-storage-fallback",
 		Path:      t.TempDir(),
@@ -268,7 +270,7 @@ func TestSendNotification_SuppressesLowPriorityForHiddenSession_ViaStorageFallba
 		Hidden:    true,
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 	installOnGate(bus, deliverygate.Entry{UUID: "hidden-uuid-storage-fallback", Title: sessionTitle, Hidden: true, Kind: deliverygate.KindReview})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -310,7 +312,7 @@ func TestSendNotification_SurfacesHighPriorityForHiddenSession(t *testing.T) {
 	svc.SetReviewQueuePoller(poller)
 
 	const sessionTitle = "hidden-review-session-failed"
-	inst := &instance.Instance{Title: sessionTitle, UUID: "hidden-uuid-failed", Hidden: true}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: "hidden-uuid-failed", Hidden: true})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

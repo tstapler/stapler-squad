@@ -317,6 +317,10 @@ func (m *CapacityMonitor) evaluateInstance(ctx context.Context, inst *instance.I
 
 	switch provider {
 	case "anthropic":
+		// tokenStore is wired after construction; an unwired one means no usage data, not a crash.
+		if m.tokenStore == nil {
+			break
+		}
 		if parseRes := m.tokenStore.GetByUUID(uuid); parseRes != nil {
 			anthropicParseRes = parseRes
 			input = parseRes.TotalInput

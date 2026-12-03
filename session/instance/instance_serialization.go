@@ -16,11 +16,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -71,7 +74,6 @@ func worktreeMissingLevel(alreadyLogged bool) slog.Level {
 // actor command's ordering; with no live actor (tests, pre-NewLiveInstance)
 // it runs synchronously on the calling goroutine, same as before.
 // Do not call from within a sendSyncErr/send/sendCtx closure — see actor.go.
-// LaunchCommand is not in the snapshot (set once during Start) and is read directly.
 // gitManager and claudeSession sub-objects have their own synchronisation.
 // tymuxSessionID returns the daemon session id to persist, or "" for a
 // non-tymux backend or a not-yet-started session.
@@ -89,19 +91,19 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	snap, err := sendSyncValue(i, func(s *instanceState) (*domain.InstanceSnapshot, error) {
 		// i.mu guards buildSnapshot here too: legacy setters (MarkViewed & co.)
 		// mutate fields directly under i.mu.Lock() from outside the actor — see
-		// runActor's doc comment in actor.go.
-		s.inst.mu.Lock()
+		// record.Attach's doc comment.
+		s.inst.mu().Lock()
 		snap := BuildSnapshot(s.inst)
-		s.inst.mu.Unlock()
+		s.inst.mu().Unlock()
 		return snap, nil
 	})
 	if err != nil {
 		// The actor was stopped (session deleted/cancelled) before it ran the
 		// command, so the closure never ran. Callers such as the creation
 		// pipeline's setPhase can still legitimately persist after that.
-		i.mu.Lock()
+		i.mu().Lock()
 		snap = BuildSnapshot(i)
-		i.mu.Unlock()
+		i.mu().Unlock()
 	}
 
 	data := domain.InstanceData{
@@ -169,7 +171,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 		PRs:                    snap.GitHub.PRs,
 		LegacyPRUnrepresented:  snap.GitHub.LegacyPRUnrepresented,
 		HasPRLinks:             snap.GitHub.HasPRLinks,
-		TerminalClearPending:   i.terminalClearPending.Load(),
+		TerminalClearPending:   i.prState.TerminalClearPending(),
 		// Crew autonomy mode
 		AutonomousMode: snap.Autonomous.AutonomousMode,
 		// Checkpoint metadata
@@ -188,8 +190,8 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 		Pinned: snap.Pinned,
 		// Project association
 		ProjectID: snap.ProjectID,
-		// Full launch command for diagnostics (not in snapshot — set once during Start)
-		LaunchCommand: i.LaunchCommand,
+		// Full launch command for diagnostics
+		LaunchCommand: snap.LaunchCommand,
 		// MCP server URL for re-injection on restart
 		MCPServerURL: snap.MCPServerURL,
 		// Pause reason — persisted so it survives restarts
@@ -223,12 +225,13 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	}
 
 	// Include Claude session data if it exists
-	if i.claudeSession != nil {
-		data.ClaudeSession = *i.claudeSession
+	if claudeData := i.GetClaudeSession(); claudeData != nil {
+		data.ClaudeSession = *claudeData
 	}
 	// Always wire the squad session ID from Instance.UUID so the API response
 	// always carries both identifiers in the ClaudeSession sub-object.
 	data.ClaudeSession.SquadSessionID = snap.UUID
+	data.PiSession = i.piState.Data()
 
 	return data
 }
@@ -373,7 +376,7 @@ func restoreStoppedInstance(instance *Instance, deferStart bool) {
 	// ArchivedAt was nil (set only by archiveItemWorkSessions, which this old
 	// session predates) so only this check protects it.
 	if instance.ArchivedAt != nil || IsOneShot(instance) {
-		instance.started.Store(true)
+		instance.started().Store(true)
 	} else {
 		paneExited := false
 		if r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](instance.processManager); ok {
@@ -388,10 +391,10 @@ func restoreStoppedInstance(instance *Instance, deferStart bool) {
 			} else if err := instance.Start(false); err != nil {
 				log.Warn("recovery start failed, keeping stopped", "session", instance.Title, "err", err)
 				instance.loadStatus(domain.Stopped)
-				instance.started.Store(true)
+				instance.started().Store(true)
 			}
 		} else {
-			instance.started.Store(true)
+			instance.started().Store(true)
 		}
 	}
 }
@@ -422,117 +425,106 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	migratedPath := migrateCorruptedPath(data)
 	tags := migrateCategoryToTags(data)
 
-	instance := &Instance{
-		Title:               data.Title,
-		UUID:                data.UUID,
-		Path:                migratedPath, // Use migrated path
-		WorkingDir:          data.WorkingDir,
-		Branch:              data.Branch,
-		Status:              data.Status,
-		Height:              data.Height,
-		Width:               data.Width,
-		CreatedAt:           data.CreatedAt,
-		UpdatedAt:           data.UpdatedAt,
-		Program:             data.Program,
-		AutoYes:             data.AutoYes, // pre-existing bug: was never restored on load, losing auto_yes across every restart
-		AutoApprove:         data.AutoApprove,
-		Prompt:              data.Prompt,
-		InitialPrompt:       data.InitialPrompt,
-		InitialPromptSentAt: data.InitialPromptSentAt,
-		Category:            data.Category,
-		Note:                data.Note,
-		IsExpanded:          data.IsExpanded,
-		Tags:                tags, // Use migrated tags (includes category if needed)
-		// ADR-002 tag provenance — see Instance.RuleTagProvenance/SuppressedRuleTags.
-		RuleTagProvenance:  data.RuleTagProvenance,
-		SuppressedRuleTags: data.SuppressedRuleTags,
-		SessionType:        data.SessionType,
-		TmuxPrefix:         data.TmuxPrefix,
-		TmuxTitle:          data.TmuxTitle,
-		TmuxServerSocket:   data.TmuxServerSocket,
-		Backend:            data.Backend,
-		ReviewState: domain.ReviewState{
-			LastTerminalUpdate:   data.LastTerminalUpdate,
-			LastMeaningfulOutput: data.LastMeaningfulOutput,
-			LastOutputSignature:  data.LastOutputSignature,
-			LastAddedToQueue:     data.LastAddedToQueue,
-			LastViewed:           data.LastViewed,
-			LastAcknowledged:     data.LastAcknowledged,
-			LastPromptDetected:   data.LastPromptDetected,
-			LastPromptSignature:  data.LastPromptSignature,
-			LastUserResponse:     data.LastUserResponse,
-			ProcessingGraceUntil: data.ProcessingGraceUntil,
-		},
-		InstanceType:     domain.InstanceTypeManaged, // Restored instances are always managed
-		IsManaged:        true,
-		ExternalMetadata: nil,                            // External instances are not persisted
-		Permissions:      domain.GetManagedPermissions(), // Full permissions for managed instances
-		// GitHub integration fields
-		GitHubPRNumber:  data.GitHubPRNumber,
-		GitHubPRURL:     data.GitHubPRURL,
-		GitHubOwner:     data.GitHubOwner,
-		GitHubRepo:      data.GitHubRepo,
-		GitHubHost:      data.GitHubHost,
-		GitHubSourceRef: data.GitHubSourceRef,
-		ClonedRepoPath:  data.ClonedRepoPath,
-		GitHubIsFork:    data.GitHubIsFork,
-		// PR status fields (populated by PRStatusPoller)
-		GitHubPRState:          data.GitHubPRState,
-		GitHubPRIsDraft:        data.GitHubPRIsDraft,
-		GitHubPRPriority:       data.GitHubPRPriority,
-		GitHubApprovedCount:    data.GitHubApprovedCount,
-		GitHubChangesReqCount:  data.GitHubChangesReqCount,
-		GitHubCheckConclusion:  data.GitHubCheckConclusion,
-		GitHubPRStatusTerminal: data.GitHubPRStatusTerminal,
-		LastPRStatusCheck:      data.LastPRStatusCheck,
-		PRs:                    append([]domain.PRView(nil), data.PRs...),
-		LegacyPRUnrepresented:  data.LegacyPRUnrepresented,
-		HasPRLinks:             data.HasPRLinks,
-		// Worktree detection fields
-		MainRepoPath: data.MainRepoPath,
-		IsWorktree:   data.IsWorktree,
-		// Crew autonomy mode
-		AutonomousMode: data.AutonomousMode,
-		// Checkpoint metadata
-		Checkpoints:            data.Checkpoints,
-		ActiveCheckpoint:       data.ActiveCheckpoint,
-		ForkedFromID:           data.ForkedFromID,
-		RestartedFromSessionID: data.RestartedFromSessionID,
-		// History file linkage
-		HistoryFilePath:            data.HistoryFilePath,
-		EverHadConversationHistory: data.EverHadConversationHistory,
-		LastReviveOutcome:          domain.ReviveOutcome(data.LastReviveOutcome),
-		// One-shot mode
-		OneShot: data.OneShot,
-		// Hidden (system/background) flag
-		Hidden: data.Hidden,
-		Pinned: data.Pinned,
-		// Project association
-		ProjectID: data.ProjectID,
-		// Launch command for diagnostics
-		LaunchCommand: data.LaunchCommand,
-		// MCP server URL for re-injection on restart
-		MCPServerURL: data.MCPServerURL,
-		// Pause reason
-		PauseReason: data.PauseReason,
-		// Exit reason
-		ExitReason: data.ExitReason,
-		// Workflow linkage and archive state
-		WorkflowID: data.WorkflowID,
-		ArchivedAt: data.ArchivedAt,
-
-		// creationProgressUpdatedAt (Epic 1.1.4/4.1) — restored directly since it
-		// has no exported setter; see ToInstanceData's mirror-write.
-		creationProgressUpdatedAt: data.CreationProgressUpdatedAt,
-	}
+	instance := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:               data.Title,
+			UUID:                data.UUID,
+			Path:                migratedPath, // the corrected path
+			WorkingDir:          data.WorkingDir,
+			Branch:              data.Branch,
+			Status:              data.Status,
+			Height:              data.Height,
+			Width:               data.Width,
+			CreatedAt:           data.CreatedAt,
+			UpdatedAt:           data.UpdatedAt,
+			Program:             data.Program,
+			AutoYes:             data.AutoYes, // pre-existing bug: was never restored on load, losing auto_yes across every restart
+			AutoApprove:         data.AutoApprove,
+			Prompt:              data.Prompt,
+			InitialPrompt:       data.InitialPrompt,
+			InitialPromptSentAt: data.InitialPromptSentAt,
+			Category:            data.Category,
+			Note:                data.Note,
+			IsExpanded:          data.IsExpanded,
+			Tags:                tags, // migrated tags (includes the old category if needed)
+			// Tag provenance and suppression (ADR-002).
+			RuleTagProvenance:  data.RuleTagProvenance,
+			SuppressedRuleTags: data.SuppressedRuleTags,
+			SessionType:        data.SessionType,
+			TmuxPrefix:         data.TmuxPrefix,
+			TmuxTitle:          data.TmuxTitle,
+			TmuxServerSocket:   data.TmuxServerSocket,
+			Backend:            data.Backend,
+			ReviewState: domain.ReviewState{
+				LastTerminalUpdate:   data.LastTerminalUpdate,
+				LastMeaningfulOutput: data.LastMeaningfulOutput,
+				LastOutputSignature:  data.LastOutputSignature,
+				LastAddedToQueue:     data.LastAddedToQueue,
+				LastViewed:           data.LastViewed,
+				LastAcknowledged:     data.LastAcknowledged,
+				LastPromptDetected:   data.LastPromptDetected,
+				LastPromptSignature:  data.LastPromptSignature,
+				LastUserResponse:     data.LastUserResponse,
+				ProcessingGraceUntil: data.ProcessingGraceUntil,
+			},
+			InstanceType:               domain.InstanceTypeManaged, // restored instances are always managed
+			IsManaged:                  true,
+			ExternalMetadata:           nil, // external instances are not persisted
+			Permissions:                domain.GetManagedPermissions(),
+			GitHubPRNumber:             data.GitHubPRNumber,
+			GitHubPRURL:                data.GitHubPRURL,
+			GitHubOwner:                data.GitHubOwner,
+			GitHubRepo:                 data.GitHubRepo,
+			GitHubHost:                 data.GitHubHost,
+			GitHubSourceRef:            data.GitHubSourceRef,
+			ClonedRepoPath:             data.ClonedRepoPath,
+			GitHubIsFork:               data.GitHubIsFork,
+			GitHubPRState:              data.GitHubPRState,
+			GitHubPRIsDraft:            data.GitHubPRIsDraft,
+			GitHubPRPriority:           data.GitHubPRPriority,
+			GitHubApprovedCount:        data.GitHubApprovedCount,
+			GitHubChangesReqCount:      data.GitHubChangesReqCount,
+			GitHubCheckConclusion:      data.GitHubCheckConclusion,
+			GitHubPRStatusTerminal:     data.GitHubPRStatusTerminal,
+			LastPRStatusCheck:          data.LastPRStatusCheck,
+			PRs:                        append([]domain.PRView(nil), data.PRs...),
+			LegacyPRUnrepresented:      data.LegacyPRUnrepresented,
+			HasPRLinks:                 data.HasPRLinks,
+			MainRepoPath:               data.MainRepoPath,
+			IsWorktree:                 data.IsWorktree,
+			AutonomousMode:             data.AutonomousMode,
+			Checkpoints:                data.Checkpoints,
+			ActiveCheckpoint:           data.ActiveCheckpoint,
+			ForkedFromID:               data.ForkedFromID,
+			RestartedFromSessionID:     data.RestartedFromSessionID,
+			HistoryFilePath:            data.HistoryFilePath,
+			EverHadConversationHistory: data.EverHadConversationHistory,
+			LastReviveOutcome:          domain.ReviveOutcome(data.LastReviveOutcome),
+			OneShot:                    data.OneShot,
+			Hidden:                     data.Hidden,
+			Pinned:                     data.Pinned,
+			ProjectID:                  data.ProjectID,
+			LaunchCommand:              data.LaunchCommand,
+			MCPServerURL:               data.MCPServerURL,
+			PauseReason:                data.PauseReason,
+			ExitReason:                 data.ExitReason,
+			WorkflowID:                 data.WorkflowID,
+			ArchivedAt:                 data.ArchivedAt,
+		})
+		// No exported setter for the timestamp; ToInstanceData mirrors the write.
+		*built.creationProgressUpdatedAt() = data.CreationProgressUpdatedAt
+		// Restored so terminal writes after a restart still match the row's fence.
+		built.creationEpoch = data.CreationEpoch
+		return built
+	}()
 
 	// MIGRATION: Assign UUID to existing sessions that pre-date UUID assignment
 	if instance.UUID == "" {
 		instance.UUID = uuid.New().String()
 	}
 
-	// Initialize TagManager backed by the Instance.Tags slice
-	instance.tagManager = NewTagManager(&instance.Tags)
+	// Initialize tagManager backed by the Instance.Tags slice
+	instance.tagManager = tagging.NewManager(&instance.Tags)
 
 	// Shell registry is not part of InstanceData and defaults to nil; initialize
 	// it so restored instances can spawn/track shells (see shells.ShellRegistry's
@@ -569,6 +561,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		claudeSessionCopy := data.ClaudeSession
 		instance.claudeSession = &claudeSessionCopy
 	}
+	instance.piState.Restore(data.PiSession)
 
 	// Auto-detect worktree info for migration (existing sessions without this info)
 	// This populates IsWorktree, MainRepoPath, GitHubOwner, and GitHubRepo
@@ -585,7 +578,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	pauseIfWorktreeMissing(instance)
 
 	if instance.Paused() {
-		instance.started.Store(true)
+		instance.started().Store(true)
 		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
 	} else if instance.Status == domain.Stopped {
 		restoreStoppedInstance(instance, deferStart)
@@ -593,7 +586,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// Wire the tmux session object (for IsAlive checks at resume time)
 		// but do NOT call Start — hibernated sessions resume only on explicit request.
 		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
-		instance.started.Store(true)
+		instance.started().Store(true)
 	} else if instance.Status == domain.Crashed {
 		// Wire the tmux session object (for IsAlive checks) but do NOT call Start --
 		// like Hibernated, a Crashed session resumes only on explicit request
@@ -605,7 +598,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// restart, exactly what the new Crashed status is designed to prevent
 		// (see session/autonomous/health.go's "must not be silently respawned" comment).
 		instance.wireTmuxSession(proccontract.ShellLaunch(instance.Program))
-		instance.started.Store(true)
+		instance.started().Store(true)
 	} else {
 		// Wire the tmux session object first (mirrors the Paused/Stopped/Hibernated
 		// branches above) so initTmuxSession()'s HasSession() check correctly detects
@@ -629,7 +622,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 			if instance.Status == domain.Active || instance.Status == domain.Creating {
 				instance.loadStatus(domain.Stopped)
 			}
-			instance.started.Store(true)
+			instance.started().Store(true)
 		} else if deferStart {
 			// Leave started=false: the async Step 6 loop in BuildRuntimeDeps calls
 			// Start(false) later, off the startup critical path. That loop already

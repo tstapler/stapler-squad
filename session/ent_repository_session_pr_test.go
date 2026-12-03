@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 
 	"entgo.io/ent/dialect"
@@ -580,7 +581,7 @@ func TestUpdatePullRequestState_ShouldRejectBadInput(t *testing.T) {
 	ctx := context.Background()
 	ref := fixturetest.MustPRRef(t, "", "acme", "app", 5)
 	_, err := repo.UpdatePullRequestState(ctx, domain.PRRef{}, fetchObs(domain.PRSourceTick, domain.PRStateOpen, prRepoT0))
-	assert.ErrorIs(t, err, instance.ErrZeroPRRef)
+	assert.ErrorIs(t, err, prset.ErrZeroPRRef)
 	_, err = repo.UpdatePullRequestState(ctx, ref, fetchObs(domain.PRSourceTick, domain.PRStateOpen, prRepoT0))
 	assert.ErrorIs(t, err, domain.ErrNotFound, "no state row yet")
 	seedState(t, repo, ref, domain.PRStateOpen, false)
@@ -686,7 +687,7 @@ func TestEnsureState_ShouldNeverModifyAnExistingRow(t *testing.T) {
 	assert.True(t, row.Terminal)
 	assert.Equal(t, "https://github.com/Acme/App/pull/5", row.URL)
 	_, err = repo.EnsureState(context.Background(), domain.PRRef{}, domain.PRInitial{})
-	assert.True(t, errors.Is(err, instance.ErrZeroPRRef))
+	assert.True(t, errors.Is(err, prset.ErrZeroPRRef))
 }
 
 // ---- instance <-> storage dual write (Story 2.3) ---------------------------------
@@ -716,9 +717,9 @@ func TestAttachSessionPR_ShouldReturnSentinels_WhenNoUUIDOrNoRow(t *testing.T) {
 	t.Parallel()
 	repo := newPRRepo(t)
 	ref := fixturetest.MustPRRef(t, "", "acme", "app", 12)
-	_, err := repo.AttachSessionPR(context.Background(), "", ref, domain.PRLink{Source: domain.AttachSourceManual}, instance.PRMirror{})
+	_, err := repo.AttachSessionPR(context.Background(), "", ref, domain.PRLink{Source: domain.AttachSourceManual}, prset.PRMirror{})
 	assert.ErrorIs(t, err, domain.ErrNoSessionUUID)
-	_, err = repo.AttachSessionPR(context.Background(), "no-such-uuid", ref, domain.PRLink{Source: domain.AttachSourceManual}, instance.PRMirror{})
+	_, err = repo.AttachSessionPR(context.Background(), "no-such-uuid", ref, domain.PRLink{Source: domain.AttachSourceManual}, prset.PRMirror{})
 	assert.ErrorIs(t, err, domain.ErrSessionNotPersisted)
 	assert.Equal(t, 0, countLinks(t, repo), "a rejected attach must leave no link behind")
 	assert.Equal(t, 0, countStates(t, repo))
@@ -732,7 +733,7 @@ func TestAttachSessionPR_ShouldKeepOneStateAndLink_WhenRefCasingDiffers(t *testi
 	lower := fixturetest.MustPRRef(t, "", "acme", "app", 12)
 	ctx := context.Background()
 	for _, ref := range []domain.PRRef{upper, lower} {
-		_, err := storage.AttachSessionPR(ctx, inst.UUID, ref, domain.PRLink{Source: domain.AttachSourceManual}, instance.PRMirror{Number: 12})
+		_, err := storage.AttachSessionPR(ctx, inst.UUID, ref, domain.PRLink{Source: domain.AttachSourceManual}, prset.PRMirror{Number: 12})
 		require.NoError(t, err)
 	}
 	assert.Equal(t, 1, countStates(t, storage.Repo))
@@ -745,7 +746,7 @@ func TestAttachSessionPR_ShouldBeAllOrNothing_WhenFailureBeforeMirrorUpdate(t *t
 	storage.Repo.SetAfterLinkHook(func() error { return errors.New("injected failure before mirror update") })
 
 	_, err := storage.AttachSessionPR(context.Background(), inst.UUID, fixturetest.MustPRRef(t, "", "acme", "app", 12),
-		domain.PRLink{Source: domain.AttachSourceManual, Initial: domain.PRInitial{State: domain.PRStateOpen}}, instance.PRMirror{Number: 12, URL: "https://github.com/acme/app/pull/12"})
+		domain.PRLink{Source: domain.AttachSourceManual, Initial: domain.PRInitial{State: domain.PRStateOpen}}, prset.PRMirror{Number: 12, URL: "https://github.com/acme/app/pull/12"})
 	require.Error(t, err)
 
 	assert.Equal(t, 0, countLinks(t, storage.Repo), "link must roll back")
@@ -760,7 +761,7 @@ func TestPersistPRMirror_ShouldClearLegacyNumber_WhenLastLinkDetached(t *testing
 	storage, inst := persistedPRSession(t)
 	ref := fixturetest.MustPRRef(t, "", "acme", "app", 12)
 	_, err := storage.AttachSessionPR(context.Background(), inst.UUID, ref,
-		domain.PRLink{Source: domain.AttachSourceManual}, instance.PRMirror{Number: 12, URL: "https://github.com/acme/app/pull/12", Terminal: true})
+		domain.PRLink{Source: domain.AttachSourceManual}, prset.PRMirror{Number: 12, URL: "https://github.com/acme/app/pull/12", Terminal: true})
 	require.NoError(t, err)
 	require.Equal(t, 12, sessionMirror(t, storage, "pr-session").GitHubPRNumber)
 
@@ -778,7 +779,7 @@ func TestPersistPRMirror_ShouldClearLegacyNumber_WhenLastLinkDetached(t *testing
 func TestLegacyReader_ShouldSeeActivePR_WhenOldSchemaLoadsFlagOnData(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 11), domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
 
@@ -798,10 +799,10 @@ func TestAttachPR_ShouldDeferPersist_WhenSessionRowNotYetCreated(t *testing.T) {
 	inst.UUID = "uuid-deferred"
 	inst.GitHubOwner, inst.GitHubRepo = "acme", "app"
 	instance.FinishInstanceConstruction(inst)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceCreatedFromURL, domain.PRInitial{State: domain.PRStateOpen}))
-	assert.True(t, inst.PRPersistPending(), "no session row yet: the write is deferred")
+	assert.True(t, inst.PRTracker().PersistPending(), "no session row yet: the write is deferred")
 	assert.Equal(t, 12, inst.Snapshot().GitHub.GitHubPRNumber, "the in-memory snapshot already holds the PR")
 	assert.Equal(t, 0, countLinks(t, storage.Repo))
 
@@ -814,7 +815,7 @@ func TestAttachPR_ShouldDeferPersist_WhenSessionRowNotYetCreated(t *testing.T) {
 func TestAttachPR_ShouldRetryOnNextSave_WhenPersistFails(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	failOnce := true
 	storage.Repo.SetAfterLinkHook(func() error {
 		if failOnce {
@@ -824,18 +825,18 @@ func TestAttachPR_ShouldRetryOnNextSave_WhenPersistFails(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
-	require.True(t, inst.PRPersistPending())
+	require.True(t, inst.PRTracker().PersistPending())
 	require.Equal(t, 0, countLinks(t, storage.Repo))
 
 	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 	assert.Equal(t, 1, countLinks(t, storage.Repo), "the next save retried the link")
-	assert.False(t, inst.PRPersistPending())
+	assert.False(t, inst.PRTracker().PersistPending())
 }
 
 func TestAttachPR_ShouldAllowLinkOnlyChange_WhenMirrorUnchanged(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 12), domain.AttachSourceBranchDiscovery, domain.PRInitial{State: domain.PRStateOpen}))
 	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
 
@@ -853,7 +854,7 @@ func TestAttachPR_ShouldAllowLinkOnlyChange_WhenMirrorUnchanged(t *testing.T) {
 func TestFullSave_ShouldClearTerminalFlag_WhenOpenPRAttachedToTerminalSession(t *testing.T) {
 	t.Parallel()
 	storage, inst := persistedPRSession(t)
-	inst.SetPRPersister(nil) // force the full-save path, not the narrow AttachSessionPR write
+	inst.PRTracker().SetPersister(nil) // force the full-save path, not the narrow AttachSessionPR write
 
 	require.NoError(t, inst.AttachPR(fixturetest.MustPRRef(t, "", "acme", "app", 11), domain.AttachSourceBranchDiscovery,
 		domain.PRInitial{State: domain.PRStateMerged, Terminal: true}))
@@ -895,7 +896,7 @@ func TestFullSave_ShouldLeaveLegacyColumns_WhenLegacyNumberUnrepresented(t *test
 	inst := loaded[0]
 	want := sessionMirror(t, storage, "legacy-only")
 
-	inst.SetPRPersister(nil) // exercise the full save; the narrow attach write overwrites the mirror by design
+	inst.PRTracker().SetPersister(nil) // exercise the full save; the narrow attach write overwrites the mirror by design
 	inst.UUID = "uuid-legacy-only"
 	inst.GitHubOwner, inst.GitHubRepo = "acme", "app"
 	instance.FinishInstanceConstruction(inst)
@@ -960,7 +961,7 @@ func TestSessionUUIDsByPR_ShouldReturnSessionLinksOnly_WhenItemAndOtherPRLinked(
 	assert.Empty(t, none)
 
 	_, err = repo.SessionUUIDsByPR(context.Background(), domain.PRRef{})
-	assert.ErrorIs(t, err, instance.ErrZeroPRRef)
+	assert.ErrorIs(t, err, prset.ErrZeroPRRef)
 }
 
 func TestUpdatePullRequestState_ShouldPersistRateLimitReset_OnNoteAndCountedFailures(t *testing.T) {

@@ -32,32 +32,32 @@ func (i *Instance) StartController() error {
 	}
 
 	// Check preconditions under lock
-	i.mu.Lock()
+	i.mu().Lock()
 
 	// Only start if we have a status manager
 	if i.controllerManager.GetStatusManager() == nil {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		log.Debug("no status manager set for instance, skipping controller", "session", i.Title)
 		return nil
 	}
 
 	// Don't create controller if instance isn't started
-	if !i.started.Load() {
-		i.mu.Unlock()
+	if !i.started().Load() {
+		i.mu().Unlock()
 		log.Debug("instance not started yet, skipping controller", "session", i.Title)
 		return nil
 	}
 
 	// Don't recreate if already exists
 	if i.controllerManager.HasController() {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		log.Debug("controller already exists for instance", "session", i.Title)
 		return nil
 	}
 
 	// Release lock before creating/starting controller
 	// This prevents deadlock when Start() calls GetPTYReader() which acquires read lock
-	i.mu.Unlock()
+	i.mu().Unlock()
 
 	// Bail out if the instance was destroyed before we got here. This closes the
 	// same TOCTOU window the driver slot's destroyed mark closes for StartSessionDriver
@@ -116,11 +116,11 @@ func (i *Instance) StartController() error {
 	i.wireRateLimitCallbacks(controller)
 
 	// Re-acquire lock to update instance state
-	i.mu.Lock()
+	i.mu().Lock()
 
 	// Double-check controller hasn't been set by another goroutine (defensive)
 	if i.controllerManager.HasController() {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		log.Debug("controller already exists for instance (race detected)", "session", i.Title)
 		return nil
 	}
@@ -130,7 +130,7 @@ func (i *Instance) StartController() error {
 	// no-op'd and the controller we just started would otherwise leak forever with
 	// no one left to stop it. Discard it instead of registering.
 	if i.destroyed.Load() {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		log.Debug("instance destroyed while controller was starting; stopping newly started controller", "session", i.Title)
 		if stopErr := controller.Stop(); stopErr != nil {
 			log.Warn("failed to stop discarded controller after concurrent destroy", "session", i.Title, "err", stopErr)
@@ -140,7 +140,7 @@ func (i *Instance) StartController() error {
 
 	// Register with status manager and store controller
 	i.controllerManager.RegisterController(i.Title, controller)
-	i.mu.Unlock()
+	i.mu().Unlock()
 
 	log.Info("started claudecontroller for instance", "session", i.Title)
 	return nil
@@ -237,8 +237,8 @@ func (i *Instance) StopController() {
 		return
 	}
 
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 
 	if !i.controllerManager.HasController() {
 		return
@@ -436,13 +436,4 @@ func (i *Instance) wireRateLimitCallbacks(ctrl *claudectl.ClaudeController) {
 			onRecovery(sessionID, success, errMsg)
 		})
 	}
-}
-
-// IsRateLimitEnabled returns whether rate limit auto-resume is enabled.
-// Returns the persisted RateLimitAutoResume field (default: true when nil).
-func (i *Instance) IsRateLimitEnabled() bool {
-	if i.RateLimitAutoResume == nil {
-		return true
-	}
-	return *i.RateLimitAutoResume
 }

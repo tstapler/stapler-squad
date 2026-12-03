@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/writelease"
 
 	"github.com/stretchr/testify/assert"
@@ -22,7 +23,7 @@ import (
 // DefaultLeaseFlag state.
 func leaseInstance(t *testing.T, uuid string) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{Title: "lease-" + uuid, UUID: uuid}
+	inst := instance.NewWithData(fields.Data{Title: "lease-" + uuid, UUID: uuid})
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	return inst
 }
@@ -44,7 +45,7 @@ func waitLeaseFree(t *testing.T, inst *instance.Instance) {
 func TestWriteLease_ShouldNotDeadlockOrInvertLockOrder_WhenDriverSteerNudgeAndStatusPollerRunConcurrently(t *testing.T) {
 	t.Parallel()
 	pm := &stuckDialogProcessManager{dialogText: "idle"}
-	inst := (&instance.Instance{Title: "lock-order", Status: domain.Active}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "lock-order", Status: domain.Active})).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
@@ -172,7 +173,7 @@ func TestWriteLease_ShouldRaiseTheHeldSecondsGaugeAndLogOneWedgeWarnPerMinuteAnd
 func TestAutomatedWriters_ShouldNotCountABusyLeaseAsADialogAttemptAndStillAnswerAfterThreeBusyTicks_WhenTheLeaseIsBusy(t *testing.T) {
 	t.Parallel()
 	pm := &stuckDialogProcessManager{dialogText: trustDialogText}
-	inst := (&instance.Instance{Title: "latch", Status: domain.Active}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "latch", Status: domain.Active})).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
@@ -199,7 +200,7 @@ func TestAutomatedWriters_ShouldNotCountABusyLeaseAsADialogAttemptAndStillAnswer
 func TestAttemptBacklogNudge_ShouldSkipTheTickAndWriteNothing_WhenTheLeaseIsBusy(t *testing.T) {
 	t.Parallel()
 	pm := &stuckDialogProcessManager{dialogText: "idle"}
-	inst := (&instance.Instance{Title: "nudge-busy", Status: domain.Active}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "nudge-busy", Status: domain.Active})).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
@@ -223,7 +224,7 @@ func TestInitialPrompt_ShouldNotCountALeaseApiErrorTowardTheAttemptLimitNorMarkS
 			t.Cleanup(func() { submitInitialPrompt = prev })
 
 			pm := &stuckDialogProcessManager{dialogText: "> "}
-			inst := (&instance.Instance{Title: "initial-lease-err", Status: domain.Active}).WithProcessManagerForTest(pm)
+			inst := (instance.NewWithData(fields.Data{Title: "initial-lease-err", Status: domain.Active})).WithProcessManagerForTest(pm)
 			inst.MarkStarted()
 			inst.SetLeaseFlag(&writelease.LeaseFlag{})
 
@@ -242,7 +243,7 @@ func TestInitialPrompt_ShouldNotCountALeaseApiErrorTowardTheAttemptLimitNorMarkS
 // T-WL-04 (initial prompt half): a busy lease consumes no attempt.
 func TestInitialPrompt_ShouldConsumeNoAttempt_WhenTheLeaseIsBusy(t *testing.T) {
 	pm := &stuckDialogProcessManager{dialogText: "> "}
-	inst := (&instance.Instance{Title: "initial-busy", Status: domain.Active}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: "initial-busy", Status: domain.Active})).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
 	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	held, _ := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)

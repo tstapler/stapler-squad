@@ -11,6 +11,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -18,6 +19,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // workspaceTestFixture holds the WorkspaceService and its dependencies for a
@@ -60,12 +62,12 @@ func setupWorkspaceTestFixture(t *testing.T) *workspaceTestFixture {
 // subprocesses and times out in environments without a real tmux server.
 func seedInstance(t *testing.T, storage *session.Storage, title string) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   title,
 		Path:    "/tmp/test-workspace",
 		Status:  domain.Stopped, // Stopped avoids tmux Start() in FromInstanceData
 		Program: "claude",
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 }
 
@@ -240,13 +242,13 @@ func TestWorkspaceService_GetVCSStatus_FindsByUUID(t *testing.T) {
 	t.Cleanup(fix.cleanup)
 
 	const testUUID = "11111111-1111-1111-1111-111111111111"
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		UUID:    testUUID,
 		Title:   "my-uuid-session",
 		Path:    "/tmp/test-workspace",
 		Status:  domain.Paused, // Paused avoids tmux setup in LoadInstances (no CI tmux)
 		Program: "claude",
-	}))
+	})))
 
 	_, err := fix.svc.GetVCSStatus(context.Background(), connect.NewRequest(&sessionv1.GetVCSStatusRequest{
 		Id: testUUID,
@@ -265,12 +267,12 @@ func TestWorkspaceService_GetVCSStatus_FindsByTitle(t *testing.T) {
 	fix := setupWorkspaceTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "title-only-session",
 		Path:    "/tmp/test-workspace",
 		Status:  domain.Paused, // Paused avoids tmux setup in LoadInstances (no CI tmux)
 		Program: "claude",
-	}))
+	})))
 
 	_, err := fix.svc.GetVCSStatus(context.Background(), connect.NewRequest(&sessionv1.GetVCSStatusRequest{
 		Id: "title-only-session",
@@ -308,12 +310,12 @@ func TestWorkspaceService_FindInstanceFast_LiveFinderHit_BypassesStorage(t *test
 	fix := setupWorkspaceTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	liveInst := &instance.Instance{
+	liveInst := instance.NewWithData(fields.Data{
 		Title:   "live-session",
 		Path:    "/tmp/live-workspace",
 		Status:  domain.Active,
 		Program: "claude",
-	}
+	})
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: liveInst})
 
 	// Session is NOT in storage — only the live finder can resolve it.
@@ -366,7 +368,7 @@ func TestWorkspaceService_GetVCSStatus_DirectoryMode_PopulatesCommitsAndDiffStat
 
 	dir, baseSHA, headSHA := svctest.NewVCSStatusTestRepo(t)
 
-	inst := &instance.Instance{Title: "dir-mode-session", Path: dir, Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "dir-mode-session", Path: dir, Status: domain.Paused, Program: "claude"})
 	inst.SetDirBaseSHA(baseSHA)
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: inst})
 
@@ -413,7 +415,7 @@ func TestWorkspaceService_GetVCSStatus_WorktreeMode_PopulatesCommitsAndDiffStat(
 	// only needs a valid git repo at the effective path, not an actual
 	// `git worktree add` checkout.
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "wt-mode-session", "feature/x", baseSHA)
-	inst := &instance.Instance{Title: "wt-mode-session", Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "wt-mode-session", Status: domain.Paused, Program: "claude"})
 	inst.SetGitWorktree(wt)
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: inst})
 
@@ -461,7 +463,7 @@ func TestWorkspaceService_GetVCSStatus_NoBaseSHA_LeavesCommitsAndDiffStatUnset(t
 	dir, _, _ := svctest.NewVCSStatusTestRepo(t)
 
 	// No SetDirBaseSHA call: GetBaseCommitSHA() returns "".
-	inst := &instance.Instance{Title: "no-base-session", Path: dir, Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "no-base-session", Path: dir, Status: domain.Paused, Program: "claude"})
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: inst})
 
 	resp, err := fix.svc.GetVCSStatus(context.Background(), connect.NewRequest(&sessionv1.GetVCSStatusRequest{
@@ -502,7 +504,7 @@ func TestWorkspaceService_GetVCSStatus_HeadResolutionFailure_SetsCommitsUnavaila
 	dir := t.TempDir()
 	svctest.RunGit(t, dir, "init", "-q", "-b", "main")
 
-	inst := &instance.Instance{Title: "unborn-head-session", Path: dir, Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "unborn-head-session", Path: dir, Status: domain.Paused, Program: "claude"})
 	inst.SetDirBaseSHA("0000000000000000000000000000000000dead")
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: inst})
 
@@ -538,7 +540,7 @@ func TestWorkspaceService_GetVCSStatus_ListShippedCommitsFailure_SetsCommitsUnav
 
 	dir, _, _ := svctest.NewVCSStatusTestRepo(t)
 
-	inst := &instance.Instance{Title: "bad-base-sha-session", Path: dir, Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "bad-base-sha-session", Path: dir, Status: domain.Paused, Program: "claude"})
 	// HEAD resolves fine; this base SHA is well-formed but doesn't exist in
 	// the repo, so ListShippedCommits's CommitObject(baseSHA) lookup fails.
 	inst.SetDirBaseSHA("0000000000000000000000000000000000dead")
@@ -569,7 +571,7 @@ func TestWorkspaceService_GetVCSStatus_CacheHit_ReturnsSameStatusAsOf(t *testing
 
 	dir, baseSHA, _ := svctest.NewVCSStatusTestRepo(t)
 
-	inst := &instance.Instance{Title: "cache-hit-session", Path: dir, Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "cache-hit-session", Path: dir, Status: domain.Paused, Program: "claude"})
 	inst.SetDirBaseSHA(baseSHA)
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: inst})
 
@@ -612,7 +614,7 @@ func TestWorkspaceService_GetVCSStatus_ConcurrentCacheHits_NoRace(t *testing.T) 
 	t.Cleanup(fix.cleanup)
 
 	dir, baseSHA, _ := svctest.NewVCSStatusTestRepo(t)
-	inst := &instance.Instance{Title: "race-warm-session", Path: dir, Status: domain.Paused, Program: "claude"}
+	inst := instance.NewWithData(fields.Data{Title: "race-warm-session", Path: dir, Status: domain.Paused, Program: "claude"})
 	inst.SetDirBaseSHA(baseSHA)
 	fix.svc.SetLiveFinder(&svctest.StubLiveFinder{Inst: inst})
 

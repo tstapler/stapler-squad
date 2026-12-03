@@ -8,7 +8,7 @@ import (
 	"sync"
 
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/tstapler/stapler-squad/session/artifacts"
 )
@@ -249,7 +249,7 @@ func (x *ArtifactIndex) SessionsForSHAPrefix(prefix string) []string {
 // orphans. Artifact records never seed SessionPR.
 func (x *ArtifactIndex) SessionsForPR(ctx context.Context, ref domain.PRRef) ([]SessionPRHit, error) {
 	if ref.IsZero() {
-		return nil, instance.ErrZeroPRRef
+		return nil, prset.ErrZeroPRRef
 	}
 	var linked []string
 	if x.links != nil {

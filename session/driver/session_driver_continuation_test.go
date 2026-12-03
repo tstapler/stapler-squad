@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
@@ -48,7 +49,7 @@ func TestBuildContinuationPrompt_WithJSONL(t *testing.T) {
 	}
 
 	path := writeTestJSONL(t, turns)
-	inst := &instance.Instance{Title: "test-jsonl", HistoryFilePath: path}
+	inst := instance.NewWithData(fields.Data{Title: "test-jsonl", HistoryFilePath: path})
 
 	got := instance.BuildContinuationPrompt(inst)
 	if got == "" {
@@ -71,7 +72,7 @@ func TestBuildContinuationPrompt_TruncatesLongMessage(t *testing.T) {
 	}
 
 	path := writeTestJSONL(t, turns)
-	inst := &instance.Instance{Title: "test-truncate", HistoryFilePath: path}
+	inst := instance.NewWithData(fields.Data{Title: "test-truncate", HistoryFilePath: path})
 
 	got := instance.BuildContinuationPrompt(inst)
 	if !strings.Contains(got, "...") {
@@ -94,7 +95,7 @@ func TestBuildContinuationPrompt_NoAssistantMessage(t *testing.T) {
 	}
 
 	path := writeTestJSONL(t, turns)
-	inst := &instance.Instance{Title: "test-no-assistant", HistoryFilePath: path}
+	inst := instance.NewWithData(fields.Data{Title: "test-no-assistant", HistoryFilePath: path})
 
 	got := instance.BuildContinuationPrompt(inst)
 	if got == "" {

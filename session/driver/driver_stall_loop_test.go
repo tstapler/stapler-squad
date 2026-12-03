@@ -7,8 +7,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -35,7 +37,7 @@ func startLoopDriverWith(t *testing.T, title string, status detection.DetectedSt
 	t.Cleanup(func() { testDriverTiming.Store(nil) })
 
 	pm := &stuckDialogProcessManager{dialogText: pane}
-	inst := (&instance.Instance{Title: title, Status: domain.Active, Tags: tags}).WithProcessManagerForTest(pm)
+	inst := (instance.NewWithData(fields.Data{Title: title, Status: domain.Active, Tags: tags})).WithProcessManagerForTest(pm)
 	inst.MarkStarted()
 	source := pisession.NewPiStatusSource(inst.Title, nil)
 	source.SetStatusForTest(status)
@@ -63,7 +65,7 @@ func TestSessionDriverLoop_InteractiveSurvivesPastTotalDeadline(t *testing.T) {
 }
 
 func TestSessionDriverLoop_AutonomousStillEndsAtTotalDeadline(t *testing.T) {
-	inst := startLoopDriver(t, "loop-backlog-deadline", detection.StatusExecuting, instance.TagBacklogWork)
+	inst := startLoopDriver(t, "loop-backlog-deadline", detection.StatusExecuting, tagging.TagBacklogWork)
 	waitDriverExit(t, inst, "backlog driver never ended at its total deadline")
 }
 

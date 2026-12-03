@@ -9,6 +9,7 @@ go_library(
     deps = [
         "//session/domain",
         "//tools/bzl/ent",
+        "//tools/bzl/ent:predicate",
         "//tools/bzl/ent:session",
         "//tools/bzl/ent:shell",
     ],

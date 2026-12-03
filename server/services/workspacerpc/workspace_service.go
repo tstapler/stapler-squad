@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/fileops"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 	"github.com/tstapler/stapler-squad/server/services/vcsstatus"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -72,6 +73,8 @@ type WorkspaceService struct {
 	storage    *session.Storage
 	eventBus   *events.EventBus
 	liveFinder LiveInstanceFinder
+	// browse bounds the host paths ListBranches accepts.
+	browse fsops.BrowsePolicy
 	// guards is the live hidden_session_readonly_guards value; nil means on.
 	guards access.GuardsFlag
 	// inFlightSwitches tracks session IDs currently undergoing a workspace switch.
@@ -96,6 +99,9 @@ func NewWorkspaceService(storage *session.Storage, eventBus *events.EventBus) *W
 func (ws *WorkspaceService) SetLiveFinder(f LiveInstanceFinder) {
 	ws.liveFinder = f
 }
+
+// SetBrowsePolicy widens ListBranches beyond the home directory; call before serving.
+func (ws *WorkspaceService) SetBrowsePolicy(policy fsops.BrowsePolicy) { ws.browse = policy }
 
 // SetGuardsFlag injects the live read-only guards flag.
 func (ws *WorkspaceService) SetGuardsFlag(f access.GuardsFlag) {
@@ -130,13 +136,34 @@ func (ws *WorkspaceService) findInstanceFast(id string) (*instancepkg.Instance, 
 	return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", id))
 }
 
-// GetWorkspace implements WorkspaceProvider.
+// GetWorkspace implements WorkspaceProvider. An archived or hidden session whose
+// worktree is gone is refused, because reads would otherwise fall back to the main
+// checkout. With its own directory still on disk it stays readable.
 func (ws *WorkspaceService) GetWorkspace(sessionID string) (domain.Workspace, error) {
 	inst, err := ws.findInstanceFast(sessionID)
 	if err != nil {
 		return domain.Workspace{}, err
 	}
-	return inst.Workspace(), nil
+	workspace := inst.Workspace()
+	if err := fallbackRefusal(inst, workspace); err != nil {
+		return domain.Workspace{}, err
+	}
+	return workspace, nil
+}
+
+// fallbackRefusal is the refusal for an archived or hidden session whose worktree is
+// gone, whose reads would otherwise answer from the main checkout.
+func fallbackRefusal(inst *instancepkg.Instance, workspace domain.Workspace) error {
+	if workspace.ActiveDir == workspace.ExistingDir {
+		return nil
+	}
+	if inst.IsArchived() {
+		return fileops.ArchivedSessionRefusal()
+	}
+	if inst.Snapshot().Hidden {
+		return fileops.HiddenSessionRefusal()
+	}
+	return nil
 }
 
 // CheckWriteAccess is the WriteGuard for file saves: archived sessions are refused (a
@@ -176,7 +203,13 @@ func (ws *WorkspaceService) GetVCSStatus(
 		return nil, err
 	}
 
-	workDir := instance.Workspace().ExistingDir
+	workspace := instance.Workspace()
+	if err := fallbackRefusal(instance, workspace); err != nil {
+		return connect.NewResponse(&sessionv1.GetVCSStatusResponse{
+			Error: "session worktree is not available",
+		}), nil
+	}
+	workDir := workspace.ExistingDir
 	if workDir == "" {
 		return connect.NewResponse(&sessionv1.GetVCSStatusResponse{
 			Error: "session has no working directory",
@@ -440,18 +473,20 @@ func (ws *WorkspaceService) ListBranches(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path is required"))
 	}
 
-	// Normalize and validate the path: must resolve within the user's home directory.
-	absPath, err := filepath.Abs(repoPath)
+	// Normalize and validate the path: symlinks resolved, then checked against the browsable areas.
+	requested := repoPath
+	if !filepath.IsAbs(requested) {
+		abs, err := filepath.Abs(requested)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid repo_path: %w", err))
+		}
+		requested = abs
+	}
+	browsed, err := ws.browse.Resolve(requested)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid repo_path: %w", err))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path must be within the user home directory or a session workspace"))
 	}
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("cannot determine home directory: %w", err))
-	}
-	if !strings.HasPrefix(absPath, homeDir+string(filepath.Separator)) && absPath != homeDir {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path must be within the user home directory"))
-	}
+	absPath := browsed.Abs()
 	if _, err := os.Stat(absPath); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("repo_path does not exist: %w", err))
 	}

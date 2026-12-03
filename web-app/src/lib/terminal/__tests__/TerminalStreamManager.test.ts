@@ -337,6 +337,7 @@ describe('TerminalStreamManager', () => {
 
       expect(terminal.wasCleared()).toBe(true);
       expect(onFullSnapshot).toHaveBeenCalledTimes(1);
+      expect(onFullSnapshot).toHaveBeenCalledWith(ANSI_SNAPSHOT_PREFIX + 'fresh pane content');
     });
 
     it('does not clear the terminal or fire onFullSnapshot for ordinary incremental output', () => {

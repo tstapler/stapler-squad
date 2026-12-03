@@ -242,6 +242,12 @@ func startBacklogControl(svc *ServiceDeps, cfg *config.Config, backlogLifecycleL
 		quota.Ports{DerivePriority: notify.DerivePriority},
 	)
 	sessionService.SetQuotaGate(quotaGate)
+	sessionService.SetReadoptionGate(func() (bool, string) {
+		if quotaGate.IsPausedByQuota() {
+			return false, "quota_paused"
+		}
+		return true, ""
+	})
 	quota.LogQuotaEffectiveConfig("Using quota gate config", config.LoadConfig().Quota)
 	quotaGate.Reconcile(context.Background())
 

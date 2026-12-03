@@ -221,12 +221,17 @@ type PaneReplyCore struct {
 	after            func(time.Duration) <-chan time.Time
 	controllerActive func(*instance.Instance) bool
 	canary           *questionkit.DialogMatchCanary
+	// rows and acks track delivery of a durable question; nil tracks nothing.
+	rows questionkit.AnswerRows
+	acks questionkit.DeliverySink
+	// attemptTimeout bounds one attempt; zero is replyAttemptTimeout.
+	attemptTimeout time.Duration
 }
 
 // paneReplyCore builds the core from the service's current ports.
 func (s *Service) paneReplyCore() *PaneReplyCore {
 	return &PaneReplyCore{
-		store: s.store, limiters: s.limiters,
+		store: s.store, limiters: s.limiters, rows: s.rows, acks: s.acks, attemptTimeout: s.attemptTimeout,
 		auditSink: s.ports.AuditSink, count: s.ports.Count,
 		after: s.ports.After, controllerActive: s.controllerActiveFor, canary: s.ports.Canary(),
 	}
@@ -241,9 +246,24 @@ type replyInput struct {
 	digit       byte
 }
 
+// replyAttemptTimeout bounds one attempt that holds a claim. It is far below
+// questionkit.ClaimTTL: once the claim lapses another writer may claim the
+// question, so a still-typing holder must already have given up.
+const replyAttemptTimeout = questionkit.ClaimTTL / 5
+
+// attemptContext bounds ctx by timeout, or by replyAttemptTimeout when it is zero.
+func attemptContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if timeout <= 0 {
+		timeout = replyAttemptTimeout
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
 // Run is the leader's path: limiters, claim, audit, lease, write. cache is
 // true when the result must be returned to a Retry instead of attempted again.
 func (c *PaneReplyCore) Run(ctx context.Context, target AnswerTarget, in replyInput, inst *instance.Instance, facts access.SteerRequestFacts) (res questionkit.ReplyOutcomeResult, cache bool) {
+	ctx, cancel := attemptContext(ctx, c.attemptTimeout)
+	defer cancel()
 	key := questionkit.QuestionKey{SessionUUID: in.sessionUUID, QuestionID: in.questionID}
 	done := func(o sessionv1.ReplyOutcome) questionkit.ReplyOutcomeResult {
 		c.count(replyOutcomeLabel(o))
@@ -260,15 +280,29 @@ func (c *PaneReplyCore) Run(ctx context.Context, target AnswerTarget, in replyIn
 		reservation.cancel()
 		return done(sessionv1.ReplyOutcome_REPLY_OUTCOME_NO_PENDING), false
 	}
+	// An attempt that dies holding the claim may have reached the pane, so it is
+	// spent rather than released, or the question stays blocked until a restart.
+	settled := false
+	defer func() {
+		if !settled {
+			c.store.Consume(claim)
+		}
+	}()
 	line := c.auditLine(in, claim, inst, facts)
 	if aerr := c.appendRequest(ctx, line); aerr != nil {
+		settled = true
 		c.store.Release(claim)
 		reservation.cancel()
 		c.count(replyLabelAuditFailed)
 		log.Error("[Reply] audit append failed; nothing written", "session", in.sessionUUID, "err", aerr)
 		return questionkit.ReplyOutcomeResult{Err: connect.NewError(connect.CodeInternal, errors.New("audit log unavailable, reply not sent"))}, false
 	}
+	// Tracked from the first step that can write, as RunSequence does after its lease.
+	track := c.beginDelivery(ctx, in.questionID)
 	res, stage, consumed := c.writeUnderLease(ctx, target, in, claim, inst)
+	// Before the claim goes back, so the next holder starts from the recorded state.
+	c.finishDelivery(ctx, track, in, claim.Question().Dialog, res)
+	settled = true
 	if consumed {
 		c.store.Consume(claim)
 	} else {
@@ -366,7 +400,9 @@ func (c *PaneReplyCore) auditLine(in replyInput, claim questionkit.PendingQuesti
 	idx := int(in.digit - '0')
 	label := ""
 	if idx >= 1 && idx <= len(q.Dialog.Labels) {
-		label = truncateRunes(q.Dialog.Labels[idx-1], 80)
+		// Redacted before it is cut: a cut can split a secret so that no pattern matches.
+		// Redacted before it is cut: a cut can split a secret so that no pattern matches.
+		label = truncateRunes(questionkit.RedactAnswer(q.Dialog.Labels[idx-1]), 80)
 	}
 	return auditkit.AuditLine{
 		Kind: auditkit.AuditKindReply, ChangeID: uuid.NewString(),

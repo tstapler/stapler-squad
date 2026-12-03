@@ -8,9 +8,11 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 )
@@ -53,7 +55,7 @@ func workSession(uuid, item string) backlogdto.ItemSessionSummary {
 	return backlogdto.ItemSessionSummary{ID: uuid, SessionUUID: uuid, BacklogItemID: item, Role: instance.SessionRoleWork, CreatedAt: fixturetest.PrTestEpoch}
 }
 
-func gateWith(src *fakeGateSource, probe instance.LiveWorkProbe, live bool) *PRCleanupGate {
+func gateWith(src *fakeGateSource, probe prset.LiveWorkProbe, live bool) *PRCleanupGate {
 	return NewPRCleanupGate(src, probe, func() bool { return live })
 }
 

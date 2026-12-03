@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // CancelSessionCreation cancels an in-progress (Status == Creating) session
@@ -69,19 +70,21 @@ func (h *Handler) CancelSessionCreation(
 		cancelFunc()
 	}
 
+	inst.MarkDeleted() // cancel removes the record; Retry below reuses it, so only this path marks
 	if err := CleanupPartialCreation(inst, false); err != nil {
 		log.Warn("CancelSessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
 	}
 
 	h.d.RemoveFromAllPollers(inst.Title)
 	if err := h.d.Store.DeleteInstance(inst.Title); err != nil {
+		inst.ClearDeleted() // the row stays, so the record must stay reopenable
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 
 	// Release this instance's actor from the SessionService-wide
 	// *registry.Registry -- see DeleteSession's identical comment (Epic 6.2's
 	// goleak hammer test) for why this is required: without it, a cancelled
-	// creation leaks its runActor goroutine exactly like a deleted session
+	// creation leaks its actor goroutine exactly like a deleted session
 	// did. CleanupPartialCreation above already ran synchronously (unlike
 	// DeleteSession's backgrounded version), so it's safe to release here
 	// immediately. No-op if h.d.Registry() has no entry for this ID.
@@ -137,6 +140,13 @@ func (h *Handler) RetrySessionCreation(
 			fmt.Errorf("session %s is not in Failed status (current status=%s)", req.Msg.Id, status))
 	}
 
+	// The retried pipeline's and the sweeper's terminal writes are fenced on the
+	// stored epoch, so it has to be durable before either can run.
+	if err := h.persistCreationEpoch(ctx, inst, newEpoch); err != nil {
+		inst.TryForceStatusIfEpoch(newEpoch, domain.Failed, "StartupError")
+		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to start retry: %w", err))
+	}
+
 	// Nil-safe: a post-restart instance's pipeline goroutine (and its
 	// context.CancelFunc) is process-local and never persisted (ADR-002's
 	// Consequences), so a nil CancelFunc here means there is no live
@@ -183,4 +193,23 @@ func (h *Handler) RetrySessionCreation(
 		Success: true,
 		Message: fmt.Sprintf("session creation '%s' retrying", req.Msg.Id),
 	}), nil
+}
+
+// persistCreationEpoch detaches from ctx's cancellation: a caller that goes away
+// must not leave the in-memory epoch ahead of the stored one.
+func (h *Handler) persistCreationEpoch(ctx context.Context, inst *instance.Instance, epoch uint64) error {
+	storage := h.d.ConcreteStorage()
+	if storage == nil {
+		return nil // no durable row to fence
+	}
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), staleCreationWriteTimeout)
+	defer cancel()
+	applied, err := storage.AdvanceCreationEpoch(writeCtx, inst.GetStableID(), epoch)
+	if err != nil {
+		return fmt.Errorf("persist creation epoch: %w", err)
+	}
+	if !applied {
+		return fmt.Errorf("no stored row took creation epoch %d of session %s", epoch, inst.GetStableID())
+	}
+	return nil
 }

@@ -105,7 +105,7 @@ func (k keystrokeDelivery) deliver(writer access.TerminalWriter, data []byte) {
 	// stream stays alive (sending TerminalError kills it).
 	sendCtx, cancel := context.WithTimeout(termlat.WithKeystroke(context.Background()), 2*time.Second)
 	_ = writer.SendInput(sendCtx, access.PaneInput{
-		ControlMode: k.instance,
+		ControlMode: k.instance.Terminal(),
 		TmuxSocket:  k.tmuxSocket,
 		TmuxSession: k.tmuxSession,
 		LogPrefix:   k.logPrefix,

@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // ---------------------------------------------------------------------------
@@ -212,7 +213,7 @@ func TestSteerActiveSessionForPRFix_should_DeliverBothSignatures_When_FailingChe
 func TestGuardKey_should_Match_When_GetStableIDEqualsActiveSessionUUID(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	inst := &instance.Instance{UUID: "stable-uuid-1", Title: "guard-key-session", Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	inst := instance.NewWithData(fields.Data{UUID: "stable-uuid-1", Title: "guard-key-session", Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now()})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 	active := &backlogdto.ItemSessionSummary{SessionUUID: inst.UUID, Role: instance.SessionRoleWork}
 

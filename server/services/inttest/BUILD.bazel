@@ -26,6 +26,8 @@ go_test(
         "//session/external",
         "//session/importer",
         "//session/instance",
+        "//session/instance/fields",
+        "//session/launch",
         "//session/prpoller",
         "//session/registry",
         "//session/scrollback",

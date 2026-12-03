@@ -28,7 +28,7 @@ import (
 
 // createRemoteNewWorktree creates the branch and worktree for a remote
 // SessionTypeNewWorktree session. The base commit is resolved from resolvedPath
-// rather than ambient HEAD (see Instance.newWorktreeFromResolvedBase).
+// rather than ambient HEAD (see gitwt.Provision).
 func (h *Handler) createRemoteNewWorktree(
 	ctx context.Context,
 	msg *sessionv1.CreateSessionRequest,
@@ -110,13 +110,13 @@ func (h *Handler) createRemoteNewWorktree(
 // On success, sessionType/existingWorktreeOverride are remapped to
 // SessionTypeExistingWorktree pointing at the worktree/directory just
 // resolved for NewWorktree/ExistingWorktree specifically -- see
-// setupFirstTimeWorktree's doc comment (session/instance_worktree.go) for
+// gitwt.Provision's doc comment (session/gitwt/provision.go) for
 // why that's the shape the later async Start() goroutine needs for those
 // two: it only attaches to the already-created worktree/tmux session, it
 // never tries to create them again (Setup() is skipped entirely for
 // SessionTypeExistingWorktree). Directory and NewProject are deliberately
 // NOT remapped -- both persist no worktree at all (see
-// instance_worktree.go's setupFirstTimeWorktree default/NewProject
+// gitwt.Provision's directory/new_project
 // cases), so remapping either to ExistingWorktree would make
 // setupFirstTimeWorktree persist a synthetic worktree row with a
 // placeholder "unknown" branch for a path that isn't meaningfully a
@@ -166,10 +166,16 @@ func (h *Handler) setupRemoteSessionTarget(
 			errors.New("remote session support is not configured on this server"))
 	}
 
-	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: remote.RemoteAddr(resolvedRemote.Host)}
+	dialAddr := remote.RemoteAddr(resolvedRemote.Host)
+	dialID, idErr := remote.ResolveDialIdentity(ctx, keyStore, knownHosts, resolvedRemote.IdentityRef, dialAddr)
+	if idErr != nil {
+		return nil, "", "", "", "", connect.NewError(connect.CodeUnavailable,
+			fmt.Errorf("failed to read the SSH identity for remote %q: %w", resolvedRemote.Name, idErr))
+	}
+	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: dialAddr, Fingerprint: dialID.Fingerprint}
 	clientConfig := ssh.ClientConfig{
 		User:            resolvedRemote.User,
-		Auth:            remote.ResolveIdentityAuthMethods(ctx, keyStore, resolvedRemote.IdentityRef),
+		Auth:            dialID.Auth,
 		HostKeyCallback: knownHosts.HostKeyCallback(),
 	}
 	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(h.d.SSHClientPool()))

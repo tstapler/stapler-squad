@@ -16,7 +16,9 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -328,7 +330,7 @@ func (m *mockTmuxManager) PaneExitStatus() (code int, signal string, dead bool) 
 // throwaway instance so each call owns an independent lease.
 func newFakeLease(t *testing.T) *writelease.HeldLease {
 	t.Helper()
-	inst := &instance.Instance{UUID: fixturetest.FakeLeaseOwner}
+	inst := instance.NewWithData(fields.Data{UUID: fixturetest.FakeLeaseOwner})
 	l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 	require.True(t, ok)
 	return l
@@ -336,10 +338,10 @@ func newFakeLease(t *testing.T) *writelease.HeldLease {
 
 // makeTestInstance creates a minimal Instance for testing (no tmux, not started).
 func makeTestInstance(title string) *instance.Instance {
-	return &instance.Instance{
+	return instance.NewWithData(fields.Data{
 		Title:  title,
 		Status: domain.Active,
-	}
+	})
 }
 
 // createTestStorage returns a Storage over a fresh in-memory repository; the repository closes with t.
@@ -352,10 +354,10 @@ func createTestStorage(t *testing.T) *session.Storage {
 
 func newPRTestInstance(t *testing.T) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: "multi-pr", UUID: "uuid-multi-pr", Path: t.TempDir(), Program: "echo", Branch: "feat/x",
 		GitHubOwner: "acme", GitHubRepo: "app",
-	}
+	})
 	instance.FinishInstanceConstruction(inst)
 	return inst
 }
@@ -375,8 +377,10 @@ func attachNumbers(t *testing.T, inst *instance.Instance) []int {
 func persistedPRSession(t *testing.T) (*session.Storage, *instance.Instance) {
 	t.Helper()
 	storage := createTestStorage(t)
-	inst := &instance.Instance{Title: "pr-session", UUID: "uuid-pr-session", Path: t.TempDir(), Program: "echo",
-		GitHubOwner: "acme", GitHubRepo: "app", Branch: "feat/x"}
+	inst := instance.NewWithData(fields.Data{
+		Title: "pr-session", UUID: "uuid-pr-session", Path: t.TempDir(), Program: "echo",
+		GitHubOwner: "acme", GitHubRepo: "app", Branch: "feat/x",
+	})
 	instance.FinishInstanceConstruction(inst)
 	require.NoError(t, storage.AddInstance(inst))
 	return storage, inst
@@ -424,10 +428,10 @@ type fakePRCall struct {
 	uuid   string
 	ref    domain.PRRef
 	link   domain.PRLink
-	mirror instance.PRMirror
+	mirror prset.PRMirror
 }
 
-func (f *fakePRPersister) AttachSessionPR(_ context.Context, uuid string, ref domain.PRRef, link domain.PRLink, m instance.PRMirror) (domain.PRLinkResult, error) {
+func (f *fakePRPersister) AttachSessionPR(_ context.Context, uuid string, ref domain.PRRef, link domain.PRLink, m prset.PRMirror) (domain.PRLinkResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fakePRCall{uuid, ref, link, m})

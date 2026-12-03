@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
+	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -79,7 +81,7 @@ func TestBuildLaunchCommand_LargePromptSurvivesRealTmuxNewSession(t *testing.T) 
 
 	// Step 1: reproduce the original bug directly against tmux -- an inline
 	// command embedding the oversized prompt must be rejected.
-	inlineCmd := "echo " + shellQuote(prompt)
+	inlineCmd := "echo " + launchcmd.Quote(prompt)
 	out, err := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", reproSocket,
 		"new-session", "-d", "-s", "repro-inline", inlineCmd).CombinedOutput()
 	if err == nil {
@@ -101,7 +103,7 @@ func TestBuildLaunchCommand_LargePromptSurvivesRealTmuxNewSession(t *testing.T) 
 		t.Fatalf("failed to write fake claude script: %v", err)
 	}
 
-	inst := &Instance{Program: fakeClaudePath, OneShot: true, Prompt: prompt}
+	inst := NewWithData(fields.Data{Program: fakeClaudePath, OneShot: true, Prompt: prompt})
 	fixedCmd := inst.buildLaunchCommand("")
 	if strings.Contains(fixedCmd, prompt) {
 		t.Fatalf("fixed command still embeds the large prompt inline: %s", fixedCmd)

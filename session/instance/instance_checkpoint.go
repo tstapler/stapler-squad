@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // CreateCheckpoint captures a named state bookmark for this session.
@@ -41,7 +43,7 @@ func (i *Instance) CreateCheckpoint(label string, scrollbackSeq uint64) (*domain
 // old "before stateMutex" comment in the public method).
 func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64) (*domain.Checkpoint, error) { //nolint:gocognit // pre-existing complexity; only the Checkpoint type qualifier changed in the domain lowering
 	i := s.inst
-	if !i.started.Load() {
+	if !i.started().Load() {
 		return nil, fmt.Errorf("cannot create checkpoint on unstarted instance '%s'", i.Title)
 	}
 
@@ -50,9 +52,9 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 	var canonicalTurnIndex int
 	var canonicalPath string
 
-	adapter := i.HistoryRegistry().Resolve(i.Program)
+	adapter, hasAdapter := i.HistoryRegistry().Resolve(i.Program)
 
-	if adapter != nil {
+	if hasAdapter {
 		if turns, err := adapter.Import(context.Background(), i); err == nil {
 			canonicalTurnIndex = len(turns)
 			if configDir, err := config.GetConfigDir(); err == nil {
@@ -105,17 +107,14 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 	gitSHA, _ := i.gitManager.GetCurrentCommitSHA()
 
 	// Conversation UUID — empty if not yet linked.
-	convUUID := ""
-	if i.claudeSession != nil {
-		convUUID = i.claudeSession.ConversationUUID
-	}
+	convUUID := i.GetConversationUUID()
 
 	// Count non-empty lines in history file for accurate fork truncation later.
 	// Uses bufio.NewReader instead of bufio.Scanner to avoid the 64 KB
 	// MaxScanTokenSize limit — Claude tool results and image blocks can exceed it.
 	var convLineCount uint64
-	if i.HistoryFilePath != "" {
-		if f, err := os.Open(i.HistoryFilePath); err == nil {
+	if historyPath := i.historyFile(); historyPath != "" {
+		if f, err := os.Open(historyPath); err == nil {
 			defer f.Close()
 			reader := bufio.NewReader(f)
 			for {
@@ -148,13 +147,13 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 
 	// i.mu guards the write + buildSnapshot together: legacy setters (MarkViewed
 	// & co.) mutate other fields directly under i.mu.Lock() from outside the
-	// actor — see runActor's doc comment in actor.go for the full explanation.
-	i.mu.Lock()
+	// actor — see record.Attach's doc comment for the full explanation.
+	i.mu().Lock()
 	i.Checkpoints = append(i.Checkpoints, cp)
 	i.ActiveCheckpoint = cp.ID
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 
 	return &cp, nil
 }
@@ -196,9 +195,9 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 	}
 
 	// If we couldn't load canonical turns, fall back to legacy ForkClaudeConversation if applicable
-	if !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && i.HistoryFilePath != "" {
-		historyDir := filepath.Dir(i.HistoryFilePath)
-		uuidStr, err := claudeproc.ForkClaudeConversation(i.HistoryFilePath, cp.ConvLineCount, historyDir)
+	if historyPath := i.historyFile(); !hasCanonicalForked && cp.ConvLineCount > 0 && cp.ClaudeConvUUID != "" && historyPath != "" {
+		historyDir := filepath.Dir(historyPath)
+		uuidStr, err := claudeproc.ForkClaudeConversation(historyPath, cp.ConvLineCount, historyDir)
 		if err != nil {
 			log.Warn("forkfromcheckpoint: skipping conversation fork", "err", err)
 		} else {
@@ -231,7 +230,7 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 		Program:    i.Program,
 		AutoYes:    i.AutoYes,
 		Category:   i.Category,
-		Tags:       append([]string(nil), i.Tags...),
+		Tags:       slices.DeleteFunc(slices.Clone(i.Tags), tagging.IsReservedTag), // a fork is not a server-run session
 		ResumeId:   newConvUUID,
 		// Backend consults the session-name override map (tymux-bundled-integration
 		// Epic 4.4.3) so a canary override applies through this restore-from-state
@@ -246,17 +245,14 @@ func (i *Instance) ForkFromCheckpoint(checkpointID, newTitle string, configDir s
 
 	// Export canonical turns if successfully parsed
 	if hasCanonicalForked {
-		newInst.mu.Lock()
-		if newInst.claudeSession == nil {
-			newInst.claudeSession = &domain.ClaudeSessionData{}
-		}
-		newInst.claudeSession.ConversationUUID = newConvUUID
-		newInst.claudeSession.ProjectName = newInst.Title
-		newInst.mu.Unlock()
+		newInst.WithClaudeSession(func(d *domain.ClaudeSessionData) {
+			d.ConversationUUID = newConvUUID
+			d.ProjectName = newInst.Title
+		})
 
-		adapter := newInst.HistoryRegistry().Resolve(newInst.Program)
+		adapter, hasAdapter := newInst.HistoryRegistry().Resolve(newInst.Program)
 
-		if adapter != nil {
+		if hasAdapter {
 			turnsToExport := turns[:cp.CanonicalTurnIndex]
 			if err := adapter.Export(context.Background(), turnsToExport, newInst); err != nil {
 				log.Warn("forkfromcheckpoint: failed to export canonical turns", "err", err)
@@ -294,14 +290,4 @@ func isPathUnderDir(path, dir string) bool {
 		return false
 	}
 	return true
-}
-
-// GetCheckpoints returns a snapshot copy of the checkpoint list, safe for
-// concurrent reads from outside the instance's lock domain.
-func (i *Instance) GetCheckpoints() domain.CheckpointList {
-	i.mu.RLock()
-	defer i.mu.RUnlock()
-	cp := make(domain.CheckpointList, len(i.Checkpoints))
-	copy(cp, i.Checkpoints)
-	return cp
 }

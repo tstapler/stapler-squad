@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // The stale-creation sweeper fails a Creating session whose progress timestamp is older than
@@ -20,7 +22,14 @@ func TestRecoverFromStopped_should_ResetCreationProgressClock(t *testing.T) {
 		t.Run(from.String(), func(t *testing.T) {
 			t.Parallel()
 			old := time.Now().Add(-21 * 24 * time.Hour)
-			inst := &Instance{Title: "retry-clock", Status: from, creationProgressUpdatedAt: old}
+			inst := func() *Instance {
+				built := NewWithData(fields.Data{
+					Title:  "retry-clock",
+					Status: from,
+				})
+				*built.creationProgressUpdatedAt() = old
+				return built
+			}()
 
 			inst.RecoverFromStopped()
 
@@ -33,7 +42,14 @@ func TestRecoverFromStopped_should_ResetCreationProgressClock(t *testing.T) {
 func TestTransitionTo_should_ResetCreationProgressClock_When_EnteringCreating(t *testing.T) {
 	t.Parallel()
 	old := time.Now().Add(-21 * 24 * time.Hour)
-	inst := &Instance{Title: "retry-clock", Status: domain.Failed, creationProgressUpdatedAt: old}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:  "retry-clock",
+			Status: domain.Failed,
+		})
+		*built.creationProgressUpdatedAt() = old
+		return built
+	}()
 
 	require.NoError(t, inst.transitionTo(context.Background(), domain.Creating))
 

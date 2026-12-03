@@ -7,7 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/writelease"
 )
@@ -20,7 +22,7 @@ func TestTerminalWriteLeaseFlag_ShouldSerializeWhenOnAndReturnANonExclusiveLease
 	assert.True(t, (&writelease.LeaseFlag{}).Enabled(), "default on")
 
 	flag := &writelease.LeaseFlag{}
-	inst := &instance.Instance{Title: "flag", UUID: fixturetest.FakeLeaseOwner}
+	inst := instance.NewWithData(fields.Data{Title: "flag", UUID: fixturetest.FakeLeaseOwner})
 	inst.SetLeaseFlag(flag)
 
 	a, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterSteer)

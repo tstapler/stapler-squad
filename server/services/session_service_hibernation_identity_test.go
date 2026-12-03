@@ -7,12 +7,14 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
@@ -40,7 +42,7 @@ func newHibernationIdentityFixture(t *testing.T) (*SessionService, *instance.Ins
 	})
 	require.NoError(t, err)
 	canonical.ForceStatus(domain.Active)
-	stale := &instance.Instance{Title: canonical.Title, UUID: canonical.UUID, Status: domain.Stopped}
+	stale := instance.NewWithData(fields.Data{Title: canonical.Title, UUID: canonical.UUID, Status: domain.Stopped})
 	store := &hibernationIdentityStore{loaded: stale}
 	bus := events.NewEventBus(8)
 	t.Cleanup(bus.Close)

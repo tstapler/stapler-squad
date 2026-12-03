@@ -7,6 +7,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
@@ -311,11 +312,11 @@ func TestDefaultStatusDeterminer_Determine(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:  "test-session",
 				UUID:   "test-uuid",
 				Status: domain.Active,
-			}
+			})
 			inst.MarkStarted()
 			// Set a sensible default so staleness doesn't fire unexpectedly
 			if inst.LastMeaningfulOutput.IsZero() {
@@ -359,7 +360,7 @@ func TestDefaultStatusDeterminer_ControllerStatusTakesPriorityOverIdleActive(t *
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps() // keep atomic shadow in sync — see Determine()'s atomic-only reads
@@ -387,7 +388,7 @@ func TestDefaultStatusDeterminer_StatusContextPassedThrough(t *testing.T) {
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps() // keep atomic shadow in sync — see Determine()'s atomic-only reads
@@ -413,7 +414,7 @@ func TestDefaultStatusDeterminer_NeedsApprovalDefaultContext(t *testing.T) {
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps() // keep atomic shadow in sync — see Determine()'s atomic-only reads
@@ -437,7 +438,7 @@ func TestDefaultStatusDeterminer_InputRequired(t *testing.T) {
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps() // keep atomic shadow in sync — see Determine()'s atomic-only reads
@@ -466,7 +467,7 @@ func TestDefaultStatusDeterminer_Error(t *testing.T) {
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps() // keep atomic shadow in sync — see Determine()'s atomic-only reads
@@ -496,7 +497,7 @@ func TestDefaultStatusDeterminer_UnknownStatusWithNoIdleStateSkips(t *testing.T)
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	// Fresh output — below staleness threshold and idle threshold
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
@@ -526,12 +527,12 @@ func TestDetermine_ReturnsSkip_When_InstanceHiddenAndReasonIsTaskCompleteIdleOrS
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
 	newHiddenInstance := func() *instance.Instance {
-		inst := &instance.Instance{
+		inst := instance.NewWithData(fields.Data{
 			Title:  "review:153f8eac",
 			UUID:   "aaaa1111-2222-3333-4444-555566667777",
 			Status: domain.Active,
 			Hidden: true,
-		}
+		})
 		inst.MarkStarted()
 		return inst
 	}
@@ -645,7 +646,7 @@ func TestDefaultStatusDeterminer_NoControllerApprovalInTerminal(t *testing.T) {
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps() // keep atomic shadow in sync — see Determine()'s atomic-only reads
@@ -683,7 +684,7 @@ func TestDefaultStatusDeterminer_NoControllerWaitingForAgent_RecentlyUpdated_Sti
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.UpdatedAt = time.Now().Add(-1 * time.Second)
@@ -711,7 +712,7 @@ func TestDefaultStatusDeterminer_NoControllerWaitingForAgent_Stale_FallsThroughT
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-waitingForAgentStuckThreshold - time.Minute)
 	inst.UpdatedAt = time.Now().Add(-waitingForAgentStuckThreshold - time.Minute)
@@ -744,7 +745,7 @@ func TestDefaultStatusDeterminer_ControllerWaitingForAgent_RecentlyUpdated_Remov
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.UpdatedAt = time.Now().Add(-2 * time.Minute)
@@ -772,7 +773,7 @@ func TestDefaultStatusDeterminer_ControllerWaitingForAgent_Stale_FallsThroughToI
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-waitingForAgentStuckThreshold - time.Minute)
 	inst.UpdatedAt = time.Now().Add(-waitingForAgentStuckThreshold - time.Minute)
@@ -803,7 +804,7 @@ func TestDefaultStatusDeterminer_IdleAckSuppression_StaysOutUntilNewOutput(t *te
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "sess-a1b2c3", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "sess-a1b2c3", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 
 	t0 := time.Now().Add(-30 * time.Second)
@@ -844,7 +845,7 @@ func TestDefaultStatusDeterminer_IdleAckSuppression_ControllerActive_StaysOutUnt
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "sess-a1b2c3", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "sess-a1b2c3", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 
 	t0 := time.Now().Add(-30 * time.Second)
@@ -891,7 +892,7 @@ func TestDefaultStatusDeterminer_ApprovalPending_NeverReachesIdleSuppression(t *
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
 
-	inst := &instance.Instance{Title: "test", UUID: "uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "test", UUID: "uuid", Status: domain.Active})
 	inst.MarkStarted()
 
 	t0 := time.Now().Add(-30 * time.Second)
@@ -934,7 +935,7 @@ func TestDetermine_HiddenGateReadsSnapshot_NoRaceWithWriter(t *testing.T) {
 	t.Parallel()
 	detector := detection.NewStatusDetector()
 	determiner := NewDefaultStatusDeterminer(DefaultReviewQueuePollerConfig())
-	inst := &instance.Instance{Title: "review:race", UUID: "bbbb1111-2222-3333-4444-555566667777", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "review:race", UUID: "bbbb1111-2222-3333-4444-555566667777", Status: domain.Active})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-1 * time.Second)
 	inst.SyncAtomicTimestamps()
