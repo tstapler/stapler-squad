@@ -134,7 +134,7 @@ func (f *fakeAuthHost) IsTrustedProxyHost(host string) bool {
 	if err != nil {
 		h = host
 	}
-	return f.trusted[strings.ToLower(h)]
+	return f.trusted[strings.TrimSuffix(strings.ToLower(h), ".")]
 }
 func (f *fakeAuthHost) IsAllowedOrigin(origin string) bool {
 	return origin == "http://localhost:8543" || (strings.HasPrefix(origin, "https://") && f.trusted[strings.TrimPrefix(origin, "https://")])
@@ -422,6 +422,7 @@ func TestProxyRPIDOf_ShouldReturnLowerCasedHost_When_HostIsTrustedProxyHost(t *t
 	}
 	assert.Equal(t, proxyHost, of(req(proxyHost)))
 	assert.Equal(t, proxyHost, of(req(proxyHost+":8543")))
+	assert.Equal(t, proxyHost, of(req(proxyHost+".:8543")), "a trailing dot must stamp the same RP ID the serving RP lookup uses")
 	assert.Empty(t, of(req("localhost:8543")), "a LAN host is LAN class")
 }
 

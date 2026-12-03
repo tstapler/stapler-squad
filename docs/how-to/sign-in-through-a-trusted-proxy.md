@@ -78,7 +78,7 @@ Set the flag in that workspace's `~/.stapler-squad/config.json`, then restart st
 
 - It works without `--remote-access`: the server builds a token-only passkey stack, stores credentials in `passkeys.json` under the config directory, and mounts the passkey routes once.
 - With `--remote-access` on, it reuses the existing passkey handler and adds your trusted hosts as allowed origins.
-- With remote access on and the flag on, plain `localhost:8543` no longer accepts a setup token for the first passkey. Adding a passkey needs a signed-in session. The setup-token bootstrap still works on the `:8444` listener, as before.
+- With remote access on and the flag on, plain `localhost:8543` no longer accepts a setup token for the first passkey. Adding a passkey needs a signed-in session. The setup-token bootstrap still works on the `:8444` listener, as before. While no passkey exists for the `:8444` address, remote access prints a one-hour setup token and QR code at every start, even when passkeys registered on a proxy address exist.
 
 ### Add and use a passkey
 

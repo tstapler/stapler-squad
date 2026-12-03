@@ -157,7 +157,7 @@ func proxyRPIDOf(srv authHost) func(*http.Request) string {
 		if h, _, err := net.SplitHostPort(host); err == nil {
 			host = h
 		}
-		return strings.ToLower(host)
+		return strings.TrimSuffix(strings.ToLower(host), ".")
 	}
 }
 
