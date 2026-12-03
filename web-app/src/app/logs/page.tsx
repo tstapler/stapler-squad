@@ -78,6 +78,13 @@ export default function LogsPage() {
 
   const hasActiveFilters = Boolean(timeRange.preset && timeRange.preset !== "all");
 
+  // A relative window is recomputed from now (the new start re-fetches); anything else re-fetches as is.
+  const refreshLogs = useCallback(() => {
+    const preset = TIME_RANGE_PRESETS.find((p) => p.value === timeRange.preset);
+    if (preset && preset.value !== "all") setTimeRange({ ...preset.getRange(), preset: preset.value });
+    else logViewerRef.current?.refresh();
+  }, [timeRange.preset]);
+
   // LogViewer already implements /, Escape, g, G, =, ?, Cmd+F, and j/k
   // internally (see its own handleKeyDown) for everything scoped to the log
   // list itself — only page-level actions belong here.
@@ -91,12 +98,12 @@ export default function LogsPage() {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "r" && !isInputFocused()) {
         e.preventDefault();
-        logViewerRef.current?.refresh();
+        refreshLogs();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [refreshLogs]);
 
   return (
     <main id="main-content" className={styles.container}>
@@ -110,7 +117,7 @@ export default function LogsPage() {
           <button
             onClick={() => {
               track({ name: "logs_refresh_clicked", category: "user_action" });
-              logViewerRef.current?.refresh();
+              refreshLogs();
             }}
             className={styles.refreshButton}
             aria-label="Refresh logs"
