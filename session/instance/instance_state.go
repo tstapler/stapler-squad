@@ -343,6 +343,25 @@ func (i *Instance) HibernationIdleDuration() time.Duration {
 	return idle
 }
 
+// HibernationEligible reports whether the session has been idle at least threshold and is not
+// visibly working. The idle clock is fed by the poller's cached captures and can lag a busy
+// session, so a passing check is re-verified against a fresh pane capture before it counts.
+func (i *Instance) HibernationEligible(threshold time.Duration) bool {
+	switch i.GetDetectedStatus() {
+	case detection.StatusExecuting, detection.StatusProcessing, detection.StatusCompacting:
+		return false
+	}
+	if i.HibernationIdleDuration() < threshold {
+		return false
+	}
+	if content, err := i.Preview(); err == nil && content != "" {
+		i.UpdateTerminalTimestamps(content, false)
+		// A no-op sync command queued behind the fire-and-forget update guarantees it has applied.
+		_ = i.sendSyncErr(func(*instanceState) error { return nil })
+	}
+	return i.HibernationIdleDuration() >= threshold
+}
+
 // HibernateAutomatically hibernates an idle instance with no viewers, for the hibernation
 // sweeper outside the Instance package.
 func (i *Instance) HibernateAutomatically(ctx context.Context, reason string) error {
