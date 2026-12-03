@@ -678,10 +678,7 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 			if errors.Is(transErr, domain.ErrPreconditionFailed) {
 				return // a concurrent mover changed the status; the next tick re-evaluates
 			}
-			// The push_failed row keeps the unprocessed-verdict sweep from
-			// shipping again every tick, and its backoff retries this write.
-			l.stayInReviewTitled(ctx, "Status update failed after work completed", item.ID, item.Title,
-				reason+", but the done transition failed", transErr)
+			l.reportFailedDoneFallback(ctx, item, reason, transErr)
 			return
 		}
 		l.cleanupTerminalItemSync(ctx, item.ID)
@@ -951,6 +948,24 @@ func (l *BacklogLifecycleListener) warmRepoSettings(seam RepoSettingsSeam, ref g
 	}()
 }
 
+// Openings of push_failed context phrases that later steps match on.
+const (
+	prPendingTransitionFailed = "pr_pending transition failed"
+	doneTransitionFailed      = "done transition failed"
+)
+
+// reportFailedDoneFallback records a failed done write for work with nothing to
+// ship. In review, the push_failed row stops the unprocessed-verdict sweep from
+// shipping again and its backoff retries; the row cannot exist in other statuses.
+func (l *BacklogLifecycleListener) reportFailedDoneFallback(ctx context.Context, item *backlogdto.BacklogItemData, reason string, transErr error) {
+	detail := reason + ", but the " + doneTransitionFailed
+	if item.Status != string(domain.BacklogStatusReview) {
+		l.notifyTransitionFailed(item.ID, item.Title, detail, transErr)
+		return
+	}
+	l.stayInReviewTitled(ctx, "Status update failed after work completed", item.ID, item.Title, detail, transErr)
+}
+
 // stayInReviewAndNotify handles push/PR-creation failures for both
 // pushAndCreatePR and shipViaAgentOrFallback (BUG-063). Unlike fallbackToDone,
 // this must NOT transition the item: pushAndCreatePR's callers may have
@@ -1063,7 +1078,7 @@ func (l *BacklogLifecycleListener) recoverDriftedPRItem(ctx context.Context, ite
 		return false
 	}
 	log.WarningLog().Printf("[BacklogLifecycle] recoverDriftedPRItem(%s) item=%s: recovered from status drift — PR #%d (%s) was stranded at status %q with no active session; transitioned back to pr_pending", caller, item.ID, item.PrNumber, item.PrURL, item.Status)
-	l.resolveStuckLogged(ctx, l.storage.Repo, item.ID, domain.StuckReasonPushFailed, caller)
+	l.resolveUntrackedPRHold(ctx, item.ID, caller)
 	l.notify(item.ID,
 		"Backlog item recovered from stuck state",
 		fmt.Sprintf("%s — had an open PR (#%d) but its status had drifted away from tracking; automatically recovered and resumed polling.", item.Title, item.PrNumber),
@@ -1127,7 +1142,22 @@ func (l *BacklogLifecycleListener) holdIfStillInReview(ctx context.Context, item
 		return
 	}
 	if item.Status == string(domain.BacklogStatusReview) {
-		l.stayInReviewTitled(ctx, "PR not tracked yet", itemID, item.Title, "pr_pending transition failed", transErr)
+		l.stayInReviewTitled(ctx, "PR not tracked yet", itemID, item.Title, prPendingTransitionFailed, transErr)
+	}
+}
+
+// resolveUntrackedPRHold clears a push_failed row recorded for the pr_pending
+// write that has now happened. Any other failure stays: the PR may lack that work.
+func (l *BacklogLifecycleListener) resolveUntrackedPRHold(ctx context.Context, itemID, caller string) {
+	rows, err := l.storage.ListStuckStatesForItem(ctx, itemID)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] %s resolveUntrackedPRHold item=%s: %v", caller, itemID, err)
+		return
+	}
+	if slices.ContainsFunc(rows, func(row backlogdto.StuckStateHistoryData) bool {
+		return row.Reason == domain.StuckReasonPushFailed && strings.HasPrefix(row.Context, prPendingTransitionFailed)
+	}) {
+		l.resolveStuckLogged(ctx, l.storage.Repo, itemID, domain.StuckReasonPushFailed, caller)
 	}
 }
 
@@ -1363,6 +1393,10 @@ func (l *BacklogLifecycleListener) attemptPushRemediation(ctx context.Context, i
 	}
 
 	wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID)
+	if wtErr == nil && wt.WorktreePath == "" && strings.Contains(failureContext, doneTransitionFailed) {
+		l.pushAndCreatePR(ctx, item, *lastWork) // nothing to push: this retries the done write
+		return
+	}
 	if wtErr != nil || wt.WorktreePath == "" {
 		log.WarningLog().Printf("[BacklogLifecycle] attemptPushRemediation item=%s: no worktree available (%v), cannot retry push", itemID, wtErr)
 		return

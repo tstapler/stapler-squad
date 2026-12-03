@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -584,12 +585,14 @@ func (s *sameRepoShip) tenTicks(t *testing.T, oneShots int, pushes int32) {
 	s.awaitRetry(t, pushes, since)
 }
 
-// failStatusWrites makes every write of status to fail, as a broken store would.
-func (s *sameRepoShip) failStatusWrites(to domain.BacklogStatus) {
+// failStatusWrites makes every write of status to fail, as a broken store would,
+// until the returned heal is called.
+func (s *sameRepoShip) failStatusWrites(to domain.BacklogStatus) (heal func()) {
+	var healed atomic.Bool
 	s.storage.Repo.Client.BacklogItem.Use(func(next ent.Mutator) ent.Mutator {
 		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
 			im, ok := m.(*ent.BacklogItemMutation)
-			if !ok {
+			if !ok || healed.Load() {
 				return next.Mutate(ctx, m)
 			}
 			if status, set := im.Status(); set && status == string(to) {
@@ -598,6 +601,21 @@ func (s *sameRepoShip) failStatusWrites(to domain.BacklogStatus) {
 			return next.Mutate(ctx, m)
 		})
 	})
+	return func() { healed.Store(true) }
+}
+
+// session returns the item's latest session of role.
+func (s *sameRepoShip) session(t *testing.T, role string) backlogdto.ItemSessionSummary {
+	t.Helper()
+	sessions, err := s.storage.ListItemSessions(context.Background(), s.itemID)
+	require.NoError(t, err)
+	for _, is := range slices.Backward(sessions) {
+		if is.Role == role {
+			return is
+		}
+	}
+	t.Fatalf("no %s session", role)
+	return backlogdto.ItemSessionSummary{}
 }
 
 func (s *sameRepoShip) openPushFailedRow(t *testing.T) {
@@ -686,18 +704,89 @@ func TestMarkStuck_ReopenedPushFailedRowStartsAFreshBudget(t *testing.T) {
 	assert.True(t, due)
 }
 
-func TestRecoverDriftedPRItem_ResolvesPushFailed(t *testing.T) {
+// Drift recovery clears only the hold for the transition it completes: a failed
+// push stays on record, since the tracked PR may lack that work.
+func TestReconcileDriftedPRItems_PushFailedRow(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		context  string
+		resolved bool
+	}{
+		"failed rework push survives":    {context: "push failed: connection reset"},
+		"failed pr_pending write clears": {context: "pr_pending transition failed: disk I/O error", resolved: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSameRepoShip(t, 0)
+			ctx := context.Background()
+			applied, err := s.storage.MarkStuck(ctx, s.itemID, domain.StuckReasonPushFailed, domain.BacklogStatusReview, tc.context)
+			require.NoError(t, err)
+			require.True(t, applied)
+			require.NoError(t, s.storage.SetItemPRFieldsWithLink(ctx, s.itemID, sameRepoPRURL, 7, domain.AttachSourcePRCreationService))
+			require.NoError(t, s.storage.UpdateItemSessionEnded(ctx, s.session(t, instance.SessionRoleWork).ID, time.Now()))
+
+			s.listener.reconcileDriftedPRItems(ctx, s.storage.Repo)
+
+			got, err := s.storage.GetBacklogItem(ctx, s.itemID)
+			require.NoError(t, err)
+			require.Equal(t, string(domain.BacklogStatusPRPending), got.Status)
+			assert.Equal(t, tc.resolved, s.row(t).ResolvedAt != nil)
+		})
+	}
+}
+
+// A repeated exit event for a verdict whose ship already failed keeps the spent
+// retry budget.
+func TestHandleReviewSessionExited_RepeatedEventKeepsRetryBudget(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, math.MaxInt32)
+	s.tenTicks(t, 1, 2)
+	s.parkRow(t)
+
+	s.listener.handleReviewSessionExited(context.Background(), s.session(t, instance.SessionRoleReview), true)
+
+	require.Len(t, s.runner.calls, 2)
+	assert.EqualValues(t, session.MaxRemediationAttempts, s.row(t).RemediationAttempts)
+}
+
+func TestPushAndCreatePR_FailedDoneFallbackOffReviewNotifies(t *testing.T) {
 	t.Parallel()
 	s := newSameRepoShip(t, 0)
+	s.nothingToShip = true
 	ctx := context.Background()
-	s.openPushFailedRow(t)
-	require.NoError(t, s.storage.SetItemPRFieldsWithLink(ctx, s.itemID, sameRepoPRURL, 7, domain.AttachSourcePRCreationService))
+	_, err := s.storage.RawTransitionBacklogItemStatus(ctx, s.itemID, domain.BacklogStatusReady, nil, instance.TriggeredBySystem)
+	require.NoError(t, err)
 	item, err := s.storage.GetBacklogItem(ctx, s.itemID)
 	require.NoError(t, err)
+	s.failStatusWrites(domain.BacklogStatusDone)
 
-	require.True(t, s.listener.recoverDriftedPRItem(ctx, item, "test"))
+	s.listener.pushAndCreatePR(ctx, item, s.session(t, instance.SessionRoleWork))
 
-	assert.NotNil(t, s.row(t).ResolvedAt)
+	assert.Equal(t, 1, s.count("Status update failed after work completed"))
+}
+
+func TestReconcilePushFailedItems_RetriesFailedDoneWithoutWorktree(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "no worktree", AcceptanceCriteria: `[]`, Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: uuid.NewString(), SessionRole: instance.SessionRoleWork})
+	require.NoError(t, err)
+	saveEndedPassVerdict(t, storage, item.ID)
+	s := &sameRepoShip{storage: storage, itemID: item.ID, listener: NewBacklogLifecycleListener(storage)}
+	heal := s.failStatusWrites(domain.BacklogStatusDone)
+	s.listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+	require.Nil(t, s.row(t).ResolvedAt)
+	heal()
+
+	s.listener.reconcilePushFailedItems(ctx, storage.Repo)
+
+	wait.RequireEventually(t, func() bool {
+		got, err := storage.GetBacklogItem(ctx, item.ID)
+		return err == nil && got.Status == string(domain.BacklogStatusDone)
+	}, 5*time.Second, 5*time.Millisecond)
 }
 
 // Repeated ticks do not repeat a failed ship: retries follow the push_failed

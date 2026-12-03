@@ -55,10 +55,14 @@ func (l *BacklogLifecycleListener) shipHeld(ctx context.Context, er *session.Ent
 }
 
 // freshShipBudget gives an open push_failed row a new retry budget when a verdict
-// ships: shipHeld lets only a verdict newer than the row's failure reach here.
-func (l *BacklogLifecycleListener) freshShipBudget(ctx context.Context, itemID string) {
-	if _, err := l.storage.ResetStuckRemediation(ctx, itemID, domain.StuckReasonPushFailed); err != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] freshShipBudget ResetStuckRemediation item=%s: %v", itemID, err)
+// newer than its last failure ships. The exit-event path ships without consulting
+// shipHeld, so a repeated event for an older verdict must keep the spent budget.
+func (l *BacklogLifecycleListener) freshShipBudget(ctx context.Context, item *backlogdto.BacklogItemData, verdictAt time.Time) {
+	if l.shipHeld(ctx, l.storage.Repo, item, verdictAt) {
+		return
+	}
+	if _, err := l.storage.ResetStuckRemediation(ctx, item.ID, domain.StuckReasonPushFailed); err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] freshShipBudget ResetStuckRemediation item=%s: %v", item.ID, err)
 	}
 }
 

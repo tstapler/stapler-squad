@@ -64,7 +64,7 @@ session/historyregistry files=1 loc=55 imports=0
 session/workspacequery files=1 loc=160 imports=2
 session/importer files=13 loc=2173 imports=15
 session/itemsources files=8 loc=1731 imports=7
-session/backlog files=14 loc=8346 imports=25
+session/backlog files=14 loc=8384 imports=25
 session/backlog/chains files=3 loc=733 imports=9
 session/backlog/reviewgate files=3 loc=990 imports=10
 session/backlog/pipeline files=7 loc=2526 imports=18
