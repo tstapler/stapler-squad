@@ -68,6 +68,7 @@ go_test(
         "drift_test.go",
         "gitwiring_test.go",
         "head_sha_fallback_test.go",
+        "injected_files_test.go",
         "ops_bench_test.go",
         "ops_realrepo_bench_test.go",
         "ops_rename_limit_test.go",
