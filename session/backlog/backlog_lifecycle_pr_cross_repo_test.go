@@ -572,9 +572,11 @@ func (s *sameRepoShip) count(title string) int {
 // failFirstShip runs the sweep's own ship and the immediate first retry.
 func (s *sameRepoShip) failFirstShip(t *testing.T) {
 	t.Helper()
-	start := time.Now()
-	s.tick(1)
-	s.awaitRetry(t, 2, start)
+	ctx := context.Background()
+	s.listener.reconcileUnprocessedReviewVerdicts(ctx, s.storage.Repo)
+	since := time.Now() // after the sweep's own failure, so only the retry satisfies the wait
+	s.listener.reconcilePushFailedItems(ctx, s.storage.Repo)
+	s.awaitRetry(t, 2, since)
 }
 
 // Repeated ticks do not repeat a failed ship: retries follow the push_failed
