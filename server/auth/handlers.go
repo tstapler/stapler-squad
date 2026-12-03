@@ -254,17 +254,42 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
-// registrationSessionOnly reports whether r may register only with a live
-// session: the gate is on and the listener is not (known to be) remote.
-func (h *httpHandlers) registrationSessionOnly(r *http.Request) bool {
+// proxyGateApplies reports whether the proxy-origin hardening covers r: the
+// gate is on and the listener is not (known to be) remote. It is false on every
+// flag-off server and for requests stamped remote (:8444).
+func (h *httpHandlers) proxyGateApplies(r *http.Request) bool {
 	if !h.sessionOnlyOnProxy {
 		return false
 	}
 	return h.listener == nil || h.listener(r) != ListenerRemote
 }
 
+// registrationSessionOnly reports whether r may register only with a live
+// session; see proxyGateApplies.
+func (h *httpHandlers) registrationSessionOnly(r *http.Request) bool {
+	return h.proxyGateApplies(r)
+}
+
+// originRefused writes a 403 and returns true when the proxy gate covers r and r
+// carries an Origin outside the allowed set. An absent Origin passes (non-browser
+// callers); registration is stricter, see allowRegistration.
+func (h *httpHandlers) originRefused(w http.ResponseWriter, r *http.Request) bool {
+	if !h.proxyGateApplies(r) {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && !h.originAllowed(origin) {
+		http.Error(w, "forbidden: origin mismatch", http.StatusForbidden)
+		return true
+	}
+	return false
+}
+
+func (h *httpHandlers) originAllowed(origin string) bool {
+	return h.isAllowedOrigin != nil && h.isAllowedOrigin(origin)
+}
+
 // allowRegistration is the begin/finish registration gate; it writes the
-// refusal itself. Session-only requests need an allowed Origin and a live
+// refusal itself. Session-only requests need an allowed Origin (present) and a live
 // session, never a setup or invite token.
 func (h *httpHandlers) allowRegistration(w http.ResponseWriter, r *http.Request) bool {
 	if !h.registrationSessionOnly(r) {
@@ -274,7 +299,9 @@ func (h *httpHandlers) allowRegistration(w http.ResponseWriter, r *http.Request)
 		}
 		return true
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && (h.isAllowedOrigin == nil || !h.isAllowedOrigin(origin)) {
+	// Unlike the other POSTs, a missing Origin is refused too: the browser always
+	// sends one on these fetches, so a request without it is not from the UI.
+	if origin := r.Header.Get("Origin"); origin == "" || !h.originAllowed(origin) {
 		http.Error(w, "forbidden: origin mismatch", http.StatusForbidden)
 		return false
 	}
@@ -385,6 +412,10 @@ func (h *httpHandlers) finishLogin(w http.ResponseWriter, r *http.Request) {
 func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if h.originRefused(w, r) {
 		return
 	}
 
@@ -565,6 +596,14 @@ func (h *httpHandlers) generateInvite(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if h.originRefused(w, r) {
+		return
+	}
+	// An invite bootstraps a passkey on :8444; a proxy-origin session must not mint one.
+	if h.proxyGateApplies(r) && h.wa != nil && h.wa.isProxyRequest(r) {
+		http.Error(w, "forbidden: invites cannot be generated from this address", http.StatusForbidden)
+		return
+	}
 
 	// Defense-in-depth: verify Origin matches the expected HTTPS origin.
 	// The primary CSRF defence is SameSite=Strict on the session cookie; this
@@ -649,6 +688,9 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if h.originRefused(w, r) {
+		return
+	}
 
 	idHex := r.PathValue("id")
 	if idHex == "" {
@@ -661,7 +703,7 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := h.store.RemoveCredential(credID); err != nil {
+	if err := h.removeCredential(r, credID); err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			http.Error(w, "credential not found", http.StatusNotFound)
 			return
@@ -681,6 +723,20 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		"ok":              true,
 		"last_credential": lastCredential,
 	})
+}
+
+// removeCredential deletes credID. Where the proxy gate applies it may only
+// delete credentials of the RP ID serving r, so a session on one origin cannot
+// remove another origin's passkeys (legacy and LAN ones have no RP ID).
+func (h *httpHandlers) removeCredential(r *http.Request, credID []byte) error {
+	if !h.proxyGateApplies(r) {
+		return h.store.RemoveCredential(credID)
+	}
+	rpID := ""
+	if h.wa != nil {
+		rpID = h.wa.servingRPID(r)
+	}
+	return h.store.RemoveCredentialForRP(credID, rpID)
 }
 
 func jsonResponse(w http.ResponseWriter, v interface{}) {

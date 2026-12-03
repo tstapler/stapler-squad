@@ -179,11 +179,22 @@ func (cs *CredentialStore) ListCredentials() []StoredCredentialInfo {
 
 // RemoveCredential removes a credential by ID.
 func (cs *CredentialStore) RemoveCredential(credID []byte) error {
+	return cs.removeWhere(credID, func(storedCredential) bool { return true })
+}
+
+// RemoveCredentialForRP removes a credential by ID only if it belongs to rpID
+// ("" meaning LAN and legacy credentials); another RP's credential reports
+// "not found", exactly like a missing one.
+func (cs *CredentialStore) RemoveCredentialForRP(credID []byte, rpID string) error {
+	return cs.removeWhere(credID, func(sc storedCredential) bool { return sc.RPID == rpID })
+}
+
+func (cs *CredentialStore) removeWhere(credID []byte, allowed func(storedCredential) bool) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
 	for i, sc := range cs.data.Credentials {
-		if bytes.Equal(sc.ID, credID) {
+		if bytes.Equal(sc.ID, credID) && allowed(sc) {
 			cs.data.Credentials = append(cs.data.Credentials[:i], cs.data.Credentials[i+1:]...)
 			return cs.save()
 		}

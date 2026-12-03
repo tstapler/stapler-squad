@@ -279,10 +279,11 @@ func TestRemoteOnTopology_ShouldKeepSetupTokenBootstrapOnRemoteOnly_When_FlagOn(
 	registerProxyOrigins(wa, []string{proxyHost})
 
 	begin := func(h, stamp string) int {
-		return muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: h, stamp: stamp}.serve(host.mux).Code
+		return muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: h, stamp: stamp, origin: "https://" + h}.serve(host.mux).Code
 	}
 	assert.Equal(t, http.StatusUnauthorized, begin(proxyHost, access.ListenerLocal))
 	assert.Equal(t, http.StatusUnauthorized, begin(proxyHost, ""), "an unstamped request is treated as local")
+	assert.Equal(t, http.StatusForbidden, muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: proxyHost, stamp: access.ListenerLocal}.serve(host.mux).Code, "no Origin is refused off the remote listener")
 	assert.Equal(t, http.StatusOK, begin("onyx.local", access.ListenerRemote), "the :8444 bootstrap is unchanged")
 	assert.True(t, setup.IsValid(tok), "begin does not consume")
 

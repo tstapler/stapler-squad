@@ -28,6 +28,12 @@ type gateRig struct {
 
 func newGateRig(t *testing.T, opts ...RouteOption) *gateRig {
 	t.Helper()
+	return newGateRigWith(t, nil, "", opts...)
+}
+
+// newGateRigWith also lets a test mount the invite endpoint (invites and caPath set).
+func newGateRigWith(t *testing.T, invites *InviteManager, caPath string, opts ...RouteOption) *gateRig {
+	t.Helper()
 	h := newProxyOriginHandler(t, proxyTestHost, "https://"+proxyTestHost)
 	setup := NewSetupManager()
 	tok, err := setup.Init()
@@ -45,7 +51,7 @@ func newGateRig(t *testing.T, opts ...RouteOption) *gateRig {
 		WithRouteAllowedOrigin(func(o string) bool { return o == "https://"+proxyTestHost || o == "http://localhost:8543" }),
 	)
 	mux := http.NewServeMux()
-	RegisterRoutes(mux, h, h.session, h.store, setup, nil, "", "", 0, append(base, opts...)...)
+	RegisterRoutes(mux, h, h.session, h.store, setup, invites, caPath, "", 0, append(base, opts...)...)
 	return &gateRig{mux: mux, h: h, sessions: h.session, setup: setup, setupTok: tok}
 }
 
@@ -58,6 +64,9 @@ type gateReq struct {
 	query    string
 	body     *bytes.Reader
 	forwards bool
+	// noOrigin sends no Origin on a registration request; by default those carry
+	// the proxy origin, as the browser's fetch does.
+	noOrigin bool
 }
 
 func (g *gateRig) do(r gateReq) *httptest.ResponseRecorder {
@@ -75,8 +84,11 @@ func (g *gateRig) do(r gateReq) *httptest.ResponseRecorder {
 	if r.stamp != "" {
 		req.Header.Set(stampHeader, r.stamp)
 	}
-	if r.origin != "" {
+	switch {
+	case r.origin != "":
 		req.Header.Set("Origin", r.origin)
+	case strings.HasPrefix(r.path, "/auth/register/") && !r.noOrigin:
+		req.Header.Set("Origin", "https://"+proxyTestHost)
 	}
 	if r.forwards {
 		req.Header.Set("X-Forwarded-Proto", "https")
@@ -133,9 +145,10 @@ func TestRegistrationGate_ShouldFailClosed_When_ResolverMissingOrNil(t *testing.
 	RegisterRoutes(mux, g.h, g.sessions, g.h.store, g.setup, nil, "", "", 0, SessionOnlyOnProxy()) // default resolver: unknown
 	req := httptest.NewRequest(http.MethodPost, "/auth/register/begin?setup_token="+g.setupTok, nil)
 	req.Host = proxyTestHost
+	req.Header.Set("Origin", "https://"+proxyTestHost)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-	assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	assert.Equal(t, http.StatusForbidden, rec.Code, "no origin predicate injected either: refused before any token is read")
 	assert.True(t, g.setup.IsValid(g.setupTok))
 }
 
@@ -181,10 +194,10 @@ func TestRegistrationGate_ShouldCheckOriginAgainstAllowedSet_When_SessionOnly(t 
 	g := newGateRig(t, SessionOnlyOnProxy())
 	t1 := g.session(t)
 	begin := func(origin string) int {
-		return g.do(gateReq{path: "/auth/register/begin", host: proxyTestHost, stamp: ListenerLocal, origin: origin, cookies: []string{t1}}).Code
+		return g.do(gateReq{path: "/auth/register/begin", host: proxyTestHost, stamp: ListenerLocal, origin: origin, noOrigin: origin == "", cookies: []string{t1}}).Code
 	}
 	assert.Equal(t, http.StatusOK, begin("https://"+proxyTestHost))
-	assert.Equal(t, http.StatusOK, begin(""), "non-browser callers send no Origin")
+	assert.Equal(t, http.StatusForbidden, begin(""), "session-only registration requires an allowed Origin; absent is refused")
 	assert.Equal(t, http.StatusForbidden, begin("https://evil.example.test"))
 	assert.Equal(t, http.StatusForbidden, begin("https://primary.example.test"), "only the allowed set counts, never a primaryDomain")
 
