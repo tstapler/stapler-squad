@@ -5,6 +5,7 @@ go_library(
     name = "git",
     srcs = [
         "branch_merge.go",
+        "commit_for_removal.go",
         "diff.go",
         "drift.go",
         "injected_settings.go",
@@ -64,6 +65,7 @@ alias(
 go_test(
     name = "git_test",
     srcs = [
+        "commit_for_removal_test.go",
         "default_branch_test.go",
         "diff_test.go",
         "drift_test.go",

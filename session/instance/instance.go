@@ -1532,8 +1532,8 @@ func (i *Instance) worktreeDirtyOnDisk() (bool, error) {
 }
 
 // commitBeforeRemove re-checks after the agent's tmux session is gone (it could
-// write between the first check and teardown) and commits anything found. A
-// failure here leaves tmux already killed but the worktree intact; a retry of
+// write between the first check and teardown), commits anything found and refuses
+// if content remains uncommitted. A failure here leaves tmux already killed but the worktree intact; a retry of
 // pause/stop is safe and goes through the same checks.
 func (i *Instance) commitBeforeRemove(commitMsg string) error {
 	needs, err := i.worktreeNeedsCommit()
@@ -1541,7 +1541,7 @@ func (i *Instance) commitBeforeRemove(commitMsg string) error {
 		return err
 	}
 	if needs {
-		if err := i.gitManager.CommitChanges(commitMsg); err != nil {
+		if err := i.gitManager.CommitForRemoval(commitMsg); err != nil {
 			return fmt.Errorf("failed to commit changes: %w", err)
 		}
 	}
