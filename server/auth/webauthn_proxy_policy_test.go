@@ -171,7 +171,7 @@ func tryRegister(t *testing.T, h *Handler, beginReq *http.Request, host string, 
 	for _, c := range beginReq.Cookies() {
 		finish.AddCookie(c)
 	}
-	return h.FinishRegistration(key, finish, "label")
+	return h.FinishRegistration(key, finish, "label", h.isProxyRequest(finish))
 }
 
 func TestFinishRegistration_ShouldMintNothing_When_LiveSessionPresent(t *testing.T) {

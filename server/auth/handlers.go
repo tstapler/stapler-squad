@@ -238,7 +238,10 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	token, minted, err := h.wa.FinishRegistration(ceremonyKey, r, displayName)
+	// A proxy-origin or session-only registration is made by a signed-in user,
+	// whose session must survive; every other flow mints a fresh one as before.
+	keepSession := h.wa.isProxyRequest(r) || h.registrationSessionOnly(r)
+	token, minted, err := h.wa.FinishRegistration(ceremonyKey, r, displayName, keepSession)
 	if err != nil {
 		log.Error("auth: finish registration failed", "err", err)
 		http.Error(w, fmt.Sprintf("registration failed: %v", err), http.StatusBadRequest)

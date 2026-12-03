@@ -281,3 +281,20 @@ func TestFinishLogin_ShouldSetTwelveHourLaxCookie_When_LoginOnProxyOriginAndThir
 	assert.Equal(t, http.SameSiteStrictMode, c.SameSite)
 	assert.True(t, c.Secure)
 }
+
+func TestFinishRegistration_ShouldMintFreshStrictSession_When_FlagOffAndLiveSessionOnLAN(t *testing.T) {
+	t.Parallel()
+	g := newGateRig(t) // no SessionOnlyOnProxy: flag off
+	t1 := g.session(t)
+	b := g.begin(t, "/auth/register/begin", gateReq{host: lanTestHost, stamp: ListenerRemote, cookies: []string{t1}})
+	body := newSoftAuthenticatorID(t, 0x53).registrationBody(t, lanTestHost, b.Options.PublicKey.Challenge, "https://"+lanTestHost)
+	rec := g.do(gateReq{path: "/auth/register/finish", host: lanTestHost, stamp: ListenerRemote, cookies: []string{t1}, query: "ceremony_key=" + b.CeremonyKey, body: body})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	cookies := rec.Result().Cookies()
+	require.Len(t, cookies, 1, "origin/main always set a cookie here")
+	assert.NotEqual(t, t1, cookies[0].Value)
+	assert.Equal(t, http.SameSiteStrictMode, cookies[0].SameSite)
+	assert.Equal(t, int((30 * 24 * time.Hour).Seconds()), cookies[0].MaxAge)
+	assert.True(t, cookies[0].Secure)
+	assert.Contains(t, rec.Header().Get("Set-Cookie"), AuthCookieName+"="+cookies[0].Value)
+}

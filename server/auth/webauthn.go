@@ -372,10 +372,10 @@ func (h *Handler) BeginRegistration(r *http.Request) (*webauthn.SessionData, int
 
 // FinishRegistration completes the registration ceremony and records the
 // credential under the serving RP ID. displayName is the label provided during
-// invite generation; empty string is accepted. It mints a session only when r
-// carries none (the first-passkey bootstrap); with a live session it returns
-// ("", false, nil) and leaves that session untouched.
-func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displayName string) (token string, minted bool, err error) {
+// invite generation; empty string is accepted. It always mints a session, as the
+// LAN flow always has, except when keepSession is set and r already carries a
+// live one: then it returns ("", false, nil) and leaves that session untouched.
+func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displayName string, keepSession bool) (token string, minted bool, err error) {
 	wa, err := h.webauthnForHost(r)
 	if err != nil {
 		return "", false, err
@@ -397,7 +397,7 @@ func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displa
 	}
 	log.Info("auth: new passkey registered", "credential_id", fmt.Sprintf("%x", cred.ID), "rp_id", rpID)
 
-	if h.hasLiveSession(r) {
+	if keepSession && h.hasLiveSession(r) {
 		return "", false, nil
 	}
 	token, err = h.mintSession(r)

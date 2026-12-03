@@ -164,7 +164,7 @@ func Test_ProxyOrigin_should_VerifyRegistrationAndLogin_When_PortlessHTTPSOrigin
 		t.Fatalf("BeginRegistration: %v", err)
 	}
 	body := auth.registrationBody(t, proxyTestHost, sd.Challenge, origin)
-	if _, _, err := h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike"); err != nil {
+	if _, _, err := h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike", false); err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
 
@@ -198,7 +198,7 @@ func Test_ProxyOrigin_should_FailFinish_When_RegisteredOriginHasPort(t *testing.
 	}
 	// A browser on the proxy origin sends the port-less origin.
 	body := auth.registrationBody(t, proxyTestHost, sd.Challenge, "https://"+proxyTestHost)
-	_, _, err = h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike")
+	_, _, err = h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike", false)
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "origin") {
 		t.Fatalf("FinishRegistration error = %v, want origin mismatch", err)
 	}
