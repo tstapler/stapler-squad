@@ -87,6 +87,8 @@ Set the flag in that workspace's `~/.stapler-squad/config.json`, then restart st
 3. Approve the browser prompt. The list shows the passkey with its address. A passkey added before this feature shows "Older passkey (address not recorded)".
 4. Next time, choose "Sign in with passkey" on the login page. A passkey session lasts 12 hours, the same as a command session, and the chip reads "Passkey".
 
+Your device asks for a fingerprint, face or PIN when you add and when you use a passkey. A session on a proxy address can remove only passkeys registered on that address; the list still shows the others, with their Revoke button disabled.
+
 If the browser prompt is cancelled the dialog says "Cancelled, try again". If the passkey does not work at sign-in, the page says "Passkey did not work. Use the command instead." and the steps stay on screen.
 
 ### Owner checklist
@@ -98,11 +100,14 @@ Run these through the real proxy and record pass or fail for each. Never paste a
 | 1 | Register | **Account** > "Add a passkey for `<proxy-host>`" succeeds and the list shows `<proxy-host>`. | |
 | 2 | Sign out | Sign out from the account chip; a reload stays on `/login`. | |
 | 3 | Passkey sign-in | "Sign in with passkey" signs you in and the chip shows "Passkey". | |
-| 4 | Revoke | Remove the passkey from **Account**; your current session stays signed in, and the login page offers only the command for that address once none remain. | |
+| 4 | Revoke | Remove one of two passkeys from **Account**; your session stays signed in. Then remove the last one: when no passkey of any address remains, the server ends all sessions, the page returns to `/login`, and the command still signs you in. The login page shows only the command: `/auth/status` reports `has_credentials: false`, so the passkey button is hidden even though `login_methods` still lists `passkey`. | |
+| 5 | Safari and iOS | Try "Sign in with passkey" in Safari on iOS. The browser may refuse the prompt if the tap lapses while the page fetches the sign-in challenge; note the outcome. | |
 
 ### Roll back
 
 Set `passkey_proxy_enabled` to false and restart. The proxy address stops accepting passkeys, `login_methods` goes back to `["local_code"]`, and the command keeps working. Stored passkeys stay in `passkeys.json` and work again if you turn the flag back on.
+
+If you also roll back to a binary from before this feature, be aware that it does not know the `rp_id` field. Any write it makes to `passkeys.json` (a new passkey, or a sign-in updating the last-used time) drops `rp_id` from every stored passkey. Proxy passkeys then look like LAN passkeys until you register them again on the proxy address.
 
 ## `/auth/status` reference
 

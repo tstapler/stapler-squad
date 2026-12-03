@@ -6,6 +6,27 @@
 // Loaded on use: the WebAuthn ceremony code is only needed at sign-in or passkey registration, not first paint.
 const webauthn = () => import("@simplewebauthn/browser");
 
+/** Shown wherever passkeys are offered but the browser or origin cannot run WebAuthn. */
+export const PASSKEY_UNSUPPORTED = "Passkeys need HTTPS and a passkey-capable browser";
+
+/** WebAuthn needs a secure context and `PublicKeyCredential`; safe to call during render (guards `window`). */
+export function passkeyCapable(): boolean {
+  return typeof window !== "undefined" && window.isSecureContext && typeof PublicKeyCredential !== "undefined";
+}
+
+/** A non-2xx answer from a passkey endpoint, carrying the HTTP status so callers need not parse the text. */
+export class PasskeyHttpError extends Error {
+  readonly status: number;
+  /** The server's response body, trimmed; empty when there was none. */
+  readonly detail: string;
+  constructor(status: number, message: string, detail = "") {
+    super(message);
+    this.name = "PasskeyHttpError";
+    this.status = status;
+    this.detail = detail.trim();
+  }
+}
+
 /** How the current session was established (server `method`; absent for a Bearer token or when signed out). */
 export type AuthMethod = "local_code" | "passkey" | "token" | "unknown";
 
@@ -96,7 +117,7 @@ export async function registerPasskey(setupToken?: string): Promise<void> {
   });
   if (!beginResp.ok) {
     const text = await beginResp.text();
-    throw new Error(`begin registration failed: ${text}`);
+    throw new PasskeyHttpError(beginResp.status, `begin registration failed: ${text}`, text);
   }
   const { ceremony_key, options } = await beginResp.json();
 
@@ -116,7 +137,7 @@ export async function registerPasskey(setupToken?: string): Promise<void> {
   );
   if (!finishResp.ok) {
     const text = await finishResp.text();
-    throw new Error(`finish registration failed: ${text}`);
+    throw new PasskeyHttpError(finishResp.status, `finish registration failed: ${text}`, text);
   }
 }
 
@@ -220,7 +241,7 @@ export async function revokeCredential(id: string): Promise<{ ok: boolean; last_
   });
   if (!resp.ok) {
     const text = await resp.text();
-    throw new Error(`revoke credential failed: ${text}`);
+    throw new PasskeyHttpError(resp.status, `revoke credential failed: ${text}`, text);
   }
   return resp.json();
 }

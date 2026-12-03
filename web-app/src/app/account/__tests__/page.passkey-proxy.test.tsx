@@ -3,7 +3,7 @@
  */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { listCredentials, registerPasskey, revokeCredential, type CredentialInfo } from "@/lib/auth/passkey";
+import { PasskeyHttpError, listCredentials, registerPasskey, revokeCredential, type CredentialInfo } from "@/lib/auth/passkey";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import { makeAuthContextValue } from "@/test-utils/authContextMock";
 import AccountPage from "../page";
@@ -15,6 +15,7 @@ jest.mock("@/lib/nav", () => ({ useRouter: () => ({ replace: mockReplace }) }));
 jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: () => {} }));
 jest.mock("@/lib/contexts/AuthContext", () => ({ useAuth: () => mockAuth }));
 jest.mock("@/lib/auth/passkey", () => ({
+  ...jest.requireActual("@/lib/auth/passkey"),
   generateInvite: jest.fn(),
   listCredentials: jest.fn(),
   revokeCredential: jest.fn(),
@@ -186,6 +187,78 @@ describe("account page, per-origin credential list", () => {
 
     const dialog = await screen.findByRole("heading", { name: "Revoke passkey?" });
     expect(dialog.parentElement).toHaveTextContent("Removing it ends all sessions. You can sign in again with the sign-in command.");
+  });
+});
+
+describe("account page, dialog accessibility and revoke feedback", () => {
+  it("AccountPage_should_CloseAndReturnFocusToOpener_When_EscapePressed", async () => {
+    render(<AccountPage />);
+    const opener = await addButton();
+    await userEvent.click(opener);
+    expect(await screen.findByRole("dialog")).toHaveAttribute("aria-labelledby", "add-proxy-passkey-title");
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(opener).toHaveFocus();
+  });
+
+  it("AccountPage_should_StayOpen_When_EscapePressedMidRequest", async () => {
+    register.mockReturnValue(new Promise(() => {}));
+    render(<AccountPage />);
+    await userEvent.click(await addButton());
+    await userEvent.click(await screen.findByRole("button", { name: "Add passkey" }));
+
+    await userEvent.keyboard("{Escape}");
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("AccountPage_should_ShowServerText_When_RevokeFailsWithDetail", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "app.example.test")]);
+    revoke.mockRejectedValue(new PasskeyHttpError(404, "revoke credential failed: credential not found", "credential not found"));
+    render(<AccountPage />);
+
+    await userEvent.click((await screen.findAllByRole("button", { name: "Revoke" }))[0]);
+    await userEvent.click(within_dialog("Revoke"));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("credential not found");
+  });
+
+  it("AccountPage_should_ClearRemovedNotice_When_PasskeyLaterAdded", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "app.example.test")]);
+    revoke.mockResolvedValue({ ok: true, last_credential: false });
+    register.mockResolvedValue(undefined);
+    render(<AccountPage />);
+
+    await userEvent.click((await screen.findAllByRole("button", { name: "Revoke" }))[0]);
+    await userEvent.click(within_dialog("Revoke"));
+    expect(await screen.findByText("Passkey removed.")).toBeInTheDocument();
+
+    await userEvent.click(await addButton());
+    await userEvent.click(await screen.findByRole("button", { name: "Add passkey" }));
+
+    await screen.findByText("Passkey added for app.example.test.");
+    expect(screen.queryByText("Passkey removed.")).toBeNull();
+  });
+
+  it("AccountPage_should_DisableRevoke_When_PasskeyBelongsToAnotherAddress", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "other.example.test")]);
+    render(<AccountPage />);
+
+    const buttons = await screen.findAllByRole("button", { name: "Revoke" });
+    expect(buttons[0]).toBeEnabled();
+    expect(buttons[1]).toBeDisabled();
+    expect(buttons[1]).toHaveAttribute("title", "Remove it while signed in at other.example.test");
+  });
+
+  it("AccountPage_should_LabelConfirmRevoke_When_LastPasskeyAndCommandAvailable", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test")]);
+    render(<AccountPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+
+    expect(within_dialog("Revoke")).toHaveTextContent(/^Revoke$/);
   });
 });
 

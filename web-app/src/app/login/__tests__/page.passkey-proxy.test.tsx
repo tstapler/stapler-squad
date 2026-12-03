@@ -16,7 +16,7 @@ jest.mock("@/lib/nav", () => ({
 }));
 jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: () => undefined }));
 jest.mock("@/lib/contexts/AuthContext", () => ({ useAuth: () => mockAuth }));
-jest.mock("@/lib/auth/passkey", () => ({ loginWithPasskey: jest.fn(), registerPasskey: jest.fn() }));
+jest.mock("@/lib/auth/passkey", () => ({ ...jest.requireActual("@/lib/auth/passkey"), loginWithPasskey: jest.fn(), registerPasskey: jest.fn() }));
 
 const loginMock = loginWithPasskey as jest.MockedFunction<typeof loginWithPasskey>;
 
@@ -29,7 +29,7 @@ function setCapable(secure: boolean, withApi: boolean) {
 beforeEach(() => {
   loginMock.mockReset();
   setCapable(true, true);
-  mockAuth = tokenModeAuth({ loginMethods: ["local_code", "passkey"] });
+  mockAuth = tokenModeAuth({ loginMethods: ["local_code", "passkey"], hasCredentials: true });
 });
 
 describe("login page with passkey offered", () => {
@@ -46,6 +46,14 @@ describe("login page with passkey offered", () => {
     render(<LoginPage />);
 
     expect(screen.queryByRole("button", { name: /sign in with passkey/i })).toBeNull();
+  });
+
+  it("LoginPage_should_NotShowPasskeyButton_When_NoPasskeyStored", () => {
+    mockAuth = tokenModeAuth({ loginMethods: ["local_code", "passkey"], hasCredentials: false });
+    render(<LoginPage />);
+
+    expect(screen.queryByRole("button", { name: /sign in with passkey/i })).toBeNull();
+    expect(screen.getByTestId("signin-command")).toBeInTheDocument();
   });
 
   it("LoginPage_should_KeepStepsAndNoteFallback_When_PasskeyRejectsWithNotAllowedError", async () => {
