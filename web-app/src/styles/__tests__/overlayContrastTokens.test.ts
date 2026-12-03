@@ -114,6 +114,40 @@ describe("stuck-item chips meet WCAG AA in every theme", () => {
   }
 });
 
+describe("tray Approve and Deny outline text meets WCAG AA on every row surface", () => {
+  const src = fs.readFileSync(path.resolve(STYLES, "..", "components/ui/NotificationPanel.css.ts"), "utf-8");
+  const textToken = (name: string) => {
+    const match = src.match(new RegExp(`export const ${name} = style\\(\\{[\\s\\S]*?\\n  color: vars\\.color\\.(\\w+),`));
+    if (!match) throw new Error(`${name} color not found`);
+    return match[1];
+  };
+  const unreadTint = src.match(/export const unread = style\(\{\s*backgroundColor: "(rgba\([^"]+\))"/)?.[1] ?? "";
+
+  for (const theme of THEME_NAMES) {
+    for (const name of ["approveButton", "denyButton"]) {
+      it(`${theme}: ${name}`, () => {
+        const block = themeBlock(theme);
+        const base = ["background", "cardBackground", "modalBackground"].map((k) => token(block, k));
+        // Hover replaces the unread tint (higher specificity), so the tint only sits on the resting surfaces.
+        const surfaces = [...base, token(block, "hoverBackground"), ...base.map((bg) => compositeRgba(unreadTint, bg))];
+        const text = token(block, textToken(name));
+        expect(Math.min(...surfaces.map((bg) => contrast(text, bg)))).toBeGreaterThanOrEqual(AA_TEXT);
+      });
+    }
+  }
+});
+
+describe("active backlog view tab text meets WCAG AA on the page background", () => {
+  const src = fs.readFileSync(path.resolve(STYLES, "..", "components/backlog/BacklogViewTabs.css.ts"), "utf-8");
+  const text = src.match(/export const tabActive = style\(\{\s*color: vars\.color\.(\w+),/)?.[1] ?? "";
+  for (const theme of THEME_NAMES) {
+    it(`${theme}: tabActive`, () => {
+      const block = themeBlock(theme);
+      expect(contrast(token(block, text), token(block, "background"))).toBeGreaterThanOrEqual(AA_TEXT);
+    });
+  }
+});
+
 describe("terminal pane chrome stays under the tray and toast layers", () => {
   const level = (name: string) => {
     const match = CONTRACT_SRC.match(new RegExp(`\\b${name}: (\\d+)`));
