@@ -15,6 +15,7 @@ import { SessionService } from "@/gen/session/v1/session_pb";
 import type { LogEntry as ProtoLogEntry } from "@/gen/session/v1/session_pb";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { useLiveTail } from "./useLiveTail";
+import { oldestMillis, pollStart, unseenLines } from "@/lib/logs/tailCursor";
 import { detectLevel } from "@/lib/logs/logParser";
 import type { LogLevel } from "@/lib/logs/logParser";
 
@@ -92,6 +93,45 @@ function makeId() {
   return `log-${++entryCounter}`;
 }
 
+function toDisplayEntry(e: ProtoLogEntry): DisplayLogEntry {
+  return {
+    display: {
+      id: makeId(),
+      timestamp: e.timestamp
+        ? new Date(Number(e.timestamp.seconds) * 1000).toISOString()
+        : new Date().toISOString(),
+      level: mapLevel(e.level),
+      message: e.message,
+      raw: e.message,
+    },
+    raw: e,
+  };
+}
+
+const POLL_PAGE_SIZE = 200;
+/** A poll that finds more than this many pages keeps only the newest. */
+const POLL_MAX_PAGES = 10;
+/** Lines kept in the browser while following; a paused reader gets PAUSED_HELD_FACTOR times more. */
+const MAX_HELD_LINES = 2000;
+const PAUSED_HELD_FACTOR = 5;
+
+type LogsClient = ReturnType<typeof createClient<typeof SessionService>>;
+type LogsQuery = Parameters<LogsClient["getLogs"]>[0];
+
+/** Every line matching `query`, oldest first, across as many pages as POLL_MAX_PAGES allows. */
+async function fetchPages(client: LogsClient, query: LogsQuery): Promise<ProtoLogEntry[]> {
+  const newestFirst: ProtoLogEntry[] = [];
+  let endTime: ProtoLogEntry["timestamp"];
+  for (let page = 0; page < POLL_MAX_PAGES; page++) {
+    const response = await client.getLogs({ ...query, limit: POLL_PAGE_SIZE, offset: page * POLL_PAGE_SIZE, endTime });
+    newestFirst.push(...(response.entries ?? []));
+    if (!response.hasMore) break;
+    // Pin the window so lines written between pages do not shift the offsets.
+    endTime ??= response.entries[0]?.timestamp;
+  }
+  return newestFirst.reverse();
+}
+
 export function useLogViewer(
   source: "app" | "session",
   sessionId?: string,
@@ -132,6 +172,19 @@ export function useLogViewer(
   // --- Live-tail toggle ---
   const [liveTailEnabled, setLiveTailEnabled] = useState(true);
 
+  const matchesFilter = useCallback(
+    (e: LogEntry) => {
+      if (searchQuery && !e.message.toLowerCase().includes(searchQuery.toLowerCase())) return false;
+      if (levelFilters.length > 0 && !levelFilters.includes("ALL") && !levelFilters.includes(e.level)) return false;
+      return true;
+    },
+    [searchQuery, levelFilters],
+  );
+  const matchesRef = useRef(matchesFilter);
+  useEffect(() => {
+    matchesRef.current = matchesFilter;
+  }, [matchesFilter]);
+
   // --- Virtuoso ref for programmatic scroll ---
   const virtuosoRef = useRef<VirtuosoHandle | null>(null);
 
@@ -142,14 +195,19 @@ export function useLogViewer(
     clientRef.current = createClient(SessionService, getConnectTransport());
   }, []);
 
-  // --- Live-tail cursor: tracks server-side total_count so polling can detect new entries ---
-  // GetLogs returns entries newest-first (DESC). Using offset:0 always yields the most-recent
-  // entries. We compare total_count to knownTotalRef to find how many new entries arrived.
-  const knownTotalRef = useRef(0);
+  // A generation is one initial fetch (mount, refresh, source or range change). Polls only run
+  // for a generation whose initial fetch has landed, and answers from older ones are dropped.
+  const generationRef = useRef(0);
+  const seededRef = useRef(0);
+  const loadingRef = useRef(false);
+  /** Oldest held timestamp once older lines were left behind; polls never reach before it. */
+  const floorRef = useRef<number | undefined>(undefined);
 
   // --- Initial fetch ---
   const fetchInitialLogs = useCallback(async () => {
     if (!clientRef.current) return;
+    const generation = ++generationRef.current;
+    loadingRef.current = true;
     try {
       const response = await clientRef.current.getLogs({
         limit: fetchLimit,
@@ -157,32 +215,23 @@ export function useLogViewer(
         sessionId: source === "session" ? sessionId : undefined,
         startTime: timeRangeStartMs !== undefined ? timestampFromDate(new Date(timeRangeStartMs)) : undefined,
         endTime: timeRangeEndMs !== undefined ? timestampFromDate(new Date(timeRangeEndMs)) : undefined,
-        // levels will be applied once filters are set (initial fetch uses no level filter)
+        // No level filter, here or when polling: levels are filtered client-side.
       });
+      if (generation !== generationRef.current) return;
       // GetLogs answers newest-first; the viewer is a tail (newest at the bottom).
       const protoEntries = [...(response.entries ?? [])].reverse();
-      const entries: DisplayLogEntry[] = protoEntries.map((e) => ({
-        display: {
-          id: makeId(),
-          timestamp: e.timestamp
-            ? new Date(Number(e.timestamp.seconds) * 1000).toISOString()
-            : new Date().toISOString(),
-          level: mapLevel(e.level),
-          message: e.message,
-          raw: e.message,
-        },
-        raw: e,
-      }));
-      // Seed knownTotalRef from the initial fetch so live-tail polling knows
-      // how many entries the server already had.
-      knownTotalRef.current = response.totalCount ?? entries.length;
-      entriesRef.current = entries;
-      setServerTotalCount(response.totalCount ?? entries.length);
+      seededRef.current = generation;
+      floorRef.current = response.hasMore ? oldestMillis(protoEntries) : undefined;
+      entriesRef.current = protoEntries.map(toDisplayEntry);
+      setServerTotalCount(response.totalCount ?? protoEntries.length);
       setLastRefresh(new Date());
       setError(null);
       setVersion((v) => v + 1);
     } catch (err) {
+      if (generation !== generationRef.current) return;
       setError(err instanceof Error ? err.message : "Failed to load logs");
+    } finally {
+      if (generation === generationRef.current) loadingRef.current = false;
     }
   }, [source, sessionId, fetchLimit, timeRangeStartMs, timeRangeEndMs]);
 
@@ -196,67 +245,61 @@ export function useLogViewer(
     isFollowingRef.current = isFollowing;
   }, [isFollowing]);
 
-  // Resolves true when the poll appended entries; useLiveTail backs off while it resolves false.
+  // Appends lines, dropping the oldest beyond the cap and keeping row indices on the same lines.
+  const appendLines = useCallback((lines: ProtoLogEntry[]) => {
+    const held = [...entriesRef.current, ...lines.map(toDisplayEntry)];
+    const cap = Math.max(fetchLimit, MAX_HELD_LINES) * (isFollowingRef.current ? 1 : PAUSED_HELD_FACTOR);
+    const dropped = held.splice(0, Math.max(held.length - cap, 0));
+    entriesRef.current = held;
+    if (dropped.length === 0) return;
+    floorRef.current = oldestMillis(held.map((e) => e.raw));
+    const rows = dropped.filter((e) => matchesRef.current(e.display)).length;
+    const shift = (i: number | null) => (i === null || i < rows ? null : i - rows);
+    setExpandedRowIndex(shift);
+    setSelectedRowIndex(shift);
+  }, [fetchLimit]);
+
+  // Resolves false when nothing arrived; useLiveTail backs off while it does.
   const fetchNewLogs = useCallback(async (): Promise<boolean> => {
-    if (!clientRef.current) return false;
+    const client = clientRef.current;
+    if (!client) return false;
     // A window with a fixed end is historical: polling would pull in entries
     // outside it, so the live-tail toggle is a no-op until the end is cleared.
     if (timeRangeEndMs !== undefined) return false;
+    const generation = generationRef.current;
+    if (seededRef.current !== generation) {
+      if (loadingRef.current) return true; // stay at the base interval until it lands
+      await fetchInitialLogs(); // the initial fetch failed: retry it
+      return false;
+    }
     try {
-      const knownTotal = knownTotalRef.current;
-      // Pass multi-level filter via repeated levels field; fall back to no filter for "ALL"
-      const activeLevels = levelFilters.filter((l) => l !== "ALL");
-      // Request from offset:0 (newest-first) with a limit that covers any newly
-      // arrived entries since the last poll. Cap at 200 to bound payload size.
-      const limit = Math.min(Math.max(100, 200), 200);
-      const response = await clientRef.current.getLogs({
-        limit,
-        offset: 0,
+      const held = entriesRef.current.map((e) => e.raw);
+      const startTime = pollStart(held, timeRangeStartMs, floorRef.current);
+      const polled = await fetchPages(client, {
         sessionId: source === "session" ? sessionId : undefined,
-        // Same start as the initial fetch, or total_count is not comparable with knownTotal.
-        startTime: timeRangeStartMs !== undefined ? timestampFromDate(new Date(timeRangeStartMs)) : undefined,
-        levels: activeLevels.length > 0 ? activeLevels : undefined,
+        startTime,
       });
-      const serverTotal = response.totalCount ?? 0;
-      const newCount = serverTotal - knownTotal;
-      setServerTotalCount(serverTotal);
+      if (generation !== generationRef.current) return false;
       setLastRefresh(new Date());
       setError(null);
-      if (newCount <= 0) return false;
+      const fresh = unseenLines(held, polled, startTime);
+      if (fresh.length === 0) return false;
 
-      // The first `newCount` entries in the newest-first response are the ones
-      // we haven't seen yet. Slice them off and reverse so they're oldest-first
-      // for appending at the end of entriesRef.current.
-      const freshProtoSlice = (response.entries ?? []).slice(0, newCount).reverse();
-      const newEntries: DisplayLogEntry[] = freshProtoSlice.map((e) => ({
-        display: {
-          id: makeId(),
-          timestamp: e.timestamp
-            ? new Date(Number(e.timestamp.seconds) * 1000).toISOString()
-            : new Date().toISOString(),
-          level: mapLevel(e.level),
-          message: e.message,
-          raw: e.message,
-        },
-        raw: e,
-      }));
-      if (newEntries.length === 0) return false;
-
-      knownTotalRef.current = serverTotal;
-      entriesRef.current = [...entriesRef.current, ...newEntries];
-
+      appendLines(fresh);
       startTransition(() => {
         setVersion((v) => v + 1);
+        setServerTotalCount((total) => total + fresh.length);
         if (!isFollowingRef.current) {
-          setQueuedNewLineCount((prev) => prev + newEntries.length);
+          setQueuedNewLineCount((prev) => prev + fresh.length);
         }
       });
       return true;
     } catch (err) {
+      if (generation !== generationRef.current) return false;
       setError(err instanceof Error ? err.message : "Failed to refresh logs");
       return false;
     }
-  }, [source, sessionId, levelFilters, timeRangeStartMs, timeRangeEndMs]);
+  }, [source, sessionId, timeRangeStartMs, timeRangeEndMs, fetchInitialLogs, appendLines]);
 
   const [_liveTailState, _liveTailControls] = useLiveTail(fetchNewLogs, {
     enabled: liveTailEnabled,
@@ -287,15 +330,6 @@ export function useLogViewer(
 
   // --- Derived: filtered entries (display + raw stay paired since they're
   // filtered together as one record, not as two independently-indexed arrays) ---
-  const matchesFilter = useCallback(
-    (e: LogEntry) => {
-      if (searchQuery && !e.message.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-      if (levelFilters.length > 0 && !levelFilters.includes("ALL") && !levelFilters.includes(e.level)) return false;
-      return true;
-    },
-    [searchQuery, levelFilters],
-  );
-
   const filteredEntries = useMemo(() => {
     // version is the cache key — reading entriesRef.current here is intentional
     // eslint-disable-next-line @typescript-eslint/no-unused-expressions
