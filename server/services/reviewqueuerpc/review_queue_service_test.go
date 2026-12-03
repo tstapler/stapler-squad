@@ -2,6 +2,7 @@ package reviewqueuerpc
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -109,7 +110,7 @@ func TestGetReviewQueue_should_AttachApprovalID_When_ApprovalIsStoredByUUID(t *t
 	poller.SetInstances([]*instance.Instance{inst})
 	store := approvalkit.NewApprovalStore("")
 	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "approval-1", SessionID: "by-uuid", ToolName: "Bash"}))
-	rqs.SetApprovalStore(store)
+	poller.SetApprovalProvider(store)
 	rqs.GetQueue().Add(&queue.ReviewItem{SessionID: "by-title", SessionName: "by-title", Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh})
 
 	resp, err := rqs.GetReviewQueue(context.Background(), connect.NewRequest(&sessionv1.GetReviewQueueRequest{}))
@@ -119,18 +120,47 @@ func TestGetReviewQueue_should_AttachApprovalID_When_ApprovalIsStoredByUUID(t *t
 	require.Equal(t, "approval-1", resp.Msg.ReviewQueue.Items[0].Metadata["pending_approval_id"])
 }
 
-func TestPendingApprovalID_should_PreferALiveApproval_When_ItemNamesAnOrphan(t *testing.T) {
+// A response must never pair one approval's ID with another's command, directory or risk:
+// the user would read the first and approve the second.
+func TestGetReviewQueue_should_ReplaceAllApprovalMetadata_When_ItemNamesAnotherApproval(t *testing.T) {
 	t.Parallel()
-	rqs, _, _, cleanup := setupRQSFixture(t)
-	t.Cleanup(cleanup)
-	store := approvalkit.NewApprovalStore("")
-	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "orphan", SessionID: "s", Orphaned: true}))
-	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "live", SessionID: "s"}))
-	rqs.SetApprovalStore(store)
+	stale := map[string]string{
+		"pending_approval_id": "finished", "tool_name": "Bash", "tool_input_command": "ls",
+		"cwd": "/safe", "risk_level": "low", "orphaned": "true", "unrelated": "kept",
+	}
+	for name, tc := range map[string]struct {
+		pending []*approvalkit.PendingApproval
+		want    map[string]string
+	}{
+		"replaced": {
+			pending: []*approvalkit.PendingApproval{
+				{ID: "orphan", SessionID: "s", Orphaned: true, RiskLevel: "critical"},
+				{ID: "live", SessionID: "s", ToolName: "Write", ToolInput: map[string]interface{}{"file_path": "/etc/hosts"}},
+			},
+			want: map[string]string{"pending_approval_id": "live", "tool_name": "Write", "tool_input_file": "/etc/hosts", "unrelated": "kept"},
+		},
+		"none left": {want: map[string]string{"unrelated": "kept"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rqs, poller, _, cleanup := setupRQSFixture(t)
+			t.Cleanup(cleanup)
+			store := approvalkit.NewApprovalStore("")
+			for _, a := range tc.pending {
+				require.NoError(t, store.Create(a))
+			}
+			poller.SetApprovalProvider(store)
+			queued := &queue.ReviewItem{SessionID: "s", Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh, Metadata: maps.Clone(stale)}
+			rqs.GetQueue().Add(queued)
 
-	got := rqs.pendingApprovalID(&queue.ReviewItem{SessionID: "s", Metadata: map[string]string{"pending_approval_id": "orphan"}})
+			resp, err := rqs.GetReviewQueue(context.Background(), connect.NewRequest(&sessionv1.GetReviewQueueRequest{}))
 
-	require.Equal(t, "live", got)
+			require.NoError(t, err)
+			require.Len(t, resp.Msg.ReviewQueue.Items, 1)
+			require.Equal(t, tc.want, resp.Msg.ReviewQueue.Items[0].Metadata)
+			require.Equal(t, stale, queued.Metadata, "the queued item must not be mutated by a read")
+		})
+	}
 }
 
 // TestAcknowledgeSession_EmptyID verifies that a missing session ID returns InvalidArgument.

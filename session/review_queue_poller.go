@@ -1049,6 +1049,10 @@ func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, sna
 	if item.Reason != queue.ReasonApprovalPending {
 		return
 	}
+	// The set is replaced as a whole: an ID must never sit beside another approval's command.
+	for _, key := range approvalMetadataKeys {
+		delete(item.Metadata, key)
+	}
 	approvals := rqp.pendingHookApprovals(snap)
 	if len(approvals) == 0 {
 		return

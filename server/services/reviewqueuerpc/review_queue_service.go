@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -42,7 +41,6 @@ type ReviewQueueService struct {
 	storage           *session.Storage
 	reviewQueuePoller *session.ReviewQueuePoller
 	eventBus          *events.EventBus
-	approvalStore     *approvalkit.ApprovalStore
 }
 
 // NewReviewQueueService creates a ReviewQueueService with the required state.
@@ -73,12 +71,6 @@ func (rqs *ReviewQueueService) GetReactiveQueueManager() ReactiveQueueManager {
 // references after acknowledgement.
 func (rqs *ReviewQueueService) SetReviewQueuePoller(poller *session.ReviewQueuePoller) {
 	rqs.reviewQueuePoller = poller
-}
-
-// SetApprovalStore injects the ApprovalStore for enriching APPROVAL_PENDING items
-// with their pending_approval_id metadata.
-func (rqs *ReviewQueueService) SetApprovalStore(store *approvalkit.ApprovalStore) {
-	rqs.approvalStore = store
 }
 
 // GetQueue returns the underlying ReviewQueue for wiring reactive components.
@@ -117,62 +109,18 @@ func (rqs *ReviewQueueService) GetReviewQueue(
 
 	queue := queuepkg.NewReviewQueue()
 	for _, item := range filteredItems {
+		// The approval may have changed since the last poll.
+		if rqs.reviewQueuePoller != nil {
+			item = rqs.reviewQueuePoller.WithCurrentApproval(item)
+		}
 		queue.Add(item)
 	}
 
-	// Build approvalID enrichment map before converting so the adapter can
-	// inject pending_approval_id at construction time — no post-conversion
-	// mutation needed (which would race across concurrent RPC calls).
-	var approvalIDs map[string]string
-	if rqs.approvalStore != nil {
-		for _, item := range filteredItems {
-			if item.Reason == queuepkg.ReasonApprovalPending {
-				if id := rqs.pendingApprovalID(item); id != "" {
-					if approvalIDs == nil {
-						approvalIDs = make(map[string]string)
-					}
-					approvalIDs[item.SessionID] = id
-				}
-			}
-		}
-	}
-
-	protoQueue := adapters.ReviewQueueToProto(queue, approvalIDs)
+	protoQueue := adapters.ReviewQueueToProto(queue)
 
 	return connect.NewResponse(&sessionv1.GetReviewQueueResponse{
 		ReviewQueue: protoQueue,
 	}), nil
-}
-
-// pendingApprovalID returns the approval the item's buttons should resolve, keeping the one
-// the item already names while it is still pending. Items are keyed by Title but approvals
-// by the session's UUID (Title only for sessions without one).
-func (rqs *ReviewQueueService) pendingApprovalID(item *queuepkg.ReviewItem) string {
-	var pending []*approvalkit.PendingApproval
-	if rqs.reviewQueuePoller != nil {
-		if inst := rqs.reviewQueuePoller.FindInstance(item.SessionID); inst != nil {
-			if uuid := inst.Snapshot().UUID; uuid != "" {
-				pending = rqs.approvalStore.GetBySession(uuid)
-			}
-		}
-	}
-	if len(pending) == 0 {
-		pending = rqs.approvalStore.GetBySession(item.SessionID)
-	}
-	best, bestScore := "", -1
-	for _, a := range pending {
-		score := 0
-		if !a.Orphaned {
-			score += 2 // a live approval beats any restored one
-		}
-		if a.ID == item.Metadata["pending_approval_id"] {
-			score++
-		}
-		if score > bestScore {
-			best, bestScore = a.ID, score
-		}
-	}
-	return best
 }
 
 // AcknowledgeSession marks a session as acknowledged in the review queue.

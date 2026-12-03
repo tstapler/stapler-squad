@@ -1,6 +1,7 @@
 package session
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/tstapler/stapler-squad/session/detection"
@@ -9,6 +10,31 @@ import (
 )
 
 const pendingApprovalIDKey = "pending_approval_id"
+
+// approvalMetadataKeys is every item metadata key enrichApprovalMetadata owns.
+var approvalMetadataKeys = []string{
+	pendingApprovalIDKey, "tool_name", "tool_input_command", "tool_input_file", "cwd",
+	"orphaned", "escalation_reason", "escalation_reason_category", "risk_level",
+}
+
+// WithCurrentApproval returns a copy of a queued item describing the approval its buttons
+// should resolve now, or none. Without an approval provider the item is returned as is.
+func (rqp *ReviewQueuePoller) WithCurrentApproval(item *queue.ReviewItem) *queue.ReviewItem {
+	rqp.mu.RLock()
+	wired := rqp.approvalProvider != nil
+	rqp.mu.RUnlock()
+	if !wired || item.Reason != queue.ReasonApprovalPending {
+		return item
+	}
+	snap := &domain.InstanceSnapshot{Title: item.SessionID, UUID: item.SessionID}
+	if inst := rqp.FindInstance(item.SessionID); inst != nil {
+		snap = inst.Snapshot()
+	}
+	current := *item
+	current.Metadata = maps.Clone(item.Metadata)
+	rqp.enrichApprovalMetadata(&current, snap)
+	return &current
+}
 
 // pendingHookApprovals returns the approvals a person can still act on: all live ones, and
 // orphans (restored after a restart, possibly long answered) neither dismissed nor
