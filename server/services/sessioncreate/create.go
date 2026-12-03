@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudehistory"
@@ -79,6 +80,18 @@ func (h *Handler) resolveRestartSource(req *sessionv1.CreateSessionRequest, exis
 	}
 	return "", connect.NewError(connect.CodeNotFound,
 		fmt.Errorf("restart source session %q not found", req.RestartFromSessionId))
+}
+
+// sanitizeGitHubSource drops the query and fragment of a recognized GitHub URL
+// before it is stored or logged, since either can carry a token. A branch URL
+// keeps its fragment: "#" is legal in a branch name. URLs with userinfo are
+// never recognized as GitHub URLs, so none reach here.
+func sanitizeGitHubSource(input string) string {
+	out, _, _ := strings.Cut(strings.TrimSpace(input), "?")
+	if !strings.Contains(out, "/tree/") {
+		out, _, _ = strings.Cut(out, "#")
+	}
+	return out
 }
 
 // requiresExplicitPath reports whether msg.Path being empty is a validation
@@ -295,8 +308,6 @@ func (h *Handler) CreateSession(
 		resolvedPath = restartSourcePath
 	}
 	branch := req.Msg.Branch
-	var gitHubRef *repopath.GitHubRef
-	var clonedRepoPath string
 
 	// Union statically-configured hosts with hosts from dynamically-added
 	// accounts (gh CLI import, device auth) — mirrors ListGitHubAccounts'
@@ -316,8 +327,12 @@ func (h *Handler) CreateSession(
 	// once the clone completes, before Start() runs. Epic 2.2 will fold this
 	// into the full named Background Resolution Pipeline.
 	deferredGitHubURL := repopath.IsGitHubURLWithHosts(req.Msg.Path, enterpriseHosts)
+	// deferredGitHubSourceURL is stored on the instance, so a retry can resolve it again.
+	var deferredGitHubSourceURL string
 	if deferredGitHubURL {
-		log.Info("[CreateSession] detected GitHub URL, deferring resolution to background", "path", req.Msg.Path)
+		deferredGitHubSourceURL = sanitizeGitHubSource(req.Msg.Path)
+		resolvedPath = deferredGitHubSourceURL
+		log.Info("[CreateSession] detected GitHub URL, deferring resolution to background", "path", deferredGitHubSourceURL)
 	}
 
 	// One-off session: generate a fresh directory and override resolvedPath.
@@ -486,20 +501,8 @@ func (h *Handler) CreateSession(
 		// pipeline dispatches, instead of only after AwaitCreationTerminal succeeds -- a
 		// pipeline resolution that outlasts the caller's await timeout would otherwise
 		// silently never get its tags applied (see server/mcp/tools_lifecycle.go).
-		Tags: req.Msg.Tags,
-	}
-
-	// Add GitHub metadata if this was a GitHub URL
-	if gitHubRef != nil {
-		instanceOpts.GitHubOwner = gitHubRef.Owner
-		instanceOpts.GitHubRepo = gitHubRef.Repo
-		instanceOpts.GitHubHost = gitHubRef.Host
-		instanceOpts.GitHubSourceRef = req.Msg.Path
-		instanceOpts.ClonedRepoPath = clonedRepoPath
-		if gitHubRef.PRNumber > 0 {
-			instanceOpts.GitHubPRNumber = gitHubRef.PRNumber
-			instanceOpts.GitHubPRURL = gitHubRef.PRURL()
-		}
+		Tags:            req.Msg.Tags,
+		GitHubSourceRef: deferredGitHubSourceURL,
 	}
 
 	// Construct and persist the instance (Creating status) via the shared
@@ -559,12 +562,6 @@ func (h *Handler) CreateSession(
 	// Capture refs needed inside the goroutine (avoid capturing req.Msg which may be GC'd).
 	instanceTitle := instance.Title
 	instanceRootDir := instance.GetEffectiveRootDir()
-	// deferredGitHubSourceURL/deferredEnterpriseHosts feed the deferred GitHub
-	// resolution below (Epic 2.1) -- captured here rather than read from
-	// req.Msg inside the goroutine, same GC rationale as instanceTitle above.
-	deferredGitHubSourceURL := req.Msg.Path
-	deferredEnterpriseHosts := enterpriseHosts
-
 	// Pre-compute the Creating-state proto for the RPC response so the return
 	// statement below does not race with the goroutine's SetCreationProgress calls.
 	creatingProto := adapters.InstanceToProto(instance, h.d.WorkflowNames())
@@ -590,7 +587,7 @@ func (h *Handler) CreateSession(
 			RootDir:                 instanceRootDir,
 			DeferredGitHubURL:       deferredGitHubURL,
 			DeferredGitHubSourceURL: deferredGitHubSourceURL,
-			DeferredEnterpriseHosts: deferredEnterpriseHosts,
+			DeferredEnterpriseHosts: enterpriseHosts,
 		})
 	})
 

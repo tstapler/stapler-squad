@@ -721,18 +721,14 @@ test.describe('async session creation (Epic 5.4: retry/cancel buttons)', () => {
 
     const retryButton = card.getByRole('button', { name: 'Retry creating session' });
     await expect(retryButton).toBeVisible();
-    const firstFailure = await failureMessage.innerText();
-    const [retryResponse] = await Promise.all([
-      page.waitForResponse((res) => res.url().includes('RetrySessionCreation')),
-      retryButton.click(),
-    ]);
-    expect(retryResponse.ok()).toBe(true);
+    await retryButton.click();
 
-    // The retried attempt can fail again before any poll sees Creating, so assert that the
-    // first attempt's message is replaced (removed, or the new attempt's own failure).
-    await expect
-      .poll(() => failureMessage.allInnerTexts(), { timeout: 10000 })
-      .not.toContain(firstFailure);
+    // Same card transitions to Creating -- the failure message disappears
+    // and the row/card shows a Creating-shaped status again. The retry resolves
+    // the GitHub URL again, so Creating lasts at least the test-mode resolver floor.
+    await expect(failureMessage).toHaveCount(0, { timeout: 10000 });
+    // The new attempt fails the same way the first did: in URL resolution.
+    await expect(failureMessage).toContainText('Failed to resolve GitHub URL', { timeout: 30000 });
 
     const cardAfter = page.locator('[data-testid="session-card"], [data-testid="session-row"]').filter({ hasText: title });
     await expect(cardAfter).toHaveCount(1);
