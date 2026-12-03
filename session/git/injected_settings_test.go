@@ -104,3 +104,13 @@ func TestParseUserSettings_should_KeepUsersEmptyEvents_When_StrippingHooks(t *te
 		require.NotContains(t, got.value["hooks"], "PermissionRequest")
 	}
 }
+
+func TestCommitChanges_should_NotHTMLEscapeUserCommands_When_RewritingSettings(t *testing.T) {
+	t.Parallel()
+	repoDir, wt := repoTrackingSettings(t)
+	writeInjectedSettings(t, repoDir, `{"hooks":{"PermissionRequest":[`+injectedHookGroup+`],"Stop":[{"hooks":[{"type":"command","command":"make a && make b <in >out"}]}]}}`)
+
+	require.NoError(t, wt.CommitChanges("edit settings"))
+
+	assert.Contains(t, runGit(t, repoDir, "show", "HEAD:"+injectedSettings), `"make a && make b <in >out"`)
+}

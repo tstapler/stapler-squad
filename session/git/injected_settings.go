@@ -174,15 +174,28 @@ func settingsToStage(repo *git.Repository, staged *index.Entry, committed *objec
 	if sameUserSettings(worktreeData, headData) {
 		return head, nil
 	}
-	out, err := json.MarshalIndent(user.value, "", "  ")
+	out, err := encodeSettings(user.value)
 	if err != nil {
 		return nil, fmt.Errorf("encode %s: %w", staged.Name, err)
 	}
-	hash, err := writeBlob(repo, append(out, '\n'))
+	hash, err := writeBlob(repo, out)
 	if err != nil {
 		return nil, err
 	}
 	return &index.Entry{Name: staged.Name, Hash: hash, Mode: staged.Mode}, nil
+}
+
+// encodeSettings renders settings without HTML escaping, which would rewrite the &, < and >
+// of the user's own commands.
+func encodeSettings(value map[string]any) ([]byte, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(value); err != nil {
+		return nil, fmt.Errorf("encode settings: %w", err)
+	}
+	return out.Bytes(), nil
 }
 
 // unstageInjectedSettings rewrites staged settings files so a commit carries the user's
