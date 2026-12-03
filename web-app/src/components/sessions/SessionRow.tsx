@@ -314,8 +314,14 @@ function SessionRowInner({
       !(e.target instanceof HTMLSelectElement)
     ) {
       e.preventDefault();
-      onClick?.();
+      activate(e);
     }
+  };
+
+  // In select mode the row picks itself instead of opening; shiftKey extends the range.
+  const activate = (e: React.MouseEvent | React.KeyboardEvent) => {
+    if (selectMode && onToggleSelect) onToggleSelect(e as React.MouseEvent);
+    else onClick?.();
   };
 
   return (
@@ -342,7 +348,7 @@ function SessionRowInner({
       data-testid="session-row"
       data-paused={isPaused ? "true" : undefined}
       data-actions-visible={actionsAlwaysVisible ? "true" : undefined}
-      onClick={onClick}
+      onClick={activate}
       onContextMenu={handleContextMenu}
       onKeyDown={handleKeyDown}
       tabIndex={0}
