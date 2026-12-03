@@ -1,7 +1,7 @@
 package instance
 
-// instance_terminal.go contains working-directory capture, identity/title methods,
-// GitHub metadata delegation, permissions, and other display-oriented Instance methods.
+// instance_terminal.go contains working-directory capture, rename, GitHub metadata delegation and
+// other display-oriented Instance methods. The plain getters live in internal/record/state.go.
 
 import (
 	"fmt"

@@ -78,7 +78,7 @@ func (r *Record) GetStatus() int {
 // inline) must go through this method: BUG (2026-09-08) was a boot-time
 // reconcile loop in server/dependencies.go that only checked Stopped,
 // independently of this same status list already duplicated in
-// restartForRetry (retry_state.go) — a session that reached
+// restartForRetry (session/driver/session_driver.go) — a session that reached
 // PermanentlyFailed/Failed before a restart, with its tmux session still
 // alive, was left permanently stuck because the boot path's copy of the list
 // silently drifted out of sync with RecoverFromStopped's actual behavior.
@@ -280,7 +280,7 @@ func (r *Record) GetAltScreenActive() bool {
 // GetAltScreenBootstrapped reports whether AltScreenActive reflects a
 // confirmed observation (live transition or a completed
 // IsAlternateScreenActiveBootstrap query) rather than its unset zero value --
-// see altScreenActiveForSnapshot (server/services/connectrpc_websocket.go),
+// see altScreenActiveForSnapshot (server/services/wsconn/connectrpc_websocket.go),
 // the one caller that needs to tell "confirmed not in alt screen" apart from
 // "never checked" before deciding whether a fresh tmux query is warranted.
 func (r *Record) GetAltScreenBootstrapped() bool {

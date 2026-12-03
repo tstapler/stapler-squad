@@ -272,7 +272,7 @@ Checked by: the existing `TestActor*` and `TestSend*` tests; 30 commands alterna
 
 **Reserves** (not counted in the table). Done: reserves 1-3 (-227) and reserve 4 (-174). Reserve 8 (the hermetic no-ops) is dropped: `instance`'s own `main_test.go` cannot import a package that imports `instance`. Remaining, with sizes carried from the first plan and not re-measured (declaration counts, so expect the removable part to be smaller, as it was for reserves 1-4): checkpoint and fork service (244; `instance_checkpoint.go` is 303 lines in total), Claude reattach decisions into `claudeproc` (153), `session/backlogrole` (130), and finishing the comment ceiling (about 500 lines after the record split).
 
-**Distance after #1949 through #1954 (from commands).** On the merged tree (#1952 and #1954 together), `wc -l` over the non-test `.go` files in `session/instance` gives 10,952 (main alone is 11,302; #1954 removes 350 net), so 953 lines remained at that point; 20b-2 removed 369, so 584 remain (10,583 by the same count). They have to come from PR 21 (the writers) and the remaining reserves. `session/instance/internal/record` (437) is a separate package. Re-measure after the next merge.
+**Distance after #1949 through #1954 (from commands).** On the merged tree (#1952 and #1954 together), `wc -l` over the non-test `.go` files in `session/instance` gives 10,952 (main alone is 11,302; #1954 removes 350 net), so 953 lines remained at that point; 20b-2 removed 369, so 584 remain (10,583 by the same count). They have to come from PR 21 (the writers) and the remaining reserves. `session/instance/internal/record` (816 after 20b-2) is a separate package. Re-measure after the next merge.
 
 ## Guards each step must re-key
 
