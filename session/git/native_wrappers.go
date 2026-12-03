@@ -111,7 +111,16 @@ func worktreeStagedDirty(idx *index.Index, headHashes map[string]plumbing.Hash) 
 // commit hash and gitignoreFS has its own invalidation (InvalidateDirtyCache). Used by
 // gitwt.WorktreeChangeDetector's periodic tick, which needs a fresh per-tick answer.
 func (g *GitWorktree) IsDirtyUncached() (bool, error) {
-	return native.IsDirtyFast(g.GetWorktreePath(), &g.gitignoreFS, &g.headTreeCache)
+	return g.hasCommittableChanges(g.GetWorktreePath())
+}
+
+// hasCommittableChanges is the default dirty check: injected hooks alone do not count.
+func (g *GitWorktree) hasCommittableChanges(path string) (bool, error) {
+	dirty, err := worktreeIsDirtyFast(path, &g.gitignoreFS, &g.headTreeCache)
+	if err != nil || !dirty {
+		return dirty, err
+	}
+	return !onlyInjectedSettingsDirty(path, &g.gitignoreFS), nil
 }
 
 // --- merge wrappers (Story 1.1.0a group iv) ---

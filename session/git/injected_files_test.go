@@ -42,13 +42,13 @@ func TestCommitChanges_should_KeepCommittedSettings_When_HooksWereInjectedIntoAT
 	writeInjectedSettings(t, repoDir, `{"permissions":{}}`)
 	runGit(t, repoDir, "add", "-f", injectedSettings)
 	runGit(t, repoDir, "commit", "-m", "track settings")
-	writeInjectedSettings(t, repoDir, `{"hooks":"injected"}`)
+	writeInjectedSettings(t, repoDir, `{"permissions":{},"hooks":{"PermissionRequest":[`+injectedHookGroup+`]}}`)
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "feature.txt"), []byte("work"), 0o600))
 
 	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-injected", "main", "")
 	require.NoError(t, wt.CommitChanges("variant work"))
 
-	assert.Contains(t, runGit(t, repoDir, "show", "HEAD:"+injectedSettings), "permissions")
+	assert.Equal(t, `{"permissions":{}}`, runGit(t, repoDir, "show", "HEAD:"+injectedSettings))
 	assert.NotContains(t, runGit(t, repoDir, "show", "--stat", "HEAD"), "settings.local.json")
 }
 

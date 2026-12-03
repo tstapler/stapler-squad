@@ -1,0 +1,93 @@
+package git
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	injectedHookGroup = `{"hooks":[{"type":"command","command":"curl -s -X POST 'http://localhost:8543/api/hooks/permission-request' -H 'X-CS-Session-ID: s' -d @-","timeout":300}]}`
+	userHookGroup     = `{"matcher":"Bash","hooks":[{"type":"command","command":"./lint.sh"}]}`
+	committedSettings = `{"permissions":{"allow":["Read"]}}`
+	hooksOnlyAdded    = `{"hooks":{"PermissionRequest":[` + injectedHookGroup + `]},"permissions":{"allow":["Read"]}}`
+	editedWithHooks   = `{"hooks":{"PermissionRequest":[` + injectedHookGroup + `],"PreToolUse":[` + userHookGroup + `]},"permissions":{"allow":["Read","Edit"]}}`
+)
+
+func repoTrackingSettings(t *testing.T) (string, *GitWorktree) {
+	t.Helper()
+	repoDir := setupTestRepo(t)
+	writeInjectedSettings(t, repoDir, committedSettings)
+	runGit(t, repoDir, "add", "-f", injectedSettings)
+	runGit(t, repoDir, "commit", "-m", "track settings")
+	return repoDir, NewGitWorktreeFromStorage(repoDir, repoDir, "test-settings", "main", "")
+}
+
+func assertDirty(t *testing.T, wt *GitWorktree, want bool) {
+	t.Helper()
+	wt.InvalidateDirtyCache()
+	dirty, err := wt.IsDirty()
+	require.NoError(t, err)
+	assert.Equal(t, want, dirty)
+}
+
+// A worktree whose only difference is the injected hooks has nothing to commit; calling it
+// dirty would keep it from retention and keep an "uncommitted changes" item alive.
+func TestIsDirty_should_ReportClean_When_OnlyHooksWereInjected(t *testing.T) {
+	t.Parallel()
+	t.Run("untracked file", func(t *testing.T) {
+		t.Parallel()
+		repoDir := setupTestRepo(t)
+		writeInjectedSettings(t, repoDir, `{"hooks":{"PermissionRequest":[`+injectedHookGroup+`]}}`)
+		assertDirty(t, NewGitWorktreeFromStorage(repoDir, repoDir, "test-settings", "main", ""), false)
+	})
+	t.Run("tracked file", func(t *testing.T) {
+		t.Parallel()
+		repoDir, wt := repoTrackingSettings(t)
+		writeInjectedSettings(t, repoDir, hooksOnlyAdded)
+		assertDirty(t, wt, false)
+	})
+	t.Run("another change", func(t *testing.T) {
+		t.Parallel()
+		repoDir, wt := repoTrackingSettings(t)
+		writeInjectedSettings(t, repoDir, hooksOnlyAdded)
+		require.NoError(t, os.WriteFile(filepath.Join(repoDir, "feature.txt"), []byte("work"), 0o600))
+		assertDirty(t, wt, true)
+	})
+	t.Run("intentional settings edit", func(t *testing.T) {
+		t.Parallel()
+		repoDir, wt := repoTrackingSettings(t)
+		writeInjectedSettings(t, repoDir, editedWithHooks)
+		assertDirty(t, wt, true)
+	})
+}
+
+func TestCommitChanges_should_CommitIntentionalSettingsEdits_When_HooksAreAlsoInjected(t *testing.T) {
+	t.Parallel()
+	repoDir, wt := repoTrackingSettings(t)
+	writeInjectedSettings(t, repoDir, editedWithHooks)
+
+	require.NoError(t, wt.CommitChanges("edit settings"))
+
+	committed := runGit(t, repoDir, "show", "HEAD:"+injectedSettings)
+	assert.Contains(t, committed, `"Edit"`)
+	assert.Contains(t, committed, "./lint.sh")
+	assert.NotContains(t, committed, "/api/hooks/")
+	onDisk, err := os.ReadFile(filepath.Join(repoDir, injectedSettings))
+	require.NoError(t, err)
+	assert.Equal(t, editedWithHooks, string(onDisk), "the running session keeps its hooks")
+	assertDirty(t, wt, false)
+}
+
+func TestCommitChanges_should_CommitSettingsVerbatim_When_NoHooksWereInjected(t *testing.T) {
+	t.Parallel()
+	repoDir, wt := repoTrackingSettings(t)
+	writeInjectedSettings(t, repoDir, `{"permissions":{"allow":["Write"]}}`)
+
+	require.NoError(t, wt.CommitChanges("edit settings"))
+
+	assert.Equal(t, `{"permissions":{"allow":["Write"]}}`, runGit(t, repoDir, "show", "HEAD:"+injectedSettings))
+}

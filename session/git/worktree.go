@@ -416,14 +416,10 @@ func (g *GitWorktree) sleepBeforeRetry() {
 	time.Sleep(worktreeAddRetryDelay)
 }
 
-// dirtyCheckerFunc returns g.dirtyChecker, defaulting to worktreeIsDirtyFast (mtime/hash
-// short-circuit, no go-git Worktree.Status() tree-diff — see its doc comment) backed by
-// g.gitignoreFS when unset.
+// dirtyCheckerFunc returns g.dirtyChecker, defaulting to hasCommittableChanges.
 func (g *GitWorktree) dirtyCheckerFunc() func(string) (bool, error) {
 	if g.dirtyChecker == nil {
-		return func(path string) (bool, error) {
-			return worktreeIsDirtyFast(path, &g.gitignoreFS, &g.headTreeCache)
-		}
+		return g.hasCommittableChanges
 	}
 	return g.dirtyChecker
 }

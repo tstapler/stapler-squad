@@ -1,15 +1,9 @@
 package git
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"sync"
-
-	"github.com/go-git/go-git/v5"
-	"github.com/go-git/go-git/v5/plumbing"
-	"github.com/go-git/go-git/v5/plumbing/format/index"
-	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 // untrackMu serializes UntrackScaffolding's index read-modify-write per worktree
@@ -87,83 +81,6 @@ func UntrackScaffolding(worktreePath string, patterns []string) ([]string, error
 		return nil, fmt.Errorf("write git index: %w", err)
 	}
 	return toRemove, nil
-}
-
-// injectedSettingsFile is rewritten in session worktrees to wire stapler-squad's hooks.
-const injectedSettingsFile = ".claude/settings.local.json"
-
-// unstageInjectedSettings makes the index keep HEAD's version of every injected settings
-// file (dropping it when HEAD has none). Unlike UntrackScaffolding it never records a
-// deletion, so a repo that tracks the file keeps its committed content.
-func unstageInjectedSettings(worktreePath string) error {
-	mu := lockForWorktree(worktreePath)
-	mu.Lock()
-	defer mu.Unlock()
-
-	repo, err := OpenRepo(worktreePath)
-	if err != nil {
-		return fmt.Errorf("open repo: %w", err)
-	}
-	idx, err := repo.Storer.Index()
-	if err != nil {
-		return fmt.Errorf("read git index: %w", err)
-	}
-	headTree, err := headTreeOf(repo)
-	if err != nil {
-		return err
-	}
-
-	var drop []string
-	changed := false
-	for _, e := range idx.Entries {
-		if e.Name != injectedSettingsFile && !strings.HasSuffix(e.Name, "/"+injectedSettingsFile) {
-			continue
-		}
-		committed, err := headTree.FindEntry(e.Name)
-		if err != nil && !errors.Is(err, object.ErrEntryNotFound) && !errors.Is(err, object.ErrDirectoryNotFound) {
-			return fmt.Errorf("look up %s in HEAD: %w", e.Name, err)
-		}
-		switch {
-		case committed == nil:
-			drop = append(drop, e.Name)
-		case committed.Hash != e.Hash || committed.Mode != e.Mode:
-			// Zeroed stat data makes git re-read the file instead of trusting the entry.
-			*e = index.Entry{Name: e.Name, Hash: committed.Hash, Mode: committed.Mode}
-			changed = true
-		}
-	}
-	for _, name := range drop {
-		if _, err := idx.Remove(name); err != nil {
-			return fmt.Errorf("remove %s from index: %w", name, err)
-		}
-	}
-	if !changed && len(drop) == 0 {
-		return nil
-	}
-	if err := repo.Storer.SetIndex(idx); err != nil {
-		return fmt.Errorf("write git index: %w", err)
-	}
-	return nil
-}
-
-// headTreeOf returns HEAD's tree, or an empty one on a repository with no commits yet.
-func headTreeOf(repo *git.Repository) (*object.Tree, error) {
-	head, err := repo.Head()
-	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return &object.Tree{}, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("resolve HEAD: %w", err)
-	}
-	commit, err := repo.CommitObject(head.Hash())
-	if err != nil {
-		return nil, fmt.Errorf("read HEAD commit: %w", err)
-	}
-	tree, err := commit.Tree()
-	if err != nil {
-		return nil, fmt.Errorf("read HEAD tree: %w", err)
-	}
-	return tree, nil
 }
 
 // scaffoldingPatternMatches reports whether entryName (a git index path, always
