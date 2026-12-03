@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -73,7 +74,7 @@ func worktreeMissingLevel(alreadyLogged bool) slog.Level {
 // actor this blocks until the mailbox delivers it, matching every other
 // actor command's ordering; with no live actor (tests, pre-NewLiveInstance)
 // it runs synchronously on the calling goroutine, same as before.
-// Do not call from within a sendSyncErr/send/sendCtx closure — see actor.go.
+// Do not call from within a sendSyncErr/send/sendCtxValue closure — see actor.go.
 // gitManager and claudeSession sub-objects have their own synchronisation.
 // tymuxSessionID returns the daemon session id to persist, or "" for a
 // non-tymux backend or a not-yet-started session.
@@ -514,7 +515,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 		// No exported setter for the timestamp; ToInstanceData mirrors the write.
 		*built.creationProgressUpdatedAt() = data.CreationProgressUpdatedAt
 		// Restored so terminal writes after a restart still match the row's fence.
-		built.creationEpoch = data.CreationEpoch
+		*record.CreationEpochRef(&built.rec) = data.CreationEpoch
 		return built
 	}()
 
@@ -559,7 +560,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 	// Restore Claude session data if it exists
 	if data.ClaudeSession.ConversationUUID != "" {
 		claudeSessionCopy := data.ClaudeSession
-		instance.claudeSession = &claudeSessionCopy
+		*instance.claudeSessionRef() = &claudeSessionCopy
 	}
 	instance.piState.Restore(data.PiSession)
 

@@ -11,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -182,9 +183,7 @@ func (i *Instance) WithHistoryDetectorForTest(d *claudeproc.HistoryFileDetector)
 
 // WithConversationClearedAtForTest records when the conversation was last cleared and returns i.
 func (i *Instance) WithConversationClearedAtForTest(at time.Time) *Instance {
-	i.claudeSessionMu.Lock()
-	defer i.claudeSessionMu.Unlock()
-	i.conversationClearedAt = at
+	record.SetConversationClearedAt(&i.rec, at)
 	return i
 }
 

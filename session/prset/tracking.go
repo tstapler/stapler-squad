@@ -80,7 +80,7 @@ func (t Tracker) resolveExplicitPR(snap *domain.InstanceSnapshot, ref domain.PRR
 	if ref.IsZero() {
 		return domain.PRRef{}, ErrZeroPRRef
 	}
-	if IndexOfPR(snap.GitHub.PRs, ref) >= 0 {
+	if domain.IndexOfPR(snap.GitHub.PRs, ref) >= 0 {
 		return ref, nil
 	}
 	if len(snap.GitHub.PRs) == 0 {
