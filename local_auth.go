@@ -36,8 +36,8 @@ func sharedAuthSessions(configDir string) *serverauth.SessionManager {
 
 // setupLocalAuth enforces credentials on the :8543 listener when
 // cfg.RequireLocalAuth is set: passkey session cookie or the local API token as
-// a Bearer, plus the one-time-code login routes used by --open-url. No-op when
-// the flag is off.
+// a Bearer, plus the one-time-code login routes used by --open-url. With the
+// flag off it only serves an "auth is off" /auth/status (when withStatusRoute).
 func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool) error {
 	configDir, err := config.GetConfigDir()
 	if err != nil {
@@ -50,6 +50,10 @@ func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool
 		return fmt.Errorf("local auth: %w", err)
 	}
 	if !cfg.RequireLocalAuth {
+		if withStatusRoute {
+			// The UI treats a failed status fetch as unknown, not as "auth off", so say it explicitly.
+			serverauth.RegisterAuthDisabledStatusRoute(srv.Mux())
+		}
 		return nil
 	}
 	sessions := sharedAuthSessions(configDir)

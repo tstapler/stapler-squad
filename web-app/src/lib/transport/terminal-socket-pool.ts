@@ -13,6 +13,7 @@ import {
   MUX_PATH,
   type MuxConfig,
 } from "./terminal-mux-frame";
+import { registerSocketCloser } from "./socketRegistry";
 
 /**
  * Terminal socket pool (ADR-033). Callers ask for a stream and get a WebSocket-shaped
@@ -511,7 +512,11 @@ class PoolImpl implements TerminalSocketPool {
     };
   }
 
+  /** Set by createTerminalSocketPool; drops this pool from the socket registry. */
+  unregisterCloser: () => void = () => undefined;
+
   dispose(): void {
+    this.unregisterCloser();
     for (const c of [...this.conns]) c.dispose();
     this.conns = [];
   }
@@ -528,5 +533,7 @@ function defaultMuxUrl(streamUrl: string): string {
 }
 
 export function createTerminalSocketPool(opts: PoolOptions = {}): TerminalSocketPool {
-  return new PoolImpl(opts);
+  const pool = new PoolImpl(opts);
+  pool.unregisterCloser = registerSocketCloser(() => pool.dispose());
+  return pool;
 }
