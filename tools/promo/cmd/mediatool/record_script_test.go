@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,7 +51,8 @@ func runRecordScript(t *testing.T, developerEnv []string) (work, output string) 
 	}
 	script, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "scripts", "record-website-demos.sh"))
 	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), "bash", script, "--out", filepath.Join(work, "out"))
+	cmd := exec.CommandContext(t.Context(), "bash", script, "--out", filepath.Join(work, "out")) //nolint:norawexec // WaitDelay is set below; safeexec would pull telemetry into this tool
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Env = append([]string{
 		"PATH=" + stubs + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"HOME=" + work, "TMPDIR=" + filepath.Join(work, "tmp"), "TMUX_TMPDIR=" + sockets,

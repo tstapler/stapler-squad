@@ -54,7 +54,7 @@ func TestSeedFilesWritesAgentsWithAClaudeStandInThatRefusesPrintMode(t *testing.
 		}
 	}
 	// The server's own headless calls must fail fast instead of blocking on the canned agent.
-	if err := exec.Command(filepath.Join(dir, agentBinDir, "claude"), "-p", "hi").Run(); err == nil {
+	if err := exec.Command(filepath.Join(dir, agentBinDir, "claude"), "-p", "hi").Run(); err == nil { //nolint:norawexec // one-shot Run of a seeded stand-in script that exits at once
 		t.Fatal("claude -p succeeded")
 	}
 }
@@ -70,10 +70,10 @@ func TestSeedFilesAlwaysWritesClaudeAndFailingGHStandIns(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, agentBinDir)
-	if err := exec.Command(filepath.Join(bin, "claude"), "-p", "hi").Run(); err == nil {
+	if err := exec.Command(filepath.Join(bin, "claude"), "-p", "hi").Run(); err == nil { //nolint:norawexec // one-shot Run of a seeded stand-in script that exits at once
 		t.Error("claude -p succeeded")
 	}
-	if err := exec.Command(filepath.Join(bin, "gh"), "auth", "token").Run(); err == nil {
+	if err := exec.Command(filepath.Join(bin, "gh"), "auth", "token").Run(); err == nil { //nolint:norawexec // one-shot Run of a seeded stand-in script that exits at once
 		t.Error("gh succeeded")
 	}
 }
