@@ -83,6 +83,30 @@ func NewHandler(rpIDs []string, origins []string, store *CredentialStore, sessio
 	}, nil
 }
 
+// NewProxyHandler builds a Handler whose only RP IDs are the given trusted
+// proxy hosts, each registered through RegisterOrigin (https://<host>, exact
+// match). It has no LAN RP IDs and no hostname validator, so every other host
+// fails closed.
+func NewProxyHandler(hosts []string, store *CredentialStore, session *SessionManager) (*Handler, error) {
+	if len(hosts) == 0 {
+		return nil, fmt.Errorf("at least one proxy host is required")
+	}
+	h := &Handler{
+		webauthn:      map[string]*webauthn.WebAuthn{},
+		proxyRPIDs:    map[string]struct{}{},
+		negativeCache: newNegativeHostnameCache(),
+		ipLimiter:     newSourceIPLimiter(),
+		store:         store,
+		session:       session,
+	}
+	for _, host := range hosts {
+		if err := h.RegisterOrigin(host, "https://"+host); err != nil {
+			return nil, err
+		}
+	}
+	return h, nil
+}
+
 // webauthnForHost selects the correct WebAuthn instance based on the request Host.
 // It iterates through the configured RPIDs and returns the first one that is a
 // suffix of the request's hostname. This allows a single server to handle

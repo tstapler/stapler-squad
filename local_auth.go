@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
@@ -34,11 +35,56 @@ func sharedAuthSessions(configDir string) *serverauth.SessionManager {
 	return authSessions
 }
 
+// authHost is the part of *server.Server the auth wiring needs: the shared mux,
+// the two host and origin predicates and the auth middleware hook. It exists so
+// wiring tests can supply a mux without building a whole Server.
+type authHost interface {
+	Mux() *http.ServeMux
+	SetupAuth(authMiddleware func(http.Handler) http.Handler, requiresAuth bool)
+	IsTrustedProxyHost(host string) bool
+	IsAllowedOrigin(origin string) bool
+}
+
+// passkeyProxyOn caches the passkey_proxy_enabled decision setupLocalAuth read,
+// so remoteRouteOptions (called later from initRemoteAuth) needs no config
+// plumbing through main.go.
+//
+//nolint:gochecknoglobals // set once at startup by setupLocalAuth, before any route is mounted
+var passkeyProxyOn atomic.Bool
+
+// passkeyProxyEnabled reports the passkey_proxy_enabled flag; nil-safe, off by default.
+func passkeyProxyEnabled(cfg *config.Config) bool {
+	return cfg.GetFeatureFlag(config.FeaturePasskeyProxy)
+}
+
+// trustedProxyHostsFromEnv is the trusted proxy host list main.go hands the
+// server, re-parsed so this seam needs no new Server accessor.
+func trustedProxyHostsFromEnv() []string {
+	valid, _ := server.ParseTrustedProxyHosts(os.Getenv(server.TrustedProxyHostsEnv))
+	return uniqueHosts(valid)
+}
+
+func uniqueHosts(hosts []string) []string {
+	seen := make(map[string]bool, len(hosts))
+	var out []string
+	for _, h := range hosts {
+		if !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
 // setupLocalAuth enforces credentials on the :8543 listener when
 // cfg.RequireLocalAuth is set: passkey session cookie or the local API token as
 // a Bearer, plus the one-time-code login routes used by --open-url. With the
 // flag off it only serves an "auth is off" /auth/status (when withStatusRoute).
-func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool) error {
+//
+// With passkey_proxy_enabled as well, and no remote access (withStatusRoute is
+// true exactly then), it also builds the token-only passkey stack and hands
+// /auth/status and /auth/logout to it, so login_methods can list passkey.
+func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) error {
 	configDir, err := config.GetConfigDir()
 	if err != nil {
 		return fmt.Errorf("local auth: get config dir: %w", err)
@@ -49,6 +95,7 @@ func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool
 	if err != nil {
 		return fmt.Errorf("local auth: %w", err)
 	}
+	passkeyProxyOn.Store(passkeyProxyEnabled(cfg))
 	if !cfg.RequireLocalAuth {
 		if withStatusRoute {
 			// The UI treats a failed status fetch as unknown, not as "auth off", so say it explicitly.
@@ -65,10 +112,58 @@ func setupLocalAuth(srv *server.Server, cfg *config.Config, withStatusRoute bool
 		serverauth.WithLoginAllowedOrigin(srv.IsAllowedOrigin),
 		serverauth.WithLoginMetrics(telemetry.GetMeter()),
 	)
-	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute)
+	proxyPasskeys := withStatusRoute && passkeyProxyOn.Load()
+	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute && !proxyPasskeys)
+	if proxyPasskeys {
+		store, err := serverauth.NewCredentialStore()
+		if err != nil {
+			return fmt.Errorf("local auth: proxy passkeys: %w", err)
+		}
+		if err := setupProxyPasskeys(srv, sessions, store, trustedProxyHostsFromEnv()); err != nil {
+			return fmt.Errorf("local auth: proxy passkeys: %w", err)
+		}
+	}
 	srv.SetupAuth(middleware.Auth(validator), middleware.AuthRequires(validator))
 	log.Info("local listener auth enabled", "token_file", localtoken.Path(configDir))
 	return nil
+}
+
+// setupProxyPasskeys builds the token-only (no remote access) passkey stack: a
+// Handler whose only RP IDs are the trusted proxy hosts, an inert SetupManager
+// (never initialised or watched, so no setup token can exist), no InviteManager,
+// and one RegisterRoutes call that owns /auth/status and /auth/logout. Without
+// any trusted host there is nothing to register passkeys for, so it mounts nothing.
+func setupProxyPasskeys(srv authHost, sessions *serverauth.SessionManager, store *serverauth.CredentialStore, hosts []string) error {
+	if len(hosts) == 0 {
+		log.Warn("passkey_proxy_enabled is on but " + server.TrustedProxyHostsEnv + " lists no valid host; no proxy passkeys")
+		return nil
+	}
+	wa, err := serverauth.NewProxyHandler(hosts, store, sessions)
+	if err != nil {
+		return err
+	}
+	serverauth.RegisterRoutes(srv.Mux(), wa, sessions, store, serverauth.NewSetupManager(), nil, "", "", 0, remoteRouteOptions(srv, true)...)
+	log.Info("passkeys enabled on trusted proxy hosts", "hosts", hosts)
+	return nil
+}
+
+// registerProxyPasskeyOrigins adds the trusted proxy hosts as RP IDs on the
+// remote-access Handler (which already owns the /auth/* routes). It does
+// nothing when the flag is off or remote access is not running. A host that
+// cannot be registered (for example one under a LAN RP ID) is logged and skipped.
+func registerProxyPasskeyOrigins(cfg *config.Config, remote *remoteAccessResult) {
+	if !passkeyProxyEnabled(cfg) || remote == nil || remote.Handler == nil {
+		return
+	}
+	registerProxyOrigins(remote.Handler, trustedProxyHostsFromEnv())
+}
+
+func registerProxyOrigins(wa *serverauth.Handler, hosts []string) {
+	for _, host := range hosts {
+		if err := wa.RegisterOrigin(host, "https://"+host); err != nil {
+			log.Warn("proxy passkey origin not registered", "host", host, "err", err)
+		}
+	}
 }
 
 // listenerOf reports the listener the request chain stamped on the context.
@@ -88,12 +183,15 @@ func listenerOf(r *http.Request) string {
 // remoteRouteOptions are the options for the shared serverauth.RegisterRoutes
 // call. The mux is shared with :8543, so every option here must also be right
 // for requests that are not stamped remote.
-func remoteRouteOptions(srv *server.Server, requireLocalAuth bool) []serverauth.RouteOption {
+func remoteRouteOptions(srv authHost, requireLocalAuth bool) []serverauth.RouteOption {
 	opts := []serverauth.RouteOption{
 		serverauth.RequireLocalAuth(requireLocalAuth),
 		serverauth.WithListener(listenerOf),
 		serverauth.WithTrustedProxyHost(srv.IsTrustedProxyHost),
 		serverauth.WithRouteMetrics(telemetry.GetMeter()),
+	}
+	if passkeyProxyOn.Load() {
+		opts = append(opts, serverauth.SessionOnlyOnProxy(), serverauth.WithRouteAllowedOrigin(srv.IsAllowedOrigin))
 	}
 	if requireLocalAuth {
 		// Only token login shows the hint; passkey-only mode must not leak it.

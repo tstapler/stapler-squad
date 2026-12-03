@@ -1,15 +1,20 @@
 package main
 
 import (
+	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/envtest"
 	"github.com/tstapler/stapler-squad/server"
 	serverauth "github.com/tstapler/stapler-squad/server/auth"
 	"github.com/tstapler/stapler-squad/server/services/access"
@@ -102,4 +107,270 @@ func TestListenerOf_ShouldMapStampedListenerAndNeverGuess_When_RequestUnstamped(
 	assert.Equal(t, serverauth.ListenerRemote, got(access.ListenerRemote))
 	assert.Equal(t, serverauth.ListenerLocal, got(access.ListenerLocal))
 	assert.Equal(t, serverauth.ListenerUnknown, listenerOf(httptest.NewRequest(http.MethodGet, "/", nil)))
+}
+
+// fakeAuthHost stands in for *server.Server: a real mux plus fixed predicates.
+type fakeAuthHost struct {
+	mux     *http.ServeMux
+	trusted map[string]bool
+	authSet bool
+}
+
+func newFakeAuthHost(trusted ...string) *fakeAuthHost {
+	f := &fakeAuthHost{mux: http.NewServeMux(), trusted: map[string]bool{}}
+	for _, h := range trusted {
+		f.trusted[h] = true
+	}
+	return f
+}
+
+func (f *fakeAuthHost) Mux() *http.ServeMux { return f.mux }
+func (f *fakeAuthHost) SetupAuth(func(http.Handler) http.Handler, bool) {
+	f.authSet = true
+}
+func (f *fakeAuthHost) IsTrustedProxyHost(host string) bool {
+	h, _, err := net.SplitHostPort(host)
+	if err != nil {
+		h = host
+	}
+	return f.trusted[strings.ToLower(h)]
+}
+func (f *fakeAuthHost) IsAllowedOrigin(origin string) bool {
+	return origin == "http://localhost:8543" || (strings.HasPrefix(origin, "https://") && f.trusted[strings.TrimPrefix(origin, "https://")])
+}
+
+const proxyHost = "app.example.test"
+
+// setPasskeyProxy sets the cached flag for one non-parallel test and restores it.
+func setPasskeyProxy(t *testing.T, on bool) {
+	t.Helper()
+	prev := passkeyProxyOn.Load()
+	passkeyProxyOn.Store(on)
+	t.Cleanup(func() { passkeyProxyOn.Store(prev) })
+}
+
+type muxReq struct {
+	method, path, host, stamp, origin, bearer string
+	cookies                                   []string
+}
+
+func (r muxReq) serve(mux http.Handler) *httptest.ResponseRecorder {
+	method := r.method
+	if method == "" {
+		method = http.MethodGet
+	}
+	req := httptest.NewRequest(method, r.path, nil)
+	req.Host = r.host
+	if r.origin != "" {
+		req.Header.Set("Origin", r.origin)
+	}
+	if r.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+r.bearer)
+	}
+	for _, c := range r.cookies {
+		req.AddCookie(&http.Cookie{Name: serverauth.AuthCookieName, Value: c})
+	}
+	rec := httptest.NewRecorder()
+	if r.stamp != "" {
+		mux = access.WithRequestRecord(r.stamp, true)(mux)
+	}
+	mux.ServeHTTP(rec, req)
+	return rec
+}
+
+func statusBody(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	require.Equal(t, http.StatusOK, rec.Code)
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	return body
+}
+
+func newTokenOnlyStack(t *testing.T, host *fakeAuthHost, hosts ...string) (*serverauth.SessionManager, *serverauth.CredentialStore) {
+	t.Helper()
+	sessions := serverauth.NewSessionManager("")
+	t.Cleanup(sessions.Close)
+	store, err := serverauth.NewCredentialStoreAt(filepath.Join(t.TempDir(), "passkeys.json"))
+	require.NoError(t, err)
+	login := serverauth.NewLocalLogin(sessions, serverauth.NewLocalValidator(sessions, "tok"))
+	serverauth.RegisterLocalLoginRoutes(host.mux, login, false)
+	require.NoError(t, setupProxyPasskeys(host, sessions, store, hosts))
+	return sessions, store
+}
+
+func TestSetupProxyPasskeys_ShouldOwnStatusAndLogout_When_TokenOnlyTopology(t *testing.T) {
+	setPasskeyProxy(t, true)
+	host := newFakeAuthHost(proxyHost)
+	sessions, _ := newTokenOnlyStack(t, host, proxyHost)
+	t1, err := sessions.CreateAuthSession(serverauth.SessionMethodLocalCode)
+	require.NoError(t, err)
+	other, err := sessions.CreateAuthSession(serverauth.SessionMethodLocalCode)
+	require.NoError(t, err)
+
+	anon := statusBody(t, muxReq{path: "/auth/status", host: proxyHost, stamp: access.ListenerLocal}.serve(host.mux))
+	assert.Equal(t, []any{"local_code", "passkey"}, anon["login_methods"])
+	assert.Equal(t, false, anon["setup_active"], "the SetupManager is inert: no setup token can exist")
+	assert.NotContains(t, anon, "method")
+
+	authed := statusBody(t, muxReq{path: "/auth/status", host: proxyHost, stamp: access.ListenerLocal, cookies: []string{t1}}.serve(host.mux))
+	assert.Equal(t, "local_code", authed["method"])
+	assert.Contains(t, authed, "expires_in_seconds")
+
+	// httpHandlers' logout also revokes the Bearer token; LocalLogin's never does,
+	// so this proves which handler served the request.
+	rec := muxReq{method: http.MethodPost, path: "/auth/logout", host: proxyHost, stamp: access.ListenerLocal, cookies: []string{t1}, bearer: other}.serve(host.mux)
+	require.Equal(t, http.StatusOK, rec.Code)
+	_, live := sessions.SessionInfo(t1)
+	assert.False(t, live)
+	_, live = sessions.SessionInfo(other)
+	assert.False(t, live, "served by httpHandlers.logout (revokes the Bearer)")
+	cookies := rec.Result().Cookies()
+	require.Len(t, cookies, 1)
+	assert.Less(t, cookies[0].MaxAge, 0)
+	assert.Equal(t, http.SameSiteLaxMode, cookies[0].SameSite)
+}
+
+func TestSetupProxyPasskeys_ShouldRegisterRoutesOnce_And_UseOnlyTrustedHosts(t *testing.T) {
+	setPasskeyProxy(t, true)
+	host := newFakeAuthHost(proxyHost)
+	sessions, _ := newTokenOnlyStack(t, host, proxyHost)
+	t1, err := sessions.CreateAuthSession(serverauth.SessionMethodLocalCode)
+	require.NoError(t, err)
+
+	begin := func(h string) *httptest.ResponseRecorder {
+		return muxReq{method: http.MethodPost, path: "/auth/register/begin", host: h, stamp: access.ListenerLocal, origin: "https://" + h, cookies: []string{t1}}.serve(host.mux)
+	}
+	rec := begin(proxyHost)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"id":"`+proxyHost+`"`)
+	assert.NotEqual(t, http.StatusOK, begin("other.example.test").Code, "only trusted hosts are RP IDs")
+	assert.NotEqual(t, http.StatusOK, begin("x."+proxyHost).Code, "no suffix matching for a proxy RP ID")
+
+	_, pattern := host.mux.Handler(httptest.NewRequest(http.MethodPost, "/auth/register/begin", nil))
+	assert.Equal(t, "/auth/register/begin", pattern)
+	assert.Panics(t, func() {
+		_ = setupProxyPasskeys(host, sessions, &serverauth.CredentialStore{}, []string{proxyHost})
+	}, "a second RegisterRoutes on one mux must not happen")
+}
+
+func TestSetupProxyPasskeys_ShouldMountNothing_When_NoTrustedHost(t *testing.T) {
+	setPasskeyProxy(t, true)
+	host := newFakeAuthHost()
+	sessions := serverauth.NewSessionManager("")
+	t.Cleanup(sessions.Close)
+	require.NoError(t, setupProxyPasskeys(host, sessions, &serverauth.CredentialStore{}, nil))
+	rec := muxReq{method: http.MethodPost, path: "/auth/register/begin", host: "localhost:8543"}.serve(host.mux)
+	assert.Equal(t, http.StatusNotFound, rec.Code)
+}
+
+func TestRemoteOnTopology_ShouldKeepSetupTokenBootstrapOnRemoteOnly_When_FlagOn(t *testing.T) {
+	setPasskeyProxy(t, true)
+	host := newFakeAuthHost(proxyHost)
+	sessions := serverauth.NewSessionManager("")
+	t.Cleanup(sessions.Close)
+	store, err := serverauth.NewCredentialStoreAt(filepath.Join(t.TempDir(), "passkeys.json"))
+	require.NoError(t, err)
+	wa, err := serverauth.NewHandler([]string{"onyx.local"}, []string{"https://onyx.local"}, store, sessions, nil)
+	require.NoError(t, err)
+	setup := serverauth.NewSetupManager()
+	tok, err := setup.Init()
+	require.NoError(t, err)
+	serverauth.RegisterRoutes(host.mux, wa, sessions, store, setup, serverauth.NewInviteManager(), "", "", 0, remoteRouteOptions(host, true)...)
+	registerProxyOrigins(wa, []string{proxyHost})
+
+	begin := func(h, stamp string) int {
+		return muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: h, stamp: stamp}.serve(host.mux).Code
+	}
+	assert.Equal(t, http.StatusUnauthorized, begin(proxyHost, access.ListenerLocal))
+	assert.Equal(t, http.StatusUnauthorized, begin(proxyHost, ""), "an unstamped request is treated as local")
+	assert.Equal(t, http.StatusOK, begin("onyx.local", access.ListenerRemote), "the :8444 bootstrap is unchanged")
+	assert.True(t, setup.IsValid(tok), "begin does not consume")
+
+	t1, err := sessions.CreateAuthSession(serverauth.SessionMethodLocalCode)
+	require.NoError(t, err)
+	rec := muxReq{method: http.MethodPost, path: "/auth/register/begin", host: proxyHost, stamp: access.ListenerLocal, origin: "https://" + proxyHost, cookies: []string{t1}}.serve(host.mux)
+	assert.Equal(t, http.StatusOK, rec.Code, "a signed-in session registers on the proxy host")
+	assert.Equal(t, http.StatusForbidden, muxReq{method: http.MethodPost, path: "/auth/register/begin", host: proxyHost, stamp: access.ListenerLocal, origin: "https://evil.example.test", cookies: []string{t1}}.serve(host.mux).Code)
+}
+
+func TestRemoteOnTopology_ShouldBehaveAsMain_When_FlagOff(t *testing.T) {
+	setPasskeyProxy(t, false)
+	host := newFakeAuthHost(proxyHost)
+	sessions := serverauth.NewSessionManager("")
+	t.Cleanup(sessions.Close)
+	store, err := serverauth.NewCredentialStoreAt(filepath.Join(t.TempDir(), "passkeys.json"))
+	require.NoError(t, err)
+	wa, err := serverauth.NewHandler([]string{"onyx.local"}, []string{"https://onyx.local"}, store, sessions, nil)
+	require.NoError(t, err)
+	setup := serverauth.NewSetupManager()
+	tok, err := setup.Init()
+	require.NoError(t, err)
+	serverauth.RegisterRoutes(host.mux, wa, sessions, store, setup, nil, "", "", 0, remoteRouteOptions(host, true)...)
+
+	local := muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: "onyx.local", stamp: access.ListenerLocal}.serve(host.mux)
+	assert.Equal(t, http.StatusOK, local.Code, "setup-token flow still works on both listeners")
+
+	cfg := &config.Config{}
+	registerProxyPasskeyOrigins(cfg, &remoteAccessResult{Handler: wa})
+	proxy := muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: proxyHost, stamp: access.ListenerRemote}.serve(host.mux)
+	assert.GreaterOrEqual(t, proxy.Code, 400, "the proxy host is not a seeded RP ID")
+}
+
+func TestRegisterProxyPasskeyOrigins_ShouldRegisterOncePerHost_When_FlagOnAndSkipWhenNilOrOff(t *testing.T) {
+	t.Setenv(server.TrustedProxyHostsEnv, proxyHost+", "+proxyHost+",second.example.test")
+	sessions := serverauth.NewSessionManager("")
+	t.Cleanup(sessions.Close)
+	newHandler := func() *serverauth.Handler {
+		wa, err := serverauth.NewHandler([]string{"onyx.local"}, []string{"https://onyx.local"}, &serverauth.CredentialStore{}, sessions, nil)
+		require.NoError(t, err)
+		return wa
+	}
+	on := &config.Config{FeatureFlags: map[string]bool{config.FeaturePasskeyProxy: true}}
+
+	off := newHandler()
+	registerProxyPasskeyOrigins(on, nil)
+	registerProxyPasskeyOrigins(on, &remoteAccessResult{})
+	registerProxyPasskeyOrigins(&config.Config{}, &remoteAccessResult{Handler: off})
+	assert.NoError(t, off.RegisterOrigin(proxyHost, "https://"+proxyHost), "flag off, nil remote or nil handler registers nothing")
+
+	wa := newHandler()
+	registerProxyPasskeyOrigins(on, &remoteAccessResult{Handler: wa})
+	assert.ErrorContains(t, wa.RegisterOrigin(proxyHost, "https://"+proxyHost), "already registered")
+	assert.ErrorContains(t, wa.RegisterOrigin("second.example.test", "https://second.example.test"), "already registered")
+	assert.NoError(t, wa.RegisterOrigin("third.example.test", "https://third.example.test"), "only the trusted hosts were registered")
+}
+
+// setupLocalAuth with the real wiring: the flag decides who owns /auth/status.
+func TestSetupLocalAuth_ShouldHandStatusToPasskeyStack_When_FlagOnAndTokenOnly(t *testing.T) {
+	envtest.NewIsolatedStateDir(t)
+	t.Setenv(server.TrustedProxyHostsEnv, proxyHost)
+	setPasskeyProxy(t, false)
+	cfgOn := &config.Config{RequireLocalAuth: true, FeatureFlags: map[string]bool{config.FeaturePasskeyProxy: true}}
+	cfgOff := &config.Config{RequireLocalAuth: true}
+
+	methods := func(cfg *config.Config) any {
+		host := newFakeAuthHost(proxyHost)
+		require.NoError(t, setupLocalAuth(host, cfg, true))
+		assert.True(t, host.authSet)
+		return statusBody(t, muxReq{path: "/auth/status", host: proxyHost, stamp: access.ListenerLocal}.serve(host.mux))["login_methods"]
+	}
+	assert.Equal(t, []any{"local_code"}, methods(cfgOff), "flag off: LocalLogin still owns status")
+	assert.Equal(t, []any{"local_code", "passkey"}, methods(cfgOn))
+}
+
+func TestSetupLocalAuth_ShouldMountNoPasskeyRoutes_When_FlagOnWithoutRequireLocalAuthOrWithRemoteAccess(t *testing.T) {
+	envtest.NewIsolatedStateDir(t)
+	t.Setenv(server.TrustedProxyHostsEnv, proxyHost)
+	setPasskeyProxy(t, false)
+	flag := map[string]bool{config.FeaturePasskeyProxy: true}
+
+	noAuth := newFakeAuthHost(proxyHost)
+	require.NoError(t, setupLocalAuth(noAuth, &config.Config{FeatureFlags: flag}, true))
+	assert.Equal(t, []any{}, statusBody(t, muxReq{path: "/auth/status", host: proxyHost}.serve(noAuth.mux))["login_methods"])
+	assert.Equal(t, http.StatusNotFound, muxReq{method: http.MethodPost, path: "/auth/register/begin", host: proxyHost}.serve(noAuth.mux).Code)
+
+	// Remote access on: main passes withStatusRoute=false and mounts RegisterRoutes itself.
+	remoteOn := newFakeAuthHost(proxyHost)
+	require.NoError(t, setupLocalAuth(remoteOn, &config.Config{RequireLocalAuth: true, FeatureFlags: flag}, false))
+	assert.Equal(t, http.StatusNotFound, muxReq{method: http.MethodPost, path: "/auth/register/begin", host: proxyHost}.serve(remoteOn.mux).Code)
 }

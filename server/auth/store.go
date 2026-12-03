@@ -64,7 +64,11 @@ func NewCredentialStore() (*CredentialStore, error) {
 		return nil, fmt.Errorf("get config dir: %w", err)
 	}
 
-	filePath := filepath.Join(configDir, credentialFileName)
+	return NewCredentialStoreAt(filepath.Join(configDir, credentialFileName))
+}
+
+// NewCredentialStoreAt creates or loads a credential store backed by filePath.
+func NewCredentialStoreAt(filePath string) (*CredentialStore, error) {
 	cs := &CredentialStore{filePath: filePath}
 
 	if err := cs.load(); err != nil && !os.IsNotExist(err) {
