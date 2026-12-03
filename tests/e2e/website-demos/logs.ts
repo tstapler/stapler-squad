@@ -35,7 +35,8 @@ export async function showDemoLogs(page: Page): Promise<void> {
   const now = new Date(process.env.DEMO_REF_TIME ?? Date.now());
   await page.route(LOG_ROUTE, (route) => route.fulfill({ json: logsReply(now) }));
   await page.reload();
-  await expect(page.locator(ROWS).first()).toContainText(DEMO_LOGS[0].message);
+  // By content, not position: the viewer's row order is its own choice.
+  await expect(page.locator(ROWS).filter({ hasText: DEMO_LOGS[0].message })).toBeVisible();
 }
 
 /** Every row on screen is a fixture row, so nothing from the server's log is in the still. */
