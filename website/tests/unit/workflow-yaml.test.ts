@@ -312,6 +312,7 @@ const DEPLOY_ONLY = [
   'Use last-known-good media (scheduled fallback)',
   'Warn when no clips were shipped',
   'Regenerate features.json with the clips',
+  'Install OCR tools',
   'OCR the committed website media',
 ];
 const CI_ONLY_PREFIX = 'Smoke: ';
@@ -832,4 +833,16 @@ test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
     const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
     assert.ok(minWords >= 50, `min-words is ${minWords} in: ${run.trim().split('\n').pop()}`);
   }
+});
+
+test('mediaWorkflows_should_PinOneToolboxCommit_And_NotAptInstallMediaTools_When_YamlParsed', () => {
+  const refs = new Set<string>();
+  for (const name of ['website-ci.yml', 'deploy-website.yml', 'e2e-video.yml']) {
+    const text = readFileSync(path.join(repoRoot, '.github/workflows', name), UTF8);
+    // A PR smoke run must record with the same ffmpeg, tmux and tesseract as the deploy.
+    for (const [, ref] of text.matchAll(/tstapler\/bazel-toolbox\/setup-tools@(\S+)/g)) refs.add(ref);
+    assert.doesNotMatch(text, /apt-get install .*\b(ffmpeg|tesseract-ocr|librsvg2-bin|webp|tmux)\b/, name);
+  }
+  assert.equal(refs.size, 1, `one toolbox commit across the media workflows, got ${[...refs].join(', ')}`);
+  assert.match([...refs][0], /^[0-9a-f]{40}$/);
 });

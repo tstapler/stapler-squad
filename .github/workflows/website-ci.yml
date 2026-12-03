@@ -105,13 +105,17 @@ jobs:
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
-          sudo apt-get install -y ffmpeg librsvg2-bin jq tmux webp
+
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
+      - name: "Smoke: install media tools"
+        uses: tstapler/bazel-toolbox/setup-tools@7f6d25f84a3029eb8efbb61d900d5b6c8e44d4a5 # main
+        with:
+          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
 
       # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
       # replaces a committed image or video is scanned before it can merge.
       - name: "Smoke: OCR the committed website media"
         run: |
-          sudo apt-get install -y tesseract-ocr ffmpeg
           go build -o "$RUNNER_TEMP/termcheck" ./tools/promo/cmd/termcheck
           scripts/ocr-scan-media.sh "$RUNNER_TEMP/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
 

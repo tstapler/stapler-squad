@@ -223,12 +223,17 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('tests/e2e/bun.lock') }}
 
-      - name: Install Playwright, ffmpeg, tesseract and librsvg
+      - name: Install Playwright
         run: |
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
-          sudo apt-get install -y ffmpeg librsvg2-bin jq tmux tesseract-ocr webp
+
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
+      - name: Install media tools
+        uses: tstapler/bazel-toolbox/setup-tools@7f6d25f84a3029eb8efbb61d900d5b6c8e44d4a5 # main
+        with:
+          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
 
       - name: Download server binary and promo tools
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # ratchet:actions/download-artifact@v4
@@ -448,9 +453,13 @@ jobs:
 
       # The committed images and videos under website/public ship in the Pages artifact too; the
       # record job's scans never see them. (website-ci.yml runs the same scan as a Smoke step.)
+      - name: Install OCR tools
+        uses: tstapler/bazel-toolbox/setup-tools@7f6d25f84a3029eb8efbb61d900d5b6c8e44d4a5 # main
+        with:
+          tools: ffmpeg tesseract
+
       - name: OCR the committed website media
         run: |
-          sudo apt-get install -y tesseract-ocr ffmpeg
           scripts/ocr-scan-media.sh "$RUNNER_TEMP/promo-plan/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
 
       - name: Build site
