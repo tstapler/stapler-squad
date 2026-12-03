@@ -146,6 +146,7 @@ async function recordAttempt(browser: Browser, baseURL: string, spec: ClipSpec, 
     durationMs = log.elapsedMs();
   } finally {
     await context.close(); // finalizes the video file
+    await spec.cleanup?.(baseURL);
   }
 
   const missing = missingQuotes(domText, spec.quotes ?? []);

@@ -1,0 +1,43 @@
+---
+title: Save a prompt, run it again
+description: Turn a prompt you repeat into a saved workflow that you run with an input or on a nightly schedule.
+tour:
+  title: Save a prompt, run it again
+  outcome: Run a saved research prompt with a new topic from the page or the omnibar, and schedule a nightly cleanup.
+  clip: reusable-workflows
+  features: ["workflow-detector", "workflow-cron-schedule-input", "workflows-management"]
+  helpDoc: help/use-saved-workflows
+  order: 10
+  category: Organisation
+  audience: Anyone who types the same prompt more than once
+  durationMin: 3
+  steps:
+    - text: Open Workflows and edit Topic Synthesis to see its input template.
+      shot: reusable-workflows-1
+      alt: The edit form of the Topic Synthesis workflow, with an input template that starts with the topic placeholder.
+      caption: Marker 1 shows the input template. The {{input}} placeholder is replaced by the topic you give at run time.
+      narration: The workflow's input template asks for sources, short linked wiki pages and a list of what changed.
+      why: The instructions stay the same and only the topic changes.
+    - text: Press Run on Topic Synthesis and type a topic.
+      shot: reusable-workflows-2
+      alt: The Run Topic Synthesis dialog with a topic about SQLite write-ahead logging typed into the input field.
+      caption: Marker 1 shows the topic typed into the run dialog.
+      narration: A dialog asks for the input before the run starts.
+    - text: Run it. A new session starts in the wiki directory with your topic filled in.
+      shot: reusable-workflows-3
+      alt: The terminal of a Topic Synthesis session showing sample output that lists the wiki pages created or changed.
+      caption: The session lists the pages it created or changed. The output shown is canned sample text.
+      narration: The terminal shows the sample agent searching, writing two linked pages and updating the index.
+      annotated: false
+    - text: Next time, open the omnibar, type @topic-synthesis followed by the topic, and press Enter.
+      shot: reusable-workflows-4
+      alt: The omnibar resolving the topic-synthesis workflow and showing the topic as its argument.
+      caption: Marker 1 shows the resolved workflow and the argument it will receive.
+      narration: The omnibar recognises the workflow name and treats the rest of the line as its input.
+    - text: Edit Nightly Worktree Disk Cleanup to see its schedule. Its prompt removes only clean worktrees whose pull request is merged or closed, and asks for a summary of the rest.
+      shot: reusable-workflows-5
+      alt: The edit form of the nightly cleanup workflow, scheduled daily at 03:00 with scheduled runs enabled and seven sessions kept.
+      caption: Marker 1 shows the daily schedule at 03:00, in the server's time zone.
+      narration: The workflow runs daily at three in the morning and keeps its seven most recent sessions.
+      why: A scheduled run never turns on auto-approval. The workflow form has no such setting; your global or directory session defaults still apply.
+---

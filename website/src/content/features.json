@@ -27,6 +27,13 @@
 		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent once browser passthrough is enabled"
 	},
 	{
+		"heading": "Files Tab",
+		"description": "Browse a session's working directory, open files and search their contents. Read-only by default.",
+		"category": "Visibility",
+		"screenshot": "/shots/files-tab.webp",
+		"alt": "A session's Files tab with a content search listing three matches and the matching file open"
+	},
+	{
 		"heading": "Diff Viewer",
 		"description": "Per-session git diff with VCS context. See exactly what each agent has changed before you approve or merge.",
 		"category": "Visibility",
@@ -35,12 +42,44 @@
 		"tour": "dashboard-lifecycle"
 	},
 	{
+		"heading": "Insights",
+		"description": "See token use and estimated cost across your sessions, with findings that point at wasteful ones.",
+		"category": "Visibility",
+		"screenshot": "/shots/insights.webp",
+		"alt": "The Insights page showing waste findings and totals for cost and tokens",
+		"tour": "insights-cost"
+	},
+	{
 		"heading": "Notifications",
 		"description": "Real-time alerts when agents need you: pending approvals, questions waiting for input, finished tasks and errors.",
 		"category": "Visibility",
 		"screenshot": "/shots/notifications.webp",
 		"alt": "The notifications page listing alerts for agents that need attention, with an unread count",
 		"tour": "attention-notifications"
+	},
+	{
+		"heading": "Omnibar",
+		"description": "Press Ctrl+K or Cmd+K to find a session or start one from a path, URL, alias or saved workflow.",
+		"category": "Organisation",
+		"screenshot": "/shots/omnibar.webp",
+		"alt": "The omnibar searching for pricing, listing three matching sessions above a New Session entry",
+		"tour": "omnibar-start-agent"
+	},
+	{
+		"heading": "Aliases",
+		"description": "Save a directory and program under a name such as @shop, group related names, and start a session by typing @.",
+		"category": "Organisation",
+		"screenshot": "/shots/aliases.webp",
+		"alt": "The Aliases section of Settings listing three aliases with their group, path and program",
+		"tour": "omnibar-start-agent"
+	},
+	{
+		"heading": "Saved Workflows",
+		"description": "Save a prompt with its directory, then run it with an input from the Workflows page or the omnibar, or on a cron schedule.",
+		"category": "Organisation",
+		"screenshot": "/shots/saved-workflows.webp",
+		"alt": "The Workflows page listing saved workflows with their target directories and schedules",
+		"tour": "reusable-workflows"
 	},
 	{
 		"heading": "Instant Search",
@@ -111,10 +150,19 @@
 	},
 	{
 		"heading": "History Search",
-		"description": "Search your past Claude conversations. Filter by date, model and branch, or search the full conversation text.",
+		"description": "Search your past Claude conversations by title or full text, and narrow the list by date.",
 		"category": "History & Debugging",
 		"screenshot": "/shots/history-search.webp",
-		"alt": "The history browser showing results from a search of past Claude conversations"
+		"alt": "The history browser listing past Claude conversations with the details of one entry open",
+		"tour": "pick-up-where-you-left-off"
+	},
+	{
+		"heading": "Resume Past Conversations",
+		"description": "Open a past conversation, read its recent messages, and resume it in a new session.",
+		"category": "History & Debugging",
+		"screenshot": "/shots/resume-conversation.webp",
+		"alt": "The Resume Session dialog for a past conversation, showing the new session name and its directory",
+		"tour": "pick-up-where-you-left-off"
 	},
 	{
 		"heading": "Logs Viewer",

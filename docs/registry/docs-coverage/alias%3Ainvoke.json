@@ -1,5 +1,6 @@
 {
   "id": "alias:invoke",
   "help": "omnibar#aliases-and-workflows",
-  "website": "help/use-aliases"
+  "website": "help/use-aliases",
+  "tour": "omnibar-start-agent"
 }

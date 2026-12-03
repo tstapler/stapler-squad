@@ -14,8 +14,14 @@ const TAGGING_PANEL = '[data-testid="tagging-rules-panel"]';
 const CRON = 'role=textbox[name=/Cron expression/]';
 
 async function openSchedule(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Edit' }).first().click();
+  await page.getByRole('row').filter({ hasText: 'Nightly dependency check' }).getByRole('button', { name: 'Edit' }).click();
   await expect(page.locator(CRON)).toHaveValue('0 3 * * *');
+}
+
+/** With the sidebar open the workflow table's last column is cut off. */
+async function widenTable(page: Page): Promise<void> {
+  const collapse = page.getByTitle('Collapse navigation');
+  if (await collapse.isVisible()) await collapse.click();
 }
 
 async function openTaggingRules(page: Page): Promise<void> {
@@ -40,6 +46,7 @@ export const scene: Scene = {
 
     await page.goto('/workflows');
     await page.locator(WORKFLOWS_TITLE).waitFor();
+    await widenTable(page);
     await caption(page, 'A workflow is a saved session preset you can run again');
     await hold(page, 800);
 
@@ -50,7 +57,7 @@ export const scene: Scene = {
   },
   shots: [
     { name: 'automation-rules-1', route: '/triggers', landmark: TRIGGERS, prepare: openSchedule, proves: visible(CRON), annotations: [{ selector: CRON, n: 1 }] },
-    { name: 'automation-rules-2', route: '/workflows', landmark: WORKFLOWS_TITLE, proves: seen('@review-then-merge', '@nightly-dependency-check') },
+    { name: 'automation-rules-2', route: '/workflows', landmark: WORKFLOWS_TITLE, prepare: widenTable, proves: seen('@review-then-merge', '@nightly-dependency-check') },
     {
       name: 'automation-rules-3',
       route: '/rules',

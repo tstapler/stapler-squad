@@ -66,7 +66,37 @@
 	},
 	"History Search": {
 		"shot": "history-search",
-		"alt": "The history browser showing results from a search of past Claude conversations"
+		"alt": "The history browser listing past Claude conversations with the details of one entry open",
+		"tour": "pick-up-where-you-left-off"
+	},
+	"Resume Past Conversations": {
+		"shot": "resume-conversation",
+		"alt": "The Resume Session dialog for a past conversation, showing the new session name and its directory",
+		"tour": "pick-up-where-you-left-off"
+	},
+	"Omnibar": {
+		"shot": "omnibar",
+		"alt": "The omnibar searching for pricing, listing three matching sessions above a New Session entry",
+		"tour": "omnibar-start-agent"
+	},
+	"Aliases": {
+		"shot": "aliases",
+		"alt": "The Aliases section of Settings listing three aliases with their group, path and program",
+		"tour": "omnibar-start-agent"
+	},
+	"Saved Workflows": {
+		"shot": "saved-workflows",
+		"alt": "The Workflows page listing saved workflows with their target directories and schedules",
+		"tour": "reusable-workflows"
+	},
+	"Insights": {
+		"shot": "insights",
+		"alt": "The Insights page showing waste findings and totals for cost and tokens",
+		"tour": "insights-cost"
+	},
+	"Files Tab": {
+		"shot": "files-tab",
+		"alt": "A session's Files tab with a content search listing three matches and the matching file open"
 	},
 	"Logs Viewer": {
 		"shot": "logs-viewer",

@@ -178,5 +178,6 @@ export async function recordShot(browser: Browser, spec: ShotSpec, ctx: ShotCont
     return await captureShot(page, spec, ctx);
   } finally {
     await context.close();
+    await spec.cleanup?.(ctx.baseURL);
   }
 }

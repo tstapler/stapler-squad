@@ -29,15 +29,45 @@ In the **Browser** tab, click **Inspect**, then click any element. Stapler Squad
 
 ---
 
+## Files Tab
+
+Browse a session's working directory, open files and search their contents. Read-only by default.
+
+---
+
 ## Diff Viewer
 
 Per-session git diff with VCS context. See exactly what each agent has changed before you approve or merge.
 
 ---
 
+## Insights
+
+See token use and estimated cost across your sessions, with findings that point at wasteful ones.
+
+---
+
 ## Notifications
 
 Real-time alerts when agents need you: pending approvals, questions waiting for input, finished tasks and errors.
+
+---
+
+## Omnibar
+
+Press Ctrl+K or Cmd+K to find a session or start one from a path, URL, alias or saved workflow.
+
+---
+
+## Aliases
+
+Save a directory and program under a name such as `@shop`, group related names, and start a session by typing `@`.
+
+---
+
+## Saved Workflows
+
+Save a prompt with its directory, then run it with an input from the Workflows page or the omnibar, or on a cron schedule.
 
 ---
 
@@ -103,7 +133,13 @@ See how approval requests were decided over time: auto-allow and manual-review r
 
 ## History Search
 
-Search your past Claude conversations. Filter by date, model and branch, or search the full conversation text.
+Search your past Claude conversations by title or full text, and narrow the list by date.
+
+---
+
+## Resume Past Conversations
+
+Open a past conversation, read its recent messages, and resume it in a new session.
 
 ---
 

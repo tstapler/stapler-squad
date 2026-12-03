@@ -27,6 +27,13 @@ export function seen(...texts: (string | RegExp)[]): Proof {
   };
 }
 
+/** Like seen, but only inside the open dialog: the page behind it often repeats the text off screen. */
+export function inDialog(...texts: (string | RegExp)[]): Proof {
+  return async (page) => {
+    for (const t of texts) await onScreen(page.getByRole('dialog').getByText(t).filter({ visible: true }), String(t));
+  };
+}
+
 export async function atLeast(target: Locator, min: number, what: string): Promise<void> {
   await expect.poll(() => target.count(), { message: `${what}: fewer than ${min}`, timeout: PROOF_TIMEOUT }).toBeGreaterThanOrEqual(min);
 }
