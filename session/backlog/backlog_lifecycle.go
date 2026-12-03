@@ -191,6 +191,9 @@ type BacklogLifecycleListener struct {
 	// PR number); overridable in tests to avoid real GitHub API calls or
 	// needing a real git remote on disk.
 	prByNumberFinder func(ctx context.Context, repoPath, prURL string, prNumber int) (*github.PRInfo, error)
+	// selfLogin resolves the GitHub login this server is authenticated as on a
+	// host. Tests replace it before the listener is used.
+	selfLogin func(ctx context.Context, host string) (string, error)
 
 	// branchReconcilerMu guards branchReconciler for concurrent Set/get access.
 	branchReconcilerMu sync.RWMutex
@@ -910,6 +913,7 @@ func newListenerBase(storage *session.Storage, pipelineEngine pipeline.PipelineE
 		branchReconciler:        git.MergeMainIntoWorktree,
 		orphanedPRFinder:        defaultOrphanedPRFinder,
 		prByNumberFinder:        defaultPRByNumberFinder,
+		selfLogin:               github.GetCurrentUserLogin,
 		dashboardBaseURLFn:      func() string { return "" },
 	}
 	l.runner = reviewgate.NewReviewGateRunner(storage, l.getAutoReopener, l.getNotifier, l.getSessionCreator, pipelineEngine)

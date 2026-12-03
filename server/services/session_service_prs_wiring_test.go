@@ -63,6 +63,7 @@ func TestSessionService_should_WirePRCreationService_When_Constructed(t *testing
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "change.txt"), []byte("data"), 0o600))
 	svctest.RunGit(t, dir, "add", ".")
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "a change")
+	svctest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/acme/app.git")
 	inst := instance.NewWithData(fields.Data{Title: "pr-wiring", UUID: uuid.NewString()})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(dir, dir, "pr-wiring", "feature/wiring", ""))
 	svctest.AddInstanceToPoller(fix.poller, inst)
@@ -81,7 +82,7 @@ func TestSessionService_should_WirePRCreationService_When_Constructed(t *testing
 	fix.svc.SetHeadlessClient(prWiringClient("from the client"))
 	assert.Equal(t, "from the client", draftBody())
 
-	item, err := fix.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "linked", Status: string(domain.BacklogStatusReview)})
+	item, err := fix.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "linked", Status: string(domain.BacklogStatusReview), RepoPath: dir})
 	require.NoError(t, err)
 	_, err = fix.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: inst.UUID, SessionRole: instance.SessionRoleWork})
 	require.NoError(t, err)

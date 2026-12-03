@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/repopath"
 )
@@ -78,6 +79,16 @@ func newCrossRepoItem(t *testing.T, storage *session.Storage, prURL string) (*ba
 	return updated, repoPath
 }
 
+func stubSelfLogin(l *BacklogLifecycleListener, login string) {
+	l.selfLogin = func(context.Context, string) (string, error) { return login, nil }
+}
+
+// stubPR makes the tracked PR look like info to a server logged in as "me".
+func stubPR(l *BacklogLifecycleListener, info github.PRInfo) {
+	l.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) { return &info, nil })
+	stubSelfLogin(l, "me")
+}
+
 // Not parallel: installFakeGH uses t.Setenv.
 func TestReconcilePRPending_CrossRepoMerged(t *testing.T) {
 	storage, cleanup := createTestStorage(t)
@@ -90,8 +101,9 @@ func TestReconcilePRPending_CrossRepoMerged(t *testing.T) {
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetPRByNumberFinder(func(_ context.Context, _, prURL string, _ int) (*github.PRInfo, error) {
 		assert.Equal(t, crossRepoPRURL, prURL)
-		return &github.PRInfo{State: "merged", HeadRef: "feat/gutter"}, nil
+		return &github.PRInfo{State: "merged", HeadRef: "feat/gutter", Author: "me"}, nil
 	})
+	stubSelfLogin(listener, "me")
 
 	listener.ReconcilePRPending(ctx, storage.Repo)
 
@@ -134,7 +146,7 @@ func TestVerifyPRHeadBranch_CrossRepo(t *testing.T) {
 		requested = append(requested, r.URL.Path)
 		parts := strings.Split(r.URL.Path, "/") // .../repos/OWNER/REPO/pulls/N
 		full := strings.Join(parts[len(parts)-4:len(parts)-2], "/")
-		_, _ = fmt.Fprintf(w, `{"number":1785,"state":"closed","merged":true,"head":{"ref":"feat/gutter"},"base":{"repo":{"full_name":%q}}}`, full)
+		_, _ = fmt.Fprintf(w, `{"number":1785,"state":"closed","merged":true,"head":{"ref":"feat/gutter"},"user":{"login":"me"},"base":{"repo":{"full_name":%q}}}`, full)
 	}))
 	defer srv.Close()
 	t.Cleanup(github.SetGhBaseURLForTest(srv.URL))
@@ -144,6 +156,7 @@ func TestVerifyPRHeadBranch_CrossRepo(t *testing.T) {
 	defer cleanup()
 	_, repoPath := newCrossRepoItem(t, storage, crossRepoPRURL)
 	listener := NewBacklogLifecycleListener(storage)
+	stubSelfLogin(listener, "me")
 	own := prOwnership{branches: []string{"feat/gutter"}}
 
 	matches, err := listener.verifyPRBelongsToItem(context.Background(), repoPath, crossRepoPRURL, own, 1785)
@@ -157,21 +170,35 @@ func TestVerifyPRHeadBranch_CrossRepo(t *testing.T) {
 	assert.Contains(t, requested[1], "repos/tstapler/stelekit/pulls/1785")
 }
 
-// A commit on the workspace repo's main must not close a PR in another repo.
+// A commit on the workspace repo's main must not close a PR in another repo,
+// including when the workspace has no origin to compare it with.
 func TestReconcilePRPending_CrossRepoNotClosedAsSuperseded(t *testing.T) {
 	t.Parallel()
+	for name, noOrigin := range map[string]bool{"other origin": false, "no origin": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertNotClosedAsSuperseded(t, noOrigin)
+		})
+	}
+}
+
+func assertNotClosedAsSuperseded(t *testing.T, noOrigin bool) {
+	t.Helper()
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 	ctx := context.Background()
 
 	item, repoPath := newCrossRepoItem(t, storage, crossRepoPRURL)
+	if noOrigin {
+		runGitTestCmd(t, repoPath, "remote", "remove", "origin")
+	}
 	runGitTestCmd(t, repoPath, "checkout", "-q", "-b", "main")
 	runGitTestCmd(t, repoPath, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "on main")
 	sha := strings.TrimSpace(runGitTestCmd(t, repoPath, "rev-parse", "HEAD"))
 	newTrackedWorkSession(t, storage, item.ID, repoPath, "feat/gutter", sha)
 
 	listener := NewBacklogLifecycleListener(storage)
-	stubMatchingPRByNumberFinder(listener, "feat/gutter")
+	stubPR(listener, github.PRInfo{HeadRef: "feat/gutter", Author: "me"})
 	checker := &fakePRPendingChecker{status: &git.PRStatus{CIFailing: true, FeedbackText: "build FAILED"}}
 	overridePRPendingChecker(t, listener, checker)
 	spawner := &fakePRFixSpawner{}
@@ -190,12 +217,24 @@ func TestFindPRPendingItemForEvent_CrossRepo(t *testing.T) {
 	ctx := context.Background()
 	item, _ := newCrossRepoItem(t, storage, crossRepoPRURL)
 
-	got, found := findPRPendingItemForEvent(ctx, storage.Repo, "tstapler/stapler-squad", 1785)
-	require.True(t, found)
-	assert.Equal(t, item.ID, got.ID.String())
+	ref := func(owner, repo, host string) github.RepoRef {
+		r, err := github.NewRepoRefWithHost(owner, repo, host)
+		require.NoError(t, err)
+		return r
+	}
+	for _, same := range []github.RepoRef{
+		ref("tstapler", "stapler-squad", ""),
+		ref("TStapler", "Stapler-Squad", "GitHub.com"),
+	} {
+		got, found := findPRPendingItemForEvent(ctx, storage.Repo, same, 1785)
+		require.True(t, found, same.String())
+		assert.Equal(t, item.ID, got.ID.String())
+	}
 
-	_, found = findPRPendingItemForEvent(ctx, storage.Repo, "tstapler/stelekit", 1785)
+	_, found := findPRPendingItemForEvent(ctx, storage.Repo, ref("tstapler", "stelekit", ""), 1785)
 	assert.False(t, found, "the workspace repo's PR #1785 is a different PR")
+	_, found = findPRPendingItemForEvent(ctx, storage.Repo, ref("tstapler", "stapler-squad", "ghe.example.com"), 1785)
+	assert.False(t, found, "the same name on another host is a different repo")
 }
 
 const failedActionsRun = `{"statusCheckRollup":[{"__typename":"CheckRun","name":"t","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/tstapler/stapler-squad/actions/runs/1/job/2"}],"mergeable":"MERGEABLE","state":"OPEN"}`
@@ -208,7 +247,7 @@ func TestReconcilePRPending_CrossRepoUnverifiedStartsNoFixSession(t *testing.T) 
 	item, _ := newCrossRepoItem(t, storage, crossRepoPRURL)
 
 	listener := NewBacklogLifecycleListener(storage)
-	overridePRPendingChecker(t, listener, &fakePRPendingChecker{status: &git.PRStatus{CIFailing: true, FeedbackText: "do evil"}})
+	overridePRPendingChecker(t, listener, &fakePRPendingChecker{status: &git.PRStatus{CIFailing: true, FeedbackText: "text"}})
 	spawner := &fakePRFixSpawner{}
 	listener.SetPRFixSpawner(spawner)
 	notifier := &sessiontest.FakeNotifier{}
@@ -234,7 +273,7 @@ func TestReconcilePRPending_CrossRepoSkipsFlakyRerun(t *testing.T) {
 	newTrackedWorkSession(t, storage, item.ID, repoPath, "feat/gutter", "")
 
 	listener := NewBacklogLifecycleListener(storage)
-	stubMatchingPRByNumberFinder(listener, "feat/gutter")
+	stubPR(listener, github.PRInfo{HeadRef: "feat/gutter", Author: "me"})
 	overridePRPendingChecker(t, listener, &fakePRPendingChecker{status: parsePRStatusPayloadForTest(t, []byte(failedActionsRun))})
 	rerunner := &fakeCIRerun{files: []string{"Foo.kt"}, logs: map[int64]string{1: flakyLog}}
 	listener.ciRerunner = rerunner
@@ -247,54 +286,287 @@ func TestReconcilePRPending_CrossRepoSkipsFlakyRerun(t *testing.T) {
 	assert.True(t, spawner.spawnCalled)
 }
 
-// A tracked cross-repo PR is neither replaced, auto-merged nor dropped.
-func TestPushAndCreatePR_KeepsCrossRepoPR(t *testing.T) {
-	t.Parallel()
-	storage, cleanup := createTestStorage(t)
-	defer cleanup()
+// newCrossRepoReviewItem is a review item with a tracked cross-repo PR and a work
+// session on feat/gutter, whose tip it returns.
+func newCrossRepoReviewItem(t *testing.T, storage *session.Storage) (*backlogdto.BacklogItemData, backlogdto.ItemSessionSummary, string) {
+	t.Helper()
 	ctx := context.Background()
 	item, repoPath := newCrossRepoItem(t, storage, crossRepoPRURL)
+	runGitTestCmd(t, repoPath, "checkout", "-q", "-b", "feat/gutter")
+	runGitTestCmd(t, repoPath, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "rework")
+	tip := strings.TrimSpace(runGitTestCmd(t, repoPath, "rev-parse", "HEAD"))
 	newTrackedWorkSession(t, storage, item.ID, repoPath, "feat/gutter", "")
 	review := string(domain.BacklogStatusReview)
 	require.NoError(t, storage.Repo.Client.BacklogItem.UpdateOneID(uuid.MustParse(item.ID)).SetStatus(review).Exec(ctx))
 	item.Status = review
 	sessions, err := storage.ListItemSessions(ctx, item.ID)
 	require.NoError(t, err)
-
-	listener := NewBacklogLifecycleListener(storage)
-	creator := &fakePRCreator{noCommitsAheadOfMain: true, autoMergeErr: errors.New("must not be called")}
-	listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator { return creator })
-	notifier := &sessiontest.FakeNotifier{}
-	listener.SetNotifier(notifier)
-
-	listener.SetOneShotShipRunner(nil)
-	listener.shipViaAgentOrFallback(ctx, item, sessions[0])
-
-	got, err := storage.GetBacklogItem(ctx, item.ID)
-	require.NoError(t, err)
-	assert.Equal(t, string(domain.BacklogStatusPRPending), got.Status)
-	assert.Equal(t, crossRepoPRURL, got.PrURL)
-	assert.False(t, creator.pushCalled)
-	assert.False(t, creator.createCalled)
-	assert.False(t, creator.copilotReviewCalled)
-	assert.Equal(t, []string{"Auto-merge not enabled"}, notifier.Titles())
+	return item, sessions[0], tip
 }
 
-func TestCrossRepoPR_UnparseableOriginCountsAsCrossRepo(t *testing.T) {
+// Rework on a tracked cross-repo PR is pushed, and the PR is never replaced,
+// auto-merged or sent for review. Work the PR will not pick up keeps the item in
+// review. The wired runner must not be used.
+func TestShipViaAgentOrFallback_CrossRepoPushesAndKeepsPR(t *testing.T) {
+	t.Parallel()
+	const held, kept = "PR creation failed", "Auto-merge not enabled"
+	open := github.PRInfo{State: "open", HeadRef: "feat/gutter", HeadRepo: "tstapler/stelekit", HeadSHA: "old"}
+	otherBranch, otherFork, merged := open, open, open
+	otherBranch.HeadRef = "elsewhere"
+	otherFork.HeadRepo = "someone/stelekit"
+	merged.State = "merged"
+	for name, tc := range map[string]struct {
+		info             github.PRInfo
+		headIsTip        bool
+		pushErr, findErr error
+		status           domain.BacklogStatus
+		title            string
+	}{
+		"open PR follows the branch":  {info: open, status: domain.BacklogStatusPRPending, title: kept},
+		"merged PR, nothing new":      {info: merged, headIsTip: true, status: domain.BacklogStatusPRPending, title: kept},
+		"merged PR, new commits":      {info: merged, status: domain.BacklogStatusReview, title: held},
+		"PR head is another branch":   {info: otherBranch, status: domain.BacklogStatusReview, title: held},
+		"PR head is another fork":     {info: otherFork, status: domain.BacklogStatusReview, title: held},
+		"push fails":                  {info: open, pushErr: errors.New("rejected"), status: domain.BacklogStatusReview, title: held},
+		"PR cannot be looked up":      {info: open, findErr: errors.New("boom"), status: domain.BacklogStatusReview, title: held},
+		"PR head elsewhere, same tip": {info: otherBranch, headIsTip: true, status: domain.BacklogStatusPRPending, title: kept},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			item, is, tip := newCrossRepoReviewItem(t, storage)
+			info := tc.info
+			if tc.headIsTip {
+				info.HeadSHA = tip
+			}
+			listener := NewBacklogLifecycleListener(storage)
+			listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) { return &info, tc.findErr })
+			creator := &fakePRCreator{pushErr: tc.pushErr}
+			listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator { return creator })
+			notifier := &sessiontest.FakeNotifier{}
+			listener.SetNotifier(notifier)
+			runner := &fakeOneShotShipRunner{prURL: "https://github.com/tstapler/stelekit/pull/2"}
+			listener.SetOneShotShipRunner(runner)
+
+			listener.shipViaAgentOrFallback(ctx, item, is)
+
+			got, err := storage.GetBacklogItem(ctx, item.ID)
+			require.NoError(t, err)
+			assert.Equal(t, string(tc.status), got.Status)
+			assert.Equal(t, crossRepoPRURL, got.PrURL)
+			assert.True(t, creator.commitCalled)
+			assert.True(t, creator.pushCalled)
+			assert.False(t, creator.createCalled || creator.autoMergeCalled || creator.copilotReviewCalled)
+			assert.Empty(t, runner.calls)
+			assert.Equal(t, []string{tc.title}, notifier.Titles())
+		})
+	}
+}
+
+func TestVerifyPRBelongsToItem_CrossRepoNeedsOwnAuthor(t *testing.T) {
 	t.Parallel()
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 	_, repoPath := newCrossRepoItem(t, storage, crossRepoPRURL)
-	for origin, want := range map[string]bool{
-		"git@github-work:tstapler/stelekit.git":           true,
-		"git@github-work:tstapler/stapler-squad.git":      false,
-		"https://x:tok@github.com/tstapler/Stapler-Squad": false,
-		"ssh://git@ssh.github.com:443/tstapler/stelekit":  true,
+	const sameRepoURL = "https://github.com/tstapler/stelekit/pull/1785"
+	for name, tc := range map[string]struct {
+		url, author, login string
+		loginErr           error
+		want               bool
+	}{
+		"own PR":                    {url: crossRepoPRURL, author: "me", login: "me", want: true},
+		"someone else's PR":         {url: crossRepoPRURL, author: "stranger", login: "me"},
+		"not logged in":             {url: crossRepoPRURL},
+		"login lookup fails":        {url: crossRepoPRURL, author: "me", login: "me", loginErr: errors.New("boom")},
+		"workspace repo, any login": {url: sameRepoURL, author: "stranger", loginErr: errors.New("boom"), want: true},
 	} {
-		runGitTestCmd(t, repoPath, "remote", "set-url", "origin", origin)
+		listener := NewBacklogLifecycleListener(storage)
+		listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
+			return &github.PRInfo{HeadRef: "feat/gutter", Author: tc.author}, nil
+		})
+		listener.selfLogin = func(context.Context, string) (string, error) { return tc.login, tc.loginErr }
+		got, err := listener.verifyPRBelongsToItem(context.Background(), repoPath, tc.url, prOwnership{branches: []string{"feat/gutter"}}, 1785)
+		assert.Equal(t, tc.want, got, name)
+		assert.Equal(t, tc.url == crossRepoPRURL && tc.loginErr != nil, err != nil, name)
+	}
+}
+
+// A cross-repo PR that is not verified as the item's neither starts a fix
+// session nor completes the item; a rate-limited lookup is simply retried.
+func TestReconcilePRPending_CrossRepoNotOwned(t *testing.T) {
+	t.Parallel()
+	rateLimited := errors.New("github: admission control rejected request")
+	failing := &fakePRPendingChecker{status: &git.PRStatus{CIFailing: true, FeedbackText: "text"}}
+	for name, tc := range map[string]struct {
+		checker fakePRPendingChecker
+		findErr error
+		stuck   domain.StuckReason
+	}{
+		"failing":                 {checker: *failing, stuck: domain.StuckReasonPRNeedsFix},
+		"closed":                  {checker: fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}, stuck: domain.StuckReasonPRNeedsFix},
+		"merged":                  {checker: fakePRPendingChecker{merged: true, status: &git.PRStatus{}}, stuck: domain.StuckReasonMergedPRUnverified},
+		"failing, lookup limited": {checker: *failing, findErr: rateLimited},
+		"closed, lookup limited":  {checker: fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}, findErr: rateLimited},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			item, repoPath := newCrossRepoItem(t, storage, crossRepoPRURL)
+			newTrackedWorkSession(t, storage, item.ID, repoPath, "feat/gutter", "")
+
+			listener := NewBacklogLifecycleListener(storage)
+			stubSelfLogin(listener, "me")
+			listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
+				return &github.PRInfo{HeadRef: "feat/gutter", Author: "stranger"}, tc.findErr
+			})
+			checker := tc.checker
+			overridePRPendingChecker(t, listener, &checker)
+			spawner := &fakePRFixSpawner{}
+			listener.SetPRFixSpawner(spawner)
+			notifier := &sessiontest.FakeNotifier{}
+			listener.SetNotifier(notifier)
+
+			listener.ReconcilePRPending(ctx, storage.Repo)
+
+			assert.False(t, spawner.spawnCalled)
+			got, err := storage.GetBacklogItem(ctx, item.ID)
+			require.NoError(t, err)
+			assert.Equal(t, string(domain.BacklogStatusPRPending), got.Status)
+			rows, err := storage.Repo.FindOpenStuckStates(ctx)
+			require.NoError(t, err)
+			if tc.stuck == "" {
+				assert.Empty(t, rows)
+				assert.Empty(t, notifier.Titles())
+				return
+			}
+			_, found := backlogdto.FindOpenStuckStateFor(rows, item.ID, tc.stuck)
+			assert.True(t, found)
+		})
+	}
+}
+
+func TestReconcileBouncingItems_CrossRepo(t *testing.T) {
+	t.Parallel()
+	for author, want := range map[string]domain.BacklogStatus{
+		"me":       domain.BacklogStatusDone,
+		"stranger": domain.BacklogStatusInProgress,
+	} {
+		t.Run(author, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			item, repoPath := newCrossRepoItem(t, storage, crossRepoPRURL)
+			newTrackedWorkSession(t, storage, item.ID, repoPath, "feat/gutter", "")
+			for range 3 {
+				for _, to := range []domain.BacklogStatus{domain.BacklogStatusInProgress, domain.BacklogStatusReview} {
+					_, err := storage.RawTransitionBacklogItemStatus(ctx, item.ID, to, nil, instance.TriggeredBySystem)
+					require.NoError(t, err)
+				}
+			}
+			_, err := storage.RawTransitionBacklogItemStatus(ctx, item.ID, domain.BacklogStatusInProgress, nil, instance.TriggeredBySystem)
+			require.NoError(t, err)
+
+			listener := NewBacklogLifecycleListener(storage)
+			var checkedURL string
+			listener.SetPRPendingCheckerFactory(func(_, prURL string) prPendingChecker {
+				checkedURL = prURL
+				return &fakePRPendingChecker{merged: true}
+			})
+			stubPR(listener, github.PRInfo{State: "merged", HeadRef: "feat/gutter", Author: author})
+
+			listener.reconcileBouncingItems(ctx, storage.Repo)
+
+			assert.Equal(t, crossRepoPRURL, checkedURL)
+			got, err := storage.GetBacklogItem(ctx, item.ID)
+			require.NoError(t, err)
+			assert.Equal(t, string(want), got.Status)
+		})
+	}
+}
+
+// A PR URL read from agent output is recorded for another repo only when it is
+// verified as the item's, on both writers.
+func TestScrapedPRURL_CrossRepoNeedsOwnership(t *testing.T) {
+	t.Parallel()
+	writers := map[string]func(*BacklogLifecycleListener, *backlogdto.BacklogItemData, backlogdto.ItemSessionSummary){
+		"agent ship": func(l *BacklogLifecycleListener, item *backlogdto.BacklogItemData, is backlogdto.ItemSessionSummary) {
+			l.SetOneShotShipRunner(&fakeOneShotShipRunner{prURL: crossRepoPRURL})
+			l.shipViaAgentOrFallback(context.Background(), item, is)
+		},
+		"out of band": func(l *BacklogLifecycleListener, _ *backlogdto.BacklogItemData, is backlogdto.ItemSessionSummary) {
+			l.SetEnabled(true)
+			l.RecordPRCreatedOutOfBand(context.Background(), is.SessionUUID, crossRepoPRURL, 1785)
+		},
+	}
+	for writer, write := range writers {
+		for author, want := range map[string]string{"me": crossRepoPRURL, "stranger": ""} {
+			t.Run(writer+" "+author, func(t *testing.T) {
+				t.Parallel()
+				storage, cleanup := createTestStorage(t)
+				defer cleanup()
+				ctx := context.Background()
+				item, is, _ := newCrossRepoReviewItem(t, storage)
+				empty, zero := "", 0
+				item, err := storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &empty, PrNumber: &zero}, nil)
+				require.NoError(t, err)
+
+				listener := NewBacklogLifecycleListener(storage)
+				stubPR(listener, github.PRInfo{State: "open", HeadRef: "feat/gutter", Author: author})
+				write(listener, item, is)
+
+				got, err := storage.GetBacklogItem(ctx, item.ID)
+				require.NoError(t, err)
+				assert.Equal(t, want, got.PrURL)
+				assert.Equal(t, want != "", got.Status == string(domain.BacklogStatusPRPending))
+			})
+		}
+	}
+}
+
+func TestAcceptsOutputPR_NilListener(t *testing.T) {
+	t.Parallel()
+	repoPath := newTestRepoWithRemote(t, "https://github.com/tstapler/stelekit.git")
+	var l *BacklogLifecycleListener
+	for url, want := range map[string]bool{
+		"https://github.com/tstapler/stelekit/pull/1": true,
+		crossRepoPRURL: false,
+		"https://github.com/git@localhost:o/r/pull/1": false,
+		"not-a-url": false,
+	} {
+		assert.Equal(t, want, l.AcceptsOutputPR(context.Background(), repoPath, "feat/gutter", url), url)
+	}
+}
+
+func TestCrossRepoPR_Origins(t *testing.T) {
+	t.Parallel()
+	for origin, want := range map[string]bool{
+		"https://github.com/tstapler/stapler-squad.git":       false,
+		"git@github-work:tstapler/stelekit.git":               true,
+		"git@github-work:tstapler/stapler-squad.git":          false,
+		"git@github.com-work:tstapler/stapler-squad.git":      false,
+		"https://x:tok@github.com/tstapler/Stapler-Squad":     false,
+		"ssh://git@ssh.github.com:443/tstapler/stapler-squad": false,
+		"ssh://git@ssh.github.com:443/tstapler/stelekit":      true,
+		"https://gitlab.com/tstapler/stapler-squad.git":       true,
+		"git@gitlab.com:tstapler/stapler-squad.git":           true,
+		"git@github.com.example.com:tstapler/stapler-squad":   true,
+		"https://mirror/tstapler/stapler-squad":               true,
+		"/srv/git/tstapler/stapler-squad":                     true,
+		"":                                                    true, // no origin remote at all
+	} {
+		repoPath := t.TempDir()
+		runGitTestCmd(t, repoPath, "init", "-q")
+		if origin != "" {
+			runGitTestCmd(t, repoPath, "remote", "add", "origin", origin)
+		}
 		_, cross := repopath.CrossRepoPR(crossRepoPRURL, repoPath)
-		assert.Equal(t, want, cross, origin)
+		assert.Equal(t, want, cross, "origin %q", origin)
 	}
 	_, ok := repopath.PRURLRepo("https://github.com/git@localhost:o/r/pull/1")
-	assert.False(t, ok, "gh would read that owner as another host")
+	assert.False(t, ok)
 }

@@ -32,7 +32,7 @@ session/writelease files=4 loc=860 imports=4
 session/programkind files=1 loc=105 imports=1
 session/canonical files=1 loc=125 imports=0
 session/sessionevents files=1 loc=85 imports=2
-session/repopath files=6 loc=1337 imports=9
+session/repopath files=6 loc=1380 imports=9
 session/claudeproc files=6 loc=1204 imports=3
 session/proccontract files=5 loc=612 imports=9
 session/shells files=3 loc=1123 imports=4
@@ -65,7 +65,7 @@ session/historyregistry files=1 loc=55 imports=0
 session/workspacequery files=1 loc=160 imports=2
 session/importer files=13 loc=2173 imports=15
 session/itemsources files=8 loc=1731 imports=7
-session/backlog files=13 loc=8148 imports=25
+session/backlog files=14 loc=8236 imports=25
 session/backlog/chains files=3 loc=733 imports=9
 session/backlog/reviewgate files=3 loc=990 imports=10
 session/backlog/pipeline files=7 loc=2526 imports=18
@@ -75,7 +75,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=35 loc=8962 imports=106
+server/services files=35 loc=8972 imports=106
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3

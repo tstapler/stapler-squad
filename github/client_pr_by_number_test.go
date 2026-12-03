@@ -156,6 +156,24 @@ func TestGetPRByNumber_should_ReturnError_When_RepoFullNameMismatch(t *testing.T
 	}
 }
 
+// Not parallel: overrides the process-wide base URL and token.
+func TestGetPRByNumber_should_IgnoreCaseAndReportHeadRepo_When_FullNameSpellingDiffers(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"number":326,"state":"open","head":{"ref":"x","repo":{"full_name":"fork/stapler-squad"}},"base":{"repo":{"full_name":"TStapler/Stapler-Squad"}}}`))
+	}))
+	defer ts.Close()
+	defer resetGhBaseURLForTest(ts)()
+	t.Setenv("GITHUB_TOKEN", "fake-token")
+
+	info, err := GetPRByNumber(context.Background(), tstaplerSquadRef(), 326)
+	if err != nil {
+		t.Fatalf("GetPRByNumber returned error: %v", err)
+	}
+	if info.HeadRepo != "fork/stapler-squad" {
+		t.Errorf("HeadRepo = %q, want %q", info.HeadRepo, "fork/stapler-squad")
+	}
+}
+
 // stubGHAuthForTest bypasses CheckGHAuth's real network call by pre-seeding
 // its process-wide result cache with a cached success, and restores the
 // prior cached value (if any) when the test ends — GetPRInfoCtx calls

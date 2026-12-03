@@ -1129,7 +1129,7 @@ func newPRPendingTestItem(t *testing.T, storage *session.Storage, prNumber int) 
 		AcceptanceCriteria: `[]`,
 		Priority:           1,
 		Status:             string(domain.BacklogStatusPRPending),
-		RepoPath:           "/tmp/fake-repo",
+		RepoPath:           newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 
@@ -2177,6 +2177,7 @@ func TestReconcilePRPending_ClosedPR_ClosesAsSupersededInsteadOfReopening_When_L
 	runGitTestCmd(t, dir, "add", "shipped.txt")
 	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
 	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Closed-PR superseded test item",
@@ -2240,6 +2241,7 @@ func TestReconcilePRPending_ClosesSupersededPR_When_LastCommitAlreadyOnMain(t *t
 	runGitTestCmd(t, dir, "add", "shipped.txt")
 	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
 	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Superseded PR test item",
@@ -2310,6 +2312,7 @@ func TestReconcilePRPending_SpawnsFixSession_When_LastCommitNotOnMain(t *testing
 	runGitTestCmd(t, dir, "commit", "-m", "feature work, not yet on main")
 	featureSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
 	runGitTestCmd(t, dir, "checkout", "main")
+	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Genuinely broken PR test item",
@@ -2363,6 +2366,8 @@ type fakePRCreator struct {
 	createNumber        int
 	autoMergeErr        error
 	copilotReviewErr    error
+	commitCalled        bool
+	autoMergeCalled     bool
 	pushCalled          bool
 	createCalled        bool
 	copilotReviewCalled bool
@@ -2378,7 +2383,10 @@ type fakePRCreator struct {
 	hasCommitsAheadOfMainErr error
 }
 
-func (f *fakePRCreator) CommitChanges(commitMessage string) error { return nil }
+func (f *fakePRCreator) CommitChanges(commitMessage string) error {
+	f.commitCalled = true
+	return nil
+}
 
 func (f *fakePRCreator) PushBranch() error {
 	f.pushCalled = true
@@ -2392,6 +2400,7 @@ func (f *fakePRCreator) CreatePR(opts git.PRCreateOptions) (string, int, error) 
 }
 
 func (f *fakePRCreator) EnablePRAutoMerge(ctx context.Context, prNumber int) error {
+	f.autoMergeCalled = true
 	return f.autoMergeErr
 }
 
@@ -2443,7 +2452,7 @@ func newPushAndCreatePRTestFixture(t *testing.T, storage *session.Storage) (*bac
 		AcceptanceCriteria: `[]`,
 		Priority:           1,
 		Status:             string(domain.BacklogStatusReview),
-		RepoPath:           "/tmp/fake-repo",
+		RepoPath:           newRepoOf(t, "tstapler/stapler-squad"),
 	})
 	require.NoError(t, err)
 
@@ -2829,7 +2838,7 @@ func TestPushAndCreatePR_ReusesExistingPR_WhenAlreadySet(t *testing.T) {
 	defer cleanup()
 
 	item, is := newPushAndCreatePRTestFixture(t, storage)
-	existingURL := "https://github.com/TylerStaplerAtFanatics/stapler-squad/pull/999"
+	existingURL := "https://github.com/tstapler/stapler-squad/pull/999"
 	existingNum := 999
 	updated, err := storage.UpdateBacklogItem(context.Background(), item.ID, backlogdto.BacklogItemUpdate{
 		PrURL:    &existingURL,
@@ -3322,7 +3331,7 @@ func newHandleReviewSessionExitedFixture(t *testing.T, storage *session.Storage,
 		AcceptanceCriteria: `[]`,
 		Priority:           1,
 		Status:             string(domain.BacklogStatusReview),
-		RepoPath:           "/tmp/fake-repo",
+		RepoPath:           newRepoOf(t, "tstapler/stapler-squad"),
 	})
 	require.NoError(t, err)
 
@@ -4346,6 +4355,7 @@ func setupShipSnapshotTestRepo(t *testing.T) (repoPath, baseSHA, headSHA string)
 	runGitTestCmd(t, dir, "add", "feature.txt")
 	runGitTestCmd(t, dir, "commit", "-m", "feature commit")
 	headSHA = strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	addOrigin(t, dir, "TylerStaplerAtFanatics/stapler-squad")
 
 	return dir, baseSHA, headSHA
 }
@@ -4830,7 +4840,7 @@ func TestTransitionBouncingItemToDone_TriggersCleanup(t *testing.T) {
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with merged PR, cleanup wiring",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 173

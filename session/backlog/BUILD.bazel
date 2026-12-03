@@ -11,6 +11,7 @@ go_library(
         "backlog_lifecycle_live_work.go",
         "backlog_lifecycle_noop.go",
         "backlog_lifecycle_pr.go",
+        "backlog_lifecycle_pr_cross_repo.go",
         "backlog_lifecycle_review.go",
         "backlog_lifecycle_stale.go",
         "backlog_lifecycle_triage.go",

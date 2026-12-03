@@ -92,6 +92,9 @@ type PRInfo struct {
 	CheckStatus           string // "completed" / "in_progress" / ""
 	Checks                []domain.GitHubCheckItem
 	Reviews               []domain.GitHubReviewItem
+
+	// HeadRepo is the head branch's "owner/repo"; set by GetPRByNumber only.
+	HeadRepo string
 }
 
 // PRComment represents a comment on a PR (either issue comment or review comment)
@@ -567,8 +570,11 @@ func GetPRByNumber(ctx context.Context, ref RepoRef, prNumber int) (*PRInfo, err
 		State   string `json:"state"`
 		Merged  bool   `json:"merged"`
 		Head    struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
+			Ref  string `json:"ref"`
+			SHA  string `json:"sha"`
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 		} `json:"head"`
 		Base struct {
 			Ref  string `json:"ref"`
@@ -599,13 +605,14 @@ func GetPRByNumber(ctx context.Context, ref RepoRef, prNumber int) (*PRInfo, err
 	}
 
 	return &PRInfo{
-		Number:  prResp.Number,
-		HeadRef: prResp.Head.Ref,
-		HeadSHA: prResp.Head.SHA,
-		BaseRef: prResp.Base.Ref,
-		State:   state,
-		Author:  prResp.User.Login,
-		HTMLURL: prResp.HTMLURL,
+		Number:   prResp.Number,
+		HeadRef:  prResp.Head.Ref,
+		HeadSHA:  prResp.Head.SHA,
+		HeadRepo: prResp.Head.Repo.FullName,
+		BaseRef:  prResp.Base.Ref,
+		State:    state,
+		Author:   prResp.User.Login,
+		HTMLURL:  prResp.HTMLURL,
 	}, nil
 }
 

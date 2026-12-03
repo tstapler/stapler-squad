@@ -172,6 +172,7 @@ func TestCloseIfSupersededByMain_should_NotClosePR_When_HeadBranchMismatchDetect
 
 	dir := t.TempDir()
 	runGitTestCmd(t, dir, "init", "-b", "main")
+	addOrigin(t, dir, "owner/repo")
 	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
 	runGitTestCmd(t, dir, "config", "user.name", "Test")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shipped.txt"), []byte("already shipped\n"), 0o644))
@@ -316,7 +317,7 @@ func TestReconcileBouncingItems_should_NotTransitionToDone_When_HeadBranchMismat
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with merged PR, mismatched head branch",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 172
@@ -364,6 +365,7 @@ func TestReconcilePRPending_should_IncludeUnverifiedDisclaimer_When_ClosedPRHead
 
 	dir := t.TempDir()
 	runGitTestCmd(t, dir, "init", "-b", "main")
+	addOrigin(t, dir, "owner/repo")
 	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
 	runGitTestCmd(t, dir, "config", "user.name", "Test")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))
@@ -421,6 +423,7 @@ func TestReconcilePRPending_should_IncludeUnverifiedDisclaimer_When_CIFailingPRH
 
 	dir := t.TempDir()
 	runGitTestCmd(t, dir, "init", "-b", "main")
+	addOrigin(t, dir, "owner/repo")
 	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
 	runGitTestCmd(t, dir, "config", "user.name", "Test")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))
@@ -483,6 +486,7 @@ func TestReconcilePRPending_should_OmitUnverifiedDisclaimer_When_CIFailingPRHead
 
 	dir := t.TempDir()
 	runGitTestCmd(t, dir, "init", "-b", "main")
+	addOrigin(t, dir, "owner/repo")
 	runGitTestCmd(t, dir, "config", "user.email", "test@example.com")
 	runGitTestCmd(t, dir, "config", "user.name", "Test")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644))

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -576,7 +577,7 @@ func buildFallbackPRBody(item *backlogdto.BacklogItemData, origin PRFooterOrigin
 //     failures already surface, and both remediation paths are identical
 //     (investigate manually, or retry).
 func (l *BacklogLifecycleListener) shipViaAgentOrFallback(ctx context.Context, item *backlogdto.BacklogItemData, is backlogdto.ItemSessionSummary) {
-	if l.keptCrossRepoPR(ctx, item) {
+	if l.keptCrossRepoPR(ctx, item, is) {
 		return
 	}
 	runner := l.getOneShotShipRunner()
@@ -636,6 +637,12 @@ func (l *BacklogLifecycleListener) shipViaAgentOrFallback(ctx context.Context, i
 			fmt.Errorf("could not parse a PR number from the one-shot ship output"))
 		return
 	}
+	if !l.acceptsItemOutputPR(ctx, item, prURL, prNumber) {
+		l.stayInReviewAndNotify(ctx, item.ID, item.Title,
+			fmt.Sprintf("agent-driven ship reported a PR that can't be tied to this item (%q)", prURL),
+			fmt.Errorf("PR not recorded"))
+		return
+	}
 	if updateErr := l.storage.SetItemPRFieldsWithLink(ctx, item.ID, prURL, prNumber, domain.AttachSourcePRCreationService); updateErr != nil {
 		l.stayInReviewAndNotify(ctx, item.ID, item.Title,
 			fmt.Sprintf("failed to persist PR #%d fields from agent-driven ship", prNumber), updateErr)
@@ -681,7 +688,7 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 		l.cleanupTerminalItemSync(ctx, item.ID)
 	}
 
-	if l.keptCrossRepoPR(ctx, item) {
+	if l.keptCrossRepoPR(ctx, item, is) {
 		return
 	}
 
@@ -694,8 +701,7 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 	g := l.getPRCreatorFactory()(wt.RepoPath, wt.WorktreePath, wt.SessionName, wt.BranchName, wt.BaseCommitSHA)
 
 	// Commit any remaining dirty state.
-	commitMsg := fmt.Sprintf("[claudesquad] work complete for %q (pre-PR)", item.Title)
-	if commitErr := g.CommitChanges(commitMsg); commitErr != nil {
+	if commitErr := g.CommitChanges(prePRCommitMessage(item.Title)); commitErr != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] pushAndCreatePR commit item=%s: %v", item.ID, commitErr)
 	}
 
@@ -836,63 +842,8 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 	log.InfoLog().Printf("[BacklogLifecycle] pushAndCreatePR item=%s → pr_pending (PR #%d %s)", item.ID, prNumber, prURL)
 }
 
-// keptCrossRepoPR leaves a tracked PR from another repo as it is and moves the
-// item to pr_pending. Shipping from the workspace repo would replace it, or
-// auto-merge the unrelated PR that has its number here.
-func (l *BacklogLifecycleListener) keptCrossRepoPR(ctx context.Context, item *backlogdto.BacklogItemData) bool {
-	repo, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath)
-	if !cross || item.PrNumber <= 0 {
-		return false
-	}
-	if transErr := l.resolveToPRPending(ctx, item.ID, "", "pushAndCreatePR"); transErr != nil {
-		l.handlePRPendingTransitionFailed(ctx, item.ID, "keptCrossRepoPR", transErr)
-		return true
-	}
-	l.notify(item.ID,
-		"Auto-merge not enabled",
-		fmt.Sprintf("%s — PR #%d is in %s, not this workspace's repo. Handle and merge it there.", item.Title, item.PrNumber, repo),
-		8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
-		false, true, // urgent, important
-	)
-	return true
-}
-
-// holdUnverifiedCrossRepoPR stops another repo's PR feedback from reaching an
-// autonomous session unless the PR verified as the item's; it records a stuck
-// row and notifies once instead. A rate-limited lookup just retries next tick.
-func (l *BacklogLifecycleListener) holdUnverifiedCrossRepoPR(ctx context.Context, er *session.EntRepository, item *ent.BacklogItem, prURL string, verified bool, verifyErr error) bool {
-	if _, cross := repopath.CrossRepoPR(prURL, item.RepoPath); !cross || verified {
-		return false
-	}
-	if verifyErr != nil && github.IsTransientRequestError(verifyErr) {
-		return true
-	}
-	itemID := item.ID.String()
-	detail := fmt.Sprintf("%s is closed or failing, but nothing ties it to this item's work, so no fix session was started", prURL)
-	applied, err := er.MarkStuck(ctx, itemID, domain.StuckReasonPRNeedsFix, domain.BacklogStatusPRPending, detail)
-	if err != nil || !applied {
-		if err != nil {
-			log.WarningLog().Printf("[BacklogLifecycle] holdUnverifiedCrossRepoPR MarkStuck item=%s: %v", itemID, err)
-		}
-		return true
-	}
-	rows, findErr := er.FindOpenStuckStates(ctx)
-	if findErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] holdUnverifiedCrossRepoPR FindOpenStuckStates item=%s: %v", itemID, findErr)
-		return true
-	}
-	row, ok := backlogdto.FindOpenStuckStateFor(rows, itemID, domain.StuckReasonPRNeedsFix)
-	if !ok || row.NotifiedAt != nil {
-		return true
-	}
-	l.notify(itemID, "Cross-repo PR needs you", fmt.Sprintf("%s — %s.", item.Title, detail),
-		8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
-		false, true, // urgent, important
-	)
-	if _, notifyErr := er.MarkStuckNotified(ctx, itemID, domain.StuckReasonPRNeedsFix); notifyErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] holdUnverifiedCrossRepoPR MarkStuckNotified item=%s: %v", itemID, notifyErr)
-	}
-	return true
+func prePRCommitMessage(itemTitle string) string {
+	return fmt.Sprintf("[claudesquad] work complete for %q (pre-PR)", itemTitle)
 }
 
 // canReuseTrackedPR reports whether pushAndCreatePR may reuse the item's recorded PR.
@@ -1450,10 +1401,8 @@ func (l *BacklogLifecycleListener) attemptPushRemediation(ctx context.Context, i
 // Known limitation (not fixed here — see PR description): unlike
 // pushAndCreatePR, this does not attempt EnablePRAutoMerge, since it has no
 // worktree/git handle to call it with; a PR created via this path currently
-// requires a manual merge. extractPRURL's freeform-text parsing also means
-// prURL/prNumber are not independently verified against GitHub before being
-// persisted — acceptable for this single-operator tool's threat model, but
-// worth knowing if RunOneShot's trust boundary ever changes.
+// requires a manual merge. prURL must pass acceptsItemOutputPR; a PR in the
+// workspace repo is not otherwise checked against GitHub here.
 func (l *BacklogLifecycleListener) RecordPRCreatedOutOfBand(ctx context.Context, workSessionUUID, prURL string, prNumber int) {
 	if !l.enabled.Load() || prURL == "" || prNumber <= 0 {
 		return
@@ -1475,6 +1424,10 @@ func (l *BacklogLifecycleListener) RecordPRCreatedOutOfBand(ctx context.Context,
 		// Only review→pr_pending is a valid transition here. If the item is
 		// already pr_pending (e.g. pushAndCreatePR beat us to it) or anywhere
 		// else, leave it alone rather than fighting the item's real owner.
+		return
+	}
+	if !l.acceptsItemOutputPR(ctx, item, prURL, prNumber) {
+		log.WarningLog().Printf("[BacklogLifecycle] RecordPRCreatedOutOfBand item=%s: %q can't be tied to this item, not recorded", item.ID, prURL)
 		return
 	}
 
@@ -2201,10 +2154,10 @@ func (l *BacklogLifecycleListener) syncItemPRMirror(ctx context.Context, er *ses
 	}
 }
 
-// findPRPendingItemForEvent resolves (repoFullName, prNumber) to a tracked
-// pr_pending BacklogItem, matching on both the PR number AND the repo identity
+// findPRPendingItemForEvent resolves (repo, prNumber) to a tracked pr_pending
+// BacklogItem, matching on the PR number AND the repo's host, owner and name
 // (a PR number collision across two different tracked repos must not match).
-func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, repoFullName string, prNumber int) (*ent.BacklogItem, bool) {
+func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, repo github.RepoRef, prNumber int) (*ent.BacklogItem, bool) {
 	items, err := er.FindPRPendingItems(ctx)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] findPRPendingItemForEvent FindPRPendingItems: %v", err)
@@ -2218,7 +2171,7 @@ func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, r
 		if refErr != nil || !ref.IsValid() {
 			continue
 		}
-		if strings.EqualFold(ref.String(), repoFullName) {
+		if ref.PRKey(prNumber) == repo.PRKey(prNumber) {
 			return item, true
 		}
 	}
@@ -2227,7 +2180,7 @@ func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, r
 
 // TriggerPRFixForEvent satisfies webhooktrigger.PRFixEventRouter (defined in the
 // consuming package, per the `interface-pollution-checklist` skill). It
-// looks up the pr_pending item tracking (repoFullName, prNumber) and, if
+// looks up the pr_pending item tracking (repo, prNumber) and, if
 // found, runs the same per-item reconciliation ReconcilePRPending's 60s tick
 // would eventually run for it — see ADR-002 for why the full body (merge
 // check included) is reused, not just the CI/review-check half.
@@ -2244,16 +2197,16 @@ func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, r
 // was found and reconciliation was queued," not "reconciliation completed" — consistent
 // with fired_success's existing documented scope (see the webhook handler's Observability
 // Plan: it was never meant to imply a fix session was spawned).
-func (l *BacklogLifecycleListener) TriggerPRFixForEvent(ctx context.Context, repoFullName string, prNumber int) (matched bool, err error) {
+func (l *BacklogLifecycleListener) TriggerPRFixForEvent(ctx context.Context, repo github.RepoRef, prNumber int) (matched bool, err error) {
 	if !l.enabled.Load() {
 		return false, nil
 	}
 	er := l.storage.Repo
-	item, found := findPRPendingItemForEvent(ctx, er, repoFullName, prNumber)
+	item, found := findPRPendingItemForEvent(ctx, er, repo, prNumber)
 	if !found {
 		return false, nil
 	}
-	log.InfoLog().Printf("[BacklogLifecycle] TriggerPRFixForEvent item=%s repo=%s pr=%d: reconciling now (webhook-triggered)", item.ID, repoFullName, prNumber)
+	log.InfoLog().Printf("[BacklogLifecycle] TriggerPRFixForEvent item=%s repo=%s pr=%d: reconciling now (webhook-triggered)", item.ID, repo, prNumber)
 	go func() {
 		l.reconcilePRPendingItem(withPRFixTriggerSource(l.shutdownCtx, prFixTriggerSourceWebhook), er, item)
 	}()
@@ -2393,7 +2346,8 @@ func (o prOwnership) String() string {
 // treats item.PrNumber as ground truth for an automated GitHub-mutating or
 // completing action. Fails closed: no evidence (own.empty()) returns an error
 // without calling the finder, and a finder error also returns false — neither
-// is ever read as a verified match.
+// is ever read as a verified match. A PR outside repoPath's repo must also be
+// authored by this server's own GitHub login.
 func (l *BacklogLifecycleListener) verifyPRBelongsToItem(ctx context.Context, repoPath, prURL string, own prOwnership, prNumber int) (bool, error) {
 	if own.empty() {
 		return false, fmt.Errorf("verifyPRBelongsToItem: no branch or tip commit recorded to verify PR #%d against", prNumber)
@@ -2402,15 +2356,14 @@ func (l *BacklogLifecycleListener) verifyPRBelongsToItem(ctx context.Context, re
 	if err != nil {
 		return false, err
 	}
-	if own.tipSHA != "" && info.HeadSHA == own.tipSHA {
-		return true, nil
+	matched := (own.tipSHA != "" && info.HeadSHA == own.tipSHA) || slices.Contains(own.branches, info.HeadRef)
+	if !matched {
+		return false, nil
 	}
-	for _, b := range own.branches {
-		if info.HeadRef == b {
-			return true, nil
-		}
+	if _, cross := repopath.CrossRepoPR(prURL, repoPath); cross {
+		return l.authoredBySelf(ctx, prURL, info.Author)
 	}
-	return false, nil
+	return true, nil
 }
 
 // unverifiedPRAssociationDisclaimer is prepended (Task 6.3a) to a spawned
