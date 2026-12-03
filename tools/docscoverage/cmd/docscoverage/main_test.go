@@ -181,8 +181,8 @@ func TestCommittedBaselineHasNoViolations(t *testing.T) {
 	res, _, err := assess(checkOpts{repo: "../../../..", base: noBase, enforce: "false"})
 	require.NoError(t, err)
 	assert.Empty(t, res.Violations)
-	// 163 default-userFacing ids plus the 6 backend ids the tours cover (sidecars set userFacing: true).
-	assert.Equal(t, 169, res.Counts.InScope)
+	// 163 default-userFacing ids, the 6 backend ids the tours cover (sidecars set userFacing: true), and the 6 auth:* frontend ids.
+	assert.Equal(t, 175, res.Counts.InScope)
 	assert.Equal(t, res.Counts.InScope, res.Counts.Covered+res.Counts.Exempt+res.Counts.Grandfathered, "every in-scope id is covered, exempt or grandfathered")
 }
 

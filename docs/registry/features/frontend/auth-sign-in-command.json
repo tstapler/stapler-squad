@@ -1,0 +1,14 @@
+{
+  "id": "auth:sign-in-command",
+  "type": "frontend",
+  "description": "Copyable sign-in command built from allowlisted origin, workspace name and header path, shared by the login page, expiry banner and overlay",
+  "component": "SignInCommand",
+  "path": "web-app/src/components/auth/SignInCommand.tsx",
+  "markerLine": 2,
+  "tested": true,
+  "testIds": [
+    "signInCommand_should_ContainOriginHeaderPathAndPlaceholder_When_ValidOriginAndNoLabel",
+    "SignInSteps_should_ShowCopiedAndAnnounce_When_ClipboardAvailable"
+  ],
+  "lastModified": "2026-12-01T00:51:02Z"
+}

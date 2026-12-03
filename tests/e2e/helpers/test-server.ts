@@ -40,6 +40,12 @@ export interface TestServerConfig {
   remoteAuth: boolean;
   /** 0 means "pick a free port at start() time"; only used when remoteAuth is set. */
   remotePort: number;
+  /**
+   * Seed `"require_local_auth": true` into config.json so the local listener demands credentials
+   * (token mode). Skips all session seeding: every RPC the seeders use would 401. Read the token header
+   * file through getLocalTokenHeaderPath().
+   */
+  requireLocalAuth: boolean;
   /** Prebuilt binary + seed tools shared by a pool; when unset start() prepares (and owns) its own. */
   assets?: SharedAssets;
   /** Port source for port 0; injectable so the lost-port retry can be exercised deterministically. */
@@ -128,6 +134,7 @@ export class TestServer {
       liveSeedSessions: config.liveSeedSessions ?? 3,
       remoteAuth: config.remoteAuth ?? false,
       remotePort: config.remotePort ?? 0,
+      requireLocalAuth: config.requireLocalAuth ?? false,
       assets: config.assets,
       allocatePort: config.allocatePort,
     };
@@ -171,8 +178,12 @@ export class TestServer {
     console.log(`Test data directory: ${this.config.testDir}`);
 
     await this.cleanupTestDir();
-    await this.seedDemoData(assets);
-    await this.seedHiddenSession(assets);
+    if (this.config.requireLocalAuth) {
+      await this.seedRequireLocalAuthConfig();
+    } else {
+      await this.seedDemoData(assets);
+      await this.seedHiddenSession(assets);
+    }
 
     if (this.config.remoteAuth && this.config.remotePort === 0) {
       this.config.remotePort = await findFreePort();
@@ -284,6 +295,16 @@ export class TestServer {
     return this.config.testDir;
   }
 
+  /** `Authorization: Bearer <token>` header file the server writes under its test dir (curl -H @file format). */
+  getLocalTokenHeaderPath(): string {
+    return path.join(this.config.testDir, 'auth', 'local-api-token.header');
+  }
+
+  private async seedRequireLocalAuthConfig(): Promise<void> {
+    await fs.promises.mkdir(this.config.testDir, { recursive: true });
+    await fs.promises.writeFile(path.join(this.config.testDir, 'config.json'), JSON.stringify({ require_local_auth: true }));
+  }
+
   // 90s: on this machine a cold test-mode boot (DB init + demo seeding) has been
   // observed taking ~30-45s before /health responds, right at the old 30s cap.
   private async waitForServer(proc: ChildProcess, maxAttempts = 90): Promise<void> {
@@ -368,7 +389,7 @@ export class TestServer {
    * flags them as idle (ReasonIdle) within ~5 seconds of inactivity.
    */
   private async seedLiveSessions(): Promise<void> {
-    if (this.config.liveSeedSessions <= 0) return;
+    if (this.config.liveSeedSessions <= 0 || this.config.requireLocalAuth) return;
 
     const client = new SessionClient(this.getBaseUrl());
     const liveDir = path.join(this.config.testDir, 'live');
