@@ -240,6 +240,8 @@ export class ShortcutRegistry {
     // (unless the shortcut explicitly uses a modifier)
     const hasModifier = event.metaKey || event.ctrlKey || event.altKey;
     if (!hasModifier && isInputElement(event.target)) return;
+    // Space and Enter operate the checkbox itself.
+    if (!hasModifier && isCheckbox(event.target) && (event.key === " " || event.key === "Enter")) return;
 
     const activeContext = this.getActiveContext();
 
@@ -283,9 +285,15 @@ export function isInputElement(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   const el = target;
   const tag = el.tagName.toLowerCase();
+  if (isCheckbox(el)) return false;
   if (tag === "input" || tag === "textarea" || tag === "select") return true;
   if (el instanceof HTMLElement && el.isContentEditable) return true;
   return false;
+}
+
+/** A checkbox takes no text, so single-key shortcuts stay live on it. */
+function isCheckbox(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement && target.type === "checkbox";
 }
 
 /** Singleton registry — import this in components and hooks. */

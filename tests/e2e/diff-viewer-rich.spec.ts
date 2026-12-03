@@ -9,6 +9,7 @@
 import { test, expect, Page } from "@playwright/test";
 import { SessionClient } from "./helpers/session-client";
 import { baseUrl } from "./helpers/base-url";
+import { SessionDetailPage } from "./pages/SessionDetailPage";
 
 const BASE_URL = baseUrl();
 const LONG = "const veryLongIdentifier = " + "'segment-of-a-very-long-string-literal' + ".repeat(8) + "'end';";
@@ -70,10 +71,11 @@ async function openDiff(page: Page, title: string) {
 
 test.describe("diff-viewer-rich", () => {
   let title: string;
+  let sessionId: string;
 
   test.beforeEach(async ({ page }) => {
     title = `e2e-rich-diff-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-    await new SessionClient(BASE_URL).createSession({ title, path: "/tmp", program: "bash" });
+    sessionId = (await new SessionClient(BASE_URL).createSession({ title, path: "/tmp", program: "bash" })).id;
     await mockDiff(page);
   });
 
@@ -154,6 +156,47 @@ test.describe("diff-viewer-rich", () => {
     await openDiff(page, title);
     await expect(page.getByTestId("diff-file-placeholder").filter({ hasText: "Binary file not shown" })).toBeVisible();
     await expect(page.getByTestId("diff-file-placeholder").filter({ hasText: "Renamed (100% similar)" })).toBeVisible();
+  });
+
+  test.describe("on a phone", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test("sidebar stacks above the code, nothing overflows and controls are tappable", async ({ page }) => {
+      // A width dragged on a desktop must not follow the reader to a phone.
+      await page.addInitScript(() => localStorage.setItem("ssq.diff.sidebarWidth", "560"));
+      // The phone layout opens on an empty pane, so deep-link instead of clicking a list card.
+      await page.addInitScript(() => localStorage.setItem("stapler-squad:onboarded", "true"));
+      await new SessionDetailPage(page).gotoSession(sessionId);
+      await page.getByRole("tab", { name: "Diff" }).tap();
+      await expect(page.getByTestId("diff-sidebar")).toBeVisible();
+      const box = async (id: string) => (await page.getByTestId(id).first().boundingBox())!;
+      const [pane, sidebar, content] = [await box("diff-pane"), await box("diff-sidebar"), await box("diff-content")];
+      expect(content.width).toBeGreaterThan(pane.width * 0.9);
+      expect(sidebar.y + sidebar.height).toBeLessThanOrEqual(content.y + 1);
+
+      for (const mode of ["diff-mode-unified", "diff-mode-split"]) {
+        await page.getByTestId(mode).click();
+        const overflow = await page.getByTestId("diff-content").evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(overflow).toBeLessThanOrEqual(1);
+      }
+      for (const button of await page.getByTestId("diff-content").getByRole("button", { name: /all/i }).all()) {
+        const b = (await button.boundingBox())!;
+        expect(b.x + b.width).toBeLessThanOrEqual(391);
+        expect(b.height).toBeGreaterThanOrEqual(43.5);
+      }
+      expect((await box("diff-settings")).height).toBeGreaterThanOrEqual(43.5);
+      const viewed = page.getByTestId("diff-file-viewed").first().locator("xpath=..");
+      expect((await viewed.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    });
+  });
+
+  test("a saved sidebar width never takes more than half of a narrower pane", async ({ page }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.addInitScript(() => localStorage.setItem("ssq.diff.sidebarWidth", "560"));
+    await openDiff(page, title);
+    const sidebar = (await page.getByTestId("diff-sidebar").boundingBox())!;
+    const content = (await page.getByTestId("diff-content").boundingBox())!;
+    expect(sidebar.width).toBeLessThanOrEqual(content.width + 1);
   });
 
   test("difference counter and hidden-line expander", async ({ page }) => {

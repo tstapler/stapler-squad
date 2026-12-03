@@ -1,5 +1,5 @@
 import { parseDiff } from "@/lib/utils/parseDiff";
-import { annotateHunk, hiddenLinesAbove, changedLineCount } from "./annotateHunk";
+import { annotateHunk, hiddenLinesAbove, renderedLineCount } from "./annotateHunk";
 
 const diff = (body: string[]) => parseDiff(["diff --git a/f.ts b/f.ts", "--- a/f.ts", "+++ b/f.ts", ...body, ""].join("\n"));
 
@@ -41,7 +41,7 @@ describe("hunk collapsing", () => {
     expect(hiddenLinesAbove(n, 0)).toBe(0);
   });
 
-  it("changedLineCount_should_sumAddsAndDeletes", () => {
-    expect(changedLineCount(f)).toBe(4);
+  it("renderedLineCount_should_includeContextLines", () => {
+    expect(renderedLineCount(f)).toBe(6);
   });
 });

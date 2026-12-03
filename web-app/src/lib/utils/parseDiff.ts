@@ -9,6 +9,8 @@ export interface DiffFile {
   similarity?: number;
   /** git reported "Binary files ... differ" / a binary patch; there are no hunks to render. */
   binary: boolean;
+  /** The `index <old>..<new>` blob ids; they change exactly when the file's content does. */
+  blobs?: string;
   additions: number;
   deletions: number;
   changes: DiffHunk[];
@@ -42,8 +44,15 @@ function applyFileHeader(file: DiffFile, l: string): boolean {
   else if (l.startsWith("+++")) {
     const match = l.match(/\+\+\+ b\/(.*)/);
     if (match) file.filename = match[1];
-  } else return l.startsWith("---") || l.startsWith("index ") || /^(old|new) mode /.test(l);
+  } else if (l.startsWith("index ")) file.blobs = l.split(" ")[1];
+  else return l.startsWith("---") || /^(old|new) mode /.test(l);
   return true;
+}
+
+/** Old and new path of a `diff --git` line. Equal paths are matched first: a path may itself contain " b/". */
+function headerPaths(l: string): [string, string] | null {
+  const m = l.match(/^diff --git a\/(.+) b\/\1$/) ?? l.match(/^diff --git a\/(.+) b\/(.+)$/);
+  return m ? [m[1], m[2] ?? m[1]] : null;
 }
 
 /** Parse unified diff format from git into structured DiffFile objects. */
@@ -61,9 +70,9 @@ export function parseDiff(diffContent: string): DiffFile[] {
     if (l.startsWith("diff --git")) {
       if (currentFile && currentHunk) currentFile.changes.push(currentHunk);
       if (currentFile) files.push(currentFile);
-      const names = l.match(/^diff --git a\/(.+) b\/(.+)$/);
-      currentFile = { filename: names?.[2] ?? "", status: "modified", binary: false, additions: 0, deletions: 0, changes: [] };
-      if (names && names[1] !== names[2]) currentFile.oldFilename = names[1];
+      const names = headerPaths(l);
+      currentFile = { filename: names?.[1] ?? "", status: "modified", binary: false, additions: 0, deletions: 0, changes: [] };
+      if (names && names[0] !== names[1]) currentFile.oldFilename = names[0];
       currentHunk = null;
     } else if (!currentHunk && currentFile && applyFileHeader(currentFile, l)) {
       // consumed as per-file metadata (mode lines, rename, binary, ---/+++ paths)

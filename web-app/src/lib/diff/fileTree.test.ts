@@ -1,6 +1,6 @@
 import { parseDiff } from "@/lib/utils/parseDiff";
 import { buildFileTree, filesUnder, matchesFilter, type TreeNode } from "./fileTree";
-import { loadViewed, pruneViewed, saveViewed } from "./viewedFiles";
+import { loadViewed, saveViewed, viewedPaths } from "./viewedFiles";
 
 const files = (...names: string[]) =>
   parseDiff(names.map((n) => `diff --git a/${n} b/${n}\n--- a/${n}\n+++ b/${n}\n@@ -1,1 +1,1 @@\n-a\n+b`).join("\n") + "\n");
@@ -35,8 +35,8 @@ describe("viewedFiles", () => {
   beforeEach(() => localStorage.clear());
 
   it("viewedFiles_should_roundTripPerSession", () => {
-    saveViewed("s1", new Set(["a.ts"]));
-    expect([...loadViewed("s1")]).toEqual(["a.ts"]);
+    saveViewed("s1", new Map([["a.ts", "h1"]]));
+    expect([...loadViewed("s1")]).toEqual([["a.ts", "h1"]]);
     expect(loadViewed("s2").size).toBe(0);
   });
 
@@ -45,7 +45,8 @@ describe("viewedFiles", () => {
     expect(loadViewed("s1").size).toBe(0);
   });
 
-  it("pruneViewed_should_dropPathsNoLongerInTheDiff", () => {
-    expect([...pruneViewed(new Set(["a", "b"]), ["b"])]).toEqual(["b"]);
+  it("viewedPaths_should_dropMarksWhoseContentChanged", () => {
+    const marks = new Map([["a", "1"], ["b", "1"], ["gone", "1"]]);
+    expect([...viewedPaths(marks, new Map([["a", "1"], ["b", "2"]]))]).toEqual(["a"]);
   });
 });

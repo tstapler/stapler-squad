@@ -106,6 +106,12 @@ describe("parseDiff file metadata", () => {
     expect(binary).toMatchObject({ filename: "i.png", binary: true });
   });
 
+  it("parseDiff_should_keepTheWholePath_When_ABinaryPathContainsSpaceBSlash", () => {
+    const [f] = parseDiff(["diff --git a/x b/y.png b/x b/y.png", "index 1..2 100644", "Binary files a/x b/y.png and b/x b/y.png differ", ""].join("\n"));
+    expect(f.filename).toBe("x b/y.png");
+    expect(f.oldFilename).toBeUndefined();
+  });
+
   it("parseDiff_should_acceptHunkHeadersWithOmittedCounts", () => {
     const [f] = parseDiff("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -4 +4 @@\n-a\n+b\n");
     expect(f.changes[0]).toMatchObject({ oldStart: 4, oldLines: 1, newStart: 4, newLines: 1 });

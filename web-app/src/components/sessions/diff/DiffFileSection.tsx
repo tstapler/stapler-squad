@@ -4,7 +4,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { DiffFile, DiffHunk, DiffLine } from "@/lib/utils/parseDiff";
 import type { Highlighter } from "@/lib/highlight/types";
 import { hunkDomId, pairSplitRows } from "@/lib/diff/diffNavigation";
-import { annotateHunk, changedLineCount, hiddenLinesAbove, type LineAnnotation } from "@/lib/diff/annotateHunk";
+import { annotateHunk, hiddenLinesAbove, renderedLineCount, type LineAnnotation } from "@/lib/diff/annotateHunk";
 import { lineSpans, tokenizeHunk, type HunkTokens } from "@/lib/diff/hunkTokens";
 import { segmentLine } from "@/lib/diff/lineSegments";
 import { syntaxScope } from "@/components/shared/DiffRenderer.css";
@@ -13,7 +13,7 @@ import * as css from "./RichDiff.css";
 
 /** Lines revealed per expand click. */
 export const EXPAND_STEP = 10;
-/** Files with more changed lines than this render only on request. */
+/** Files that would put more lines than this on screen render only on request. */
 export const LARGE_FILE_LINES = 3000;
 const ESTIMATED_LINE_PX = 21;
 const TOKEN_BATCH = 8;
@@ -93,7 +93,9 @@ function LineText({ line, annotation, tokens, lineIndex }: LineProps): ReactNode
   ));
 }
 
-const cellTint = (type: DiffLine["type"] | null, ws: boolean) =>
+const MARKER: Record<DiffLine["type"], string> = { add: "+", delete: "-", context: " " };
+
+const cellTint =(type: DiffLine["type"] | null, ws: boolean) =>
   type === null ? css.emptyCell : ws || type === "context" ? "" : type === "add" ? css.addCell : css.delCell;
 
 const UnifiedRows = memo(function UnifiedRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotation[]; tokens?: HunkTokens }) {
@@ -105,7 +107,7 @@ const UnifiedRows = memo(function UnifiedRows({ hunk, ann, tokens }: { hunk: Dif
           <div key={li} className={css.row} data-testid="diff-line">
             <span className={`${css.num} ${tint}`}>{l.oldLineNumber ?? ""}</span>
             <span className={`${css.num} ${tint}`}>{l.newLineNumber ?? ""}</span>
-            <span className={`${css.marker} ${tint}`}>{l.type === "add" ? "+" : l.type === "delete" ? "-" : ""}</span>
+            <span className={`${css.marker} ${tint}`}>{MARKER[l.type].trim()}</span>
             <span className={`${css.code} ${tint}`}>
               <LineText line={l} annotation={ann[li]} tokens={tokens} lineIndex={li} />
             </span>
@@ -128,6 +130,7 @@ const SplitRows = memo(function SplitRows({ hunk, ann, tokens }: { hunk: DiffHun
               data-side={which}
               data-testid={l ? undefined : "diff-split-placeholder"}
             >
+              {l && <span className={css.splitMarker}>{MARKER[l.type]}</span>}
               {l && <LineText line={l} annotation={ann[idx]} tokens={tokens} lineIndex={idx} />}
             </span>
           );
@@ -146,6 +149,10 @@ const SplitRows = memo(function SplitRows({ hunk, ann, tokens }: { hunk: DiffHun
   );
 });
 
+/** Context is one setting for the whole diff, so every gap grows together; the label says so. */
+const stepLabel = (step: number, side: "above" | "below") =>
+  `Show ${step} more ${step === 1 ? "line" : "lines"} ${side} (all changes)`;
+
 function ExpandRow({ direction, hidden, onExpand, onExpandAll }: {
   direction: "above" | "below" | "between";
   hidden?: number;
@@ -156,18 +163,18 @@ function ExpandRow({ direction, hidden, onExpand, onExpandAll }: {
   return (
     <div className={css.gapRow} data-testid={`diff-gap-${direction}`}>
       {direction !== "below" && (
-        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-above" aria-label={`Show ${step} more lines above`}>{/* analytics-exempt */}
-          ▲ Show {step} more {step === 1 ? "line" : "lines"} above
+        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-above" aria-label={stepLabel(step, "above")}>{/* analytics-exempt */}
+          ▲ {stepLabel(step, "above")}
         </button>
       )}
       {hidden !== undefined && hidden > EXPAND_STEP && onExpandAll && (
         <button type="button" className={css.gapButton} onClick={onExpandAll} data-testid="diff-expand-hidden">{/* analytics-exempt */}
-          Expand {hidden} hidden lines
+          Expand all files in full ({hidden} hidden lines here)
         </button>
       )}
       {direction !== "above" && (
-        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-below" aria-label={`Show ${step} more lines below`}>{/* analytics-exempt */}
-          ▼ Show {hidden === undefined ? EXPAND_STEP : step} more {step === 1 && hidden !== undefined ? "line" : "lines"} below
+        <button type="button" className={css.gapButton} onClick={onExpand} data-testid="diff-expand-below" aria-label={stepLabel(step, "below")}>{/* analytics-exempt */}
+          ▼ {stepLabel(step, "below")}
         </button>
       )}
     </div>
@@ -204,10 +211,25 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
   const hostRef = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(typeof IntersectionObserver === "undefined");
   const [showLarge, setShowLarge] = useState(false);
-  const large = changedLineCount(file) > LARGE_FILE_LINES;
+  // Next/Prev landing here is a request to see the file, and it stays rendered afterwards.
+  const reached = p.activeHunkId !== null;
+  useEffect(() => {
+    if (reached) setShowLarge(true);
+  }, [reached]);
+  const lineCount = renderedLineCount(file);
+  const deferred = lineCount > LARGE_FILE_LINES && !showLarge && !reached;
   const hasHunks = file.changes.length > 0;
-  const visible = seen || p.forceRender;
-  const renderBody = !p.collapsed && visible && hasHunks && (!large || showLarge);
+  const visible = seen || p.forceRender || reached;
+  const renderBody = !p.collapsed && visible && hasHunks && !deferred;
+  // Asking for more context from this file keeps it on screen even if that makes it large.
+  const keepOpen = (expand?: () => void) =>
+    expand &&
+    (() => {
+      setShowLarge(true);
+      expand();
+    });
+  const onExpandContext = keepOpen(p.onExpandContext);
+  const onExpandAll = keepOpen(p.onExpandAll);
 
   useEffect(() => {
     if (seen || !hostRef.current) return;
@@ -238,9 +260,9 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
         ? `Renamed${file.similarity !== undefined ? ` (${file.similarity}% similar)` : ""} with no content changes`
         : "No textual changes",
     );
-  } else if (large && !showLarge) {
+  } else if (deferred) {
     body = placeholder(
-      `Large diff (${changedLineCount(file)} changed lines) not rendered`,
+      `Large diff (${lineCount} lines) not rendered`,
       <button type="button" className={css.button} onClick={() => setShowLarge(true)} data-testid="diff-show-large">{/* analytics-exempt */}
         Show diff
       </button>,
@@ -252,20 +274,20 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
       <div className={`${p.viewMode === "split" ? css.splitGrid : css.unifiedGrid} ${syntaxScope}`} data-testid={p.viewMode === "split" ? "diff-split-grid" : "diff-unified-grid"}>
         {file.changes.map((h, hi) => {
           const id = hunkDomId(fileIndex, hi);
-          const above = p.onExpandContext ? hiddenLinesAbove(file, hi) : 0;
+          const above = onExpandContext ? hiddenLinesAbove(file, hi) : 0;
           const isLast = hi === file.changes.length - 1;
-          const canExpandBelow = !!p.onExpandContext && isLast && !(h.newLines === 0 && h.newStart === 0);
+          const canExpandBelow = isLast && !(h.newLines === 0 && h.newStart === 0);
           const Rows = p.viewMode === "split" ? SplitRows : UnifiedRows;
           return (
             <Fragment key={hi}>
-              {above > 0 && p.onExpandContext && (
-                <ExpandRow direction={hi === 0 ? "above" : "between"} hidden={above} onExpand={p.onExpandContext} onExpandAll={p.onExpandAll} />
+              {above > 0 && onExpandContext && (
+                <ExpandRow direction={hi === 0 ? "above" : "between"} hidden={above} onExpand={onExpandContext} onExpandAll={onExpandAll} />
               )}
               <div className={css.hunkHeader} data-hunk-id={id} data-testid={id} data-active={p.activeHunkId === id ? "true" : undefined}>
                 @@ -{h.oldStart},{h.oldLines} +{h.newStart},{h.newLines} @@
               </div>
               <Rows hunk={h} ann={annotations[hi] ?? []} tokens={tokens.get(hi)} />
-              {canExpandBelow && p.onExpandContext && <ExpandRow direction="below" onExpand={p.onExpandContext} />}
+              {canExpandBelow && onExpandContext && <ExpandRow direction="below" onExpand={onExpandContext} />}
             </Fragment>
           );
         })}
@@ -294,7 +316,7 @@ export const DiffFileSection = memo(function DiffFileSection(p: DiffFileSectionP
         <span className={css.add}>+{file.additions}</span>
         <span className={css.del}>-{file.deletions}</span>
         <label className={css.viewedLabel}>
-          <input type="checkbox" checked={p.viewed} onChange={() => p.onToggleViewed(file.filename)} data-testid="diff-file-viewed" />
+          <input type="checkbox" checked={p.viewed} onChange={() => p.onToggleViewed(file.filename)} aria-label={`Viewed ${file.filename}`} data-testid="diff-file-viewed" />
           Viewed
         </label>
       </div>

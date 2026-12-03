@@ -52,7 +52,7 @@ export function hiddenLinesAbove(file: DiffFile, hi: number): number {
   return Math.max(0, prev ? h.oldStart - (prev.oldStart + prev.oldLines) : h.oldStart - 1);
 }
 
-/** Total changed lines (adds + deletes), used to decide whether a file is too large to render eagerly. */
-export function changedLineCount(file: DiffFile): number {
-  return file.additions + file.deletions;
+/** Lines the file would put on screen, context included; decides whether it is too large to render eagerly. */
+export function renderedLineCount(file: DiffFile): number {
+  return file.changes.reduce((n, h) => n + h.lines.length, 0);
 }

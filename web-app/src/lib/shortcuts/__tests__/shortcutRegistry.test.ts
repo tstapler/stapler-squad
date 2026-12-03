@@ -48,6 +48,21 @@ describe("ShortcutRegistry sequences", () => {
     expect(action).not.toHaveBeenCalled();
   });
 
+  it("singleKeys_should_fireFromACheckbox_But_LeaveSpaceAndEnterToIt", () => {
+    const action = jest.fn();
+    reg.register("w", { ...base, key: "w", label: "W", action });
+    reg.register("space", { ...base, key: " ", label: "Space", action });
+    reg.register("enter", { ...base, key: "Enter", label: "Enter", action });
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    document.body.appendChild(box);
+    for (const key of [" ", "Enter"]) box.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    expect(action).not.toHaveBeenCalled();
+    box.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }));
+    expect(action).toHaveBeenCalledTimes(1);
+    box.remove();
+  });
+
   it("codeBinding_should_matchWhenKeyIsASymbol", () => {
     const action = jest.fn();
     reg.register("w", { ...base, key: "w", code: "KeyW", modifiers: { alt: true }, label: "W", action });

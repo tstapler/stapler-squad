@@ -48,7 +48,10 @@ export function RichDiff(p: RichDiffProps) {
     fileRefs.current[i] = el;
   }, []);
 
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // The user's own fold/unfold choices; a file without one is folded exactly when it is viewed.
+  const [folds, setFolds] = useState<Map<string, boolean>>(new Map());
+  const viewedRef = useRef(p.viewed);
+  viewedRef.current = p.viewed;
   const [forced, setForced] = useState<Set<number>>(new Set());
   const [activeFile, setActiveFile] = useState<number | null>(null);
   const [jump, setJump] = useState<{ fileIndex: number; hunkId?: string; n: number } | null>(null);
@@ -57,7 +60,7 @@ export function RichDiff(p: RichDiffProps) {
     (fileIndex: number, hunkId?: string) => {
       const path = diff[fileIndex]?.filename;
       if (path === undefined) return;
-      setCollapsed((c) => (c.has(path) ? new Set([...c].filter((x) => x !== path)) : c));
+      setFolds((f) => ((f.get(path) ?? viewedRef.current.has(path)) ? new Map(f).set(path, false) : f));
       setForced((f) => (f.has(fileIndex) ? f : new Set(f).add(fileIndex)));
       setActiveFile(fileIndex);
       setJump((j) => ({ fileIndex, hunkId, n: (j?.n ?? 0) + 1 }));
@@ -90,33 +93,21 @@ export function RichDiff(p: RichDiffProps) {
   }, [jump]);
 
   const toggleCollapsed = useCallback(
-    (path: string) =>
-      setCollapsed((c) => {
-        const next = new Set(c);
-        if (!next.delete(path)) next.add(path);
-        return next;
-      }),
+    (path: string) => setFolds((f) => new Map(f).set(path, !(f.get(path) ?? viewedRef.current.has(path)))),
     [],
   );
 
-  const viewedRef = useRef(p.viewed);
-  viewedRef.current = p.viewed;
   const onToggleViewedRef = useRef(p.onToggleViewed);
   onToggleViewedRef.current = p.onToggleViewed;
-  const toggleViewed = useCallback(
-    (path: string) => {
-      // GitHub-style: marking viewed folds the file away; un-marking brings it back.
-      const wasViewed = viewedRef.current.has(path);
-      setCollapsed((c) => {
-        const next = new Set(c);
-        if (wasViewed) next.delete(path);
-        else next.add(path);
-        return next;
-      });
-      onToggleViewedRef.current(path);
-    },
-    [],
-  );
+  const toggleViewed = useCallback((path: string) => {
+    // GitHub-style: marking viewed folds the file away; un-marking brings it back.
+    setFolds((f) => {
+      const next = new Map(f);
+      next.delete(path);
+      return next;
+    });
+    onToggleViewedRef.current(path);
+  }, []);
 
   const wholeFile = contextLines === CONTEXT_WHOLE_FILE;
   const expandContext = useCallback(
@@ -252,7 +243,7 @@ export function RichDiff(p: RichDiffProps) {
               fileIndex={fi}
               viewMode={prefs.viewMode}
               ignoreWhitespace={prefs.ignoreWhitespace}
-              collapsed={collapsed.has(file.filename)}
+              collapsed={folds.get(file.filename) ?? p.viewed.has(file.filename)}
               viewed={p.viewed.has(file.filename)}
               forceRender={forced.has(fi)}
               activeHunkId={p.activeHunkId?.startsWith(`diff-hunk-${fi}-`) ? p.activeHunkId : null}

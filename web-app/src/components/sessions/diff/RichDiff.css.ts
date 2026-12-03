@@ -4,7 +4,12 @@ import { vars, zIndex } from "@/styles/theme.css";
 const mono = "'Monaco', 'Menlo', 'Ubuntu Mono', 'Consolas', 'source-code-pro', monospace";
 const tint = (color: string, pct: number) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
 
+/** Width of the diff pane itself (not the viewport) below which the sidebar stacks above the code. */
+const NARROW = "(max-width: 600px)";
+const TOUCH = { "(pointer: coarse)": { minHeight: "44px", minWidth: "44px" } };
+
 export const root = style({
+  containerType: "inline-size",
   display: "flex",
   flexDirection: "column",
   flex: 1,
@@ -14,9 +19,9 @@ export const root = style({
   fontFamily: mono,
 });
 
-export const body = style({ display: "flex", flex: 1, minHeight: 0 });
+export const body = style({ display: "flex", flex: 1, minHeight: 0, "@container": { [NARROW]: { flexDirection: "column" } } });
 
-export const content = style({ flex: 1, minWidth: 0, overflow: "auto" });
+export const content = style({ flex: 1, minWidth: 0, minHeight: 0, overflow: "auto" });
 
 // ---- Sidebar ----
 
@@ -26,8 +31,20 @@ export const sidebar = style({
   flexDirection: "column",
   flexShrink: 0,
   minHeight: 0,
+  // The saved width is from whatever screen it was dragged on.
+  maxWidth: "50%",
   background: vars.color.terminalHeaderBg,
   borderRight: `1px solid ${vars.color.terminalBorder}`,
+  "@container": {
+    [NARROW]: {
+      // Overrides the inline dragged width.
+      width: "auto !important",
+      maxWidth: "none",
+      maxHeight: "35%",
+      borderRight: "none",
+      borderBottom: `1px solid ${vars.color.terminalBorder}`,
+    },
+  },
 });
 
 export const sidebarHead = style({
@@ -47,6 +64,7 @@ export const filterInput = style({
   borderRadius: "4px",
   fontSize: "0.8rem",
   fontFamily: "inherit",
+  "@media": TOUCH,
   selectors: { "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-1px" } },
 });
 
@@ -77,6 +95,7 @@ export const treeRow = style({
   fontFamily: "inherit",
   textAlign: "left",
   cursor: "pointer",
+  "@media": TOUCH,
   selectors: {
     "&:hover": { background: vars.color.terminalHoverBg },
     "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-2px" },
@@ -104,6 +123,7 @@ export const resizer = style({
   cursor: "col-resize",
   touchAction: "none",
   zIndex: zIndex.raised,
+  "@container": { [NARROW]: { display: "none" } },
   selectors: {
     "&:hover, &:focus-visible": { background: vars.color.primary, outline: "none" },
   },
@@ -159,6 +179,7 @@ export const button = style({
   fontSize: "0.8rem",
   fontFamily: "inherit",
   cursor: "pointer",
+  "@media": TOUCH,
   selectors: {
     "&:hover:not(:disabled)": { background: vars.color.terminalHoverBg },
     "&:disabled": { opacity: 0.5, cursor: "default" },
@@ -207,6 +228,7 @@ export const menuItem = style({
   fontFamily: "inherit",
   textAlign: "left",
   cursor: "pointer",
+  "@media": TOUCH,
   selectors: {
     "&:hover, &:focus-visible": { background: vars.color.terminalHoverBg, outline: "none" },
   },
@@ -242,6 +264,7 @@ export const viewedLabel = style({
   fontSize: "0.75rem",
   color: vars.color.terminalTextMuted,
   cursor: "pointer",
+  "@media": TOUCH,
 });
 
 export const placeholder = style({
@@ -261,6 +284,12 @@ export const unifiedGrid = style({
   gridTemplateColumns: "3.5rem 3.5rem 1.25rem minmax(0, 1fr)",
   fontSize: "13px",
   lineHeight: 1.6,
+  "@container": {
+    [NARROW]: {
+      gridTemplateColumns: "2.5rem 2.5rem 1rem minmax(0, 1fr)",
+      selectors: { '[data-wrap="false"] &': { gridTemplateColumns: "2.5rem 2.5rem 1rem max-content" } },
+    },
+  },
   selectors: {
     '[data-wrap="false"] &': { gridTemplateColumns: "3.5rem 3.5rem 1.25rem max-content", minWidth: "100%", width: "max-content" },
   },
@@ -271,6 +300,12 @@ export const splitGrid = style({
   gridTemplateColumns: "minmax(0, 1fr) 3.25rem 3.25rem minmax(0, 1fr)",
   fontSize: "13px",
   lineHeight: 1.6,
+  "@container": {
+    [NARROW]: {
+      gridTemplateColumns: "minmax(0, 1fr) 2.25rem 2.25rem minmax(0, 1fr)",
+      selectors: { '[data-wrap="false"] &': { gridTemplateColumns: "max-content 2.25rem 2.25rem max-content" } },
+    },
+  },
   selectors: {
     '[data-wrap="false"] &': { gridTemplateColumns: "max-content 3.25rem 3.25rem max-content", minWidth: "100%", width: "max-content" },
   },
@@ -284,6 +319,7 @@ export const num = style({
   color: vars.color.terminalTextMuted,
   userSelect: "none",
   background: vars.color.terminalBackground,
+  "@container": { [NARROW]: { padding: "0 0.2rem" } },
 });
 
 export const marker = style({ textAlign: "center", color: vars.color.terminalTextMuted, userSelect: "none" });
@@ -296,7 +332,8 @@ export const code = style({
   },
 });
 
-export const splitCode = style({ paddingLeft: "0.75rem" });
+export const splitCode = style({ paddingLeft: "0.25rem" });
+export const splitMarker = style({ display: "inline-block", width: "1rem", color: vars.color.terminalTextMuted, userSelect: "none" });
 
 export const addCell = style({ background: vars.color.successBg });
 export const delCell = style({ background: vars.color.errorBg });
@@ -322,6 +359,7 @@ export const hunkHeader = style({
 export const gapRow = style({
   gridColumn: "1 / -1",
   display: "flex",
+  flexWrap: "wrap",
   alignItems: "center",
   justifyContent: "space-between",
   gap: "0.25rem",
@@ -332,13 +370,13 @@ export const gapRow = style({
 
 export const gapButton = style({
   padding: "0.15rem 0.75rem",
-  whiteSpace: "nowrap",
   background: "transparent",
   border: "none",
   color: vars.color.terminalTextMuted,
   fontSize: "0.75rem",
   fontFamily: "inherit",
   cursor: "pointer",
+  "@media": TOUCH,
   selectors: {
     "&:hover": { background: vars.color.terminalHoverBg, color: vars.color.terminalForeground },
     "&:focus-visible": { outline: `2px solid ${vars.color.primary}`, outlineOffset: "-2px" },

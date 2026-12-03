@@ -139,7 +139,132 @@ describe("RichDiff", () => {
     renderPane({ onContextLinesChange: onChange, contextLines: 0 });
     fireEvent.click(screen.getByTestId("diff-expand-hidden"));
     expect(onChange).toHaveBeenCalledWith(-1);
-    expect(screen.getByTestId("diff-expand-hidden")).toHaveTextContent("Expand 26 hidden lines");
+    // The server only expands the whole diff, and the label has to say so.
+    expect(screen.getByTestId("diff-expand-hidden")).toHaveTextContent("Expand all files in full (26 hidden lines here)");
+  });
+
+  it("RichDiff_should_requestTenMoreLines_When_AGapStepIsClicked", () => {
+    const onChange = jest.fn();
+    renderPane({ onContextLinesChange: onChange, contextLines: 0 });
+    fireEvent.click(screen.getAllByTestId("diff-expand-above")[0]);
+    expect(onChange).toHaveBeenCalledWith(13);
+    expect(screen.getAllByTestId("diff-expand-above")[0]).toHaveAccessibleName("Show 10 more lines above (all changes)");
+  });
+
+  it("RichDiff_should_openAndMarkTheFile_When_PickedInTheSidebar", () => {
+    renderPane();
+    fireEvent.click(screen.getAllByTestId("diff-file-toggle")[1]);
+    const entry = within(screen.getByTestId("diff-sidebar")).getByTitle("src/lib/b.ts");
+    fireEvent.click(entry);
+    expect(entry).toHaveAttribute("aria-current", "true");
+    expect(within(screen.getAllByTestId("diff-file")[1]).getAllByTestId("diff-line")).toHaveLength(2);
+  });
+
+  const bigFile = (changed: number, context: number) =>
+    [
+      ...file("big.ts", [
+        `@@ -1,${context} +1,${context + changed} @@`,
+        ...Array.from({ length: context }, (_, i) => ` c${i}`),
+        ...Array.from({ length: changed }, (_, i) => `+n${i}`),
+      ]),
+      "",
+    ].join("\n");
+
+  it("RichDiff_should_deferALargeFile_UntilAsked", () => {
+    render(<DiffPane content={bigFile(3001, 0)} added={3001} removed={0} />);
+    expect(screen.queryAllByTestId("diff-line")).toHaveLength(0);
+    fireEvent.click(screen.getByTestId("diff-show-large"));
+    expect(screen.getAllByTestId("diff-line")).toHaveLength(3001);
+  });
+
+  it("RichDiff_should_deferAFile_When_ContextLinesMakeItLarge", () => {
+    render(<DiffPane content={bigFile(1, 3000)} added={1} removed={0} />);
+    expect(screen.getByTestId("diff-file-placeholder")).toHaveTextContent("Large diff (3001 lines) not rendered");
+  });
+
+  it("RichDiff_should_renderALargeFile_When_NextLandsInIt", () => {
+    const content = [...file("small.ts", ["@@ -1 +1 @@", "-a", "+b"]), bigFile(3001, 0)].join("\n");
+    render(<DiffPane content={content} added={3002} removed={1} />);
+    fireEvent.click(screen.getByTestId("diff-next-hunk"));
+    fireEvent.click(screen.getByTestId("diff-next-hunk"));
+    expect(screen.queryByTestId("diff-show-large")).toBeNull();
+    expect(screen.getAllByTestId("diff-line").length).toBeGreaterThan(3000);
+    fireEvent.click(screen.getByTestId("diff-prev-hunk")); // stays rendered once reached
+    expect(screen.queryByTestId("diff-show-large")).toBeNull();
+  });
+
+  const one = (line: string, index: string, context: string[] = []) =>
+    [...file("a.ts", ["@@ -1 +1 @@", ...context, "-old", `+${line}`], [`index ${index} 100644`]), ""].join("\n");
+
+  it("RichDiff_should_dropViewed_When_TheFileContentChanges", () => {
+    const view = (content: string) => <DiffPane content={content} added={1} removed={1} sessionKey="s1" />;
+    const first = render(view(one("new", "111..222")));
+    fireEvent.click(screen.getByTestId("diff-file-viewed"));
+    first.rerender(view(one("new", "111..222", [" more context"])));
+    expect(screen.getByTestId("diff-file-viewed")).toBeChecked(); // more context is the same content
+    first.unmount();
+    const second = render(view(one("new", "111..222")));
+    expect(screen.getByTestId("diff-file-viewed")).toBeChecked();
+    expect(screen.queryAllByTestId("diff-line")).toHaveLength(0); // a viewed file starts folded
+    second.rerender(view(one("newer", "111..333")));
+    expect(screen.getByTestId("diff-file-viewed")).not.toBeChecked();
+    expect(screen.getAllByTestId("diff-line").length).toBeGreaterThan(0);
+    second.rerender(<DiffPane content={DIFF} added={5} removed={3} sessionKey="s1" />); // file leaves
+    second.rerender(view(one("newest", "111..444"))); // and returns changed
+    expect(screen.getByTestId("diff-file-viewed")).not.toBeChecked();
+  });
+
+  it("RichDiff_should_keepEachSessionsStateApart_When_SessionKeyChangesWhileMounted", () => {
+    const view = (content: string, key: string) => <DiffPane content={content} added={1} removed={1} sessionKey={key} />;
+    const mine = render(view(one("two", "5..6"), "s2"));
+    fireEvent.click(screen.getByTestId("diff-file-viewed"));
+    mine.unmount();
+
+    const { rerender } = render(view(DIFF, "s1"));
+    fireEvent.click(screen.getAllByTestId("diff-file-toggle")[0]);
+    fireEvent.change(screen.getByTestId("diff-sidebar-filter"), { target: { value: "readme" } });
+    rerender(view(DIFF, "s2")); // the old session's diff is still on screen for a render
+    expect(screen.getByTestId("diff-sidebar-filter")).toHaveValue("");
+    expect(within(screen.getAllByTestId("diff-file")[0]).getAllByTestId("diff-line").length).toBeGreaterThan(0);
+    rerender(view(one("two", "5..6"), "s2"));
+    expect(screen.getByTestId("diff-file-viewed")).toBeChecked();
+  });
+
+  it("RichDiff_should_toggleWrap_When_WIsPressed", () => {
+    renderPane({ autoFocus: true });
+    fireEvent.keyDown(screen.getByTestId("diff-pane"), { key: "w" });
+    expect(screen.getByTestId("diff-pane").querySelector("[data-wrap]")).toHaveAttribute("data-wrap", "false");
+  });
+
+  it("RichDiff_should_keepShortcutsAlive_When_ViewedWasJustTicked", () => {
+    renderPane();
+    const box = screen.getAllByTestId("diff-file-viewed")[0];
+    box.focus();
+    fireEvent.click(box);
+    fireEvent.keyDown(box, { key: "w" });
+    expect(screen.getByTestId("diff-pane").querySelector("[data-wrap]")).toHaveAttribute("data-wrap", "false");
+  });
+
+  it("RichDiff_should_nameEachViewedCheckboxAfterItsFile", () => {
+    renderPane();
+    expect(screen.getByRole("checkbox", { name: "Viewed src/lib/b.ts" })).toBeInTheDocument();
+  });
+
+  it("RichDiff_should_keepChangeMarkers_InSplitView", () => {
+    renderPane();
+    fireEvent.click(screen.getByTestId("diff-mode-split"));
+    const row = within(screen.getAllByTestId("diff-file")[1]).getAllByTestId("diff-line")[0];
+    expect(row.querySelector('[data-side="left"]')).toHaveTextContent("-old");
+    expect(row.querySelector('[data-side="right"]')).toHaveTextContent("+new");
+  });
+
+  it("RichDiff_should_hideWhitespaceOnlyChanges_When_IgnoreWhitespaceIsOn", () => {
+    const content = [...file("ws.ts", ["@@ -1 +1 @@", "-a = 1;", "+a  =  1;"]), ""].join("\n");
+    render(<DiffPane content={content} added={1} removed={1} />);
+    expect(document.querySelector('[data-intraline="true"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId("diff-settings"));
+    fireEvent.click(screen.getByTestId("diff-setting-ignore-whitespace"));
+    expect(document.querySelector('[data-intraline="true"]')).toBeNull();
   });
 
   it("RichDiff_should_notCrash_When_AHunkGrowsUnderExistingTokens", async () => {

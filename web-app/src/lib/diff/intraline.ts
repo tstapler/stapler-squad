@@ -15,7 +15,7 @@ const MAX_TOKENS = 400;
 /** Words, whitespace runs and single punctuation characters, with their offsets. */
 function tokenize(text: string): { text: string; from: number }[] {
   const out: { text: string; from: number }[] = [];
-  for (const m of text.matchAll(/\w+|\s+|[^\w\s]/g)) out.push({ text: m[0], from: m.index ?? 0 });
+  for (const m of text.matchAll(/\w+|\s+|[^\w\s]/gu)) out.push({ text: m[0], from: m.index ?? 0 });
   return out;
 }
 

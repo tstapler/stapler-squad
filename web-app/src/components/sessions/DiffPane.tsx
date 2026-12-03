@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { parseDiff } from "@/lib/utils/parseDiff";
 import { CONTEXT_SERVER_DEFAULT } from "@/lib/diff/contextLines";
 import { buildHunkList, hunkDomId, stepHunkIndex } from "@/lib/diff/diffNavigation";
 import { useShortcut } from "@/lib/shortcuts/useShortcut";
 import { RichDiff } from "./diff/RichDiff";
 import { useDiffPrefs } from "./diff/useDiffPrefs";
-import { loadViewed, pruneViewed, saveViewed } from "@/lib/diff/viewedFiles";
+import { useDiffSession } from "./diff/useDiffSession";
 import { LezerHighlighter } from "./files/engine/LezerHighlighter";
 import { detectLanguage } from "./FileContentViewer";
 import { pane } from "./DiffPane.css";
@@ -47,11 +47,10 @@ export function DiffPane({
   const paneRef = useRef<HTMLDivElement>(null);
   const highlighter = useMemo(() => new LezerHighlighter(), []);
   const { prefs, set: setPrefs } = useDiffPrefs();
-  const [viewed, setViewed] = useState<Set<string>>(new Set());
-  const [activeHunk, setActiveHunk] = useState<number | null>(null);
 
   const files = useMemo(() => parseDiff(content), [content]);
   const hunks = useMemo(() => buildHunkList(files), [files]);
+  const { viewed, toggleViewed, activeHunk, moveHunk } = useDiffSession(sessionKey, files);
 
   // Context expansion lives in shared session state; don't leave "Expand all" sticky after this view goes away.
   const contextChangeRef = useRef(onContextLinesChange);
@@ -64,39 +63,14 @@ export function DiffPane({
   }, [autoFocus]);
 
   const navigate = useCallback(
-    (direction: "next" | "prev") => setActiveHunk((cur) => stepHunkIndex(cur, hunks.length, direction)),
-    [hunks.length],
+    (direction: "next" | "prev") => moveHunk((cur) => stepHunkIndex(cur, hunks.length, direction)),
+    [hunks.length, moveHunk],
   );
   const next = useCallback(() => navigate("next"), [navigate]);
   const prev = useCallback(() => navigate("prev"), [navigate]);
   const toggleMode = useCallback(() => setPrefs.viewMode((m) => (m === "unified" ? "split" : "unified")), [setPrefs]);
   const toggleSidebar = useCallback(() => setPrefs.sidebarOpen((o) => !o), [setPrefs]);
   const toggleWrap = useCallback(() => setPrefs.wrap((w) => !w), [setPrefs]);
-
-  useEffect(() => {
-    if (sessionKey) setViewed(loadViewed(sessionKey));
-  }, [sessionKey]);
-
-  // Forget marks for files that left the diff; skipped while empty so a loading/refresh blip keeps them.
-  useEffect(() => {
-    if (!sessionKey || files.length === 0) return;
-    setViewed((cur) => {
-      const kept = pruneViewed(cur, files.map((f) => f.filename));
-      if (kept !== cur) saveViewed(sessionKey, kept);
-      return kept;
-    });
-  }, [sessionKey, files]);
-
-  const toggleViewed = useCallback(
-    (path: string) =>
-      setViewed((cur) => {
-        const next = new Set(cur);
-        if (!next.delete(path)) next.add(path);
-        if (sessionKey) saveViewed(sessionKey, next);
-        return next;
-      }),
-    [sessionKey],
-  );
 
   useShortcut("diff.hunk.next", { key: "n", context: "diff", label: "Next change", action: next });
   useShortcut("diff.hunk.prev", { key: "p", context: "diff", label: "Previous change", action: prev });
@@ -114,6 +88,7 @@ export function DiffPane({
     <div ref={paneRef} className={pane} data-context="diff" tabIndex={0} role="region" aria-label="Diff" data-testid="diff-pane">
       {header}
       <RichDiff
+        key={sessionKey}
         content={content}
         added={added}
         removed={removed}
