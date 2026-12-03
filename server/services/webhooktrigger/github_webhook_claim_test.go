@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 )
 
@@ -20,7 +21,7 @@ type heldRouter struct {
 	entered, release chan struct{}
 }
 
-func (r *heldRouter) TriggerPRFixForEvent(ctx context.Context, repo string, number int) (bool, error) {
+func (r *heldRouter) TriggerPRFixForEvent(ctx context.Context, repo github.RepoRef, number int) (bool, error) {
 	first := false
 	r.once.Do(func() { first = true })
 	if first {
