@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, dumpDomText } from './assertions';
 import { type FormFactor, type MediaEntry, type Seeded, fileFacts } from './manifest';
+import { assertSettled } from './proofs';
 import type { ShotSpec } from './scene';
 
 export const DESKTOP_VIEWPORT = { width: 1280, height: 720 } as const;
@@ -66,25 +67,67 @@ async function fontsReady(page: Page): Promise<void> {
   if (!ok) throw new SceneAssertionError('body font did not finish loading before the shot');
 }
 
+export const BADGE_SIZE = 28;
+const BADGE_GAP = 3;
+
+export interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** A small target must be wholly on screen; one larger than the viewport must start on it. */
+export function inViewport(t: Box, vp: Size): boolean {
+  const axis = (start: number, len: number, max: number) => len > 0 && start >= -2 && start < max && (len > max || start + len <= max + 2);
+  return axis(t.left, t.width, vp.width) && axis(t.top, t.height, vp.height);
+}
+
+/**
+ * Where a marker goes so it does not cover its target: left of it, else above, right or
+ * below. A target with no room on any side gets it in its top-right corner.
+ */
+export function badgeAt(t: Box, vp: Size): { left: number; top: number } {
+  const beside = t.top + (Math.min(t.height, BADGE_SIZE) - BADGE_SIZE) / 2;
+  const sides = [
+    { left: t.left - BADGE_SIZE - BADGE_GAP, top: beside },
+    { left: t.left, top: t.top - BADGE_SIZE - BADGE_GAP },
+    { left: t.left + t.width + BADGE_GAP, top: beside },
+    { left: t.left, top: t.top + t.height + BADGE_GAP },
+  ];
+  const fits = (p: { left: number; top: number }) => p.left >= 0 && p.top >= 0 && p.left + BADGE_SIZE <= vp.width && p.top + BADGE_SIZE <= vp.height;
+  return sides.find(fits) ?? { left: Math.min(t.left + t.width, vp.width) - BADGE_SIZE - BADGE_GAP, top: Math.max(0, t.top) + BADGE_GAP };
+}
+
 async function drawBadges(page: Page, spec: ShotSpec): Promise<void> {
-  if (!spec.annotations?.length) return;
-  await page.evaluate(
-    ({ items, colors }) => {
-      for (const { selector, n } of items) {
-        const target = document.querySelector(selector);
-        if (!target) throw new Error(`annotation target not found: ${selector}`);
-        const r = target.getBoundingClientRect();
+  for (const { selector, n } of spec.annotations ?? []) {
+    const target = page.locator(selector).first();
+    const box = await target.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    }, undefined, { timeout: 10_000 }).catch(() => null);
+    if (!box) throw new SceneAssertionError(`${spec.name}: annotation target not found: ${selector}`);
+    const vp = viewportFor(spec.formFactor);
+    if (!inViewport(box, vp)) throw new SceneAssertionError(`${spec.name}: marker ${n} target is off screen: ${selector} ${JSON.stringify(box)}`);
+    await page.evaluate(
+      ({ at, n: num, size, colors }) => {
         const badge = document.createElement('div');
-        badge.setAttribute('data-demo-badge', String(n));
-        badge.textContent = String(n);
-        badge.style.cssText = `position:fixed;left:${Math.max(4, r.left - 12)}px;top:${Math.max(4, r.top - 12)}px;width:28px;height:28px;
-          border-radius:50%;background:${colors.fill};color:${colors.text};font:700 16px/28px system-ui,sans-serif;
+        badge.setAttribute('data-demo-badge', String(num));
+        badge.textContent = String(num);
+        badge.style.cssText = `position:fixed;left:${at.left}px;top:${at.top}px;width:${size}px;height:${size}px;
+          border-radius:50%;background:${colors.fill};color:${colors.text};font:700 16px/${size}px system-ui,sans-serif;
           text-align:center;box-shadow:0 0 0 2px ${colors.text};z-index:2147483646;pointer-events:none`;
-        document.body.appendChild(badge);
-      }
-    },
-    { items: spec.annotations, colors: BADGE_COLORS },
-  );
+        // A modal <dialog> sits in the top layer, above any z-index.
+        (document.querySelector('dialog[open]') ?? document.body).appendChild(badge);
+      },
+      { at: badgeAt(box, vp), n, size: BADGE_SIZE, colors: BADGE_COLORS },
+    );
+  }
 }
 
 export interface ShotContext {
@@ -98,6 +141,8 @@ export async function captureShot(page: Page, spec: ShotSpec, ctx: ShotContext):
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await fontsReady(page);
   await spec.prepare?.(page);
+  await spec.proves(page);
+  await assertSettled(page);
   await drawBadges(page, spec);
   const ff = spec.formFactor ?? 'desktop';
   const src = shotSrc(spec.name);

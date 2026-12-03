@@ -39,6 +39,8 @@ export interface ShotSpec {
   annotations?: Annotation[];
   /** Brings the page to the state worth capturing (open a panel, filter a list). */
   prepare?: (page: Page) => Promise<void>;
+  /** Asserts the still shows what its card or step claims; runs after prepare. */
+  proves: (page: Page) => Promise<void>;
 }
 
 export interface ClipSpec {

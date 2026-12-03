@@ -93,12 +93,14 @@ describe('budgets', () => {
   });
 });
 
+const shot = (name: string, route: string) => ({ name, route, landmark: 'main', formFactor: 'mobile' as const, proves: async () => undefined });
+
 describe('recordShotList', () => {
   const list = (extra: Partial<ShotListSpec> = {}): ShotListSpec => ({
     name: 'mobile',
     shots: [
-      { name: 'a-mobile', route: '/', landmark: 'main', formFactor: 'mobile' },
-      { name: 'b-mobile', route: '/x', landmark: 'main', formFactor: 'mobile' },
+      shot('a-mobile', '/'),
+      shot('b-mobile', '/x'),
     ],
     ...extra,
   });
@@ -106,7 +108,7 @@ describe('recordShotList', () => {
   test('records every shot as one manifest part with the form factor and attempts', async () => {
     const out = tmpDir();
     const { browser } = fakeBrowser({ url: 'http://localhost/x' });
-    await recordShotList(browser, 'http://localhost:1', list({ shots: [{ name: 'b-mobile', route: '/x', landmark: 'main', formFactor: 'mobile' }] }), env(out));
+    await recordShotList(browser, 'http://localhost:1', list({ shots: [shot('b-mobile', '/x')] }), env(out));
     const rows = readParts(out);
     expect(rows.map((r) => `${r.name}:${r.format}:${r.status}`)).toEqual(['b-mobile:png:recorded']);
     expect(rows[0]).toMatchObject({ attempts: 1, themeId: 'grimdark', formFactor: 'mobile', src: 'shots/b-mobile.png', width: 390, height: 844 });
@@ -116,7 +118,7 @@ describe('recordShotList', () => {
   test("dumps each shot's DOM text so a still is scanned by more than OCR", async () => {
     const out = tmpDir();
     const { browser } = fakeBrowser({ url: 'http://localhost/x', domText: 'Needs approval' });
-    await recordShotList(browser, 'http://localhost:1', list({ shots: [{ name: 'b-mobile', route: '/x', landmark: 'main', formFactor: 'mobile' }] }), env(out));
+    await recordShotList(browser, 'http://localhost:1', list({ shots: [shot('b-mobile', '/x')] }), env(out));
     expect(fs.readFileSync(path.join(out, 'dom-text', 'shot-b-mobile.txt'), 'utf8')).toBe('Needs approval');
   });
 
@@ -135,7 +137,7 @@ describe('recordShotList', () => {
       return new Response(JSON.stringify({ flags: [{ name: 'backlog', enabled: true }] }));
     }) as unknown as typeof fetch;
     const { browser } = fakeBrowser({ url: 'http://localhost/' });
-    await recordShotList(browser, 'http://localhost:1', list({ flags: ['backlog'], shots: [{ name: 'a-mobile', route: '/', landmark: 'main', formFactor: 'mobile' }] }), env(tmpDir(), { fetchFn }));
+    await recordShotList(browser, 'http://localhost:1', list({ flags: ['backlog'], shots: [shot('a-mobile', '/')] }), env(tmpDir(), { fetchFn }));
     expect(urls.some((u) => u.endsWith('/UpdateFeatureFlag'))).toBe(true);
     expect(urls.some((u) => u.endsWith('/GetFeatureFlags'))).toBe(true);
   });
