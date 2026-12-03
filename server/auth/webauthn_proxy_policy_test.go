@@ -298,3 +298,55 @@ func TestFinishLogin_ShouldRefuseLANCredential_When_ProxyCeremonyDidNotAllowIt(t
 	_, err = h.FinishLogin(key, proxyReq(proxyTestHost, c2.loginBody(t, proxyTestHost, challenge, "https://"+proxyTestHost)))
 	require.ErrorContains(t, err, "allowed credential list")
 }
+
+func TestProxyRP_ShouldRequireUserVerification_When_BeginningCeremonies(t *testing.T) {
+	t.Parallel()
+	h := newProxyOriginHandler(t, proxyTestHost, "https://"+proxyTestHost)
+
+	_, creation, _, err := h.BeginRegistration(proxyReq(proxyTestHost, nil))
+	require.NoError(t, err)
+	assert.Equal(t, protocol.VerificationRequired, creation.(*protocol.CredentialCreation).Response.AuthenticatorSelection.UserVerification)
+
+	registerCredential(t, h, proxyTestHost, newSoftAuthenticatorID(t, 0x71))
+	assertion, _, err := h.BeginLogin(proxyReq(proxyTestHost, nil))
+	require.NoError(t, err)
+	assert.Equal(t, protocol.VerificationRequired, assertion.(*protocol.CredentialAssertion).Response.UserVerification)
+
+	_, creation, _, err = h.BeginRegistration(proxyReq(lanTestHost, nil))
+	require.NoError(t, err)
+	assert.NotEqual(t, protocol.VerificationRequired, creation.(*protocol.CredentialCreation).Response.AuthenticatorSelection.UserVerification, "LAN RP behaviour is unchanged")
+}
+
+func TestProxyRP_ShouldRejectUserPresenceOnlyCeremonies_And_LANStillAcceptsThem(t *testing.T) {
+	t.Parallel()
+	h := newProxyOriginHandler(t, proxyTestHost, "https://"+proxyTestHost)
+	origin := "https://" + proxyTestHost
+
+	// Registration with UP only fails on the proxy RP.
+	upOnly := newSoftAuthenticatorID(t, 0x72)
+	sd, _, key, err := h.BeginRegistration(proxyReq(proxyTestHost, nil))
+	require.NoError(t, err)
+	_, _, err = h.FinishRegistration(key, proxyReq(proxyTestHost, upOnly.registrationBodyFlags(t, proxyTestHost, sd.Challenge, origin, flagsUP)), "x", true)
+	require.Error(t, err, "UV flag not set must fail on a proxy RP")
+	assert.Empty(t, h.store.data.Credentials)
+
+	// Login with UP only fails on the proxy RP.
+	a := newSoftAuthenticatorID(t, 0x73)
+	registerCredential(t, h, proxyTestHost, a)
+	assertion, key, err := h.BeginLogin(proxyReq(proxyTestHost, nil))
+	require.NoError(t, err)
+	challenge := assertion.(*protocol.CredentialAssertion).Response.Challenge.String()
+	_, err = h.FinishLogin(key, proxyReq(proxyTestHost, a.loginBodyFlags(t, proxyTestHost, challenge, origin, flagsUP)))
+	var perr *protocol.Error
+	require.ErrorAs(t, err, &perr)
+	assert.Contains(t, perr.DevInfo, "User verification required", "must fail on the UV check, not elsewhere")
+
+	// The same UP-only assertion is accepted on the LAN RP.
+	lan := newSoftAuthenticatorID(t, 0x74)
+	registerCredential(t, h, lanTestHost, lan)
+	assertion, key, err = h.BeginLogin(proxyReq(lanTestHost, nil))
+	require.NoError(t, err)
+	challenge = assertion.(*protocol.CredentialAssertion).Response.Challenge.String()
+	_, err = h.FinishLogin(key, proxyReq(lanTestHost, lan.loginBodyFlags(t, lanTestHost, challenge, "https://"+lanTestHost, flagsUP)))
+	require.NoError(t, err)
+}

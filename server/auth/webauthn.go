@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/log"
 
+	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
 )
 
@@ -176,6 +177,8 @@ func (h *Handler) RegisterOrigin(rpID, origin string) error {
 		RPDisplayName: "Stapler Squad",
 		RPID:          rpID,
 		RPOrigins:     []string{origin},
+		// A proxy origin is reachable beyond the LAN, so a bare tap is not enough.
+		AuthenticatorSelection: protocol.AuthenticatorSelection{UserVerification: protocol.VerificationRequired},
 	})
 	if err != nil {
 		return fmt.Errorf("configure webauthn for proxy rpID %s: %w", rpID, err)
@@ -416,7 +419,7 @@ func (h *Handler) BeginLogin(r *http.Request) (interface{}, string, error) {
 	}
 	user := newLocalUserForRP(h.store, h.servingRPID(r))
 
-	assertion, sessionData, err := wa.BeginLogin(user)
+	assertion, sessionData, err := wa.BeginLogin(user, h.loginOptions(r)...)
 	if err != nil {
 		return nil, "", fmt.Errorf("begin login: %w", err)
 	}
@@ -427,6 +430,15 @@ func (h *Handler) BeginLogin(r *http.Request) (interface{}, string, error) {
 	}
 
 	return assertion, key, nil
+}
+
+// loginOptions requires user verification on a proxy RP ID and leaves the LAN
+// RP IDs at the library default.
+func (h *Handler) loginOptions(r *http.Request) []webauthn.LoginOption {
+	if h.isProxyRequest(r) {
+		return []webauthn.LoginOption{webauthn.WithUserVerification(protocol.VerificationRequired)}
+	}
+	return nil
 }
 
 // FinishLogin completes the login ceremony. It looks the credential up among

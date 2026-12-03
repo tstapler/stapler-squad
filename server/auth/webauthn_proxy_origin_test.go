@@ -53,7 +53,18 @@ func clientData(t *testing.T, typ, challenge, origin string) []byte {
 	return b
 }
 
+const (
+	flagsUPUV = 0x05 // user present + user verified
+	flagsUP   = 0x01 // user present only
+)
+
 func (a *softAuthenticator) registrationBody(t *testing.T, rpID, challenge, origin string) *bytes.Reader {
+	t.Helper()
+	return a.registrationBodyFlags(t, rpID, challenge, origin, flagsUPUV)
+}
+
+// registrationBodyFlags builds the attestation with the given UP/UV flag bits (AT is added).
+func (a *softAuthenticator) registrationBodyFlags(t *testing.T, rpID, challenge, origin string, flags byte) *bytes.Reader {
 	t.Helper()
 	pub, err := a.key.PublicKey.Bytes() // 0x04 || X || Y
 	if err != nil {
@@ -66,7 +77,7 @@ func (a *softAuthenticator) registrationBody(t *testing.T, rpID, challenge, orig
 	}
 	rpHash := sha256.Sum256([]byte(rpID))
 	authData := append([]byte{}, rpHash[:]...)
-	authData = append(authData, 0x45) // UP | UV | AT
+	authData = append(authData, flags|0x40) // + AT
 	authData = binary.BigEndian.AppendUint32(authData, 0)
 	authData = append(authData, make([]byte, 16)...) // AAGUID
 	authData = binary.BigEndian.AppendUint16(authData, uint16(len(a.credID)))
@@ -87,9 +98,15 @@ func (a *softAuthenticator) registrationBody(t *testing.T, rpID, challenge, orig
 
 func (a *softAuthenticator) loginBody(t *testing.T, rpID, challenge, origin string) *bytes.Reader {
 	t.Helper()
+	return a.loginBodyFlags(t, rpID, challenge, origin, flagsUPUV)
+}
+
+// loginBodyFlags builds the assertion with the given UP/UV flag bits.
+func (a *softAuthenticator) loginBodyFlags(t *testing.T, rpID, challenge, origin string, flags byte) *bytes.Reader {
+	t.Helper()
 	rpHash := sha256.Sum256([]byte(rpID))
 	authData := append([]byte{}, rpHash[:]...)
-	authData = append(authData, 0x05) // UP | UV
+	authData = append(authData, flags)
 	authData = binary.BigEndian.AppendUint32(authData, 1)
 	cd := clientData(t, "webauthn.get", challenge, origin)
 	cdHash := sha256.Sum256(cd)
