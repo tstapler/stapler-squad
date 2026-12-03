@@ -46,6 +46,11 @@ export interface TestServerConfig {
    * file through getLocalTokenHeaderPath().
    */
   requireLocalAuth: boolean;
+  /**
+   * With requireLocalAuth: trust this proxy host (STAPLER_SQUAD_TRUSTED_PROXY_HOSTS) and seed the
+   * `passkey_proxy_enabled` feature flag, so the server offers passkeys for `https://<host>`.
+   */
+  passkeyProxyHost?: string;
   /** Prebuilt binary + seed tools shared by a pool; when unset start() prepares (and owns) its own. */
   assets?: SharedAssets;
   /** Port source for port 0; injectable so the lost-port retry can be exercised deterministically. */
@@ -135,6 +140,7 @@ export class TestServer {
       remoteAuth: config.remoteAuth ?? false,
       remotePort: config.remotePort ?? 0,
       requireLocalAuth: config.requireLocalAuth ?? false,
+      passkeyProxyHost: config.passkeyProxyHost,
       assets: config.assets,
       allocatePort: config.allocatePort,
     };
@@ -218,6 +224,7 @@ export class TestServer {
         // The idle seed sessions would otherwise be flagged stale 5 min into the run, raising
         // "No activity for Nm" toasts over whatever spec is running on this long-lived server.
         STAPLER_SQUAD_REVIEW_STALENESS_THRESHOLD: '24h',
+        ...(this.config.passkeyProxyHost ? { STAPLER_SQUAD_TRUSTED_PROXY_HOSTS: this.config.passkeyProxyHost } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -302,7 +309,10 @@ export class TestServer {
 
   private async seedRequireLocalAuthConfig(): Promise<void> {
     await fs.promises.mkdir(this.config.testDir, { recursive: true });
-    await fs.promises.writeFile(path.join(this.config.testDir, 'config.json'), JSON.stringify({ require_local_auth: true }));
+    await fs.promises.writeFile(path.join(this.config.testDir, 'config.json'), JSON.stringify({
+      require_local_auth: true,
+      ...(this.config.passkeyProxyHost ? { feature_flags: { passkey_proxy_enabled: true } } : {}),
+    }));
   }
 
   // 90s: on this machine a cold test-mode boot (DB init + demo seeding) has been
