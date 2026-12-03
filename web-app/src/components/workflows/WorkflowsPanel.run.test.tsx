@@ -46,7 +46,9 @@ describe("WorkflowsPanel run", () => {
   it("runs a workflow without {{input}} immediately, with no dialog", async () => {
     render(<WorkflowsPanel />);
     fireEvent.click(runButtonFor("Plain"));
-    await waitFor(() => expect(runWorkflow).toHaveBeenCalledWith({ id: "wf-plain", arg: undefined, attachmentPaths: undefined }));
+    await waitFor(() =>
+      expect(runWorkflow).toHaveBeenCalledWith({ id: "wf-plain", arg: undefined, attachmentPaths: undefined }, expect.anything())
+    );
     expect(screen.queryByTestId("workflow-run-dialog")).not.toBeInTheDocument();
     await waitFor(() => expect(push).toHaveBeenCalledWith("/?session=sess-1"));
   });
@@ -61,7 +63,7 @@ describe("WorkflowsPanel run", () => {
     fireEvent.click(screen.getByTestId("workflow-run-submit"));
 
     await waitFor(() =>
-      expect(runWorkflow).toHaveBeenCalledWith({ id: "wf-input", arg: "a shed", attachmentPaths: [] })
+      expect(runWorkflow).toHaveBeenCalledWith({ id: "wf-input", arg: "a shed", attachmentPaths: [] }, expect.anything())
     );
     await waitFor(() => expect(push).toHaveBeenCalledWith("/?session=sess-1"));
     await waitFor(() => expect(screen.queryByTestId("workflow-run-dialog")).not.toBeInTheDocument());
@@ -75,5 +77,18 @@ describe("WorkflowsPanel run", () => {
     await waitFor(() => expect(runWorkflow).toHaveBeenCalled());
     expect(push).not.toHaveBeenCalled();
     expect(screen.getByTestId("workflow-run-dialog")).toBeInTheDocument();
+  });
+
+  it.each(["Plain", "With Input"])("shows why running %s failed", async (workflow) => {
+    runWorkflow.mockImplementation(async (_req, options) => {
+      options?.onFailure?.(new Error("target directory does not exist"));
+      return null;
+    });
+    render(<WorkflowsPanel />);
+    fireEvent.click(runButtonFor(workflow));
+    if (workflow === "With Input") fireEvent.click(screen.getByTestId("workflow-run-submit"));
+    const alert = await screen.findByTestId("workflow-run-error");
+    expect(alert).toHaveTextContent("target directory does not exist");
+    expect(alert).toHaveAttribute("role", "alert");
   });
 });

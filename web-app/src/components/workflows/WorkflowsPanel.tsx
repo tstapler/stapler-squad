@@ -9,6 +9,7 @@ import { type Session, SessionStatus } from "@/gen/session/v1/types_pb";
 import { useWorkflows, type WorkflowFormData } from "@/lib/hooks/useWorkflows";
 import { useAnalytics } from "@/lib/contexts/AnalyticsContext";
 import { useSessionService } from "@/lib/hooks/useSessionService";
+import { getErrorMessage } from "@/lib/utils/connectError";
 import { WorkflowForm } from "./WorkflowForm";
 import { WorkflowRunDialog, workflowTakesInput } from "./WorkflowRunDialog";
 import * as styles from "./WorkflowsPanel.css";
@@ -98,6 +99,7 @@ export function WorkflowsPanel() {
   const [editTarget, setEditTarget] = useState<WorkflowProto | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
   const [runDialogTarget, setRunDialogTarget] = useState<WorkflowProto | null>(null);
   const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
   const [confirmDeleteFailedId, setConfirmDeleteFailedId] = useState<string | null>(null);
@@ -167,7 +169,11 @@ export function WorkflowsPanel() {
   // Resolves true when the run started and we navigated to the new session.
   async function startRun(wf: WorkflowProto, arg?: string, attachmentPaths?: string[]): Promise<boolean> {
     setRunningId(wf.id);
-    const sessionId = await runWorkflow({ id: wf.id, arg, attachmentPaths });
+    setRunError(null);
+    const sessionId = await runWorkflow(
+      { id: wf.id, arg, attachmentPaths },
+      { onFailure: (err) => setRunError(`Could not run ${wf.name}: ${getErrorMessage(err, "unknown error")}`) },
+    );
     setRunningId(null);
     if (!sessionId) return false;
     router.push(`/?session=${sessionId}`);
@@ -190,20 +196,32 @@ export function WorkflowsPanel() {
     return started;
   }
 
+  const closeRunDialog = () => {
+    setRunDialogTarget(null);
+    setRunError(null);
+  };
+
+  const runErrorAlert = runError && (
+    <div className={styles.error} role="alert" data-testid="workflow-run-error">
+      {runError}
+    </div>
+  );
+
   const runDialogModal = runDialogTarget
     ? createPortal(
         <div
           className={styles.formOverlay}
           data-testid="workflow-run-overlay"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setRunDialogTarget(null);
+            if (e.target === e.currentTarget) closeRunDialog();
           }}
         >
           <div className={styles.formCard}>
+            {runErrorAlert}
             <WorkflowRunDialog
               workflowName={runDialogTarget.name}
               onRun={handleRunDialogSubmit}
-              onCancel={() => setRunDialogTarget(null)}
+              onCancel={closeRunDialog}
             />
           </div>
         </div>,
@@ -242,6 +260,7 @@ export function WorkflowsPanel() {
       </div>
 
       {error && <div className={styles.error}>{error.message}</div>}
+      {!runDialogTarget && runErrorAlert}
 
       {loading && workflows.length === 0 ? (
         <div className={styles.loading}>Loading workflows…</div>
