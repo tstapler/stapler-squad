@@ -316,8 +316,9 @@ func hookReassignments(assign *ast.AssignStmt) []string {
 }
 
 func capturedWrites(lit *ast.FuncLit) []string {
-	var found []string
-	for _, name := range outerWrites(lit) {
+	names := outerWrites(lit)
+	found := make([]string, 0, len(names))
+	for _, name := range names {
 		found = append(found, "writes "+name)
 	}
 	return found
