@@ -39,15 +39,6 @@ type SessionHealthChecker struct {
 
 	// stopSourceFor builds the pane reader for a snapshot; nil means the live instance (tests inject fakes).
 	stopSourceFor func(*instance.Instance) stopSource
-
-	// liveInstance finds the running instance for a UUID; nil results keep the loaded copy.
-	liveInstance func(sessionUUID string) *instance.Instance
-}
-
-// WithLiveInstances makes checks and recoveries act on the running instance rather than the
-// copy loaded from storage, so its controller and lifecycle listeners see what happened.
-func WithLiveInstances(find func(sessionUUID string) *instance.Instance) HealthCheckerOption {
-	return func(h *SessionHealthChecker) { h.liveInstance = find }
 }
 
 // DeadPaneRecorder is told, before a dead pane is respawned, what its snapshot held.
@@ -92,7 +83,7 @@ const restartGracePeriod = 60 * time.Second
 func markStartFailed(instance *instance.Instance, err error) {
 	instance.SetCreationProgress(fmt.Sprintf("Session failed: %s", err.Error()))
 	instance.ForceStatus(domain.Stopped)
-	log.ForSession(instance.Snapshot().Title).Error("session failed: working directory missing, giving up", "err", err)
+	log.ForSession(instance.Title).Error("session failed: working directory missing, giving up", "err", err)
 }
 
 // NewSessionHealthChecker creates a new session health checker
@@ -155,8 +146,7 @@ func (h *SessionHealthChecker) checkInstances(instances []*instance.Instance) []
 
 	results := make([]HealthCheckResult, 0, len(instances))
 
-	for _, loaded := range instances {
-		instance := h.running(loaded)
+	for _, instance := range instances {
 		socket := instance.TmuxServerSocket
 		down, checked := downSockets[socket]
 		if !checked {
@@ -167,7 +157,7 @@ func (h *SessionHealthChecker) checkInstances(instances []*instance.Instance) []
 		// will look dead. Attempting to recover it would be destructive and
 		// incorrect. Skip until that socket's server is back up.
 		if down {
-			log.Warn("health check: tmux server is down, skipping session check", "session", instance.Snapshot().Title, "socket", socket)
+			log.Warn("health check: tmux server is down, skipping session check", "session", instance.Title, "socket", socket)
 			continue
 		}
 
@@ -199,18 +189,6 @@ func (h *SessionHealthChecker) checkInstances(instances []*instance.Instance) []
 	}
 
 	return results
-}
-
-// running returns the live instance behind loaded when it is started or archived
-// (so the archival guard reads current state), else loaded itself.
-func (h *SessionHealthChecker) running(loaded *instance.Instance) *instance.Instance {
-	if h.liveInstance == nil {
-		return loaded
-	}
-	if live := h.liveInstance(loaded.Snapshot().UUID); live != nil && (live.Started() || live.IsArchived()) {
-		return live
-	}
-	return loaded
 }
 
 // recoveryDebounced increments the consecutive-failure counter for title and
@@ -306,7 +284,7 @@ func healthCheckSkipReason(instance *instance.Instance) (string, bool) {
 // batch fetch failed), keyed by session name -- see paneDeadStatus.
 func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, paneStatus map[string]tmux.PaneDeadStatus) HealthCheckResult {
 	result := HealthCheckResult{
-		InstanceTitle: instance.Snapshot().Title,
+		InstanceTitle: instance.Title,
 		IsHealthy:     true,
 		Issues:        []string{},
 		Actions:       []string{},
@@ -317,7 +295,6 @@ func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, p
 		return result
 	}
 
-	// A copy from storage (no running instance was found for it):
 	// LoadInstances() (session/storage.go) always deserializes with
 	// deferStart=true so a bulk load at server startup doesn't block HTTP bind
 	// on cold-restoring every session -- but that leaves Started() false on
@@ -328,9 +305,10 @@ func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, p
 	// detection -- was skipped entirely for every Active session, on every
 	// tick, forever: TmuxAlive()/PaneProcessDead() both short-circuit false on
 	// !Started(), matching the exact remain-on-exit dead pane this checker
-	// exists to catch. Marking the throwaway copy started has no effect beyond
-	// this health check.
-	if !instance.Started() && instance.Snapshot().Status == domain.Active {
+	// exists to catch. instance here is a throwaway copy LoadInstances()
+	// constructs fresh on every call (not the live, actor-managed instance),
+	// so marking it started has no effect beyond this health check.
+	if instance.Status == domain.Active && !instance.Started() {
 		instance.MarkStarted()
 	}
 
@@ -363,7 +341,7 @@ func (h *SessionHealthChecker) checkTmuxHealth(instance *instance.Instance, pane
 	paneDead, paneExitCode, paneExitSignal := paneDeadStatus(instance, paneStatus)
 	if !paneDead {
 		// Session is healthy - reset any accumulated failure count
-		h.resetFailureCount(instance.Snapshot().Title)
+		h.resetFailureCount(instance.Title)
 		result.Actions = append(result.Actions, "Tmux session is healthy")
 		return
 	}
@@ -391,9 +369,9 @@ func (h *SessionHealthChecker) recoverMissingSession(instance *instance.Instance
 
 	// Debounce: only recover after failureThreshold consecutive failures.
 	// This prevents spurious recovery attempts caused by transient check glitches.
-	attempt, count := h.recoveryDebounced(instance.Snapshot().Title)
+	attempt, count := h.recoveryDebounced(instance.Title)
 	if !attempt {
-		log.Debug("health check: deferring recovery", "session", instance.Snapshot().Title, "count", count, "threshold", failureThreshold)
+		log.Debug("health check: deferring recovery", "session", instance.Title, "count", count, "threshold", failureThreshold)
 		result.Actions = append(result.Actions, fmt.Sprintf("Failure %d/%d: deferring recovery", count, failureThreshold))
 		return
 	}
@@ -457,9 +435,9 @@ func (h *SessionHealthChecker) handleDeadPane(instance *instance.Instance, exitC
 	result.IsHealthy = false
 	result.Issues = append(result.Issues, "tmux session alive but pane process has exited (remain-on-exit placeholder)")
 
-	attempt, count := h.recoveryDebounced(instance.Snapshot().Title)
+	attempt, count := h.recoveryDebounced(instance.Title)
 	if !attempt {
-		log.Debug("health check: deferring dead-pane recovery", "session", instance.Snapshot().Title, "count", count, "threshold", failureThreshold)
+		log.Debug("health check: deferring dead-pane recovery", "session", instance.Title, "count", count, "threshold", failureThreshold)
 		result.Actions = append(result.Actions, fmt.Sprintf("Failure %d/%d: deferring recovery", count, failureThreshold))
 		return
 	}
@@ -523,9 +501,9 @@ func (h *SessionHealthChecker) recordDeadPane(instance *instance.Instance, exitC
 	} else {
 		src = instanceStopSource{inst: instance, controller: instance.GetController()}
 	}
-	snap, state := observeDeadPane(instance.Snapshot().Title, src, exitCode, exitSignal)
+	snap, state := observeDeadPane(instance.Title, src, exitCode, exitSignal)
 	if h.deadPaneRecorder != nil {
-		h.deadPaneRecorder(instance.UUID, instance.Snapshot().Title, snap, state)
+		h.deadPaneRecorder(instance.UUID, instance.Title, snap, state)
 	}
 }
 
@@ -593,20 +571,10 @@ func markRespawned(instance *instance.Instance, result *HealthCheckResult, actio
 // first forces Start(false) down the cold-restore path that actually
 // relaunches it (with --resume when a conversation UUID is known).
 func respawnDeadPane(instance *instance.Instance) error {
-	watched := instance.HasRunningController()
 	if err := instance.KillSession(); err != nil {
-		log.Warn("failed to kill stale dead-pane session before respawn", "session", instance.Snapshot().Title, "err", err)
+		log.Warn("failed to kill stale dead-pane session before respawn", "session", instance.Title, "err", err)
 	}
-	if err := instance.Start(false); err != nil {
-		return err
-	}
-	// KillSession stopped the controller and Start does not start one.
-	if watched {
-		if err := instance.StartController(); err != nil {
-			log.Warn("failed to restart controller after respawn", "session", instance.Snapshot().Title, "err", err)
-		}
-	}
-	return nil
+	return instance.Start(false)
 }
 
 // checkWorktreeHealth flags a session whose git worktree directory has been

@@ -192,14 +192,8 @@ func (i *Instance) KillSession() error {
 func (i *Instance) killSession(includeUnrestored bool) error {
 	if i.pm().HasSession() || includeUnrestored {
 		// Our own kill: closing the pane under a live controller reads as a PTY EOF exit.
-		watched := i.HasRunningController()
 		i.StopController()
 		if err := i.pm().Close(); err != nil {
-			if watched { // the session may have survived
-				if startErr := i.StartController(); startErr != nil {
-					log.Warn("kill failed and the controller did not restart", "session", i.Snapshot().Title, "err", startErr)
-				}
-			}
 			return fmt.Errorf("failed to close tmux session: %w", err)
 		}
 	}

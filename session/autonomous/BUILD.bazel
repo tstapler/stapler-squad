@@ -47,7 +47,7 @@ go_test(
         "autonomous_stall_nudge_test.go",
         "autonomous_stop_snapshot_test.go",
         "health_deadpane_snapshot_test.go",
-        "health_live_instance_test.go",
+        "health_suspend_during_recovery_test.go",
         "health_test.go",
         "helpers_test.go",
         "main_test.go",
