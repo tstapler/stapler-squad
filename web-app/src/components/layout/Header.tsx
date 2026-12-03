@@ -22,6 +22,7 @@ import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { UpdateBadge } from "@/components/changelog/UpdateBadge";
 import { ConnectionIndicator } from "@/components/layout/ConnectionIndicator";
+import { AuthIndicator } from "@/components/layout/LazyAuthIndicator";
 import { ApprovalDrawer } from "@/components/sessions/ApprovalDrawer";
 import * as styles from "./Header.css";
 
@@ -70,6 +71,7 @@ export function Header() {
             aria-controls="mobile-nav"
             onClick={() => setIsMobileMenuOpen((prev) => !prev)}
           >
+            {/* analytics-exempt */}
             <span className={`${styles.hamburgerLine} ${isMobileMenuOpen ? styles.hamburgerLineOpen1 : ""}`} />
             <span className={`${styles.hamburgerLine} ${isMobileMenuOpen ? styles.hamburgerLineOpen2 : ""}`} />
             <span className={`${styles.hamburgerLine} ${isMobileMenuOpen ? styles.hamburgerLineOpen3 : ""}`} />
@@ -107,7 +109,7 @@ export function Header() {
             {authEnabled && authenticated && (
               <AppLink
                 href={routes.account}
-                className={`${styles.navLink} ${pathname === routes.account ? styles.active : ""}`}
+                className={`${styles.navLink} ${styles.accountNavLink} ${pathname === routes.account ? styles.active : ""}`}
                 aria-current={pathname === routes.account ? "page" : undefined}
               >
                 Account
@@ -119,6 +121,7 @@ export function Header() {
             <UpdateBadge />
             <MemoryNavBadge />
             <ConnectionIndicator />
+            <AuthIndicator />
             <WorkspaceSwitcher />
             <Tooltip label="Create new session (⌘K)" side="bottom" helpSlug="omnibar">
               <button
@@ -126,6 +129,7 @@ export function Header() {
                 onClick={openOmnibar}
                 aria-label="Create new session (⌘K)"
               >
+                {/* analytics-exempt */}
                 <span className={styles.newSessionIcon} aria-hidden="true">+</span>
                 <span className={styles.newSessionLabel}>New Session</span>
               </button>
@@ -141,6 +145,7 @@ export function Header() {
               aria-expanded={isPanelOpen}
               aria-controls="notification-tray"
             >
+              {/* analytics-exempt */}
               <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                 <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
@@ -159,6 +164,7 @@ export function Header() {
               aria-label="Open debug menu"
               title="Debug menu"
             >
+              {/* analytics-exempt */}
               <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
               </svg>
@@ -171,6 +177,7 @@ export function Header() {
               }}
               aria-label="Show keyboard shortcuts"
             >
+              {/* analytics-exempt */}
               ?
             </button>
             </Tooltip>

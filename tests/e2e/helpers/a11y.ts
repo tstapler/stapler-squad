@@ -9,6 +9,8 @@ import AxeBuilder from "@axe-core/playwright";
  * focusable) are an editor-theme follow-up, not a Files layout defect.
  */
 export async function axeAaViolations(page: Page, scope?: string): Promise<string[]> {
+  // A scope that matches nothing would otherwise audit nothing and report zero violations.
+  if (scope && (await page.locator(scope).count()) === 0) throw new Error(`axeAaViolations: scope "${scope}" matched no elements`);
   // Axe reads the colours painted right now: let finite fade-in/transition animations finish first, or a half-blended foreground reads as a contrast failure.
   await page.evaluate(() =>
     Promise.all(
