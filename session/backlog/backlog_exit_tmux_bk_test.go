@@ -164,6 +164,16 @@ func TestRealTmux_should_EndCrashedAndReopen_When_CrashedSessionIsResumed(t *tes
 	assert.Equal(t, domain.EndReasonClean, f.row(t).EndReason)
 }
 
+func TestRealTmux_should_ReopenTheRow_When_ExitedSessionIsRestartedInPlace(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+	require.NoError(t, f.storage.UpdateItemSessionEndedWithReason(context.Background(), f.row(t).ID, time.Now(), domain.EndReasonCrash)) //nolint:silenttransition test
+
+	require.NoError(t, f.inst.Restart(false, ""))
+
+	f.waitRow(t, "row reopened", func(is backlogdto.ItemSessionSummary) bool { return is.EndedAt == nil })
+}
+
 func TestRealTmux_should_StaySilent_When_RecordedSessionIsKilled(t *testing.T) {
 	t.Parallel()
 	f := newTmuxExit(t)
