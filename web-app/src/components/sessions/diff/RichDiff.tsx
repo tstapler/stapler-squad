@@ -49,6 +49,7 @@ export function RichDiff(p: RichDiffProps) {
   const { prefs, setPrefs, contextLines = CONTEXT_SERVER_DEFAULT, onContextLinesChange } = p;
   const diff = useMemo(() => parseDiff(p.content), [p.content]);
   const hunkIds = useMemo(() => buildHunkList(diff).map((r) => hunkDomId(r.fileIndex, r.hunkIndex)), [diff]);
+  const activeHunkFile = p.activeHunkId ? Number(HUNK_ID.exec(p.activeHunkId)?.[1] ?? NaN) : NaN;
   const activeHunkNumber = p.activeHunkId ? hunkIds.indexOf(p.activeHunkId) + 1 || null : null;
 
   const rootRef = useRef<HTMLDivElement>(null);
@@ -249,7 +250,7 @@ export function RichDiff(p: RichDiffProps) {
             width={prefs.sidebarWidth}
             onWidthChange={setPrefs.sidebarWidth}
             viewed={p.viewed}
-            activeFileIndex={activeFile}
+            activeFileIndex={activeFile ?? (Number.isNaN(activeHunkFile) ? null : activeHunkFile)}
             onSelectFile={(i) => revealFile(i)}
           />
         )}

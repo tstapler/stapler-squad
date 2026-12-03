@@ -36,7 +36,10 @@ export function DiffSettingsMenu({ settings }: { settings: DiffSetting[] }) {
     else if (e.key === "Escape") {
       close();
       e.stopPropagation();
-    } else if (e.key === "Tab") setOpen(false);
+    } else if (e.key === "Tab") {
+      triggerRef.current?.focus(); // default Tab then moves on from the trigger, not from an unmounted item
+      setOpen(false);
+    }
   };
 
   useEffect(() => {

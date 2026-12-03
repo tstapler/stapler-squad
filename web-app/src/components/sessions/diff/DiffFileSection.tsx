@@ -17,6 +17,7 @@ export const EXPAND_STEP = 10;
 export const LARGE_FILE_LINES = 3000;
 const ESTIMATED_LINE_PX = 21;
 const TOKEN_BATCH = 8;
+const EMPTY_TOKENS = new Map<number, HunkTokens>();
 
 const STATUS_BADGE = {
   added: { letter: "A", cls: css.statusAdded, label: "Added" },
@@ -36,10 +37,10 @@ export function StatusBadge({ status }: { status: DiffFile["status"] }) {
 
 /** Tokenizes a file's hunks lazily, only while `active`; publishes in batches to avoid per-hunk re-renders. */
 function useFileTokens(file: DiffFile, active: boolean, highlighter?: Highlighter, languageForFile?: (f: string) => string) {
-  const [tokens, setTokens] = useState<Map<number, HunkTokens>>(new Map());
+  // Tokens are offsets into one parse of the file; keyed by `file` so new content never sees old spans.
+  const [state, setState] = useState<{ file: DiffFile; map: Map<number, HunkTokens> }>({ file, map: EMPTY_TOKENS });
+  const tokens = state.file === file ? state.map : EMPTY_TOKENS;
   useEffect(() => {
-    // Tokens are offsets into the previous hunk text; never pair them with new content.
-    setTokens((prev) => (prev.size ? new Map() : prev));
     if (!active || !highlighter || !languageForFile) return;
     let cancelled = false;
     const acc = new Map<number, HunkTokens>();
@@ -53,12 +54,12 @@ function useFileTokens(file: DiffFile, active: boolean, highlighter?: Highlighte
           acc.set(hi, t);
           if (++unpublished >= TOKEN_BATCH) {
             unpublished = 0;
-            setTokens(new Map(acc));
+            setState({ file, map: new Map(acc) });
           }
         }
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      if (!cancelled) setTokens(new Map(acc));
+      if (!cancelled) setState({ file, map: new Map(acc) });
     })();
     return () => {
       cancelled = true;
