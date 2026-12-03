@@ -13,11 +13,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/vcs"
 )
 
 // readersWhile runs readers of the Claude session data and the snapshot until stop is closed, so
-// a write that skips claudeSessionMu or i.mu is flagged by -race.
+// a write that skips the conversation lock or i.mu is flagged by -race.
 func readersWhile(inst *Instance, stop <-chan struct{}) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	for range 3 {
@@ -54,7 +55,7 @@ func fakeClaudeHome(t *testing.T, sessionID, workDir string) {
 func claudeSessionInstance(t *testing.T, session domain.ClaudeSessionData) *Instance {
 	t.Helper()
 	inst := NewWithData(fields.Data{Title: "claude-session", Program: "claude", Path: t.TempDir()})
-	inst.claudeSession = &session
+	inst.SetClaudeSession(&session)
 	FinishInstanceConstruction(inst)
 	return inst
 }
@@ -89,9 +90,7 @@ func TestReattachment_should_ReplaceTheSession_When_TheStoredOneIsMissing(t *tes
 	wg := readersWhile(inst, stop)
 
 	for range 20 {
-		inst.claudeSessionMu.Lock()
-		inst.claudeSession.ConversationUUID = "gone"
-		inst.claudeSessionMu.Unlock()
+		inst.WithClaudeSession(func(d *domain.ClaudeSessionData) { d.ConversationUUID = "gone" })
 		require.NoError(t, inst.handleClaudeSessionReattachment())
 	}
 	close(stop)
@@ -133,7 +132,7 @@ func TestForgetResumeConversation_should_ClearTheUUIDAndHistoryPathUnderTheLocks
 
 	for range 20 {
 		inst.SetHistoryInfo("stale", "/history/stale.jsonl")
-		inst.forgetResumeConversation()
+		record.ForgetResumeConversation(&inst.rec)
 	}
 	close(stop)
 	wg.Wait()

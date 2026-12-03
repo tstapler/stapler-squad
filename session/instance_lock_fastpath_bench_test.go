@@ -27,7 +27,7 @@ func BenchmarkStopController_NoOpFastPath(b *testing.B) {
 
 // BenchmarkSetHistoryInfo_NoOpFastPath benchmarks HistoryLinker's dominant
 // call pattern — repeated calls with an unchanged UUID/path. Enforcement:
-// the claudeSessionMu.RLock() pre-check must stay ahead of the exclusive
+// the conversation lock's RLock() pre-check must stay ahead of the exclusive
 // Lock() for this case.
 func BenchmarkSetHistoryInfo_NoOpFastPath(b *testing.B) {
 	b.ReportAllocs()

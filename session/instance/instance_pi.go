@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/pisession"
 )
 
@@ -131,9 +132,9 @@ func stopPiOnArchive(s *instanceState) {
 	s.inst.piState.Stop(piHost{s.inst})
 }
 
-// archiveIfNilStoppingPi is archiveAtIfNilLocked that also stops pi when it archived.
+// archiveIfNilStoppingPi is record.ArchiveAtIfNilLocked that also stops pi when it archived.
 func archiveIfNilStoppingPi(s *instanceState, t time.Time) bool {
-	if !archiveAtIfNilLocked(s, t) {
+	if !record.ArchiveAtIfNilLocked(&s.inst.rec, t) {
 		return false
 	}
 	stopPiOnArchive(s)
