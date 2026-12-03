@@ -2,13 +2,13 @@ package backlogsvc
 
 // backlog_service.go — core struct, constructor, setter methods, and shared helpers
 // for BacklogService. RPC handlers are split across:
-//   - backlog_service_query.go    (read-only handlers)
+//   - reads/                      (read and watch handlers)
 //   - backlog_service_lifecycle.go (state-mutation handlers)
-//   - backlog_service_triage.go   (session spawning + triage orchestration)
+//   - backlog_service_triage.go   (session spawning and automatic remediation)
+//   - triage/                     (headless triage, re-review, chat and intent handlers)
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -16,33 +16,34 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/backlogaux"
-	"github.com/tstapler/stapler-squad/session/backlogstore"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
-	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/reads"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/backlog/liveness"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
-	"github.com/tstapler/stapler-squad/session/backlog/stuck"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/headless"
-	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/wtconsistency"
 )
@@ -51,11 +52,11 @@ import (
 type SessionCreator interface {
 	// CreateDirectorySession creates a directory-type session at path. See
 	// SessionSpawnOptions.ProgramOverride's doc comment for how program overrides apply.
-	CreateDirectorySession(ctx context.Context, path string, opts services.SessionSpawnOptions) (*instance.Instance, error)
+	CreateDirectorySession(ctx context.Context, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error)
 	// CreateWorktreeSession spawns a session inside an already-created git worktree at
 	// worktreePath. repoPath is the parent repo used for program resolution; worktreePath
 	// must already exist on disk before this is called.
-	CreateWorktreeSession(ctx context.Context, repoPath, worktreePath string, opts services.SessionSpawnOptions) (*instance.Instance, error)
+	CreateWorktreeSession(ctx context.Context, repoPath, worktreePath string, opts domain.SessionSpawnOptions) (*instance.Instance, error)
 }
 
 // RepoWatchRemover lets BacklogService tell the background unfinished-changes
@@ -79,25 +80,28 @@ type itemSourceBackend interface {
 
 // BacklogService handles Backlog RPCs.
 type BacklogService struct {
-	storage        *session.Storage
-	cleanup        *cleanupWiring
-	sourceBackend  itemSourceBackend
-	sessionCreator SessionCreator
-	sessionStopper services.SessionStopper
-	sessionSteerer services.SessionSteerer
-	// verdictSteer* override the verdict-delivery readiness poll (zero = defaults); tests only.
-	verdictSteerPollInterval, verdictSteerReadyTimeout time.Duration
-	// verdictSteerLatest maps itemID -> latest verdict key (see dispatchVerdictSteer).
-	verdictSteerLatest sync.Map
-	autonomousStarter  services.AutonomousDriverStarter
+	// ConfigHandlers serves the workflow-configuration RPCs and owns their late-set
+	// repositories and engines; its methods are promoted.
+	*workflowcfg.ConfigHandlers
+	// DeliveryHandlers serves the ship RPCs and owns PR-fix/verdict steering state
+	// and the late-set steerer and one-shot runner; its methods are promoted.
+	*steer.DeliveryHandlers
+	// ReadHandlers serves the read and watch RPCs; its methods are promoted.
+	*reads.ReadHandlers
+	// TriageHandlers serves the triage, re-review, chat and intent RPCs and owns the
+	// headless pool, the in-flight triage set and their late setters; its methods are promoted.
+	*triage.TriageHandlers
+
+	storage           *session.Storage
+	cleanup           *cleanupWiring
+	sourceBackend     itemSourceBackend
+	sessionCreator    SessionCreator
+	sessionStopper    sessionports.SessionStopper
+	autonomousStarter sessionports.AutonomousDriverStarter
 	// repoWatchRemover tells the unfinished-changes scanner to stop watching a
 	// worktree path once it's removed from disk (BUG-034). nil-safe — wired via
 	// SetRepoWatchRemover.
 	repoWatchRemover RepoWatchRemover
-	// oneShotRunner drives TriggerShipPR (backlog_service_ship.go) — the
-	// self-service "Ship PR" action on the item detail page. nil (the default)
-	// makes TriggerShipPR return CodeUnimplemented; wired via SetOneShotRunner.
-	oneShotRunner PRRunner
 	// staleWorkInspector snapshots and nudges a stale work session before
 	// RemediateStaleWorkSession restarts it. nil keeps the plain restart.
 	staleWorkInspector autonomysvc.StaleWorkInspector
@@ -107,7 +111,7 @@ type BacklogService struct {
 	// Settings → Jules, mirroring checkEgressConsent's own message for the
 	// same underlying condition; wired via SetJulesDispatcher
 	// (server/dependencies.go, Task 2.4.4a).
-	julesDispatcher services.JulesDispatcher
+	julesDispatcher julesrpc.JulesDispatcher
 	cfg             *config.Config
 	flags           *featureflags.Registry
 	// repoSettings looks up a repo's merge settings for the stuck report; nil
@@ -117,10 +121,6 @@ type BacklogService struct {
 	// without waiting on GitHub; refresh=true still uses repoSettings.
 	repoSettingsFast RepoSettingsLookup
 	engine           domain.WorkflowEngine
-	engineStatus     *WorkflowEngineStatusSource
-	// reviewGuard is the listener's process-wide review-spawn reservation, so
-	// headless re-review honors the same one-reviewer-per-item rule. nil-safe.
-	reviewGuard *session.ReviewSpawnGuard
 	// worktreeMu serializes context-file writes to the same worktree path so that
 	// concurrent SpawnSessionFromItem / AttachSessionToItem calls cannot produce
 	// a partially-written .claude/backlog-context.md.
@@ -188,42 +188,6 @@ type BacklogService struct {
 	// section.
 	spawnInFlight sync.Map
 
-	// steerDedup maps itemID -> lastSteerReason, the most recently delivered
-	// PR-fix steer reason signature, when, and which session received it —
-	// suppresses an exact-repeat steer within steerCooldown, but only for the
-	// same session (a changed active work session is always treated as never
-	// delivered — architecture review concern). In-memory only (see plan.md's
-	// Pattern Decisions: bounded blast radius, no DB durability needed).
-	steerDedup sync.Map
-	// steerConflictDebounce maps itemID -> conflictDebounceState — the
-	// two-consecutive-tick confirmation gate for a newly-appearing merge
-	// conflict signal (pitfalls research §6, cli/cli#9583), also keyed by
-	// session identity via conflictDebounceState's own pendingConflict.sessionUUID.
-	steerConflictDebounce sync.Map
-	// steerInFlight maps itemID -> struct{}, guarding steerActiveSessionForPRFix
-	// against two overlapping reconcile ticks racing to steer the same item
-	// before steerDedup is updated. Mirrors spawnInFlight's self-cleaning
-	// LoadOrStore/defer-Delete idiom.
-	steerInFlight sync.Map
-
-	// headless triage pool and concurrency controls.
-	headlessPool   headless.PoolClient
-	shutdownCtx    context.Context
-	shutdownCancel context.CancelFunc
-	triageSem      chan struct{}
-
-	// headlessCallers maps a stage executor's configured program name (e.g.
-	// "gemini") to the headless.PoolClient that runs it, consulted by
-	// resolveHeadlessCaller. Always contains at least "claude" -> headlessPool
-	// once SetHeadlessPool has run (see NewBacklogService's degradation
-	// contract: a nil creator/headlessPool is expected in test environments).
-	// Populated incrementally as dependencies.go wires each caller in, since
-	// GeminiCaller (Epic 3.1) is constructed after backlogSvc itself.
-	headlessCallers map[string]headless.PoolClient
-	// backendSelector, when set, routes stage programs and the default headless
-	// client through the live backend selection (nil in tests).
-	backendSelector *headless.Selector
-
 	// modelFamilies resolves a stage executor's "family:<alias>" Model value
 	// (e.g. "family:opus") to a concrete model ID via session.ResolveModel,
 	// mirroring server/workflows.Scheduler's own modelFamilies field.
@@ -233,21 +197,7 @@ type BacklogService struct {
 	// both fire paths resolve a given alias identically.
 	modelFamilies map[string]string
 
-	// triageInFlight tracks, per item ID, whether a headless triage call this
-	// process itself started is still genuinely running. tombstoneOrphanTriageSessions
-	// has no other way to tell a still-running headless call apart from a dead one —
-	// unlike a work/review session, there's no tmux session to query liveness against
-	// (see BUG-054: before this field existed, tombstoneOrphanTriageSessions treated
-	// every not-yet-ended headless triage session as dead unconditionally, so
-	// retriggering triage for an item with a genuinely still-running call silently
-	// orphaned that live call in the DB and started a fully redundant duplicate).
-	// Same self-cleaning LoadOrStore-on-entry/Delete-via-defer-on-exit shape as
-	// spawnInFlight above, for the same reason: a sync.Map here never leaks an entry
-	// past the life of the call it tracks, and this is a single-process server so an
-	// in-process guard is sufficient. Deliberately NOT persisted — on a fresh process
-	// start after a restart, every item's entry is (correctly) absent, since no
-	// goroutine in the new process could possibly still be running an old triage call.
-	triageInFlight sync.Map
+	shutdownCancel context.CancelFunc
 
 	// budgetWarnedItems tracks, per item ID, whether the work-stage soft
 	// budget warning (Story 4.2.3, ADR-003) has already fired for that item's
@@ -258,31 +208,6 @@ type BacklogService struct {
 	// convention. checkWorkStageBudget deletes an item's entry once its cost
 	// drops back under threshold, so a future re-crossing warns again.
 	budgetWarnedItems sync.Map
-
-	// capabilityCheck gates codebase-read calls with a cached smoke-test result
-	// (Story 2.2.6): a success is cached for the process lifetime, a failure only
-	// for a bounded window before it's re-attempted. Defaults to
-	// headless.DefaultCapabilitySelfCheck (shared with ReviewGateRunner so a
-	// failure discovered via either call site short-circuits the other) but is a
-	// field — not a hardcoded package-var reference — so tests can inject a fresh
-	// instance instead of fighting the shared singleton's cached state.
-	capabilityCheck *headless.CodebaseReadCapabilitySelfCheck
-
-	// triageCleanupTimeout bounds the post-LLM-call DB writes in TriggerTriage's
-	// goroutine. An instance field (not a package var) so tests can override it on
-	// their own *BacklogService without any shared global state or data-race risk
-	// across concurrently running tests — see SetTriageCleanupTimeout and
-	// TestTriggerTriage_SlowLLMCallDoesNotExpireCleanupContext, a regression test
-	// for a bug where this timeout used to start counting down BEFORE the
-	// (7-15 minute) LLM call instead of after it, so it was always already expired
-	// by the time these persistence calls ran and every successful triage
-	// silently failed to ever mark the item ready.
-	triageCleanupTimeout time.Duration
-
-	// triageCleanupContextFn, when set, replaces the default timeout-bound context for
-	// TriggerTriage's post-call persistence writes. Tests use it to assert WHEN those
-	// contexts are created (after the LLM call returns) without sleeping past a real timeout.
-	triageCleanupContextFn func() (context.Context, context.CancelFunc)
 
 	// pluginRegistry and syncKeyFunc back TriggerSync / GetSyncHistory. Both are
 	// optional: if pluginRegistry is nil, TriggerSync degrades to CodeUnimplemented
@@ -300,7 +225,7 @@ type BacklogService struct {
 	// resolveGitHubInput resolves a GitHub URL/shorthand to a local clone path,
 	// cloning it if necessary. Defaults to session.ResolveGitHubInput; overridable
 	// via SetGitHubResolver so tests don't need real network/git access.
-	resolveGitHubInput func(input string) (string, *instance.GitHubRef, error)
+	resolveGitHubInput func(input string) (string, *repopath.GitHubRef, error)
 
 	// tokenStore and pricing power per-session cost estimates surfaced in the UI.
 	tokenStore tokens.TokenStoreReader
@@ -309,21 +234,6 @@ type BacklogService struct {
 	// eventBus publishes operator-facing notifications (e.g. rework-iteration-cap hit).
 	// Optional — nil means those notifications are disabled.
 	eventBus *events.EventBus
-
-	// scrollbackMu guards scrollbackManager for concurrent Set/get access. Previously
-	// unguarded, on the (false) assumption that SetScrollbackManager was always
-	// called during single-threaded startup wiring before any concurrent RPC
-	// handling began. In production, server/dependencies.go wires
-	// SetScrollbackManager at Step 9+ (backlogSvc.SetScrollbackManager) while the
-	// HTTP server can already be serving TriggerReReview RPCs that read
-	// s.scrollbackManager concurrently — the field is genuinely racy and must be
-	// mutex-guarded like every other optional-dependency field on this struct.
-	scrollbackMu sync.RWMutex
-	// scrollbackManager backs the "## Session Transcript" prompt section on the
-	// empty-diff codebase-read re-review path (session.WriteReviewTranscriptFile).
-	// Optional — nil (the default, until SetScrollbackManager is called) simply omits
-	// that section. Guarded by scrollbackMu — see its doc comment.
-	scrollbackManager *scrollback.ScrollbackManager
 
 	// pipelineEngine resolves a BacklogItemData.PipelineMode's slash-command
 	// set / prompts, and (via ContentHashFor) the content hash snapshotted
@@ -335,112 +245,6 @@ type BacklogService struct {
 	// SpawnSessionFromItem/TriggerTriage's nil-guarded ContentHashFor reads
 	// in backlog_service_triage.go.
 	pipelineEngine pipeline.PipelineEngine
-
-	// pipelineModeRepo backs the PipelineMode CRUD RPCs (Epic 2.2):
-	// CreatePipelineMode/UpdatePipelineMode/DeletePipelineMode/
-	// GetPipelineMode/ListPipelineModes. Wired by NewBacklogService's
-	// constructor from the same repository instance server/dependencies.go
-	// uses to construct pipelineEngine (Epic 1.5.1a). May be nil in tests
-	// that don't pass one; handlers nil-check and return CodeUnavailable.
-	pipelineModeRepo stagecfg.PipelineModeRepository
-
-	// livenessRepo backs the LivenessDefinition CRUD RPCs (Epic 1.3 of
-	// backlog-custom-workflow-stages): CreateLivenessDefinition/
-	// UpdateLivenessDefinition/DeleteLivenessDefinition/GetLivenessDefinition/
-	// ListLivenessDefinitions. Wired post-construction via
-	// SetLivenessRepository — not a NewBacklogService constructor parameter,
-	// unlike pipelineModeRepo above, to avoid touching every one of this
-	// struct's existing test call sites for a dependency Epic 1.3 introduces;
-	// Epic 1.4 may fold this into the constructor once its own
-	// livenessEngine-in-sweeps wiring needs to. May be nil; handlers nil-check
-	// and return CodeUnavailable.
-	livenessRepo liveness.LivenessRepository
-	// livenessEngine is the LivenessEngine (session.CachingLivenessEngine in
-	// production) whose in-process cache the CRUD RPC write handlers
-	// invalidate on Create/Update/Delete. Wired post-construction via
-	// SetLivenessEngine, same rationale as livenessRepo above. May be nil;
-	// cache invalidation is then a no-op (matching invalidatePipelineCache's
-	// duck-typed no-op-if-unwired shape for pipelineEngine).
-	livenessEngine liveness.LivenessEngine
-
-	// stageCRUDRepo backs the Stage/StageTransition/TransitionGate CRUD RPCs
-	// (Epic 2.7 of backlog-custom-workflow-stages):
-	// CreateStage/UpdateStage/DeleteStage/GetStage/ListStages and their
-	// transition/gate siblings. Wired post-construction via
-	// SetStageCRUDRepository, same rationale as livenessRepo above. May be
-	// nil; handlers nil-check and return CodeUnavailable.
-	stageCRUDRepo stagecfg.StageCRUDRepository
-	// stageConfigEngine is the ConfiguredWorkflowEngine whose stageConfigCache
-	// the stage/transition/gate CRUD write handlers invalidate on success.
-	// Wired post-construction via SetStageConfigEngine. May be nil; cache
-	// invalidation is then a no-op, mirroring livenessEngine above.
-	stageConfigEngine CacheInvalidator
-	// gateSatisfactionRepo backs the RecordGateApproval RPC (Epic 2.4, Story
-	// 2.4.1). Wired post-construction via SetGateSatisfactionRepository, same
-	// rationale as stageCRUDRepo above. May be nil; the handler nil-checks and
-	// returns CodeUnavailable.
-	gateSatisfactionRepo stagecfg.GateSatisfactionRepository
-}
-
-// CacheInvalidator is the narrow, consumer-defined write-side hook the CRUD
-// handlers call after a successful write. Matched via duck typing: the read-side
-// engine interfaces deliberately do not declare it. Implemented by
-// pipeline.CachingPipelineEngine, liveness.CachingLivenessEngine and
-// *session.ConfiguredWorkflowEngine.
-type CacheInvalidator interface {
-	InvalidateCache(ctx context.Context) error
-}
-
-// engineLabel tags the Warn line of a failed invalidation.
-type engineLabel string
-
-const (
-	engineLabelPipeline engineLabel = "PipelineEngine"
-	engineLabelLiveness engineLabel = "LivenessEngine"
-	engineLabelWorkflow engineLabel = "ConfiguredWorkflowEngine"
-)
-
-// invalidateEngineCache re-fetches engine's cache after a successful write, if
-// engine supports it. name and id only label the Warn line. It returns nothing:
-// an invalidation failure after a successful DB write must never fail the RPC.
-func invalidateEngineCache(ctx context.Context, engine any, name engineLabel, id string) {
-	invalidator, ok := engine.(CacheInvalidator)
-	if !ok {
-		return
-	}
-	if err := invalidator.InvalidateCache(ctx); err != nil {
-		log.WarningLog().Printf("[%s] cache invalidation failed after successful write id=%s: %v — cache may be stale until next successful invalidation", name, id, err)
-	}
-}
-
-// SetStageCRUDRepository wires the repository backing the Stage/
-// StageTransition/TransitionGate CRUD RPCs. nil (the default) makes those
-// RPCs return CodeUnavailable, mirroring pipelineModeRepo's nil-guard shape.
-func (s *BacklogService) SetStageCRUDRepository(repo stagecfg.StageCRUDRepository) {
-	s.stageCRUDRepo = repo
-}
-
-// SetStageConfigEngine wires the engine whose stageConfigCache the stage/
-// transition/gate CRUD write handlers invalidate on success. nil (the
-// default) makes cache invalidation a no-op.
-func (s *BacklogService) SetStageConfigEngine(engine CacheInvalidator) {
-	s.stageConfigEngine = engine
-}
-
-// invalidateStageConfigCache refreshes the stage/transition graph cache after a
-// successful stage/transition/gate write. No-op if stageConfigEngine is unwired.
-func (s *BacklogService) invalidateStageConfigCache(ctx context.Context, id string) {
-	if s.stageConfigEngine == nil {
-		return
-	}
-	invalidateEngineCache(ctx, s.stageConfigEngine, engineLabelWorkflow, id)
-}
-
-// SetGateSatisfactionRepository wires the repository backing the
-// RecordGateApproval RPC. nil (the default) makes that RPC return
-// CodeUnavailable, mirroring stageCRUDRepo's nil-guard shape.
-func (s *BacklogService) SetGateSatisfactionRepository(repo stagecfg.GateSatisfactionRepository) {
-	s.gateSatisfactionRepo = repo
 }
 
 // SetRepoSettingsLookup wires the repo-settings lookup used to populate the
@@ -453,20 +257,6 @@ func (s *BacklogService) SetRepoSettingsLookup(l RepoSettingsLookup) {
 // stuck report is not force-refreshed, keeping GitHub off the handler path.
 func (s *BacklogService) SetRepoSettingsNonBlockingLookup(l RepoSettingsLookup) {
 	s.repoSettingsFast = l
-}
-
-// SetLivenessRepository wires the repository backing the LivenessDefinition
-// CRUD RPCs. nil (the default) makes those RPCs return CodeUnavailable,
-// mirroring pipelineModeRepo's nil-guard shape.
-func (s *BacklogService) SetLivenessRepository(repo liveness.LivenessRepository) {
-	s.livenessRepo = repo
-}
-
-// SetLivenessEngine wires the LivenessEngine whose cache the LivenessDefinition
-// CRUD RPC write handlers invalidate on success. nil (the default) makes
-// cache invalidation a no-op.
-func (s *BacklogService) SetLivenessEngine(engine liveness.LivenessEngine) {
-	s.livenessEngine = engine
 }
 
 // PipelineEngine returns the PipelineEngine injected at construction (nil if none was
@@ -493,7 +283,7 @@ func (s *BacklogService) ConfigMu() *sync.RWMutex {
 
 // EnterpriseHosts returns the statically-configured GitHub Enterprise
 // hostnames (normalized, github.com excluded), for callers that need to
-// recognize GHE PR/issue URLs — e.g. server/mcp/tools_backlog.go's
+// recognize GHE PR/issue URLs — e.g. server/mcp/backlogtools/tools_backlog.go's
 // reportPRCreated and importGitHubIssue, which otherwise fall back to
 // session.ParseGitHubURL's github.com-only matching and silently fail to
 // recognize any GHE host. Mirrors SessionService.enterpriseHosts, minus that
@@ -536,6 +326,15 @@ func (s *BacklogService) maxAutoReworkIterations() int {
 	return s.cfg.MaxAutoReworkIterationsOrDefault()
 }
 
+// triageSplitBudget reads the diff-budget thresholds under cfgMu's read lock, so an
+// in-place update of the shared *config.Config applies to the next TriggerTriage.
+// No Settings UI writes these keys yet; they are config.json-only.
+func (s *BacklogService) triageSplitBudget() (maxLines, maxFiles int) {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.TriageSplitMaxLinesOrDefault(), s.cfg.TriageSplitMaxFilesOrDefault()
+}
+
 // autoSpawnReadyItemsEnabled reads cfg.AutoSpawnReadyItemsOrDefault() under
 // cfgMu's read lock — see maxConcurrentBacklogWorkItems's doc comment.
 func (s *BacklogService) autoSpawnReadyItemsEnabled() bool {
@@ -575,24 +374,76 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		engine = workflowengine.NewDefaultWorkflowEngine()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &BacklogService{
-		storage:              storage,
-		sourceBackend:        storage,
-		sessionCreator:       creator,
-		cfg:                  cfg,
-		flags:                flagsvc.FlagRegistry(),
-		engine:               engine,
-		pipelineEngine:       pipelineEngine,
-		pipelineModeRepo:     pipelineModeRepo,
-		shutdownCtx:          ctx,
-		shutdownCancel:       cancel,
-		triageSem:            make(chan struct{}, cfg.MaxConcurrentTriageOrDefault()),
-		triageCleanupTimeout: defaultTriageCleanupTimeout,
-		resolveGitHubInput:   instance.ResolveGitHubInput,
-		capabilityCheck:      headless.DefaultCapabilitySelfCheck,
-		modelFamilies:        workflows.DefaultModelFamilies(),
-		cleanup:              newCleanupWiring(storage),
+	s := &BacklogService{
+		storage:            storage,
+		sourceBackend:      storage,
+		sessionCreator:     creator,
+		cfg:                cfg,
+		flags:              flagsvc.FlagRegistry(),
+		engine:             engine,
+		pipelineEngine:     pipelineEngine,
+		shutdownCancel:     cancel,
+		resolveGitHubInput: repopath.ResolveGitHubInput,
+		modelFamilies:      workflows.DefaultModelFamilies(),
+		cleanup:            newCleanupWiring(storage),
 	}
+	s.ConfigHandlers = workflowcfg.New(workflowcfg.Deps{
+		Storage:               storage,
+		Engine:                engine,
+		PipelineEngine:        func() pipeline.PipelineEngine { return s.pipelineEngine },
+		PipelineModeRepo:      pipelineModeRepo,
+		HasUnresolvedBlockers: s.HasUnresolvedBlockers,
+		IsCodeShippedToMain:   s.isCodeShippedToMain,
+	})
+	s.DeliveryHandlers = steer.New(steer.Deps{
+		Storage:                             storage,
+		ShutdownCtx:                         ctx,
+		EventBus:                            func() *events.EventBus { return s.eventBus },
+		ScopeOn:                             s.cleanup.scopeOn,
+		RuleLProbe:                          s.cleanup.ruleLProbe,
+		AutoReopenAfterFailedReview:         s.AutoReopenAfterFailedReview,
+		ResolveLatestWorkCommit:             s.resolveLatestWorkCommit,
+		NotifyRespawnBlockedByActiveSession: s.notifyRespawnBlockedByActiveSession,
+		ResolveRespawnBlockedActiveLogged:   s.resolveRespawnBlockedActiveLogged,
+	})
+	s.ReadHandlers = reads.New(reads.Deps{
+		Storage:              storage,
+		Engine:               engine,
+		EventBus:             func() *events.EventBus { return s.eventBus },
+		TokenData:            func() (tokens.TokenStoreReader, *tokens.PricingTable) { return s.tokenStore, s.pricing },
+		EnterpriseHosts:      s.EnterpriseHosts,
+		AttachDependencies:   s.attachDependencies,
+		AttachPRSet:          s.attachPRSet,
+		BuildCostLookup:      s.buildCostLookup,
+		CheckWorkStageBudget: s.checkWorkStageBudget,
+	})
+	s.TriageHandlers = triage.New(triage.Deps{
+		Storage:        storage,
+		Config:         cfg,
+		Engine:         engine,
+		ShutdownCtx:    ctx,
+		SessionCreator: creator,
+
+		EventBus:          func() *events.EventBus { return s.eventBus },
+		SessionStopper:    func() sessionports.SessionStopper { return s.sessionStopper },
+		AutonomousStarter: func() sessionports.AutonomousDriverStarter { return s.autonomousStarter },
+		PipelineEngine:    func() pipeline.PipelineEngine { return s.pipelineEngine },
+		LivenessEngine:    s.LivenessEngine,
+		ModelFamilies:     func() map[string]string { return s.modelFamilies },
+
+		BuildCostLookup:               s.buildCostLookup,
+		CreateBacklogItem:             s.CreateBacklogItem,
+		SpawnSessionFromItem:          s.SpawnSessionFromItem,
+		TombstoneOrphanTriageSessions: s.tombstoneOrphanTriageSessions,
+		MaybeSplitOversized:           s.maybeSplitOversized,
+		ResolveCodebaseWorkDir:        s.resolveCodebaseWorkDir,
+		GetWorkSessionDiffTruncated:   s.getWorkSessionDiffTruncated,
+		ArchiveItemWorkSessions:       s.archiveItemWorkSessions,
+		StampBaseCommit:               s.stampBaseCommit,
+		NotifyTransitionFailed:        s.notifyTransitionFailed,
+		IsCodeShippedToMain:           s.isCodeShippedToMain,
+	})
+	return s
 }
 
 // SetModelFamilies replaces the family alias -> concrete model ID map used to
@@ -618,54 +469,6 @@ func (s *BacklogService) claimantHostID() string {
 		return ""
 	}
 	return id
-}
-
-// SetScrollbackManager wires in the scrollback manager used to write a searchable
-// session transcript file on the empty-diff codebase-read re-review path. Optional —
-// nil (the default) simply omits the "## Session Transcript" prompt section. Safe to
-// call concurrently with RPC handlers that read the scrollback manager.
-func (s *BacklogService) SetScrollbackManager(sm *scrollback.ScrollbackManager) {
-	s.scrollbackMu.Lock()
-	defer s.scrollbackMu.Unlock()
-	s.scrollbackManager = sm
-}
-
-// getScrollbackManager returns the current scrollback manager under a read lock.
-func (s *BacklogService) getScrollbackManager() *scrollback.ScrollbackManager {
-	s.scrollbackMu.RLock()
-	defer s.scrollbackMu.RUnlock()
-	return s.scrollbackManager
-}
-
-// SetCapabilityCheck overrides the codebase-read capability self-check instance.
-// Exposed for tests, which need a fresh (non-shared) instance to avoid the
-// package-level singleton's sync.Once making later tests observe an earlier test's
-// cached result. Production callers should rely on the default.
-func (s *BacklogService) SetCapabilityCheck(c *headless.CodebaseReadCapabilitySelfCheck) {
-	s.capabilityCheck = c
-}
-
-// SetTriageCleanupTimeout overrides the default timeout for TriggerTriage's
-// post-LLM-call DB writes. Exposed for tests; production callers should rely
-// on the default.
-func (s *BacklogService) SetTriageCleanupTimeout(d time.Duration) {
-	s.triageCleanupTimeout = d
-}
-
-// SetTriageCleanupContextFactory overrides how TriggerTriage creates the contexts for its
-// post-LLM-call DB writes. Exposed for tests; production callers should rely on the default.
-func (s *BacklogService) SetTriageCleanupContextFactory(f func() (context.Context, context.CancelFunc)) {
-	s.triageCleanupContextFn = f
-}
-
-// newTriageCleanupContext returns a fresh context bounding one batch of post-call persistence
-// writes. Callers must invoke it after the LLM call returns, never before: see the
-// triageCleanupTimeout field comment.
-func (s *BacklogService) newTriageCleanupContext() (context.Context, context.CancelFunc) {
-	if s.triageCleanupContextFn != nil {
-		return s.triageCleanupContextFn()
-	}
-	return context.WithTimeout(context.Background(), s.triageCleanupTimeout)
 }
 
 // SetPluginRegistry wires the item-source plugin registry, enabling TriggerSync.
@@ -699,32 +502,15 @@ func (s *BacklogService) SetStaleWorkInspector(i autonomysvc.StaleWorkInspector)
 }
 
 // SetSessionStopper wires the optional session stopper used to kill orphaned sessions on re-triage.
-func (s *BacklogService) SetSessionStopper(stopper services.SessionStopper) {
+func (s *BacklogService) SetSessionStopper(stopper sessionports.SessionStopper) {
 	s.sessionStopper = stopper
-}
-
-// SetSessionSteerer wires the optional session steerer used to inject a
-// PR-fix problem description into an already-active session instead of
-// skipping the respawn outright.
-func (s *BacklogService) SetSessionSteerer(steerer services.SessionSteerer) {
-	s.sessionSteerer = steerer
-}
-
-// GetSessionSteerer returns the wired SessionSteerer, or nil if
-// SetSessionSteerer was never called. Exists so server-package tests can
-// assert real bootstrap wiring (dependencies.go) without exposing the
-// field directly — mirrors SessionService.GetBacklogLifecycleListener's
-// wiring-test-support role (pre-mortem.md P2 #5: this is the first such
-// getter for this pattern on BacklogService).
-func (s *BacklogService) GetSessionSteerer() services.SessionSteerer {
-	return s.sessionSteerer
 }
 
 // GetSessionStopper returns the wired SessionStopper, or nil. Added
 // alongside GetSessionSteerer since SetSessionStopper had the identical
 // untested-wiring gap (pre-mortem.md P2 #5) — fixing both costs one extra
 // assertion in the same test, not a second test file.
-func (s *BacklogService) GetSessionStopper() services.SessionStopper {
+func (s *BacklogService) GetSessionStopper() sessionports.SessionStopper {
 	return s.sessionStopper
 }
 
@@ -742,7 +528,7 @@ func (s *BacklogService) SetRepoWatchRemover(remover RepoWatchRemover) {
 
 // SetAutonomousDriverStarter wires the optional autonomous driver starter.
 // When set, SpawnSessionFromItem with autonomous=true will start an AutonomousDriver on the spawned instance.
-func (s *BacklogService) SetAutonomousDriverStarter(starter services.AutonomousDriverStarter) {
+func (s *BacklogService) SetAutonomousDriverStarter(starter sessionports.AutonomousDriverStarter) {
 	s.autonomousStarter = starter
 }
 
@@ -784,7 +570,7 @@ func (s *BacklogService) buildCostLookup() func(tmuxUUID string) float64 {
 // SetGitHubResolver overrides how GitHub URLs are resolved to local clone paths.
 // Used by tests to avoid real network/git access; production wiring uses the
 // session.ResolveGitHubInput default set in NewBacklogService.
-func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *instance.GitHubRef, error)) {
+func (s *BacklogService) SetGitHubResolver(fn func(input string) (string, *repopath.GitHubRef, error)) {
 	s.resolveGitHubInput = fn
 }
 
@@ -795,7 +581,7 @@ func (s *BacklogService) resolveRepoPathInput(input string) (string, error) {
 	if input == "" {
 		return input, nil
 	}
-	if !instance.IsGitHubURL(input) {
+	if !repopath.IsGitHubURL(input) {
 		// "scheme://" input no recognizer accepts (e.g. "https://github.com/") is
 		// never a usable filesystem path. Configured GHE URLs still pass through
 		// unchanged, as before.
@@ -815,418 +601,7 @@ func (s *BacklogService) isEnterpriseGitHubURL(input string) bool {
 	if s.cfg == nil {
 		return false
 	}
-	return instance.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
-}
-
-// itemSessionToProto converts an ItemSessionSummary to its proto representation.
-// costFor, if non-nil, is called with the tmux session UUID to populate EstimatedCostUsd.
-func itemSessionToProto(is backlogdto.ItemSessionSummary, costFor func(tmuxUUID string) float64) *sessionv1.ItemSession {
-	p := &sessionv1.ItemSession{
-		Id:          is.ID,
-		SessionUuid: is.SessionUUID,
-		SessionRole: is.Role,
-		// #nosec G115 -- git commit count for a single session's worktree, bounded
-		// by realistic repo activity during one session's lifetime.
-		CommitCountSinceSpawn:    int32(is.CommitCountSinceSpawn),
-		LastCommitMessage:        is.LastCommitMessage,
-		CreatedAt:                timestamppb.New(is.CreatedAt),
-		PipelineModeSnapshot:     is.PipelineModeSnapshot,
-		PipelineModeSnapshotHash: is.PipelineModeSnapshotHash,
-		ResolvedProgram:          is.ResolvedProgram,
-		ResolvedModel:            is.ResolvedModel,
-		ExecutorSnapshotHash:     is.ExecutorSnapshotHash,
-		ConfiguredProgram:        is.ConfiguredProgram,
-		ExecutorFallbackReason:   is.ExecutorFallbackReason,
-		CostPriced:               is.CostPriced,
-		EndReason:                is.EndReason,
-		FailureCapturePath:       is.FailureCapturePath,
-		ErrorDetail:              is.ErrorDetail,
-		ClaimantHostId:           is.ClaimantHostID,
-		BaseCommitSha:            is.BaseCommitSha,
-	}
-	if is.StartedAt != nil {
-		p.StartedAt = timestamppb.New(*is.StartedAt)
-	}
-	if is.EndedAt != nil {
-		p.EndedAt = timestamppb.New(*is.EndedAt)
-	}
-	if is.LastCommitAt != nil {
-		p.LastCommitAt = timestamppb.New(*is.LastCommitAt)
-	}
-	if is.LastFileTouchAt != nil {
-		p.LastFileTouchAt = timestamppb.New(*is.LastFileTouchAt)
-	}
-	// Populate the review verdict when it was eagerly loaded.
-	if rv := is.ReviewVerdict; rv != nil {
-		p.ReviewVerdict = &sessionv1.ReviewVerdict{
-			Id:             rv.ID,
-			OverallOutcome: rv.OverallOutcome,
-			Summary:        rv.Summary,
-			// #nosec G115 -- token count for one review's diff, bounded by realistic
-			// diff/LLM-context sizes, nowhere near int32 range.
-			DiffTokenCount: int32(rv.DiffTokenCount),
-			DiffTruncated:  rv.DiffTruncated,
-			OverrideBy:     rv.OverrideBy,
-			OverrideReason: rv.OverrideReason,
-			CreatedAt:      timestamppb.New(rv.CreatedAt),
-		}
-		if rv.OverrideAt != nil {
-			p.ReviewVerdict.OverrideAt = timestamppb.New(*rv.OverrideAt)
-		}
-		// Deserialize per-criterion verdicts from JSON storage.
-		if rv.PerCriterion != "" {
-			var cvs []domain.CriterionVerdict
-			if jsonErr := json.Unmarshal([]byte(rv.PerCriterion), &cvs); jsonErr == nil {
-				p.ReviewVerdict.PerCriterion = make([]*sessionv1.CriterionVerdict, len(cvs))
-				for i, cv := range cvs {
-					p.ReviewVerdict.PerCriterion[i] = &sessionv1.CriterionVerdict{
-						// #nosec G115 -- index into one backlog item's acceptance-criteria
-						// list, bounded by realistic AC list length (a handful of entries).
-						CriterionIndex: int32(cv.CriterionIndex),
-						Outcome:        string(cv.Outcome),
-						Evidence:       cv.Evidence,
-						FailureClass:   string(cv.FailureClass),
-						ProposedWaiver: cv.ProposedWaiver,
-					}
-				}
-			}
-		}
-	}
-	// Populate triage result when stored as JSON in ItemSession.TriageResult.
-	if is.TriageResult != "" {
-		var tr triageResultJSON
-		if jsonErr := json.Unmarshal([]byte(is.TriageResult), &tr); jsonErr != nil {
-			log.WarningLog().Printf("[itemSessionToProto] invalid triage_result JSON for session %s: %v", is.ID, jsonErr)
-		} else {
-			suggs := make([]*sessionv1.TriageSuggestion, len(tr.Suggestions))
-			for i, sg := range tr.Suggestions {
-				suggs[i] = &sessionv1.TriageSuggestion{Text: sg.Text, Rationale: sg.Rationale}
-			}
-			tasks := make([]*sessionv1.TriageTask, len(tr.Tasks))
-			for i, t := range tr.Tasks {
-				tasks[i] = &sessionv1.TriageTask{Text: t.Text, Estimate: t.Estimate, Category: t.Category}
-			}
-			// ClarifyingQuestions: MCP-submitted results store them as a top-level field.
-			// Headless triage embeds questions as suggestions with rationale="question".
-			// Derive from both sources so both paths populate the proto field correctly.
-			clarifying := tr.ClarifyingQuestions
-			for _, sg := range tr.Suggestions {
-				if sg.Rationale == "question" {
-					clarifying = append(clarifying, sg.Text)
-				}
-			}
-			p.TriageResult = &sessionv1.TriageResult{
-				Summary:             tr.Summary,
-				Suggestions:         suggs,
-				ClarifyingQuestions: clarifying,
-				Tasks:               tasks,
-				// #nosec G115 -- triage rework iteration counter, bounded by the small
-				// configurable rework cap (config.MaxAutoReworkIterationsOrDefault, default 5).
-				Iteration: int32(tr.Iteration),
-				Feedback:  tr.Feedback,
-			}
-		}
-	}
-	if dr, ok := backlogstore.ParseDiagnoseResult(is.DiagnoseResult); ok {
-		p.DiagnoseResult = &sessionv1.DiagnoseResult{
-			Outcome: dr.Outcome, Summary: dr.Summary, FiledItemId: dr.FiledItemID,
-			DiagnosedAt: timestamppb.New(dr.DiagnosedAt),
-		}
-	}
-	if costFor != nil && is.SessionUUID != "" {
-		p.EstimatedCostUsd = costFor(is.SessionUUID)
-	}
-	// Fall back to the persisted cost for headless sessions where live lookup returns 0.
-	if p.EstimatedCostUsd == 0 && is.EstimatedCostUsd > 0 {
-		p.EstimatedCostUsd = is.EstimatedCostUsd
-	}
-	return p
-}
-
-// triageResultJSON is the JSON shape stored by submit_triage_result and read back
-// by itemSessionToProto. Uses canonical session.TriageSuggestion / session.TriageTask
-// to keep the schema in sync across the MCP tool, headless path, and proto conversion.
-type triageResultJSON struct {
-	Summary             string                      `json:"summary"`
-	Suggestions         []pipeline.TriageSuggestion `json:"suggestions"`
-	ClarifyingQuestions []string                    `json:"clarifying_questions,omitempty"`
-	Tasks               []pipeline.TriageTask       `json:"tasks,omitempty"`
-	Iteration           int                         `json:"iteration,omitempty"`
-	Feedback            string                      `json:"feedback,omitempty"`
-}
-
-// backlogItemSummaryToProto maps a BacklogItemSummary to the proto BacklogItem message.
-// Used by ListBacklogItems to avoid over-hydrating description/plan fields.
-// engine must be the caller's s.engine (see allowedTransitionStrings); no
-// per-item StageConfigSnapshot fallback is passed here — unlike
-// backlogItemToProto, BacklogItemSummary doesn't carry StatusEvents (that's
-// the whole point of the "summary" — avoid over-hydration), so
-// BuildStageConfigSnapshotFallback has nothing to reconstruct from.
-func backlogItemSummaryToProto(item *backlogdto.BacklogItemSummary, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
-	p := &sessionv1.BacklogItem{
-		Id:                 item.ID,
-		PublicId:           item.PublicIDRaw,
-		IsIntegrationChild: item.IsIntegrationChild,
-		IntegrationChildId: item.IntegrationChildID,
-		Title:              item.Title,
-		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
-		Priority:   int32(item.Priority),
-		Status:     string(item.Status),
-		RepoPath:   item.RepoPath,
-		Notes:      item.Notes,
-		ExternalId: item.ExternalID,
-		Labels:     item.Labels,
-		PrUrl:      item.PrURL,
-		// #nosec G115 -- pr_number is a GitHub PR number; production writers store it
-		// from a *int32 RPC field, structurally bounded well under int32 range.
-		PrNumber:           int32(item.PrNumber),
-		CreatedAt:          timestamppb.New(item.CreatedAt),
-		UpdatedAt:          timestamppb.New(item.UpdatedAt),
-		AllowedTransitions: allowedTransitionStrings(engine, item.Status, nil),
-		// Plan-gating fields: board/list-view cards derive their primary
-		// action (getAvailableActions in itemActions.ts) from
-		// SkipPlanning/PlanApproved/PlanArtifactsPath directly, so this
-		// "lightweight" summary must carry them too, not just GetBacklogItem's
-		// full backlogItemToProto — omitting them here silently zero-valued
-		// PlanArtifactsPath for any item whose data reached the client via
-		// ListBacklogItems (or a WatchBacklogItems reconnect resync, which
-		// shares this same conversion), flipping a ready item with an
-		// approved-pending plan to show "Trigger Triage" instead of "Approve
-		// Plan". Same class of gap as AllowedTransitions (#585).
-		SkipPlanning:        item.SkipPlanning,
-		PlanApproved:        item.PlanApproved,
-		PlanArtifactsPath:   item.PlanArtifactsPath,
-		PlanRejectionReason: item.PlanRejectionReason,
-	}
-	p.PluginId = item.SourcePluginID
-	p.HasPendingGuidanceRequests = item.HasPendingGuidanceRequests
-	if item.ExternalURL != "" {
-		p.ExternalUrl = &item.ExternalURL
-	}
-	if item.ArchivedAt != nil {
-		p.ArchivedAt = timestamppb.New(*item.ArchivedAt)
-	}
-	if item.AcceptanceCriteria != "" {
-		criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-		if err == nil {
-			protoAC := make([]*sessionv1.AcCriterion, len(criteria))
-			for i, c := range criteria {
-				protoAC[i] = &sessionv1.AcCriterion{
-					// #nosec G115 -- index into one backlog item's acceptance-criteria
-					// list, bounded by realistic AC list length (a handful of entries).
-					Index:  int32(c.Index),
-					Text:   c.Text,
-					Status: string(c.Status),
-
-					WaiverReason: c.WaiverReason,
-					WaivedBy:     c.WaivedBy,
-					WaivedAt:     c.WaivedAt,
-				}
-			}
-			p.AcceptanceCriteria = protoAC
-		}
-	}
-	if len(item.ItemSessions) > 0 {
-		protoSessions := make([]*sessionv1.ItemSession, len(item.ItemSessions))
-		var totalCost float64
-		for i, is := range item.ItemSessions {
-			ps := itemSessionToProto(is, costFor)
-			protoSessions[i] = ps
-			totalCost += ps.EstimatedCostUsd
-		}
-		p.ItemSessions = protoSessions
-		p.TotalEstimatedCostUsd = totalCost
-	}
-	return p
-}
-
-// allowedTransitionStrings returns the string form of
-// engine.AllowedTransitions(from, fallback), for BacklogItem.allowed_transitions.
-// engine must be the caller's real, request-scoped s.engine (not a hardcoded
-// DefaultWorkflowEngine) so a CUSTOM-stage item gets its actual configured
-// transitions rather than an empty slice (#585) — see the docstrings on
-// backlogItemToProto/backlogItemSummaryToProto below for how fallback is
-// derived per caller.
-func allowedTransitionStrings(engine domain.WorkflowEngine, from domain.BacklogStatus, fallback *domain.StageConfigSnapshot) []string {
-	targets := engine.AllowedTransitions(from, fallback)
-	out := make([]string, len(targets))
-	for i, t := range targets {
-		out[i] = string(t)
-	}
-	return out
-}
-
-// backlogItemToProto maps a BacklogItemData to the proto BacklogItem message.
-// engine must be the caller's s.engine — see allowedTransitionStrings.
-func backlogItemToProto(item *backlogdto.BacklogItemData, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
-	p := &sessionv1.BacklogItem{
-		WorkflowSuggestions: workflowSuggestionsToProto(backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions)),
-		Id:                  item.ID,
-		IsIntegrationChild:  item.IsIntegrationChild,
-		IntegrationChildId:  item.IntegrationChildID,
-		Title:               item.Title,
-		Description:         item.Description,
-		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
-		Priority:            int32(item.Priority),
-		Status:              item.Status,
-		RepoPath:            item.RepoPath,
-		SkipReviewGate:      item.SkipReviewGate,
-		SkipPlanning:        item.SkipPlanning,
-		AutoSpawnSession:    item.AutoSpawnSession,
-		AutoCreatePr:        item.AutoCreatePR,
-		AutoApprovePlan:     item.AutoApprovePlan,
-		PipelineMode:        &item.PipelineMode,
-		Category:            &item.Category,
-		PlanApproved:        item.PlanApproved,
-		PlanArtifactsPath:   item.PlanArtifactsPath,
-		PlanRejectionReason: item.PlanRejectionReason,
-		Notes:               item.Notes,
-		ExternalId:          item.ExternalID,
-		Labels:              item.Labels,
-		SourceId:            item.SourceID,
-		PrUrl:               item.PrURL,
-		// #nosec G115 -- pr_number is a GitHub PR number; production writers store it
-		// from a *int32 RPC field, structurally bounded well under int32 range.
-		PrNumber:           int32(item.PrNumber),
-		CreatedAt:          timestamppb.New(item.CreatedAt),
-		UpdatedAt:          timestamppb.New(item.UpdatedAt),
-		AllowedTransitions: allowedTransitionStrings(engine, domain.BacklogStatus(item.Status), backlogdto.BuildStageConfigSnapshotFallback(item)),
-		DuplicateRef:       duplicateRefPending(item),
-		DuplicatePending:   duplicateRefPending(item) != "",
-		PublicId:           item.PublicIDRaw,
-	}
-	p.PluginId = item.SourcePluginID
-	p.HasPendingGuidanceRequests = item.HasPendingGuidanceRequests
-	if item.ExternalURL != "" {
-		p.ExternalUrl = &item.ExternalURL
-	}
-	p.ClaimingHostId = item.ClaimingHostID
-	if item.BaseBranch != "" {
-		p.BaseBranch = &item.BaseBranch
-	}
-	if item.PlanApprovedAt != nil {
-		p.PlanApprovedAt = timestamppb.New(*item.PlanApprovedAt)
-	}
-	if item.PlanRejectedAt != nil {
-		p.PlanRejectedAt = timestamppb.New(*item.PlanRejectedAt)
-	}
-	if item.ArchivedAt != nil {
-		p.ArchivedAt = timestamppb.New(*item.ArchivedAt)
-	}
-	if item.ReworkCapOverride != nil {
-		// #nosec G115 -- rework_cap_override is only ever set from a *int32 RPC field
-		// (backlog_service_lifecycle.go's int(*req.Msg.ReworkCapOverride)), so this
-		// int -> int32 round trip cannot lose information.
-		override := int32(*item.ReworkCapOverride)
-		p.ReworkCapOverride = &override
-	}
-	if item.CostBudgetThresholdUsd != nil {
-		threshold := *item.CostBudgetThresholdUsd
-		p.CostBudgetThresholdUsd = &threshold
-	}
-
-	// Parse acceptance criteria JSON into repeated AcCriterion.
-	if item.AcceptanceCriteria != "" {
-		criteria, err := domain.ParseAcCriteria(item.AcceptanceCriteria)
-		if err == nil {
-			protoAC := make([]*sessionv1.AcCriterion, len(criteria))
-			for i, c := range criteria {
-				protoAC[i] = &sessionv1.AcCriterion{
-					// #nosec G115 -- index into one backlog item's acceptance-criteria
-					// list, bounded by realistic AC list length (a handful of entries).
-					Index:  int32(c.Index),
-					Text:   c.Text,
-					Status: string(c.Status),
-
-					WaiverReason: c.WaiverReason,
-					WaivedBy:     c.WaivedBy,
-					WaivedAt:     c.WaivedAt,
-				}
-			}
-			p.AcceptanceCriteria = protoAC
-		}
-	}
-
-	// Populate item sessions when they were eagerly loaded.
-	if len(item.ItemSessions) > 0 {
-		protoSessions := make([]*sessionv1.ItemSession, len(item.ItemSessions))
-		var totalCost float64
-		for i, is := range item.ItemSessions {
-			ps := itemSessionToProto(is, costFor)
-			protoSessions[i] = ps
-			totalCost += ps.EstimatedCostUsd
-		}
-		p.ItemSessions = protoSessions
-		p.TotalEstimatedCostUsd = totalCost
-	}
-
-	// Populate status events when they were eagerly loaded.
-	if len(item.StatusEvents) > 0 {
-		protoEvents := make([]*sessionv1.BacklogStatusEvent, len(item.StatusEvents))
-		for i, ev := range item.StatusEvents {
-			protoEvents[i] = &sessionv1.BacklogStatusEvent{
-				Id:                         ev.ID,
-				FromStatus:                 ev.FromStatus,
-				ToStatus:                   ev.ToStatus,
-				TriggeredBy:                ev.TriggeredBy,
-				CreatedAt:                  timestamppb.New(ev.CreatedAt),
-				Note:                       ev.Note,
-				StageNameSnapshot:          ev.StageNameSnapshot,
-				AllowedTransitionsSnapshot: ev.AllowedTransitionsSnapshot,
-			}
-		}
-		p.StatusEvents = protoEvents
-	}
-
-	// Populate progress notes (the implementer's report_progress audit trail)
-	// when they were eagerly loaded.
-	if len(item.ProgressNotes) > 0 {
-		protoNotes := make([]*sessionv1.BacklogProgressNote, len(item.ProgressNotes))
-		for i, n := range item.ProgressNotes {
-			protoNotes[i] = &sessionv1.BacklogProgressNote{
-				Id: n.ID,
-				// #nosec G115 -- index into one backlog item's acceptance-criteria
-				// list, bounded by realistic AC list length (a handful of entries).
-				CriterionIndex: int32(n.CriterionIndex),
-				Note:           n.Note,
-				Status:         n.Status,
-				CreatedAt:      timestamppb.New(n.CreatedAt),
-			}
-		}
-		p.ProgressNotes = protoNotes
-	}
-
-	// Populate activity notes (the ungated post_backlog_update log) when they
-	// were eagerly loaded.
-	if len(item.ActivityNotes) > 0 {
-		protoActivityNotes := make([]*sessionv1.BacklogActivityNote, len(item.ActivityNotes))
-		for i := range item.ActivityNotes {
-			protoActivityNotes[i] = activityNoteDataToProto(&item.ActivityNotes[i])
-		}
-		p.ActivityNotes = protoActivityNotes
-	}
-
-	return p
-}
-
-// itemSourceToProto maps an ItemSourceData to the proto ItemSource message.
-func itemSourceToProto(src *backlogdto.ItemSourceData) *sessionv1.ItemSource {
-	p := &sessionv1.ItemSource{
-		Id:                    src.ID,
-		PluginId:              src.PluginID,
-		DisplayName:           src.DisplayName,
-		Enabled:               src.Enabled,
-		ForwardSyncEnabled:    src.ForwardSyncEnabled,
-		BackwardSyncEnabled:   src.BackwardSyncEnabled,
-		ForwardSyncCloseLabel: src.ForwardSyncCloseLabel,
-		TokenConfigured:       src.TokenConfigured,
-		CreatedAt:             timestamppb.New(src.CreatedAt),
-		UpdatedAt:             timestamppb.New(src.UpdatedAt),
-	}
-	if src.LastSyncedAt != nil {
-		p.LastSyncedAt = timestamppb.New(*src.LastSyncedAt)
-	}
-	return p
+	return repopath.IsGitHubURLWithHosts(input, s.EnterpriseHosts())
 }
 
 // commitAndPushItemWorktrees commits any dirty work and pushes branches to the remote
@@ -1411,56 +786,6 @@ func (s *BacklogService) archiveItemWorkSessions(ctx context.Context, sessions [
 	}
 }
 
-// cumulativeItemSpendUSD sums EstimatedCostUsd across sessions and counts how
-// many of them are unpriced (cost_priced == false). Per Epic 2.5, an unpriced
-// session's EstimatedCostUsd is always 0 by construction (never incremented),
-// so summing every session's EstimatedCostUsd unconditionally already yields
-// the correct known-spend total — unpricedCount exists only so callers can
-// surface the gap in a log line rather than silently treating it as "under
-// threshold" (Task 4.2.2b).
-func cumulativeItemSpendUSD(sessions []backlogdto.ItemSessionSummary) (totalUSD float64, unpricedCount int) {
-	for _, is := range sessions {
-		totalUSD += is.EstimatedCostUsd
-		if !is.CostPriced {
-			unpricedCount++
-		}
-	}
-	return totalUSD, unpricedCount
-}
-
-// effectiveBudgetThreshold resolves the soft budget for an item: its own
-// threshold wins, otherwise the live global quota.default_cost_budget_threshold_usd
-// (read per call so edits apply without restart). nil = off; 0.0 is a valid
-// threshold. Resolution lives here so backlogaux.EvaluateBudgetThreshold stays pure.
-// Crossing is log-only ([BudgetWarning]); no notification is sent.
-func effectiveBudgetThreshold(itemThresholdUSD *float64) *float64 {
-	if itemThresholdUSD != nil {
-		return itemThresholdUSD
-	}
-	return config.LoadConfig().Quota.DefaultCostBudgetThresholdUSD
-}
-
-// logBudgetWarningIfCrossed evaluates the per-item soft budget threshold
-// (ADR-003) inline at cost-recording time for a headless triage/review call:
-// priorSessions is that item's ItemSession set fetched before this call's own
-// row was created/persisted, so priorSessions' cost sum plus callCostUSD is
-// the item's new cumulative spend. Purely observational — never blocks,
-// retries, or errors the call that triggered it (see EvaluateBudgetThreshold's
-// own doc comment).
-func logBudgetWarningIfCrossed(itemID, stage string, thresholdUSD *float64, priorSessions []backlogdto.ItemSessionSummary, callCostUSD float64) {
-	thresholdUSD = effectiveBudgetThreshold(thresholdUSD)
-	priorTotal, unpricedCount := cumulativeItemSpendUSD(priorSessions)
-	cumulative := priorTotal + callCostUSD
-	if !backlogaux.EvaluateBudgetThreshold(itemID, stage, thresholdUSD, cumulative) {
-		return
-	}
-	suffix := ""
-	if unpricedCount > 0 {
-		suffix = fmt.Sprintf(" (excludes %d unpriced session(s))", unpricedCount)
-	}
-	log.WarningLog().Printf("[BudgetWarning] item=%s stage=%s threshold=%.2f spent=%.2f%s", itemID, stage, *thresholdUSD, cumulative, suffix)
-}
-
 // checkWorkStageBudget evaluates the per-item soft budget threshold (ADR-003)
 // for an active work-stage session at live-cost-recompute time (Story 4.2.3)
 // — called from WatchBacklogItems's snapshot/live paths and GetBacklogItem,
@@ -1470,7 +795,7 @@ func logBudgetWarningIfCrossed(itemID, stage string, thresholdUSD *float64, prio
 // re-log; deleting the item's entry once its cost drops back under threshold
 // lets a future re-crossing warn again. No-ops when thresholdUSD is nil.
 func (s *BacklogService) checkWorkStageBudget(itemID string, thresholdUSD *float64, totalCostUSD float64) {
-	thresholdUSD = effectiveBudgetThreshold(thresholdUSD)
+	thresholdUSD = backlogkernel.EffectiveBudgetThreshold(thresholdUSD)
 	if thresholdUSD == nil {
 		return
 	}
@@ -1482,33 +807,4 @@ func (s *BacklogService) checkWorkStageBudget(itemID string, thresholdUSD *float
 		return
 	}
 	log.WarningLog().Printf("[BudgetWarning] item=%s stage=work threshold=%.2f spent=%.2f", itemID, *thresholdUSD, totalCostUSD)
-}
-
-// duplicateRefPending returns the claimed duplicate_ref while item sits in
-// review awaiting confirmation, "" otherwise. Needs eagerly loaded ItemSessions.
-func duplicateRefPending(item *backlogdto.BacklogItemData) string {
-	if item.Status != string(domain.BacklogStatusReview) {
-		return ""
-	}
-	return stuck.PendingDuplicateRef(item.ItemSessions)
-}
-
-// SetReviewSpawnGuard wires the lifecycle listener's review-spawn guard into the
-// headless re-review paths (TriggerReReview, AutoRespawnReview).
-func (s *BacklogService) SetReviewSpawnGuard(g *session.ReviewSpawnGuard) {
-	s.reviewGuard = g
-}
-
-func workflowSuggestionsToProto(in []backlogdto.WorkflowSuggestionData) []*sessionv1.WorkflowSuggestion {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]*sessionv1.WorkflowSuggestion, len(in))
-	for i, w := range in {
-		out[i] = &sessionv1.WorkflowSuggestion{
-			SuggestionId: w.SuggestionID, ActionType: w.ActionType, Recommendation: w.Recommendation,
-			SessionUuid: w.SessionUUID, CreatedAt: timestamppb.New(w.CreatedAt), Dismissed: w.Dismissed,
-		}
-	}
-	return out
 }

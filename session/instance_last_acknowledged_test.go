@@ -1,10 +1,12 @@
 package session
 
 import (
-	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"testing"
 	"time"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestLastAcknowledgedPersistence verifies that LastAcknowledged field is correctly
@@ -16,7 +18,7 @@ func TestLastAcknowledgedPersistence(t *testing.T) {
 	now := time.Now()
 	lastAck := now.Add(-1 * time.Hour) // 1 hour ago
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "Test Instance",
 		Path:      "/path/to/repo",
 		Branch:    "test-branch",
@@ -29,7 +31,7 @@ func TestLastAcknowledgedPersistence(t *testing.T) {
 		ReviewState: domain.ReviewState{
 			LastAcknowledged: lastAck,
 		},
-	}
+	})
 
 	// Convert to InstanceData (serialization)
 	data := inst.ToInstanceData()
@@ -69,7 +71,7 @@ func TestLastAcknowledgedZeroValue(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "Test Instance",
 		Path:      "/path/to/repo",
 		Branch:    "test-branch",
@@ -82,7 +84,7 @@ func TestLastAcknowledgedZeroValue(t *testing.T) {
 		ReviewState: domain.ReviewState{
 			LastAcknowledged: time.Time{}, // Explicitly set to zero value
 		},
-	}
+	})
 
 	// Convert to InstanceData and back
 	data := inst.ToInstanceData()
@@ -148,7 +150,7 @@ func TestLastAcknowledgedComparison(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:  "Test Instance",
 				Path:   "/path/to/repo",
 				Branch: "test-branch",
@@ -157,7 +159,7 @@ func TestLastAcknowledgedComparison(t *testing.T) {
 					LastAcknowledged:     tc.lastAcknowledged,
 					LastMeaningfulOutput: tc.lastMeaningfulOutput,
 				},
-			}
+			})
 
 			// Review queue logic: session appears if LastAcknowledged is before LastMeaningfulOutput
 			// or if LastAcknowledged is zero (never dismissed)

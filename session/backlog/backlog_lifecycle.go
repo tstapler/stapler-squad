@@ -27,6 +27,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -1699,7 +1701,7 @@ func (l *BacklogLifecycleListener) resolveLatestWorkCommit(ctx context.Context, 
 // ResolveBranchTip resolves branch to its commit SHA in repoPath. Worktrees share one ref
 // store, so repoPath may be any checkout of the repo. An absent branch is an error.
 func ResolveBranchTip(ctx context.Context, repoPath, branch string) (string, error) {
-	return instance.ResolveBranchTip(ctx, repoPath, branch)
+	return repopath.ResolveBranchTip(ctx, repoPath, branch)
 }
 
 // transitionBouncingItemToDone moves an item reconcileBouncingItems has
@@ -1752,7 +1754,7 @@ func (l *BacklogLifecycleListener) otherPRsHoldItem(ctx context.Context, er *ses
 	if err != nil {
 		return true, "pr set unreadable: " + err.Error()
 	}
-	if instance.ItemPRVerdict(prs) == instance.ItemVerdictOpen {
+	if prset.ItemPRVerdict(prs) == prset.ItemVerdictOpen {
 		return true, "verdict open"
 	}
 	return false, ""
@@ -1765,7 +1767,7 @@ func (l *BacklogLifecycleListener) liveHoldFromRows(ctx context.Context, er *ses
 		return false
 	}
 	prs, err := er.ItemPRsByID(ctx, itemID)
-	if err != nil || instance.ItemPRVerdict(prs) != instance.ItemVerdictDone {
+	if err != nil || prset.ItemPRVerdict(prs) != prset.ItemVerdictDone {
 		return false
 	}
 	return l.holdMergedItemForLiveWork(ctx, er, itemID, title)
@@ -2007,7 +2009,7 @@ func (l *BacklogLifecycleListener) reconcileBouncingItems(ctx context.Context, e
 // investigation ruled out for a naive {in_progress} anchor — see below), so
 // review has to stay IN the anchor, not outside it, for the same reason
 // bouncing already treats it that way. Added here because resolveAutonomousStuck's
-// point-of-success call (server/services/autonomous_orchestration_service.go) and
+// point-of-success call (server/services/autonomysvc/autonomous_orchestration_service.go) and
 // the blanket terminal rule above only cover two of the row's actual close paths —
 // confirmed live on item a0fb3466: its autonomous_stuck row stayed open after the
 // item cycled all the way back to "ready" (via its abandoned_review resolving,
@@ -2074,7 +2076,7 @@ func (l *BacklogLifecycleListener) selfHealStuck(ctx context.Context, er *sessio
 			resolve = row.ItemStatus != domain.BacklogStatusReview
 		case domain.StuckReasonVerdictUndelivered:
 			// Point-of-success resolve is resolveVerdictUndeliveredLogged
-			// (server/services/backlog_service_verdict_steer.go); this is the
+			// (server/services/backlogsvc/steer/verdict_steer.go); this is the
 			// backstop for every other way the item can leave review (ships,
 			// reopens for rework, is manually moved, etc.) without that call
 			// ever firing.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/session"
@@ -214,14 +215,26 @@ func (s *RulesStore) reload() error {
 	return nil
 }
 
+// rulesExportPath is where standalone hooks read exported rules. A test binary writes
+// into its own per-process state directory instead, so `go test` never touches the
+// developer's real ~/.config/stapler-squad/rules.json.
+func rulesExportPath() string {
+	if config.IsTestMode() {
+		if dir, err := config.GetConfigDir(); err == nil {
+			return filepath.Join(dir, "rules.json")
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "stapler-squad", "rules.json")
+}
+
 // exportRulesLocked writes rule specs to ~/.config/stapler-squad/rules.json
 // for use by standalone hooks. Exports the serializable RuleSpec structs
 // (not compiled Rules, which contain *regexp.Regexp that won't round-trip
 // through JSON). Errors are logged but not returned to avoid blocking
 // main application storage.
 func (s *RulesStore) exportRulesLocked() {
-	home, _ := os.UserHomeDir()
-	exportPath := filepath.Join(home, ".config", "stapler-squad", "rules.json")
+	exportPath := rulesExportPath()
 
 	data, err := json.MarshalIndent(s.specs, "", "  ")
 	if err != nil {

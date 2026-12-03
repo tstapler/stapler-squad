@@ -2,10 +2,12 @@ package instance
 
 import (
 	"context"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // funcLifecycleListener is a test-only LifecycleListener that invokes a function.
@@ -21,7 +23,7 @@ func (f *funcLifecycleListener) OnLifecycleEvent(event domain.LifecycleEvent, re
 // when called from multiple goroutines concurrently and delivers every event.
 func TestLifecycleCallbackConcurrency(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "concurrency-test"}
+	inst := NewWithData(fields.Data{Title: "concurrency-test"})
 
 	var counter int64
 	inst.RegisterLifecycleListener(&funcLifecycleListener{
@@ -71,7 +73,7 @@ func TestLifecycleCallbackConcurrency(t *testing.T) {
 func TestTransitionToErrorInCallback(t *testing.T) {
 	t.Parallel()
 	// Stopped is a terminal state — Stopped→Stopped must return an error.
-	inst := &Instance{Title: "transition-test", Status: domain.Stopped}
+	inst := NewWithData(fields.Data{Title: "transition-test", Status: domain.Stopped})
 
 	err := inst.transitionTo(context.Background(), domain.Stopped)
 	if err == nil {
@@ -93,7 +95,7 @@ func TestTransitionToErrorInCallback(t *testing.T) {
 // manager, since !i.started.Load() short-circuits before any real teardown.
 func TestDestroy_FiresEventStopped_EvenWhenNeverStarted(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "destroy-event-test"}
+	inst := NewWithData(fields.Data{Title: "destroy-event-test"})
 
 	var gotEvent domain.LifecycleEvent
 	var gotReason string

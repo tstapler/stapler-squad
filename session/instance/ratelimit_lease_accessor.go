@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudectl"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 var _ claudectl.RateLimitWriter = (*Instance)(nil)
@@ -22,11 +23,11 @@ func (i *Instance) WriteRateLimitRecovery(data []byte) (int, error) {
 }
 
 func WriteUnderRateLimitLease(
-	acquire func(ctx context.Context, writer string, maxWait time.Duration) (*HeldLease, error),
+	acquire func(ctx context.Context, writer string, maxWait time.Duration) (*writelease.HeldLease, error),
 	write func([]byte) (int, error),
 	data []byte,
 ) (int, error) {
-	lease, err := acquire(context.Background(), LeaseWriterRateLimit, RateLimitRecoveryLeaseWait)
+	lease, err := acquire(context.Background(), writelease.LeaseWriterRateLimit, writelease.RateLimitRecoveryLeaseWait)
 	if err != nil {
 		return 0, fmt.Errorf("rate-limit recovery input not sent: %w", err)
 	}

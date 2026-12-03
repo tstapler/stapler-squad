@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 )
@@ -16,8 +17,8 @@ import (
 // tool-name set for each nil-gating shape of NewCore, so a ToolModule refactor
 // cannot silently add or drop a tool.
 func TestNewCore_should_RegisterTheSameToolSetPerWiringShape(t *testing.T) {
-	storage := newTestBacklogStorage(t)
-	store := &stubStore{}
+	storage := mcptest.NewTestBacklogStorage(t)
+	store := &mcptest.StubStore{}
 	svc := services.NewSessionService(storage, nil)
 	off := func() bool { return false }
 
@@ -38,7 +39,7 @@ func TestDefaultToolModules_should_SkipGatedModulesWithoutTypedNils(t *testing.T
 	t.Parallel()
 	registerOn := mcpserver.NewMCPServer("t", "0")
 	var live int
-	for _, m := range defaultToolModules(coreDeps{store: &stubStore{}}) {
+	for _, m := range defaultToolModules(coreDeps{store: &mcptest.StubStore{}}) {
 		if m != nil {
 			live++
 			m.Register(registerOn)
@@ -52,7 +53,7 @@ func TestWithToolModules_should_RegisterExtraModulesAfterTheBuiltIns(t *testing.
 	t.Parallel()
 	var order []string
 	extra := toolModuleFunc(func(*mcpserver.MCPServer) { order = append(order, "extra") })
-	mods := defaultToolModules(coreDeps{store: &stubStore{}, cfg: newCoreConfig([]CoreOption{WithToolModules(extra)})})
+	mods := defaultToolModules(coreDeps{store: &mcptest.StubStore{}, cfg: newCoreConfig([]CoreOption{WithToolModules(extra)})})
 	require.Len(t, mods, 11)
 	mods[len(mods)-1].Register(nil)
 	require.Equal(t, []string{"extra"}, order)

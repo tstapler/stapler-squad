@@ -12,15 +12,18 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
-	"github.com/tstapler/stapler-squad/session/search"
 	"github.com/zalando/go-keyring"
 
+	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
+	"github.com/tstapler/stapler-squad/session/search"
+
 	"connectrpc.com/connect"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -31,6 +34,7 @@ import (
 	"github.com/tstapler/stapler-squad/pkg/events"
 	serverevents "github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/prwatch"
+	"github.com/tstapler/stapler-squad/server/prwatchhost"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/headless"
@@ -655,23 +659,23 @@ func TestParseShadowVerifyEvery(t *testing.T) {
 // status route answering "not running" even though the module compiled.
 func TestBuildRuntimeDeps_should_WirePRWatchStatusProviderAndClearOnShutdown_When_ServerBoots(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	SetPRWatchStatusProvider(nil)
+	prwatchhost.SetStatusProvider(nil)
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)
 	srv := NewServerWithDeps("localhost:0", deps)
-	require.NotNil(t, currentPRWatchStatusProvider(), "startPRWatch must install the status provider")
-	st := currentPRWatchStatusProvider()()
+	require.NotNil(t, prwatchhost.CurrentStatusProvider(), "startPRWatch must install the status provider")
+	st := prwatchhost.CurrentStatusProvider()()
 	assert.False(t, st.Polls, "flag defaults off: nothing polls")
 
 	require.NoError(t, srv.Shutdown())
-	assert.Nil(t, currentPRWatchStatusProvider(), "shutdown must clear the provider")
+	assert.Nil(t, prwatchhost.CurrentStatusProvider(), "shutdown must clear the provider")
 }
 
 // TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLIsNotLoopback (R7).
 func TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLIsNotLoopback(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
-	SetPRWatchStatusProvider(nil)
+	prwatchhost.SetStatusProvider(nil)
 	cfg := config.LoadConfig()
 	cfg.InboxPRWatch.URL = "http://example.com:8789"
 	cfg.FeatureFlags = map[string]bool{config.FeatureInboxPRWatch: true}
@@ -682,7 +686,7 @@ func TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLI
 	newShutdownOnCleanupServer(t, "localhost:0", deps)
 
 	// No poller, but status reports why instead of staying silent.
-	provider := currentPRWatchStatusProvider()
+	provider := prwatchhost.CurrentStatusProvider()
 	require.NotNil(t, provider, "status must show the non-loopback state")
 	assert.Equal(t, prwatch.InboxStateNonLoopback, provider().InboxState)
 	assert.NotNil(t, deps.SessionService, "the server still boots")
@@ -694,7 +698,7 @@ func TestBuildDependencies_should_NotStartPollerAndWarn_When_ConfiguredInboxURLI
 func TestOnScanComplete_ShouldNotSeedSessionPR_WhenFlagOn(t *testing.T) {
 	for name, held := range map[string]int{"session with no PR": 0, "session holding #11": 11} {
 		t.Run(name, func(t *testing.T) {
-			inst := &instance.Instance{Title: "scan-no-seed", UUID: "uuid-scan-no-seed", GitHubOwner: "acme", GitHubRepo: "app"}
+			inst := instance.NewWithData(fields.Data{Title: "scan-no-seed", UUID: "uuid-scan-no-seed", GitHubOwner: "acme", GitHubRepo: "app"})
 			if held > 0 {
 				inst.GitHubPRNumber = held
 			}
@@ -713,7 +717,7 @@ func TestOnScanComplete_ShouldNotSeedSessionPR_WhenFlagOn(t *testing.T) {
 // A finished scan makes its session searchable without a restart (Story 9.1 "Incremental").
 func TestIndexScannedArtifacts_ShouldMakeANewScanSearchable_WithoutRestart(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "indexed", UUID: "uuid-indexed"}
+	inst := instance.NewWithData(fields.Data{Title: "indexed", UUID: "uuid-indexed"})
 	idx := search.NewArtifactIndex(nil)
 	handler := indexScannedArtifacts(func() []*instance.Instance { return []*instance.Instance{inst} }, idx)
 
@@ -728,11 +732,15 @@ func TestIndexScannedArtifacts_ShouldMakeANewScanSearchable_WithoutRestart(t *te
 
 func TestBuildArtifactIndexInBackground_ShouldWaitForTheListener_ThenIndexStoredBlobs(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "stored", UUID: "uuid-stored",
-		Artifacts: &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-stored"}}}}
+	inst := instance.NewWithData(fields.Data{
+		Title: "stored", UUID: "uuid-stored",
+		Artifacts: &domain.SessionArtifactsBlob{Records: domain.RecordList{domain.BranchRecord{Name: "feat-stored"}}},
+	})
 	idx := search.NewArtifactIndex(nil)
 	ready := make(chan struct{})
-	buildArtifactIndexInBackground(func() []*instance.Instance { return []*instance.Instance{inst, {Title: "no-blob", UUID: "u2"}} }, idx, ready)
+	buildArtifactIndexInBackground(func() []*instance.Instance {
+		return []*instance.Instance{inst, instance.NewWithData(fields.Data{Title: "no-blob", UUID: "u2"})}
+	}, idx, ready)
 
 	assert.Zero(t, idx.DocCount(), "nothing is indexed before the listener is up")
 	close(ready)
@@ -756,9 +764,11 @@ func TestWireDepsIntoServer_should_StartSessionPRLinkGC_When_StoragePresent(t *t
 func TestBuildRuntimeDeps_should_WireQuotaGatePorts_When_RateLimitPausesBacklog(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
 	t.Setenv("STAPLER_SQUAD_INSTANCE", "shared")
-	cfg := config.LoadConfig()
-	cfg.Quota.Enabled = true
-	require.NoError(t, cfg.SetFeatureFlag("backlog", true))
+	require.NoError(t, config.UpdateConfig(func(cfg *config.Config) error {
+		cfg.Quota.Enabled = true
+		cfg.ApplyFeatureFlag("backlog", true)
+		return nil
+	}))
 
 	deps, err := BuildDependencies()
 	require.NoError(t, err)

@@ -17,6 +17,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -317,12 +319,12 @@ func TestRegenerateSessionSummary_should_RefreshDiffAndGoalFromLiveInstance_When
 	_, err := entClient.SessionSummary.UpdateOne(priorRow).SetGeneratedAt(time.Now().Add(-time.Hour)).Save(context.Background())
 	require.NoError(t, err)
 
-	liveInst := &instance.Instance{
+	liveInst := instance.NewWithData(fields.Data{
 		Title:     "fresh live title",
 		UUID:      sessionID,
-		CreatedAt: time.Now().Add(-time.Hour), // old enough that isTrivialSession's duration check doesn't skip the LLM call
-	}
-	liveInst.SetSessionGoalCached(&instance.SessionGoalData{Goal: "a very particular live goal"})
+		CreatedAt: time.Now().Add(-time.Hour), // old enough that isTrivialSession's duration check doesn't skip the LLM call,
+	})
+	liveInst.Goal().SetCached(&sessiongoal.SessionGoalData{Goal: "a very particular live goal"})
 
 	svc := NewSessionSummaryService(gen, &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{sessionID: liveInst}})
 
@@ -378,7 +380,7 @@ func TestRegenerateSessionSummary_should_DispatchWithBackgroundContext_When_Requ
 	gen := summaries.NewSessionSummaryGenerator(entClient, pool, nil, nil, nil)
 
 	sessionID := "sess-detached-ctx"
-	liveInst := &instance.Instance{Title: "t", UUID: sessionID, CreatedAt: time.Now()}
+	liveInst := instance.NewWithData(fields.Data{Title: "t", UUID: sessionID, CreatedAt: time.Now()})
 	svc := NewSessionSummaryService(gen, &fakeLiveInstanceFinder{instances: map[string]*instance.Instance{sessionID: liveInst}})
 
 	reqCtx, reqCancel := context.WithCancel(context.Background())

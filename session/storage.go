@@ -1,6 +1,7 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,12 +22,16 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 	entsession "github.com/tstapler/stapler-squad/session/ent/session"
-	"github.com/tstapler/stapler-squad/session/ent/sessiongoal"
+	entsessiongoal "github.com/tstapler/stapler-squad/session/ent/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/prset"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
@@ -147,7 +152,7 @@ func (s *Storage) SetCallbackDispatcher(d backlogdto.CallbackDispatcher) {
 func (s *Storage) Repository() *EntRepository { return s.Repo }
 
 // ShellRepository and InitialPromptRepository expose the backing repository to registry.Store.
-func (s *Storage) ShellRepository() instance.ShellRepository { return s.Repo }
+func (s *Storage) ShellRepository() shells.ShellRepository { return s.Repo }
 
 func (s *Storage) InitialPromptRepository() instance.InitialPromptRepository { return s.Repo }
 
@@ -173,7 +178,7 @@ func (s *Storage) saveInstancesToRepo(instances []*instance.Instance) error {
 // persist lock across snapshotting and writing so a concurrent AttachPR persist
 // (which snapshots under the same lock) cannot land an older mirror after this save.
 func (s *Storage) saveInstanceToRepo(ctx context.Context, inst *instance.Instance) {
-	unlockPR := inst.LockPRPersist()
+	unlockPR := inst.PRTracker().LockPersist()
 	defer unlockPR()
 	data := inst.ToInstanceData()
 	log.Debug("SaveInstances: converting instance",
@@ -188,7 +193,7 @@ func (s *Storage) saveInstanceToRepo(ctx context.Context, inst *instance.Instanc
 				return false
 			}
 		}
-		inst.MarkPRPersisted()
+		inst.PRTracker().MarkPersisted()
 		return true
 	})
 }
@@ -217,9 +222,9 @@ func (s *Storage) LoadInstances() ([]*instance.Instance, error) {
 			continue
 		}
 		// Inject shell repository so shell operations can persist to the DB.
-		inst.SetShellRepository(s.Repo)
+		inst.Shells().SetShellRepository(s.Repo)
 		inst.SetInitialPromptRepository(s.Repo)
-		inst.SetPRPersister(s)
+		inst.PRTracker().SetPersister(s)
 		instances = append(instances, inst)
 	}
 
@@ -246,20 +251,20 @@ func (s *Storage) applyBulkSessionGoals(ctx context.Context, instances []*instan
 		return
 	}
 	goals, goalErr := client.SessionGoal.Query().
-		Where(sessiongoal.SessionUUIDIn(uuids...)).
+		Where(entsessiongoal.SessionUUIDIn(uuids...)).
 		All(ctx)
 	if goalErr != nil {
 		log.Warn("LoadInstances: failed to bulk-load session goals", "err", goalErr)
 		return
 	}
-	goalMap := make(map[string]*instance.SessionGoalData, len(goals))
+	goalMap := make(map[string]*sessiongoal.SessionGoalData, len(goals))
 	for _, g := range goals {
-		tasks, decodeErr := instance.DecodeTasks(g.Tasks)
+		tasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 		if decodeErr != nil {
 			log.Warn("LoadInstances: failed to decode tasks JSON", "session_uuid", g.SessionUUID, "err", decodeErr)
-			tasks = []instance.TaskNode{}
+			tasks = []sessiongoal.TaskNode{}
 		}
-		goalMap[g.SessionUUID] = &instance.SessionGoalData{
+		goalMap[g.SessionUUID] = &sessiongoal.SessionGoalData{
 			UUID:        g.ID.String(),
 			SessionUUID: g.SessionUUID,
 			Goal:        g.Goal,
@@ -271,7 +276,7 @@ func (s *Storage) applyBulkSessionGoals(ctx context.Context, instances []*instan
 	}
 	for _, inst := range instances {
 		if goal, ok := goalMap[inst.UUID]; ok {
-			inst.SetSessionGoalCached(goal)
+			inst.Goal().SetCached(goal)
 		}
 	}
 }
@@ -289,13 +294,13 @@ func (s *Storage) applyBulkArtifacts(instances []*instance.Instance) {
 		return
 	}
 	for _, inst := range instances {
-		raw := allArtifacts[inst.Title]
+		raw := allArtifacts[inst.Snapshot().Title]
 		if raw == "" {
 			continue
 		}
 		var blob domain.SessionArtifactsBlob
 		if err := json.Unmarshal([]byte(raw), &blob); err == nil {
-			inst.Artifacts = &blob
+			inst.SetArtifacts(&blob)
 		}
 	}
 }
@@ -431,6 +436,12 @@ func (s *Storage) FindInstanceDataByID(id string) (*domain.InstanceData, error) 
 	return s.Repo.FindByIDWithOptions(context.Background(), id, domain.LoadMinimal)
 }
 
+// ConversationIDsFor resolves just the named sessions' Claude conversation UUIDs,
+// for a caller that prices a few sessions and must not read them all.
+func (s *Storage) ConversationIDsFor(ctx context.Context, ids []string) (map[string]string, error) {
+	return s.Repo.ConversationIDsFor(ctx, ids)
+}
+
 // ListInstanceIDs returns the stable ID (UUID if set, else Title) for every stored
 // InstanceData. Used by Registry.AcquireAll to seed the initial live-handle set.
 func (s *Storage) ListInstanceIDs() ([]string, error) {
@@ -448,19 +459,22 @@ func (s *Storage) ListInstanceIDs() ([]string, error) {
 // ListSessionRecords returns a snapshot of all sessions as SessionRecords,
 // for use by the tokens.Associator to match JSONL files to stapler-squad sessions.
 //
-// Uses domain.LoadMinimal.WithTags() rather than plain ListInstanceData() (domain.LoadMinimal):
-// Tags is an eager-loaded ent edge (session/ent/schema/session.go), not a plain
-// column, so it comes back empty under domain.LoadMinimal — see domain.LoadOptions.LoadTags's
-// doc comment and TestStorage_UpdateInstance's identical note.
+// Tags, the worktree and the Claude session are eager-loaded ent edges, so all
+// three must be requested or their fields come back empty.
 func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 	// LoadWorktree so ActiveDir() below can resolve to the worktree path —
 	// Claude's JSONL ProjectPath is derived from the process cwd (the
 	// worktree), so matching against the identity Path orphans every
 	// worktree session's token records.
-	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{LoadTags: true, LoadWorktree: true})
+	data, err := s.Repo.ListWithOptions(context.Background(), domain.LoadOptions{
+		LoadTags: true, LoadWorktree: true, LoadClaudeSession: true, SkipClaudeMetadata: true,
+	})
 	if err != nil {
 		return nil
 	}
+	// A consumer takes the first record that matches, and sessions can share a
+	// conversation or a path.
+	slices.SortFunc(data, preferredSessionFirst)
 	records := make([]tokens.SessionRecord, 0, len(data))
 	for _, d := range data {
 		sessionID := d.UUID
@@ -476,6 +490,21 @@ func (s *Storage) ListSessionRecords() []tokens.SessionRecord {
 		})
 	}
 	return records
+}
+
+// preferredSessionFirst orders unarchived before archived, then newest first,
+// then by title (unique).
+func preferredSessionFirst(a, b domain.InstanceData) int {
+	if aArchived, bArchived := a.ArchivedAt != nil, b.ArchivedAt != nil; aArchived != bArchived {
+		if aArchived {
+			return 1
+		}
+		return -1
+	}
+	if c := b.CreatedAt.Compare(a.CreatedAt); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.Title, b.Title)
 }
 
 // DeleteInstance removes an instance from storage.
@@ -526,9 +555,9 @@ func (s *Storage) AddInstance(instance *instance.Instance) error {
 		}
 	}
 	// Inject shell repository so shell operations can persist to the DB.
-	instance.SetShellRepository(s.Repo)
+	instance.Shells().SetShellRepository(s.Repo)
 	instance.SetInitialPromptRepository(s.Repo)
-	instance.SetPRPersister(s)
+	instance.PRTracker().SetPersister(s)
 	return nil
 }
 
@@ -591,6 +620,12 @@ func (s *Storage) UpdateInstanceTimestampsOnly(title string, lastTerminalUpdate,
 		return s.Repo.UpdateLastViewed(context.Background(), title, lastViewed)
 	}
 	return nil
+}
+
+// UpdateInstancePiSession persists a resumable pi session for the session with this UUID. It
+// only updates an existing row, so it is safe against a concurrent rename or delete.
+func (s *Storage) UpdateInstancePiSession(sessionUUID string, pi domain.PiSessionData) error {
+	return s.Repo.UpdatePiSession(context.Background(), sessionUUID, pi)
 }
 
 // UpdateInstanceLastAddedToQueue updates ONLY the LastAddedToQueue field for a specific instance.
@@ -662,7 +697,7 @@ func (s *Storage) UpdateInstancePRNumber(title string, prNumber int) error {
 // AttachSessionPR writes one PR link, its state row (insert-if-absent) and the
 // session's legacy mirror columns in a single transaction, keyed by session uuid.
 // See EntRepository.AttachSessionPR for the error contract.
-func (s *Storage) AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror instance.PRMirror) (domain.PRLinkResult, error) {
+func (s *Storage) AttachSessionPR(ctx context.Context, sessionUUID string, ref domain.PRRef, link domain.PRLink, mirror prset.PRMirror) (domain.PRLinkResult, error) {
 	res, err := s.Repo.AttachSessionPR(ctx, sessionUUID, ref, link, mirror)
 	if err == nil {
 		s.saved.reset() // the row changed behind the save fingerprints
@@ -672,7 +707,7 @@ func (s *Storage) AttachSessionPR(ctx context.Context, sessionUUID string, ref d
 
 // PersistPRMirror writes (or clears) the legacy scalar PR columns of one session.
 func (s *Storage) PersistPRMirror(sessionUUID, url string, number int, terminal bool) error {
-	err := s.Repo.PersistPRMirror(context.Background(), sessionUUID, instance.PRMirror{URL: url, Number: number, Terminal: terminal})
+	err := s.Repo.PersistPRMirror(context.Background(), sessionUUID, prset.PRMirror{URL: url, Number: number, Terminal: terminal})
 	if err == nil {
 		s.saved.reset()
 	}
@@ -740,7 +775,7 @@ func (s *Storage) ClearSessionPRTombstone(ctx context.Context, sessionUUID strin
 }
 
 // ListPRMirrors returns the stored legacy PR columns by session uuid.
-func (s *Storage) ListPRMirrors(ctx context.Context) (map[string]instance.PRMirror, error) {
+func (s *Storage) ListPRMirrors(ctx context.Context) (map[string]prset.PRMirror, error) {
 	return s.Repo.ListPRMirrors(ctx)
 }
 
@@ -814,6 +849,27 @@ func (s *Storage) UpdateInstanceIfEpoch(ctx context.Context, id string, captured
 		return false, fmt.Errorf("failed to conditionally update instance %s: %w", id, err)
 	}
 	return n == 1, nil
+}
+
+// AdvanceCreationEpoch persists a bumped creation_epoch, the fence
+// UpdateInstanceIfEpoch conditions on. It never lowers the stored value;
+// applied is false when no row matched id with an older epoch.
+func (s *Storage) AdvanceCreationEpoch(ctx context.Context, id string, epoch uint64) (applied bool, err error) {
+	client := s.GetEntClient()
+	if client == nil {
+		return false, fmt.Errorf("AdvanceCreationEpoch not supported by this backend")
+	}
+	n, err := client.Session.Update().
+		Where(
+			entsession.Or(entsession.UUID(id), entsession.Title(id)),
+			entsession.Or(entsession.CreationEpochIsNil(), entsession.CreationEpochLT(epoch)),
+		).
+		SetCreationEpoch(epoch).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("failed to advance creation epoch of instance %s: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 // GetAllInstanceArtifacts returns a map of title → raw artifacts JSON for all sessions
@@ -977,7 +1033,7 @@ func (s *Storage) CreateBacklogItem(ctx context.Context, data backlogdto.Backlog
 	// absolute" validation instead of letting it reject the input as
 	// intended (see TestTriggerTriage_should_RejectRelativeRepoPath_Before_CreatingAnyItemSession).
 	if data.RepoPath != "" && filepath.IsAbs(data.RepoPath) {
-		if resolved, err := instance.ResolveMainRepoRoot(data.RepoPath); err == nil {
+		if resolved, err := repopath.ResolveMainRepoRoot(data.RepoPath); err == nil {
 			data.RepoPath = resolved
 		}
 	}
@@ -1111,7 +1167,7 @@ func (s *Storage) RawTransitionBacklogItemStatus(ctx context.Context, id string,
 // correcting an already-recorded PR to a different one (a reassignment, e.g.
 // the tracked branch was polluted and the real PR was opened from a clean
 // one instead). Used by both the agent-initiated report_pr_created MCP tool
-// (server/mcp/tools_backlog.go, Epic 3.1), the reconciliation backstop
+// (server/mcp/backlogtools/tools_backlog.go, Epic 3.1), the reconciliation backstop
 // detector (BacklogLifecycleListener.reconcileOrphanedAgentPRs, Epic 3.2),
 // and the manual-override RPC (server/services/backlog_service_lifecycle.go)
 // — see "PR Metadata Capture Fix", project_plans/backlog-agent-communication/implementation/plan.md.
@@ -1153,7 +1209,7 @@ func (s *Storage) RawTransitionBacklogItemStatus(ctx context.Context, id string,
 // state, and the new PR's author — nil (or a guard failing any of those
 // checks) is rejected outright with ErrPRReassignmentNotAllowed. This
 // function does not itself call GitHub — that verification stays in the
-// caller (server/mcp/tools_backlog.go's reportPRCreated is the only caller
+// caller (server/mcp/backlogtools/tools_backlog.go's reportPRCreated is the only caller
 // today with that machinery) — but centralizing the *requirement* here
 // means every caller of this shared primitive gets the same guarantee: a
 // caller with no way to produce a valid guard (e.g. the manual-override RPC
@@ -1762,7 +1818,7 @@ func (s *Storage) ResolveLatestWorkCommit(ctx context.Context, sessionUUID, repo
 	if wt.BranchName == "" {
 		return ""
 	}
-	sha, revErr := instance.ResolveBranchTip(ctx, repoPath, wt.BranchName)
+	sha, revErr := repopath.ResolveBranchTip(ctx, repoPath, wt.BranchName)
 	if revErr != nil {
 		log.Warn("[Storage] ResolveLatestWorkCommit: rev-parse failed", "branch", wt.BranchName, "repo_path", repoPath, "error", revErr)
 		return ""
@@ -1920,15 +1976,15 @@ func (s *Storage) GetDeletedItemSessionCostLedger(ctx context.Context) ([]backlo
 // If a goal already exists for the session, it is replaced.
 // workspaceKey, when non-empty, is stamped in the same upsert as the goal write (rather
 // than a separate follow-up UPDATE) so the two never diverge on a crash between writes.
-func (s *Storage) SetSessionGoal(ctx context.Context, sessionUUID string, goal string, status string, tasks []instance.TaskNode, setBy string, workspaceKey string) (*instance.SessionGoalData, error) {
+func (s *Storage) SetSessionGoal(ctx context.Context, sessionUUID string, goal string, status string, tasks []sessiongoal.TaskNode, setBy string, workspaceKey string) (*sessiongoal.SessionGoalData, error) {
 	client := s.GetEntClient()
 	if client == nil {
 		return nil, fmt.Errorf("goal storage not supported by this backend")
 	}
-	if err := instance.ValidateTasks(tasks); err != nil {
+	if err := sessiongoal.ValidateTasks(tasks); err != nil {
 		return nil, err
 	}
-	tasksJSON, err := instance.EncodeTasks(tasks)
+	tasksJSON, err := sessiongoal.EncodeTasks(tasks)
 	if err != nil {
 		return nil, err
 	}
@@ -1968,13 +2024,13 @@ func nonEmptyPtr(s string) *string {
 
 // GetSessionGoal retrieves the goal for a session by session UUID.
 // Returns ErrNotFound if no goal has been set for the session.
-func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*instance.SessionGoalData, error) {
+func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*sessiongoal.SessionGoalData, error) {
 	client := s.GetEntClient()
 	if client == nil {
 		return nil, domain.ErrNotFound
 	}
 	g, err := client.SessionGoal.Query().
-		Where(sessiongoal.SessionUUID(sessionUUID)).
+		Where(entsessiongoal.SessionUUID(sessionUUID)).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -1982,12 +2038,12 @@ func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*inst
 		}
 		return nil, fmt.Errorf("failed to get session goal: %w", err)
 	}
-	tasks, decodeErr := instance.DecodeTasks(g.Tasks)
+	tasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 	if decodeErr != nil {
 		log.Warn("GetSessionGoal: failed to decode tasks JSON", "session_uuid", sessionUUID, "err", decodeErr)
-		tasks = []instance.TaskNode{}
+		tasks = []sessiongoal.TaskNode{}
 	}
-	return &instance.SessionGoalData{
+	return &sessiongoal.SessionGoalData{
 		UUID:        g.ID.String(),
 		SessionUUID: g.SessionUUID,
 		Goal:        g.Goal,
@@ -2002,7 +2058,7 @@ func (s *Storage) GetSessionGoal(ctx context.Context, sessionUUID string) (*inst
 // updates its status, and saves the goal back.
 // Returns ErrNotFound if no goal exists, or an error if task_id is not found in the tree.
 // The read-modify-write is wrapped in a transaction to prevent concurrent update races.
-func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID string, taskID string, newStatus string) (*instance.SessionGoalData, error) {
+func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID string, taskID string, newStatus string) (*sessiongoal.SessionGoalData, error) {
 	client := s.GetEntClient()
 	if client == nil {
 		return nil, fmt.Errorf("goal storage not supported by this backend")
@@ -2019,7 +2075,7 @@ func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID strin
 	}()
 
 	g, err := tx.SessionGoal.Query().
-		Where(sessiongoal.SessionUUID(sessionUUID)).
+		Where(entsessiongoal.SessionUUID(sessionUUID)).
 		Only(ctx)
 	if err != nil {
 		if ent.IsNotFound(err) {
@@ -2028,19 +2084,19 @@ func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID strin
 		return nil, fmt.Errorf("failed to get session goal: %w", err)
 	}
 
-	existingTasks, decodeErr := instance.DecodeTasks(g.Tasks)
+	existingTasks, decodeErr := sessiongoal.DecodeTasks(g.Tasks)
 	if decodeErr != nil {
 		log.Warn("UpdateSessionTaskStatus: failed to decode tasks JSON", "session_uuid", sessionUUID, "err", decodeErr)
-		existingTasks = []instance.TaskNode{}
+		existingTasks = []sessiongoal.TaskNode{}
 	}
 
-	updated, found := instance.FindAndUpdateTask(existingTasks, taskID, newStatus)
+	updated, found := sessiongoal.FindAndUpdateTask(existingTasks, taskID, newStatus)
 	if !found {
 		err = fmt.Errorf("task %q not found in goal tree", taskID)
 		return nil, err
 	}
 
-	tasksJSON, encErr := instance.EncodeTasks(updated)
+	tasksJSON, encErr := sessiongoal.EncodeTasks(updated)
 	if encErr != nil {
 		err = encErr
 		return nil, err
@@ -2059,7 +2115,7 @@ func (s *Storage) UpdateSessionTaskStatus(ctx context.Context, sessionUUID strin
 		return nil, fmt.Errorf("failed to commit task status update: %w", err)
 	}
 
-	return &instance.SessionGoalData{
+	return &sessiongoal.SessionGoalData{
 		UUID:        g.ID.String(),
 		SessionUUID: g.SessionUUID,
 		Goal:        g.Goal,

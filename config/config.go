@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -227,6 +228,10 @@ type Config struct {
 	// ClaimantHostID) against concurrent first-callers racing to generate and
 	// persist their own value — see GetOrCreateEncryptionKey/GetOrCreateClaimantHostID.
 	lazyMu sync.Mutex
+	// inUpdate marks a config handed out by BeginUpdate: its holder owns the per-path update
+	// lock, so the generate-on-first-use helpers must not persist through UpdateConfig (that
+	// would wait on the lock the caller holds) and leave the save to Commit.
+	inUpdate bool
 	// slackWebhookURLOverride holds the SLACK_WEBHOOK_URL env var value, if
 	// set at load time. Never persisted to config.json — see ADR-001. Not
 	// serialized since the field is unexported; read via SlackWebhookURLOverride().
@@ -345,6 +350,12 @@ type Config struct {
 	// BacklogItemData.ReworkCapOverride (0 = unlimited for that item, >0 = that item's own
 	// cap) — see effectiveReworkCap in server/services/backlog_service_triage.go.
 	MaxAutoReworkIterations int `json:"max_auto_rework_iterations,omitempty"`
+	// TriageSplitMaxLines / TriageSplitMaxFiles are the per-item diff budget TriggerTriage
+	// enforces: an item whose estimated scope exceeds either is split into sibling items
+	// instead of triaged (see backlogsvc.splitOversizedItem). nil = default (300 lines, 8
+	// files); a set value must be > 0 (ValidateTriageSplit), else load resets it to nil.
+	TriageSplitMaxLines *int `json:"triage_split_max_lines,omitempty"`
+	TriageSplitMaxFiles *int `json:"triage_split_max_files,omitempty"`
 	// IntegrationAttributionThreshold is the minimum file-overlap confidence (0-1] for attributing an
 	// epic integration failure to one sibling; below it the failure escalates. 0 = default (0.6).
 	IntegrationAttributionThreshold float64 `json:"integration_attribution_threshold,omitempty"`
@@ -647,6 +658,19 @@ func EffectiveAutonomousStallNudgeEnabled(cfg *Config) bool {
 	return cfg.GetFeatureFlagWithDefault(AutonomousStallNudgeFeatureFlag, AutonomousStallNudgeDefault)
 }
 
+// AutonomousDriverReadoptionFeatureFlag keeps autonomous mode on a session whose
+// driver stopped only because the server shut down, so it can be re-adopted.
+const AutonomousDriverReadoptionFeatureFlag = "autonomous_driver_readoption"
+
+// autonomousDriverReadoptionDefault is the shipped default: off (owner decision,
+// project_plans/autonomous-stall-diagnosis ADR-001).
+const autonomousDriverReadoptionDefault = false
+
+// EffectiveAutonomousDriverReadoption reports the flag; read it at the decision instant.
+func EffectiveAutonomousDriverReadoption(cfg *Config) bool {
+	return cfg.GetFeatureFlagWithDefault(AutonomousDriverReadoptionFeatureFlag, autonomousDriverReadoptionDefault)
+}
+
 // WorkflowEngineShadowFeatureFlag and the per-class enforce flags select the
 // backlog workflow engine mode (session.ModeFromFlags): shadow compares the
 // configured engine against today's answer without changing anything; an
@@ -711,8 +735,7 @@ func EffectiveTymuxEnabled(cfg *Config) bool {
 // historical record only, not an enforced gate.
 func (c *Config) RecordTymuxRollbackRehearsalCompleted() error {
 	now := time.Now()
-	c.TymuxRollbackRehearsalCompletedAt = &now
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.TymuxRollbackRehearsalCompletedAt = &now })
 }
 
 // EffectiveStreamHubEnabled is the single source of truth for whether the
@@ -731,8 +754,7 @@ func EffectiveStreamHubEnabled(cfg *Config) bool {
 // refusing to enable the global default.
 func (c *Config) RecordRollbackRehearsalCompleted() error {
 	now := time.Now()
-	c.RollbackRehearsalCompletedAt = &now
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.RollbackRehearsalCompletedAt = &now })
 }
 
 // GetStreamHubSessionOverride reports whether sessionName has a per-session
@@ -755,17 +777,16 @@ func (c *Config) GetStreamHubSessionOverride(sessionName string) (forceHub bool,
 // explicitly pins the session to the legacy path regardless of the global
 // default, and a non-nil true forces PathHubOwned.
 func (c *Config) SetStreamHubSessionOverride(sessionName string, forceHub *bool) error {
-	if forceHub == nil {
-		if c.StreamHubSessionOverrides != nil {
-			delete(c.StreamHubSessionOverrides, sessionName)
+	return c.persistChange(func(t *Config) {
+		if forceHub == nil {
+			delete(t.StreamHubSessionOverrides, sessionName)
+			return
 		}
-		return SaveConfig(c)
-	}
-	if c.StreamHubSessionOverrides == nil {
-		c.StreamHubSessionOverrides = make(map[string]bool)
-	}
-	c.StreamHubSessionOverrides[sessionName] = *forceHub
-	return SaveConfig(c)
+		if t.StreamHubSessionOverrides == nil {
+			t.StreamHubSessionOverrides = make(map[string]bool)
+		}
+		t.StreamHubSessionOverrides[sessionName] = *forceHub
+	})
 }
 
 // SetStreamHubGlobalOverride sets or clears the "stream_hub" feature flag
@@ -811,17 +832,16 @@ func (c *Config) GetTymuxSessionOverride(sessionName string) (forceTymux bool, o
 // this accessor is a plain map write with no combinator logic, so it has no
 // directional bias toward either value.
 func (c *Config) SetTymuxSessionOverride(sessionName string, forceTymux *bool) error {
-	if forceTymux == nil {
-		if c.TymuxSessionOverrides != nil {
-			delete(c.TymuxSessionOverrides, sessionName)
+	return c.persistChange(func(t *Config) {
+		if forceTymux == nil {
+			delete(t.TymuxSessionOverrides, sessionName)
+			return
 		}
-		return SaveConfig(c)
-	}
-	if c.TymuxSessionOverrides == nil {
-		c.TymuxSessionOverrides = make(map[string]bool)
-	}
-	c.TymuxSessionOverrides[sessionName] = *forceTymux
-	return SaveConfig(c)
+		if t.TymuxSessionOverrides == nil {
+			t.TymuxSessionOverrides = make(map[string]bool)
+		}
+		t.TymuxSessionOverrides[sessionName] = *forceTymux
+	})
 }
 
 // SetTymuxGlobalOverride sets or clears the "tymux" feature flag and
@@ -1131,7 +1151,7 @@ func (c *Config) WorkflowAttachmentDirOrDefault() (string, error) {
 }
 
 // PromptCacheDirOrDefault returns the resolved directory for temp-file-backed
-// session launch prompts (see Instance.promptArg). "prompt-cache" under
+// session launch prompts (see session/launch's promptArg). "prompt-cache" under
 // GetConfigDir() — see HibernationCheckpointDirOrDefault's doc comment for why
 // this routes through GetConfigDir() rather than a hardcoded ~/.stapler-squad path.
 func (c *Config) PromptCacheDirOrDefault() (string, error) {
@@ -1266,6 +1286,58 @@ func (c *Config) MaxAutoReworkIterationsOrDefault() int {
 		return DefaultMaxAutoReworkIterations
 	}
 	return c.MaxAutoReworkIterations
+}
+
+// Starting heuristic, not measured: tune from the review-verdict data.
+const (
+	DefaultTriageSplitMaxLines = 300
+	DefaultTriageSplitMaxFiles = 8
+)
+
+// TriageSplitMaxLinesOrDefault returns the line budget, or the default when unset, <= 0, or c is nil.
+func (c *Config) TriageSplitMaxLinesOrDefault() int {
+	if c == nil || c.TriageSplitMaxLines == nil || *c.TriageSplitMaxLines <= 0 {
+		return DefaultTriageSplitMaxLines
+	}
+	return *c.TriageSplitMaxLines
+}
+
+// TriageSplitMaxFilesOrDefault returns the file budget, or the default when unset, <= 0, or c is nil.
+func (c *Config) TriageSplitMaxFilesOrDefault() int {
+	if c == nil || c.TriageSplitMaxFiles == nil || *c.TriageSplitMaxFiles <= 0 {
+		return DefaultTriageSplitMaxFiles
+	}
+	return *c.TriageSplitMaxFiles
+}
+
+// ValidateTriageSplit rejects an explicitly configured zero or negative split budget.
+func (c *Config) ValidateTriageSplit() error {
+	if c == nil {
+		return nil
+	}
+	if c.TriageSplitMaxLines != nil && *c.TriageSplitMaxLines <= 0 {
+		return fmt.Errorf("triage_split_max_lines must be > 0, got %d", *c.TriageSplitMaxLines)
+	}
+	if c.TriageSplitMaxFiles != nil && *c.TriageSplitMaxFiles <= 0 {
+		return fmt.Errorf("triage_split_max_files must be > 0, got %d", *c.TriageSplitMaxFiles)
+	}
+	return nil
+}
+
+// sanitizeTriageSplit drops a non-positive split budget so the default applies instead of
+// failing startup.
+func (c *Config) sanitizeTriageSplit() {
+	err := c.ValidateTriageSplit()
+	if err == nil {
+		return
+	}
+	log.Warn("invalid triage split budget in config; using defaults", "err", err)
+	if c.TriageSplitMaxLines != nil && *c.TriageSplitMaxLines <= 0 {
+		c.TriageSplitMaxLines = nil
+	}
+	if c.TriageSplitMaxFiles != nil && *c.TriageSplitMaxFiles <= 0 {
+		c.TriageSplitMaxFiles = nil
+	}
 }
 
 // DefaultIntegrationAttributionThreshold is the file-overlap confidence at or above which an
@@ -1729,11 +1801,45 @@ func saveConfigLocked(config *Config, configPath string) (saveErr error) {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("failed to write temp config: %w", closeErr)
 	}
+	backupUnparsableConfig(configPath)
 	if err := os.Rename(tmpPath, configPath); err != nil {
 		_ = os.Remove(tmpPath) // best-effort cleanup
 		return fmt.Errorf("failed to rename config: %w", err)
 	}
 	return nil
+}
+
+// backupUnparsableConfig copies an existing config.json that is not valid JSON to a
+// timestamped sibling before it is replaced, so a save can never silently destroy
+// the only copy of a hand-edited file that failed to parse.
+func backupUnparsableConfig(configPath string) {
+	// #nosec G304 -- configPath is built from GetConfigDir() and ConfigFileName.
+	data, err := os.ReadFile(configPath)
+	if err != nil || len(data) == 0 || json.Valid(data) {
+		return
+	}
+	backup := fmt.Sprintf("%s.unparsable-%020d", configPath, time.Now().UnixNano())
+	if err := os.WriteFile(backup, data, 0o600); err != nil {
+		log.Warn("failed to back up unparsable config", "path", configPath, "err", err)
+		return
+	}
+	log.Warn("config.json did not parse; saved a backup before overwriting", "backup", backup)
+	pruneUnparsableBackups(configPath, maxUnparsableBackups)
+}
+
+// maxUnparsableBackups bounds how many config.json.unparsable-* copies are kept.
+const maxUnparsableBackups = 5
+
+// pruneUnparsableBackups deletes all but the newest keep backups (names sort by timestamp).
+func pruneUnparsableBackups(configPath string, keep int) {
+	matches, err := filepath.Glob(configPath + ".unparsable-*")
+	if err != nil || len(matches) <= keep {
+		return
+	}
+	sort.Strings(matches)
+	for _, old := range matches[:len(matches)-keep] {
+		_ = os.Remove(old)
+	}
 }
 
 // SaveConfig exports the saveConfig function for use by other packages.
@@ -1748,33 +1854,100 @@ var updateConfigMu sync.Map //nolint:gochecknoglobals // per-configPath *sync.Mu
 
 // UpdateConfig is an atomic read-modify-write of config.json: it holds a per-path
 // lock across LoadConfig, fn and the save, so two UpdateConfig callers cannot lose
-// each other's change. Callers that still do an unlocked LoadConfig+SaveConfig can
-// race with it; migrate them here. fn may call setters that save on their own.
+// each other's change. fn must not call anything that saves through UpdateConfig on its
+// own (SetFeatureFlag and the other persisting setters, a fresh UpdateConfig): the
+// per-path lock is not reentrant, so that waits forever. Use the in-memory Apply* methods;
+// GetOrCreateEncryptionKey and GetOrCreateClaimantHostID are safe on fn's config because
+// they defer the save to this call.
 func UpdateConfig(fn func(*Config) error) error {
+	txn, cfg, err := BeginUpdate()
+	if err != nil {
+		return err
+	}
+	defer txn.Close()
+	if err := fn(cfg); err != nil {
+		return err
+	}
+	return txn.Commit()
+}
+
+// persistChange applies one edit to c in memory and to the config.json on disk under
+// UpdateConfig, so it merges with concurrent writers and never replaces an
+// unparsable file. apply must be idempotent and touch only the fields it owns.
+func (c *Config) persistChange(apply func(*Config)) error {
+	apply(c)
+	return UpdateConfig(func(f *Config) error {
+		apply(f)
+		return nil
+	})
+}
+
+// ConfigUpdate is a held read-modify-write of config.json; see BeginUpdate.
+type ConfigUpdate struct {
+	mu         *sync.Mutex
+	configPath string
+	cfg        *Config
+	done       bool
+}
+
+// BeginUpdate loads config.json under the per-path update lock and returns it with a
+// transaction that holds the lock until Commit or Close. Only a missing file starts
+// from defaults; an unreadable or half-written one is refused, so a save after a parse
+// error can never replace the file with defaults. Close is safe to defer after Commit.
+func BeginUpdate() (*ConfigUpdate, *Config, error) {
 	configDir, err := GetConfigDir()
 	if err != nil {
-		return fmt.Errorf("failed to get config directory: %w", err)
+		return nil, nil, fmt.Errorf("failed to get config directory: %w", err)
+	}
+	if err := os.MkdirAll(configDir, 0750); err != nil {
+		return nil, nil, fmt.Errorf("failed to create config directory: %w", err)
 	}
 	configPath := filepath.Join(configDir, ConfigFileName)
 
 	lock, _ := updateConfigMu.LoadOrStore(configPath, &sync.Mutex{})
 	mu := lock.(*sync.Mutex)
 	mu.Lock()
-	defer mu.Unlock()
 
-	// Only a missing file starts from defaults; an unreadable or half-written one
-	// must not be overwritten with defaults plus this one change.
 	cfg, err := LoadConfigFromPath(configPath)
+	if err != nil && configFileIsBlank(configPath) {
+		// A zero-byte (or whitespace-only) file holds nothing to lose; treat it like a missing one.
+		err = os.ErrNotExist
+	}
 	if err != nil {
 		if !os.IsNotExist(err) {
-			return fmt.Errorf("refusing to update unreadable config %s: %w", configPath, err)
+			mu.Unlock()
+			return nil, nil, fmt.Errorf("refusing to update %s because it cannot be read or parsed (%v); fix the JSON, or move the file aside to start from defaults, then retry", configPath, err)
 		}
 		cfg = DefaultConfig()
 	}
-	if err := fn(cfg); err != nil {
-		return err
+	cfg.inUpdate = true
+	return &ConfigUpdate{mu: mu, configPath: configPath, cfg: cfg}, cfg, nil
+}
+
+// configFileIsBlank reports whether path exists and holds only whitespace.
+func configFileIsBlank(path string) bool {
+	// #nosec G304 -- path is built from GetConfigDir() and ConfigFileName.
+	data, err := os.ReadFile(path)
+	return err == nil && len(strings.TrimSpace(string(data))) == 0
+}
+
+// Commit saves the config this update returned and releases the lock.
+func (u *ConfigUpdate) Commit() error {
+	if u.done {
+		return fmt.Errorf("config update already finished")
 	}
-	return saveConfig(cfg, configPath)
+	defer u.Close()
+	return saveConfig(u.cfg, u.configPath)
+}
+
+// Close releases the lock without saving; a no-op after Commit.
+func (u *ConfigUpdate) Close() {
+	if u.done {
+		return
+	}
+	u.done = true
+	u.cfg.inUpdate = false
+	u.mu.Unlock()
 }
 
 // QuotaIsConfigured reports whether the operator has set quota values: the page
@@ -1886,6 +2059,8 @@ func LoadConfigFromPath(path string) (*Config, error) {
 		one := 1.0
 		cfg.EscapeAnalyticsSamplingRate = &one
 	}
+
+	cfg.sanitizeTriageSplit()
 
 	// Normalize RetryPolicy.Backoff at load time: an illegal/typo'd value would
 	// otherwise silently behave identically to "exponential" forever with no
@@ -2000,8 +2175,20 @@ func (c *Config) GetOrCreateEncryptionKey() ([]byte, error) {
 
 	c.MachineEncryptionKey = base64.StdEncoding.EncodeToString(key)
 
-	// Persist to disk; non-fatal if it fails
-	if err := SaveConfig(c); err != nil {
+	if c.inUpdate {
+		return key, nil // BeginUpdate's Commit saves it
+	}
+	// Persist to disk; non-fatal if it fails. A valid key another writer stored
+	// first wins, so data encrypted by either process stays readable.
+	if err := UpdateConfig(func(f *Config) error {
+		if data, derr := base64.StdEncoding.DecodeString(f.MachineEncryptionKey); derr == nil && len(data) == 32 {
+			c.MachineEncryptionKey = f.MachineEncryptionKey
+			key = data
+			return nil
+		}
+		f.MachineEncryptionKey = c.MachineEncryptionKey
+		return nil
+	}); err != nil {
 		log.WarningLog().Printf("[Config] failed to persist encryption key: %v", err)
 	}
 
@@ -2020,9 +2207,19 @@ func (c *Config) GetOrCreateClaimantHostID() (string, error) {
 	}
 
 	c.ClaimantHostID = uuid.New().String()
+	if c.inUpdate {
+		return c.ClaimantHostID, nil // BeginUpdate's Commit saves it
+	}
 
-	// Persist to disk; non-fatal if it fails
-	if err := SaveConfig(c); err != nil {
+	// Persist to disk; non-fatal if it fails. An ID another writer stored first wins.
+	if err := UpdateConfig(func(f *Config) error {
+		if f.ClaimantHostID != "" {
+			c.ClaimantHostID = f.ClaimantHostID
+			return nil
+		}
+		f.ClaimantHostID = c.ClaimantHostID
+		return nil
+	}); err != nil {
 		log.WarningLog().Printf("[Config] failed to persist claimant host id: %v", err)
 	}
 
@@ -2054,7 +2251,8 @@ const FeaturePiSupport = "pi-support"
 // scroll keybinding into its fullscreen conversation view (instead of relying
 // solely on tmux-native scrollback capture) for eligible Claude Code sessions
 // -- eligibility itself is AppScrollGate's job, this flag is the independent
-// kill switch on top of it. Off by default, live-settable, never an env var
+// kill switch on top of it. On by default (flagsvc registry; Config.GetFeatureFlag
+// returns only the raw persisted value, false when unset), live-settable, never an env var
 // (Risk Control's "Feature flags" bullet). See
 // project_plans/app-scrollback-forwarding/implementation/plan.md, Epic 1.5.
 // Scoped per-adapter deliberately: the future pi/agy equivalents
@@ -2082,7 +2280,7 @@ const FeatureWebhookManagement = "webhook_management"
 //	  reconcile refuses to create endpoints unless "webhook_triggers" is also on.
 //	"pi-support" (FeaturePiSupport) — pi-coding-agent support, off by default.
 //	"terminal:app-scrollback-forwarding:claude" (FeatureAppScrollForwardingClaude) —
-//	  app-scrollback forwarding for Claude Code sessions, off by default.
+//	  app-scrollback forwarding for Claude Code sessions, on by default in the registry (raw value here is false when unset).
 func (c *Config) GetFeatureFlag(name string) bool {
 	if c == nil || c.FeatureFlags == nil {
 		return false
@@ -2113,8 +2311,7 @@ func (c *Config) GetFeatureFlagWithDefault(name string, defaultValue bool) bool 
 
 // SetFeatureFlag sets the named feature flag and persists the config to disk.
 func (c *Config) SetFeatureFlag(name string, value bool) error {
-	c.ApplyFeatureFlag(name, value)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.ApplyFeatureFlag(name, value) })
 }
 
 // ApplyFeatureFlag sets the named flag in memory only. Use it inside
@@ -2130,8 +2327,7 @@ func (c *Config) ApplyFeatureFlag(name string, value bool) {
 // GetFeatureFlagWithDefault falls back to its default again — and persists
 // the config to disk.
 func (c *Config) DeleteFeatureFlag(name string) error {
-	c.RemoveFeatureFlag(name)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.RemoveFeatureFlag(name) })
 }
 
 // RemoveFeatureFlag deletes the named flag in memory only (see ApplyFeatureFlag).
@@ -2185,8 +2381,7 @@ func (c *Config) FeatureFlagScopeOverrides(name string) map[string]bool {
 
 // SetFeatureFlagScope persists an explicit value of name at scope.
 func (c *Config) SetFeatureFlagScope(name, scope string, value bool) error {
-	c.ApplyFeatureFlagScope(name, scope, value)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.ApplyFeatureFlagScope(name, scope, value) })
 }
 
 // ApplyFeatureFlagScope sets name at scope in memory only (see ApplyFeatureFlag).
@@ -2204,8 +2399,7 @@ func (c *Config) ApplyFeatureFlagScope(name, scope string, value bool) {
 // and persists. An emptied flag entry, and then an emptied map, is dropped so
 // the file returns to its previous-version shape.
 func (c *Config) DeleteFeatureFlagScope(name, scope string) error {
-	c.RemoveFeatureFlagScope(name, scope)
-	return SaveConfig(c)
+	return c.persistChange(func(t *Config) { t.RemoveFeatureFlagScope(name, scope) })
 }
 
 // RemoveFeatureFlagScope deletes name at scope in memory only (see ApplyFeatureFlag).

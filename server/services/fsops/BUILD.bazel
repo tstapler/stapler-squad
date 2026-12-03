@@ -4,10 +4,18 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "fsops",
     srcs = [
+        "browse_links.go",
+        "browse_names.go",
+        "browse_owner_unix.go",
+        "browse_owner_windows.go",
+        "browse_policy.go",
+        "browse_static.go",
+        "dir_cache.go",
         "dup_fd_unix.go",
         "dup_fd_windows.go",
         "exec_unix.go",
         "exec_windows.go",
+        "expand_tilde.go",
         "file_atomic.go",
         "file_backend.go",
         "file_backend_mem.go",
@@ -19,7 +27,11 @@ go_library(
         "files_telemetry.go",
         "fsops.go",
         "mem_fixture.go",
+        "open_flags_unix.go",
+        "open_flags_windows.go",
+        "open_regular.go",
         "path_resolver.go",
+        "served_content.go",
         "settings_file_atomic_write.go",
         "shared.go",
     ],
@@ -27,6 +39,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//log",
+        "//pkg/credfiles",
         "//proto/session/v1:sessionv1_go",
         "//server/analytics",
         "//server/services/internal/streammetrics",
@@ -53,6 +66,15 @@ alias(
 go_test(
     name = "fsops_test",
     srcs = [
+        "browse_hardening_test.go",
+        "browse_links_test.go",
+        "browse_loops_test.go",
+        "browse_open_test.go",
+        "browse_policy_test.go",
+        "browse_swap_test.go",
+        "dir_cache_test.go",
+        "dup_fd_deadline_test.go",
+        "expand_tilde_test.go",
         "file_atomic_test.go",
         "file_backend_test.go",
         "file_codec_test.go",
@@ -70,11 +92,59 @@ go_test(
         "//proto/session/v1:sessionv1_go",
         "//server/services/fsops/fsopstest",
         "//session/domain",
+        "//testutil",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@org_uber_go_goleak//:goleak",
-    ],
+    ] + select({
+        "@rules_go//go/platform:aix": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:android": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:darwin": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:dragonfly": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:freebsd": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:illumos": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:ios": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:js": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:linux": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:netbsd": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:openbsd": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:osx": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:plan9": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:qnx": [
+            "//pkg/credfiles",
+        ],
+        "@rules_go//go/platform:solaris": [
+            "//pkg/credfiles",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 # Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.

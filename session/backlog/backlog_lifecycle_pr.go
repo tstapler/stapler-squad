@@ -26,6 +26,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/prset"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
 
@@ -56,7 +58,7 @@ type PRFixSpawner interface {
 // pollution convention (the `interface-pollution-checklist` skill);
 // *services.SessionService satisfies it via RunOneShotForSession, wired in
 // production via SetOneShotShipRunner from server/dependencies.go. Mirrors
-// services.PRRunner (server/services/backlog_service_ship.go), which the same
+// steer.PRRunner (server/services/backlogsvc/steer/ship.go), which the same
 // method also satisfies for the manual "Ship PR" self-service action —
 // intentionally not shared/exported from that package, since importing it
 // here would pull server/services (which imports this package) into an
@@ -77,8 +79,8 @@ type OneShotShipRunner interface {
 }
 
 // agentShipPrompt is the one-shot prompt used by shipViaAgentOrFallback.
-// Deliberately NOT the same literal as services.shipPRPrompt
-// (server/services/backlog_service_ship.go) — that prompt is a plain-English
+// Deliberately NOT the same literal as steer.shipPRPrompt
+// (server/services/backlogsvc/steer/ship.go) — that prompt is a plain-English
 // "create a PR" ask with no conflict-resolution or CI-reaction instructions,
 // fine for its own use case (a human clicking "Ship PR" on a review-status
 // item that hasn't necessarily finished /backlog/review's protocol). Here we
@@ -100,7 +102,7 @@ const agentShipPrompt = "/backlog/ship"
 // Set to the RunOneShot handler's own hard ceiling (server/services/
 // session_service.go clamps TimeoutSeconds to max 1800s) rather than
 // TriggerShipPR's shorter 900s: /github:pr-ship does more work than
-// services.shipPRPrompt's plain PR-creation ask (it also waits on CI and
+// steer.shipPRPrompt's plain PR-creation ask (it also waits on CI and
 // resolves merge conflicts), so it needs more headroom, and this path runs
 // unattended — there's no human waiting on an RPC response to bound it.
 const oneShotShipTimeoutSeconds = 1800
@@ -138,7 +140,7 @@ func defaultPRCreatorFactory(repoPath, worktreePath, sessionName, branchName, ba
 // SetPRPendingCheckerFactory overrides it in tests.
 func defaultPRPendingCheckerFactory(repoPath, prURL string) prPendingChecker {
 	g := git.NewGitWorktreeFromStorage(repoPath, repoPath, "", "", "")
-	if ref, ok := instance.PRURLRepo(prURL); ok {
+	if ref, ok := repopath.PRURLRepo(prURL); ok {
 		g.SetGHRepo(ref.GHArg())
 	}
 	return g
@@ -149,7 +151,7 @@ func defaultPRPendingCheckerFactory(repoPath, prURL string) prPendingChecker {
 // unchanged when no PR exists — see reconcileOrphanedAgentPRs, which treats
 // that as "no match yet", not a failure.
 func defaultOrphanedPRFinder(ctx context.Context, repoPath, branch string) (*github.PRInfo, error) {
-	ref, err := github.GetOwnerRepoFromRemote(repoPath, instance.EnterpriseHostsForRemoteParsing())
+	ref, err := github.GetOwnerRepoFromRemote(repoPath, repopath.EnterpriseHostsForRemoteParsing())
 	if err != nil {
 		return nil, err
 	}
@@ -159,13 +161,13 @@ func defaultOrphanedPRFinder(ctx context.Context, repoPath, branch string) (*git
 	return github.GetPRForBranch(ctx, ref, branch)
 }
 
-// defaultPRByNumberFinder resolves the PR's repo (see instance.ResolvePRRepo),
+// defaultPRByNumberFinder resolves the PR's repo (see repopath.ResolvePRRepo),
 // then looks up prNumber directly (immutable-number-keyed, not
 // branch-name-keyed — see github.GetPRByNumber's doc comment). This is the
 // production default installed by newListenerBase for
 // verifyPRBelongsToItem's live-GitHub re-check.
 func defaultPRByNumberFinder(ctx context.Context, repoPath, prURL string, prNumber int) (*github.PRInfo, error) {
-	ref, err := instance.ResolvePRRepo(prURL, repoPath)
+	ref, err := repopath.ResolvePRRepo(prURL, repoPath)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +263,7 @@ func (l *BacklogLifecycleListener) itemHasPRReference(ctx context.Context, er *s
 // Metadata Capture Fix" (project_plans/backlog-agent-communication): an agent
 // driving its own shipping via /backlog:ship -> gh pr create can crash or be
 // killed after the PR genuinely exists on GitHub but before it ever calls
-// report_pr_created (Epic 3.1, server/mcp/tools_backlog.go) to report it
+// report_pr_created (Epic 3.1, server/mcp/backlogtools/tools_backlog.go) to report it
 // back. Without this sweep such an item is invisible forever: it sits in
 // review with pr_number==0, and — unlike reconcilePRPendingWithoutPRItems'
 // BUG-040 case — there is no dedicated StuckReason for "review, no PR
@@ -611,7 +613,7 @@ func (l *BacklogLifecycleListener) shipViaAgentOrFallback(ctx context.Context, i
 	// call below simply no-ops with a (deliberately ignored) precondition
 	// error rather than double-applying anything.
 	prNumber := 0
-	if ref, parseErr := instance.ParseGitHubURL(prURL); parseErr == nil {
+	if ref, parseErr := repopath.ParseGitHubURL(prURL); parseErr == nil {
 		prNumber = ref.PRNumber
 	}
 	// BUG-063: prNumber<=0 (an unparseable/irrelevant prURL — e.g. the agent's
@@ -838,7 +840,7 @@ func (l *BacklogLifecycleListener) pushAndCreatePR(ctx context.Context, item *ba
 // item to pr_pending. Shipping from the workspace repo would replace it, or
 // auto-merge the unrelated PR that has its number here.
 func (l *BacklogLifecycleListener) keptCrossRepoPR(ctx context.Context, item *backlogdto.BacklogItemData) bool {
-	repo, cross := instance.CrossRepoPR(item.PrURL, item.RepoPath)
+	repo, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath)
 	if !cross || item.PrNumber <= 0 {
 		return false
 	}
@@ -859,7 +861,7 @@ func (l *BacklogLifecycleListener) keptCrossRepoPR(ctx context.Context, item *ba
 // autonomous session unless the PR verified as the item's; it records a stuck
 // row and notifies once instead. A rate-limited lookup just retries next tick.
 func (l *BacklogLifecycleListener) holdUnverifiedCrossRepoPR(ctx context.Context, er *session.EntRepository, item *ent.BacklogItem, prURL string, verified bool, verifyErr error) bool {
-	if _, cross := instance.CrossRepoPR(prURL, item.RepoPath); !cross || verified {
+	if _, cross := repopath.CrossRepoPR(prURL, item.RepoPath); !cross || verified {
 		return false
 	}
 	if verifyErr != nil && github.IsTransientRequestError(verifyErr) {
@@ -927,7 +929,7 @@ func (l *BacklogLifecycleListener) autoMergePreflight(repoPath, itemID string) b
 	if seam.Cached == nil || seam.Fetch == nil {
 		return false
 	}
-	ref, err := github.GetOwnerRepoFromRemote(repoPath, instance.EnterpriseHostsForRemoteParsing())
+	ref, err := github.GetOwnerRepoFromRemote(repoPath, repopath.EnterpriseHostsForRemoteParsing())
 	if err != nil || !ref.IsValid() {
 		return false
 	}
@@ -1821,7 +1823,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 				// Ascending by CreatedAt (ListItemSessions' query order) —
 				// keep overwriting so this ends up holding the *most
 				// recent* work session, mirroring
-				// backlog_service_ship_status.go:51-58.
+				// backlogsvc/steer/ship_status.go.
 				if sessions[i].Role == instance.SessionRoleWork {
 					lastWork = &sessions[i]
 				}
@@ -2095,7 +2097,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 
 	// 2d. CI is the only problem and every failing test is outside this PR's
 	// diff: a free `gh run rerun --failed` first, fix session only if it fails again.
-	_, crossRepo := instance.CrossRepoPR(item.PrURL, repoPath)
+	_, crossRepo := repopath.CrossRepoPR(item.PrURL, repoPath)
 	if !crossRepo && prStatus.CIFailing && !prStatus.HasBlockingReviews && !prStatus.HasConflicts && !hasNewFeedback {
 		if runIDs, allActions := prStatus.FailedRunIDs(); allActions &&
 			l.maybeFlakyCheckRerun(ctx, item.ID.String(), item.RepoPath, item.PrNumber, runIDs) {
@@ -2156,7 +2158,7 @@ func (l *BacklogLifecycleListener) holdMergedPRPendingItem(ctx context.Context, 
 		log.WarningLog().Printf("[BacklogLifecycle] ReconcilePRPending item=%s verdict unreadable, holding: %v", item.ID, err)
 		return true
 	}
-	if verdict != instance.ItemVerdictDone {
+	if verdict != prset.ItemVerdictDone {
 		log.InfoLog().Printf("[BacklogLifecycle] ReconcilePRPending item=%s: tracked PR #%d merged but the item PR set verdict is %v — staying pr_pending", item.ID, item.PrNumber, verdict)
 		return true
 	}
@@ -2212,7 +2214,7 @@ func findPRPendingItemForEvent(ctx context.Context, er *session.EntRepository, r
 		if item.PrNumber != prNumber {
 			continue
 		}
-		ref, refErr := instance.ResolvePRRepo(item.PrURL, item.RepoPath)
+		ref, refErr := repopath.ResolvePRRepo(item.PrURL, item.RepoPath)
 		if refErr != nil || !ref.IsValid() {
 			continue
 		}
@@ -2496,7 +2498,7 @@ func (l *BacklogLifecycleListener) verifyPRAssociation(ctx context.Context, item
 // commit is confirmed shipped.
 func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, checker prPendingChecker, item *backlogdto.BacklogItemData) bool {
 	// A commit on the workspace repo's main says nothing about a PR in another repo.
-	if _, cross := instance.CrossRepoPR(item.PrURL, item.RepoPath); cross {
+	if _, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath); cross {
 		return false
 	}
 	sessions, sessErr := l.storage.ListItemSessions(ctx, item.ID)

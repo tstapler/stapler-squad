@@ -327,6 +327,9 @@ func TestLocalWriteGuard_ShouldKeepProbeProgramByteForByteAndListOnlyRegisteredP
 		writeFileProcedurePath:   middleware.ProfileRebinding,
 
 		"/api" + sessionv1connect.SessionServiceContinueTCCEnrichmentProcedure: middleware.ProfileRebinding,
+		"/api" + sessionv1connect.SessionServiceUpdateClaudeConfigProcedure:    middleware.ProfileRebinding,
+		"/api" + sessionv1connect.SessionServiceRestartTmuxServerProcedure:     middleware.ProfileRebinding,
+		"/api" + sessionv1connect.SessionServiceInstallHooksProcedure:          middleware.ProfileRebinding,
 	}
 	for _, p := range engineWriteProcedures { // pinned in quota_listener_test.go
 		want[p] = middleware.ProfileRebinding

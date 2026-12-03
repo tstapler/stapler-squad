@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestResumeFromHibernation_WaitsForTeardown(t *testing.T) {
@@ -38,14 +40,14 @@ func TestResumeFromHibernation_WaitsForTeardown(t *testing.T) {
 // runs) -- see rollbackFailedResume's doc comment.
 func TestRollbackFailedResume_DoesNotClobberLaterTransition(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-rollback-race", Status: domain.Active}
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst := NewWithData(fields.Data{Title: "test-rollback-race", Status: domain.Active})
+	inst.snapshot().Store(BuildSnapshot(inst))
 
 	// Simulate a legitimate transition landing before the rollback runs.
-	inst.mu.Lock()
+	inst.mu().Lock()
 	inst.Status = domain.Stopped
-	inst.snapshot.Store(BuildSnapshot(inst))
-	inst.mu.Unlock()
+	inst.snapshot().Store(BuildSnapshot(inst))
+	inst.mu().Unlock()
 
 	rollbackFailedResume(&instanceState{inst: inst})
 
@@ -59,8 +61,8 @@ func TestRollbackFailedResume_DoesNotClobberLaterTransition(t *testing.T) {
 // Status back to Hibernated.
 func TestRollbackFailedResume_RevertsWhenStillActive(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "test-rollback-normal", Status: domain.Active}
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst := NewWithData(fields.Data{Title: "test-rollback-normal", Status: domain.Active})
+	inst.snapshot().Store(BuildSnapshot(inst))
 
 	rollbackFailedResume(&instanceState{inst: inst})
 
@@ -77,8 +79,8 @@ func TestRollbackFailedResume_RevertsWhenStillActive(t *testing.T) {
 func TestRollbackFailedResume_BumpsUpdatedAt(t *testing.T) {
 	t.Parallel()
 	before := time.Now().Add(-time.Hour)
-	inst := &Instance{Title: "test-rollback-updatedat", Status: domain.Active, UpdatedAt: before}
-	inst.snapshot.Store(BuildSnapshot(inst))
+	inst := NewWithData(fields.Data{Title: "test-rollback-updatedat", Status: domain.Active, UpdatedAt: before})
+	inst.snapshot().Store(BuildSnapshot(inst))
 
 	rollbackFailedResume(&instanceState{inst: inst})
 
@@ -107,12 +109,12 @@ func TestRollbackFailedResume_BumpsUpdatedAt(t *testing.T) {
 // direct post-wg.Wait() assertion deterministic without polling.
 func TestResumeFromHibernation_FailedRollback_DoesNotClobberConcurrentStop(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "test-resume-rollback-race",
 		Status:      domain.Active,
 		Permissions: domain.GetManagedPermissions(),
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 

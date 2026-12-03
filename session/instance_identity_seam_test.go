@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -101,7 +102,7 @@ func TestSeam_NewInstancePinsResolvedBackend(t *testing.T) {
 	useSeamFake(t)
 	created, err := instance.NewInstance(instance.InstanceOptions{Title: "pin-new", Path: t.TempDir(), Program: "claude"})
 	require.NoError(t, err)
-	want := instance.ProcessManagerBackendKey(created.ProcessManagerForTest())
+	want := proccontract.ProcessManagerBackendKey(created.ProcessManagerForTest())
 
 	assert.Equal(t, want, created.Backend)
 	assert.Equal(t, want, created.ToInstanceData().Backend)
@@ -180,9 +181,9 @@ func TestSeam_ShadowLivenessUsesStoredDaemonSession(t *testing.T) {
 	shadow, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
-	assert.True(t, shadow.IsLiveOrStoredSessionLive())
+	assert.True(t, shadow.Terminal().IsLiveOrStoredSessionLive())
 	probe.live = false
-	assert.False(t, shadow.IsLiveOrStoredSessionLive())
+	assert.False(t, shadow.Terminal().IsLiveOrStoredSessionLive())
 }
 
 // The stored-session probe is for shadow liveness lookups only; the stream
@@ -198,8 +199,8 @@ func TestSeam_IsBackendProcessAliveIgnoresStoredSessionOfUnrestoredView(t *testi
 	view, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
-	assert.False(t, view.IsBackendProcessAlive())
-	assert.True(t, view.IsLiveOrStoredSessionLive())
+	assert.False(t, view.Terminal().IsBackendProcessAlive())
+	assert.True(t, view.Terminal().IsLiveOrStoredSessionLive())
 }
 
 // failingStartTymux fails every Start, as a transient CreateSession error would.

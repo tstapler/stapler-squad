@@ -16,7 +16,9 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -28,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 )
 
@@ -161,7 +164,7 @@ func acCriteriaToJSON(protoAC []*sessionv1.AcCriterion) (domain.AcCriteriaJSON, 
 //
 // Reads the flag via a fresh config.LoadConfig() rather than s.cfg, matching
 // every other live feature-flag read in this codebase (server/server.go's
-// interceptor, session/instance_vnc.go, session/instance_cdp.go) — a flag
+// interceptor, session/display/vnc.go, session/display/cdp.go) — a flag
 // toggled via UpdateFeatureFlag persists through its own LoadConfig/SaveConfig
 // round-trip, not through BacklogService's constructor-injected cfg pointer.
 // Only ever runs at item creation, so it can never retroactively change an
@@ -170,7 +173,7 @@ func (s *BacklogService) defaultPipelineModeForNewItem(requested *string) string
 	if requested != nil {
 		return *requested
 	}
-	if !services.SddDefaultPipelineEnabled(s.flags) {
+	if !flagsvc.SddDefaultPipelineEnabled(s.flags) {
 		return ""
 	}
 	return pipelinemode.DefaultSDDPipelineModeSlug
@@ -266,7 +269,7 @@ func (s *BacklogService) CreateBacklogItem(
 	triageTriggered := s.MaybeTriggerTriage(ctx, created.ID, req.Msg.SkipTriage, created.RepoPath)
 
 	return connect.NewResponse(&sessionv1.CreateBacklogItemResponse{
-		Item:            backlogItemToProto(created, s.engine, s.buildCostLookup()),
+		Item:            backlogproto.BacklogItemToProto(created, s.engine, s.buildCostLookup()),
 		TriageTriggered: triageTriggered,
 	}), nil
 }
@@ -423,7 +426,7 @@ func (s *BacklogService) UpdateBacklogItem(
 		prURL = *req.Msg.PrUrl
 		prNumber = int(*req.Msg.PrNumber)
 		// Same cheap, no-network cross-check reportPRCreated does
-		// (server/mcp/tools_backlog.go) before ever touching storage: a
+		// (server/mcp/backlogtools/tools_backlog.go) before ever touching storage: a
 		// typo'd URL/number pair fails fast here.
 		//
 		// Known, deliberately-scoped-out gap (code review, security pass):
@@ -438,8 +441,8 @@ func (s *BacklogService) UpdateBacklogItem(
 		// local repo-name cross-check would close part of this without a
 		// network call, but is new capability (resolving the item's git
 		// remote), not a quick fix — tracked as a follow-up.
-		ref, parseErr := instance.ParseGitHubURL(prURL)
-		if parseErr != nil || ref.Type != instance.GitHubRefTypePR {
+		ref, parseErr := repopath.ParseGitHubURL(prURL)
+		if parseErr != nil || ref.Type != repopath.GitHubRefTypePR {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("pr_url is not a recognizable GitHub PR URL: %v", parseErr))
 		}
@@ -541,9 +544,9 @@ func (s *BacklogService) UpdateBacklogItem(
 	}
 
 	return connect.NewResponse(&sessionv1.UpdateBacklogItemResponse{
-		Item:           backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+		Item:           backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 		PrAssociation:  prAssociation,
-		ClearedWaivers: acCriteriaToProto(clearedWaivers),
+		ClearedWaivers: backlogproto.AcCriteriaToProto(clearedWaivers),
 	}), nil
 }
 
@@ -593,7 +596,7 @@ func (s *BacklogService) ArchiveBacklogItem(
 	}
 
 	return connect.NewResponse(&sessionv1.ArchiveBacklogItemResponse{
-		Item: backlogItemToProto(archived, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(archived, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -620,7 +623,7 @@ func (s *BacklogService) UnarchiveBacklogItem(
 	}
 
 	return connect.NewResponse(&sessionv1.UnarchiveBacklogItemResponse{
-		Item: backlogItemToProto(unarchived, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(unarchived, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -685,7 +688,7 @@ func (s *BacklogService) WaiveAcceptanceCriterion(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reload item: %w", err))
 	}
 	return connect.NewResponse(&sessionv1.WaiveAcceptanceCriterionResponse{
-		Item: backlogItemToProto(item, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(item, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -744,7 +747,7 @@ func (s *BacklogService) AddBacklogItemDependency(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reload backlog item after adding dependency: %w", err))
 	}
 
-	pb := backlogItemToProto(updated, s.engine, s.buildCostLookup())
+	pb := backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup())
 	s.attachDependencies(ctx, pb)
 	return connect.NewResponse(&sessionv1.AddBacklogItemDependencyResponse{Item: pb}), nil
 }
@@ -776,7 +779,7 @@ func (s *BacklogService) RemoveBacklogItemDependency(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to reload backlog item after removing dependency: %w", err))
 	}
-	pb := backlogItemToProto(updated, s.engine, s.buildCostLookup())
+	pb := backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup())
 	s.attachDependencies(ctx, pb)
 	return connect.NewResponse(&sessionv1.RemoveBacklogItemDependencyResponse{Item: pb}), nil
 }
@@ -801,8 +804,8 @@ func (s *BacklogService) ListBacklogItemDependencies(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list backlog item dependencies: %w", err))
 	}
 	return connect.NewResponse(&sessionv1.ListBacklogItemDependenciesResponse{
-		BlockedBy: dependencyRefsToProto(blockedBy),
-		Blocking:  dependencyRefsToProto(blocking),
+		BlockedBy: backlogproto.DependencyRefsToProto(blockedBy),
+		Blocking:  backlogproto.DependencyRefsToProto(blocking),
 	}), nil
 }
 
@@ -815,49 +818,8 @@ func (s *BacklogService) attachDependencies(ctx context.Context, pb *sessionv1.B
 		log.ErrorLog().Printf("[attachDependencies] failed to load dependencies for %s: %v", pb.Id, err)
 		return
 	}
-	pb.BlockedBy = dependencyRefsToProto(blockedBy)
-	pb.Blocking = dependencyRefsToProto(blocking)
-}
-
-// attachUnresolvedBlockers fills BlockedBy on list results with each item's
-// still-unresolved blockers via one batched query. Best-effort like
-// attachDependencies.
-func (s *BacklogService) attachUnresolvedBlockers(ctx context.Context, items []*sessionv1.BacklogItem) {
-	attachUnresolvedBlockersTo(ctx, s.storage, items)
-}
-
-// attachUnresolvedBlockersTo is the storage-parameterised form shared with the
-// Watch stream, whose snapshot/event payloads would otherwise carry an empty
-// BlockedBy and make the UI drop its "blocked by" label on every live update.
-func attachUnresolvedBlockersTo(ctx context.Context, storage *session.Storage, items []*sessionv1.BacklogItem) {
-	if storage == nil || len(items) == 0 {
-		return
-	}
-	ids := make([]string, len(items))
-	for i, it := range items {
-		ids[i] = it.Id
-	}
-	blockers, err := storage.UnresolvedBlockersForItems(ctx, ids)
-	if err != nil {
-		log.ErrorLog().Printf("[attachUnresolvedBlockers] batched blocker lookup failed: %v", err)
-		return
-	}
-	for _, it := range items {
-		it.BlockedBy = dependencyRefsToProto(blockers[it.Id])
-	}
-}
-
-func dependencyRefsToProto(refs []backlogdto.BacklogItemDependencyRef) []*sessionv1.DependencyInfo {
-	out := make([]*sessionv1.DependencyInfo, 0, len(refs))
-	for _, r := range refs {
-		out = append(out, &sessionv1.DependencyInfo{
-			ItemId:   r.ItemID,
-			PublicId: r.PublicID,
-			Title:    r.Title,
-			Status:   r.Status,
-		})
-	}
-	return out
+	pb.BlockedBy = backlogproto.DependencyRefsToProto(blockedBy)
+	pb.Blocking = backlogproto.DependencyRefsToProto(blocking)
 }
 
 // --- TransitionBacklogItemStatus ---
@@ -941,7 +903,7 @@ func (s *BacklogService) isCodeShippedToMain(ctx context.Context, itemID, repoPa
 	if lastCommitSha == "" {
 		return true // nothing resolvable — nothing to verify
 	}
-	onMain, mainErr := git.IsCommitOnMain(repoPath, prFixMainBranch, lastCommitSha)
+	onMain, mainErr := git.IsCommitOnMain(repoPath, backlogkernel.PrFixMainBranch, lastCommitSha)
 	if mainErr != nil {
 		log.WarningLog().Printf("[%s] isCodeShippedToMain: failed to verify commit %s on main for item %s: %v", logPrefix, lastCommitSha, itemID, mainErr)
 		return false
@@ -1015,7 +977,7 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	ctx context.Context,
 	req *connect.Request[sessionv1.TransitionBacklogItemStatusRequest],
 ) (*connect.Response[sessionv1.TransitionBacklogItemStatusResponse], error) {
-	triggeredBy := services.TransitionActorFromContext(ctx)
+	triggeredBy := domain.TransitionActorFromContext(ctx)
 	if s.storage == nil {
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
@@ -1033,9 +995,9 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
 	// Gather the guard inputs (review verdict, unshipped code, unresolved
 	// blockers) so TransitionGuard can evaluate its business rules. A PrURL alone
-	// is not proof the code shipped, so buildGuardInput verifies the most recent
+	// is not proof the code shipped, so BuildGuardInput verifies the most recent
 	// work session's commit is an ancestor of main when moving to done.
-	guardInput, blockersErr := s.buildGuardInput(ctx, item, to, "TransitionBacklogItemStatus")
+	guardInput, blockersErr := s.BuildGuardInput(ctx, item, to, "TransitionBacklogItemStatus")
 	if blockersErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to check unresolved blockers: %w", blockersErr))
 	}
@@ -1056,7 +1018,7 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	// decision and before the write so changes are durable before the status
 	// changes and the worktree is removed.
 	gateReq := backlogdto.TransitionRequest{
-		Caller:         services.ResolveTransitionCaller(ctx),
+		Caller:         domain.ResolveTransitionCaller(ctx),
 		ItemID:         req.Msg.ItemId,
 		Observed:       item,
 		To:             to,
@@ -1078,7 +1040,7 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 		return nil, transitionConnectError(err, req.Msg.ItemId, "transition backlog item")
 	}
 	resolveStuckOnManualTransition(ctx, s.storage, req.Msg.ItemId, to)
-	if services.TransitionActorFromContext(ctx) == instance.TriggeredByUser { // an operator move obsoletes any spawn backoff; agent moves don't
+	if domain.TransitionActorFromContext(ctx) == instance.TriggeredByUser { // an operator move obsoletes any spawn backoff; agent moves don't
 		s.clearDequeueSpawnFailure(ctx, req.Msg.ItemId)
 		s.storage.RecordManualNudgeForItem(ctx, req.Msg.ItemId, markerstore.ManualNudgeStatusTransition)
 	}
@@ -1131,7 +1093,7 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	}
 
 	return connect.NewResponse(&sessionv1.TransitionBacklogItemStatusResponse{
-		Item: backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -1195,7 +1157,7 @@ func (s *BacklogService) ApprovePlan(
 	}
 
 	return connect.NewResponse(&sessionv1.ApprovePlanResponse{
-		Item: backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -1257,7 +1219,7 @@ func (s *BacklogService) RejectPlan(
 	}
 
 	return connect.NewResponse(&sessionv1.RejectPlanResponse{
-		Item: backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -1294,7 +1256,7 @@ func (s *BacklogService) CreateItemSource(
 	}
 
 	return connect.NewResponse(&sessionv1.CreateItemSourceResponse{
-		Source: itemSourceToProto(created),
+		Source: backlogproto.ItemSourceToProto(created),
 	}), nil
 }
 
@@ -1344,7 +1306,7 @@ func (s *BacklogService) UpdateItemSource(
 	}
 
 	return connect.NewResponse(&sessionv1.UpdateItemSourceResponse{
-		Source: itemSourceToProto(updated),
+		Source: backlogproto.ItemSourceToProto(updated),
 	}), nil
 }
 
@@ -1473,7 +1435,7 @@ func (s *BacklogService) OverrideVerdict(
 	}
 
 	return connect.NewResponse(&sessionv1.OverrideVerdictResponse{
-		Item: backlogItemToProto(updatedItem, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(updatedItem, s.engine, s.buildCostLookup()),
 	}), nil
 }
 
@@ -1564,7 +1526,7 @@ func (s *BacklogService) SubmitManualReview(
 	// the most recent work commit is verified on main. A PASS verdict says the
 	// code is good, not that it has shipped; a manual review here must not
 	// silently mark an item done for code that's still sitting in an open PR.
-	// The item's "Ship PR" action (backlog_service_ship.go) is the intended
+	// The item's "Ship PR" action (steer/ship.go) is the intended
 	// recovery path once left here (docs/tasks/backlog-feature-improvement.md,
 	// 2026-07-18 update).
 	if overall == domain.ReviewVerdictPass {
@@ -1605,6 +1567,6 @@ func (s *BacklogService) SubmitManualReview(
 	}
 
 	return connect.NewResponse(&sessionv1.SubmitManualReviewResponse{
-		Item: backlogItemToProto(updated, s.engine, s.buildCostLookup()),
+		Item: backlogproto.BacklogItemToProto(updated, s.engine, s.buildCostLookup()),
 	}), nil
 }

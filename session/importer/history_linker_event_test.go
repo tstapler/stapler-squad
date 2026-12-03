@@ -7,14 +7,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // panePIDCountingPM counts GetPanePID calls; the embedded nil ProcessManager
 // is never touched because correlateSession only reaches GetPanePID here.
 type panePIDCountingPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	calls *atomic.Int64
 }
 
@@ -28,7 +32,7 @@ func newLinkedInstances(t *testing.T, n int, calls *atomic.Int64) []*instance.In
 	insts := make([]*instance.Instance, 0, n)
 	for i := 0; i < n; i++ {
 		title := "linked-" + string(rune('a'+i%26)) + string(rune('a'+i/26))
-		inst := &instance.Instance{Title: title, Path: t.TempDir(), Status: domain.Active}
+		inst := instance.NewWithData(fields.Data{Title: title, Path: t.TempDir(), Status: domain.Active})
 		inst.SetProcessManagerForTest(panePIDCountingPM{calls: calls})
 		inst.SetHistoryInfo("uuid-"+title, "/projects/p/uuid-"+title+".jsonl")
 		insts = append(insts, inst)
@@ -43,7 +47,7 @@ func TestHistoryLinker_FileEvent_should_SkipRescan_When_FileBelongsToLinkedSessi
 	t.Parallel()
 	const n = 50
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
 	insts := newLinkedInstances(t, n, &calls)
 	linker.SetInstances(insts)
 
@@ -58,7 +62,7 @@ func TestHistoryLinker_FileEvent_should_Rescan_When_FileIsUnclaimed(t *testing.T
 	t.Parallel()
 	const n = 5
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
 	linker.SetInstances(newLinkedInstances(t, n, &calls))
 
 	linker.handleHistoryFileEvent("/projects/p/brand-new-conversation.jsonl")
@@ -69,7 +73,7 @@ func TestHistoryLinker_FileEvent_should_Rescan_When_FileIsUnclaimed(t *testing.T
 func TestHistoryLinker_FileEvent_should_RunExtraCallbacks_When_RescanSkipped(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
 	insts := newLinkedInstances(t, 1, &calls)
 	linker.SetInstances(insts)
 	var got atomic.Value

@@ -5,12 +5,13 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
-type liveTimestampProcessManager struct{ instance.ProcessManager }
+type liveTimestampProcessManager struct{ proccontract.ProcessManager }
 
 func (liveTimestampProcessManager) HasSession() bool { return true }
 
@@ -147,10 +148,11 @@ func TestInstance_GetTimeSinceMethods(t *testing.T) {
 		t.Error("Time since last meaningful output should not be negative")
 	}
 
-	// Should be approximately the same (both default to creation time)
-	diff := timeSinceCreation - timeSinceMeaningful
-	if diff < -time.Millisecond || diff > time.Millisecond {
-		t.Errorf("Initial timestamps should be similar, got diff: %v", diff)
+	// Both default to creation time. Compare the stored timestamps, not two
+	// time.Since() reads, which differ by scheduler jitter on loaded runners.
+	if !inst.LastTerminalUpdate.Equal(inst.LastMeaningfulOutput) {
+		t.Errorf("Initial timestamps should match, got terminal=%v meaningful=%v",
+			inst.LastTerminalUpdate, inst.LastMeaningfulOutput)
 	}
 
 	// Test 2: After terminal update

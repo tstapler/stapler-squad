@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/ptyio"
@@ -24,7 +25,7 @@ import (
 func TestInstance_Preview_PrefersTmuxCapturePaneOverPTYBuffer(t *testing.T) {
 	t.Parallel()
 	mock := &procbackendtest.MockTmuxManager{CapturePaneReturn: "tmux rendered screen"}
-	inst := (&instance.Instance{Title: "tmux-preview-session", Status: domain.Active}).WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+	inst := (instance.NewWithData(fields.Data{Title: "tmux-preview-session", Status: domain.Active})).WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 	inst.MarkStarted()
 
 	// Even if a stale claudectl.ClaudeController buffer exists, capture-pane must win.
@@ -52,7 +53,7 @@ func TestInstance_Preview_PrefersTmuxCapturePaneOverPTYBuffer(t *testing.T) {
 func TestInstance_Preview_FallsBackToPTYBufferWhenCapturePaneErrors(t *testing.T) {
 	t.Parallel()
 	mock := &procbackendtest.MockTmuxManager{CapturePaneErr: fmt.Errorf("no such tmux session")}
-	inst := (&instance.Instance{Title: "tmux-preview-fallback", Status: domain.Active}).WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
+	inst := (instance.NewWithData(fields.Data{Title: "tmux-preview-fallback", Status: domain.Active})).WithProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 	inst.MarkStarted()
 
 	buf := ptyio.NewCircularBuffer(1024)
@@ -100,7 +101,7 @@ func newInstanceWithRealTmuxProcessManager(t *testing.T, outputFunc func(cmd *ex
 	tpm := &procbackend.TmuxProcessManager{}
 	tpm.SetSession(ts)
 
-	inst := (&instance.Instance{Title: t.Name(), Status: domain.Active}).WithProcessManagerForTest(procbackend.NewTmuxBackend(tpm))
+	inst := (instance.NewWithData(fields.Data{Title: t.Name(), Status: domain.Active})).WithProcessManagerForTest(procbackend.NewTmuxBackend(tpm))
 	inst.MarkStarted()
 	return inst
 }
@@ -119,7 +120,7 @@ func TestInstance_PreviewContext_ReturnsCtxErrDirectlyOnCancellation(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	content, err := inst.PreviewContext(ctx)
+	content, err := inst.Terminal().PreviewContext(ctx)
 	if content != "" {
 		t.Fatalf("expected empty content on cancellation, got: %q", content)
 	}
@@ -145,7 +146,7 @@ func TestInstance_PreviewContext_FallsBackToPreviewOnGenuineCaptureError(t *test
 	ctrl.SetPTYAccessForTest(pa)
 	inst.SetControllerForTest(ctrl)
 
-	content, err := inst.PreviewContext(context.Background())
+	content, err := inst.Terminal().PreviewContext(context.Background())
 	if err != nil {
 		t.Fatalf("PreviewContext() error: %v", err)
 	}

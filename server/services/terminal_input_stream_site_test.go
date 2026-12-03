@@ -11,9 +11,11 @@ import (
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -33,16 +35,16 @@ func assertPathCounts(t *testing.T, id string, path access.InputPath, received, 
 
 func newSiteSessionID(prefix string) string { return prefix + "-" + uuid.NewString()[:8] }
 
-// session_service_stream_terminal.go: needs a real tmux-backed session, like the read-only test next to it.
+// sessionstream/stream_terminal.go: needs a real tmux-backed session, like the read-only test next to it.
 func TestInputSites_ShouldRecordReceivedAndForwarded_When_PermittedWriterAtStreamSite(t *testing.T) {
 	svc, srv := newBidiStreamTestServer(t)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	svc.SetReviewQueuePoller(poller)
 	svc.SetRegistry(registry.NewRegistry(nil, svc.WireInstanceCallbacks))
 	client := sessionv1connect.NewSessionServiceClient(srv.Client(), srv.URL)
 
 	spawn := func(hidden bool) *instance.Instance {
-		inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), SessionSpawnOptions{
+		inst, err := svc.CreateDirectorySession(context.Background(), t.TempDir(), domain.SessionSpawnOptions{
 			Title: newSiteSessionID("obs-stream"), Hidden: hidden, ProgramOverride: "bash",
 		})
 		if err != nil {

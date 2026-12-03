@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/internal/sqlitedsn"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/dbpool"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -80,8 +81,8 @@ func resolveOpencodeUUID(ctx context.Context, inst *instance.Instance, dbPath st
 	return uuidStr, nil
 }
 
-func parseOpencodeBlocks(partRows *sql.Rows) []instance.CanonicalBlock {
-	var blocks []instance.CanonicalBlock
+func parseOpencodeBlocks(partRows *sql.Rows) []canonical.CanonicalBlock {
+	var blocks []canonical.CanonicalBlock
 	for partRows.Next() {
 		var partID, partDataStr string
 		if err := partRows.Scan(&partID, &partDataStr); err != nil {
@@ -96,7 +97,7 @@ func parseOpencodeBlocks(partRows *sql.Rows) []instance.CanonicalBlock {
 		switch part.Type {
 		case "text", "reasoning":
 			if part.Text != "" {
-				blocks = append(blocks, instance.NewTextBlock(part.Text))
+				blocks = append(blocks, canonical.NewTextBlock(part.Text))
 			}
 		case "tool":
 			var argsJSON json.RawMessage
@@ -107,7 +108,7 @@ func parseOpencodeBlocks(partRows *sql.Rows) []instance.CanonicalBlock {
 					}
 				}
 			}
-			blocks = append(blocks, instance.NewToolUseBlock(part.CallID, part.Tool, argsJSON))
+			blocks = append(blocks, canonical.NewToolUseBlock(part.CallID, part.Tool, argsJSON))
 		case "tool_result", "tool-result":
 			resultText := part.Text
 			if resultText == "" && part.Result != nil {
@@ -117,13 +118,13 @@ func parseOpencodeBlocks(partRows *sql.Rows) []instance.CanonicalBlock {
 					resultText = string(b)
 				}
 			}
-			blocks = append(blocks, instance.NewToolResultBlock(part.CallID, part.Tool, resultText, part.IsError))
+			blocks = append(blocks, canonical.NewToolResultBlock(part.CallID, part.Tool, resultText, part.IsError))
 		}
 	}
 	return blocks
 }
 
-func (a *OpencodeAdapter) Import(ctx context.Context, inst *instance.Instance) ([]instance.CanonicalTurn, error) {
+func (a *OpencodeAdapter) Import(ctx context.Context, inst *instance.Instance) ([]canonical.CanonicalTurn, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
@@ -167,7 +168,7 @@ func (a *OpencodeAdapter) Import(ctx context.Context, inst *instance.Instance) (
 		return nil, fmt.Errorf("error reading opencode message rows: %w", err)
 	}
 
-	var turns []instance.CanonicalTurn
+	var turns []canonical.CanonicalTurn
 	turnIdx := 0
 
 	for _, msg := range msgs {
@@ -185,9 +186,9 @@ func (a *OpencodeAdapter) Import(ctx context.Context, inst *instance.Instance) (
 			continue
 		}
 
-		role := instance.RoleUser
+		role := canonical.RoleUser
 		if msgMeta.Role == "assistant" {
-			role = instance.RoleAssistant
+			role = canonical.RoleAssistant
 		}
 
 		tTime := time.UnixMilli(msg.timeCreated)
@@ -195,7 +196,7 @@ func (a *OpencodeAdapter) Import(ctx context.Context, inst *instance.Instance) (
 			tTime = time.Now()
 		}
 
-		turn := instance.CanonicalTurn{
+		turn := canonical.CanonicalTurn{
 			Role:      role,
 			Blocks:    blocks,
 			Timestamp: tTime,
@@ -254,10 +255,10 @@ func initOpencodeSchema(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func exportOpencodeTurn(ctx context.Context, tx *sql.Tx, turn instance.CanonicalTurn, uuidStr string, now int64) error {
+func exportOpencodeTurn(ctx context.Context, tx *sql.Tx, turn canonical.CanonicalTurn, uuidStr string, now int64) error {
 	msgID := fmt.Sprintf("msg_%04d_%s", turn.TurnIndex, uuidStr)
 	roleStr := "user"
-	if turn.Role == instance.RoleAssistant {
+	if turn.Role == canonical.RoleAssistant {
 		roleStr = "assistant"
 	}
 	turnTime := turn.Timestamp.UnixMilli()
@@ -287,12 +288,12 @@ func exportOpencodeTurn(ctx context.Context, tx *sql.Tx, turn instance.Canonical
 		var partData map[string]interface{}
 
 		switch block.Kind {
-		case instance.BlockKindText:
+		case canonical.BlockKindText:
 			partData = map[string]interface{}{
 				"type": "text",
 				"text": block.Text,
 			}
-		case instance.BlockKindToolUse:
+		case canonical.BlockKindToolUse:
 			var argsMap interface{}
 			if len(block.ToolArgs) > 0 {
 				_ = json.Unmarshal(block.ToolArgs, &argsMap)
@@ -305,7 +306,7 @@ func exportOpencodeTurn(ctx context.Context, tx *sql.Tx, turn instance.Canonical
 					"input": argsMap,
 				},
 			}
-		case instance.BlockKindToolResult:
+		case canonical.BlockKindToolResult:
 			callID := block.ToolResultID
 			if callID == "" {
 				callID = block.ToolID
@@ -334,7 +335,7 @@ func exportOpencodeTurn(ctx context.Context, tx *sql.Tx, turn instance.Canonical
 	return nil
 }
 
-func (a *OpencodeAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, inst *instance.Instance) error {
+func (a *OpencodeAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *instance.Instance) error {
 	uuidStr := inst.GetClaudeConversationUUID()
 	if uuidStr == "" {
 		uuidStr = "ses_" + strings.ReplaceAll(uuid.New().String(), "-", "")[:16]

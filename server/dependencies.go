@@ -20,8 +20,10 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/backlogflow"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/server/services/claudesettings"
+	"github.com/tstapler/stapler-squad/server/services/errorregistry"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
+	"github.com/tstapler/stapler-squad/server/services/githubrpc"
 	"github.com/tstapler/stapler-squad/server/services/insights"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/quota"
@@ -45,8 +47,10 @@ import (
 	"github.com/tstapler/stapler-squad/session/prpoller"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -75,7 +79,7 @@ type ServerDependencies struct {
 	Storage           *session.Storage
 	Instances         []*instance.Instance
 	EventBus          *events.EventBus
-	StatusManager     *instance.InstanceStatusManager
+	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueue       *queuepkg.ReviewQueue
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller
@@ -91,7 +95,7 @@ type ServerDependencies struct {
 	ExternalDiscovery       *external.ExternalSessionDiscovery
 	ExternalApprovalMonitor *external.ExternalApprovalMonitor
 	HistoryLinker           *importer.HistoryLinker
-	ErrorRegistry           *services.ErrorRegistry
+	ErrorRegistry           *errorregistry.ErrorRegistry
 
 	// ClaudeSettingsWatcher watches ~/.claude/settings.json (and project-level
 	// equivalents) for edits and hot-reloads their derived auto-approval rules. Started
@@ -126,7 +130,7 @@ type ServerDependencies struct {
 
 	// GitHub user PR cache and service. Nil when no GitHub token is available.
 	UserPRCache       *githubpkg.UserPRCache
-	GitHubUserService *services.GitHubUserService
+	GitHubUserService *githubrpc.GitHubUserService
 
 	// Token usage analytics.
 	InsightsService *insights.InsightsService
@@ -426,7 +430,7 @@ type CoreDeps struct {
 	EventBus       *events.EventBus
 	ReviewQueue    *queuepkg.ReviewQueue
 	ApprovalStore  *approvalkit.ApprovalStore
-	ErrorRegistry  *services.ErrorRegistry
+	ErrorRegistry  *errorregistry.ErrorRegistry
 
 	// FlagRegistry is the one registry shared by the flag service and every other flag reader.
 	FlagRegistry *featureflags.Registry
@@ -488,7 +492,7 @@ func BuildCoreDepsWithOptions(opts BuildOptions) (*CoreDeps, error) {
 	// Wire the ErrorRegistry using the existing ent client from Storage.
 	// GetEntClient returns nil when storage is not ent-backed (e.g. in tests),
 	// in which case ErrorRegistry gracefully disables itself.
-	errorRegistry := services.NewErrorRegistry(storage.GetEntClient(), true)
+	errorRegistry := errorregistry.NewErrorRegistry(storage.GetEntClient(), true)
 
 	w := warren.NewWire("CoreDeps")
 	warren.Set(w, "ErrorRegistry", sessionService.SetErrorRegistry, errorRegistry)
@@ -537,7 +541,9 @@ func BuildCoreDeps() (*CoreDeps, error) {
 // ServiceDeps holds Phase 2 dependencies: management components that depend on CoreDeps.
 type ServiceDeps struct {
 	*CoreDeps
-	StatusManager     *instance.InstanceStatusManager
+	// BootStepHook, nil in production, is told each boot-init step as it starts (tests assert the order).
+	BootStepHook      func(step string)
+	StatusManager     *statusmgr.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
 	PRStatusPoller    *prpoller.PRStatusPoller
 	Registry          *registry.Registry
@@ -557,7 +563,7 @@ func BuildServiceDeps(core *CoreDeps) (*ServiceDeps, error) {
 		return nil, fmt.Errorf("BuildServiceDeps: CoreDeps has nil fields")
 	}
 
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(
 		core.ReviewQueue, statusManager, core.Storage,
 	)
@@ -611,7 +617,7 @@ type RuntimeDeps struct {
 	ExternalApprovalMonitor *external.ExternalApprovalMonitor
 	PRStatusPoller          *prpoller.PRStatusPoller
 	HistoryLinker           *importer.HistoryLinker
-	ErrorRegistry           *services.ErrorRegistry
+	ErrorRegistry           *errorregistry.ErrorRegistry
 
 	// ClaudeSettingsWatcher (see the identically-named field on ServerDependencies for
 	// its full doc comment).
@@ -637,7 +643,7 @@ type RuntimeDeps struct {
 
 	// GitHub user PR cache and service.
 	UserPRCache       *githubpkg.UserPRCache
-	GitHubUserService *services.GitHubUserService
+	GitHubUserService *githubrpc.GitHubUserService
 
 	// Token usage analytics.
 	InsightsService *insights.InsightsService
@@ -993,11 +999,11 @@ type registryInstanceChecker interface {
 func newSessionLivenessChecker(findLive func(sessionUUID string) *instance.Instance, registry registryInstanceChecker) func(sessionUUID string) bool {
 	return func(sessionUUID string) bool {
 		if live := findLive(sessionUUID); live != nil {
-			return live.TmuxSessionExists()
+			return live.Terminal().TmuxSessionExists()
 		}
 		alive := false
 		_ = registry.WithInstance(context.Background(), sessionUUID, func(li *instance.LiveInstance) error {
-			alive = li.TmuxSessionExists()
+			alive = li.Terminal().TmuxSessionExists()
 			return nil
 		})
 		return alive
@@ -1032,11 +1038,11 @@ func (a *scannerSource) GetWorktrees() []prpoller.WorktreeScanItem {
 // installWorktreeEnricher starts and registers the process-wide worktree enricher
 // that instance loading consults (stopped by session.StopWorktreeEnricher). Any
 // previously registered enricher is stopped first.
-func installWorktreeEnricher(ctx context.Context, cfg instance.WorktreeEnricherConfig) *instance.WorktreeEnricher {
-	instance.StopWorktreeEnricher()
-	e := instance.NewWorktreeEnricher(cfg)
+func installWorktreeEnricher(ctx context.Context, cfg repopath.WorktreeEnricherConfig) *repopath.WorktreeEnricher {
+	repopath.StopWorktreeEnricher()
+	e := repopath.NewWorktreeEnricher(cfg)
 	e.Start(ctx)
-	instance.SetWorktreeEnricher(e)
+	repopath.SetWorktreeEnricher(e)
 	return e
 }
 

@@ -23,7 +23,7 @@ func WorkspaceKey(githubOwner, githubRepo, mainRepoPath, path string) string {
 	return ""
 }
 
-// ShellStatusRunning is the persisted status of a live shell; session/instance.ShellStatusRunning aliases it.
+// ShellStatusRunning is the persisted status of a live shell; session/shells.ShellStatusRunning aliases it.
 const ShellStatusRunning = "running"
 
 // ShellData carries the input fields for creating a new shell.
@@ -122,6 +122,8 @@ type InstanceData struct {
 
 	// Claude Code session persistence
 	ClaudeSession ClaudeSessionData `json:"claude_session,omitempty"`
+	// Pi session persistence (resume with --session after a server restart).
+	PiSession PiSessionData `json:"pi_session,omitempty"`
 	// Tmux session prefix for isolation
 	TmuxPrefix string `json:"tmux_prefix,omitempty"`
 	// TmuxTitle is the title the tmux session name derives from after a rename; see TmuxNameTitle.
@@ -165,6 +167,11 @@ type InstanceData struct {
 	// Stale-Creation Sweeper (Epic 4.1) can judge a restored Creating row's actual
 	// last-progress time after a process restart, not just its Creating-onset time.
 	CreationProgressUpdatedAt time.Time `json:"creation_progress_updated_at,omitempty"`
+
+	// CreationEpoch is the creation pipeline's fencing counter (ADR-002). Read-only
+	// here: only Storage.AdvanceCreationEpoch writes it, so a full-row save from an
+	// older snapshot can never move the fence backwards.
+	CreationEpoch uint64 `json:"creation_epoch,omitempty"`
 
 	// Prompt detection and interaction tracking for smart review queue behavior
 	LastPromptDetected   time.Time `json:"last_prompt_detected,omitempty"`

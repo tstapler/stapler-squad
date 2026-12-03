@@ -2,18 +2,22 @@ package instance
 
 import (
 	"errors"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestApprove_FromActive_Fails(t *testing.T) {
 	t.Parallel()
 	// Active→Active is a self-transition and is not allowed.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-active",
 		Status: domain.Active,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err == nil {
@@ -32,11 +36,11 @@ func TestApprove_FromActive_Fails(t *testing.T) {
 func TestApprove_FromPaused(t *testing.T) {
 	t.Parallel()
 	// Paused→Active is valid.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-paused",
 		Status: domain.Paused,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err != nil {
@@ -51,11 +55,11 @@ func TestApprove_FromPaused(t *testing.T) {
 func TestDeny_FromActive(t *testing.T) {
 	t.Parallel()
 	// Active→Paused is valid, so Deny from Active should succeed.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-deny-active",
 		Status: domain.Active,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err != nil {
@@ -70,11 +74,11 @@ func TestDeny_FromActive(t *testing.T) {
 func TestDeny_FromPaused_Fails(t *testing.T) {
 	t.Parallel()
 	// Paused→Paused is NOT a valid transition (self-transition not allowed).
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-deny-paused",
 		Status: domain.Paused,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err == nil {
@@ -90,11 +94,11 @@ func TestDeny_FromPaused_Fails(t *testing.T) {
 func TestApprove_FromStopped_Succeeds(t *testing.T) {
 	t.Parallel()
 	// Stopped→Active is valid for session revival.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-stopped",
 		Status: domain.Stopped,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err != nil {
@@ -108,11 +112,11 @@ func TestApprove_FromStopped_Succeeds(t *testing.T) {
 func TestDeny_FromStopped_Fails(t *testing.T) {
 	t.Parallel()
 	// Stopped→Paused is not a valid transition.
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-deny-stopped",
 		Status: domain.Stopped,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err == nil {
@@ -128,19 +132,20 @@ func TestDeny_FromStopped_Fails(t *testing.T) {
 func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 	t.Parallel()
 	// Hibernated→Active is valid (resume from hibernation).
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-approve-hibernated",
 		Status: domain.Hibernated,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 	// transitionToLocked dispatches resumeFromHibernationLocked in a background
 	// goroutine that calls Start()/StartController()/StartSessionDriver — real,
 	// long-lived work this test isn't exercising or able to await. Pre-set
-	// driverRunning so StartSessionDriver's CAS guard (see
+	// the driver slot so StartSessionDriver's CAS guard (see
 	// TestStartSessionDriver_Idempotent) makes it a no-op, preventing a leaked
 	// ticker-loop goroutine from outliving this test (caught by goleak in
 	// TestActorNoLeak/TestActorStopIdempotent under CI's slower scheduling).
-	inst.driverRunning.Store(true)
+	_, beginErr := inst.Driver().Begin()
+	require.NoError(t, beginErr)
 
 	err := inst.Approve()
 	if err != nil {
@@ -150,7 +155,7 @@ func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 	// write and resumeFromHibernationLocked's async write-back-on-failure both
 	// publish through i.snapshot (an atomic.Pointer), so this is the only read
 	// that's ordered against both without racing under -race. See the doc
-	// comment on (*Instance).GetStatus in instance_state.go.
+	// comment on (*record.Record).GetStatus in internal/record/state.go.
 	if status := inst.Snapshot().Status; status != domain.Active {
 		t.Errorf("expected status Active after Approve from Hibernated, got %s", status)
 	}
@@ -158,11 +163,11 @@ func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 
 func TestApprove_ErrorMessageFormat(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-err-format",
 		Status: domain.Active,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Approve()
 	if err == nil {
@@ -178,11 +183,11 @@ func TestApprove_ErrorMessageFormat(t *testing.T) {
 
 func TestDeny_ErrorMessageFormat(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:  "test-err-format",
 		Status: domain.Stopped,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Deny()
 	if err == nil {
@@ -214,15 +219,16 @@ func TestApprove_AllSourceStatuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{
+			inst := NewWithData(fields.Data{
 				Title:  "test",
 				Status: tt.from,
-			}
-			inst.started.Store(true)
+			})
+			inst.started().Store(true)
 			// See TestApprove_FromHibernated_Succeeds: suppresses the real
 			// StartSessionDriver goroutine that Hibernated->Active's resume
 			// path would otherwise leak past this test's lifetime.
-			inst.driverRunning.Store(true)
+			_, beginErr := inst.Driver().Begin()
+			require.NoError(t, beginErr)
 			err := inst.Approve()
 			if tt.expectPass && err != nil {
 				t.Errorf("expected Approve to succeed from %s, got: %v", tt.from, err)
@@ -236,7 +242,7 @@ func TestApprove_AllSourceStatuses(t *testing.T) {
 			// has already returned. Both that write-back and transitionToLocked's own
 			// synchronous write publish through i.snapshot (an atomic.Pointer), so
 			// this is the only read ordered against both without racing under -race.
-			// See the doc comment on (*Instance).GetStatus in instance_state.go.
+			// See the doc comment on (*record.Record).GetStatus in internal/record/state.go.
 			if status := inst.Snapshot().Status; tt.expectPass && status != domain.Active {
 				t.Errorf("expected status Active after Approve from %s, got %s", tt.from, status)
 			}
@@ -262,11 +268,11 @@ func TestDeny_AllSourceStatuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{
+			inst := NewWithData(fields.Data{
 				Title:  "test",
 				Status: tt.from,
-			}
-			inst.started.Store(true)
+			})
+			inst.started().Store(true)
 			err := inst.Deny()
 			if tt.expectPass && err != nil {
 				t.Errorf("expected Deny to succeed from %s, got: %v", tt.from, err)

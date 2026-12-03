@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // steerEnv is a SessionService with an audit sink on an in-memory file system,
@@ -156,9 +157,9 @@ func TestBacklogSteer_ShouldSucceedWithOneAuditPairAndMetric_WhenHiddenLiveLinke
 	const msg = "re-check the acceptance criteria"
 
 	require.NoError(t, e.steer(e.localCtx(), review.inst.Title, msg))
-	assert.Equal(t, []string{msg, instance.EnterKeySequence}, review.pm.writes())
+	assert.Equal(t, []string{msg, writelease.EnterKeySequence}, review.pm.writes())
 	assert.EqualValues(t, 1, e.count(steerOutcomeSent))
-	instance.AssertLeaseFree(t, review.inst)
+	writelease.AssertLeaseFree(t, review.inst)
 
 	for _, role := range []string{instance.SessionRoleDiagnose, instance.SessionRoleTriage, instance.SessionRoleExternal, ""} {
 		tgt := e.addSession("hidden-"+role+"-x", true, role)
@@ -218,7 +219,7 @@ func TestBacklogSteer_ShouldReturnInternalWithZeroWritesAndAuditFailedMetric_Whe
 	assert.Contains(t, strings.ToLower(err.Error()), "audit log unavailable")
 	assert.Empty(t, review.pm.writes())
 	assert.EqualValues(t, 1, e.count(steerOutcomeAuditFailed))
-	instance.AssertLeaseFree(t, review.inst)
+	writelease.AssertLeaseFree(t, review.inst)
 }
 
 // T-RO-27
@@ -244,10 +245,10 @@ func TestBacklogReviewLink_ShouldKeyOnNewestDurableItemSessionRoleReviewAndEnded
 	e.linkRow(both.inst, instance.SessionRoleDiagnose)
 	assert.False(t, resolve(both))
 
-	// A tag edit in the same request never changes eligibility.
+	// A client cannot add the reserved tag, and the refusal changes nothing.
 	tags := []string{"backlog:review", "x"}
 	_, err := e.fix.svc.UpdateSession(e.localCtx(), connect.NewRequest(&sessionv1.UpdateSessionRequest{Id: untagged.inst.Title, Tags: tags}))
-	require.NoError(t, err)
+	require.Error(t, err)
 	assert.True(t, resolve(untagged))
 }
 
@@ -281,7 +282,7 @@ func TestBacklogSteer_ShouldReturnNoLinkWithZeroWrites_WhenInstanceStoppedEndedA
 		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 		assert.Empty(t, tgt.pm.writes())
 		assert.EqualValues(t, 1, e.count(steerOutcomeNoLink))
-		instance.AssertLeaseFree(t, tgt.inst)
+		writelease.AssertLeaseFree(t, tgt.inst)
 
 		all := steerLines(e.auditLines(), auditkit.AuditKindBacklogSteer)
 		require.Len(t, all, 2)
@@ -396,7 +397,7 @@ func TestUpdateSessionSteer_ShouldRejectHiddenTriageDiagnoseOtherUnlinkedOrEnded
 
 	e.fix.svc.guardedSteer.ready = func(*instance.Instance) notReadyReason { return notReadyNone }
 	require.NoError(t, e.fix.svc.SteerActiveSession(context.Background(), tgt.inst.UUID, "internal go"))
-	assert.Equal(t, []string{"internal go", instance.EnterKeySequence}, tgt.pm.writes(), "the internal steer is characterized and unchanged")
+	assert.Equal(t, []string{"internal go", writelease.EnterKeySequence}, tgt.pm.writes(), "the internal steer is characterized and unchanged")
 }
 
 func TestUpdateSessionSteer_ShouldBeUnchanged_WhenTheTargetIsVisible(t *testing.T) {
@@ -404,7 +405,7 @@ func TestUpdateSessionSteer_ShouldBeUnchanged_WhenTheTargetIsVisible(t *testing.
 	vis := e.addSession("visible-steer", false, "")
 
 	require.NoError(t, e.steer(context.Background(), vis.inst.Title, "hello"), "no request record is needed for a visible target")
-	assert.Equal(t, []string{"hello", instance.EnterKeySequence}, vis.pm.writes())
+	assert.Equal(t, []string{"hello", writelease.EnterKeySequence}, vis.pm.writes())
 	assert.Empty(t, e.auditLines(), "a visible steer writes no audit line")
 }
 
@@ -414,8 +415,8 @@ func TestSteerAuthorized_ShouldRefuseAndWriteNothing_WhenTokenInstanceUuidDiffer
 	a := e.addSession("steer-a", false, "")
 	b := e.addSession("steer-b", false, "")
 	ctx := context.Background()
-	acquire := func(inst *instance.Instance) *instance.HeldLease {
-		l, ok := inst.TryTerminalWriteLease(instance.LeaseWriterSteer)
+	acquire := func(inst *instance.Instance) *writelease.HeldLease {
+		l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 		require.True(t, ok)
 		return l
 	}
@@ -423,13 +424,13 @@ func TestSteerAuthorized_ShouldRefuseAndWriteNothing_WhenTokenInstanceUuidDiffer
 	cases := map[string]struct {
 		auth  steerAuthorization
 		inst  *instance.Instance
-		lease func() *instance.HeldLease
+		lease func() *writelease.HeldLease
 		want  error
 	}{
-		"token for another instance": {internalSteerAuthorization(a.inst), b.inst, func() *instance.HeldLease { return acquire(b.inst) }, errSteerAuthTargetDiffer},
-		"zero token":                 {steerAuthorization{}, b.inst, func() *instance.HeldLease { return acquire(b.inst) }, errSteerNoAuthorization},
-		"lease of another instance":  {internalSteerAuthorization(b.inst), b.inst, func() *instance.HeldLease { return acquire(a.inst) }, instance.ErrLeaseMismatch},
-		"nil lease":                  {internalSteerAuthorization(b.inst), b.inst, func() *instance.HeldLease { return nil }, instance.ErrNoLease},
+		"token for another instance": {internalSteerAuthorization(a.inst), b.inst, func() *writelease.HeldLease { return acquire(b.inst) }, errSteerAuthTargetDiffer},
+		"zero token":                 {steerAuthorization{}, b.inst, func() *writelease.HeldLease { return acquire(b.inst) }, errSteerNoAuthorization},
+		"lease of another instance":  {internalSteerAuthorization(b.inst), b.inst, func() *writelease.HeldLease { return acquire(a.inst) }, writelease.ErrLeaseMismatch},
+		"nil lease":                  {internalSteerAuthorization(b.inst), b.inst, func() *writelease.HeldLease { return nil }, writelease.ErrNoLease},
 	}
 	for name, c := range cases {
 		err := e.fix.svc.steerAuthorized(ctx, c.auth, c.lease(), c.inst, "x")
@@ -437,8 +438,8 @@ func TestSteerAuthorized_ShouldRefuseAndWriteNothing_WhenTokenInstanceUuidDiffer
 	}
 	assert.Empty(t, a.pm.writes())
 	assert.Empty(t, b.pm.writes())
-	instance.AssertLeaseFree(t, a.inst)
-	instance.AssertLeaseFree(t, b.inst)
+	writelease.AssertLeaseFree(t, a.inst)
+	writelease.AssertLeaseFree(t, b.inst)
 
 	// Each kind steers its own instance.
 	for _, auth := range []steerAuthorization{
@@ -469,17 +470,17 @@ func TestSteerChains_ShouldWriteOnceOnAFreeLeaseAndReturnRetryableBusyOnAHeldLea
 		}},
 	}
 	for name, c := range chains {
-		held, ok := c.tgt.inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+		held, ok := c.tgt.inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 		require.True(t, ok, name)
 		err := c.run()
 		require.Error(t, err, name)
-		assert.Contains(t, err.Error(), instance.ErrLeaseBusy.Error(), name)
+		assert.Contains(t, err.Error(), writelease.ErrLeaseBusy.Error(), name)
 		assert.Empty(t, c.tgt.pm.writes(), "%s: 0 writes while the lease is held", name)
 		held.Release()
 
 		require.NoError(t, c.run(), name)
-		assert.Equal(t, []string{"m", instance.EnterKeySequence}, c.tgt.pm.writes(), "%s: exactly one write on a free lease", name)
-		instance.AssertLeaseFree(t, c.tgt.inst)
+		assert.Equal(t, []string{"m", writelease.EnterKeySequence}, c.tgt.pm.writes(), "%s: exactly one write on a free lease", name)
+		writelease.AssertLeaseFree(t, c.tgt.inst)
 	}
 }
 
@@ -487,6 +488,6 @@ func TestSteerChains_ShouldWriteOnceOnAFreeLeaseAndReturnRetryableBusyOnAHeldLea
 func TestSteerErrorToConnect_ShouldMapAuditBusyAndInvalid(t *testing.T) {
 	assert.Equal(t, connect.CodeInternal, connect.CodeOf(steerErrorToConnect(errSteerAuditUnavailable)))
 	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(steerErrorToConnect(validateBacklogSteerText("a\x1bb"))))
-	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(steerErrorToConnect(instance.ErrLeaseBusy)))
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(steerErrorToConnect(writelease.ErrLeaseBusy)))
 	assert.Equal(t, connect.CodeDeadlineExceeded, connect.CodeOf(steerErrorToConnect(context.DeadlineExceeded)))
 }

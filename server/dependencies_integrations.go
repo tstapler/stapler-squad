@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	sessionjules "github.com/tstapler/stapler-squad/session/jules"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -14,15 +15,16 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/server/services/triggerlimit"
+	"github.com/tstapler/stapler-squad/server/services/workflowrpc"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/chains"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/cdp"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tcc"
 	"github.com/tstapler/stapler-squad/session/vnc"
 	"github.com/tstapler/stapler-squad/session/wtconsistency"
@@ -47,7 +49,7 @@ func wireTCCEnrichment(cfg *config.Config, sessionService *services.SessionServi
 			return nil
 		})
 	})
-	enricherConfig := instance.WorktreeEnricherConfig{}
+	enricherConfig := repopath.WorktreeEnricherConfig{}
 	// Isolated test/e2e instances never hit real protected roots: gate is not_needed.
 	tccGateEnabled := cfg.TCCEnrichmentConsentEnabled() && !config.IsIsolatedInstance()
 	if cfg.TCCEnrichmentConsentEnabled() && !tccGateEnabled {
@@ -162,7 +164,7 @@ func buildWorkflows(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc
 		} else {
 			log.Warn("failed to resolve config dir, skipping model family override, using defaults", "err", cfgErr)
 		}
-		workflowSvc := services.NewWorkflowService(workflowRepo, workflowScheduler, storage)
+		workflowSvc := workflowrpc.NewWorkflowService(workflowRepo, workflowScheduler, storage)
 		workflowSvc.SetEventBus(eventBus)
 		if attDir, attErr := cfg.WorkflowAttachmentDirOrDefault(); attErr != nil {
 			log.Warn("cannot resolve workflow attachment dir; workflow run attachments disabled", "err", attErr)
@@ -227,7 +229,7 @@ func buildJules(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc.Bac
 	// julesUsage (JulesUsageCounter, Task 4.1.1a) is constructed unconditionally
 	// — cheap, no I/O — so GetJulesConfig always has a live (all-zero until
 	// something happens) usage snapshot to report, matching julesKeys above.
-	julesUsage := services.NewJulesUsageCounter()
+	julesUsage := julesrpc.NewJulesUsageCounter()
 	sessionService.SetJulesUsageCounter(julesUsage)
 
 	julesKeys := jules.NewKeyringTokenSource()
@@ -258,7 +260,7 @@ func buildJules(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc.Bac
 			// ConfirmEgressConsent/UpdateJulesConfig/RevokeEgressConsent's writes
 			// (jules_config_service.go) would never be observed without a
 			// restart.
-			julesDispatchSvc := services.NewJulesDispatchService(storage, backlogSvc, julesClient, julesSourceRegistry, config.LoadConfig)
+			julesDispatchSvc := julesrpc.NewJulesDispatchService(storage, backlogSvc, julesClient, julesSourceRegistry, config.LoadConfig)
 			julesDispatchSvc.SetUsageCounter(julesUsage)
 			backlogSvc.SetJulesDispatcher(julesDispatchSvc)
 			julesPoller = sessionjules.NewJulesSessionPoller(julesClient, storage, sessionjules.DefaultJulesSessionPollerConfig())

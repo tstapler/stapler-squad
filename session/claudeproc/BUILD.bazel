@@ -1,0 +1,57 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "claudeproc",
+    srcs = [
+        "adoption.go",
+        "claude_session_id.go",
+        "claude_session_manager.go",
+        "history_detector.go",
+        "history_fork.go",
+        "stale_resume_detector.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/session/claudeproc",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//log",
+        "//session/domain",
+        "//session/procinfo",
+        "@com_github_google_uuid//:uuid",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":claudeproc",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "claudeproc_test",
+    srcs = [
+        "adoption_test.go",
+        "claude_session_id_test.go",
+        "history_detector_test.go",
+        "history_fork_test.go",
+        "main_test.go",
+        "stale_resume_detector_test.go",
+    ],
+    embed = [":claudeproc"],
+    deps = [
+        "//session/internal/fixturetest",
+        "//session/internal/sessiontest",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the Bazel-sandboxed source-scanning guard tests (tools/bzl/scandata).
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services:__pkg__",
+        "//session:__pkg__",
+    ],
+)

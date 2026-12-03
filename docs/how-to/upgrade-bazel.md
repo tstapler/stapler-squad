@@ -7,8 +7,8 @@ proposals until `tools/bzl/verified-commands.txt` lists them.
 
 `.github/workflows/bazel-upgrade-canary.yml` runs weekly and on manual dispatch. It tries the latest Bazel 9.x
 through Bazelisk and the latest stable `rules_go` and `gazelle` from the Bazel Central Registry in a
-discarded CI checkout, resolves `MODULE.bazel`, builds and tests the generated-independent subset, runs the pinned macOS job, and
-opens an issue naming the first failing step. It also checks:
+discarded CI checkout, resolves `MODULE.bazel`, builds and tests `//...`, runs the pinned macOS job (binary build and
+darwin-tagged tests), and opens an issue naming the first failing step. It also checks:
 
 - `go.mod`'s `go` and `toolchain` lines are listed in `tools/bzl/supported-go.txt`
   (`bash tools/bzl/check-go-toolchain.sh`);

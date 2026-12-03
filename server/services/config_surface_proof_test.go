@@ -231,6 +231,10 @@ var configSurfaceProofs = map[surfaceID]proofEntry{
 		testName:   "TestConfigSurfaceProof_Should_IncludeAllSixAttentionFlags_When_Run",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
 	},
+	"flag:autonomous_driver_readoption": {
+		testName:   "TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders",
+		entrypoint: "FeatureFlagService.UpdateFeatureFlag",
+	},
 	"flag:autonomous_stall_nudge_enabled": {
 		testName:   "TestConfigSurfaceProof_AutonomyNudgeFlags_ChangeEffectiveReaders",
 		entrypoint: "FeatureFlagService.UpdateFeatureFlag",

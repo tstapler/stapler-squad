@@ -101,6 +101,10 @@ const (
 	// StuckReasonReworkCap: the auto-rework loop hit maxAutoReworkIterations
 	// and parked the item for manual action.
 	StuckReasonReworkCap StuckReason = "rework_cap"
+	// StuckReasonOversizedScope: TriggerTriage found the item's estimated scope over
+	// the configured diff budget, split it into sibling items and parked the original.
+	// The row doubles as the idempotency record that stops a re-split.
+	StuckReasonOversizedScope StuckReason = "oversized_scope"
 	// StuckReasonAbandonedReview: a review-status item has a review verdict on
 	// record but nothing active in flight.
 	StuckReasonAbandonedReview StuckReason = "abandoned_review"
@@ -263,7 +267,7 @@ const (
 	// RespawnBlockedActive here would render BlockerChip's fixed "Auto-
 	// respawn skipped" label for a strictly worse outcome (attempted and
 	// failed). Set/resolved by notifyActiveSessionSteered
-	// (server/services/backlog_service_pr_fix_steer.go); the two reasons are
+	// (server/services/backlogsvc/steer/pr_fix_steer.go); the two reasons are
 	// mutually exclusive per item — each path resolves the other.
 	StuckReasonSteerFailed StuckReason = "steer_failed"
 	// StuckReasonGateTimeout: a custom-transition gate check (any GateKind, not
@@ -305,7 +309,7 @@ const (
 	// per-tick log line on an item that sits in pr_pending forever.
 	StuckReasonMergedPRUnverified StuckReason = "merged_pr_unverified"
 	// StuckReasonVerdictUndelivered: steerWorkSessionWithVerdict
-	// (server/services/backlog_service_verdict_steer.go) attempted to deliver a
+	// (server/services/backlogsvc/steer/verdict_steer.go) attempted to deliver a
 	// recorded review verdict to the item's live work session as a steer and
 	// could not — the work session never went idle within
 	// defaultVerdictSteerReadyTimeout, is a hidden/background session (read-only
@@ -363,6 +367,7 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonMergedPRUnverified,
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
+	StuckReasonOversizedScope,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -375,7 +380,8 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonRespawnBlockedActive, StuckReasonLikelyFlaky, StuckReasonBlockedByDependency,
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
-		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied:
+		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
+		StuckReasonOversizedScope:
 		return true
 	}
 	return false

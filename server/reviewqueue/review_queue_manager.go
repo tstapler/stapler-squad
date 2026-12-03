@@ -16,10 +16,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/queue"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // OneShotPRCreator runs a one-shot LLM prompt against a session's worktree,
@@ -83,7 +86,7 @@ type ReactiveQueueManager struct {
 	queue         *queue.ReviewQueue
 	poller        *session.ReviewQueuePoller
 	eventBus      *events.EventBus
-	statusManager *instance.InstanceStatusManager
+	statusManager *statusmgr.InstanceStatusManager
 	storage       *session.Storage // For persisting timestamps
 
 	// oneShotRunner is set via SetOneShotRunner and drives the opt-in AutoCreatePR
@@ -166,7 +169,7 @@ func NewReactiveQueueManager(
 	queue *queue.ReviewQueue,
 	poller *session.ReviewQueuePoller,
 	eventBus *events.EventBus,
-	statusManager *instance.InstanceStatusManager,
+	statusManager *statusmgr.InstanceStatusManager,
 	storage *session.Storage,
 ) *ReactiveQueueManager {
 	// Buffered so senders never block even if the poll loop is momentarily busy.
@@ -625,7 +628,7 @@ func autoCreateBlockedByExistingPR(inst *instance.Instance) bool {
 		log.Warn("auto-create-PR: branch unknown and session holds PRs, skipping", "session", inst.Title)
 		return true
 	}
-	_, _, hasPR := instance.ExistingPRForCreate(snap, branch)
+	_, _, hasPR := prset.ExistingPRForCreate(snap, branch)
 	return hasPR
 }
 

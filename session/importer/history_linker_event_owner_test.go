@@ -10,20 +10,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func newOwnerAndUnlinked(t *testing.T, ownerStatus domain.Status, archived bool, calls *atomic.Int64) (*HistoryLinker, *instance.Instance) {
 	t.Helper()
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
-	owner := &instance.Instance{Title: "owner", Path: t.TempDir(), Status: ownerStatus}
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	owner := instance.NewWithData(fields.Data{Title: "owner", Path: t.TempDir(), Status: ownerStatus})
 	if archived {
 		at := time.Now()
 		owner.ArchivedAt = &at
 	}
 	owner.SetHistoryInfo("conv-u", "/projects/p/conv-u.jsonl")
-	waiting := &instance.Instance{Title: "waiting", Path: t.TempDir(), Status: domain.Active, Program: "claude"}
+	waiting := instance.NewWithData(fields.Data{Title: "waiting", Path: t.TempDir(), Status: domain.Active, Program: "claude"})
 	waiting.SetProcessManagerForTest(panePIDCountingPM{calls: calls})
 	linker.SetInstances([]*instance.Instance{owner, waiting})
 	return linker, waiting
@@ -144,9 +147,9 @@ func TestHistoryLinker_FileEvent_should_UnparkParkedClaudeSession_When_OwnerIsLi
 func TestHistoryLinker_FileEvent_should_Rescan_When_ArchivedActiveOwnerAndNoSessionIsUnlinked(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
 	at := time.Now()
-	owner := &instance.Instance{Title: "owner", Path: t.TempDir(), Status: domain.Active, ArchivedAt: &at}
+	owner := instance.NewWithData(fields.Data{Title: "owner", Path: t.TempDir(), Status: domain.Active, ArchivedAt: &at})
 	owner.SetProcessManagerForTest(panePIDCountingPM{calls: &calls})
 	owner.SetHistoryInfo("conv-u", "/projects/p/conv-u.jsonl")
 	linker.SetInstances([]*instance.Instance{owner})
@@ -161,12 +164,12 @@ func TestHistoryLinker_FileEvent_should_Rescan_When_ArchivedActiveOwnerAndNoSess
 func TestHistoryLinker_FileEvent_should_SkipRescan_When_FleetIsLinkedClaudePlusOneAider(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
 	insts := newLinkedInstances(t, 49, &calls)
 	for _, inst := range insts {
 		inst.Program = "claude"
 	}
-	aider := &instance.Instance{Title: "aider", Path: t.TempDir(), Status: domain.Active, Program: "aider"}
+	aider := instance.NewWithData(fields.Data{Title: "aider", Path: t.TempDir(), Status: domain.Active, Program: "aider"})
 	aider.SetProcessManagerForTest(panePIDCountingPM{calls: &calls})
 	linker.SetInstances(append(insts, aider))
 
@@ -180,8 +183,8 @@ func TestHistoryLinker_FileEvent_should_SkipRescan_When_FleetIsLinkedClaudePlusO
 func TestHistoryLinker_FileEvent_should_Rescan_When_OwnerNotLiveAndNoSessionIsUnlinked(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int64
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
-	owner := &instance.Instance{Title: "owner", Path: t.TempDir(), Status: domain.Stopped}
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	owner := instance.NewWithData(fields.Data{Title: "owner", Path: t.TempDir(), Status: domain.Stopped})
 	owner.SetProcessManagerForTest(panePIDCountingPM{calls: &calls})
 	owner.SetHistoryInfo("conv-u", "/projects/p/conv-u.jsonl")
 	linker.SetInstances([]*instance.Instance{owner})
@@ -197,8 +200,8 @@ func TestHistoryLinker_Watcher_should_SkipForLiveOwnerAndScanForNewFile(t *testi
 	t.Parallel()
 	var calls atomic.Int64
 	dir := t.TempDir()
-	linker := NewHistoryLinker(instance.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
-	owner := &instance.Instance{Title: "owner", Path: t.TempDir(), Status: domain.Active}
+	linker := NewHistoryLinker(claudeproc.NewHistoryFileDetectorWithHomeDir(&mockProcessInspector{}, t.TempDir()), nil)
+	owner := instance.NewWithData(fields.Data{Title: "owner", Path: t.TempDir(), Status: domain.Active})
 	owner.SetProcessManagerForTest(panePIDCountingPM{calls: &calls})
 	owner.SetHistoryInfo("conv-u", filepath.Join(dir, "conv-u.jsonl"))
 	linker.SetInstances([]*instance.Instance{owner})

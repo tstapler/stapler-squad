@@ -8,6 +8,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/internal/hookipc"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/domainage"
 )
 
 type hookIPCState struct {
@@ -24,6 +25,13 @@ func newHookIPCState(deps *ServerDependencies) *hookIPCState {
 	c := approvals.NewHookClassifier(deps.SessionService.GetClassifier(), deps.SessionService.ClassificationRecorder())
 	c.SetHookReplier(deps.SessionService.HookReplier())
 	return &hookIPCState{classifier: c}
+}
+
+// setDomainChecker must be called before Start.
+func (s *hookIPCState) setDomainChecker(d *domainage.DomainAgeChecker, sessions liveInstanceFinder) {
+	if s != nil && s.classifier != nil {
+		s.classifier.SetDomainChecker(d, sessions)
+	}
 }
 
 func (s *hookIPCState) Start() error {

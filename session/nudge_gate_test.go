@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -38,7 +39,7 @@ func newRealTmuxInstanceForNudgeTest(t *testing.T, instUUID, envUUID string) *in
 	})
 	require.NoError(t, tmuxSession.Start(t.TempDir()))
 
-	inst := &instance.Instance{Title: name, UUID: instUUID}
+	inst := instance.NewWithData(fields.Data{Title: name, UUID: instUUID})
 	_ = inst.PMForTest() // lazily initializes processManager as *procbackend.TmuxBackend before SetTmuxSession
 	inst.SetTmuxSession(tmuxSession)
 
@@ -81,4 +82,13 @@ func TestVerifyPaneOwnershipBeforeWrite_AllowsMatchingIdentity(t *testing.T) {
 	err := instance.VerifyPaneOwnershipBeforeWrite(context.Background(), inst)
 
 	require.NoError(t, err)
+}
+
+// The method SubmitDriverContent calls must reach the same marker check.
+func TestVerifyPaneOwner_ShouldRefuse_WhenATmuxPaneReportsAnotherOwner(t *testing.T) {
+	inst := newRealTmuxInstanceForNudgeTest(t, uuid.New().String(), uuid.New().String())
+
+	err := inst.VerifyPaneOwner(context.Background())
+
+	require.ErrorContains(t, err, "pane ownership mismatch")
 }

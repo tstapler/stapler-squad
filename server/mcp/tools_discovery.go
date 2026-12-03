@@ -9,6 +9,7 @@ import (
 	"time"
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -41,7 +42,7 @@ func decodeCursor(s string) (*paginationCursor, error) {
 	return &c, nil
 }
 
-func instanceToSummary(inst *instance.Instance) SessionSummary {
+func instanceToSummary(inst *instance.Instance) mcpkit.SessionSummary {
 	snap := inst.Snapshot()
 	ws := inst.Workspace()
 	tags := snap.Tags
@@ -52,7 +53,7 @@ func instanceToSummary(inst *instance.Instance) SessionSummary {
 	if snap.CreatedAt.After(lastActivity) {
 		lastActivity = snap.CreatedAt
 	}
-	return SessionSummary{
+	return mcpkit.SessionSummary{
 		ID:             snap.Title,
 		Title:          snap.Title,
 		Status:         snap.Status.String(),
@@ -66,29 +67,15 @@ func instanceToSummary(inst *instance.Instance) SessionSummary {
 	}
 }
 
-func instanceToDetail(inst *instance.Instance) SessionDetail {
+func instanceToDetail(inst *instance.Instance) mcpkit.SessionDetail {
 	snap := inst.Snapshot()
-	return SessionDetail{
+	return mcpkit.SessionDetail{
 		SessionSummary:  instanceToSummary(inst),
 		Program:         snap.Program,
 		SessionType:     string(snap.SessionType),
 		WorkingDir:      snap.WorkingDir,
 		CreationWarning: snap.CreationWarning,
 	}
-}
-
-func errResult(code, message, remediation string) *mcpgo.CallToolResult {
-	result := MCPResult{Success: false, Error: &MCPError{Code: code, Message: message, Remediation: remediation}}
-	b, _ := json.Marshal(result)
-	return mcpgo.NewToolResultText(string(b))
-}
-
-func okResult(v any) *mcpgo.CallToolResult {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("marshal response: %v", err), "")
-	}
-	return mcpgo.NewToolResultText(string(b))
 }
 
 func (d *discoveryHandlers) listSessions(ctx context.Context, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
@@ -107,7 +94,7 @@ func (d *discoveryHandlers) listSessions(ctx context.Context, req mcpgo.CallTool
 
 	instances, err := d.store.LoadInstances()
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
 	}
 
 	// Apply status filter.
@@ -127,7 +114,7 @@ func (d *discoveryHandlers) listSessions(ctx context.Context, req mcpgo.CallTool
 	if cursorStr != "" {
 		cursor, err := decodeCursor(cursorStr)
 		if err != nil {
-			return errResult(ErrInvalidArgument, "invalid cursor", "Use the next_cursor value from a previous list_sessions response."), nil
+			return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "invalid cursor", "Use the next_cursor value from a previous list_sessions response."), nil
 		}
 		start := 0
 		for i, inst := range instances {
@@ -148,13 +135,13 @@ func (d *discoveryHandlers) listSessions(ctx context.Context, req mcpgo.CallTool
 		instances = instances[:limit]
 	}
 
-	summaries := make([]SessionSummary, len(instances))
+	summaries := make([]mcpkit.SessionSummary, len(instances))
 	for i, inst := range instances {
 		summaries[i] = instanceToSummary(inst)
 	}
 
-	return okResult(ListSessionsResult{
-		MCPResult:  MCPResult{Success: true},
+	return mcpkit.OkResult(mcpkit.ListSessionsResult{
+		MCPResult:  mcpkit.MCPResult{Success: true},
 		Sessions:   summaries,
 		TotalCount: totalCount,
 		NextCursor: nextCursor,
@@ -165,26 +152,26 @@ func (d *discoveryHandlers) getSession(ctx context.Context, req mcpgo.CallToolRe
 	args := req.GetArguments()
 	sessionID, ok := args["session_id"].(string)
 	if !ok || sessionID == "" {
-		return errResult(ErrInvalidArgument, "session_id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "session_id is required", ""), nil
 	}
 
 	instances, err := d.store.LoadInstances()
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
 	}
 
 	for _, inst := range instances {
 		if inst.MatchesID(sessionID) {
 			detail := instanceToDetail(inst)
-			return okResult(GetSessionResult{
-				MCPResult:    MCPResult{Success: true},
+			return mcpkit.OkResult(mcpkit.GetSessionResult{
+				MCPResult:    mcpkit.MCPResult{Success: true},
 				Session:      &detail,
-				ProofPresent: sessionHasMCPProof(inst.UUID),
+				ProofPresent: mcpkit.SessionHasMCPProof(inst.UUID),
 			}), nil
 		}
 	}
 
-	return errResult(ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
+	return mcpkit.ErrResult(mcpkit.ErrSessionNotFound, fmt.Sprintf("session %q not found", sessionID),
 		"Use list_sessions or search_sessions to find valid session IDs."), nil
 }
 
@@ -192,7 +179,7 @@ func (d *discoveryHandlers) searchSessions(ctx context.Context, req mcpgo.CallTo
 	args := req.GetArguments()
 	query, ok := args["query"].(string)
 	if !ok || query == "" {
-		return errResult(ErrInvalidArgument, "query is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "query is required", ""), nil
 	}
 	limitF, _ := args["limit"].(float64)
 	limit := 10
@@ -217,7 +204,7 @@ func (d *discoveryHandlers) searchSessions(ctx context.Context, req mcpgo.CallTo
 
 	instances, err := d.store.LoadInstances()
 	if err != nil {
-		return errResult(ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load sessions: %v", err), ""), nil
 	}
 
 	queryLower := strings.ToLower(query)
@@ -233,13 +220,13 @@ func (d *discoveryHandlers) searchSessions(ctx context.Context, req mcpgo.CallTo
 		matched = matched[:limit]
 	}
 
-	summaries := make([]SessionSummary, len(matched))
+	summaries := make([]mcpkit.SessionSummary, len(matched))
 	for i, inst := range matched {
 		summaries[i] = instanceToSummary(inst)
 	}
 
-	return okResult(SearchSessionsResult{
-		MCPResult:  MCPResult{Success: true},
+	return mcpkit.OkResult(mcpkit.SearchSessionsResult{
+		MCPResult:  mcpkit.MCPResult{Success: true},
 		Sessions:   summaries,
 		TotalCount: totalCount,
 	}), nil

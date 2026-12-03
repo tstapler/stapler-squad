@@ -130,7 +130,8 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        featureflags.TerminalAppScrollForwardingClaudeFlagName,
-		Description: "Forward Claude Code's own PageUp scroll keybinding into its fullscreen conversation view instead of tmux-native scrollback capture, for eligible sessions (AppScrollGate: adapter coverage, alt-screen active, idle status, exactly one connected viewer). Flag-off always falls through to the unchanged tmux-native scrollback path, regardless of AppScrollGate's verdict. Default: off.",
+		Description: "Forward Claude Code's own PageUp scroll keybinding into its fullscreen conversation view instead of tmux-native scrollback capture, for eligible sessions (AppScrollGate: adapter coverage, alt-screen active, idle status, exactly one connected viewer). Flag-off always falls through to the unchanged tmux-native scrollback path, regardless of AppScrollGate's verdict. Sessions that fail AppScrollGate fall back silently to tmux capture-pane. Default: on. To opt out, turn this flag off in Settings > Feature Flags (persists false), or set session_defaults.scroll_mode to \"local\" so the web client stops forwarding page keys (client-side only; the server gate is unchanged).",
+		Default:     true,
 	},
 	{
 		Name:        piSupportFlagName,
@@ -215,6 +216,11 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Name:        config.AutonomousStallNudgeFeatureFlag,
 		Default:     config.AutonomousStallNudgeDefault,
 		Description: "Autonomous stall nudge: when an autonomous work session stops while its pane sits idle at a prompt, type one fixed reminder into the pane and resume supervision instead of respawning it. Also requires Diagnose & Nudge to be on (that flag is the kill switch for every autonomous pane write). Read fresh at each stop. Default: off — every stall respawns as before.",
+	},
+	{
+		Name:        config.AutonomousDriverReadoptionFeatureFlag,
+		Default:     false,
+		Description: "Autonomous driver re-adoption: when the server shuts down while an autonomous session's driver is running, keep the session's autonomous mode on, and at the next boot start a driver again for each such session that is still live and not archived (deferred while the quota gate pauses work; sessions that can no longer be re-adopted have the mode ended). Read fresh at each shutdown stop and at boot. Default: off — a shutdown ends autonomy as before, and the boot pass only logs what it would do.",
 	},
 	{
 		Name:        config.EscapeEventsDBMigrateFeatureFlag,
@@ -331,7 +337,8 @@ var coreFlagSpecTable = []featureflags.Spec{
 	},
 	{
 		Name:        AttentionAckBypassFixFlagName,
-		Description: "Attention ack-bypass fix: an acknowledged item no longer reappears or hides a newer question because of unrelated activity. Applies at once; global only. Default: off.",
+		Description: "Attention ack-bypass fix: an acknowledged item no longer reappears or hides a newer question because of unrelated activity. Applies at once; global only. Default: on.",
+		Default:     true,
 	},
 	{
 		Name:        AttentionIdleClockOutputFlagName,

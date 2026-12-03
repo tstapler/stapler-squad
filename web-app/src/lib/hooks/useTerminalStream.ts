@@ -33,6 +33,8 @@ interface ScrollbackMetadata {
   oldestSequence: number;
   newestSequence: number;
   totalLines: number;
+  /** Server fell back to tmux history because several viewers share the session. */
+  tooManyViewers?: boolean;
 }
 
 /**
@@ -590,6 +592,7 @@ export function useTerminalStream({
                 oldestSequence: Number(msg.data.value.oldestSequence),
                 newestSequence: Number(msg.data.value.newestSequence),
                 totalLines: Number(msg.data.value.totalLines),
+                tooManyViewers: msg.data.value.tooManyViewers,
               };
 
               console.log(`[useTerminalStream] Scrollback metadata:`, metadata);

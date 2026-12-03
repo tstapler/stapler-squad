@@ -103,15 +103,15 @@ const (
 	fileLifecycle    = "server/services/backlogsvc/backlog_service_lifecycle.go"
 	fileNotifyAction = "server/services/notifyactions/notification_action_backlog.go"
 	fileTriage       = "server/services/backlogsvc/backlog_service_triage.go"
-	fileHeadlessRun  = "server/services/backlogsvc/backlog_service_headless_run.go"
-	fileTriggerTri   = "server/services/backlogsvc/backlog_service_trigger_triage.go"
+	fileHeadlessRun  = "server/services/backlogsvc/triage/headless_run.go"
+	fileTriggerTri   = "server/services/backlogsvc/triage/trigger_triage.go"
 	fileSync         = "server/services/backlogsvc/backlog_service_sync.go"
 	fileAutonomous   = "server/services/autonomysvc/autonomous_orchestration_service.go"
 	fileDebugMutate  = "server/services/backlogmisc/backlog_debug_mutate_handler.go"
-	fileJulesDisp    = "server/services/jules_dispatch_service.go"
-	fileMCPBacklog   = "server/mcp/tools_backlog.go"
-	fileMCPBacklogPR = "server/mcp/tools_backlog_pr.go"
-	fileMCPDelegate  = "server/mcp/tools_backlog_dependencies.go"
+	fileJulesDisp    = "server/services/julesrpc/jules_dispatch_service.go"
+	fileMCPBacklog   = "server/mcp/backlogtools/tools_backlog.go"
+	fileMCPBacklogPR = "server/mcp/backlogtools/tools_backlog_pr.go"
+	fileMCPDelegate  = "server/mcp/backlogtools/tools_backlog_dependencies.go"
 	fileRemediation  = "session/backlog_remediation.go"
 	fileSessLife     = "session/backlog/backlog_lifecycle.go"
 	fileSessLifeArch = "session/backlog/backlog_lifecycle_archive.go"
@@ -243,7 +243,7 @@ var transitionCallers = []TransitionCallerSpec{
 	specOp(CallerOperatorArchiveRPC, LegacyUnchecked, archiveFromAny, site(fileLifecycle, "BacklogService.ArchiveBacklogItem", 1)),
 	specOp(CallerOperatorUnarchiveRPC, LegacyUnchecked, []SystemEdge{edge(stArchived, stIdea)}, site(fileLifecycle, "BacklogService.UnarchiveBacklogItem", 1)),
 	specOp(CallerOperatorPRAssociation, LegacyUnchecked, []SystemEdge{edge(stReview, stPrPend)}, site(fileLifecycle, "BacklogService.UpdateBacklogItem", 1)),
-	specOp(CallerOperatorTriggerTriage, LegacyUnchecked, []SystemEdge{edge(stReady, stIdea)}, site(fileTriggerTri, "BacklogService.TriggerTriage", 1)),
+	specOp(CallerOperatorTriggerTriage, LegacyUnchecked, []SystemEdge{edge(stReady, stIdea)}, site(fileTriggerTri, "TriageHandlers.TriggerTriage", 1)),
 	specOp(CallerOperatorForceReset, LegacyUnchecked, []SystemEdge{edge(stReview, stInProg), edge(stPrPend, stInProg)}, site(fileTriage, "BacklogService.forceResetItem", 1)),
 	specOp(CallerOperatorNotificationAction, LegacyEngine, []SystemEdge{edge(stReview, stDone), edge(stReview, stReady), edge(stPrPend, stReady)}, site(fileNotifyAction, "backlogDecider.transition", 1)),
 
@@ -277,8 +277,8 @@ var transitionCallers = []TransitionCallerSpec{
 	specUnchecked(CallerSpawnSessionAfterGates, []SystemEdge{edge(stReady, stInProg)}, site(fileTriage, "BacklogService.spawnSessionAfterGates", 1)),
 	specUnchecked(CallerRespawnTriage, []SystemEdge{edge(stQueued, stIdea)}, site(fileTriage, "BacklogService.respawnTriage", 1)),
 	specUnchecked(CallerMaybeTriggerTriage, []SystemEdge{edge(stIdea, stReady)}, site(fileTriage, "BacklogService.skipTriageForNewItem", 1)),
-	specUnchecked(CallerTriggerReReview, []SystemEdge{edge(stReview, stDone)}, site(fileHeadlessRun, "BacklogService.TriggerReReview", 1)),
-	specUnchecked(CallerTriageComplete, []SystemEdge{edge(stIdea, stReady)}, site(fileTriggerTri, "BacklogService.TriggerTriage", 1)),
+	specUnchecked(CallerTriggerReReview, []SystemEdge{edge(stReview, stDone)}, site(fileHeadlessRun, "TriageHandlers.TriggerReReview", 1)),
+	specUnchecked(CallerTriageComplete, []SystemEdge{edge(stIdea, stReady)}, site(fileTriggerTri, "TriageHandlers.TriggerTriage", 1)),
 	withSurface(specUnchecked(CallerSessionExited, []SystemEdge{edge(stInProg, stReview), edge(stInProg, stDone)}, site(fileSessLife, "BacklogLifecycleListener.onSessionExited", 1)), SurfaceReviewFlow),
 	withSurface(specUnchecked(CallerBouncingToDone, []SystemEdge{edge(stInProg, stReview), edge(stReview, stDone)}, site(fileSessLife, "BacklogLifecycleListener.transitionBouncingItemToDone", 2)), SurfaceReviewFlow),
 	withSurface(specUnchecked(CallerReconcileStuck, []SystemEdge{edge(stInProg, stReview)}, site(fileSessLife, "BacklogLifecycleListener.ReconcileStuck", 1)), SurfaceReviewFlow),

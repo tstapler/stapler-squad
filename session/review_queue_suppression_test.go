@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"reflect"
 	"strings"
 	"sync"
@@ -179,7 +180,7 @@ func TestReaddLimit_Should_NotSuppress_When_NewEpisodeWithin2Minutes(t *testing.
 // pollerFor builds a poller whose determiner returns result for a started "demo" session.
 func pollerFor(result DetectionResult, mutate func(*instance.Instance)) (*ReviewQueuePoller, *instance.Instance) {
 	inst := startedInstance("demo", func(inst *instance.Instance, _ time.Time) { mutate(inst) })
-	poller := NewReviewQueuePoller(queue.NewReviewQueue(), newFakeStatusProvider(map[string]instance.InstanceStatusInfo{
+	poller := NewReviewQueuePoller(queue.NewReviewQueue(), newFakeStatusProvider(map[string]statusmgr.InstanceStatusInfo{
 		"demo": {IsControllerActive: true},
 	}), nil)
 	poller.statusDeterminer = stubDeterminer{result: result}
@@ -264,6 +265,29 @@ func TestAckSnooze_Should_KeepInputRequired_When_BypassFixOnAndAckAfterOutput(t 
 	}
 	if _, decided := ackSnooze(ackedCtx(queue.PriorityMedium, queue.ReasonWaitingForUser, true)); !decided {
 		t.Error("a non-needs-human reason must still be snoozed with the bypass fix on")
+	}
+}
+
+// AC4: the bypass only applies when the detector still sees a live blocking prompt
+// (DetectionActionAdd). An acked session that is idle (detector says Skip) stays snoozed.
+func TestAckSnooze_Should_StillRemove_When_BypassFixOnAndDetectorNoLongerAdds(t *testing.T) {
+	t.Parallel()
+	for _, reason := range NeedsHumanReasons() {
+		c := ackedCtx(queue.PriorityMedium, reason, true)
+		c.action = DetectionActionSkip
+		got, decided := ackSnooze(c)
+		if !decided || got != removeDecision("ackSnooze") {
+			t.Errorf("idle acked session with reason %v: ackSnooze = (%+v, %v), want remove", reason, got, decided)
+		}
+	}
+}
+
+func TestAckSnooze_Should_KeepInputRequired_When_BypassFixOnAndNewOutputAfterAck(t *testing.T) {
+	t.Parallel()
+	c := ackedCtx(queue.PriorityMedium, queue.ReasonInputRequired, true)
+	c.ackedAfterOutput = false // new output arrived after the ack
+	if _, decided := ackSnooze(c); decided {
+		t.Error("InputRequired with new output after ack must stay visible")
 	}
 }
 

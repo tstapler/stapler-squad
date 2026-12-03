@@ -27,7 +27,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/ent/backlogitem"
 	"github.com/tstapler/stapler-squad/session/ent/itemsession"
 	entsession "github.com/tstapler/stapler-squad/session/ent/session"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 const (
@@ -79,7 +80,7 @@ func SessionLegacyRef(owner, repo, host, path string, number int) (domain.PRRef,
 	}
 	if host == "" {
 		if repoRef, err := github.NewRepoRef(owner, repo); err == nil {
-			host = instance.HostFromClonedPath(path, repoRef)
+			host = repopath.HostFromClonedPath(path, repoRef)
 		}
 	}
 	return domain.NewPRRef(host, owner, repo, number)
@@ -275,7 +276,7 @@ func recordImported(rep *PRBackfillReport, c BackfillCandidate, res domain.PRLin
 // isDeterministicPRImportError reports failures that would repeat identically on
 // every boot. Anything unrecognized is treated as transient.
 func isDeterministicPRImportError(err error) bool {
-	return errors.Is(err, instance.ErrZeroPRRef) || errors.Is(err, domain.ErrInvalidPROwner) || errors.Is(err, domain.ErrSessionPRLinkCap) ||
+	return errors.Is(err, prset.ErrZeroPRRef) || errors.Is(err, domain.ErrInvalidPROwner) || errors.Is(err, domain.ErrSessionPRLinkCap) ||
 		ent.IsValidationError(err) || ent.IsConstraintError(err)
 }
 

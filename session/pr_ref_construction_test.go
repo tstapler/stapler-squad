@@ -4,11 +4,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
+	"github.com/tstapler/stapler-squad/session/prset"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 )
 
@@ -73,7 +74,7 @@ func TestRepositoryEntryPoints_ShouldReturnErrZeroPRRefAndWriteNothing_WhenRefIs
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {
-			assert.ErrorIs(t, call(), instance.ErrZeroPRRef)
+			assert.ErrorIs(t, call(), prset.ErrZeroPRRef)
 		})
 	}
 

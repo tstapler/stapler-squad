@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -25,7 +26,7 @@ func realWorktreeOpener(repoPath, worktreePath, sessionName, branchName, baseCom
 
 // fakeWorktree needs no git checkout or gh CLI; it records how it was opened.
 type fakeWorktree struct {
-	fakeStuckReportPRChecker
+	mcptest.FakeStuckReportPRChecker
 	opened [5]string
 	diff   *git.DiffStats
 	branch string
@@ -43,21 +44,21 @@ func recordingOpener(f *fakeWorktree) WorktreeOpener {
 
 func newCoreWithStorage(t *testing.T, store session.InstanceStore, opts ...CoreOption) (*session.Storage, func(name string, args map[string]interface{}) map[string]any) {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	s := NewCore(store, nil, nil, storage, nil, nil, nil, nil, nil, opts...)
 	return storage, func(name string, args map[string]interface{}) map[string]any {
 		tool := s.GetTool(name)
 		require.NotNil(t, tool, "tool %q must be registered", name)
-		res, err := tool.Handler(context.Background(), makeToolReq(args))
+		res, err := tool.Handler(context.Background(), mcptest.MakeToolReq(args))
 		require.NoError(t, err)
-		return parseResult(t, res)
+		return mcptest.ParseResult(t, res)
 	}
 }
 
-func vcsStore(t *testing.T) *stubStore {
+func vcsStore(t *testing.T) *mcptest.StubStore {
 	t.Helper()
 	inst := newVCSInstance("sess", t.TempDir())
-	return &stubStore{instances: []*instance.Instance{inst}}
+	return &mcptest.StubStore{Instances: []*instance.Instance{inst}}
 }
 
 func TestNewCore_should_UseInjectedWorktreeOpener_ForSessionDiff(t *testing.T) {
@@ -91,7 +92,7 @@ func TestNewCore_should_ReportWorktreeUnavailable_When_OpenerAbsentOrNil(t *test
 			t.Parallel()
 			_, call := newCoreWithStorage(t, vcsStore(t), opts...)
 			got := call("get_session_diff", map[string]interface{}{"session_id": "sess"})
-			assert.Contains(t, resultErrField(got, "message"), "cannot open git worktree")
+			assert.Contains(t, mcptest.ResultErrField(got, "message"), "cannot open git worktree")
 		})
 	}
 }
@@ -103,19 +104,19 @@ func prPendingItem(t *testing.T, storage *session.Storage) string {
 		Title: "t", Priority: 3, Status: string(domain.BacklogStatusPRPending), RepoPath: "/repo",
 	})
 	require.NoError(t, err)
-	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrNumber: intPtr(7), PrURL: strPtr("https://github.com/o/r/pull/7")}, nil)
+	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrNumber: mcptest.IntPtr(7), PrURL: mcptest.StrPtr("https://github.com/o/r/pull/7")}, nil)
 	require.NoError(t, err)
 	return item.ID
 }
 
 func stuckReportText(t *testing.T, opts ...CoreOption) string {
 	t.Helper()
-	storage := newTestBacklogStorage(t)
-	s := NewCore(&stubStore{}, nil, nil, storage, nil, nil, nil, nil, nil, opts...)
+	storage := mcptest.NewTestBacklogStorage(t)
+	s := NewCore(&mcptest.StubStore{}, nil, nil, storage, nil, nil, nil, nil, nil, opts...)
 	id := prPendingItem(t, storage)
-	res, err := s.GetTool("get_backlog_stuck_report").Handler(context.Background(), makeToolReq(map[string]interface{}{"item_id": id}))
+	res, err := s.GetTool("get_backlog_stuck_report").Handler(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"item_id": id}))
 	require.NoError(t, err)
-	return toolResultText(t, res)
+	return mcptest.ToolResultText(t, res)
 }
 
 func TestNewCore_should_UseInjectedWorktreeOpener_ForStuckReportCICheck(t *testing.T) {
@@ -123,13 +124,13 @@ func TestNewCore_should_UseInjectedWorktreeOpener_ForStuckReportCICheck(t *testi
 	status, err := git.ParsePRStatusPayload([]byte(`{"statusCheckRollup":[],"mergeable":"MERGEABLE","state":"OPEN"}`))
 	require.NoError(t, err)
 	fake := &fakeWorktree{}
-	fake.status = status
+	fake.Status = status
 
 	text := stuckReportText(t, WithWorktreeOpener(recordingOpener(fake)))
 
 	assert.Contains(t, text, "No failing checks right now.", "the fake's PR status must drive the cross-check")
 	assert.Equal(t, [5]string{"/repo", "/repo", "", "", ""}, fake.opened)
-	assert.Equal(t, "o/r", fake.ghRepo, "the report must query the PR's repo")
+	assert.Equal(t, "o/r", fake.GHRepo, "the report must query the PR's repo")
 }
 
 func TestNewCore_should_ReportCICheckUnavailable_When_OpenerAbsent(t *testing.T) {
@@ -143,17 +144,4 @@ func TestWithWorktreeOpener_should_CarryCallersOpener(t *testing.T) {
 	t.Parallel()
 	assert.Nil(t, WorktreeOpenerFromOptions())
 	assert.NotNil(t, WorktreeOpenerFromOptions(WithWorktreeOpener(realWorktreeOpener)))
-}
-
-func TestStuckReportCheckerFactory_PointsGHAtThePRsRepo(t *testing.T) {
-	t.Parallel()
-	for url, want := range map[string]string{
-		"https://github.com/tstapler/stapler-squad/pull/1785": "tstapler/stapler-squad",
-		"not-a-url": "",
-		"https://github.com/git@localhost:o/r/pull/1": "",
-	} {
-		fake := &fakeWorktree{}
-		stuckReportCheckerFactory(recordingOpener(fake))("/repo", url)
-		assert.Equal(t, want, fake.ghRepo, url)
-	}
 }

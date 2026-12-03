@@ -8,10 +8,15 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/tstapler/stapler-squad/server/services/fsops"
 )
 
+// unconfinedBrowsePolicy lets behaviour tests use temp dirs; confinement has its own tests.
+var unconfinedBrowsePolicy = fsops.BrowsePolicy{Home: "/"}
+
 func newLocalFileServiceHandlers() (list http.Handler, serve http.Handler) {
-	svc := NewLocalFileService()
+	svc := NewLocalFileService(unconfinedBrowsePolicy)
 	list = http.HandlerFunc(svc.ListLocalDirectory)
 	serve = http.StripPrefix("/", http.HandlerFunc(svc.ServeLocalFile))
 	return
@@ -109,7 +114,7 @@ func TestServeLocalFile_ExistingFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := NewLocalFileService()
+	svc := NewLocalFileService(unconfinedBrowsePolicy)
 	req := httptest.NewRequest(http.MethodGet, filePath, nil)
 	req.URL.Path = filePath // ServeLocalFile reads r.URL.Path directly
 	w := httptest.NewRecorder()
@@ -123,7 +128,7 @@ func TestServeLocalFile_ExistingFile(t *testing.T) {
 // TestServeLocalFile_NonExistentFile verifies that a missing file returns 404.
 func TestServeLocalFile_NonExistentFile(t *testing.T) {
 	t.Parallel()
-	svc := NewLocalFileService()
+	svc := NewLocalFileService(unconfinedBrowsePolicy)
 	path := "/nonexistent-stapler-squad-test-file.txt"
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	req.URL.Path = path
@@ -138,7 +143,7 @@ func TestServeLocalFile_NonExistentFile(t *testing.T) {
 // TestServeLocalFile_Directory verifies that requesting a directory path returns 400.
 func TestServeLocalFile_Directory(t *testing.T) {
 	t.Parallel()
-	svc := NewLocalFileService()
+	svc := NewLocalFileService(unconfinedBrowsePolicy)
 	dir := t.TempDir()
 	req := httptest.NewRequest(http.MethodGet, dir, nil)
 	req.URL.Path = dir
@@ -242,7 +247,7 @@ func TestListLocalDirectory_Truncation(t *testing.T) {
 // URL.Path to a relative value — the handler reads r.URL.Path directly.
 func TestServeLocalFile_RelativePath(t *testing.T) {
 	t.Parallel()
-	svc := NewLocalFileService()
+	svc := NewLocalFileService(unconfinedBrowsePolicy)
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.URL.Path = "relative/file.txt" // override after construction
 	w := httptest.NewRecorder()

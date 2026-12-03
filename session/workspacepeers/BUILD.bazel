@@ -10,7 +10,8 @@ go_library(
         "//executor/safeexec",
         "//log",
         "//session/domain",
-        "//session/instance",
+        "//session/repopath",
+        "//session/sessiongoal",
         "//session/tmux",
         "//tools/bzl/ent",
         "//tools/bzl/ent:sessiongoal",
@@ -35,6 +36,7 @@ go_test(
     deps = [
         "//session/domain",
         "//session/instance",
+        "//session/sessiongoal",
         "//tools/bzl/ent",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

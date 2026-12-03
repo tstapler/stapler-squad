@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
@@ -28,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -113,7 +115,7 @@ func TestDraftPullRequest_should_PrefillTitleBodyBaseBranch_When_SessionHasCommi
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "Add rate limit toggle")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-7f3a", "feature/rate-limit-toggle", "")
-	inst := &instance.Instance{Title: "Add rate limit toggle"}
+	inst := instance.NewWithData(fields.Data{Title: "Add rate limit toggle"})
 	inst.SetGitWorktree(wt)
 
 	const draftedBody = "## Summary\n\nAdded a rate limit toggle."
@@ -153,7 +155,7 @@ func TestDraftPullRequest_should_StripRemotePrefix_When_OriginHEADResolvesToRemo
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "Add a change")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-strip-prefix", "feature/strip-remote-prefix", "")
-	inst := &instance.Instance{Title: "Strip remote prefix session"}
+	inst := instance.NewWithData(fields.Data{Title: "Strip remote prefix session"})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(nil, nil, nil, nil, findInstanceFunc("sess-strip-prefix", inst))
@@ -176,7 +178,7 @@ func TestDraftPullRequest_should_ReturnExistingPR_When_SessionAlreadyHasOne(t *t
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "some work")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-existing-pr", "feature/already-has-pr", "")
-	inst := &instance.Instance{Title: "Already has a PR"}
+	inst := instance.NewWithData(fields.Data{Title: "Already has a PR"})
 	inst.SetGitWorktree(wt)
 	inst.GitHubPRURL = "https://github.com/tstapler/stapler-squad/pull/512"
 	inst.GitHubPRNumber = 512
@@ -204,7 +206,7 @@ func TestDraftPullRequest_should_ReportHasCommitsAhead_False_When_BranchIsUpToDa
 	svctest.RunGit(t, dir, "checkout", "-q", "-b", "feature/up-to-date")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-9c21", "feature/up-to-date", "")
-	inst := &instance.Instance{Title: "Up to date session"}
+	inst := instance.NewWithData(fields.Data{Title: "Up to date session"})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(nil, nil, nil, nil, findInstanceFunc("sess-9c21", inst))
@@ -232,7 +234,7 @@ func TestDraftPullRequest_should_PreviewWorkingTreeDiff_When_UncommittedChangesP
 	beforeCount := svctest.RunGitOutput(t, dir, "rev-list", "--count", "HEAD")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-uncommitted", "feature/uncommitted-work", "")
-	inst := &instance.Instance{Title: "Uncommitted work session"}
+	inst := instance.NewWithData(fields.Data{Title: "Uncommitted work session"})
 	inst.SetGitWorktree(wt)
 
 	const draftedBody = "## Summary\n\nDrafted from the working-tree diff."
@@ -270,7 +272,7 @@ func TestDraftPullRequest_should_UseFallbackBody_When_HeadlessPoolNil(t *testing
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "a real commit")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-no-pool", "feature/no-pool", "")
-	inst := &instance.Instance{Title: "No headless pool session"}
+	inst := instance.NewWithData(fields.Data{Title: "No headless pool session"})
 	inst.SetGitWorktree(wt)
 
 	// headlessPool is nil — must not panic, must use the fallback body.
@@ -290,7 +292,7 @@ func TestDraftPullRequest_should_UseFallbackBody_When_DiffIsEmpty(t *testing.T) 
 	// No commits, no uncommitted changes — diff is empty.
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-empty-diff", "feature/empty-diff", "")
-	inst := &instance.Instance{Title: "Empty diff session"}
+	inst := instance.NewWithData(fields.Data{Title: "Empty diff session"})
 	inst.SetGitWorktree(wt)
 
 	runner := headless.NewFakeRunner(firstCallJSONPR(t, "s1", "should never be used"))
@@ -320,7 +322,7 @@ func TestDraftPullRequest_should_UseFallbackBody_When_DraftPRDescriptionErrors(t
 	svctest.RunGit(t, dir, "commit", "-q", "-m", "a real commit")
 
 	wt := git.NewGitWorktreeFromStorage(dir, dir, "sess-draft-error", "feature/draft-error", "")
-	inst := &instance.Instance{Title: "Draft error session"}
+	inst := instance.NewWithData(fields.Data{Title: "Draft error session"})
 	inst.SetGitWorktree(wt)
 
 	runner := headless.NewFakeRunner()
@@ -490,7 +492,7 @@ func TestCreatePullRequest_should_CallCreatePRDirectly_NotHeadlessPool(t *testin
 	t.Parallel()
 	mock := &fakePRGitExecutor{}
 	wt := newFakePRWorktree(t, "sess-direct", "feature/direct", mock)
-	inst := &instance.Instance{Title: "Direct PR session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Direct PR session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	runner := headless.NewFakeRunner(firstCallJSONPR(t, "s1", "should never be used"))
@@ -511,7 +513,7 @@ func TestCreatePullRequest_should_PersistAndPublishEvent_When_CreateSucceeds(t *
 	t.Parallel()
 	mock := &fakePRGitExecutor{createOut: "https://github.com/tstapler/stapler-squad/pull/512\n"}
 	wt := newFakePRWorktree(t, "sess-7f3a", "feature/rate-limit-toggle", mock)
-	inst := &instance.Instance{Title: "Add rate limit toggle", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Add rate limit toggle", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	store := &fakePRInstanceStore{}
@@ -561,7 +563,7 @@ func TestCreatePullRequest_should_ReturnPersistedFalse_When_SaveInstancesFails(t
 	t.Parallel()
 	mock := &fakePRGitExecutor{}
 	wt := newFakePRWorktree(t, "sess-persist-fail", "feature/persist-fail", mock)
-	inst := &instance.Instance{Title: "Persist-fail session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Persist-fail session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	store := &fakePRInstanceStore{saveErr: errors.New("db unavailable")}
@@ -581,7 +583,7 @@ func TestCreatePullRequest_should_SurfaceSpecificError_When_GHNotAuthenticated(t
 	t.Parallel()
 	mock := &fakePRGitExecutor{authErr: errors.New("not logged in")}
 	wt := newFakePRWorktree(t, "sess-no-auth", "feature/no-auth", mock)
-	inst := &instance.Instance{Title: "No auth session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "No auth session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(&fakePRInstanceStore{}, nil, nil, nil, findInstanceFunc("sess-no-auth", inst))
@@ -620,7 +622,7 @@ func TestCreatePullRequest_should_SurfaceError_When_CommitFails(t *testing.T) {
 
 	mock := &fakePRGitExecutor{}
 	wt := git.NewGitWorktreeFromStorageWithExecutor(dir, dir, "sess-commit-fail", "feature/commit-fail", "", git.WithCommandRunner(mock))
-	inst := &instance.Instance{Title: "Commit-fail session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Commit-fail session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(&fakePRInstanceStore{}, nil, nil, nil, findInstanceFunc("sess-commit-fail", inst))
@@ -644,7 +646,7 @@ func TestCreatePullRequest_should_SurfaceError_When_PushFails(t *testing.T) {
 	t.Parallel()
 	mock := &fakePRGitExecutor{pushErr: errors.New("non-fast-forward")}
 	wt := newFakePRWorktree(t, "sess-push-fail", "feature/push-fail", mock)
-	inst := &instance.Instance{Title: "Push-fail session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Push-fail session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(&fakePRInstanceStore{}, nil, nil, nil, findInstanceFunc("sess-push-fail", inst))
@@ -667,7 +669,7 @@ func TestCreatePullRequest_should_SetAlreadyExisted_When_SessionHasCachedPRUrl(t
 	t.Parallel()
 	mock := &fakePRGitExecutor{}
 	wt := newFakePRWorktree(t, "sess-cached-pr", "feature/cached-pr", mock)
-	inst := &instance.Instance{Title: "Cached PR session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Cached PR session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 	inst.GitHubPRURL = "https://github.com/tstapler/stapler-squad/pull/999"
 	inst.GitHubPRNumber = 999
@@ -693,7 +695,7 @@ func TestCreatePullRequest_should_RejectConcurrentCall_When_AlreadyInFlight(t *t
 	t.Parallel()
 	mock := &fakePRGitExecutor{}
 	wt := newFakePRWorktree(t, "sess-in-flight", "feature/in-flight", mock)
-	inst := &instance.Instance{Title: "In-flight session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "In-flight session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(&fakePRInstanceStore{}, nil, nil, nil, findInstanceFunc("sess-in-flight", inst))
@@ -726,7 +728,7 @@ func TestCreatePullRequest_should_RejectConcurrentCall_When_RacingRealGoroutines
 		blockFirstCallProceed: make(chan struct{}),
 	}
 	wt := newFakePRWorktree(t, "sess-real-race", "feature/real-race", mock)
-	inst := &instance.Instance{Title: "Real race session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Real race session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(&fakePRInstanceStore{}, events.NewEventBus(1), nil, nil, findInstanceFunc("sess-real-race", inst))
@@ -776,7 +778,7 @@ func TestCreatePullRequest_should_ReturnInternalError_When_PRNumberIsZero(t *tes
 	t.Parallel()
 	mock := &fakePRGitExecutor{createOut: "https://github.com/tstapler/stapler-squad/pull/not-a-number\n"}
 	wt := newFakePRWorktree(t, "sess-zero-number", "feature/zero-number", mock)
-	inst := &instance.Instance{Title: "Zero PR number session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Zero PR number session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	svc := NewPRCreationService(&fakePRInstanceStore{}, nil, nil, nil, findInstanceFunc("sess-zero-number", inst))
@@ -793,7 +795,7 @@ func TestCreatePullRequest_should_CallRecordPRCreatedOutOfBand_When_BacklogListe
 	t.Parallel()
 	mock := &fakePRGitExecutor{}
 	wt := newFakePRWorktree(t, "sess-backlog-linked", "feature/backlog-linked", mock)
-	inst := &instance.Instance{Title: "Backlog-linked session", UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{Title: "Backlog-linked session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
 
 	backlogStorage := svctest.CreateTestStorage(t)

@@ -10,8 +10,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // forkResumeID returns the resume conversation UUID stored in the forked instance (if any).
@@ -41,10 +43,10 @@ func TestForkFromCheckpoint_ConvUUID_SetAsResumeId(t *testing.T) {
 	configDir := t.TempDir()
 
 	// Create source instance.
-	srcInst := &instance.Instance{
+	srcInst := instance.NewWithData(fields.Data{
 		Title: "src-session",
 		Path:  t.TempDir(),
-	}
+	})
 	srcInst.MarkStarted()
 	// Point HistoryFilePath at a real file with content.
 	historyDir := t.TempDir()
@@ -74,10 +76,10 @@ func TestForkFromCheckpoint_ConvUUID_SetAsResumeId(t *testing.T) {
 func TestForkFromCheckpoint_NoConvUUID_EmptyResumeId(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
-	srcInst := &instance.Instance{
+	srcInst := instance.NewWithData(fields.Data{
 		Title: "src-session",
 		Path:  t.TempDir(),
-	}
+	})
 	srcInst.MarkStarted()
 	// claudeSession is nil — no UUID available.
 
@@ -103,11 +105,11 @@ func TestForkFromCheckpoint_ForkedFileHasCorrectContent(t *testing.T) {
 	historyFile := filepath.Join(historyDir, "conv-real.jsonl")
 	writeParsableClaudeTurns(t, historyFile, 10)
 
-	srcInst := (&instance.Instance{
+	srcInst := (instance.NewWithData(fields.Data{
 		Title:           "src-session",
 		Path:            t.TempDir(),
 		HistoryFilePath: historyFile,
-	}).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "conv-real"})
+	})).WithClaudeSessionForTest(&domain.ClaudeSessionData{ConversationUUID: "conv-real"})
 	srcInst.MarkStarted()
 
 	// Checkpoint after 6 turns.

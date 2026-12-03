@@ -8,16 +8,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 func TestForkFromCheckpoint_NoGitSHA_Succeeds(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
-	srcInst := &Instance{
+	srcInst := NewWithData(fields.Data{
 		Title: "src-session",
 		Path:  t.TempDir(),
-	}
-	srcInst.started.Store(true)
+	})
+	srcInst.started().Store(true)
 
 	cp, err := srcInst.CreateCheckpoint("snap", 0)
 	require.NoError(t, err)
@@ -34,11 +36,11 @@ func TestForkFromCheckpoint_NoGitSHA_Succeeds(t *testing.T) {
 func TestForkFromCheckpoint_ForkedFromIDSet(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
-	srcInst := &Instance{
+	srcInst := NewWithData(fields.Data{
 		Title: "src-session",
 		Path:  t.TempDir(),
-	}
-	srcInst.started.Store(true)
+	})
+	srcInst.started().Store(true)
 
 	cp, err := srcInst.CreateCheckpoint("snap", 0)
 	require.NoError(t, err)
@@ -52,8 +54,8 @@ func TestForkFromCheckpoint_ForkedFromIDSet(t *testing.T) {
 func TestForkFromCheckpoint_UnknownCheckpointID_ReturnsError(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
-	srcInst := &Instance{Title: "src-session", Path: t.TempDir()}
-	srcInst.started.Store(true)
+	srcInst := NewWithData(fields.Data{Title: "src-session", Path: t.TempDir()})
+	srcInst.started().Store(true)
 
 	_, err := srcInst.ForkFromCheckpoint("nonexistent-id", "fork-session", configDir)
 
@@ -64,8 +66,8 @@ func TestForkFromCheckpoint_UnknownCheckpointID_ReturnsError(t *testing.T) {
 func TestForkFromCheckpoint_EmptyNewTitle_ReturnsError(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
-	srcInst := &Instance{Title: "src-session", Path: t.TempDir()}
-	srcInst.started.Store(true)
+	srcInst := NewWithData(fields.Data{Title: "src-session", Path: t.TempDir()})
+	srcInst.started().Store(true)
 	cp, err := srcInst.CreateCheckpoint("snap", 0)
 	require.NoError(t, err)
 
@@ -101,12 +103,12 @@ func TestForkFromCheckpoint_ConvLineCount_AccurateForLargeLines(t *testing.T) {
 	}
 	f.Close()
 
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:           "large-line-session",
 		Path:            t.TempDir(),
 		HistoryFilePath: historyFile,
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	cp, err := inst.CreateCheckpoint("snap", 0)
 	require.NoError(t, err)

@@ -15,12 +15,14 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func wedgeTarget(t *testing.T, uuid string) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{Title: "review:" + uuid, UUID: uuid, Hidden: true}
-	inst.SetLeaseFlag(&instance.LeaseFlag{})
+	inst := instance.NewWithData(fields.Data{Title: "review:" + uuid, UUID: uuid, Hidden: true})
+	inst.SetLeaseFlag(&writelease.LeaseFlag{})
 	return inst
 }
 
@@ -39,15 +41,15 @@ func TestWedgedLease_ShouldRaiseExactlyOneTrayWarningPerEpisodeNotPushedAndDeliv
 	})
 	warning := int32(sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING)
 
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 	t0 := time.Now()
 	scan := func(now time.Time) int {
 		return autonomysvc.ScanLeaseWedges(now, only(inst), e.svc.leaseWedgePorts())
 	}
 
-	assert.Zero(t, scan(t0.Add(instance.LeaseWedgeWarnAfter-time.Second)), "not wedged yet")
-	assert.Equal(t, 1, scan(t0.Add(instance.LeaseWedgeWarnAfter+time.Second)))
+	assert.Zero(t, scan(t0.Add(writelease.LeaseWedgeWarnAfter-time.Second)), "not wedged yet")
+	assert.Equal(t, 1, scan(t0.Add(writelease.LeaseWedgeWarnAfter+time.Second)))
 	assert.Zero(t, scan(t0.Add(5*time.Minute)), "the same episode never raises a second one")
 
 	got := notificationsOf(e.collect(t), warning)
@@ -65,10 +67,10 @@ func TestWedgedLease_ShouldRaiseExactlyOneTrayWarningPerEpisodeNotPushedAndDeliv
 
 	// A second episode (a new acquisition) raises a second warning.
 	lease.Release()
-	lease2, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	lease2, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	require.True(t, ok)
 	t1 := time.Now()
-	assert.Equal(t, 1, scan(t1.Add(instance.LeaseWedgeWarnAfter+time.Second)))
+	assert.Equal(t, 1, scan(t1.Add(writelease.LeaseWedgeWarnAfter+time.Second)))
 	assert.Len(t, notificationsOf(e.collect(t), warning), 1)
 	lease2.Release()
 }
@@ -78,7 +80,7 @@ func TestWedgedLease_ShouldRaiseExactlyOneTrayWarningPerEpisodeNotPushedAndDeliv
 func TestLeaseWedgeWatcher_ShouldRaiseThroughTheHubPorts_When_ATickArrives(t *testing.T) {
 	e := newCrashEnv(t, false)
 	inst := wedgeTarget(t, "uuid-wedge-watch")
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterReply)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterReply)
 	require.True(t, ok)
 	defer lease.Release()
 
@@ -89,7 +91,7 @@ func TestLeaseWedgeWatcher_ShouldRaiseThroughTheHubPorts_When_ATickArrives(t *te
 	e.svc.StartLeaseWedgeWatcher(ctx, tick, &wg)
 
 	select {
-	case tick <- time.Now().Add(instance.LeaseWedgeWarnAfter + time.Second):
+	case tick <- time.Now().Add(writelease.LeaseWedgeWarnAfter + time.Second):
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watcher never took the tick")
 	}

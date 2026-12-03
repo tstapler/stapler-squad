@@ -17,9 +17,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
@@ -27,9 +30,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
-	"github.com/tstapler/stapler-squad/session/scrollback"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -161,12 +167,12 @@ type fakeGitHubResolver struct {
 	err       error
 }
 
-func (f *fakeGitHubResolver) resolve(input string) (string, *instance.GitHubRef, error) {
+func (f *fakeGitHubResolver) resolve(input string) (string, *repopath.GitHubRef, error) {
 	f.calls = append(f.calls, input)
 	if f.err != nil {
 		return "", nil, f.err
 	}
-	return f.localPath, &instance.GitHubRef{}, nil
+	return f.localPath, &repopath.GitHubRef{}, nil
 }
 
 // mockSessionCreator records CreateDirectorySession calls for inspection.
@@ -205,7 +211,7 @@ type mockSessionSteerer struct {
 	notReady map[string]bool
 	// guardedOutcome overrides SteerSessionGuarded's result for a uuid (no
 	// write is recorded). Absent uuids delegate to recordSteer.
-	guardedOutcome map[string]services.SteerOutcome
+	guardedOutcome map[string]access.SteerOutcome
 	guardedSigs    []string
 	// hidden marks uuids whose IsHiddenSession must return true.
 	hidden map[string]bool
@@ -249,7 +255,7 @@ func (m *mockSessionSteerer) SteerActiveSession(ctx context.Context, uuid, messa
 	return m.recordSteer(ctx, uuid, message)
 }
 
-func (m *mockSessionSteerer) SteerSessionGuarded(ctx context.Context, uuid, sig, message string) (services.SteerOutcome, error) {
+func (m *mockSessionSteerer) SteerSessionGuarded(ctx context.Context, uuid, sig, message string) (access.SteerOutcome, error) {
 	m.mu.Lock()
 	m.guardedSigs = append(m.guardedSigs, sig)
 	override, ok := m.guardedOutcome[uuid]
@@ -258,9 +264,9 @@ func (m *mockSessionSteerer) SteerSessionGuarded(ctx context.Context, uuid, sig,
 		return override, nil
 	}
 	if err := m.recordSteer(ctx, uuid, message); err != nil {
-		return services.SteerFailed, err
+		return access.SteerFailed, err
 	}
-	return services.SteerDelivered, nil
+	return access.SteerDelivered, nil
 }
 
 // calls returns a snapshot copy of steerCalls, safe to read concurrently with
@@ -312,7 +318,7 @@ type mockCreateCall struct {
 	programOverride string
 }
 
-func (m *mockSessionCreator) CreateDirectorySession(_ context.Context, path string, opts services.SessionSpawnOptions) (*instance.Instance, error) {
+func (m *mockSessionCreator) CreateDirectorySession(_ context.Context, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error) {
 	title, prompt, tags, oneShot, programOverride := opts.Title, opts.Prompt, opts.Tags, opts.OneShot, opts.ProgramOverride
 	_, contextErr := os.Stat(filepath.Join(path, ".backlog-context.md"))
 	_, slashErr := os.Stat(filepath.Join(path, ".claude", "commands", "backlog", "status.md"))
@@ -341,7 +347,7 @@ func (m *mockSessionCreator) CreateDirectorySession(_ context.Context, path stri
 	if program == "" {
 		program = "claude"
 	}
-	inst := &instance.Instance{Title: title, Path: path, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))}
+	inst := instance.NewWithData(fields.Data{Title: title, Path: path, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))})
 	m.calls = append(m.calls, mockCreateCall{
 		title:                       title,
 		path:                        path,
@@ -358,7 +364,7 @@ func (m *mockSessionCreator) CreateDirectorySession(_ context.Context, path stri
 
 // CreateWorktreeSession records the call to the same calls slice as CreateDirectorySession,
 // using worktreePath as the session path (that's where files are written before spawn).
-func (m *mockSessionCreator) CreateWorktreeSession(_ context.Context, _, worktreePath string, opts services.SessionSpawnOptions) (*instance.Instance, error) {
+func (m *mockSessionCreator) CreateWorktreeSession(_ context.Context, _, worktreePath string, opts domain.SessionSpawnOptions) (*instance.Instance, error) {
 	title, prompt, tags, oneShot, programOverride := opts.Title, opts.Prompt, opts.Tags, opts.OneShot, opts.ProgramOverride
 	_, contextErr := os.Stat(filepath.Join(worktreePath, ".backlog-context.md"))
 	_, slashErr := os.Stat(filepath.Join(worktreePath, ".claude", "commands", "backlog", "status.md"))
@@ -381,7 +387,7 @@ func (m *mockSessionCreator) CreateWorktreeSession(_ context.Context, _, worktre
 	if program == "" {
 		program = "claude"
 	}
-	inst := &instance.Instance{Title: title, Path: worktreePath, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))}
+	inst := instance.NewWithData(fields.Data{Title: title, Path: worktreePath, Program: program, UUID: fmt.Sprintf("mock-session-%d", len(m.calls))})
 	m.calls = append(m.calls, mockCreateCall{
 		title:                       title,
 		path:                        worktreePath,
@@ -880,10 +886,10 @@ func TestListBacklogItems_DefaultView_ShowsDoneButHidesArchived(t *testing.T) {
 	assert.Contains(t, archivedTitles, "archived item for default view", "IncludeArchived:true must reveal archived items")
 }
 
-// ─── backlogItemToProto ───────────────────────────────────────────────────────
+// ─── BacklogItemToProto ───────────────────────────────────────────────────────
 
 // TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMode
-// verifies backlogItemToProto maps a non-default PipelineMode onto the proto
+// verifies BacklogItemToProto maps a non-default PipelineMode onto the proto
 // BacklogItem's optional pipeline_mode field (Story 1.4.5).
 func TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMode(t *testing.T) {
 	t.Parallel()
@@ -893,7 +899,7 @@ func TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMod
 		PipelineMode: "quick",
 	}
 
-	p := backlogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
+	p := backlogproto.BacklogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
 
 	require.NotNil(t, p.PipelineMode)
 	assert.Equal(t, "quick", *p.PipelineMode)
@@ -904,7 +910,7 @@ func TestBacklogItemToProto_should_IncludePipelineMode_When_ItemHasNonDefaultMod
 // in detail" gap: BacklogStatusEvent.Note (the human-readable reason for a transition,
 // e.g. "auto-reopened after FAIL verdict") and the BacklogProgressNote history (the
 // implementer's report_progress audit trail) were both durably persisted already but
-// never made it onto the wire — backlogItemToProto must now include both.
+// never made it onto the wire — BacklogItemToProto must now include both.
 func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgressNotesPresent(t *testing.T) {
 	t.Parallel()
 	note := "auto-reopened after FAIL verdict"
@@ -920,7 +926,7 @@ func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgres
 			{ID: "pn-1", CriterionIndex: 0, Note: "implemented the dedent fix", Status: "done"},
 		},
 		// [validation.md Gap 2 / Epic 8.7] proves the OTHER read path — the
-		// eager-load -> BacklogItemData.ActivityNotes -> backlogItemToProto
+		// eager-load -> BacklogItemData.ActivityNotes -> BacklogItemToProto
 		// mapper chain — actually carries ActivityNotes, distinct from
 		// get_backlog_item's rendering (Epic 8.6), which never touches this
 		// mapper at all.
@@ -929,7 +935,7 @@ func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgres
 		},
 	}
 
-	p := backlogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
+	p := backlogproto.BacklogItemToProto(item, workflowengine.NewDefaultWorkflowEngine(), nil)
 
 	require.Len(t, p.StatusEvents, 2)
 	require.NotNil(t, p.StatusEvents[0].Note)
@@ -952,7 +958,7 @@ func TestBacklogItemToProto_should_IncludeAuditTrail_When_StatusEventsAndProgres
 }
 
 // TestBacklogItemToProto_should_PopulateAllowedTransitions_When_ItemIsOnCustomStage
-// is the regression test for the CRITICAL wire-up bug: backlogItemToProto used
+// is the regression test for the CRITICAL wire-up bug: BacklogItemToProto used
 // to compute AllowedTransitions from a hardcoded, package-level
 // DefaultWorkflowEngine (protoWorkflowEngine) instead of the caller's real
 // s.engine, so any item sitting on a CUSTOM stage always got an empty
@@ -1072,12 +1078,12 @@ func TestCheckWorkStageBudget_should_NeverLog_When_ThresholdIsNil(t *testing.T) 
 	assert.Empty(t, buf.String(), "an item with no configured threshold must never log a budget warning")
 }
 
-// ─── backlogItemSummaryToProto ─────────────────────────────────────────────────
+// ─── BacklogItemSummaryToProto ─────────────────────────────────────────────────
 
 // TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyStatus
 // is the regression test for the empty Force-status dropdown bug: ListBacklogItems
-// (backed by backlogItemSummaryToProto) previously omitted AllowedTransitions
-// entirely, unlike GetBacklogItem (backed by backlogItemToProto). AllowedTransitions
+// (backed by BacklogItemSummaryToProto) previously omitted AllowedTransitions
+// entirely, unlike GetBacklogItem (backed by BacklogItemToProto). AllowedTransitions
 // is a pure function of status, so summary and full protos must always agree.
 func TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyStatus(t *testing.T) {
 	statuses := []domain.BacklogStatus{
@@ -1096,10 +1102,10 @@ func TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyS
 		t.Run(string(status), func(t *testing.T) {
 			engine := workflowengine.NewDefaultWorkflowEngine()
 			summary := &backlogdto.BacklogItemSummary{ID: "item-1", Status: status}
-			summaryProto := backlogItemSummaryToProto(summary, engine, nil)
+			summaryProto := backlogproto.BacklogItemSummaryToProto(summary, engine, nil)
 
 			full := &backlogdto.BacklogItemData{ID: "item-1", Status: string(status)}
-			fullProto := backlogItemToProto(full, engine, nil)
+			fullProto := backlogproto.BacklogItemToProto(full, engine, nil)
 
 			assert.Equal(t, fullProto.AllowedTransitions, summaryProto.AllowedTransitions)
 			assert.NotEmpty(t, summaryProto.AllowedTransitions, "status %q should have outbound transitions", status)
@@ -1109,9 +1115,9 @@ func TestBacklogItemSummaryToProto_should_SetAllowedTransitions_When_ItemHasAnyS
 
 // TestBacklogItemSummaryToProto_should_SetPlanGatingFields is the regression
 // test for the board-card "Approve Plan" flip-to-"Trigger Triage" bug:
-// ListBacklogItems (backed by backlogItemSummaryToProto) previously zero-
+// ListBacklogItems (backed by BacklogItemSummaryToProto) previously zero-
 // valued SkipPlanning/PlanApproved/PlanArtifactsPath/PlanRejectionReason
-// entirely, unlike GetBacklogItem (backed by backlogItemToProto). The web
+// entirely, unlike GetBacklogItem (backed by BacklogItemToProto). The web
 // UI's getAvailableActions (itemActions.ts) derives a ready item's primary
 // card action directly from these fields, so any live-update/resync path
 // that happened to route through the summary conversion (e.g. a second
@@ -1131,7 +1137,7 @@ func TestBacklogItemSummaryToProto_should_SetPlanGatingFields(t *testing.T) {
 		PlanRejectionReason: "needs more detail",
 	}
 	engine := workflowengine.NewDefaultWorkflowEngine()
-	summaryProto := backlogItemSummaryToProto(summary, engine, nil)
+	summaryProto := backlogproto.BacklogItemSummaryToProto(summary, engine, nil)
 
 	full := &backlogdto.BacklogItemData{
 		ID:                  "item-1",
@@ -1141,7 +1147,7 @@ func TestBacklogItemSummaryToProto_should_SetPlanGatingFields(t *testing.T) {
 		PlanArtifactsPath:   "/repo/.stapler-squad/plans/item-1",
 		PlanRejectionReason: "needs more detail",
 	}
-	fullProto := backlogItemToProto(full, engine, nil)
+	fullProto := backlogproto.BacklogItemToProto(full, engine, nil)
 
 	assert.Equal(t, fullProto.SkipPlanning, summaryProto.SkipPlanning)
 	assert.Equal(t, fullProto.PlanApproved, summaryProto.PlanApproved)
@@ -1594,7 +1600,7 @@ func TestBacklogFullLifecycle_TriageApprovalSpawn_CarriesRealPromptContent(t *te
 
 	// 2. Trigger real triage. TriggerTriage returns immediately; the parse +
 	// persist + idea→ready transition happens in a goroutine (see
-	// backlog_service.go TriggerTriage), so wait for testTriageCompleteHook
+	// backlog_service.go TriggerTriage), so wait for the triage-complete hook
 	// rather than polling GetBacklogItem's status — the goroutine performs
 	// trailing storage writes (UpdateItemSessionEnded, triageInFlight.Delete,
 	// optional auto-spawn) after flipping status to "ready", so polling
@@ -1604,7 +1610,7 @@ func TestBacklogFullLifecycle_TriageApprovalSpawn_CarriesRealPromptContent(t *te
 	// unmigrated TriggerTriage test can fire this shared hook after this
 	// test registers its closure, delivering a false completion signal.
 	triageDone := make(chan string, 1)
-	setTestTriageCompleteHook(func(id string) {
+	svc.SetTriageCompleteHook(func(id string) {
 		if id != itemID {
 			return
 		}
@@ -1613,7 +1619,7 @@ func TestBacklogFullLifecycle_TriageApprovalSpawn_CarriesRealPromptContent(t *te
 		default:
 		}
 	})
-	t.Cleanup(func() { setTestTriageCompleteHook(nil) })
+	t.Cleanup(func() { svc.SetTriageCompleteHook(nil) })
 
 	_, err = svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: itemID}))
 	require.NoError(t, err)
@@ -1805,7 +1811,7 @@ func TestSpawnSessionFromItem_Reopen_SetsBacklogCategory(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, creator.calls, 1)
-	assert.Contains(t, creator.calls[0].tags, instance.TagBacklogRevision,
+	assert.Contains(t, creator.calls[0].tags, tagging.TagBacklogRevision,
 		"reopen spawn should carry the revision tag")
 	assert.Equal(t, instance.CategoryBacklog, creator.calls[0].inst.Category,
 		"backlog revision-reopen session should have Category == Backlog")
@@ -2814,7 +2820,7 @@ func TestAttachSessionToItem_WritesContextFileWithPlanArtifactsAndPriorSessions(
 	// AttachSessionToItem's storage.LoadInstances() lookup.
 	sessionDir := t.TempDir()
 	const attachUUID = "attach-session-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "attach-target",
 		UUID:  attachUUID,
 		Path:  sessionDir,
@@ -2827,7 +2833,7 @@ func TestAttachSessionToItem_WritesContextFileWithPlanArtifactsAndPriorSessions(
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	_, err = svc.AttachSessionToItem(t.Context(), connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
 		ItemId:      itemID,
@@ -2880,7 +2886,7 @@ func TestAttachSessionToItem_RejectsWhenSessionPathIsItemSharedRepoCheckout(t *t
 	// The hazard: a session whose Path IS the item's own RepoPath, not a
 	// dedicated worktree or directory.
 	const attachUUID = "shared-checkout-session-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     "shared-checkout-session",
 		UUID:      attachUUID,
 		Path:      repoPath,
@@ -2888,7 +2894,7 @@ func TestAttachSessionToItem_RejectsWhenSessionPathIsItemSharedRepoCheckout(t *t
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	_, err = svc.AttachSessionToItem(t.Context(), connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
 		ItemId:      itemID,
@@ -2977,10 +2983,11 @@ func TestTriggerTriage_SlowLLMCallDoesNotExpireCleanupContext(t *testing.T) {
 // timeout context built from triageCleanupTimeout in the triage goroutine would bypass it.
 func TestTriggerTriage_PersistenceContextsComeOnlyFromTheFactory(t *testing.T) {
 	t.Parallel()
-	src, err := os.ReadFile("backlog_service_trigger_triage.go")
+	src, err := os.ReadFile(filepath.Join("triage", "trigger_triage.go"))
 	require.NoError(t, err)
-	assert.NotContains(t, string(src), "s.triageCleanupTimeout",
-		"create post-LLM persistence contexts with s.newTriageCleanupContext() so the ordering test can see them")
+	require.Contains(t, string(src), "h.newTriageCleanupContext()", "the triage goroutine is no longer in this file")
+	assert.NotContains(t, string(src), "triageCleanupTimeout",
+		"create post-LLM persistence contexts with h.newTriageCleanupContext() so the ordering test can see them")
 }
 
 // ─── TriggerReReview ──────────────────────────────────────────────────────
@@ -3345,7 +3352,7 @@ func TestTriggerReReview_EmptyDiff_UsesWorkDirAndCodebaseAccessPrompt(t *testing
 	call := pool.firstCall()
 	assert.Equal(t, repoDir, call.workDir, "empty-diff re-review must be granted WorkDir access to the codebase")
 	assert.Equal(t, headless.CodebaseReadAllowedTools, call.allowedTools)
-	assert.Equal(t, instance.PermissionModeBypassPermissions, call.permissionMode)
+	assert.Equal(t, launch.PermissionModeBypassPermissions, call.permissionMode)
 	assert.Equal(t, headless.HeadlessReviewSystemPromptWithCodebaseAccess(), call.systemPrompt)
 
 	outcome, err := storage.GetMostRecentReviewVerdictForItem(t.Context(), itemID)
@@ -3682,7 +3689,7 @@ func TestTriggerReReview_CapabilitySelfCheckFails_RecordsUnverifiableWithoutAtte
 // TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot verifies that
 // a Note written via report_progress onto the live item's AcceptanceCriteria after
 // the work session's AcSnapshot was captured at spawn time is merged into the
-// snapshot returned by resolveACSnapshot, so TriggerReReview doesn't hand the
+// snapshot returned by ResolveACSnapshot, so TriggerReReview doesn't hand the
 // reviewer a stale, note-less AC list.
 func TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot(t *testing.T) {
 	t.Parallel()
@@ -3691,7 +3698,7 @@ func TestResolveACSnapshot_MergesLiveNoteIntoStaleWorkSessionSnapshot(t *testing
 
 	workSession := &backlogdto.ItemSessionSummary{AcSnapshot: staleSnapshot}
 
-	result := resolveACSnapshot(workSession, liveAC)
+	result := backlogkernel.ResolveACSnapshot(workSession, liveAC)
 
 	require.Len(t, result, 1)
 	assert.Equal(t, "finished via report_progress", result[0].Note)
@@ -3704,14 +3711,14 @@ func TestResolveACSnapshot_NoWorkSession_ReturnsLiveAC(t *testing.T) {
 	t.Parallel()
 	liveAC := domain.AcCriteriaJSON(`[{"index":0,"text":"Do the thing","status":"done","note":"live note"}]`)
 
-	result := resolveACSnapshot(nil, liveAC)
+	result := backlogkernel.ResolveACSnapshot(nil, liveAC)
 
 	require.Len(t, result, 1)
 	assert.Equal(t, "live note", result[0].Note)
 	assert.Equal(t, domain.AcStatusDone, result[0].Status)
 }
 
-// ─── T-11: Auto-triage, double-trigger guard, itemSessionToProto ─────────────
+// ─── T-11: Auto-triage, double-trigger guard, ItemSessionToProto ─────────────
 
 // TestCreateBacklogItem_SkipsTriageWhenSkipTriageTrue: skip_triage=true → triage_triggered=false,
 // no CreateDirectorySession call.
@@ -3816,7 +3823,7 @@ func TestItemSessionToProto_MapsTriageResult(t *testing.T) {
 	require.NoError(t, loadErr)
 	require.Len(t, sessions, 1)
 
-	proto := itemSessionToProto(sessions[0], nil)
+	proto := backlogproto.ItemSessionToProto(sessions[0], nil)
 	require.NotNil(t, proto.TriageResult, "TriageResult should be populated")
 	assert.Equal(t, "looks good", proto.TriageResult.Summary)
 	require.Len(t, proto.TriageResult.Suggestions, 1)
@@ -3854,7 +3861,7 @@ func TestItemSessionToProto_HandlesInvalidTriageResultJSON(t *testing.T) {
 	require.NotPanics(t, func() {
 		sessions, _ := storage.ListItemSessions(t.Context(), item.ID)
 		if len(sessions) > 0 {
-			proto := itemSessionToProto(sessions[0], nil)
+			proto := backlogproto.ItemSessionToProto(sessions[0], nil)
 			// TriageResult should be nil because JSON was invalid.
 			assert.Nil(t, proto.TriageResult)
 		}
@@ -3864,11 +3871,11 @@ func TestItemSessionToProto_HandlesInvalidTriageResultJSON(t *testing.T) {
 // errSessionCreator always returns an error from CreateDirectorySession and CreateWorktreeSession.
 type errSessionCreator struct{ err error }
 
-func (e *errSessionCreator) CreateDirectorySession(_ context.Context, _ string, _ services.SessionSpawnOptions) (*instance.Instance, error) {
+func (e *errSessionCreator) CreateDirectorySession(_ context.Context, _ string, _ domain.SessionSpawnOptions) (*instance.Instance, error) {
 	return nil, e.err
 }
 
-func (e *errSessionCreator) CreateWorktreeSession(_ context.Context, _, _ string, _ services.SessionSpawnOptions) (*instance.Instance, error) {
+func (e *errSessionCreator) CreateWorktreeSession(_ context.Context, _, _ string, _ domain.SessionSpawnOptions) (*instance.Instance, error) {
 	return nil, e.err
 }
 
@@ -3964,7 +3971,7 @@ func TestTriggerTriage_Success(t *testing.T) {
 // the conversation-UUID-stamping feature: TriggerTriage wires
 // headless.CallOptions.OnConversationID to capture the transcript UUID and
 // persists it via UpdateItemSessionConversationUUID
-// (backlog_service_trigger_triage.go:501,531-535). Without fakeHeadlessPool
+// (triage/trigger_triage.go). Without fakeHeadlessPool
 // actually invoking OnConversationID, that persistence branch never runs
 // under test.
 func TestTriggerTriage_Success_PersistsConversationUUID(t *testing.T) {
@@ -4036,7 +4043,7 @@ func TestTriggerTriage_RunsInIsolatedWorktree_When_RepoPathIsARealGitRepo(t *tes
 	// full-suite load). Poll for the trailing EndedAt write instead (same
 	// ordering rationale as TestTriggerTriage_Success): that write lands after
 	// the worktree commit/retitle step, so seeing it confirms those file writes
-	// are done. Not testTriageCompleteHook — this test's t.Parallel() would race
+	// are done. Not the triage-complete hook — this test's t.Parallel() would race
 	// that single shared hook against sibling tests' own registrations.
 	wait.RequireEventually(t, func() bool {
 		sessions, listErr := storage.ListItemSessions(t.Context(), item.ID)
@@ -4135,7 +4142,7 @@ func TestTriggerTriage_CommitsSDDArtifactsInWorktree_AndUpdatesPlanArtifactsPath
 	// unmigrated TriggerTriage test can fire this shared hook after this
 	// test registers its closure, delivering a false completion signal.
 	triageDone := make(chan string, 1)
-	setTestTriageCompleteHook(func(id string) {
+	svc.SetTriageCompleteHook(func(id string) {
 		if id != item.ID {
 			return
 		}
@@ -4144,7 +4151,7 @@ func TestTriggerTriage_CommitsSDDArtifactsInWorktree_AndUpdatesPlanArtifactsPath
 		default:
 		}
 	})
-	t.Cleanup(func() { setTestTriageCompleteHook(nil) })
+	t.Cleanup(func() { svc.SetTriageCompleteHook(nil) })
 
 	_, trigErr := svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{
 		ItemId: item.ID,
@@ -4260,7 +4267,7 @@ func TestBacklogFullLifecycle_SDDTriageWorktreeIsReusedBySpawnedWorkSession(t *t
 	// createTestStorage's t.Cleanup(repo.Close()) — while that trailing write
 	// was still in flight, intermittently corrupting the test's own SQLite
 	// handle ("failed to insert into database" style errors) rather than
-	// merely timing out. testTriageCompleteHook (backlog_service_triage.go)
+	// merely timing out. SetTriageCompleteHook (triage/handlers.go)
 	// closes the race by signaling true goroutine completion, not a proxy field.
 	//
 	// Second root cause, found via a 20x -count run (6/20 failures): the
@@ -4281,7 +4288,7 @@ func TestBacklogFullLifecycle_SDDTriageWorktreeIsReusedBySpawnedWorkSession(t *t
 	// unmigrated TriggerTriage test can fire this shared hook after this
 	// test registers its closure, delivering a false completion signal.
 	triageDone := make(chan string, 1)
-	setTestTriageCompleteHook(func(id string) {
+	svc.SetTriageCompleteHook(func(id string) {
 		if id != itemID {
 			return
 		}
@@ -4290,7 +4297,7 @@ func TestBacklogFullLifecycle_SDDTriageWorktreeIsReusedBySpawnedWorkSession(t *t
 		default:
 		}
 	})
-	t.Cleanup(func() { setTestTriageCompleteHook(nil) })
+	t.Cleanup(func() { svc.SetTriageCompleteHook(nil) })
 
 	_, err = svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: itemID}))
 	require.NoError(t, err)
@@ -4905,11 +4912,13 @@ func TestTriggerTriage_OrphanedHeadlessSession(t *testing.T) {
 // auto-respawned triage call, producing a real "concurrent modification detected"
 // error when the older call finally finished and tried to also transition idea->ready.
 // A headless triage session must now be treated as live exactly when this process's
-// own triageInFlight record says so.
+// own triageInFlight record (read through IsTriageLive) says so.
 func TestTriggerTriage_AlreadyExists_LiveHeadlessSession(t *testing.T) {
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
-	pool := &fakeHeadlessPool{response: validTriageJSON()}
+	entered, finished := make(chan struct{}), make(chan struct{})
+	// The delay outlasts the test, so the first call is genuinely in flight until Shutdown cancels it.
+	pool := &fakeHeadlessPool{response: validTriageJSON(), delay: time.Hour, onEnter: func() { close(entered) }}
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	svc.SetHeadlessPool(pool)
 
@@ -4920,23 +4929,28 @@ func TestTriggerTriage_AlreadyExists_LiveHeadlessSession(t *testing.T) {
 		RepoPath: t.TempDir(),
 	})
 	require.NoError(t, err)
-
-	// Open headless triage session, exactly like the genuinely-still-running case:
-	// no EndedAt, headless-prefixed UUID.
-	_, isErr := storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{
-		ItemID:      item.ID,
-		SessionUUID: "headless-triage-11111111-live-0000-000000000000",
-		SessionRole: string(instance.SessionRoleTriage),
+	svc.SetTriageCompleteHook(func(string) { close(finished) })
+	t.Cleanup(func() {
+		svc.Shutdown()
+		select {
+		case <-finished:
+		case <-time.After(30 * time.Second):
+			t.Error("the triage goroutine did not finish after Shutdown")
+		}
 	})
-	require.NoError(t, isErr)
 
-	// Simulate the goroutine actually still running this call, the way TriggerTriage
-	// itself would have set it before launching that goroutine.
-	svc.triageInFlight.Store(item.ID, struct{}{})
+	trigger := func() error {
+		_, trigErr := svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: item.ID}))
+		return trigErr
+	}
+	require.NoError(t, trigger())
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first triage call never reached the pool")
+	}
 
-	_, trigErr := svc.TriggerTriage(t.Context(), connect.NewRequest(&sessionv1.TriggerTriageRequest{
-		ItemId: item.ID,
-	}))
+	trigErr := trigger()
 	require.Error(t, trigErr, "a live headless triage call must block re-trigger instead of being silently tombstoned and duplicated")
 	var connErr *connect.Error
 	require.ErrorAs(t, trigErr, &connErr)
@@ -5216,45 +5230,6 @@ func TestGetSyncHistory_SetsTruncatedWhenHistoryExceedsCap(t *testing.T) {
 	assert.True(t, resp.Msg.Truncated)
 }
 
-// TestBacklogService_ScrollbackManager_ConcurrentSetAndGet_NoRace is a regression test
-// for a real data race: BacklogService.scrollbackManager used to be a bare, unguarded
-// field, set via SetScrollbackManager and read directly by TriggerReReview. In
-// production, server/dependencies.go wires SetScrollbackManager well after the HTTP
-// server can already be serving TriggerReReview RPCs (the server starts controllers
-// and begins accepting requests before all dependency wiring, including
-// SetScrollbackManager, completes), so the field is genuinely read and written
-// concurrently. This test concurrently calls SetScrollbackManager and the internal
-// getScrollbackManager (the same accessor TriggerReReview now uses) many times; run
-// with `go test -race`, it fails on the pre-fix bare field and passes once the field
-// is guarded by scrollbackMu.
-func TestBacklogService_ScrollbackManager_ConcurrentSetAndGet_NoRace(t *testing.T) {
-	t.Parallel()
-	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-
-	sm1 := scrollback.NewScrollbackManager(scrollback.DefaultScrollbackConfig())
-	sm2 := scrollback.NewScrollbackManager(scrollback.DefaultScrollbackConfig())
-
-	var wg sync.WaitGroup
-	const n = 100
-	for i := 0; i < n; i++ {
-		wg.Add(2)
-		go func(i int) {
-			defer wg.Done()
-			if i%2 == 0 {
-				svc.SetScrollbackManager(sm1)
-			} else {
-				svc.SetScrollbackManager(sm2)
-			}
-		}(i)
-		go func() {
-			defer wg.Done()
-			_ = svc.getScrollbackManager()
-		}()
-	}
-	wg.Wait()
-}
-
 // ─── Epic 0.5: per-source sync-direction settings (ForwardSyncEnabled,
 // BackwardSyncEnabled, ForwardSyncCloseLabel) ──────────────────────────────
 
@@ -5383,90 +5358,3 @@ func TestUpdateItemSource_ReturnsErrorForUnknownSourceId(t *testing.T) {
 }
 
 // ─── resolveHeadlessCaller (Story 2.3.1) ───────────────────────────────────
-
-// fakeAvailabilityCaller is a headless.PoolClient stub that also implements
-// availabilityChecker, for exercising resolveHeadlessCaller's call-time
-// re-probe branch independently of the real GeminiCaller.
-type fakeAvailabilityCaller struct {
-	available bool
-}
-
-func (f *fakeAvailabilityCaller) CallBlocking(_ context.Context, _ headless.FeatureKey, _, _ string, _ headless.CallOptions, _ headless.CostSink) (string, error) {
-	return "", nil
-}
-
-func (f *fakeAvailabilityCaller) Available() bool {
-	return f.available
-}
-
-func TestResolveHeadlessCaller_should_ReturnClaudePool_When_ProgramIsEmptyOrClaude(t *testing.T) {
-	t.Parallel()
-	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-	claudePool := &fakeHeadlessPool{}
-	svc.SetHeadlessPool(claudePool)
-
-	for _, program := range []string{"", "claude"} {
-		caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller(program, "item-1", "triage")
-		assert.Same(t, headless.PoolClient(claudePool), caller, "program %q must resolve to the claude pool directly, no map lookup", program)
-		assert.Empty(t, configuredProgram)
-		assert.Empty(t, fallbackReason)
-	}
-}
-
-func TestResolveHeadlessCaller_should_ReturnRegisteredCaller_When_ProgramIsKnownAndAvailable(t *testing.T) {
-	t.Parallel()
-	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-	claudePool := &fakeHeadlessPool{}
-	svc.SetHeadlessPool(claudePool)
-	gemini := &fakeAvailabilityCaller{available: true}
-	svc.headlessCallers["gemini"] = gemini
-
-	caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller("gemini", "item-1", "triage")
-	assert.Same(t, headless.PoolClient(gemini), caller)
-	assert.Empty(t, configuredProgram, "no fallback occurred, so configuredProgram must be empty")
-	assert.Empty(t, fallbackReason)
-}
-
-func TestResolveHeadlessCaller_should_FallBackToClaudeWithUnsupportedReason_When_ProgramIsUnknown(t *testing.T) {
-	// Deliberately not t.Parallel() — see captureLogs' doc comment: a parallel
-	// sibling logging during this window would write into this test's buffer.
-	buf := svctest.CaptureLogs(t)
-	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-	claudePool := &fakeHeadlessPool{}
-	svc.SetHeadlessPool(claudePool)
-	// Gemini deliberately not wired — models the pre-Epic-3.1 state, or any
-	// other program name that was never registered.
-
-	caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller("gemini", "item-1", "triage")
-	assert.Same(t, headless.PoolClient(claudePool), caller)
-	assert.Equal(t, "gemini", configuredProgram)
-	assert.Equal(t, "unsupported_program", fallbackReason)
-	assert.Contains(t, buf.String(), "unsupported headless program")
-	assert.Contains(t, buf.String(), "program=gemini")
-}
-
-// TestResolveHeadlessCaller_should_FallBackToClaudeWithFallbackReason_When_ProgramAvailableAtWireTimeButGoneAtCallTime
-// models Story 2.3.1's Blocker-#3 fix: a program registered at server-startup
-// wiring time can still be gone (uninstalled) by the time a later call
-// actually resolves it, so availability must be re-checked at call time, not
-// only trusted from the map lookup succeeding.
-func TestResolveHeadlessCaller_should_FallBackToClaudeWithFallbackReason_When_ProgramAvailableAtWireTimeButGoneAtCallTime(t *testing.T) {
-	// Deliberately not t.Parallel() — see captureLogs' doc comment: a parallel
-	// sibling logging during this window would write into this test's buffer.
-	buf := svctest.CaptureLogs(t)
-	storage := svctest.CreateTestStorage(t)
-	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-	claudePool := &fakeHeadlessPool{}
-	svc.SetHeadlessPool(claudePool)
-	gemini := &fakeAvailabilityCaller{available: false}
-	svc.headlessCallers["gemini"] = gemini
-
-	caller, configuredProgram, fallbackReason := svc.resolveHeadlessCaller("gemini", "item-1", "triage")
-	assert.Same(t, headless.PoolClient(claudePool), caller)
-	assert.Equal(t, "gemini", configuredProgram)
-	assert.Equal(t, "gemini_unavailable", fallbackReason, "distinct from the unknown-program case's unsupported_program reason")
-	assert.Contains(t, buf.String(), "headless program unavailable")
-}

@@ -7,6 +7,7 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // rulesHandlers implements auto-approval-rule-management MCP tools. Rules
@@ -138,7 +139,7 @@ func stringArrayArg(args map[string]any, key string) []string {
 }
 
 type ListApprovalRulesResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Rules []ApprovalRuleResult `json:"rules"`
 }
 
@@ -153,11 +154,11 @@ func (h *rulesHandlers) listApprovalRules(ctx context.Context, req mcpgo.CallToo
 	for _, r := range resp.Msg.GetRules() {
 		out = append(out, ruleToResult(r))
 	}
-	return okResult(ListApprovalRulesResult{MCPResult: MCPResult{Success: true}, Rules: out}), nil
+	return mcpkit.OkResult(ListApprovalRulesResult{MCPResult: mcpkit.MCPResult{Success: true}, Rules: out}), nil
 }
 
 type UpsertApprovalRuleResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	Rule    ApprovalRuleResult `json:"rule"`
 	Created bool               `json:"created"`
 }
@@ -166,7 +167,7 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 	args := req.GetArguments()
 	name, _ := args["name"].(string)
 	if name == "" {
-		return errResult(ErrInvalidArgument, "name is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "name is required", ""), nil
 	}
 	decision, _ := args["decision"].(string)
 	if decision == "" {
@@ -208,8 +209,8 @@ func (h *rulesHandlers) upsertApprovalRule(ctx context.Context, req mcpgo.CallTo
 	if err != nil {
 		return workflowServiceErrResult(err)
 	}
-	return okResult(UpsertApprovalRuleResult{
-		MCPResult: MCPResult{Success: true},
+	return mcpkit.OkResult(UpsertApprovalRuleResult{
+		MCPResult: mcpkit.MCPResult{Success: true},
 		Rule:      ruleToResult(resp.Msg.GetRule()),
 		Created:   resp.Msg.GetCreated(),
 	}), nil
@@ -219,17 +220,17 @@ func (h *rulesHandlers) deleteApprovalRule(ctx context.Context, req mcpgo.CallTo
 	args := req.GetArguments()
 	id, _ := args["id"].(string)
 	if id == "" {
-		return errResult(ErrInvalidArgument, "id is required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "id is required", ""), nil
 	}
 	resp, err := h.svc.DeleteApprovalRule(ctx, connect.NewRequest(&sessionv1.DeleteApprovalRuleRequest{Id: id}))
 	if err != nil {
 		return workflowServiceErrResult(err)
 	}
-	return okResult(MCPResult{Success: resp.Msg.GetSuccess()}), nil
+	return mcpkit.OkResult(mcpkit.MCPResult{Success: resp.Msg.GetSuccess()}), nil
 }
 
 type ReloadClaudeSettingsRulesResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	RuleCount int32  `json:"rule_count"`
 	Message   string `json:"message"`
 }
@@ -239,8 +240,8 @@ func (h *rulesHandlers) reloadClaudeSettingsRules(ctx context.Context, req mcpgo
 	if err != nil {
 		return workflowServiceErrResult(err)
 	}
-	return okResult(ReloadClaudeSettingsRulesResult{
-		MCPResult: MCPResult{Success: resp.Msg.GetSuccess()},
+	return mcpkit.OkResult(ReloadClaudeSettingsRulesResult{
+		MCPResult: mcpkit.MCPResult{Success: resp.Msg.GetSuccess()},
 		RuleCount: resp.Msg.GetRuleCount(),
 		Message:   resp.Msg.GetMessage(),
 	}), nil

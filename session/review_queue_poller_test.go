@@ -13,19 +13,21 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
 // makeAcknowledgedInstance creates a session instance with LastAcknowledged set after LastMeaningfulOutput,
 // simulating a session the user has already dismissed from the review queue.
 func makeAcknowledgedInstance(title string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  title,
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	inst.LastMeaningfulOutput = time.Now().Add(-10 * time.Minute)
 	inst.LastAcknowledged = time.Now().Add(-5 * time.Minute) // acked AFTER output
@@ -305,26 +307,26 @@ func TestReviewQueue_SortsByLastActivity(t *testing.T) {
 // with nil storage (no persistence). Safe to use in unit tests.
 func newSimpleTestPoller() *ReviewQueuePoller {
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	return NewReviewQueuePoller(queue, statusMgr, nil)
 }
 
 // newSimpleTestPollerWithManager creates a ReviewQueuePoller and returns the concrete
 // *InstanceStatusManager so tests can register controllers directly.
-func newSimpleTestPollerWithManager() (*ReviewQueuePoller, *instance.InstanceStatusManager) {
+func newSimpleTestPollerWithManager() (*ReviewQueuePoller, *statusmgr.InstanceStatusManager) {
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	return NewReviewQueuePoller(queue, statusMgr, nil), statusMgr
 }
 
 // newTestPollerInstance creates a minimal started/paused Instance for use in poller tests.
 func newTestPollerInstance(title, uuid string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   title,
 		UUID:    uuid,
 		Status:  domain.Paused,
 		Program: "claude",
-	}
+	})
 	inst.MarkStarted()
 	return inst
 }
@@ -519,7 +521,7 @@ func TestReviewQueuePoller_StartStop(t *testing.T) {
 	t.Parallel()
 	// Use a fast poll interval so the goroutine does minimal work during the test.
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	cfg := DefaultReviewQueuePollerConfig()
 	cfg.PollInterval = 100 * time.Millisecond
 	cfg.ReconcileInterval = 0 // disable reconciliation to avoid tmux calls
@@ -545,7 +547,7 @@ func TestReviewQueuePoller_StartStop(t *testing.T) {
 func TestReviewQueuePoller_Start_Idempotent(t *testing.T) {
 	t.Parallel()
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	cfg := DefaultReviewQueuePollerConfig()
 	cfg.PollInterval = 100 * time.Millisecond
 	cfg.ReconcileInterval = 0
@@ -569,7 +571,7 @@ func TestReviewQueuePoller_Start_Idempotent(t *testing.T) {
 func TestReviewQueuePoller_AcknowledgedSession_RemovedOnNextPoll(t *testing.T) {
 	t.Parallel()
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	poller := NewReviewQueuePollerWithConfig(queue, statusManager, nil, ReviewQueuePollerConfig{
 		StalenessThreshold: 5 * time.Minute,
 		IdleThreshold:      5 * time.Second,
@@ -627,11 +629,11 @@ func TestReviewQueuePoller_SkipIdleSession_StaysSuppressedAcrossPolls(t *testing
 	t.Parallel()
 	poller := newSimpleTestPoller()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "skip-idle-session",
 		UUID:   "uuid-skip-idle",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 
 	// Idle long enough to cross the no-controller basicIdleThreshold (5s), but recent
@@ -661,7 +663,7 @@ func TestReviewQueuePoller_SkipIdleSession_StaysSuppressedAcrossPolls(t *testing
 	}
 
 	// Simulate the user clicking "Skip". The real skip handler
-	// (server/services/review_queue_service.go's AcknowledgeSession) calls exactly this
+	// (server/services/reviewqueuerpc/review_queue_service.go's AcknowledgeSession) calls exactly this
 	// method on the live instance — reuse it rather than reinventing the acknowledgment
 	// mechanism by poking timestamp fields directly.
 	inst.MarkAcknowledged()
@@ -694,11 +696,11 @@ func TestReviewQueuePoller_ControllerSession_NotStarted_WithApproval_AddsToQueue
 	t.Parallel()
 	poller := newSimpleTestPoller()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "controller-session",
 		UUID:   "uuid-ctrl",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 
 	// Wire a controller that is NOT started (ctx == nil → IsStarted() = false).
@@ -737,11 +739,11 @@ func TestReviewQueuePoller_ArchivedSession_ExcludedFromQueue(t *testing.T) {
 	t.Parallel()
 	poller := newSimpleTestPoller()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "archived-session",
 		UUID:   "uuid-archived",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	archivedAt := time.Now().Add(-1 * time.Hour)
 	inst.ArchivedAt = &archivedAt
@@ -779,11 +781,11 @@ func TestReviewQueuePoller_ControllerSession_Started_NeedsApproval_AddsToQueue(t
 	approvalContent := "Yes, allow reading /home/user/file.go\nYes, allow once"
 	ctrl, _ := claudectltest.NewController(approvalContent)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "active-controller-session",
 		UUID:   "uuid-active",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	ctrl.SetSessionNameForTest(inst.Title)
 
@@ -869,10 +871,10 @@ func TestReviewQueuePoller_AcknowledgmentSnooze_ConditionLogic(t *testing.T) {
 // path in checkSession without calling tmux or git. The content cache is pre-warmed
 // so getContent returns immediately without spawning a subprocess.
 func makeStaleInstance(rqp *ReviewQueuePoller, title string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  title,
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	// CreatedAt well in the past → GetTimeSinceLastMeaningfulOutput() > StalenessThreshold
 	inst.CreatedAt = time.Now().Add(-10 * time.Minute)
@@ -894,7 +896,7 @@ func BenchmarkCheckSessionsConcurrent(b *testing.B) {
 	for _, n := range []int{1, 5, 10, 20} {
 		b.Run(fmt.Sprintf("sessions-%d", n), func(b *testing.B) {
 			queue := queuepkg.NewReviewQueue()
-			statusMgr := instance.NewInstanceStatusManager()
+			statusMgr := statusmgr.NewInstanceStatusManager()
 			cfg := DefaultReviewQueuePollerConfig()
 			cfg.StalenessThreshold = 1 * time.Minute // ensure all instances are stale
 			rqp := NewReviewQueuePollerWithConfig(queue, statusMgr, nil, cfg)
@@ -1072,12 +1074,12 @@ func TestReviewQueuePoller_ReconcileSessions_StoppedWithDeadPane_StaysStopped(t 
 		PaneExitCode:     1,
 		PaneExitSignal:   "",
 	}
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:            "dead-pane-session",
 		Status:           domain.Stopped,
 		IsManaged:        true,
 		TmuxServerSocket: "",
-	}
+	})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 	inst.MarkStarted()
 	poller.SetInstances([]*instance.Instance{inst})
@@ -1107,12 +1109,12 @@ func TestReviewQueuePoller_ReconcileSessions_StoppedWithLivePane_RevivesToActive
 		HasSessionReturn: true,
 		PaneExitDead:     false, // wrapped program still running
 	}
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:            "live-pane-session",
 		Status:           domain.Stopped,
 		IsManaged:        true,
 		TmuxServerSocket: "",
-	}
+	})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 	inst.MarkStarted()
 	poller.SetInstances([]*instance.Instance{inst})
@@ -1265,11 +1267,11 @@ func TestReviewQueuePoller_EnrichesApprovalMetadata_ByUUID(t *testing.T) {
 	approvalContent := "Yes, allow reading /etc/hosts\nYes, allow once"
 	ctrl, _ := claudectltest.NewController(approvalContent)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "session-title-not-used-as-key",
 		UUID:   "session-uuid-1234",
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	ctrl.SetSessionNameForTest(inst.Title)
 	ctrl.MarkRunningForTest(t.Context())
@@ -1322,7 +1324,7 @@ func TestReviewQueuePoller_should_SetRiskLevelMetadataKey_When_ApprovalMetadataH
 	approvalContent := "Yes, allow reading /etc/hosts\nYes, allow once"
 	ctrl, _ := claudectltest.NewController(approvalContent)
 
-	inst := &instance.Instance{Title: "session-risk-set", UUID: "session-risk-set-uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "session-risk-set", UUID: "session-risk-set-uuid", Status: domain.Active})
 	inst.MarkStarted()
 	ctrl.SetSessionNameForTest(inst.Title)
 	ctrl.MarkRunningForTest(t.Context())
@@ -1354,7 +1356,7 @@ func TestReviewQueuePoller_should_OmitRiskLevelMetadataKey_When_ApprovalMetadata
 	approvalContent := "Yes, allow reading /etc/hosts\nYes, allow once"
 	ctrl, _ := claudectltest.NewController(approvalContent)
 
-	inst := &instance.Instance{Title: "session-risk-empty", UUID: "session-risk-empty-uuid", Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: "session-risk-empty", UUID: "session-risk-empty-uuid", Status: domain.Active})
 	inst.MarkStarted()
 	ctrl.SetSessionNameForTest(inst.Title)
 	ctrl.MarkRunningForTest(t.Context())
@@ -1473,11 +1475,11 @@ func TestReviewQueuePoller_EnrichesApprovalMetadata_ByTitleFallback(t *testing.T
 	approvalContent := "Yes, allow reading /etc/hosts\nYes, allow once"
 	ctrl, _ := claudectltest.NewController(approvalContent)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "session-with-no-uuid",
 		UUID:   "", // no stable UUID — resolveSessionID would have fallen back to Title too
 		Status: domain.Active,
-	}
+	})
 	inst.MarkStarted()
 	ctrl.SetSessionNameForTest(inst.Title)
 	ctrl.MarkRunningForTest(t.Context())
@@ -1525,12 +1527,12 @@ func TestReviewQueuePoller_ReconcileSessions_ArchivedStoppedWithLivePane_StaysSt
 		PaneExitDead:     false, // wrapped program still running — the incident's shape
 	}
 	archivedAt := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:      "archived-live-pane-session",
 		Status:     domain.Stopped,
 		IsManaged:  true,
 		ArchivedAt: &archivedAt,
-	}
+	})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 	inst.MarkStarted()
 	poller.SetInstances([]*instance.Instance{inst})
@@ -1585,12 +1587,12 @@ func TestReviewQueuePoller_WarnArchivedLivePane_ThrottledPerProcess(t *testing.T
 		PaneExitDead:     false,
 	}
 	archivedAt := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:      "archived-warn-once-session",
 		Status:     domain.Stopped,
 		IsManaged:  true,
 		ArchivedAt: &archivedAt,
-	}
+	})
 	inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 	inst.MarkStarted()
 	poller.SetInstances([]*instance.Instance{inst})
@@ -1615,7 +1617,7 @@ func TestReviewQueuePoller_WarnArchivedLivePane_ThrottledPerProcess(t *testing.T
 
 func TestFakesForStatusDeterminer_Should_CompileAndRunPollerTests_When_SignatureUpdated(t *testing.T) {
 	t.Parallel()
-	rqp := NewReviewQueuePoller(queuepkg.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	rqp := NewReviewQueuePoller(queuepkg.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	rec := &optsRecordingDeterminer{}
 	rqp.statusDeterminer = rec
 	rqp.checkSession(makeStaleInstance(rqp, "fake-sig"), nil)

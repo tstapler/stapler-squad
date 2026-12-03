@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 )
 
@@ -14,13 +15,13 @@ import (
 func TestCapturePaneContent_PausedOrUnstartedReturnsNotStarted(t *testing.T) {
 	t.Parallel()
 
-	unstarted := &Instance{Title: "unstarted"}
+	unstarted := NewWithData(fields.Data{Title: "unstarted"})
 	if _, err := unstarted.CapturePaneContent(); !errors.Is(err, streamhub.ErrSessionNotStarted) {
 		t.Errorf("unstarted: expected ErrSessionNotStarted, got %v", err)
 	}
 
-	paused := &Instance{Title: "paused", Status: domain.Paused}
-	paused.started.Store(true)
+	paused := NewWithData(fields.Data{Title: "paused", Status: domain.Paused})
+	paused.started().Store(true)
 	if _, err := paused.CapturePaneContent(); !errors.Is(err, streamhub.ErrSessionNotStarted) {
 		t.Errorf("paused: expected ErrSessionNotStarted, got %v", err)
 	}

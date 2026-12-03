@@ -1,8 +1,8 @@
 package mcp
 
 import (
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/instance"
 )
 
 // Worktree is the slice of *git.GitWorktree the VCS and stuck-report tools use.
@@ -10,7 +10,7 @@ import (
 type Worktree interface {
 	Diff() *git.DiffStats
 	GetBranchName() string
-	stuckReportPRChecker
+	backlogtools.StuckReportPRChecker
 }
 
 // WorktreeOpener rebuilds a worktree from stored paths. The composition root
@@ -32,15 +32,11 @@ func WorktreeOpenerFromOptions(opts ...CoreOption) WorktreeOpener {
 
 // stuckReportCheckerFactory adapts an opener to the stuck report's per-repo
 // factory; nil when no opener is injected.
-func stuckReportCheckerFactory(o WorktreeOpener) func(repoPath, prURL string) stuckReportPRChecker {
+func stuckReportCheckerFactory(o WorktreeOpener) func(repoPath string) backlogtools.StuckReportPRChecker {
 	if o == nil {
 		return nil
 	}
-	return func(repoPath, prURL string) stuckReportPRChecker {
-		wt := o(repoPath, repoPath, "", "", "")
-		if ref, ok := instance.PRURLRepo(prURL); ok && wt != nil {
-			wt.SetGHRepo(ref.GHArg())
-		}
-		return wt
+	return func(repoPath string) backlogtools.StuckReportPRChecker {
+		return o(repoPath, repoPath, "", "", "")
 	}
 }

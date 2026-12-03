@@ -624,7 +624,7 @@ func TestReconcileUnprocessedReviewVerdicts_should_notAct_When_ReviewSessionStil
 
 	// PASS is deferred to session-exit by design, so it never gets the eager
 	// transition submitReviewVerdict drives for FAIL/PARTIAL/UNVERIFIABLE
-	// (server/mcp/tools_backlog.go) — this idle-timeout branch is PASS's
+	// (server/mcp/backlogtools/tools_backlog.go) — this idle-timeout branch is PASS's
 	// *only* path back out of "review" once its reviewer session goes idle
 	// without exiting, so it needs its own direct coverage rather than
 	// inheriting confidence from the FAIL case above.
@@ -4395,7 +4395,7 @@ func TestSelfHealStuck_should_ResolveAutonomousStuck_When_ItemLeavesInProgressOr
 
 // TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview is
 // the backstop test for StuckReasonVerdictUndelivered's single-status {review}
-// anchor: resolveVerdictUndeliveredLogged (server/services/backlog_service_verdict_steer.go)
+// anchor: resolveVerdictUndeliveredLogged (server/services/backlogsvc/steer/verdict_steer.go)
 // is the point-of-success resolve, but any other way the item leaves review
 // (ships, is manually moved, etc.) must also clear the row via this sweep.
 func TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview(t *testing.T) {

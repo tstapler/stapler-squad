@@ -22,7 +22,7 @@ go_library(
         "//session/artifacts",
         "//session/claudehistory",
         "//session/domain",
-        "//session/instance",
+        "//session/prset",
         "//telemetry",
         "@io_opentelemetry_go_otel_metric//:metric",
     ],
@@ -39,6 +39,7 @@ go_test(
     srcs = [
         "artifact_index_test.go",
         "bm25_test.go",
+        "bm25_tie_order_test.go",
         "engine_test.go",
         "index_store_test.go",
         "inverted_index_test.go",

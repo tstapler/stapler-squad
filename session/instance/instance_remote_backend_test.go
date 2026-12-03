@@ -5,13 +5,15 @@ import (
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/tstapler/stapler-squad/session/git/backend"
-	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
 type attachRecorder struct {
@@ -33,18 +35,21 @@ func (r *attachRecorder) CurrentBranch(_ context.Context, loc backend.RepoLocati
 	return "feature-x", nil
 }
 
-func attachRemoteWorktree(t *testing.T, rec *attachRecorder) (*Instance, RemoteExecutionTarget) {
+func attachRemoteWorktree(t *testing.T, rec *attachRecorder) (*Instance, proccontract.RemoteExecutionTarget) {
 	t.Helper()
-	runner := tmux.NewSSHRunner(tmux.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
-	target := NewRemoteExecutionTarget(RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
-	inst := &Instance{
-		Title:            "remote-attach",
-		Path:             "/srv/repo",
-		SessionType:      domain.SessionTypeExistingWorktree,
-		ExistingWorktree: "/srv/wt",
-		ExecutionTarget:  target,
-		GitBackend:       rec,
-	}
+	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:            "remote-attach",
+			Path:             "/srv/repo",
+			SessionType:      domain.SessionTypeExistingWorktree,
+			ExistingWorktree: "/srv/wt",
+		})
+		built.ExecutionTarget = target
+		built.GitBackend = rec
+		return built
+	}()
 	require.NoError(t, inst.setupFirstTimeWorktree())
 	return inst, target
 }
@@ -72,4 +77,25 @@ func TestSetupFirstTimeWorktree_RemoteAttach_DetachedHeadKeepsUnknownBranch(t *t
 	t.Parallel()
 	inst, _ := attachRemoteWorktree(t, &attachRecorder{branchErr: backend.ErrDetachedHead})
 	assert.Equal(t, "unknown", inst.Branch)
+}
+
+// CreateSession records the remote new_worktree divergence warning on the instance before the async
+// start attaches the worktree; the attach must not clear it.
+func TestSetupFirstTimeWorktree_RemoteAttach_should_KeepTheWarningCreateSessionRecorded(t *testing.T) {
+	t.Parallel()
+	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "box", Addr: "127.0.0.1:1"}, ssh.ClientConfig{})
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "box", Host: "127.0.0.1:1"}, runner)
+	inst := NewWithData(fields.Data{
+		Title:            "remote-warning",
+		Path:             "/srv/repo",
+		SessionType:      domain.SessionTypeExistingWorktree,
+		ExistingWorktree: "/srv/wt",
+		CreationWarning:  "branched from main, not the ambient branch",
+	})
+	inst.ExecutionTarget = target
+	inst.GitBackend = &attachRecorder{}
+
+	require.NoError(t, inst.setupFirstTimeWorktree())
+
+	assert.Equal(t, "branched from main, not the ambient branch", inst.GetCreationWarning())
 }

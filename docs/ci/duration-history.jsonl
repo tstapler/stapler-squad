@@ -125,3 +125,12 @@
 {"workflow":"mcp-integration.yml","timestamp":"2026-11-23T06:24:02Z","rolling_avg_minutes":9.9}
 {"workflow":"release-please.yml","timestamp":"2026-11-23T06:24:02Z","rolling_avg_minutes":3}
 {"workflow":"ux-analysis.yml","timestamp":"2026-11-23T06:24:02Z","rolling_avg_minutes":8.8}
+{"workflow":"backlog-scaffolding-guard.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":1.8}
+{"workflow":"benchmark.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":44.1}
+{"workflow":"build.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":25.3}
+{"workflow":"e2e-video.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":25.6}
+{"workflow":"goreleaser-check.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":29.4}
+{"workflow":"lint.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":16.2}
+{"workflow":"mcp-integration.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":11}
+{"workflow":"release-please.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":2.4}
+{"workflow":"ux-analysis.yml","timestamp":"2026-11-30T06:24:58Z","rolling_avg_minutes":9.2}

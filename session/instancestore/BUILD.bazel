@@ -42,6 +42,7 @@ go_test(
         "commit_failure_test.go",
         "create_delete_test.go",
         "mapper_test.go",
+        "pi_session_test.go",
         "reads_test.go",
         "rename_pin_test.go",
         "update_test.go",

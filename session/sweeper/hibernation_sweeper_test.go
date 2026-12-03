@@ -9,10 +9,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	appconfig "github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/memory/memorytest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -119,7 +121,7 @@ func makeTestSweeper(t *testing.T, memReader *memorytest.FakeReader, threshold i
 func makeIdleInstance(t *testing.T, uuid, title string, idleFor time.Duration) *instance.Instance {
 	t.Helper()
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		UUID:      uuid,
 		Title:     title,
 		Path:      "/tmp/test",
@@ -127,7 +129,7 @@ func makeIdleInstance(t *testing.T, uuid, title string, idleFor time.Duration) *
 		Program:   "claude",
 		CreatedAt: now.Add(-idleFor),
 		UpdatedAt: now,
-	}
+	})
 	// Set LastMeaningfulOutput so TimeSinceLastMeaningfulOutput returns idleFor.
 	inst.LastMeaningfulOutput = now.Add(-idleFor)
 	// TimeSinceLastMeaningfulOutput() reads the lock-free atomic shadow, not the plain

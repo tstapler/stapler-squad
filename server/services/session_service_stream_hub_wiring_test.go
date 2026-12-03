@@ -13,7 +13,9 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // A nil lookup wired into the rollout service would silently drop a session's custom tmux prefix.
@@ -23,9 +25,9 @@ func TestSessionService_should_KeyStreamHubOverrideByLiveInstancePrefix_When_Ses
 	t.Cleanup(bus.Close)
 	svc := NewSessionService(svctest.CreateTestStorage(t), bus)
 	t.Cleanup(func() { svc.Shutdown() })
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	svc.SetReviewQueuePoller(poller)
-	poller.AddInstance(&instance.Instance{Title: "wired", TmuxPrefix: "custom_"})
+	poller.AddInstance(instance.NewWithData(fields.Data{Title: "wired", TmuxPrefix: "custom_"}))
 
 	force := true
 	resp, err := svc.SetStreamHubSessionOverride(context.Background(), connect.NewRequest(&sessionv1.SetStreamHubSessionOverrideRequest{

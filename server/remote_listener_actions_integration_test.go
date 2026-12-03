@@ -24,7 +24,9 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // Story 2.8 / ADR-004 / Spike S6: InvokeNotificationAction through the real
@@ -44,7 +46,7 @@ func (v cookieValidator) ValidateAuthSession(tok string) bool { return tok == v.
 
 // countingPane stands in for the tmux pane: every keystroke is counted.
 type countingPane struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	sends atomic.Int32
 }
 
@@ -113,7 +115,7 @@ func newRemoteActionEnv(t *testing.T) *remoteActionEnv {
 	pane := &countingPane{}
 	inst := instance.NewStartedInstanceForTest(t, "review-hidden", pane)
 	inst.UUID, inst.Hidden = "uuid-hidden", true
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.SetInstances([]*instance.Instance{inst})
 	svc.SetReviewQueuePoller(poller)
 

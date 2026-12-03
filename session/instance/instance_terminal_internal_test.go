@@ -8,6 +8,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/claudectl"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/ptyio"
 )
 
@@ -22,8 +23,8 @@ import (
 // ("current visible terminal content").
 func TestInstance_Preview_DoesNotReturnStaleUnboundedHistory(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "stale-preview-session", Status: domain.Active}
-	inst.started.Store(true)
+	inst := NewWithData(fields.Data{Title: "stale-preview-session", Status: domain.Active})
+	inst.started().Store(true)
 
 	buf := ptyio.NewCircularBuffer(1024 * 1024)
 	dialogText := "Do you trust the files in this folder?\n1. Yes, proceed\n2. No, exit"
@@ -65,7 +66,7 @@ func TestInstance_Preview_DoesNotReturnStaleUnboundedHistory(t *testing.T) {
 // with -race; the value observed after the writer goroutine finishes must
 // reflect the last transition it applied ("\x1b[?1049l" -> false).
 func TestInstance_GetAltScreenActive_should_ReflectTrackerObservation_When_ReadConcurrentlyWithPTYWrite(t *testing.T) {
-	inst := &Instance{Title: "altscreen-race-session"}
+	inst := NewWithData(fields.Data{Title: "altscreen-race-session"})
 
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -96,7 +97,7 @@ func TestInstance_GetAltScreenActive_should_ReflectTrackerObservation_When_ReadC
 // that's genuinely not in alt screen, instead of caching the confirmed answer
 // after the first check.
 func TestInstance_GetAltScreenBootstrapped_should_ReturnFalse_When_NeverObservedOrBootstrapped(t *testing.T) {
-	inst := &Instance{Title: "altscreen-bootstrap-session"}
+	inst := NewWithData(fields.Data{Title: "altscreen-bootstrap-session"})
 
 	if inst.GetAltScreenBootstrapped() {
 		t.Fatalf("GetAltScreenBootstrapped() = true before any observation or bootstrap, want false")
@@ -104,7 +105,7 @@ func TestInstance_GetAltScreenBootstrapped_should_ReturnFalse_When_NeverObserved
 }
 
 func TestInstance_GetAltScreenBootstrapped_should_ReturnTrue_When_SetAltScreenActiveBootstrapCalled(t *testing.T) {
-	inst := &Instance{Title: "altscreen-bootstrap-session"}
+	inst := NewWithData(fields.Data{Title: "altscreen-bootstrap-session"})
 
 	inst.SetAltScreenActiveBootstrap(false)
 
@@ -117,7 +118,7 @@ func TestInstance_GetAltScreenBootstrapped_should_ReturnTrue_When_SetAltScreenAc
 }
 
 func TestInstance_GetAltScreenBootstrapped_should_ReturnTrue_When_ObserveAltScreenTransitionChangesState(t *testing.T) {
-	inst := &Instance{Title: "altscreen-bootstrap-session"}
+	inst := NewWithData(fields.Data{Title: "altscreen-bootstrap-session"})
 
 	inst.ObserveAltScreenTransition([]byte("\x1b[?1049h"))
 

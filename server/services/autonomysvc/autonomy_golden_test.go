@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,17 +27,30 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 var updateAutonomyGolden = flag.Bool("update-autonomy-golden", false, "rewrite testdata/autonomy.golden")
 
 type autonomyRespawner struct {
 	called chan string
+	opDone chan struct{} // closed once the op under test has returned
 	err    error
 }
 
 func (r *autonomyRespawner) AutoRespawnAutonomousWork(_ context.Context, itemID string) error {
 	r.called <- itemID
+	if r.err == nil {
+		return nil
+	}
+	// Production leaves the failure notice (this goroutine) unordered against the
+	// stop notice (the caller's); holding the error fixes the recorded order.
+	// Bounded so that a synchronous dispatch fails the golden instead of hanging.
+	select {
+	case <-r.opDone:
+	case <-time.After(10 * time.Second):
+	}
 	return r.err
 }
 
@@ -167,7 +181,7 @@ func autonomyNudgeScenarios(op string) []autonomyScenario {
 		{"nil", nil}, {"uncertain", domain.ErrNudgeSubmitUncertain}, {"canceled", context.Canceled},
 		{"deadline", context.DeadlineExceeded}, {"notactive", autonomous.ErrNudgeSessionNotActive},
 		{"claimfailed", autonomous.ErrNudgeClaimFailed}, {"notidle", autonomous.ErrNudgeTargetNotIdle},
-		{"leasebusy", instance.ErrLeaseBusy}, {"slot", autonomous.ErrNudgeSlotUnavailable},
+		{"leasebusy", writelease.ErrLeaseBusy}, {"slot", autonomous.ErrNudgeSlotUnavailable},
 		{"other", errors.New("pane belongs to someone else")},
 	}
 	base := func(name string) autonomyScenario {
@@ -263,10 +277,10 @@ func runAutonomyScenario(t *testing.T, sc autonomyScenario, idx int) string {
 	}
 
 	title := fmt.Sprintf("golden-%d", idx)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test", Status: sc.status, Program: "claude",
 		AutonomousMode: sc.autonomy, Hidden: sc.hidden, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	if sc.archived {
 		at := time.Now()
 		inst.ArchivedAt = &at
@@ -285,7 +299,9 @@ func runAutonomyScenario(t *testing.T, sc autonomyScenario, idx int) string {
 		require.NoError(t, err)
 	}
 
-	respawner := &autonomyRespawner{called: make(chan string, 4), err: sc.respawnErr}
+	respawner := &autonomyRespawner{called: make(chan string, 4), opDone: make(chan struct{}), err: sc.respawnErr}
+	releaseRespawner := sync.OnceFunc(func() { close(respawner.opDone) })
+	defer releaseRespawner()
 	if !sc.noRespawn {
 		svc.SetAutonomousStuckRespawner(respawner)
 	}
@@ -325,6 +341,7 @@ func runAutonomyScenario(t *testing.T, sc autonomyScenario, idx int) string {
 	if sc.twice {
 		act()
 	}
+	releaseRespawner()
 
 	if itemID != "" {
 		sessions, err := storage.ListItemSessions(ctx, itemID)

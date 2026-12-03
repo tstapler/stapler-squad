@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -12,6 +11,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/vcs"
+	"github.com/tstapler/stapler-squad/session/workspacequery"
 )
 
 // WorkspaceSwitchType defines the type of workspace switch operation
@@ -78,7 +78,7 @@ func (i *Instance) SwitchWorkspace(req WorkspaceSwitchRequest) (*WorkspaceSwitch
 	// Extract conversation UUID before the actor command to avoid holding the mailbox
 	// slot during expensive syscalls (tmux PID lookup, CGo) and I/O (JSONL reads).
 	// False negatives are safe — switchWorkspaceLocked re-checks under the actor.
-	if i.claudeSession == nil || i.claudeSession.ConversationUUID == "" {
+	if !i.HasClaudeSession() {
 		i.TryExtractConversationUUID()
 	}
 
@@ -109,10 +109,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	result := &WorkspaceSwitchResult{}
 
 	// Validate session state
-	if !i.started.Load() {
+	if !i.started().Load() {
 		return nil, fmt.Errorf("cannot switch workspace for session that has not been started")
 	}
-	if i.Status == domain.Paused {
+	if i.liveStatus() == domain.Paused {
 		return nil, fmt.Errorf("cannot switch workspace for paused session - resume first")
 	}
 
@@ -126,10 +126,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		}
 		result.Success = true
 		result.ChangesHandled = "none (directory change only)"
-		i.mu.Lock()
+		i.mu().Lock()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
-		i.snapshot.Store(snap)
+		i.snapshot().Store(snap)
+		i.mu().Unlock()
 		return result, nil
 	}
 
@@ -154,19 +154,22 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	if err != nil {
 		if i.SessionType == domain.SessionTypeDirectory {
 			log.Info("no vcs detected, falling back to simple directory change", "path", repoPath)
+			i.mu().Lock()
 			i.Path = repoPath
+			i.snapshot().Store(BuildSnapshot(i))
+			i.mu().Unlock()
 
 			log.Info("stopping tmux session for directory change")
 			if err := killSessionLocked(s); err != nil {
 				return nil, fmt.Errorf("failed to stop session: %w", err)
 			}
-			i.started.Store(false)
+			i.started().Store(false)
 
 			log.Info("restarting session in new directory", "path", repoPath)
-			i.mu.Lock()
+			i.mu().Lock()
 			snap := BuildSnapshot(i)
-			i.mu.Unlock()
-			i.snapshot.Store(snap)
+			i.snapshot().Store(snap)
+			i.mu().Unlock()
 			if err := startLocked(s, false); err != nil {
 				result.Error = fmt.Errorf("failed to restart session: %w", err)
 				return result, result.Error
@@ -185,8 +188,8 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 		result.PreviousRevision = currentRev.ShortID
 	}
 
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
-		log.Info("captured conversation id for resume", "uuid", i.claudeSession.ConversationUUID)
+	if uuid := i.GetConversationUUID(); uuid != "" {
+		log.Info("captured conversation id for resume", "uuid", uuid)
 	} else {
 		log.Info("no conversation id found, restart will begin fresh conversation")
 	}
@@ -195,7 +198,7 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	if err := killSessionLocked(s); err != nil {
 		return nil, fmt.Errorf("failed to stop session: %w", err)
 	}
-	i.started.Store(false)
+	i.started().Store(false)
 
 	var switchErr error
 	switch req.Type {
@@ -207,10 +210,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 
 	if switchErr != nil {
 		log.Warn("switch failed, attempting recovery", "err", switchErr)
-		i.mu.Lock()
+		i.mu().Lock()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
-		i.snapshot.Store(snap)
+		i.snapshot().Store(snap)
+		i.mu().Unlock()
 		if err := startLocked(s, false); err != nil {
 			log.Error("recovery failed", "err", err)
 		}
@@ -219,10 +222,10 @@ func switchWorkspaceLocked(s *instanceState, req WorkspaceSwitchRequest) (*Works
 	}
 
 	log.Info("restarting session with claude --resume")
-	i.mu.Lock()
+	i.mu().Lock()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	if err := startLocked(s, false); err != nil {
 		result.Error = fmt.Errorf("failed to restart session: %w", err)
 		return result, result.Error
@@ -260,7 +263,10 @@ func (i *Instance) switchRevision(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance branch
+	i.mu().Lock()
 	i.Branch = req.Target
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	return nil
 }
@@ -304,14 +310,17 @@ func (i *Instance) switchWorktree(vcsClient vcs.VCS, req WorkspaceSwitchRequest,
 	}
 
 	// Update instance to point to new worktree
+	i.mu().Lock()
 	i.Path = targetWorktree.Path
 	if targetWorktree.Bookmark != "" {
 		i.Branch = targetWorktree.Bookmark
 	}
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	// Try to create GitWorktree wrapper for compatibility
 	if gitWt, err := git.NewGitWorktreeFromExisting(targetWorktree.Path, i.Title); err == nil {
-		i.gitManager.Worktree = gitWt
+		i.gitManager.SetWorktree(gitWt)
 	}
 
 	result.ChangesHandled = "worktree switch (changes remain in original worktree)"
@@ -330,7 +339,7 @@ func (i *Instance) changeDirectory(newDir string) error {
 		// Relative to current working directory
 		basePath := i.getRepoPath()
 		if basePath == "" {
-			basePath = i.Path
+			basePath = i.GetPath()
 		}
 		absPath, err = filepath.Abs(filepath.Join(basePath, newDir))
 		if err != nil {
@@ -362,217 +371,47 @@ func (i *Instance) changeDirectory(newDir string) error {
 	}
 
 	// Update instance state
+	i.mu().Lock()
 	i.WorkingDir = absPath
 	i.UpdatedAt = timeNow()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	log.Info("changed directory", "path", absPath)
 	return nil
 }
 
-// validatePathSecurity ensures the target path is within allowed boundaries
+// validatePathSecurity ensures the target path is within allowed boundaries.
 func (i *Instance) validatePathSecurity(targetPath string) error {
-	// Clean and resolve the path
-	cleanPath := filepath.Clean(targetPath)
-	absPath, err := filepath.Abs(cleanPath)
-	if err != nil {
-		return fmt.Errorf("failed to resolve path: %w", err)
-	}
-
-	// Get the repository root for boundary checking
 	repoRoot := i.getRepoPath()
 	if repoRoot == "" {
-		// For directory sessions without a repo, use the session path
-		repoRoot = i.Path
+		repoRoot = i.GetPath()
 	}
-
-	absRepo, err := filepath.Abs(repoRoot)
-	if err != nil {
-		return fmt.Errorf("failed to resolve repo path: %w", err)
-	}
-
-	// Check if target is within the repository (or session directory)
-	if !strings.HasPrefix(absPath, absRepo) {
-		// Allow going to parent directories up to a reasonable limit
-		// This is a soft check - users should be able to navigate freely
-		// but we log a warning for paths outside the repo
-		log.Warn("path is outside repository root", "path", absPath, "repo", absRepo)
-	}
-
-	// Hard block on obvious path traversal attempts
-	if strings.Contains(targetPath, "..") && !filepath.IsAbs(targetPath) {
-		// Verify the resolved path doesn't escape too far
-		homeDir, _ := os.UserHomeDir()
-		if homeDir != "" && !strings.HasPrefix(absPath, homeDir) {
-			return fmt.Errorf("path traversal outside home directory not allowed: %s", targetPath)
-		}
-	}
-
-	return nil
+	homeDir, _ := os.UserHomeDir()
+	return workspacequery.ValidatePath(targetPath, repoRoot, homeDir)
 }
 
-// getRepoPath returns the repository root path for the session
+// getRepoPath returns the repository root path for the session. It reads the published snapshot
+// because worktree detection writes MainRepoPath from another goroutine.
 func (i *Instance) getRepoPath() string {
-	if i.gitManager.Worktree != nil {
-		return i.gitManager.Worktree.GetWorktreePath()
+	if wt := i.gitManager.GetWorktree(); wt != nil {
+		return wt.GetWorktreePath()
 	}
-	if i.MainRepoPath != "" {
-		return i.MainRepoPath
+	snap := i.Snapshot()
+	if snap.GitHub.MainRepoPath != "" {
+		return snap.GitHub.MainRepoPath
 	}
-	return i.Path
+	return snap.Path
 }
 
-// GetVCSInfo returns information about the VCS for this session
-func (i *Instance) GetVCSInfo() (*VCSInfo, error) {
-	repoPath := i.getRepoPath()
-	if repoPath == "" {
-		return nil, fmt.Errorf("no repository path available")
-	}
-
-	hasJJ, hasGit, isColocated := vcs.GetVCSInfo(repoPath)
-
-	info := &VCSInfo{
-		HasJJ:       hasJJ,
-		HasGit:      hasGit,
-		IsColocated: isColocated,
-		RepoPath:    repoPath,
-	}
-
-	// Get current branch/bookmark
-	if vcsClient, err := vcs.Detect(repoPath); err == nil {
-		info.VCSType = string(vcsClient.Type())
-		if bookmark, err := vcsClient.GetCurrentBookmark(); err == nil {
-			info.CurrentBookmark = bookmark
-		}
-		if rev, err := vcsClient.GetCurrentRevision(); err == nil {
-			info.CurrentRevision = rev.ShortID
-		}
-		if status, err := vcsClient.GetStatus(); err == nil {
-			info.HasUncommittedChanges = status.HasChanges
-			info.ModifiedFileCount = status.ModifiedFiles + status.AddedFiles + status.DeletedFiles
-		}
-	}
-
-	return info, nil
+// GetVCSInfo returns information about the VCS for this session.
+func (i *Instance) GetVCSInfo() (*workspacequery.VCSInfo, error) {
+	return workspacequery.Describe(i.getRepoPath())
 }
 
-// VCSInfo contains version control information for a session
-type VCSInfo struct {
-	// VCSType is "jj" or "git"
-	VCSType string
-	// HasJJ indicates if JJ is available
-	HasJJ bool
-	// HasGit indicates if Git is available
-	HasGit bool
-	// IsColocated indicates if this is a JJ+Git colocated repo
-	IsColocated bool
-	// RepoPath is the repository root path
-	RepoPath string
-	// CurrentBookmark is the current branch/bookmark name
-	CurrentBookmark string
-	// CurrentRevision is the current revision (short ID)
-	CurrentRevision string
-	// HasUncommittedChanges indicates if there are uncommitted changes
-	HasUncommittedChanges bool
-	// ModifiedFileCount is the count of modified/added/deleted files
-	ModifiedFileCount int
-}
-
-// ListAvailableTargets returns available switch targets (branches, bookmarks, worktrees)
-func (i *Instance) ListAvailableTargets() (*AvailableTargets, error) {
-	repoPath := i.getRepoPath()
-	if repoPath == "" {
-		return nil, fmt.Errorf("no repository path available")
-	}
-
-	// Ensure directory exists before VCS detection
-	if err := os.MkdirAll(repoPath, 0750); err != nil {
-		return nil, fmt.Errorf("failed to create repository directory: %w", err)
-	}
-
-	vcsClient, err := vcs.Detect(repoPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to detect VCS: %w", err)
-	}
-
-	targets := &AvailableTargets{
-		VCSType: string(vcsClient.Type()),
-	}
-
-	// Get bookmarks/branches
-	if bookmarks, err := vcsClient.ListBookmarks(); err == nil {
-		for _, b := range bookmarks {
-			if !b.IsRemote { // Skip remote branches
-				targets.Bookmarks = append(targets.Bookmarks, BookmarkTarget{
-					Name:       b.Name,
-					RevisionID: b.RevisionID,
-					IsRemote:   b.IsRemote,
-				})
-			}
-		}
-	}
-
-	// Get recent revisions
-	if revisions, err := vcsClient.ListRecentRevisions(10); err == nil {
-		for _, r := range revisions {
-			targets.RecentRevisions = append(targets.RecentRevisions, RevisionTarget{
-				ID:          r.ID,
-				ShortID:     r.ShortID,
-				Description: r.Description,
-				Author:      r.Author,
-				Timestamp:   r.Timestamp,
-				IsCurrent:   r.IsCurrent,
-			})
-		}
-	}
-
-	// Get worktrees
-	if worktrees, err := vcsClient.ListWorktrees(); err == nil {
-		for _, wt := range worktrees {
-			targets.Worktrees = append(targets.Worktrees, WorktreeTarget{
-				Name:       wt.Name,
-				Path:       wt.Path,
-				Bookmark:   wt.Bookmark,
-				RevisionID: wt.RevisionID,
-				IsCurrent:  wt.IsCurrent,
-			})
-		}
-	}
-
-	return targets, nil
-}
-
-// AvailableTargets contains the available workspace switch targets
-type AvailableTargets struct {
-	VCSType         string
-	Bookmarks       []BookmarkTarget
-	RecentRevisions []RevisionTarget
-	Worktrees       []WorktreeTarget
-}
-
-// BookmarkTarget represents a bookmark/branch as a switch target
-type BookmarkTarget struct {
-	Name       string
-	RevisionID string
-	IsRemote   bool
-}
-
-// RevisionTarget represents a revision as a switch target
-type RevisionTarget struct {
-	ID          string
-	ShortID     string
-	Description string
-	Author      string
-	Timestamp   time.Time
-	IsCurrent   bool
-}
-
-// WorktreeTarget represents a worktree as a switch target
-type WorktreeTarget struct {
-	Name       string
-	Path       string
-	Bookmark   string
-	RevisionID string
-	IsCurrent  bool
+// ListAvailableTargets returns available switch targets (branches, bookmarks, worktrees).
+func (i *Instance) ListAvailableTargets() (*workspacequery.AvailableTargets, error) {
+	return workspacequery.ListTargets(i.getRepoPath())
 }
 
 // Helper to get current time (can be mocked in tests)

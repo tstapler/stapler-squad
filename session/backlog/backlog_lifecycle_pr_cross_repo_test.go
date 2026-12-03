@@ -20,8 +20,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 const crossRepoPRURL = "https://github.com/tstapler/stapler-squad/pull/1785"
@@ -122,7 +122,7 @@ func TestReconcilePRPending_MalformedPRURL(t *testing.T) {
 	assert.Contains(t, string(logged), "pr view 1785")
 	assert.NotContains(t, string(logged), "--repo")
 
-	ref, err := instance.ResolvePRRepo(item.PrURL, repoPath)
+	ref, err := repopath.ResolvePRRepo(item.PrURL, repoPath)
 	require.NoError(t, err)
 	assert.Equal(t, "tstapler/stelekit", ref.String())
 }
@@ -292,9 +292,9 @@ func TestCrossRepoPR_UnparseableOriginCountsAsCrossRepo(t *testing.T) {
 		"ssh://git@ssh.github.com:443/tstapler/stelekit":  true,
 	} {
 		runGitTestCmd(t, repoPath, "remote", "set-url", "origin", origin)
-		_, cross := instance.CrossRepoPR(crossRepoPRURL, repoPath)
+		_, cross := repopath.CrossRepoPR(crossRepoPRURL, repoPath)
 		assert.Equal(t, want, cross, origin)
 	}
-	_, ok := instance.PRURLRepo("https://github.com/git@localhost:o/r/pull/1")
+	_, ok := repopath.PRURLRepo("https://github.com/git@localhost:o/r/pull/1")
 	assert.False(t, ok, "gh would read that owner as another host")
 }

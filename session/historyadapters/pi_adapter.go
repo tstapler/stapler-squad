@@ -12,8 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/pisession"
 )
 
 type PiAdapter struct{}
@@ -30,8 +32,8 @@ func (a *PiAdapter) CanHandle(program string) bool {
 	return strings.Contains(strings.ToLower(program), "pi")
 }
 
-func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]instance.CanonicalTurn, error) {
-	sessionID := inst.PiSessionID()
+func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]canonical.CanonicalTurn, error) {
+	sessionID := inst.Pi().SessionID()
 
 	if sessionID == "" {
 		sessionID = inst.GetClaudeConversationUUID()
@@ -40,20 +42,18 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 		return nil, fmt.Errorf("no pi session ID found")
 	}
 
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, err
+	piSessionPath, found := pisession.FindSessionFile(sessionID, inst.ActiveDir())
+	if !found {
+		return nil, fmt.Errorf("pi has no session file for session %s", sessionID)
 	}
-
-	piSessionPath := filepath.Join(home, ".pi", "sessions", sessionID+".jsonl")
 	file, err := os.Open(piSessionPath)
 	if err != nil {
 		return nil, fmt.Errorf("pi session file not found at %s: %w", piSessionPath, err)
 	}
 	defer file.Close()
 
-	reader := instance.NewPiEventReader(file)
-	var turns []instance.CanonicalTurn
+	reader := pisession.NewPiEventReader(file)
+	var turns []canonical.CanonicalTurn
 	turnIdx := 0
 
 	for {
@@ -65,28 +65,28 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 			continue
 		}
 
-		if toolEv, ok := event.(instance.PiToolExecutionStartEvent); ok {
-			turn := instance.CanonicalTurn{
-				Role: instance.RoleAssistant,
-				Blocks: []instance.CanonicalBlock{
-					instance.NewToolUseBlock(toolEv.ToolCallID, toolEv.ToolName, toolEv.Args),
+		if toolEv, ok := event.(pisession.PiToolExecutionStartEvent); ok {
+			turn := canonical.CanonicalTurn{
+				Role: canonical.RoleAssistant,
+				Blocks: []canonical.CanonicalBlock{
+					canonical.NewToolUseBlock(toolEv.ToolCallID, toolEv.ToolName, toolEv.Args),
 				},
 				Timestamp: time.Now(),
 				TurnIndex: turnIdx,
 			}
 			turns = append(turns, turn)
 			turnIdx++
-		} else if resultEv, ok := event.(instance.PiToolExecutionEndEvent); ok {
+		} else if resultEv, ok := event.(pisession.PiToolExecutionEndEvent); ok {
 			var textParts []string
 			for _, c := range resultEv.Result.Content {
 				if c.Text != "" {
 					textParts = append(textParts, c.Text)
 				}
 			}
-			turn := instance.CanonicalTurn{
-				Role: instance.RoleUser,
-				Blocks: []instance.CanonicalBlock{
-					instance.NewToolResultBlock(resultEv.ToolCallID, resultEv.ToolName, strings.Join(textParts, "\n"), resultEv.IsError),
+			turn := canonical.CanonicalTurn{
+				Role: canonical.RoleUser,
+				Blocks: []canonical.CanonicalBlock{
+					canonical.NewToolResultBlock(resultEv.ToolCallID, resultEv.ToolName, strings.Join(textParts, "\n"), resultEv.IsError),
 				},
 				Timestamp: time.Now(),
 				TurnIndex: turnIdx,
@@ -99,12 +99,12 @@ func (a *PiAdapter) Import(ctx context.Context, inst *instance.Instance) ([]inst
 	return turns, nil
 }
 
-func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, inst *instance.Instance) error {
-	sessionID := inst.PiSessionID()
+func (a *PiAdapter) Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *instance.Instance) error {
+	sessionID := inst.Pi().SessionID()
 
 	if sessionID == "" {
 		sessionID = uuid.New().String()
-		inst.WithPiSession(func(d *domain.PiSessionData) { d.SessionID = sessionID })
+		inst.Pi().WithSession(func(d *domain.PiSessionData) { d.SessionID = sessionID })
 
 		inst.WithClaudeSession(func(d *domain.ClaudeSessionData) { d.ConversationUUID = sessionID })
 	}
@@ -126,7 +126,7 @@ func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, 
 	}
 	defer file.Close()
 
-	sessEv := instance.PiSessionEvent{
+	sessEv := pisession.PiSessionEvent{
 		Type:      "session",
 		Version:   3,
 		ID:        sessionID,
@@ -141,8 +141,8 @@ func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, 
 	for _, turn := range turns {
 		for _, block := range turn.Blocks {
 			switch block.Kind {
-			case instance.BlockKindToolUse:
-				ev := instance.PiToolExecutionStartEvent{
+			case canonical.BlockKindToolUse:
+				ev := pisession.PiToolExecutionStartEvent{
 					Type:       "tool_execution_start",
 					ToolCallID: block.ToolID,
 					ToolName:   block.ToolName,
@@ -152,14 +152,14 @@ func (a *PiAdapter) Export(ctx context.Context, turns []instance.CanonicalTurn, 
 					_, _ = file.Write(b)
 					_, _ = file.Write([]byte("\n"))
 				}
-			case instance.BlockKindToolResult:
-				ev := instance.PiToolExecutionEndEvent{
+			case canonical.BlockKindToolResult:
+				ev := pisession.PiToolExecutionEndEvent{
 					Type:       "tool_execution_end",
 					ToolCallID: block.ToolResultID,
 					ToolName:   block.ToolName,
 					IsError:    block.ToolResultIsError,
-					Result: instance.PiToolExecutionResult{
-						Content: []instance.PiToolExecutionResultContent{
+					Result: pisession.PiToolExecutionResult{
+						Content: []pisession.PiToolExecutionResultContent{
 							{Type: "text", Text: block.ToolResultContent},
 						},
 					},

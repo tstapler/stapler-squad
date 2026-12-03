@@ -11,13 +11,16 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -61,7 +64,7 @@ func setupForkTestFixture(t testing.TB) *forkTestFixture {
 
 	// Wire the ReviewQueuePoller so findInstance() can resolve instances.
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	svc.SetReviewQueuePoller(poller)
 	// Registered after Shutdown's cleanup so it runs first: any session the test
@@ -80,7 +83,7 @@ func setupForkTestFixture(t testing.TB) *forkTestFixture {
 // makeInstanceWithCheckpoint creates a minimal Instance that has one checkpoint.
 func makeInstanceWithCheckpoint(title string) (*instance.Instance, string) {
 	cpID := "test-checkpoint-id"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   title,
 		Path:    "/tmp/test",
 		Status:  domain.Active,
@@ -92,7 +95,7 @@ func makeInstanceWithCheckpoint(title string) (*instance.Instance, string) {
 				Timestamp: time.Now(),
 			},
 		},
-	}
+	})
 	return inst, cpID
 }
 
@@ -279,13 +282,13 @@ func TestGetSessionDiff_FindsByUUID(t *testing.T) {
 	t.Cleanup(fix.cleanup)
 
 	const testUUID = "22222222-2222-2222-2222-222222222222"
-	svctest.AddInstanceToPoller(fix.poller, &instance.Instance{
+	svctest.AddInstanceToPoller(fix.poller, instance.NewWithData(fields.Data{
 		UUID:    testUUID,
 		Title:   "diff-session",
 		Path:    "/tmp/test-diff",
 		Status:  domain.Active,
 		Program: "claude",
-	})
+	}))
 
 	resp, err := fix.svc.GetSessionDiff(context.Background(), connect.NewRequest(&sessionv1.GetSessionDiffRequest{
 		Id: testUUID,
@@ -304,12 +307,12 @@ func TestGetSessionDiff_FindsByTitle(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	svctest.AddInstanceToPoller(fix.poller, &instance.Instance{
+	svctest.AddInstanceToPoller(fix.poller, instance.NewWithData(fields.Data{
 		Title:   "diff-by-title",
 		Path:    "/tmp/test-diff-title",
 		Status:  domain.Active,
 		Program: "claude",
-	})
+	}))
 
 	resp, err := fix.svc.GetSessionDiff(context.Background(), connect.NewRequest(&sessionv1.GetSessionDiffRequest{
 		Id: "diff-by-title",
@@ -357,13 +360,13 @@ func TestGetSessionDiff_CompletedDirectoryModeSessionReturnsRealDiff(t *testing.
 	// Path set, no Worktree. GetSessionDiff's findInstance() must miss this
 	// session and fall through to the completed-session storage lookup.
 	const testUUID = "33333333-3333-3333-3333-333333333333"
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		UUID:    testUUID,
 		Title:   "directory-mode-diff-session",
 		Path:    repoPath,
 		Status:  domain.Stopped,
 		Program: "claude",
-	}))
+	})))
 
 	resp, err := fix.svc.GetSessionDiff(context.Background(), connect.NewRequest(&sessionv1.GetSessionDiffRequest{
 		Id: testUUID,

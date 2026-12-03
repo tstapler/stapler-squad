@@ -22,8 +22,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/questionkit"
 	"github.com/tstapler/stapler-squad/server/services/rules"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // Fixtures for the tests that compose server/services/approvals with the hub. Some are
@@ -181,25 +181,7 @@ func newTestPendingApproval(id, sessionID, toolName string) *approvalkit.Pending
 
 // failingCIInstance is a shared fixture: PR #42, CI failing.
 func failingCIInstance(sessionID string) *instance.Instance {
-	return &instance.Instance{Title: sessionID, UUID: sessionID, GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure}
-}
-
-func multiPRInstance(t *testing.T, sessionID, scalarConclusion string, prs ...domain.PRView) *instance.Instance {
-	t.Helper()
-	return &instance.Instance{
-		Title: sessionID, UUID: sessionID, PRs: prs, HasPRLinks: true,
-		GitHubPRNumber: 12, GitHubCheckConclusion: scalarConclusion,
-	}
-}
-
-func prViewFor(t *testing.T, number int, state domain.PRState, conclusion string) domain.PRView {
-	t.Helper()
-	ref, err := domain.NewPRRef("", "acme", "app", number)
-	require.NoError(t, err)
-	return domain.PRView{
-		Ref: ref, State: state, StoredTerminal: state.Terminal(), CheckConclusion: conclusion,
-		AttachedAt: time.Date(2026, 11, 1, 0, 0, number, 0, time.UTC),
-	}
+	return instance.NewWithData(fields.Data{Title: sessionID, UUID: sessionID, GitHubPRNumber: 42, GitHubCheckConclusion: ciConclusionFailure})
 }
 
 type hookPolicyStub struct {

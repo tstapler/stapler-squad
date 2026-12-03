@@ -5,7 +5,11 @@ import (
 	"errors"
 	"os"
 
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/historyregistry"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
 
 // InstallHermeticHooksForTest registers no-op stand-ins for the four ports Instance reaches
@@ -13,10 +17,10 @@ import (
 // registry, history porter, driver control), so the Instance package's own test binary, which
 // cannot import those backends, can build and run Instances. Call it once from TestMain.
 func InstallHermeticHooksForTest() {
-	ProcessManagerFactoryHook = func(context.Context, domain.ProcessManagerBackend, ProcessManagerOptions) (ProcessManager, error) {
+	proccontract.ProcessManagerFactoryHook = func(context.Context, domain.ProcessManagerBackend, proccontract.ProcessManagerOptions) (proccontract.ProcessManager, error) {
 		return noopProcessManager{}, nil
 	}
-	reg, err := NewHistoryAdapterRegistry(noopHistoryAdapter{})
+	reg, err := historyregistry.New[HistoryAdapter](noopHistoryAdapter{})
 	if err != nil {
 		panic(err)
 	}
@@ -30,7 +34,7 @@ var errNoBackend = errors.New("hermetic test backend has no process")
 // noopProcessManager is a backend with no process: every query answers "nothing there".
 type noopProcessManager struct{}
 
-func (noopProcessManager) WireLaunch(spec LaunchSpec)                                     {}
+func (noopProcessManager) WireLaunch(spec proccontract.LaunchSpec)                        {}
 func (noopProcessManager) AppendLaunchEnv(env ...string)                                  {}
 func (noopProcessManager) Start(dir string) error                                         { return nil }
 func (noopProcessManager) RestoreWithWorkDir(workDir string) error                        { return nil }
@@ -75,14 +79,16 @@ type noopHistoryAdapter struct{}
 
 func (noopHistoryAdapter) Name() string          { return "noop" }
 func (noopHistoryAdapter) CanHandle(string) bool { return false }
-func (noopHistoryAdapter) Import(context.Context, *Instance) ([]CanonicalTurn, error) {
+func (noopHistoryAdapter) Import(context.Context, *Instance) ([]canonical.CanonicalTurn, error) {
 	return nil, nil
 }
-func (noopHistoryAdapter) Export(context.Context, []CanonicalTurn, *Instance) error { return nil }
+func (noopHistoryAdapter) Export(context.Context, []canonical.CanonicalTurn, *Instance) error {
+	return nil
+}
 
 type noopDriverControl struct{}
 
 func (noopDriverControl) Start(*Instance, string) {}
-func (noopDriverControl) RestartForRetry(*Instance, string, string, RetryPolicy, <-chan struct{}) error {
+func (noopDriverControl) RestartForRetry(*Instance, string, string, retrypolicy.RetryPolicy, <-chan struct{}) error {
 	return nil
 }

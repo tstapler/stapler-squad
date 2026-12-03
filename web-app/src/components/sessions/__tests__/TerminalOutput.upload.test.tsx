@@ -6,7 +6,7 @@
  */
 
 import React from "react";
-import { screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, act, waitFor } from "@testing-library/react";
 
 // ── Mocks ─────────────────────────────────────────────────────────────────────
 
@@ -43,6 +43,10 @@ jest.mock("@/lib/hooks/useBrowserLogStream", () =>
 // ── Imports (after mocks) ──────────────────────────────────────────────────────
 
 import { makeStreamMock, renderTerminal } from "./terminalOutputRenderHelpers";
+// eslint-disable-next-line import/first
+import { TerminalOutput } from "../TerminalOutput";
+// eslint-disable-next-line import/first
+import { TerminalPoolProvider } from "@/lib/terminal/TerminalPool";
 // eslint-disable-next-line import/first
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
 
@@ -331,5 +335,136 @@ describe("FT2-09: same file can be selected twice (input value reset)", () => {
     await waitFor(() => {
       expect(global.fetch).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+// ── Keyboard paste (Cmd+V / soft-keyboard) of an image ───────────────────────
+
+describe("keyboard image paste", () => {
+  const imageItem = (blob: Blob | null, type = "image/png") => ({
+    kind: "file",
+    type,
+    getAsFile: () => blob,
+  });
+  const textItem = { kind: "string", type: "text/plain", getAsFile: () => null };
+
+  function firePaste(items: unknown[] | undefined) {
+    const zone = screen.getByTestId("terminal-drop-zone");
+    const evt = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, "clipboardData", {
+      value: items === undefined ? null : { items },
+    });
+    act(() => {
+      zone.dispatchEvent(evt);
+    });
+    return evt;
+  }
+
+  it("uploads an image-only paste and injects the returned path", async () => {
+    const sendInput = jest.fn();
+    (useTerminalStream as jest.Mock).mockReturnValue(makeStreamMock({ sendInput }));
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ path: "/uploads/shot.png" }),
+    });
+    renderTerminal();
+
+    const evt = firePaste([imageItem(new Blob(["x"], { type: "image/png" }))]);
+
+    expect(evt.defaultPrevented).toBe(true);
+    await waitFor(() => expect(sendInput).toHaveBeenCalledWith("/uploads/shot.png"));
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toMatch(/\/upload\/file$/);
+    expect(JSON.parse(init.body)).toEqual(
+      expect.objectContaining({ contentType: "image/png" })
+    );
+  });
+
+  it("prefers the image when the clipboard also has text", async () => {
+    (global.fetch as jest.Mock).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ path: "/uploads/a.png" }),
+    });
+    renderTerminal();
+
+    const evt = firePaste([textItem, imageItem(new Blob(["x"], { type: "image/jpeg" }), "image/jpeg")]);
+
+    expect(evt.defaultPrevented).toBe(true);
+    await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
+    const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(JSON.parse(init.body).contentType).toBe("image/jpeg");
+  });
+
+  it("does not intercept non-image file items", () => {
+    renderTerminal();
+    const pdf = { kind: "file", type: "application/pdf", getAsFile: () => new Blob(["x"]) };
+    const html = { kind: "file", type: "text/html", getAsFile: () => new Blob(["x"]) };
+    expect(firePaste([pdf]).defaultPrevented).toBe(false);
+    expect(firePaste([html]).defaultPrevented).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("stops propagation so xterm never sees the intercepted paste", () => {
+    renderTerminal();
+    const zone = screen.getByTestId("terminal-drop-zone");
+    const inner = document.createElement("textarea");
+    zone.appendChild(inner);
+    const innerSpy = jest.fn();
+    inner.addEventListener("paste", innerSpy);
+    const evt = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(evt, "clipboardData", {
+      value: { items: [imageItem(new Blob(["x"], { type: "image/png" }))] },
+    });
+    act(() => {
+      inner.dispatchEvent(evt);
+    });
+    expect(innerSpy).not.toHaveBeenCalled();
+    expect(evt.defaultPrevented).toBe(true);
+  });
+
+  it("leaves text-only paste alone", () => {
+    renderTerminal();
+    const evt = firePaste([textItem]);
+    expect(evt.defaultPrevented).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("degrades silently when clipboardData is unavailable or getAsFile is null", () => {
+    renderTerminal();
+    expect(firePaste(undefined).defaultPrevented).toBe(false);
+    expect(firePaste([imageItem(null)]).defaultPrevented).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("injects nothing and warns when the upload fails", async () => {
+    const sendInput = jest.fn();
+    (useTerminalStream as jest.Mock).mockReturnValue(makeStreamMock({ sendInput }));
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) =>
+      String(url).endsWith("/upload/file")
+        ? { ok: false, status: 500, text: async () => "boom" }
+        : { ok: true, json: async () => ({}), text: async () => "" }
+    );
+    renderTerminal();
+
+    firePaste([imageItem(new Blob(["x"], { type: "image/png" }))]);
+
+    await waitFor(() =>
+      expect(console.warn).toHaveBeenCalledWith(
+        "[TerminalOutput] Image upload failed:",
+        "boom"
+      )
+    );
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+
+  it("does not intercept in read-only mode", () => {
+    render(
+      <TerminalPoolProvider>
+        <TerminalOutput sessionId="session-abc" baseUrl="/api" isVisible={false} readOnly />
+      </TerminalPoolProvider>
+    );
+    const evt = firePaste([imageItem(new Blob(["x"], { type: "image/png" }))]);
+    expect(evt.defaultPrevented).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 });

@@ -1042,7 +1042,7 @@ message TriggerShipPRResponse {
 
 // DispatchToJulesRequest deliberately carries no egress_acknowledged field
 // (google-jules-integration pre-mortem P1 #3, mirrors
-// services.JulesDispatchRequest's doc comment): consent is a durable,
+// julesrpc.JulesDispatchRequest's doc comment): consent is a durable,
 // server-side fact only ConfirmEgressConsent can write, never a
 // caller-supplied boolean this RPC could trust.
 message DispatchToJulesRequest {
@@ -1583,7 +1583,7 @@ message BacklogItemEvent {
     // iteration — permanently stuck at connectionState "connecting" even
     // though the stream is healthy and correctly has nothing to report. See
     // useWatchBacklogItems.ts's handling (falls through to a no-op case) and
-    // backlog_service_events.go's watchBacklogItems doc comment.
+    // backlogsvc/reads/events.go's watchBacklogItems doc comment.
     BacklogSnapshotCompleteEvent snapshot_complete = 9;
     // Field 8 is seq (message-level, not part of this oneof); 9 is
     // snapshot_complete above, so 10 is next.
@@ -2340,6 +2340,9 @@ enum StuckReason {
   // automated claim was denied by the workflow engine; the denied_* fields on
   // StuckBacklogItem say which edge and why.
   STUCK_REASON_TRANSITION_DENIED = 25;
+  // STUCK_REASON_OVERSIZED_SCOPE: see domain.StuckReasonOversizedScope — triage split
+  // the item into sibling items because its estimated scope exceeded the diff budget.
+  STUCK_REASON_OVERSIZED_SCOPE = 26;
 }
 
 // StuckBacklogItem is a single open (unresolved, un-snoozed) BacklogStuckState

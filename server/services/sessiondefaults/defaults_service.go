@@ -45,25 +45,11 @@ type DefaultsService struct {
 	// nothing to dequeue.
 	onGlobalDefaultsUpdated func()
 
-	// sharedBacklogCfg and sharedBacklogCfgMu, when wired via
-	// SetSharedBacklogConfig, are the SAME *config.Config instance (and
-	// guarding mutex) BacklogService reads MaxConcurrentBacklogWorkItems /
-	// MaxAutoReworkIterations from at request time. UpdateGlobalDefaults
-	// otherwise follows the same lock-free load-modify-save pattern as every
-	// other handler in this file (a fresh config.LoadConfig() per call,
-	// last-write-wins across handlers — the accepted project tradeoff
-	// documented on UpsertAlias). That pattern alone is why BacklogService's
-	// long-lived cfg pointer (loaded once at process start, see
-	// server/dependencies.go) never observed a raised WIP cap until a
-	// restart: nothing ever wrote back into BacklogService's instance
-	// (PR #199 review F1). Rather than switching this whole handler onto the
-	// shared instance (which would make it lose track of concurrent writes
-	// from OTHER handlers — aliases, profiles, directory rules — between
-	// calls), UpdateGlobalDefaults keeps its existing fresh-load flow and
-	// additionally copies just the two backlog-relevant fields onto the
-	// shared instance, under the mutex, right after a successful save. Both
-	// fields are nil-safe to leave unwired: every test that doesn't call
-	// SetSharedBacklogConfig keeps this handler's pre-existing behavior.
+	// sharedBacklogCfg and sharedBacklogCfgMu, when wired via SetSharedBacklogConfig,
+	// are the instance (and mutex) BacklogService reads its two concurrency fields from.
+	// Every write handler edits a fresh copy of config.json under config.BeginUpdate;
+	// UpdateGlobalDefaults then copies just those two fields onto the shared instance
+	// after a successful save (PR #199 review F1). Both are nil-safe to leave unwired.
 	sharedBacklogCfg   *config.Config
 	sharedBacklogCfgMu *sync.RWMutex
 }
@@ -143,7 +129,11 @@ func (d *DefaultsService) UpdateGlobalDefaults(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpdateGlobalDefaultsRequest],
 ) (*connect.Response[sessionv1.UpdateGlobalDefaultsResponse], error) {
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	cfg.SessionDefaults.Program = req.Msg.Program
 	cfg.SessionDefaults.AutoYes = req.Msg.AutoYes
@@ -153,6 +143,15 @@ func (d *DefaultsService) UpdateGlobalDefaults(
 	cfg.NewProjectBaseDir = req.Msg.NewProjectBaseDir
 	cfg.MaxAutoReworkIterations = int(req.Msg.MaxAutoReworkIterations)
 	cfg.AutonomousMaxTurns = int(req.Msg.AutonomousMaxTurns)
+	if req.Msg.ScrollMode != nil {
+		mode := req.Msg.GetScrollMode()
+		switch mode {
+		case "", "auto", "tui", "local":
+			cfg.SessionDefaults.ScrollMode = mode
+		default:
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("scroll_mode must be one of auto, tui, local; got %q", mode))
+		}
+	}
 	cfg.MaxConcurrentBacklogWorkItems = int(req.Msg.MaxConcurrentBacklogWorkItems)
 	cfg.StaleSession.ThresholdMinutes = int(req.Msg.StaleSessionThresholdMinutes)
 	notifyEnabled := req.Msg.StaleSessionNotifyEnabled
@@ -180,7 +179,7 @@ func (d *DefaultsService) UpdateGlobalDefaults(
 		cfg.SessionDefaults.EnvVars = make(map[string]string)
 	}
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -218,7 +217,11 @@ func (d *DefaultsService) UpsertProfile(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("profile name is required"))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	now := time.Now()
 	p := config.ProfileDefaults{
@@ -250,7 +253,7 @@ func (d *DefaultsService) UpsertProfile(
 	}
 	cfg.SessionDefaults.Profiles[p.Name] = p
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -269,14 +272,18 @@ func (d *DefaultsService) DeleteProfile(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("profile name is required"))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	if _, ok := cfg.SessionDefaults.Profiles[req.Msg.Name]; !ok {
 		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("profile %q not found", req.Msg.Name))
 	}
 	delete(cfg.SessionDefaults.Profiles, req.Msg.Name)
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -296,7 +303,11 @@ func (d *DefaultsService) UpsertDirectoryRule(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("rule path is required"))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	rule := config.DirectoryRule{
 		Path:    req.Msg.Rule.Path,
@@ -319,7 +330,7 @@ func (d *DefaultsService) UpsertDirectoryRule(
 		cfg.SessionDefaults.DirectoryRules = append(cfg.SessionDefaults.DirectoryRules, rule)
 	}
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -330,9 +341,6 @@ func (d *DefaultsService) UpsertDirectoryRule(
 }
 
 // UpsertAlias creates or updates a named alias preset (matched by name).
-// NOTE: like all other config-write handlers, this follows the lock-free
-// load-modify-save pattern. Concurrent writes are last-write-wins — the accepted
-// project tradeoff; see DefaultsService for context.
 func (d *DefaultsService) UpsertAlias(
 	ctx context.Context,
 	req *connect.Request[sessionv1.UpsertAliasRequest],
@@ -349,7 +357,11 @@ func (d *DefaultsService) UpsertAlias(
 			fmt.Errorf("alias name %q must match ^[\\w-]+$ (letters, digits, hyphens, underscores only)", name))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	alias := config.AliasConfig{
 		Name:        name,
@@ -388,7 +400,7 @@ func (d *DefaultsService) UpsertAlias(
 		cfg.SessionDefaults.Aliases = append(cfg.SessionDefaults.Aliases, alias)
 	}
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -407,7 +419,11 @@ func (d *DefaultsService) DeleteAlias(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("alias name is required"))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	found := false
 	// make a fresh slice so we don't mutate the original backing array (consistent with DeleteDirectoryRule).
@@ -425,7 +441,7 @@ func (d *DefaultsService) DeleteAlias(
 	}
 	cfg.SessionDefaults.Aliases = filtered
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -511,7 +527,11 @@ func (d *DefaultsService) DeleteDirectoryRule(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("rule path is required"))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	rules := cfg.SessionDefaults.DirectoryRules
 	newRules := make([]config.DirectoryRule, 0, len(rules))
@@ -528,7 +548,7 @@ func (d *DefaultsService) DeleteDirectoryRule(
 	}
 	cfg.SessionDefaults.DirectoryRules = newRules
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -559,6 +579,7 @@ func sessionDefaultsToProto(cfg *config.Config) *sessionv1.SessionDefaultsConfig
 		// #nosec G115 -- see MaxAutoReworkIterations above.
 		AutonomousMaxTurns:        int32(cfg.AutonomousMaxTurnsOrDefault()),
 		StaleSessionNotifyEnabled: cfg.StaleSession.NotifyEnabledOrDefault(),
+		ScrollMode:                sd.ScrollMode,
 		RetryPolicy: &sessionv1.RetryPolicyConfig{
 			Enabled: cfg.RetryPolicy.EnabledOrDefault(),
 			// #nosec G115 -- small local retry-policy config knobs (attempt
@@ -743,7 +764,11 @@ func (d *DefaultsService) UpsertProgramConfig(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("cannot override built-in program %q", id))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	prog := config.ProgramConfig{
 		ID:          id,
@@ -769,7 +794,7 @@ func (d *DefaultsService) UpsertProgramConfig(
 		cfg.SessionDefaults.Programs = append(cfg.SessionDefaults.Programs, prog)
 	}
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -794,7 +819,11 @@ func (d *DefaultsService) DeleteProgramConfig(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("cannot delete built-in program %q", id))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 
 	idx := -1
 	for i, existing := range cfg.SessionDefaults.Programs {
@@ -809,7 +838,7 @@ func (d *DefaultsService) DeleteProgramConfig(
 
 	cfg.SessionDefaults.Programs = append(cfg.SessionDefaults.Programs[:idx], cfg.SessionDefaults.Programs[idx+1:]...)
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
