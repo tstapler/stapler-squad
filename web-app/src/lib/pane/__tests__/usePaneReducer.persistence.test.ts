@@ -107,6 +107,63 @@ describe("usePaneReducer persistence", () => {
     expect(detailPane.sessionId).toBeNull();
   });
 
+  it("usePaneReducer_should_redirectFocusToList_When_focusedSessionDeleted", async () => {
+    // The saved layout focuses the detail pane.
+    savePaneLayout(makeSavedLayout("session-abc"));
+
+    const { result, rerender } = renderHook(
+      ({ sessions }: { sessions: { id: string }[] }) => usePaneReducer(sessions),
+      { initialProps: { sessions: [] as { id: string }[] } }
+    );
+    await act(async () => {
+      rerender({ sessions: [{ id: "session-abc" }] });
+    });
+    expect(result.current[0].focusedPaneId).toBe("detail-pane");
+
+    // Only session deleted.
+    await act(async () => {
+      rerender({ sessions: [] });
+    });
+
+    expect(result.current[0].focusedPaneId).toBe("list-pane");
+  });
+
+  it("usePaneReducer_should_keepFocus_When_nonFocusedSessionDeleted", async () => {
+    const base = makeSavedLayout("session-a");
+    const split = base.root as SplitPane;
+    const otherLeaf: LeafPane = {
+      type: "leaf",
+      id: "other-pane",
+      viewKind: "session-detail",
+      sessionId: "session-b",
+      activeTab: "terminal",
+    };
+    savePaneLayout({
+      ...base,
+      root: { ...split, second: { ...split, id: "inner", first: split.second, second: otherLeaf } as SplitPane },
+    });
+
+    const { result, rerender } = renderHook(
+      ({ sessions }: { sessions: { id: string }[] }) => usePaneReducer(sessions),
+      { initialProps: { sessions: [] as { id: string }[] } }
+    );
+    await act(async () => {
+      rerender({ sessions: [{ id: "session-a" }, { id: "session-b" }] });
+    });
+
+    // session-b (unfocused) deleted; focus stays on detail-pane (session-a).
+    await act(async () => {
+      rerender({ sessions: [{ id: "session-a" }] });
+    });
+
+    const [state] = result.current;
+    expect(state.focusedPaneId).toBe("detail-pane");
+    const ids = (function leaves(n: PaneState["root"]): LeafPane[] {
+      return n.type === "leaf" ? [n] : [...leaves(n.first), ...leaves(n.second)];
+    })(state.root);
+    expect(ids.find((l) => l.id === "other-pane")?.sessionId).toBeNull();
+  });
+
   it("usePaneReducer_should_restoreSplitRatio_When_layoutSaved", () => {
     const saved = makeSavedLayout("session-abc");
     savePaneLayout(saved);
