@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import type { DiffFile } from "@/lib/utils/parseDiff";
 import { buildFileTree, type TreeNode } from "@/lib/diff/fileTree";
-import { clampSidebarWidth } from "./useDiffPrefs";
+import { SIDEBAR_MAX, SIDEBAR_MIN, clampSidebarWidth } from "./useDiffPrefs";
 import { StatusBadge } from "./DiffFileSection";
 import * as css from "./RichDiff.css";
 
@@ -54,6 +54,7 @@ export function DiffSidebar({ files, width, onWidthChange, viewed, activeFileInd
         style={indent}
         onClick={() => onSelectFile(node.index)}
         title={node.path}
+        aria-current={activeFileIndex === node.index ? "true" : undefined}
         data-testid="diff-tree-file"
       >
         <StatusBadge status={node.file.status} />
@@ -62,7 +63,7 @@ export function DiffSidebar({ files, width, onWidthChange, viewed, activeFileInd
           <span className={css.add}>+{node.file.additions}</span>
           <span className={css.del}>-{node.file.deletions}</span>
         </span>
-        {isViewed && <span aria-label="Viewed">✓</span>}
+        {isViewed && <span role="img" aria-label="Viewed">✓</span>}
       </button>
     );
   };
@@ -87,7 +88,7 @@ export function DiffSidebar({ files, width, onWidthChange, viewed, activeFileInd
         </div>
       </div>
       <div className={css.treeScroll}>
-        {tree.length === 0 ? <div className={css.noMatches}>No files match “{filter}”</div> : tree.map((n) => renderNode(n, 0))}
+        {tree.length === 0 ? <div className={css.noMatches} data-testid="diff-tree-empty">No files match “{filter}”</div> : tree.map((n) => renderNode(n, 0))}
       </div>
       <Resizer width={width} onWidthChange={onWidthChange} />
     </nav>
@@ -110,6 +111,8 @@ function Resizer({ width, onWidthChange }: { width: number; onWidthChange: (w: n
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "ArrowLeft") onWidthChange(clampSidebarWidth(width - KEY_STEP));
     else if (e.key === "ArrowRight") onWidthChange(clampSidebarWidth(width + KEY_STEP));
+    else if (e.key === "Home") onWidthChange(SIDEBAR_MIN);
+    else if (e.key === "End") onWidthChange(SIDEBAR_MAX);
     else return;
     e.preventDefault();
   };
@@ -121,6 +124,8 @@ function Resizer({ width, onWidthChange }: { width: number; onWidthChange: (w: n
       aria-orientation="vertical"
       aria-label="Resize file sidebar"
       aria-valuenow={width}
+      aria-valuemin={SIDEBAR_MIN}
+      aria-valuemax={SIDEBAR_MAX}
       tabIndex={0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

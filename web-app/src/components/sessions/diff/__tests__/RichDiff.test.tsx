@@ -1,10 +1,10 @@
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { DiffPane } from "../../DiffPane";
 
 jest.mock("@/components/sessions/files/engine/LezerHighlighter", () => ({
   LezerHighlighter: class {
     tokenize() {
-      return Promise.resolve([]);
+      return Promise.resolve([{ from: 0, to: 1, className: "ssq-tok-keyword" }]);
     }
   },
 }));
@@ -93,19 +93,33 @@ describe("RichDiff", () => {
     expect(within(bin).getByTestId("diff-file-placeholder")).toHaveTextContent("Binary file not shown");
   });
 
+  it("RichDiff_should_returnFocusToTrigger_When_SettingsMenuClosedWithEscape", () => {
+    renderPane();
+    fireEvent.click(screen.getByTestId("diff-settings"));
+    expect(screen.getByTestId("diff-setting-wrap")).toHaveFocus();
+    fireEvent.keyDown(screen.getByTestId("diff-setting-wrap"), { key: "ArrowDown" });
+    expect(screen.getByTestId("diff-setting-ignore-whitespace")).toHaveFocus();
+    fireEvent.keyDown(screen.getByTestId("diff-setting-ignore-whitespace"), { key: "Escape" });
+    expect(screen.queryByTestId("diff-settings-menu")).toBeNull();
+    expect(screen.getByTestId("diff-settings")).toHaveFocus();
+  });
+
   it("RichDiff_should_showStatusMarkers", () => {
     renderPane();
-    expect(screen.getAllByTestId("diff-status-added").length).toBeGreaterThan(0);
-    expect(screen.getAllByTestId("diff-status-modified").length).toBeGreaterThan(0);
+    const files = screen.getAllByTestId("diff-file");
+    expect(within(files[0]).getByTestId("diff-status-modified")).toBeInTheDocument();
+    expect(within(files[2]).getByTestId("diff-status-added")).toBeInTheDocument();
   });
 
   it("RichDiff_should_highlightChangedWords_InBothModes", () => {
     renderPane();
     const unified = within(screen.getAllByTestId("diff-file")[0]).getAllByTestId("diff-line")[1];
     expect(unified.textContent).toContain("let a = 1;");
+    expect(unified.querySelector('[data-intraline="true"]')).toHaveTextContent("1");
     fireEvent.click(screen.getByTestId("diff-mode-split"));
     const split = within(screen.getAllByTestId("diff-file")[0]).getAllByTestId("diff-line")[1];
     expect(split.children).toHaveLength(4); // left code, old#, new#, right code
+    expect(split.querySelectorAll('[data-intraline="true"]')).toHaveLength(2); // one changed word per side
   });
 
   it("RichDiff_should_reportDifferenceCount_And_RevealCollapsedFile_When_NextPressed", () => {
@@ -126,5 +140,14 @@ describe("RichDiff", () => {
     fireEvent.click(screen.getByTestId("diff-expand-hidden"));
     expect(onChange).toHaveBeenCalledWith(-1);
     expect(screen.getByTestId("diff-expand-hidden")).toHaveTextContent("Expand 26 hidden lines");
+  });
+
+  it("RichDiff_should_notCrash_When_AHunkGrowsUnderExistingTokens", async () => {
+    const small = ["diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,2 +1,2 @@", "-a", "+b", ""].join("\n");
+    const big = ["diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -1,6 +1,6 @@", " c1", " c2", " c3", "-a", "+b", " c4", ""].join("\n");
+    const { rerender } = render(<DiffPane content={small} added={1} removed={1} />);
+    await waitFor(() => expect(document.querySelector("[data-token]")).not.toBeNull()); // tokens for the 2-line hunk are in
+    rerender(<DiffPane content={big} added={1} removed={1} />);
+    expect(await screen.findAllByTestId("diff-line")).toHaveLength(6);
   });
 });

@@ -57,7 +57,7 @@ export async function tokenizeHunk(
 
 /** Spans of line `li` rebased so offsets are relative to the line's own text. */
 export function lineSpans(tokens: HunkTokens | undefined, li: number): TokenSpan[] {
-  if (!tokens) return [];
-  const start = tokens.lineStarts[li];
+  const start = tokens?.lineStarts[li];
+  if (!tokens || start === undefined) return [];
   return tokens.spansByLine[li].map((s) => ({ ...s, from: s.from - start, to: s.to - start }));
 }

@@ -74,11 +74,20 @@ export function RichDiff(p: RichDiffProps) {
     [diff],
   );
 
+  // File indices are only meaningful for one parse of the diff.
+  useEffect(() => {
+    setForced((f) => (f.size ? new Set() : f));
+    setActiveFile(null);
+  }, [diff]);
+
   // Prev/Next difference: bring the hunk's file on-screen (expanded and rendered) first.
+  // Keyed on the id alone so a refetch or context expansion doesn't yank the scroll back.
+  const revealRef = useRef(revealFile);
+  revealRef.current = revealFile;
   useEffect(() => {
     const m = p.activeHunkId ? HUNK_ID.exec(p.activeHunkId) : null;
-    if (m && p.activeHunkId) revealFile(Number(m[1]), p.activeHunkId);
-  }, [p.activeHunkId, revealFile]);
+    if (m && p.activeHunkId) revealRef.current(Number(m[1]), p.activeHunkId);
+  }, [p.activeHunkId]);
 
   useEffect(() => {
     if (!jump) return;
@@ -99,19 +108,23 @@ export function RichDiff(p: RichDiffProps) {
     [],
   );
 
+  const viewedRef = useRef(p.viewed);
+  viewedRef.current = p.viewed;
+  const onToggleViewedRef = useRef(p.onToggleViewed);
+  onToggleViewedRef.current = p.onToggleViewed;
   const toggleViewed = useCallback(
     (path: string) => {
       // GitHub-style: marking viewed folds the file away; un-marking brings it back.
-      const wasViewed = p.viewed.has(path);
+      const wasViewed = viewedRef.current.has(path);
       setCollapsed((c) => {
         const next = new Set(c);
         if (wasViewed) next.delete(path);
         else next.add(path);
         return next;
       });
-      p.onToggleViewed(path);
+      onToggleViewedRef.current(path);
     },
-    [p],
+    [],
   );
 
   const wholeFile = contextLines === CONTEXT_WHOLE_FILE;
@@ -251,7 +264,7 @@ export function RichDiff(p: RichDiffProps) {
               collapsed={collapsed.has(file.filename)}
               viewed={p.viewed.has(file.filename)}
               forceRender={forced.has(fi)}
-              activeHunkId={p.activeHunkId ?? null}
+              activeHunkId={p.activeHunkId?.startsWith(`diff-hunk-${fi}-`) ? p.activeHunkId : null}
               highlighter={p.highlighter}
               languageForFile={p.languageForFile}
               onExpandContext={onContextLinesChange && !wholeFile ? expandContext : undefined}

@@ -28,7 +28,7 @@ const STATUS_BADGE = {
 export function StatusBadge({ status }: { status: DiffFile["status"] }) {
   const b = STATUS_BADGE[status];
   return (
-    <span className={`${css.statusBadge} ${b.cls}`} title={b.label} aria-label={b.label} data-testid={`diff-status-${status}`}>
+    <span className={`${css.statusBadge} ${b.cls}`} title={b.label} role="img" aria-label={b.label} data-testid={`diff-status-${status}`}>
       {b.letter}
     </span>
   );
@@ -38,6 +38,8 @@ export function StatusBadge({ status }: { status: DiffFile["status"] }) {
 function useFileTokens(file: DiffFile, active: boolean, highlighter?: Highlighter, languageForFile?: (f: string) => string) {
   const [tokens, setTokens] = useState<Map<number, HunkTokens>>(new Map());
   useEffect(() => {
+    // Tokens are offsets into the previous hunk text; never pair them with new content.
+    setTokens((prev) => (prev.size ? new Map() : prev));
     if (!active || !highlighter || !languageForFile) return;
     let cancelled = false;
     const acc = new Map<number, HunkTokens>();
@@ -93,7 +95,7 @@ function LineText({ line, annotation, tokens, lineIndex }: LineProps): ReactNode
 const cellTint = (type: DiffLine["type"] | null, ws: boolean) =>
   type === null ? css.emptyCell : ws || type === "context" ? "" : type === "add" ? css.addCell : css.delCell;
 
-function UnifiedRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotation[]; tokens?: HunkTokens }) {
+const UnifiedRows = memo(function UnifiedRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotation[]; tokens?: HunkTokens }) {
   return (
     <>
       {hunk.lines.map((l, li) => {
@@ -111,9 +113,9 @@ function UnifiedRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotatio
       })}
     </>
   );
-}
+});
 
-function SplitRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotation[]; tokens?: HunkTokens }) {
+const SplitRows = memo(function SplitRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotation[]; tokens?: HunkTokens }) {
   return (
     <>
       {pairSplitRows(hunk.lines).map((r, ri) => {
@@ -141,7 +143,7 @@ function SplitRows({ hunk, ann, tokens }: { hunk: DiffHunk; ann: LineAnnotation[
       })}
     </>
   );
-}
+});
 
 function ExpandRow({ direction, hidden, onExpand, onExpandAll }: {
   direction: "above" | "below" | "between";

@@ -86,7 +86,7 @@ test.describe("diff-viewer-rich", () => {
     await page.getByTestId("diff-sidebar-filter").fill("beta");
     await expect(page.getByTestId("diff-tree-file")).toHaveCount(1);
     await page.getByTestId("diff-sidebar-filter").fill("zzz-nothing");
-    await expect(page.getByText("No files match")).toBeVisible();
+    await expect(page.getByTestId("diff-tree-empty")).toBeVisible();
   });
 
   test("sidebar collapses via button and keyboard, and its width survives a reload", async ({ page }) => {
@@ -97,12 +97,14 @@ test.describe("diff-viewer-rich", () => {
     await page.keyboard.press("b");
     await expect(page.getByTestId("diff-sidebar")).toBeVisible();
 
+    const before = await page.getByTestId("diff-sidebar").evaluate((el) => el.getBoundingClientRect().width);
     const sep = page.getByRole("separator", { name: "Resize file sidebar" });
     await sep.focus();
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowRight");
     const widened = await page.getByTestId("diff-sidebar").evaluate((el) => el.getBoundingClientRect().width);
 
+    expect(widened).toBeGreaterThan(before);
     await openDiff(page, title); // fresh navigation: localStorage is the only carry-over
     const after = await page.getByTestId("diff-sidebar").evaluate((el) => el.getBoundingClientRect().width);
     expect(Math.round(after)).toBe(Math.round(widened));
@@ -149,8 +151,8 @@ test.describe("diff-viewer-rich", () => {
 
   test("binary and rename-only files show placeholders, not broken renders", async ({ page }) => {
     await openDiff(page, title);
-    await expect(page.getByText("Binary file not shown")).toBeVisible();
-    await expect(page.getByText(/Renamed \(100% similar\) with no content changes/)).toBeVisible();
+    await expect(page.getByTestId("diff-file-placeholder").filter({ hasText: "Binary file not shown" })).toBeVisible();
+    await expect(page.getByTestId("diff-file-placeholder").filter({ hasText: "Renamed (100% similar)" })).toBeVisible();
   });
 
   test("difference counter and hidden-line expander", async ({ page }) => {

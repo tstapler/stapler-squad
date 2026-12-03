@@ -102,6 +102,7 @@ export const resizer = style({
   bottom: 0,
   width: "6px",
   cursor: "col-resize",
+  touchAction: "none",
   zIndex: 2,
   selectors: {
     "&:hover, &:focus-visible": { background: vars.color.primary, outline: "none" },
@@ -215,7 +216,7 @@ export const menuCheck = style({ width: "1rem", color: vars.color.primary });
 
 // ---- File sections ----
 
-export const fileSection = style({ borderBottom: `1px solid ${vars.color.terminalBorder}` });
+export const fileSection = style({ scrollMarginTop: "0", borderBottom: `1px solid ${vars.color.terminalBorder}` });
 
 export const fileHeader = style({
   position: "sticky",
@@ -309,6 +310,7 @@ export const fullRow = style({ gridColumn: "1 / -1" });
 
 export const hunkHeader = style({
   gridColumn: "1 / -1",
+  scrollMarginTop: "2.5rem", // clears the sticky file header
   padding: "0.2rem 0.75rem",
   background: vars.color.terminalHoverBg,
   color: vars.color.terminalTextMuted,
