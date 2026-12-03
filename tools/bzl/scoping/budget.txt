@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9518 imports=57
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=49 loc=10645 imports=53
+session/instance files=49 loc=10680 imports=53
 session/instance/internal/record files=4 loc=816 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=3 loc=1369 imports=2
@@ -75,7 +75,7 @@ session/backlog/shadowledger files=2 loc=621 imports=5
 session/internal/sessiontest files=3 loc=307 imports=7
 session/internal/procbackendtest files=6 loc=571 imports=5
 session/prpoller files=7 loc=2028 imports=10
-server/services files=35 loc=8973 imports=106
+server/services files=35 loc=8996 imports=106
 server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
@@ -106,7 +106,7 @@ server/services/approvalkit files=1 loc=468 imports=2
 session/driver files=7 loc=1798 imports=16
 session/external files=3 loc=1229 imports=10
 session/sweeper files=3 loc=892 imports=7
-session/autonomous files=9 loc=2109 imports=12
+session/autonomous files=9 loc=2131 imports=12
 session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=416 imports=6
 session/paneactivity files=1 loc=222 imports=3
@@ -192,7 +192,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=56 loc=9136 imports=154
+server files=56 loc=9137 imports=154
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=382 imports=2

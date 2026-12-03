@@ -82,12 +82,12 @@ func (i *Instance) SwitchWorkspace(req WorkspaceSwitchRequest) (*WorkspaceSwitch
 		i.TryExtractConversationUUID()
 	}
 
-	watched := i.GetController() != nil
+	watched := i.HasRunningController()
 	result, err := sendSyncValue(i, func(s *instanceState) (*WorkspaceSwitchResult, error) {
 		return switchWorkspaceLocked(s, req)
 	})
 	// A switch that restarted the pane stopped the controller; startLocked does not start one.
-	if watched && i.GetController() == nil && i.Started() {
+	if watched && !i.HasRunningController() && i.Started() {
 		if ctrlErr := i.StartController(); ctrlErr != nil {
 			log.Warn("workspace switch: failed to restart controller", "session", i.Snapshot().Title, "err", ctrlErr)
 		}

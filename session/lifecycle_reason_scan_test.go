@@ -25,6 +25,7 @@ var exitReasonSinks = map[string]int{
 	"deliverExit":                0,
 	"endControlModeGenerationV2": 2,
 	"KillSessionAs":              0,
+	"announceExit":               0,
 }
 
 // forwardedExitReasons are the non-literal expressions allowed at a sink: each

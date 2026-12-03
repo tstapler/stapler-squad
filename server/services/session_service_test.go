@@ -1872,15 +1872,23 @@ func TestUpdateSession_should_StopSession_When_TargetIsStoppedFromActive(t *test
 		UpdatedAt:   time.Now(),
 	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
+	ctx := context.Background()
+	item, err := fix.svc.concStorage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "user stop", Status: string(domain.BacklogStatusIdea)})
+	require.NoError(t, err)
+	_, err = fix.svc.concStorage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: inst.UUID, SessionRole: "work"})
+	require.NoError(t, err)
 
 	stopped := sessionv1.SessionStatus_SESSION_STATUS_STOPPED
-	resp, err := fix.svc.UpdateSession(context.Background(), connect.NewRequest(&sessionv1.UpdateSessionRequest{
+	resp, err := fix.svc.UpdateSession(ctx, connect.NewRequest(&sessionv1.UpdateSessionRequest{
 		Id:     "active-session-to-stop",
 		Status: &stopped,
 	}))
 	require.NoError(t, err)
 	require.NotNil(t, resp.Msg.Session)
 	assert.Equal(t, sessionv1.SessionStatus_SESSION_STATUS_STOPPED, resp.Msg.Session.Status)
+	row, err := fix.svc.concStorage.GetItemSessionBySessionUUID(ctx, inst.UUID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.EndReasonKilled, row.EndReason)
 }
 
 // TestUpdateSession_should_ForceStopBrokenWorktree_Only_When_ForceStopSet proves the

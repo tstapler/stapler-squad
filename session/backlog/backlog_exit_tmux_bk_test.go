@@ -62,6 +62,11 @@ type tmuxExit struct {
 
 func newTmuxExit(t *testing.T) *tmuxExit {
 	t.Helper()
+	return newTmuxExitAs(t, "triage")
+}
+
+func newTmuxExitAs(t *testing.T, role string) *tmuxExit {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts real tmux sessions")
 	}
@@ -88,7 +93,7 @@ func newTmuxExit(t *testing.T) *tmuxExit {
 		Title: "exit reason", AcceptanceCriteria: `[]`, Priority: 1, Status: string(domain.BacklogStatusIdea),
 	})
 	require.NoError(t, err)
-	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: inst.UUID, SessionRole: "triage"})
+	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: inst.UUID, SessionRole: role})
 	require.NoError(t, err)
 
 	f := &tmuxExit{inst: inst, storage: storage, exits: &exitRecorder{}, itemID: item.ID, release: release, socket: server.GetSocketName()}
@@ -235,9 +240,9 @@ func TestRealTmux_should_KeepAControllerAndStaySilent_When_WorkspaceSwitchRestar
 	assert.Nil(t, f.row(t).EndedAt)
 }
 
-func TestRealTmux_should_NotCallItACrash_When_OnlyThePTYEnds(t *testing.T) {
-	t.Parallel()
-	f := newTmuxExit(t)
+// killFromOutside removes the tmux session behind the app's back, so only the PTY EOF reports it.
+func (f *tmuxExit) killFromOutside(t *testing.T) {
+	t.Helper()
 	names, err := safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "list-sessions", "-F", "#{session_name}").Output()
 	require.NoError(t, err)
 	var target string
@@ -249,8 +254,39 @@ func TestRealTmux_should_NotCallItACrash_When_OnlyThePTYEnds(t *testing.T) {
 	require.NotEmpty(t, target)
 
 	require.NoError(t, safeexec.CommandContext(context.Background(), tmux.Binary(), "-L", f.socket, "kill-session", "-t", target).Run())
+}
+
+func TestRealTmux_should_NotCallItACrash_When_OnlyThePTYEnds(t *testing.T) {
+	t.Parallel()
+	f := newTmuxExit(t)
+
+	f.killFromOutside(t)
 
 	f.waitRow(t, "row ended", ended)
 	assert.Equal(t, domain.EndReasonUnknown, f.row(t).EndReason)
 	assert.Equal(t, []string{"pty-eof"}, f.exits.seen())
+}
+
+// The EOF leaves the controller registered: a later archive must not replay the exit, which
+// would refine the reason to "killed" and run the review exit handling twice.
+func TestRealTmux_should_AnnounceOneExit_When_ArchivedAfterThePTYEnded(t *testing.T) {
+	t.Parallel()
+	for _, role := range []string{"triage", "review"} {
+		t.Run(role, func(t *testing.T) {
+			t.Parallel()
+			f := newTmuxExitAs(t, role)
+			f.killFromOutside(t)
+			f.waitRow(t, "row ended", ended)
+			require.NoError(t, wait.WaitForCondition(func() bool { return f.inst.Snapshot().Status == domain.Stopped },
+				wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "stopped"}))
+
+			require.NoError(t, f.inst.ArchiveWithStop(time.Now()))
+			for range 2 {
+				require.NoError(t, f.inst.KillSessionAs(domain.ExitReasonPaneKilled))
+			}
+
+			assert.Equal(t, []string{"pty-eof"}, f.exits.seen())
+			assert.Equal(t, domain.EndReasonUnknown, f.row(t).EndReason)
+		})
+	}
 }

@@ -325,6 +325,9 @@ type Instance struct {
 	// Active-session-change trigger but was not previously serialized against it.
 	restartTriggerMu deadlock.Mutex
 
+	// exitAnnounced is set once EventExited has fired for the current process; a start
+	// or relaunch clears it.
+	exitAnnounced atomic.Bool
 	// lifecycleListeners receives EventStarted / EventExited notifications.
 	lifecycleListeners   []domain.LifecycleListener
 	lifecycleListenersMu deadlock.Mutex
@@ -926,7 +929,7 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		if i.hasLifecycleListeners() {
 			_ = i.UpdateDiffStats()
 		}
-		i.FireLifecycleEvent(domain.EventExited, reason)
+		i.announceExit(reason)
 	}
 }
 

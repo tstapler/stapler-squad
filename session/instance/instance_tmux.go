@@ -192,8 +192,14 @@ func (i *Instance) KillSession() error {
 func (i *Instance) killSession(includeUnrestored bool) error {
 	if i.pm().HasSession() || includeUnrestored {
 		// Our own kill: closing the pane under a live controller reads as a PTY EOF exit.
+		watched := i.HasRunningController()
 		i.StopController()
 		if err := i.pm().Close(); err != nil {
+			if watched { // the session may have survived
+				if startErr := i.StartController(); startErr != nil {
+					log.Warn("kill failed and the controller did not restart", "session", i.Snapshot().Title, "err", startErr)
+				}
+			}
 			return fmt.Errorf("failed to close tmux session: %w", err)
 		}
 	}
@@ -208,10 +214,10 @@ func (i *Instance) killSessionAttachedByThisAttempt() error {
 }
 
 // KillSessionAs is KillSession for a deliberate end that lifecycle listeners must
-// hear about: an Active or still-watched session moves to Stopped and fires
-// EventExited with reason, since the kill itself is silent.
+// hear about: an Active or still-watched session moves to Stopped and, unless its
+// exit was already announced, fires EventExited with reason.
 func (i *Instance) KillSessionAs(reason string) error {
-	watched := i.GetController() != nil || i.Snapshot().Status == domain.Active
+	watched := i.HasRunningController() || i.Snapshot().Status == domain.Active
 	if err := i.KillSession(); err != nil {
 		return err
 	}
@@ -226,7 +232,7 @@ func (i *Instance) KillSessionAs(reason string) error {
 	}); err != nil {
 		log.Warn("kill: status transition did not land", "session", i.Snapshot().Title, "err", err)
 	}
-	i.FireLifecycleEvent(domain.EventExited, reason)
+	i.announceExit(reason)
 	return nil
 }
 
