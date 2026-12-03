@@ -151,6 +151,8 @@ export function useLogViewer(
   const [isFollowing, setIsFollowing] = useState(true);
   /** How many lines were held when the reader paused; null while following. */
   const pauseMarkRef = useRef<number | null>(null);
+  /** Lines fetched but not appended because appending would disturb a paused reader's view. */
+  const [pending, setPending] = useState<DisplayLogEntry[]>([]);
 
   // --- Live-tail toggle ---
   const [liveTailEnabled, setLiveTailEnabled] = useState(true);
@@ -207,6 +209,7 @@ export function useLogViewer(
       floorRef.current = response.hasMore ? oldestMillis(protoEntries) : undefined;
       entriesRef.current = protoEntries.map(toDisplayEntry);
       if (pauseMarkRef.current !== null) pauseMarkRef.current = protoEntries.length;
+      setPending([]);
       setServerTotalCount(response.totalCount ?? protoEntries.length);
       setLastRefresh(new Date());
       setError(null);
@@ -229,10 +232,12 @@ export function useLogViewer(
     isFollowingRef.current = isFollowing;
   }, [isFollowing]);
 
+  const followCap = Math.max(fetchLimit, MAX_HELD_LINES);
+
   // Appends lines, dropping the oldest beyond the cap and keeping row indices on the same lines.
   const appendLines = useCallback((lines: ProtoLogEntry[]) => {
     const held = [...entriesRef.current, ...lines.map(toDisplayEntry)];
-    const cap = Math.max(fetchLimit, MAX_HELD_LINES) * (isFollowingRef.current ? 1 : PAUSED_HELD_FACTOR);
+    const cap = followCap * (isFollowingRef.current ? 1 : PAUSED_HELD_FACTOR);
     const dropped = held.splice(0, Math.max(held.length - cap, 0));
     entriesRef.current = held;
     if (dropped.length === 0) return;
@@ -241,7 +246,7 @@ export function useLogViewer(
     const shift = (i: number | null) => (i === null || i < rows ? null : i - rows);
     setExpandedRowIndex(shift);
     setSelectedRowIndex(shift);
-  }, [fetchLimit]);
+  }, [followCap]);
 
   // Resolves false when nothing arrived; useLiveTail backs off while it does.
   const fetchNewLogs = useCallback(async (): Promise<boolean> => {
@@ -272,8 +277,15 @@ export function useLogViewer(
       const fresh = unseenLines(held, polled, startTime);
       if (fresh.length === 0) return false;
 
+      // Trimming the head would slide a paused reader's view: once full, wait for them to resume.
+      // The cursor stays put, so the same lines are fetched again.
+      if (!isFollowingRef.current && held.length + fresh.length > followCap * PAUSED_HELD_FACTOR) {
+        setPending(fresh.map(toDisplayEntry));
+        return true;
+      }
       appendLines(fresh);
       startTransition(() => {
+        setPending([]);
         setVersion((v) => v + 1);
         setServerTotalCount((total) => total + fresh.length);
       });
@@ -283,7 +295,7 @@ export function useLogViewer(
       setError(err instanceof Error ? err.message : "Failed to refresh logs");
       return false;
     }
-  }, [source, sessionId, timeRangeStartMs, timeRangeEndMs, fetchInitialLogs, appendLines]);
+  }, [source, sessionId, timeRangeStartMs, timeRangeEndMs, fetchInitialLogs, appendLines, followCap]);
 
   const [_liveTailState, _liveTailControls] = useLiveTail(fetchNewLogs, {
     enabled: liveTailEnabled,
@@ -294,6 +306,7 @@ export function useLogViewer(
   const onAtBottomStateChange = useCallback((atBottom: boolean) => {
     if (atBottom) {
       pauseMarkRef.current = null;
+      setPending([]);
     } else {
       pauseMarkRef.current ??= entriesRef.current.length;
     }
@@ -303,6 +316,7 @@ export function useLogViewer(
   // --- Jump to latest ---
   const jumpToLatest = useCallback(() => {
     pauseMarkRef.current = null;
+    setPending([]);
     setIsFollowing(true);
     virtuosoRef.current?.scrollToIndex({ index: "LAST", behavior: "smooth" });
   }, []);
@@ -331,8 +345,8 @@ export function useLogViewer(
     version;
     const mark = pauseMarkRef.current;
     if (isFollowing || mark === null) return 0;
-    return entriesRef.current.slice(mark).filter((e) => matchesFilter(e.display)).length;
-  }, [version, matchesFilter, isFollowing]);
+    return [...entriesRef.current.slice(mark), ...pending].filter((e) => matchesFilter(e.display)).length;
+  }, [version, pending, matchesFilter, isFollowing]);
 
   const refresh = useCallback(() => {
     void fetchInitialLogs();

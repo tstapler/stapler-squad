@@ -181,6 +181,25 @@ describe("useLogViewer live tail", () => {
     expect(result.current.queuedNewLineCount).toBe(0);
   });
 
+  it("never trims a paused reader's view, and catches up once they resume", async () => {
+    const { result } = open();
+    await tick();
+    act(() => result.current.onAtBottomStateChange(false));
+    for (let batch = 0; batch < 6; batch++) {
+      for (let i = 0; i < 1900; i++) file.push(line(`b${batch} ${i}`, 10_000 * (batch + 1) + i));
+      await tick();
+    }
+
+    expect(result.current.logs[0].message).toBe("one");
+    expect(result.current.logs).toHaveLength(2 + 5 * 1900);
+    expect(result.current.queuedNewLineCount).toBe(6 * 1900);
+
+    act(() => result.current.onAtBottomStateChange(true));
+    await tick();
+    expect(result.current.logs).toHaveLength(2000);
+    expect(result.current.logs.at(-1)?.message).toBe("b5 1899");
+  });
+
   it("asks only for lines since the newest one held", async () => {
     open();
     await tick();
