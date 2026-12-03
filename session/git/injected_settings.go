@@ -182,8 +182,7 @@ func settingsToStage(repo *git.Repository, staged *index.Entry, committed *objec
 			return nil, err
 		}
 		if sameUserSettings(worktreeData, headData) {
-			// Zeroed stat data makes git re-read the file instead of trusting the entry.
-			return &index.Entry{Name: staged.Name, Hash: committed.Hash, Mode: committed.Mode}, nil
+			return headEntry(staged.Name, committed), nil
 		}
 	}
 	out, err := encodeSettings(user.value)
@@ -212,7 +211,8 @@ func encodeSettings(value map[string]any) ([]byte, error) {
 
 // unstageInjectedSettings rewrites staged settings files so a commit carries the user's
 // edits but no injected hooks. The working-tree file is left alone, and a tracked file is
-// never recorded as deleted.
+// never recorded as deleted. On error, a file it could not separate is reset to HEAD's
+// version, so a later commit by anyone else cannot pick the hooks up from the index.
 func unstageInjectedSettings(worktreePath string) error {
 	mu := lockForWorktree(worktreePath)
 	mu.Lock()
@@ -232,6 +232,7 @@ func unstageInjectedSettings(worktreePath string) error {
 	}
 
 	var drop []string
+	var failed []error
 	changed := false
 	for _, e := range idx.Entries {
 		if !isInjectedSettingsPath(e.Name) {
@@ -242,9 +243,11 @@ func unstageInjectedSettings(worktreePath string) error {
 			return err
 		}
 		next, err := settingsToStage(repo, e, committed)
+		if err != nil {
+			failed = append(failed, err)
+			next = headEntry(e.Name, committed)
+		}
 		switch {
-		case err != nil:
-			return err
 		case next == nil:
 			drop = append(drop, e.Name)
 		case next != e:
@@ -256,13 +259,21 @@ func unstageInjectedSettings(worktreePath string) error {
 			return fmt.Errorf("remove %s from index: %w", name, err)
 		}
 	}
-	if !changed && len(drop) == 0 {
+	if changed || len(drop) > 0 {
+		if err := repo.Storer.SetIndex(idx); err != nil {
+			failed = append(failed, fmt.Errorf("write git index: %w", err))
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// headEntry is the index entry that unstages name: HEAD's version, or nil when HEAD has
+// none. Zeroed stat data makes git re-read the file instead of trusting the entry.
+func headEntry(name string, committed *object.TreeEntry) *index.Entry {
+	if committed == nil {
 		return nil
 	}
-	if err := repo.Storer.SetIndex(idx); err != nil {
-		return fmt.Errorf("write git index: %w", err)
-	}
-	return nil
+	return &index.Entry{Name: name, Hash: committed.Hash, Mode: committed.Mode}
 }
 
 // findTreeEntry returns nil, without error, when tree has no such path.

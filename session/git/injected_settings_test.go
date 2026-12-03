@@ -159,10 +159,22 @@ func TestCommitChanges_should_Fail_When_SettingsWithInjectedHooksAreNotValidJSON
 
 			require.Error(t, wt.CommitChanges("save"))
 
+			assert.Equal(t, committedSettings, runGit(t, repoDir, "show", ":"+injectedSettings), "no hooks stay staged")
 			assert.Equal(t, head, runGit(t, repoDir, "rev-parse", "HEAD"))
 			assertDirty(t, wt, true)
 		})
 	}
+}
+
+func TestCommitChanges_should_LeaveNothingStaged_When_UntrackedSettingsAreNotValidJSON(t *testing.T) {
+	t.Parallel()
+	repoDir := setupTestRepo(t)
+	writeInjectedSettings(t, repoDir, "// mine\n"+editedWithHooks)
+	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-settings", "main", "")
+
+	require.Error(t, wt.CommitChanges("save"))
+
+	assert.NotContains(t, runGit(t, repoDir, "ls-files"), injectedSettings)
 }
 
 func TestHasInjectedMarkers_should_RecognizeBothHookCommands_When_JSONEscaped(t *testing.T) {
