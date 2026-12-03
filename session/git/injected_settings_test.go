@@ -114,3 +114,67 @@ func TestCommitChanges_should_NotHTMLEscapeUserCommands_When_RewritingSettings(t
 
 	assert.Contains(t, runGit(t, repoDir, "show", "HEAD:"+injectedSettings), `"make a && make b <in >out"`)
 }
+
+// Content the user put in a new settings file must reach the branch: the worktree is removed
+// after the commit, and a clean verdict lets it be removed without one.
+func TestCommitChanges_should_KeepUsersContent_When_SettingsFileIsUntracked(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{
+		"beside injected hooks":  `{"hooks":{"PermissionRequest":[` + injectedHookGroup + `]},"permissions":{"allow":["Edit"]}}`,
+		"with no injected hooks": `{"permissions":{"allow":["Edit"]}}`,
+		"not JSON, no hooks":     "// \"Edit\"\n{}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repoDir := setupTestRepo(t)
+			writeInjectedSettings(t, repoDir, content)
+			wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-settings", "main", "")
+			assertDirty(t, wt, true)
+
+			require.NoError(t, wt.CommitChanges("save"))
+
+			committed := runGit(t, repoDir, "show", "HEAD:"+injectedSettings)
+			assert.Contains(t, committed, `"Edit"`)
+			assert.NotContains(t, committed, "/api/hooks/")
+			assertDirty(t, wt, false)
+		})
+	}
+}
+
+// A file that mixes injected hooks with something unparseable cannot be committed without
+// either leaking the hooks or dropping the user's edit, so the commit must fail.
+func TestCommitChanges_should_Fail_When_SettingsWithInjectedHooksAreNotValidJSON(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{
+		"comment":       "// mine\n" + editedWithHooks,
+		"trailing data": editedWithHooks + "\n// mine",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			repoDir, wt := repoTrackingSettings(t)
+			head := runGit(t, repoDir, "rev-parse", "HEAD")
+			writeInjectedSettings(t, repoDir, content)
+			require.NoError(t, os.WriteFile(filepath.Join(repoDir, "feature.txt"), []byte("work"), 0o600))
+			assertDirty(t, wt, true)
+
+			require.Error(t, wt.CommitChanges("save"))
+
+			assert.Equal(t, head, runGit(t, repoDir, "rev-parse", "HEAD"))
+			assertDirty(t, wt, true)
+		})
+	}
+}
+
+func TestHasInjectedMarkers_should_RecognizeBothHookCommands_When_JSONEscaped(t *testing.T) {
+	t.Parallel()
+	assert.True(t, hasInjectedMarkers([]byte(injectedHookGroup)))
+	assert.True(t, hasInjectedMarkers([]byte(`{"command":"socat UNIX-LISTEN:/s - ; echo '{\"token\":1}'",`)))
+	assert.False(t, hasInjectedMarkers([]byte(userHookGroup)))
+}
+
+func TestIsDirty_should_ReportDirty_When_UserOnlyReformattedSettings(t *testing.T) {
+	t.Parallel()
+	repoDir, wt := repoTrackingSettings(t)
+	writeInjectedSettings(t, repoDir, "{\n  \"permissions\": {\"allow\": [\"Read\"]}\n}\n")
+	assertDirty(t, wt, true)
+}

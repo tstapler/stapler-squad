@@ -22,7 +22,7 @@ func writeInjectedSettings(t *testing.T, repoDir, content string) {
 func TestCommitChanges_should_LeaveInjectedHookSettingsOut_When_RepoDoesNotIgnoreThem(t *testing.T) {
 	t.Parallel()
 	repoDir := setupTestRepo(t)
-	writeInjectedSettings(t, repoDir, `{"hooks":"injected"}`)
+	writeInjectedSettings(t, repoDir, `{"hooks":{"PermissionRequest":[`+injectedHookGroup+`]}}`)
 	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "feature.txt"), []byte("work"), 0o600))
 
 	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-injected", "main", "")
@@ -56,7 +56,7 @@ func TestCommitChanges_should_NotCommit_When_InjectedSettingsAreTheOnlyChange(t 
 	t.Parallel()
 	repoDir := setupTestRepo(t)
 	head := runGit(t, repoDir, "rev-parse", "HEAD")
-	writeInjectedSettings(t, repoDir, `{"hooks":"injected"}`)
+	writeInjectedSettings(t, repoDir, `{"hooks":{"PermissionRequest":[`+injectedHookGroup+`]}}`)
 
 	wt := NewGitWorktreeFromStorage(repoDir, repoDir, "test-injected", "main", "")
 	require.NoError(t, wt.CommitChanges("noop"))

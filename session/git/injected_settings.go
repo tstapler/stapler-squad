@@ -16,13 +16,11 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
-
-	"github.com/tstapler/stapler-squad/log"
 )
 
 // injectedSettingsFile is rewritten in session worktrees to wire stapler-squad's hooks.
-// Only those hook entries are kept out of commits and dirty checks; other edits are the
-// user's.
+// Only those hook entries are kept out of commits and dirty checks; everything else is the
+// user's, tracked or not.
 const injectedSettingsFile = ".claude/settings.local.json"
 
 func isInjectedSettingsPath(p string) bool {
@@ -37,6 +35,11 @@ func isInjectedHookCommand(command string) bool {
 	return local || remote
 }
 
+// hasInjectedMarkers recognizes injected hooks in a file too broken to parse.
+func hasInjectedMarkers(data []byte) bool {
+	return isInjectedHookCommand(strings.ReplaceAll(string(data), `\"`, `"`))
+}
+
 // userSettings is a settings file with the injected hooks removed.
 type userSettings struct {
 	value    map[string]any
@@ -49,6 +52,10 @@ func parseUserSettings(data []byte) (userSettings, error) {
 	var s userSettings
 	if err := dec.Decode(&s.value); err != nil {
 		return userSettings{}, fmt.Errorf("parse settings: %w", err)
+	}
+	// Anything after the object would be lost when the settings are rewritten.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return userSettings{}, errors.New("parse settings: unexpected data after the JSON object")
 	}
 	hooks, ok := s.value["hooks"].(map[string]any)
 	if !ok {
@@ -144,35 +151,40 @@ func writeBlob(repo *git.Repository, data []byte) (plumbing.Hash, error) {
 }
 
 // settingsToStage returns the index entry to commit for one staged settings file: nil to
-// leave it out. committed is HEAD's entry, nil when HEAD has none; an untracked local
-// settings file is never committed.
+// leave it out. committed is HEAD's entry, nil when HEAD has none. Only injected hooks are
+// ever taken out: a file without them is committed as is, and one that carries them but
+// cannot be parsed fails the commit, so that nothing in it is silently lost.
 func settingsToStage(repo *git.Repository, staged *index.Entry, committed *object.TreeEntry) (*index.Entry, error) {
-	if committed == nil {
-		return nil, nil //nolint:nilnil // nil entry is the "drop it" answer
-	}
-	// Zeroed stat data makes git re-read the file instead of trusting the entry.
-	head := &index.Entry{Name: staged.Name, Hash: committed.Hash, Mode: committed.Mode}
-	if staged.Hash == committed.Hash {
+	if committed != nil && staged.Hash == committed.Hash {
 		return staged, nil
 	}
 	worktreeData, err := readBlob(repo, staged.Hash)
 	if err != nil {
 		return nil, err
 	}
-	headData, err := readBlob(repo, committed.Hash)
-	if err != nil {
-		return nil, err
-	}
 	user, err := parseUserSettings(worktreeData)
 	if err != nil {
-		log.Warn("settings file is not valid JSON, committing HEAD's version", "path", staged.Name, "err", err)
-		return head, nil
+		if hasInjectedMarkers(worktreeData) {
+			return nil, fmt.Errorf("%s holds injected hooks and cannot be separated from them until it is valid JSON: %w", staged.Name, err)
+		}
+		return staged, nil
 	}
 	if !user.injected {
 		return staged, nil
 	}
-	if sameUserSettings(worktreeData, headData) {
-		return head, nil
+	if committed == nil {
+		if len(user.value) == 0 {
+			return nil, nil //nolint:nilnil // nil entry is the "drop it" answer
+		}
+	} else {
+		headData, err := readBlob(repo, committed.Hash)
+		if err != nil {
+			return nil, err
+		}
+		if sameUserSettings(worktreeData, headData) {
+			// Zeroed stat data makes git re-read the file instead of trusting the entry.
+			return &index.Entry{Name: staged.Name, Hash: committed.Hash, Mode: committed.Mode}, nil
+		}
 	}
 	out, err := encodeSettings(user.value)
 	if err != nil {
@@ -331,7 +343,7 @@ func injectedOnly(repo *git.Repository, idx *index.Index, worktreePath, path str
 	}
 	if st.Worktree == git.Untracked {
 		s, err := parseUserSettings(data)
-		return err == nil && s.injected
+		return err == nil && s.injected && len(s.value) == 0
 	}
 	if st.Staging != git.Unmodified && st.Staging != git.Untracked {
 		return false
@@ -341,5 +353,10 @@ func injectedOnly(repo *git.Repository, idx *index.Index, worktreePath, path str
 		return false
 	}
 	indexed, err := readBlob(repo, entry.Hash)
-	return err == nil && sameUserSettings(indexed, data)
+	if err != nil {
+		return false
+	}
+	// A difference with no injected hooks in the file is the user's, even if only layout.
+	user, err := parseUserSettings(data)
+	return err == nil && (bytes.Equal(indexed, data) || (user.injected && sameUserSettings(indexed, data)))
 }
