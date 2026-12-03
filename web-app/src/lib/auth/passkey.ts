@@ -180,6 +180,8 @@ export interface CredentialInfo {
   created_at: string;
   last_used_at: string | null;
   sign_count: number;
+  /** Address the passkey was registered on; absent for older and LAN passkeys. */
+  rp_id?: string;
 }
 
 /** Generate a new one-time invite (requires authenticated session). */
