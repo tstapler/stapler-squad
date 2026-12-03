@@ -508,7 +508,6 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 		return
 	}
 	checker := l.getSessionLivenessChecker()
-	failedAt, snoozed := l.pushFailures(ctx, er)
 	for _, item := range items {
 		if len(item.Edges.ItemSessions) == 0 {
 			continue
@@ -572,7 +571,7 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 		}
 
 		if v := latest.Edges.ReviewVerdict; v != nil && domain.ReviewOutcome(v.OverallOutcome) == domain.ReviewVerdictPass &&
-			crossRepoShipHeld(&itemData, v.CreatedAt, failedAt, snoozed) {
+			l.shipHeld(ctx, er, &itemData, v.CreatedAt) {
 			continue
 		}
 

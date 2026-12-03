@@ -438,6 +438,36 @@ func TestReconcileUnprocessedReviewVerdicts_CrossRepoHeldOnce(t *testing.T) {
 	assert.Equal(t, 2, pushes, "snoozing must not restart the commit and push")
 }
 
+// A rejected agent-output PR leaves the item without a PrURL; the sweep must not
+// pay for another one-shot, snoozed or not.
+func TestReconcileUnprocessedReviewVerdicts_RejectedOutputPRShipsOnce(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	item, _, _ := newCrossRepoReviewItem(t, storage, workAhead)
+	empty, zero := "", 0
+	_, err := storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &empty, PrNumber: &zero}, nil)
+	require.NoError(t, err)
+	saveEndedPassVerdict(t, storage, item.ID)
+
+	listener := NewBacklogLifecycleListener(storage)
+	stubPR(listener, github.PRInfo{State: "open", HeadRef: "feat/gutter", Author: "stranger"})
+	runner := &fakeOneShotShipRunner{prURL: crossRepoPRURL}
+	listener.SetOneShotShipRunner(runner)
+
+	for range 3 {
+		listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+	}
+	assert.Len(t, runner.calls, 1)
+
+	snoozed, err := storage.SnoozeStuckState(ctx, item.ID, domain.StuckReasonPushFailed, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, snoozed)
+	listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+	assert.Len(t, runner.calls, 1)
+}
+
 // A same-repo ship that failed is reapplied by the sweep.
 func TestReconcileUnprocessedReviewVerdicts_SameRepoPushRetried(t *testing.T) {
 	t.Parallel()

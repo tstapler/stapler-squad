@@ -36,38 +36,26 @@ func outputPRRejection(checkErr error) error {
 	return errors.New(outputPRRejected)
 }
 
-// pushFailures reports when each open push_failed row last failed, and which
-// items have that row snoozed. A query failure is logged and reports none.
-func (l *BacklogLifecycleListener) pushFailures(ctx context.Context, er *session.EntRepository) (map[string]time.Time, map[string]bool) {
-	failedAt, snoozed := map[string]time.Time{}, map[string]bool{}
-	rows, err := er.FindOpenStuckStates(ctx)
+// shipHeld reports a PASS whose ship failed since the verdict, on a cross-repo
+// PR or in a way a retry cannot fix: reapplying it would ship again every tick.
+// Snoozed rows count. A query failure is logged and holds nothing.
+func (l *BacklogLifecycleListener) shipHeld(ctx context.Context, er *session.EntRepository, item *backlogdto.BacklogItemData, verdictAt time.Time) bool {
+	rows, err := er.ListStuckStatesForItem(ctx, item.ID)
 	if err != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] pushFailures FindOpenStuckStates: %v", err)
-	}
-	for _, row := range rows {
-		if row.Reason == domain.StuckReasonPushFailed {
-			failedAt[row.ItemID] = row.LastCheckedAt
-		}
-	}
-	ids, err := er.FindSnoozedStuckItemIDs(ctx, domain.StuckReasonPushFailed)
-	if err != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] pushFailures FindSnoozedStuckItemIDs: %v", err)
-	}
-	for _, id := range ids {
-		snoozed[id] = true
-	}
-	return failedAt, snoozed
-}
-
-// crossRepoShipHeld reports a cross-repo PASS whose ship failed since the
-// verdict, or whose failure is snoozed: reapplying it would commit and push
-// every tick.
-func crossRepoShipHeld(item *backlogdto.BacklogItemData, verdictAt time.Time, failedAt map[string]time.Time, snoozed map[string]bool) bool {
-	if !failedAt[item.ID].After(verdictAt) && !snoozed[item.ID] {
+		log.WarningLog().Printf("[BacklogLifecycle] shipHeld ListStuckStatesForItem item=%s: %v", item.ID, err)
 		return false
 	}
-	_, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath)
-	return cross
+	for _, row := range rows {
+		if row.Reason != domain.StuckReasonPushFailed || row.ResolvedAt != nil || !row.LastCheckedAt.After(verdictAt) {
+			continue
+		}
+		if !isNonFastForwardRecoverable(row.Context) {
+			return true
+		}
+		_, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath)
+		return cross
+	}
+	return false
 }
 
 // keptCrossRepoPR ships rework for an item whose tracked PR is in another repo:
