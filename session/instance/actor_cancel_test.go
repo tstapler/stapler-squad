@@ -216,6 +216,8 @@ func isRecordHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.IndexExpr: // explicit instantiation: Call[T](...)
 		return isRecordHelper(f.X)
+	case *ast.IndexListExpr: // Call[T, U](...)
+		return isRecordHelper(f.X)
 	case *ast.Ident:
 		return f.Name == "Call" || f.Name == "Send" || f.Name == "SendSync"
 	}
@@ -230,6 +232,8 @@ func isActorHelper(fun ast.Expr) bool {
 		}
 		return f.Sel.Name == "sendSyncErr" || f.Sel.Name == "sendCtx"
 	case *ast.IndexExpr: // explicit instantiation: sendSyncValue[T](...)
+		return isActorHelper(f.X)
+	case *ast.IndexListExpr: // explicit instantiation with several type arguments
 		return isActorHelper(f.X)
 	case *ast.Ident:
 		return f.Name == "sendSyncValue" || f.Name == "sendCtxValue"

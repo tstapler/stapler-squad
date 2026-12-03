@@ -87,10 +87,10 @@ func TestItemPRVerdict_ShouldBeNoPRs_WhenEmptySet(t *testing.T) {
 
 func TestPRsAllTerminal_ShouldBeFalse_WhenEmptyRowsAndLegacyNumberSet(t *testing.T) {
 	t.Parallel()
-	if domain.PRsAllTerminal(nil, 21) {
+	if domain.PRsAllTerminal(nil) {
 		t.Error("empty rows with legacy number 21 must not read as terminal")
 	}
-	if domain.PRsAllTerminal(nil, 0) {
+	if domain.PRsAllTerminal(nil) {
 		t.Error("an empty set is never terminal through PRsAllTerminal")
 	}
 	if !HasNoPRs(nil, 0) || HasNoPRs(nil, 21) {
@@ -114,7 +114,7 @@ func TestPRsAllTerminal_ShouldUseEffectiveTerminal(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := domain.PRsAllTerminal(tt.rows, 0); got != tt.want {
+			if got := domain.PRsAllTerminal(tt.rows); got != tt.want {
 				t.Errorf("PRsAllTerminal = %v, want %v", got, tt.want)
 			}
 		})

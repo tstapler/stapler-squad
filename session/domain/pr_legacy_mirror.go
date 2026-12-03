@@ -5,9 +5,8 @@ import "fmt"
 // PRsAllTerminal reports whether every linked PR is effectively terminal. An
 // empty set is never terminal whatever the legacy number says (a legacy PR with
 // no link must not read as safe); callers that accept "no PRs at all" ask
-// HasNoPRs instead. The legacy number is part of the signature so call sites
-// pass it explicitly, but only the empty-set rule exists today.
-func PRsAllTerminal(prs []PRView, _ int) bool {
+// HasNoPRs instead.
+func PRsAllTerminal(prs []PRView) bool {
 	prs = DistinctPRs(prs)
 	if len(prs) == 0 {
 		return false
@@ -36,7 +35,7 @@ func ProjectLegacyPRMirror(prs []PRView, currentBranch string) (LegacyPRMirror, 
 		return LegacyPRMirror{}, false
 	}
 	url := PRWebURL(*active)
-	return LegacyPRMirror{Number: active.Ref.Number(), URL: url, Terminal: PRsAllTerminal(prs, 0)}, true
+	return LegacyPRMirror{Number: active.Ref.Number(), URL: url, Terminal: PRsAllTerminal(prs)}, true
 }
 
 // PRWebURL is the stored URL, or the canonical https URL built from the ref
