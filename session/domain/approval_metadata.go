@@ -23,6 +23,12 @@ type ApprovalMetadata struct {
 	RiskLevel string
 }
 
+// AcknowledgedOrphan reports an approval restored after a restart that the user has since
+// acknowledged: nothing is left for a person to act on.
+func (a ApprovalMetadata) AcknowledgedOrphan(lastAcknowledged time.Time) bool {
+	return a.Orphaned && lastAcknowledged.After(a.CreatedAt)
+}
+
 // ApprovalMetadataProvider provides approval metadata for enriching review queue items.
 // This interface decouples the poller (session package) from the ApprovalStore (services package).
 type ApprovalMetadataProvider interface {

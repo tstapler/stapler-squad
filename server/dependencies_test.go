@@ -454,6 +454,19 @@ func TestSyncOrphanedApprovalsToQueue_should_KeyItemByTitle_When_ApprovalIsStore
 	assert.Equal(t, "approval-1", item.Metadata["pending_approval_id"])
 }
 
+func TestSyncOrphanedApprovalsToQueue_should_SkipOrphan_When_UserAcknowledgedIt(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "acked-title", UUID: "acked-uuid", Status: domain.Active})
+	inst.MarkAcknowledged()
+	store := approvalkit.NewApprovalStore("")
+	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "approval-1", SessionID: "acked-uuid", ToolName: "Bash", Orphaned: true, CreatedAt: time.Now().Add(-time.Hour)}))
+	q := queuepkg.NewReviewQueue()
+
+	syncOrphanedApprovalsToQueue(store, []*instance.Instance{inst}, q)
+
+	assert.False(t, q.Has("acked-title"))
+}
+
 func TestPrNumFromTitle(t *testing.T) {
 	cases := []struct {
 		title   string

@@ -10,8 +10,9 @@ import (
 
 const pendingApprovalIDKey = "pending_approval_id"
 
-// pendingHookApprovals looks approvals up by UUID, then Title: they are stored under the
-// session's stable ID (UUID when it has one), while queue items are keyed by Title.
+// pendingHookApprovals returns the approvals a person can still act on: all live ones, and
+// orphans (restored after a restart, possibly long answered) neither dismissed nor
+// acknowledged. The verdict and the item metadata both go through this filter.
 func (rqp *ReviewQueuePoller) pendingHookApprovals(snap *domain.InstanceSnapshot) []domain.ApprovalMetadata {
 	rqp.mu.RLock()
 	provider := rqp.approvalProvider
@@ -19,41 +20,34 @@ func (rqp *ReviewQueuePoller) pendingHookApprovals(snap *domain.InstanceSnapshot
 	if provider == nil {
 		return nil
 	}
+	// Approvals are stored under the session's UUID (Title only as a fallback), while queue
+	// items are keyed by Title.
 	approvals := provider.GetApprovalMetadataBySession(snap.UUID)
 	if len(approvals) == 0 && snap.UUID != snap.Title {
 		approvals = provider.GetApprovalMetadataBySession(snap.Title)
 	}
-	return slices.DeleteFunc(approvals, func(a domain.ApprovalMetadata) bool {
+	return slices.DeleteFunc(slices.Clone(approvals), func(a domain.ApprovalMetadata) bool {
 		_, dismissed := rqp.dismissedOrphans.Load(a.ApprovalID)
-		return a.Orphaned && dismissed
+		return a.Orphaned && (dismissed || a.AcknowledgedOrphan(snap.LastAcknowledged))
 	})
 }
 
-// decidingApproval picks the approval that may override the terminal verdict. A live one
-// always may. An orphan (restored after a restart, possibly long answered) yields to an
-// acknowledgment and to a Remove verdict, which also dismisses it for good.
+// decidingApproval picks the approval that may override the terminal verdict. An orphan
+// yields to a Remove verdict, which also dismisses it for good.
 func (rqp *ReviewQueuePoller) decidingApproval(snap *domain.InstanceSnapshot, action DetectionAction) (domain.ApprovalMetadata, bool) {
 	approvals := rqp.pendingHookApprovals(snap)
 	if len(approvals) == 0 {
 		return domain.ApprovalMetadata{}, false
 	}
 	best := highestRiskApproval(approvals)
-	if !best.Orphaned {
-		return best, true
-	}
-	if action == DetectionActionRemove {
+	if best.Orphaned && action == DetectionActionRemove {
+		// The best is an orphan only when all of them are.
 		for _, a := range approvals {
 			rqp.dismissedOrphans.Store(a.ApprovalID, struct{}{})
 		}
 		return domain.ApprovalMetadata{}, false
 	}
-	approvals = slices.DeleteFunc(approvals, func(a domain.ApprovalMetadata) bool {
-		return snap.LastAcknowledged.After(a.CreatedAt)
-	})
-	if len(approvals) == 0 {
-		return domain.ApprovalMetadata{}, false
-	}
-	return highestRiskApproval(approvals), true
+	return best, true
 }
 
 // applyHookApproval lets a pending hook approval decide the verdict: the agent is blocked on

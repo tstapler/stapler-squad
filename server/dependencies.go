@@ -360,7 +360,7 @@ func syncOrphanedApprovalsToQueue(
 
 	added := 0
 	for _, approval := range orphaned {
-		if !approval.Orphaned {
+		if !approval.Orphaned || acknowledgedOrphan(approval, instMap[approval.SessionID]) {
 			continue
 		}
 
@@ -414,6 +414,15 @@ func syncOrphanedApprovalsToQueue(
 	if added > 0 {
 		log.Info("[ApprovalSync] synced orphaned approvals", "count", added)
 	}
+}
+
+// acknowledgedOrphan applies the poller's eligibility rule; inst is nil for an unknown session.
+func acknowledgedOrphan(approval *approvalkit.PendingApproval, inst *instance.Instance) bool {
+	if inst == nil {
+		return false
+	}
+	meta := domain.ApprovalMetadata{Orphaned: approval.Orphaned, CreatedAt: approval.CreatedAt}
+	return meta.AcknowledgedOrphan(inst.Snapshot().LastAcknowledged)
 }
 
 // ---------------------------------------------------------------------------

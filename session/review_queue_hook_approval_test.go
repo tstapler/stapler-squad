@@ -147,3 +147,36 @@ func TestReviewQueuePoller_should_AttachApproval_When_ItemWasJustQueued(t *testi
 		assert.Empty(t, item.Metadata["pending_approval_id"], "a finished approval must not keep its buttons")
 	}
 }
+
+// An orphan the user is done with must not be re-attached to a prompt the terminal shows:
+// its buttons would resolve nothing while hiding the prompt's context and Skip.
+func TestEnrichApprovalMetadata_should_AttachNothing_When_OrphanIsIneligible(t *testing.T) {
+	t.Parallel()
+	for name, retire := range map[string]func(*ReviewQueuePoller, *instance.Instance){
+		"acknowledged": func(_ *ReviewQueuePoller, inst *instance.Instance) { inst.MarkAcknowledged() },
+		"dismissed": func(p *ReviewQueuePoller, inst *instance.Instance) {
+			p.applyHookApproval(inst.Snapshot(), &DetectionResult{Action: DetectionActionRemove})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			poller, inst, provider := hookApprovalFixture(t)
+			provider.bySessionID[inst.UUID] = orphanedBash("orphan")
+			retire(poller, inst)
+			prompt := func() DetectionResult {
+				return DetectionResult{Action: DetectionActionAdd, Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh}
+			}
+			item := &queue.ReviewItem{SessionID: inst.Title, Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh}
+
+			first := prompt()
+			require.True(t, poller.applyHookApproval(inst.Snapshot(), &first))
+			poller.enrichApprovalMetadata(item, inst.Snapshot())
+			poller.queue.Add(item)
+			second := prompt()
+			require.True(t, poller.applyHookApproval(inst.Snapshot(), &second))
+
+			assert.Empty(t, item.Metadata[pendingApprovalIDKey])
+			assert.False(t, second.NewEpisode, "a repeated prompt must stay subject to grace and the re-add limit")
+		})
+	}
+}
