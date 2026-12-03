@@ -853,12 +853,6 @@ func (i *Instance) finishFirstTimeSetup() error {
 	return nil
 }
 
-// HasGitHubPR reports whether a GitHub PR has been associated with this session.
-// Safe for use from any goroutine.
-func (i *Instance) HasGitHubPR() bool {
-	return i.Snapshot().GitHub.GitHubPRNumber > 0
-}
-
 // SetArtifacts atomically updates the in-memory Artifacts cache.
 func (i *Instance) SetArtifacts(blob *domain.SessionArtifactsBlob) {
 	_ = i.sendSyncErr(func(s *instanceState) error {

@@ -437,12 +437,3 @@ func (i *Instance) wireRateLimitCallbacks(ctrl *claudectl.ClaudeController) {
 		})
 	}
 }
-
-// IsRateLimitEnabled returns whether rate limit auto-resume is enabled.
-// Returns the persisted RateLimitAutoResume field (default: true when nil).
-func (i *Instance) IsRateLimitEnabled() bool {
-	if i.RateLimitAutoResume == nil {
-		return true
-	}
-	return *i.RateLimitAutoResume
-}

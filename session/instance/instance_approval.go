@@ -4,8 +4,6 @@ package instance
 // and terminal timestamp coordination for Instance.
 
 import (
-	"time"
-
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
@@ -126,27 +124,4 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		}
 		s.inst.mu().Unlock()
 	})
-}
-
-// GetTimeSinceLastMeaningfulOutput returns how long ago meaningful output was recorded.
-// Fast path: reads the atomic shadow (no lock) once initialised via SyncAtomicTimestamps
-// or UpdateTimestamps. Fallback: Snapshot() when the atomic is zero (before first
-// write, or in tests that set LastMeaningfulOutput directly) — not a fresh
-// i.mu-guarded read, since i.mu doesn't synchronize with actor commands' direct
-// field writes (see GetStatus's doc comment).
-func (i *Instance) GetTimeSinceLastMeaningfulOutput() time.Duration {
-	ns := i.LoadLastMeaningfulOutputNs()
-	if ns != 0 {
-		return time.Since(time.Unix(0, ns))
-	}
-	snap := i.Snapshot()
-	return snap.TimeSinceLastMeaningfulOutput(snap.CreatedAt)
-}
-
-// GetTimeSinceLastTerminalUpdate delegates to ReviewState.TimeSinceLastTerminalUpdate.
-// Falls back to time since creation if no terminal output has been recorded.
-// Reads via Snapshot(), not i.mu.RLock() — see GetTimeSinceLastMeaningfulOutput.
-func (i *Instance) GetTimeSinceLastTerminalUpdate() time.Duration {
-	snap := i.Snapshot()
-	return snap.TimeSinceLastTerminalUpdate(snap.CreatedAt)
 }
