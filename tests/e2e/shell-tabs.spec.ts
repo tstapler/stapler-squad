@@ -10,38 +10,30 @@ import { baseUrl } from './helpers/base-url';
 
 const BASE_URL = baseUrl();
 
-// ---------------------------------------------------------------------------
-// Helper: navigate to the app, wait for a session to be visible, then open it.
-// All shell-tab interactions require a session detail view to be visible.
-// ---------------------------------------------------------------------------
+// SpawnShell needs a live session whose workspace exists. The server pre-seeds demo sessions with
+// made-up paths, so the tests open their own session by title, never "the first one".
+const FIXTURE_TITLE = `shell-tabs-e2e-${Date.now()}-${process.pid}`;
+let fixtureId = '';
+
 async function openSessionDetailView(page: import('@playwright/test').Page): Promise<ShellTabsPage> {
   const shellTabs = new ShellTabsPage(page);
   await page.goto(BASE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
-  // Wait for at least one session card or session row
   await page.waitForSelector(
     '[data-testid="session-card"], [data-testid="session-row"]',
     { timeout: 15000 },
   );
-  await shellTabs.openFirstSession();
+  await shellTabs.openSessionByTitle(FIXTURE_TITLE);
   return shellTabs;
 }
 
-// ---------------------------------------------------------------------------
-// Fixture: ensure a session exists before each test via the SessionClient RPC.
-// The test server is isolated so the backlog may be empty on a fresh run.
-// ---------------------------------------------------------------------------
 test.beforeAll(async () => {
   const client = new SessionClient(BASE_URL);
-  const sessions = await client.listSessions();
-  if (sessions.length === 0) {
-    // Create a minimal directory session using /tmp (always present) so the UI
-    // has something to display.  Program is "bash" — no AI process is started.
-    await client.createSession({
-      title: 'shell-tabs-e2e-fixture',
-      path: '/tmp',
-      program: 'bash',
-    });
-  }
+  fixtureId = (await client.createSession({ title: FIXTURE_TITLE, path: '/tmp', program: 'bash' })).id;
+  await client.waitForSessionsActive([FIXTURE_TITLE]);
+});
+
+test.afterAll(async () => {
+  if (fixtureId) await new SessionClient(BASE_URL).deleteSession(fixtureId, true);
 });
 
 // ---------------------------------------------------------------------------
