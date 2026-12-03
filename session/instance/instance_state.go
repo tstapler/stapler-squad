@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -173,39 +172,6 @@ func denyLocked(s *instanceState) error {
 	return nil
 }
 
-// IsCreating returns true if the instance is in the Creating state.
-//
-// Reads via Snapshot(), not i.mu.RLock() — see GetStatus's doc comment for why
-// an RLock here doesn't actually synchronize with the actor's status writes.
-func (i *Instance) IsCreating() bool {
-	return i.Snapshot().Status == domain.Creating
-}
-
-// IsActive returns true if the instance has a live AI process.
-func (i *Instance) IsActive() bool {
-	return i.Snapshot().Status == domain.Active
-}
-
-// IsPaused returns true if the instance is paused (worktree removed, branch preserved).
-func (i *Instance) IsPaused() bool {
-	return i.Snapshot().Status == domain.Paused
-}
-
-// IsStopped returns true if the instance is in the terminal Stopped state.
-func (i *Instance) IsStopped() bool {
-	return i.Snapshot().Status == domain.Stopped
-}
-
-// IsHibernated returns true if the instance has been hibernated (checkpoint written, tmux killed).
-func (i *Instance) IsHibernated() bool {
-	return i.Snapshot().Status == domain.Hibernated
-}
-
-// GetLifecycleStatus returns the current lifecycle status as a typed Status value.
-func (i *Instance) GetLifecycleStatus() domain.Status {
-	return i.Snapshot().Status
-}
-
 // FailureReason returns the human-readable reason the async creation pipeline
 // failed. Meaningful only when GetLifecycleStatus() == Failed; empty otherwise.
 // Read-only: there is no public setter (see failureReason's doc comment in
@@ -251,22 +217,6 @@ func (i *Instance) CreationProgressUpdatedAt() time.Time {
 		return *s.inst.creationProgressUpdatedAt(), nil
 	})
 	return t
-}
-
-// GetCategoryPath returns the category path as a slice of strings for nested category support
-// Supports "Work/Frontend" syntax by splitting on "/" delimiter
-func (i *Instance) GetCategoryPath() []string {
-	if i.Category == "" {
-		return []string{"Uncategorized"}
-	}
-	// Split category by "/" for nested support (e.g., "Work/Frontend" -> ["Work", "Frontend"])
-	// Limit to max 2 levels deep for simplicity
-	parts := strings.Split(i.Category, "/")
-	if len(parts) > 2 {
-		// Truncate to first 2 levels if more than 2 levels are provided
-		parts = parts[:2]
-	}
-	return parts
 }
 
 // AcquireTerminalView inhibits automatic hibernation until the returned cleanup runs.
@@ -361,64 +311,6 @@ func (i *Instance) HibernateAutomatically(ctx context.Context, reason string) er
 	return nil
 }
 
-func (i *Instance) MarkViewed() {
-	i.mu().Lock()
-	defer i.mu().Unlock()
-	i.LastViewed = time.Now()
-	i.snapshot().Store(BuildSnapshot(i))
-}
-
-// MarkUserResponded records that the user has responded to this session.
-// Returns the timestamp that was set so callers can persist it without a second lock acquisition.
-func (i *Instance) MarkUserResponded() time.Time {
-	i.mu().Lock()
-	defer i.mu().Unlock()
-	i.LastUserResponse = time.Now()
-	i.snapshot().Store(BuildSnapshot(i))
-	return i.LastUserResponse
-}
-
-// MarkAcknowledged records that the user has acknowledged (dismissed) this session from the review queue.
-func (i *Instance) MarkAcknowledged() {
-	i.mu().Lock()
-	defer i.mu().Unlock()
-	now := time.Now()
-	i.LastAcknowledged = now
-	// Keep the lock-free shadow in sync so IsAcknowledgedAfterOutput() can be called safely
-	// from goroutines outside the actor pattern (e.g. ReviewQueuePoller's own goroutine via
-	// review_queue_determiner.go's Determine()) — same discipline as UpdateTimestamps()
-	// storing lastMeaningfulOutputNs alongside LastMeaningfulOutput.
-	i.StoreLastAcknowledgedNs(now.UnixNano())
-	i.snapshot().Store(BuildSnapshot(i))
-}
-
-// MarkNeedsApproval is a no-op: NeedsApproval is no longer a lifecycle state.
-// Approval state is now tracked as sub-status via the detection layer.
-// Deprecated: do not call from new code.
-func (i *Instance) MarkNeedsApproval() error {
-	return nil
-}
-
-// LastMeaningfulOutputTime returns the time of the last meaningful terminal output.
-//
-// Fast path: the atomic shadow (no lock), same as GetTimeSinceLastMeaningfulOutput.
-// Fallback: Snapshot(), not a fresh i.mu-guarded read — i.mu doesn't synchronize
-// with actor commands' direct field writes (see GetStatus's doc comment).
-func (i *Instance) LastMeaningfulOutputTime() time.Time {
-	if ns := i.LoadLastMeaningfulOutputNs(); ns != 0 {
-		return time.Unix(0, ns)
-	}
-	return i.Snapshot().LastMeaningfulOutput
-}
-
-// SetLastMeaningfulOutput sets the time of the last meaningful terminal output.
-func (i *Instance) SetLastMeaningfulOutput(t time.Time) {
-	i.mu().Lock()
-	defer i.mu().Unlock()
-	i.LastMeaningfulOutput = t
-	i.snapshot().Store(BuildSnapshot(i))
-}
-
 // GetEffectiveStatus returns the most accurate status for this instance,
 // combining the lifecycle status with real-time terminal detection when available.
 // Unlike Status (which only reflects lifecycle transitions), this consults the
@@ -433,20 +325,6 @@ func (i *Instance) GetEffectiveStatus() domain.Status {
 		return i.Snapshot().Status
 	}
 	return StatusFromDetected(statusInfo.ClaudeStatus)
-}
-
-// GetStatus returns the current lifecycle status of this instance as an int.
-// This is intentionally returns int to implement the SessionAccessor interface.
-//
-// Reads via Snapshot(), not i.mu.RLock(): actor commands (transitionToLocked
-// and friends) write i.Status directly while running inside the actor's own
-// serialization, not under i.mu, and only publish the change by atomically
-// storing a fresh snapshot. An RLock here doesn't synchronize with that write
-// at all — caught by -race via a concurrent GetStatus() poll during Start().
-// Do not call this from within a sendSyncErr/send/sendCtx closure (see
-// Snapshot's reentrancy note).
-func (i *Instance) GetStatus() int {
-	return int(i.Snapshot().Status)
 }
 
 // GetDetectedStatus returns the raw DetectedStatus from the terminal detection layer.
@@ -507,25 +385,6 @@ func (i *Instance) Approve() error {
 // Returns an error if the current state does not allow this transition.
 func (i *Instance) Deny() error {
 	return i.sendSyncErr(func(s *instanceState) error { return denyLocked(s) })
-}
-
-// Paused returns true if the instance is paused.
-func (i *Instance) Paused() bool {
-	return i.Snapshot().Status == domain.Paused
-}
-
-// Hibernated returns true if the instance is hibernated.
-func (i *Instance) Hibernated() bool {
-	return i.Snapshot().Status == domain.Hibernated
-}
-
-// MarkStarted flags the instance as started without starting anything; health.go
-// uses it on the throwaway copy LoadInstances builds, whose backend is already wired.
-func (i *Instance) MarkStarted() { i.started().Store(true) }
-
-// Started returns true if the instance has been started.
-func (i *Instance) Started() bool {
-	return i.started().Load()
 }
 
 // MarkStartedIfTmuxAlive flips started to true outside the normal
@@ -638,38 +497,6 @@ func markStartedIfTmuxAliveLocked(s *instanceState) (marked bool) {
 	i.mu().Unlock()
 	i.FireLifecycleEvent(domain.EventStarted, "streamhub-self-heal-tmux-alive")
 	return true
-}
-
-// IsHotRestoreRecoverable reports whether the instance's current status is
-// one RecoverFromStopped will actually reset (Stopped, PermanentlyFailed, or
-// Failed) — the single source of truth for "which terminal statuses can be
-// cold-recovered via RecoverFromStopped()+Start(false)". Every caller that
-// needs to decide whether an instance is a RecoverFromStopped candidate
-// (rather than duplicating the Stopped/PermanentlyFailed/Failed status list
-// inline) must go through this method: BUG (2026-09-08) was a boot-time
-// reconcile loop in server/dependencies.go that only checked Stopped,
-// independently of this same status list already duplicated in
-// restartForRetry (retry_state.go) — a session that reached
-// PermanentlyFailed/Failed before a restart, with its tmux session still
-// alive, was left permanently stuck because the boot path's copy of the list
-// silently drifted out of sync with RecoverFromStopped's actual behavior.
-func (i *Instance) IsHotRestoreRecoverable() bool {
-	switch i.GetLifecycleStatus() {
-	case domain.Stopped, domain.PermanentlyFailed, domain.Failed:
-		return true
-	default:
-		return false
-	}
-}
-
-// IsArchived reports whether the session has been archived (deliberately
-// retired, e.g. by archiveItemWorkSessions when a backlog rework round is
-// superseded). Archived sessions must never be auto-started, auto-revived or
-// auto-retried — see ADR-001 (superseded-rework-session-retirement).
-// Reads the published snapshot, not the raw i.ArchivedAt field
-// (.claude/rules/instance-lock-free-reads.md).
-func (i *Instance) IsArchived() bool {
-	return i.Snapshot().ArchivedAt != nil
 }
 
 // RecoverFromStopped resets a stale Stopped, PermanentlyFailed, or Failed

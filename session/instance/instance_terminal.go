@@ -15,56 +15,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 )
 
-// GetCreatedAt returns the time this instance was created. The field is immutable after creation.
-func (i *Instance) GetCreatedAt() time.Time {
-	return i.CreatedAt
-}
-
-// GetTitle returns the session title/name.
-func (i *Instance) GetTitle() string {
-	return i.Title
-}
-
-// GetStableID returns a stable identifier for this instance.
-// If UUID is set, returns it. Falls back to Title for backward compatibility
-// with sessions that pre-date UUID assignment.
-func (i *Instance) GetStableID() string {
-	if i.UUID != "" {
-		return i.UUID
-	}
-	return i.Title
-}
-
-// GetProgram returns the program this instance runs (e.g. "claude", "aider").
-//
-// Reads via Snapshot(), not a direct i.Program field access: actor commands
-// (SetProgram/SwitchProgram and friends) write i.Program directly outside
-// i.mu, publishing the change only by atomically storing a fresh snapshot at
-// the end of the mutation — the same reasoning as GetStatus's doc comment.
-// claudectl.ClaudeController.Start reads this from a different goroutine than whatever
-// last set it, so only the atomic snapshot read is synchronized with that
-// write; a direct field read or an i.mu-guarded read would not be.
-func (i *Instance) GetProgram() string {
-	return i.Snapshot().Program
-}
-
-// GetAltScreenActive reports whether this instance's pane was last observed
-// in the alternate screen buffer. Reads via Snapshot(), not the raw field --
-// see .claude/rules/instance-lock-free-reads.md.
-func (i *Instance) GetAltScreenActive() bool {
-	return i.Snapshot().AltScreenActive
-}
-
-// GetAltScreenBootstrapped reports whether AltScreenActive reflects a
-// confirmed observation (live transition or a completed
-// IsAlternateScreenActiveBootstrap query) rather than its unset zero value --
-// see altScreenActiveForSnapshot (server/services/connectrpc_websocket.go),
-// the one caller that needs to tell "confirmed not in alt screen" apart from
-// "never checked" before deciding whether a fresh tmux query is warranted.
-func (i *Instance) GetAltScreenBootstrapped() bool {
-	return i.Snapshot().AltScreenBootstrapped
-}
-
 // MatchesID reports whether id refers to this instance.
 // Accepts the stable UUID, the legacy Title, or the full tmux session name
 // (e.g. "staplersquad_my-session") so that hook notifications sent from inside
@@ -185,18 +135,6 @@ func (i *Instance) CaptureCurrentState() error {
 	i.WorkingDir = path
 	i.snapshot().Store(BuildSnapshot(i))
 	return nil
-}
-
-// GetPermissions returns the permissions for this instance based on its type.
-func (i *Instance) GetPermissions() domain.InstancePermissions {
-	if i.IsManaged {
-		return domain.GetManagedPermissions()
-	}
-
-	// External instance - permissions depend on discovery configuration
-	// For now, we'll use a conservative default (view-only)
-	// TODO: This should be configurable via PTYDiscoveryConfig
-	return domain.GetExternalPermissions(false)
 }
 
 // GetStatusIconForType returns the appropriate status icon based on instance type.
