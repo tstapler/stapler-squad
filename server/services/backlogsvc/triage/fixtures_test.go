@@ -61,8 +61,10 @@ func stubDeps(t *testing.T, storage *session.Storage) Deps {
 		NotifyTransitionFailed:      func(string, string, string, error) {},
 		IsCodeShippedToMain:         func(context.Context, string, string, string) bool { return false },
 
-		EpicPromptSuffix:    func(*backlogdto.BacklogItemData) string { return "" },
-		HoldEpicChildren:    func(string) func() { return func() {} },
+		EpicPromptSuffix: func(*backlogdto.BacklogItemData) string { return "" },
+		BeginEpicPlanner: func(context.Context, string, string) (string, func(), error) {
+			return "", func() {}, nil
+		},
 		AfterEpicPlannerRan: func(context.Context, string, int) {},
 	}
 }

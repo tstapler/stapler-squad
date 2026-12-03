@@ -33,12 +33,12 @@ type BacklogRPC interface {
 	CreateEpicIntegrationChild(context.Context, *connect.Request[sessionv1.CreateEpicIntegrationChildRequest]) (*connect.Response[sessionv1.CreateEpicIntegrationChildResponse], error)
 	TriggerTriage(context.Context, *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error)
 	TransitionBacklogItemStatus(context.Context, *connect.Request[sessionv1.TransitionBacklogItemStatusRequest]) (*connect.Response[sessionv1.TransitionBacklogItemStatusResponse], error)
-	// Epic decomposition: NormalizeEpicItem validates and completes an epic or epic-child item
-	// before it is stored, AfterEpicItemCreated runs the re-plan hook once it exists, and
+	// Epic decomposition: CreateEpicChild stores a child for the epic's planner,
+	// ProposeDiscoveredWork records work a child found and re-plans its epic, and
 	// OnChildCriteriaAmbiguous routes a child's clarification question to its epic.
-	NormalizeEpicItem(ctx context.Context, data *backlogdto.BacklogItemData) error
-	AfterEpicItemCreated(ctx context.Context, created *backlogdto.BacklogItemData)
-	OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, detail string)
+	CreateEpicChild(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error)
+	ProposeDiscoveredWork(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error)
+	OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, questionID, detail string)
 }
 
 // ReviewCompletionSignaler allows the MCP handler to stop an AutonomousDriver

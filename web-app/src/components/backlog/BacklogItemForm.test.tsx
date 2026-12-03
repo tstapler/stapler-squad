@@ -1027,6 +1027,17 @@ describe("BacklogItemForm — category selector", () => {
 });
 
 describe("BacklogItemForm — epic toggle", () => {
+  beforeEach(() => {
+    mockUseFeatureFlag.mockImplementation((name: string) => name === "epic_items_enabled");
+  });
+
+  it("is not offered while epic items are turned off", async () => {
+    mockUseFeatureFlag.mockReturnValue(false);
+    render(<BacklogItemForm onSubmit={jest.fn()} onCancel={jest.fn()} />);
+    await screen.findByTestId("backlog-pipeline-mode-default");
+    expect(screen.queryByTestId("backlog-epic-checkbox")).not.toBeInTheDocument();
+  });
+
   it("defaults to unchecked and submits no itemType", async () => {
     const onSubmit = jest.fn(() => Promise.resolve());
     render(<BacklogItemForm onSubmit={onSubmit} onCancel={jest.fn()} />);

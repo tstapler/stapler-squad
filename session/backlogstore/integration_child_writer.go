@@ -57,7 +57,11 @@ func sanitizedE2ECommand(cmd string) string {
 }
 
 // integrationGate blocks an epic's done transition until its integration child has passed (AC-3).
+// An epic-typed item is held to the stricter epicDoneGate.
 func (b *Backlog) integrationGate(ctx context.Context, epic *ent.BacklogItem) error {
+	if epic.ItemType == epicplan.ItemTypeEpic {
+		return b.epicDoneGate(ctx, epic)
+	}
 	if epic.IntegrationChildID == nil {
 		return nil
 	}
@@ -146,7 +150,7 @@ func (b *Backlog) CreateIntegrationChild(ctx context.Context, epicID string, sib
 	if err != nil {
 		return nil, false, fmt.Errorf("encode integration child criteria: %w", err)
 	}
-	item, err := tx.BacklogItem.Create().
+	create := tx.BacklogItem.Create().
 		SetTitle("Integration check: " + epic.Title).
 		SetPublicID(publicID.String()).
 		SetDescription(integrationChildPrompt(epic.Title, e2eCommand)).
@@ -154,14 +158,17 @@ func (b *Backlog) CreateIntegrationChild(ctx context.Context, epicID string, sib
 		SetPriority(epic.Priority).
 		SetRepoPath(epic.RepoPath).
 		SetBaseBranch(epic.BaseBranch).
-		SetPipelineMode(epic.PipelineMode).
 		SetSkipPlanning(true).
 		SetAutoSpawnSession(true).
 		SetIsIntegrationChild(true).
-		SetParentID(parsedEpic).
-		SetItemSubtype(epicplan.SubtypeIntegration).
-		SetLabels([]string{"integration-check"}).
-		Save(ctx)
+		SetLabels([]string{"integration-check"})
+	if epic.ItemType == epicplan.ItemTypeEpic {
+		// Part of the epic's plan, so epic dispatch holds apply; never the planner pipeline.
+		create.SetParentID(parsedEpic).SetItemSubtype(epicplan.SubtypeIntegration)
+	} else {
+		create.SetPipelineMode(epic.PipelineMode)
+	}
+	item, err := create.Save(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("create integration child: %w", err)
 	}

@@ -1369,6 +1369,21 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/tokens$
+        # backlogsvc/epicflow holds the epic lifecycle outside the planner; it never imports backlogsvc.
+        isolate_epicflow:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/epicflow/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/epicplan$
+            - github.com/tstapler/stapler-squad/session/instance$
         # backlogsvc/steer holds the PR-fix, verdict-steer and ship handlers BacklogService embeds; it never imports backlogsvc.
         isolate_steer:
           list-mode: strict
@@ -2013,6 +2028,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/backlog/pipeline$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/epicplan$
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/hostclaim$
             - github.com/tstapler/stapler-squad/session/instance$

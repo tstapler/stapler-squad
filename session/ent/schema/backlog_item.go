@@ -191,6 +191,9 @@ func (BacklogItem) Fields() []ent.Field {
 		field.Int("plan_version").
 			Default(1).
 			Comment("epic-decomposition: on an epic, starts at 1 and increments on every re-plan."),
+		field.Int("plan_validated_version").
+			Default(0).
+			Comment("epic-decomposition: on an epic, the plan_version that passed validation after a successful planner run; 0 = none. Child dispatch and epic completion require it to equal plan_version."),
 		field.String("plan_log").
 			Optional().
 			Comment("epic-decomposition: on an epic, append-only JSON array of {version, reason, changed_children, timestamp}, capped at 50 entries (epicplan.AppendLog)."),

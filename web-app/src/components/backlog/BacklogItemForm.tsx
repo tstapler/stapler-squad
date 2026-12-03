@@ -183,6 +183,7 @@ export function BacklogItemForm({
   // pipelineMode again, so it can never fight a manual choice, and it never
   // runs at all for an existing item (pipelineModeTouchedRef starts true
   // whenever initialValues?.id is set).
+  const epicItemsEnabled = useFeatureFlag("epic_items_enabled");
   const sddDefaultFlagEnabled = useFeatureFlag(SDD_DEFAULT_PIPELINE_FLAG);
   useEffect(() => {
     if (pipelineModeTouchedRef.current) return;
@@ -700,7 +701,7 @@ export function BacklogItemForm({
       {/* Flags */}
       <fieldset className={styles.fieldGroup} data-testid="backlog-overrides-fieldset">
         <legend className={styles.label}>Overrides (independent of pipeline mode)</legend>
-        {!initialValues?.id && (
+        {epicItemsEnabled && !initialValues?.id && (
           <div className={styles.fieldGroup}>
             <label className={styles.checkboxRow} htmlFor="backlog-is-epic">
               <input

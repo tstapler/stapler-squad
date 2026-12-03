@@ -187,6 +187,7 @@ func BacklogItemToData(item *ent.BacklogItem) backlogdto.BacklogItemData {
 		DiscoveredFromItemID:            uuidPtrString(item.DiscoveredFromItemID),
 		FileBoundaries:                  item.FileBoundaries,
 		PlanVersion:                     item.PlanVersion,
+		PlanValidatedVersion:            item.PlanValidatedVersion,
 		PlanLog:                         item.PlanLog,
 		NeedsSplit:                      item.NeedsSplit,
 		EpicConcurrencyCap:              item.EpicConcurrencyCap,

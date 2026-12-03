@@ -26,6 +26,16 @@ const (
 	SubtypeIntegration  = "integration"
 )
 
+// EscalationPrefix starts every escalation question on an epic so a pending one is recognizable.
+// BudgetEscalationKind names the escalation whose answer resumes the epic without a re-plan.
+const (
+	EscalationPrefix     = "[Epic escalation] "
+	BudgetEscalationKind = "budget exceeded"
+)
+
+// IntegrationFixLabel marks the item created to fix an attributed integration-check failure.
+const IntegrationFixLabel = "integration-fix"
+
 // Defaults and caps. The threshold and caps are starting guesses to tune from get_flow_summary
 // review-round data.
 const (

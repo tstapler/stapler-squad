@@ -26,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
@@ -263,8 +264,13 @@ func (s *BacklogService) CreateBacklogItem(
 		EpicConcurrencyCap:     int(req.Msg.EpicConcurrencyCap),
 		EpicBudgetTokens:       req.Msg.EpicBudgetTokens,
 	}
+	if data.ItemType != "" {
+		if err := refuseAgentSession(ctx, req.Header(), req.Peer().Addr, "create an epic"); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.NormalizeEpicItem(ctx, &data); err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+		return nil, connect.NewError(epicErrorCode(err), err)
 	}
 
 	created, err := s.storage.CreateBacklogItem(ctx, data)
@@ -1147,6 +1153,9 @@ func (s *BacklogService) ApprovePlan(
 	if planErr := checkPlanArtifactsOnDisk(item); planErr != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, planErr)
 	}
+	if err := s.checkEpicApproval(ctx, req, item); err != nil {
+		return nil, err
+	}
 
 	now := time.Now()
 	approved := true
@@ -1161,6 +1170,9 @@ func (s *BacklogService) ApprovePlan(
 	updated, err := s.storage.UpdateBacklogItem(ctx, req.Msg.ItemId, update, nil)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to approve plan: %w", err))
+	}
+	if updated.ItemType == epicplan.ItemTypeEpic {
+		s.dispatchEpicsSoon()
 	}
 
 	return connect.NewResponse(&sessionv1.ApprovePlanResponse{

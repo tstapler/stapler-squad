@@ -39,9 +39,8 @@ type recordingBacklogRPC struct {
 	claimURLs      []string
 	claimErr       error
 
-	normalized   []backlogdto.BacklogItemData
-	normalizeErr error
-	afterCreated []string
+	epicChildren []backlogdto.BacklogItemData
+	proposed     []backlogdto.BacklogItemData
 	ambiguous    []string
 }
 
@@ -78,14 +77,17 @@ func (f *recordingBacklogRPC) CreateEpicIntegrationChild(_ context.Context, r *c
 	f.epicChildReqs = append(f.epicChildReqs, r.Msg)
 	return connect.NewResponse(&sessionv1.CreateEpicIntegrationChildResponse{Item: &sessionv1.BacklogItem{Id: "child-1"}}), nil
 }
-func (f *recordingBacklogRPC) NormalizeEpicItem(_ context.Context, d *backlogdto.BacklogItemData) error {
-	f.normalized = append(f.normalized, *d)
-	return f.normalizeErr
+func (f *recordingBacklogRPC) CreateEpicChild(_ context.Context, d backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error) {
+	f.epicChildren = append(f.epicChildren, d)
+	d.ID = "child-1"
+	return &d, nil
 }
-func (f *recordingBacklogRPC) AfterEpicItemCreated(_ context.Context, c *backlogdto.BacklogItemData) {
-	f.afterCreated = append(f.afterCreated, c.ID)
+func (f *recordingBacklogRPC) ProposeDiscoveredWork(_ context.Context, d backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error) {
+	f.proposed = append(f.proposed, d)
+	d.ID, d.ParentID = "proposal-1", ""
+	return &d, nil
 }
-func (f *recordingBacklogRPC) OnChildCriteriaAmbiguous(_ context.Context, c *backlogdto.BacklogItemData, _ string) {
+func (f *recordingBacklogRPC) OnChildCriteriaAmbiguous(_ context.Context, c *backlogdto.BacklogItemData, _, _ string) {
 	f.ambiguous = append(f.ambiguous, c.ID)
 }
 func (f *recordingBacklogRPC) TriggerTriage(_ context.Context, r *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error) {
@@ -148,7 +150,8 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 	t.Run("dependency tools pass blocker and blocked through", func(t *testing.T) {
 		t.Parallel()
 		fake := &recordingBacklogRPC{}
-		h := &backlogHandlers{backlogSvc: fake}
+		h, _ := newDepHandlers(t)
+		h.backlogSvc = fake
 		args := map[string]any{"blocker_item_id": blocker, "blocked_item_id": blocked}
 		callTool(t, h.addBacklogItemDependency, args)
 		callTool(t, h.removeBacklogItemDependency, args)
@@ -198,7 +201,8 @@ func TestCreateEpicIntegrationChildTool_should_ForwardEpicAndSiblings(t *testing
 	t.Parallel()
 	const epic, a, b = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"
 	fake := &recordingBacklogRPC{}
-	h := &backlogHandlers{backlogSvc: fake}
+	h, _ := newDepHandlers(t)
+	h.backlogSvc = fake
 
 	res := callTool(t, h.createEpicIntegrationChild, map[string]any{"epic_item_id": epic, "sibling_item_ids": []any{a, b}})
 	require.Contains(t, mcptest.ToolText(t, res), "Integration child child-1 is in place")

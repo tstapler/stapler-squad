@@ -164,6 +164,9 @@ type BacklogItemData struct {
 	FileBoundaries []string
 	// PlanVersion is an epic's plan revision, starting at 1.
 	PlanVersion int
+	// PlanValidatedVersion is the PlanVersion that passed validation after a successful planner
+	// run (0 = none). Children dispatch only while it equals PlanVersion.
+	PlanValidatedVersion int
 	// PlanLog is an epic's append-only JSON re-plan log (epicplan.AppendLog).
 	PlanLog string
 	// NeedsSplit marks an epic child that failed review repeatedly and triggered a re-plan.

@@ -42,7 +42,7 @@ func TestNormalizeEpicItem_should_RejectChild_When_EpicAtChildLimit(t *testing.T
 		_, err := f.svc.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "c", ParentID: f.epic.ID, Status: string(domain.BacklogStatusIdea)})
 		require.NoError(t, err)
 	}
-	data := backlogdto.BacklogItemData{Title: "one too many", ParentID: f.epic.ID, ItemSubtype: epicplan.SubtypeSlice}
+	data := backlogdto.BacklogItemData{Title: "one too many", ParentID: f.epic.ID, AcceptanceCriteria: childAC, ItemSubtype: epicplan.SubtypeSlice}
 	err := f.svc.NormalizeEpicItem(ctx, &data)
 	require.ErrorIs(t, err, epicplan.ErrTooManyChildren)
 }
@@ -59,7 +59,7 @@ func TestNormalizeEpicItem_should_NotCountIntegrationChild_When_CheckingChildLim
 	_, _, err := f.svc.storage.Repo.CreateIntegrationChild(ctx, f.epic.ID, []string{first.ID}, "make e2e")
 	require.NoError(t, err)
 
-	data := backlogdto.BacklogItemData{Title: "last allowed", ParentID: f.epic.ID, ItemSubtype: epicplan.SubtypeSlice}
+	data := backlogdto.BacklogItemData{Title: "last allowed", ParentID: f.epic.ID, AcceptanceCriteria: childAC, ItemSubtype: epicplan.SubtypeSlice}
 	require.NoError(t, f.svc.NormalizeEpicItem(ctx, &data), "the integration child is not part of the planner's budget")
 }
 

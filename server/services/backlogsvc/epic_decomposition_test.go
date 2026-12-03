@@ -34,6 +34,7 @@ func newEpicDecompFixtureWith(t *testing.T, cap int32, budget int64) *epicDecomp
 	t.Helper()
 	creator := &mockSessionCreator{}
 	svc := NewBacklogService(svctest.CreateTestStorage(t), creator, nil, nil, nil, nil)
+	svc.epicItemsFlag = func() bool { return true }
 	repo := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, repo)
 	resp, err := svc.CreateBacklogItem(context.Background(), connect.NewRequest(&sessionv1.CreateBacklogItemRequest{
@@ -43,7 +44,27 @@ func newEpicDecompFixtureWith(t *testing.T, cap int32, budget int64) *epicDecomp
 	require.NoError(t, err)
 	epic, err := svc.storage.GetBacklogItem(context.Background(), resp.Msg.Item.Id)
 	require.NoError(t, err)
-	return &epicDecompFixture{svc: svc, creator: creator, repo: repo, epic: epic}
+	f := &epicDecompFixture{svc: svc, creator: creator, repo: repo, epic: epic}
+	f.activate(t)
+	return f
+}
+
+const childAC = domain.AcCriteriaJSON(`[{"index":0,"text":"works","status":"pending"}]`)
+
+// activate puts the epic in the state a successful planner run and the owner's approval leave it
+// in, for the dispatch-rule tests; the end-to-end tests reach it through the real path.
+func (f *epicDecompFixture) activate(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := f.svc.TransitionBacklogItemStatus(ctx, connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{ItemId: f.epic.ID, TargetStatus: "ready"}))
+	require.NoError(t, err)
+	approved, artifacts := true, t.TempDir()
+	_, err = f.svc.storage.UpdateBacklogItem(ctx, f.epic.ID, backlogdto.BacklogItemUpdate{PlanApproved: &approved, PlanArtifactsPath: &artifacts}, nil)
+	require.NoError(t, err)
+	ok, err := f.svc.storage.Repo.SetEpicPlanValidated(ctx, f.epic.ID, 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	f.epic = f.reload(t, f.epic.ID)
 }
 
 // child creates an epic child the way the create_backlog_item tool does, then moves it to ready.
@@ -147,7 +168,7 @@ func TestNormalizeEpicItem_should_RejectBadInput(t *testing.T) {
 func TestNormalizeEpicItem_should_MakeChildAutoDispatchable_And_InheritFromEpic(t *testing.T) {
 	t.Parallel()
 	f := newEpicDecompFixture(t)
-	data := backlogdto.BacklogItemData{Title: "c", ParentID: f.epic.ID, ItemSubtype: epicplan.SubtypeSlice, FileBoundaries: []string{"./a//b/", "../evil", "a/b"}}
+	data := backlogdto.BacklogItemData{Title: "c", ParentID: f.epic.ID, AcceptanceCriteria: childAC, ItemSubtype: epicplan.SubtypeSlice, FileBoundaries: []string{"./a//b/", "../evil", "a/b"}}
 	require.NoError(t, f.svc.NormalizeEpicItem(context.Background(), &data))
 	assert.True(t, data.SkipPlanning)
 	assert.True(t, data.AutoSpawnSession)
@@ -159,7 +180,7 @@ func TestNormalizeEpicItem_should_InheritEpic_When_DiscoveredFromChild(t *testin
 	t.Parallel()
 	f := newEpicDecompFixture(t)
 	contract, _, _ := f.validPlan(t)
-	data := backlogdto.BacklogItemData{Title: "found", DiscoveredFromItemID: contract.ID, ItemSubtype: epicplan.SubtypeSlice}
+	data := backlogdto.BacklogItemData{Title: "found", AcceptanceCriteria: childAC, DiscoveredFromItemID: contract.ID, ItemSubtype: epicplan.SubtypeSlice}
 	require.NoError(t, f.svc.NormalizeEpicItem(context.Background(), &data))
 	assert.Equal(t, f.epic.ID, data.ParentID)
 }
@@ -304,14 +325,12 @@ func TestAfterEpicPlannerRan_should_ReplanOnce_Then_Escalate_When_PlanStaysInval
 func TestDequeue_should_NeverDispatchTheEpicItself(t *testing.T) {
 	t.Parallel()
 	f := newEpicDecompFixture(t)
-	_, err := f.svc.TransitionBacklogItemStatus(context.Background(), connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{ItemId: f.epic.ID, TargetStatus: "ready"}))
-	require.NoError(t, err)
 
 	require.NoError(t, f.svc.DequeueNextQueuedItems(context.Background()))
 	assert.Equal(t, "ready", f.status(t, f.epic.ID))
 	assert.Empty(t, f.creator.calls)
 
-	_, err = f.svc.SpawnSessionFromItem(context.Background(), connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{ItemId: f.epic.ID}))
+	_, err := f.svc.SpawnSessionFromItem(context.Background(), connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{ItemId: f.epic.ID}))
 	require.Error(t, err, "a manual spawn on an epic is refused too")
 }
 
@@ -439,17 +458,16 @@ func TestMaybeFlagNeedsSplit_should_IgnoreIntegrationChildAndPlainItems(t *testi
 	assert.Equal(t, 1, f.reload(t, f.epic.ID).PlanVersion)
 }
 
-func TestAfterEpicItemCreated_should_Replan_When_ChildDiscoveredNewWork(t *testing.T) {
+func TestProposeDiscoveredWork_should_RecordOutsideTheEpic_And_Replan(t *testing.T) {
 	t.Parallel()
 	f := newEpicDecompFixture(t)
 	contract, _, _ := f.validPlan(t)
-	data := backlogdto.BacklogItemData{Title: "found along the way", DiscoveredFromItemID: contract.ID, ItemSubtype: epicplan.SubtypeSlice}
-	require.NoError(t, f.svc.NormalizeEpicItem(context.Background(), &data))
-	created, err := f.svc.storage.CreateBacklogItem(context.Background(), data)
+	created, err := f.svc.ProposeDiscoveredWork(context.Background(), backlogdto.BacklogItemData{
+		Title: "found along the way", DiscoveredFromItemID: contract.ID, ParentID: f.epic.ID,
+	})
 	require.NoError(t, err)
 	assert.Equal(t, contract.ID, created.DiscoveredFromItemID)
-
-	f.svc.AfterEpicItemCreated(context.Background(), created)
+	assert.Empty(t, created.ParentID, "only the planner adds children")
 
 	epic := f.reload(t, f.epic.ID)
 	assert.Equal(t, 2, epic.PlanVersion)
@@ -546,11 +564,14 @@ func TestOnChildCriteriaAmbiguous_should_ReplanFirst_Then_EscalateOnRepeat(t *te
 	child := f.child(t, "vague", epicplan.SubtypeSlice, nil)
 	ctx := context.Background()
 
-	f.svc.OnChildCriteriaAmbiguous(ctx, child, "what does done mean?")
+	f.svc.OnChildCriteriaAmbiguous(ctx, child, "q1", "what does done mean?")
 	assert.Equal(t, 2, f.reload(t, f.epic.ID).PlanVersion, "the first ambiguity is one clarification through the planner")
 	assert.Empty(t, f.pendingEscalations(t))
 
-	f.svc.OnChildCriteriaAmbiguous(ctx, child, "still unclear")
+	f.svc.OnChildCriteriaAmbiguous(ctx, child, "q1", "what does done mean?")
+	assert.Empty(t, f.pendingEscalations(t), "a retried, deduplicated request is not a second ambiguity")
+
+	f.svc.OnChildCriteriaAmbiguous(ctx, child, "q2", "still unclear")
 	assert.Equal(t, 2, f.reload(t, f.epic.ID).PlanVersion)
 	require.Len(t, f.pendingEscalations(t), 1, "a second ambiguity from the same child goes to the owner")
 	assert.Contains(t, f.pendingEscalations(t)[0].QuestionText, "criteria ambiguity")
@@ -559,8 +580,8 @@ func TestOnChildCriteriaAmbiguous_should_ReplanFirst_Then_EscalateOnRepeat(t *te
 func TestOnChildCriteriaAmbiguous_should_IgnoreNonChildren(t *testing.T) {
 	t.Parallel()
 	f := newEpicDecompFixture(t)
-	f.svc.OnChildCriteriaAmbiguous(context.Background(), f.epic, "x")
-	f.svc.OnChildCriteriaAmbiguous(context.Background(), nil, "x")
+	f.svc.OnChildCriteriaAmbiguous(context.Background(), f.epic, "q", "x")
+	f.svc.OnChildCriteriaAmbiguous(context.Background(), nil, "q", "x")
 	assert.Equal(t, 1, f.reload(t, f.epic.ID).PlanVersion)
 }
 
@@ -626,30 +647,17 @@ func TestAfterEpicPlannerRan_should_StartFirstWave_When_PlanAccepted(t *testing.
 
 	f.svc.afterEpicPlannerRan(context.Background(), f.epic.ID, 1)
 
-	assert.Equal(t, "in_progress", f.status(t, contract.ID), "the contract child starts as soon as the plan is accepted")
-	assert.Equal(t, "in_progress", f.status(t, tracer.ID))
+	require.Eventually(t, func() bool {
+		return f.status(t, contract.ID) == "in_progress" && f.status(t, tracer.ID) == "in_progress"
+	}, 30*time.Second, 10*time.Millisecond, "the first wave starts as soon as the plan is accepted")
 	assert.Equal(t, "ready", f.status(t, slice.ID), "the slice waits for its contract")
 	assert.NotEmpty(t, f.reload(t, f.epic.ID).IntegrationChildID)
-}
-
-func TestEpicDispatchHold_should_HoldChildren_While_PlanIsBeingValidated(t *testing.T) {
-	t.Parallel()
-	f := newEpicDecompFixture(t)
-	a := f.child(t, "a", epicplan.SubtypeContract, []string{"a"})
-	f.svc.epicValidating.Store(f.epic.ID, struct{}{})
-
-	require.NoError(t, f.svc.DequeueNextQueuedItems(context.Background()))
-	assert.Equal(t, "ready", f.status(t, a.ID), "children wait until the plan has been validated")
-
-	f.svc.epicValidating.Delete(f.epic.ID)
-	require.NoError(t, f.svc.DequeueNextQueuedItems(context.Background()))
-	assert.Equal(t, "in_progress", f.status(t, a.ID))
 }
 
 func TestNormalizeEpicItem_should_ForceEpicRepoPath(t *testing.T) {
 	t.Parallel()
 	f := newEpicDecompFixture(t)
-	data := backlogdto.BacklogItemData{Title: "c", ParentID: f.epic.ID, ItemSubtype: epicplan.SubtypeSlice, RepoPath: "/somewhere/else"}
+	data := backlogdto.BacklogItemData{Title: "c", ParentID: f.epic.ID, AcceptanceCriteria: childAC, ItemSubtype: epicplan.SubtypeSlice, RepoPath: "/somewhere/else"}
 	require.NoError(t, f.svc.NormalizeEpicItem(context.Background(), &data))
 	assert.Equal(t, f.repo, data.RepoPath, "a child must not run in a different repository than its epic")
 }

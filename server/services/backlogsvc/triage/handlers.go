@@ -65,11 +65,11 @@ type Deps struct {
 	NotifyTransitionFailed        func(itemID, itemTitle, failureContext string, writeErr error)
 	IsCodeShippedToMain           func(ctx context.Context, itemID, repoPath, logPrefix string) bool
 
-	// Epic hooks: the planner prompt's plan-state suffix, the hold that keeps an epic's
-	// children undispatched until its plan is validated (returns the release func), and the
-	// post-planner plan validation.
+	// Epic hooks: the planner prompt's plan-state suffix; the start of a planner run, which
+	// invalidates the epic's plan and returns the run's MCP config and release func; and the
+	// plan validation after a successful run.
 	EpicPromptSuffix    func(item *backlogdto.BacklogItemData) string
-	HoldEpicChildren    func(epicID string) (release func())
+	BeginEpicPlanner    func(ctx context.Context, epicID, sessionUUID string) (mcpConfig string, release func(), err error)
 	AfterEpicPlannerRan func(ctx context.Context, epicID string, startedAtVersion int)
 }
 
@@ -102,7 +102,7 @@ type TriageHandlers struct {
 	isCodeShippedToMain           func(ctx context.Context, itemID, repoPath, logPrefix string) bool
 
 	epicPromptSuffix    func(item *backlogdto.BacklogItemData) string
-	holdEpicChildren    func(epicID string) (release func())
+	beginEpicPlanner    func(ctx context.Context, epicID, sessionUUID string) (mcpConfig string, release func(), err error)
 	afterEpicPlannerRan func(ctx context.Context, epicID string, startedAtVersion int)
 
 	// reviewGuard is the listener's process-wide review-spawn reservation, so
@@ -209,7 +209,7 @@ func New(d Deps) *TriageHandlers {
 		notifyTransitionFailed:        d.NotifyTransitionFailed,
 		isCodeShippedToMain:           d.IsCodeShippedToMain,
 		epicPromptSuffix:              d.EpicPromptSuffix,
-		holdEpicChildren:              d.HoldEpicChildren,
+		beginEpicPlanner:              d.BeginEpicPlanner,
 		afterEpicPlannerRan:           d.AfterEpicPlannerRan,
 
 		triageSem:            make(chan struct{}, d.Config.MaxConcurrentTriageOrDefault()),

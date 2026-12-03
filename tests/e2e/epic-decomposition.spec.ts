@@ -21,6 +21,7 @@ import {
   transitionBacklogItemDirect,
 } from "./pages/BacklogMutations";
 import { baseUrl } from "./helpers/base-url";
+import { setFlag } from "./helpers/feature-flag";
 
 const BASE_URL = baseUrl();
 const PREFIX = "e2e epic decomposition";
@@ -93,10 +94,12 @@ async function planEpic(request: APIRequestContext, epicItemId: string) {
 test.describe("epic decomposition", () => {
   test.beforeAll(async ({ request }) => {
     await enableBacklogFeatureFlag(request);
+    await setFlag(request, "epic_items_enabled", true);
   });
 
   test.afterAll(async ({ request }) => {
     await deleteBacklogItemsByTitlePrefix(request, [PREFIX, "Integration check: " + PREFIX]);
+    await setFlag(request, "epic_items_enabled", false);
   });
 
   test.beforeEach(async ({ page }) => {

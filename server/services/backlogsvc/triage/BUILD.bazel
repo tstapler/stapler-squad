@@ -10,6 +10,7 @@ go_library(
         "headless_callers.go",
         "headless_run.go",
         "intent.go",
+        "planner_run.go",
         "triage_ac.go",
         "triage_skip.go",
         "trigger_triage.go",

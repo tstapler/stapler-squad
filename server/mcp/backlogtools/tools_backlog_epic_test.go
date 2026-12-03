@@ -3,6 +3,7 @@ package backlogtools
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -16,74 +17,120 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
-// linkedCtx returns a context for a session linked (as role) to item.
+// linkedCtx returns the context of a verified session linked (as role) to item.
 func linkedCtx(t *testing.T, storage *session.Storage, itemID, role string) context.Context {
 	t.Helper()
+	ctx, _ := linkedSession(t, storage, itemID, role)
+	return ctx
+}
+
+func linkedSession(t *testing.T, storage *session.Storage, itemID, role string) (context.Context, string) {
+	t.Helper()
 	caller := uuid.New().String()
-	_, err := storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: caller, SessionRole: role})
+	is, err := storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: caller, SessionRole: role})
 	require.NoError(t, err)
-	return mcpkit.WithSessionUUID(context.Background(), caller)
+	return mcpkit.WithVerifiedSessionUUID(mcpkit.WithSessionUUID(context.Background(), caller), caller), is.ID
 }
 
-func TestMCPCreateBacklogItem_should_PassEpicArgsToNormalizeAndStoreResult(t *testing.T) {
+func newItem(t *testing.T, storage *session.Storage, data backlogdto.BacklogItemData) *backlogdto.BacklogItemData {
+	t.Helper()
+	item, err := storage.CreateBacklogItem(context.Background(), data)
+	require.NoError(t, err)
+	return item
+}
+
+func itemCount(t *testing.T, storage *session.Storage) int {
+	t.Helper()
+	list, err := storage.ListBacklogItems(context.Background(), backlogdto.BacklogItemFilter{})
+	require.NoError(t, err)
+	return len(list)
+}
+
+func TestMCPCreateBacklogItem_should_PassChildToService_When_CallerIsTheEpicPlanner(t *testing.T) {
 	t.Parallel()
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
-	parent, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
-	require.NoError(t, err)
-	ctx := linkedCtx(t, storage, parent.ID, instance.SessionRoleTriage)
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	ctx := linkedCtx(t, storage, epic.ID, instance.SessionRoleTriage)
 
 	res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{
-		"title":           "child",
-		"parent_id":       parent.ID,
-		"item_subtype":    "contract",
-		"file_boundaries": []any{"api/types", "api/types"},
-		"skip_triage":     false,
+		"title": "child", "parent_id": epic.ID, "item_subtype": "contract", "file_boundaries": []any{"api/types"},
 	}))
 	require.NoError(t, err)
 	require.Contains(t, mcptest.ToolText(t, res), "Created backlog item")
-
-	require.Len(t, rpc.normalized, 1, "an epic child must be normalized by the service before it is stored")
-	got := rpc.normalized[0]
-	assert.Equal(t, parent.ID, got.ParentID)
-	assert.Equal(t, "contract", got.ItemSubtype)
-	assert.Equal(t, []string{"api/types", "api/types"}, got.FileBoundaries)
-	require.Len(t, rpc.afterCreated, 1)
+	require.Len(t, rpc.epicChildren, 1)
+	assert.Equal(t, epic.ID, rpc.epicChildren[0].ParentID)
+	assert.Equal(t, "contract", rpc.epicChildren[0].ItemSubtype)
+	assert.Equal(t, []string{"api/types"}, rpc.epicChildren[0].FileBoundaries)
 }
 
-func TestMCPCreateBacklogItem_should_NormalizeEpicItemType(t *testing.T) {
-	t.Parallel()
-	h, _ := newDepHandlers(t)
-	rpc := &recordingBacklogRPC{}
-	h.backlogSvc = rpc
-
-	res, err := h.createBacklogItem(context.Background(), mcptest.MakeToolReq(map[string]any{
-		"title": "big", "item_type": "epic", "epic_concurrency_cap": float64(4), "epic_budget_tokens": float64(5000), "skip_triage": true,
-	}))
-	require.NoError(t, err)
-	require.Contains(t, mcptest.ToolText(t, res), "Created backlog item")
-	require.Len(t, rpc.normalized, 1)
-	assert.Equal(t, "epic", rpc.normalized[0].ItemType)
-	assert.Equal(t, 4, rpc.normalized[0].EpicConcurrencyCap)
-	assert.Equal(t, int64(5000), rpc.normalized[0].EpicBudgetTokens)
-}
-
-func TestMCPCreateBacklogItem_should_RejectEpicArgs_When_ServiceRefuses(t *testing.T) {
+func TestMCPCreateBacklogItem_should_RefuseEpicChild_When_CallerIsNotTheOpenVerifiedPlanner(t *testing.T) {
 	t.Parallel()
 	h, storage := newDepHandlers(t)
-	rpc := &recordingBacklogRPC{normalizeErr: assert.AnError}
+	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
-	ctx := context.Background()
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	other := newItem(t, storage, backlogdto.BacklogItemData{Title: "unrelated"})
 
-	res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{
-		"title": "child", "parent_id": missingItemUUID, "item_subtype": "slice", "skip_triage": true,
-	}))
+	claimed := uuid.New().String()
+	_, err := storage.CreateItemSession(context.Background(), backlogdto.ItemSessionData{ItemID: epic.ID, SessionUUID: claimed, SessionRole: instance.SessionRoleTriage})
 	require.NoError(t, err)
-	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrInvalidArgument)
-	list, err := storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{})
+	endedCtx, endedID := linkedSession(t, storage, epic.ID, instance.SessionRoleTriage)
+	require.NoError(t, storage.UpdateItemSessionEnded(context.Background(), endedID, time.Now()))
+
+	for name, ctx := range map[string]context.Context{
+		"no identity":                    context.Background(),
+		"claimed but unverified planner": mcpkit.WithSessionUUID(context.Background(), claimed),
+		"finished planner":               endedCtx,
+		"work session on the epic":       linkedCtx(t, storage, epic.ID, instance.SessionRoleWork),
+		"planner of another item":        linkedCtx(t, storage, other.ID, instance.SessionRoleTriage),
+	} {
+		res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{"title": "injected", "parent_id": epic.ID, "item_subtype": "slice"}))
+		require.NoError(t, err, name)
+		assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, name)
+
+		fin, err := h.createEpicIntegrationChild(ctx, mcptest.MakeToolReq(map[string]any{"epic_item_id": epic.ID, "sibling_item_ids": []any{other.ID}}))
+		require.NoError(t, err, name)
+		assert.Contains(t, mcptest.ToolText(t, fin), mcpkit.ErrPermissionDenied, name)
+	}
+	assert.Empty(t, rpc.epicChildren)
+	assert.Empty(t, rpc.epicChildReqs)
+}
+
+func TestMCPCreateBacklogItem_should_RefuseCreatingAnEpic(t *testing.T) {
+	t.Parallel()
+	h, storage := newDepHandlers(t)
+	h.backlogSvc = &recordingBacklogRPC{}
+	res, err := h.createBacklogItem(context.Background(), mcptest.MakeToolReq(map[string]any{"title": "big", "item_type": "epic", "skip_triage": true}))
 	require.NoError(t, err)
-	assert.Empty(t, list, "nothing may be stored when the epic rules reject the item")
+	assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied)
+	assert.Zero(t, itemCount(t, storage))
+}
+
+func TestMCPCreateBacklogItem_should_RecordProposal_When_ChildWorkerDiscoversWork(t *testing.T) {
+	t.Parallel()
+	h, storage := newDepHandlers(t)
+	rpc := &recordingBacklogRPC{}
+	h.backlogSvc = rpc
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	child := newItem(t, storage, backlogdto.BacklogItemData{Title: "child", ParentID: epic.ID})
+	ctx := linkedCtx(t, storage, child.ID, instance.SessionRoleWork)
+
+	res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{"title": "found", "discovered_from_item_id": child.ID}))
+	require.NoError(t, err)
+	require.Contains(t, mcptest.ToolText(t, res), "Created backlog item")
+	require.Len(t, rpc.proposed, 1)
+
+	withParent, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(map[string]any{"title": "sneaky", "parent_id": epic.ID, "discovered_from_item_id": child.ID}))
+	require.NoError(t, err)
+	assert.Contains(t, mcptest.ToolText(t, withParent), mcpkit.ErrPermissionDenied, "a child's worker cannot add to the epic")
+
+	stranger, err := h.createBacklogItem(context.Background(), mcptest.MakeToolReq(map[string]any{"title": "x", "discovered_from_item_id": child.ID}))
+	require.NoError(t, err)
+	assert.Contains(t, mcptest.ToolText(t, stranger), mcpkit.ErrPermissionDenied)
+	assert.Len(t, rpc.proposed, 1)
+	assert.Empty(t, rpc.epicChildren)
 }
 
 func TestMCPCreateBacklogItem_should_RejectMalformedEpicIDs(t *testing.T) {
@@ -105,8 +152,8 @@ func TestMCPCreateBacklogItem_should_NotTouchEpicRules_ForPlainItem(t *testing.T
 	res, err := h.createBacklogItem(context.Background(), mcptest.MakeToolReq(map[string]any{"title": "plain", "skip_triage": true}))
 	require.NoError(t, err)
 	require.Contains(t, mcptest.ToolText(t, res), "Created backlog item")
-	assert.Empty(t, rpc.normalized)
-	assert.Empty(t, rpc.afterCreated)
+	assert.Empty(t, rpc.epicChildren)
+	assert.Empty(t, rpc.proposed)
 }
 
 func TestRouteEpicChildQuestion_should_NotifyEpicOnlyForEpicChildren(t *testing.T) {
@@ -114,87 +161,43 @@ func TestRouteEpicChildQuestion_should_NotifyEpicOnlyForEpicChildren(t *testing.
 	h, storage := newDepHandlers(t)
 	rpc := &recordingBacklogRPC{}
 	h.backlogSvc = rpc
-	ctx := context.Background()
-	epic, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
-	require.NoError(t, err)
-	child, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "child", ParentID: epic.ID})
-	require.NoError(t, err)
-	plain, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "plain"})
-	require.NoError(t, err)
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	child := newItem(t, storage, backlogdto.BacklogItemData{Title: "child", ParentID: epic.ID})
+	plain := newItem(t, storage, backlogdto.BacklogItemData{Title: "plain"})
 
 	for _, tc := range []struct {
 		item *backlogdto.BacklogItemData
 		want int
 	}{{plain, 0}, {child, 1}} {
 		id := uuid.MustParse(tc.item.ID)
-		h.routeEpicChildQuestion(ctx, &domain.GuidanceRequestData{ItemID: &id}, "what is done?")
+		h.routeEpicChildQuestion(context.Background(), &domain.GuidanceRequestData{ID: "q", ItemID: &id})
 		assert.Len(t, rpc.ambiguous, tc.want, tc.item.Title)
 	}
-	h.routeEpicChildQuestion(ctx, &domain.GuidanceRequestData{}, "no item")
+	h.routeEpicChildQuestion(context.Background(), &domain.GuidanceRequestData{})
 	assert.Len(t, rpc.ambiguous, 1)
 }
 
-func TestMCPCreateBacklogItem_should_RefuseAttachingToAnEpicTheCallerIsNotLinkedTo(t *testing.T) {
+func TestMCPRemoveDependency_should_RefuseAgentsUnblockingEpicWork(t *testing.T) {
 	t.Parallel()
 	h, storage := newDepHandlers(t)
-	rpc := &recordingBacklogRPC{}
-	h.backlogSvc = rpc
-	victim, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "victim epic"})
+	h.backlogSvc = &recordingBacklogRPC{}
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	blocker := newItem(t, storage, backlogdto.BacklogItemData{Title: "blocker"})
+	child := newItem(t, storage, backlogdto.BacklogItemData{Title: "child", ParentID: epic.ID})
+	check, _, err := storage.Repo.CreateIntegrationChild(context.Background(), epic.ID, []string{child.ID}, "make e2e")
 	require.NoError(t, err)
-	other, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "unrelated"})
-	require.NoError(t, err)
-	args := map[string]any{"title": "injected", "parent_id": victim.ID, "item_subtype": "slice", "skip_triage": true}
 
-	for name, ctx := range map[string]context.Context{
-		"session of another item": linkedCtx(t, storage, other.ID, instance.SessionRoleWork),
+	planner := linkedCtx(t, storage, epic.ID, instance.SessionRoleTriage)
+	for name, tc := range map[string]struct {
+		ctx     context.Context
+		blocked string
+	}{
+		"integration check, planner":   {planner, check.ID},
+		"integration check, anonymous": {context.Background(), check.ID},
+		"epic child, its own worker":   {linkedCtx(t, storage, child.ID, instance.SessionRoleWork), child.ID},
 	} {
-		res, err := h.createBacklogItem(ctx, mcptest.MakeToolReq(args))
+		res, err := h.removeBacklogItemDependency(tc.ctx, mcptest.MakeToolReq(map[string]any{"blocker_item_id": blocker.ID, "blocked_item_id": tc.blocked}))
 		require.NoError(t, err, name)
 		assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, name)
-	}
-	list, err := storage.ListBacklogItems(context.Background(), backlogdto.BacklogItemFilter{})
-	require.NoError(t, err)
-	assert.Len(t, list, 2, "no child may be created for an unauthorized caller")
-}
-
-func TestMCPCreateBacklogItem_should_AllowEpicChild_When_CallerHasNoSessionIdentity(t *testing.T) {
-	t.Parallel()
-	h, storage := newDepHandlers(t)
-	h.backlogSvc = &recordingBacklogRPC{}
-	epic, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
-	require.NoError(t, err)
-
-	res, err := h.createBacklogItem(context.Background(), mcptest.MakeToolReq(map[string]any{
-		"title": "child", "parent_id": epic.ID, "item_subtype": "slice", "skip_triage": true,
-	}))
-	require.NoError(t, err)
-	assert.NotContains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, "the headless planner has no session identity")
-}
-
-func TestMCPCreateBacklogItem_should_AllowEpicChild_When_CallerIsLinkedToEpicOrDiscoveredFromChild(t *testing.T) {
-	t.Parallel()
-	h, storage := newDepHandlers(t)
-	h.backlogSvc = &recordingBacklogRPC{}
-	epic, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "epic"})
-	require.NoError(t, err)
-	source, err := storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: "source child"})
-	require.NoError(t, err)
-
-	for name, tc := range map[string]struct {
-		ctx  context.Context
-		args map[string]any
-	}{
-		"planner linked to the epic": {
-			linkedCtx(t, storage, epic.ID, instance.SessionRoleTriage),
-			map[string]any{"title": "a", "parent_id": epic.ID, "item_subtype": "slice", "skip_triage": true},
-		},
-		"session linked to the discovered_from child": {
-			linkedCtx(t, storage, source.ID, instance.SessionRoleWork),
-			map[string]any{"title": "b", "parent_id": epic.ID, "discovered_from_item_id": source.ID, "item_subtype": "slice", "skip_triage": true},
-		},
-	} {
-		res, err := h.createBacklogItem(tc.ctx, mcptest.MakeToolReq(tc.args))
-		require.NoError(t, err, name)
-		assert.NotContains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, name)
 	}
 }

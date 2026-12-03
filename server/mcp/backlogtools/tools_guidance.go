@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 )
 
 // GuidanceRequestResult is the JSON shape returned by
@@ -154,6 +156,9 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	if questionText == "" && payload.IsZero() {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text is required (or pass questions)", ""), nil
 	}
+	if isEscalationText(questionText, payload) {
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question_text must not start with %q", epicplan.EscalationPrefix), "That prefix is reserved for the platform's own escalations."), nil
+	}
 	questionType := domain.QuestionType(fmt.Sprint(args["question_type"]))
 	if _, given := args["question_type"]; !given && !payload.IsZero() {
 		questionType = domain.QuestionTypeMultipleChoice
@@ -187,13 +192,22 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 		}
 		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("create guidance request: %v", err), ""), nil
 	}
-	h.routeEpicChildQuestion(ctx, data, questionText)
+	if ambiguous, _ := args["criteria_ambiguity"].(bool); ambiguous {
+		h.routeEpicChildQuestion(ctx, data)
+	}
 	return mcpkit.OkResult(guidanceRequestToResult(data)), nil
 }
 
-// routeEpicChildQuestion tells the epic about a question an epic child's session asked: the first
-// one re-plans the epic, a repeat from the same child escalates to the owner.
-func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *domain.GuidanceRequestData, questionText string) {
+func isEscalationText(questionText string, payload domain.QuestionPayload) bool {
+	if questionText == "" && !payload.IsZero() {
+		questionText = payload.Questions()[0].Text
+	}
+	return strings.HasPrefix(strings.TrimSpace(questionText), strings.TrimSpace(epicplan.EscalationPrefix))
+}
+
+// routeEpicChildQuestion tells the epic that an epic child's session cannot tell what "done"
+// means: the first such question re-plans the epic, a further one escalates to the owner.
+func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *domain.GuidanceRequestData) {
 	if h.backlogSvc == nil || h.storage == nil || data == nil || data.ItemID == nil {
 		return
 	}
@@ -201,7 +215,7 @@ func (h *backlogHandlers) routeEpicChildQuestion(ctx context.Context, data *doma
 	if err != nil || item.ParentID == "" {
 		return
 	}
-	h.backlogSvc.OnChildCriteriaAmbiguous(ctx, item, questionText)
+	h.backlogSvc.OnChildCriteriaAmbiguous(ctx, item, data.ID, data.QuestionText)
 }
 
 // createStructuredGuidanceRequest stores in with its validated payload through
@@ -276,6 +290,9 @@ func registerGuidanceTools(s *mcpserver.MCPServer, h *backlogHandlers) {
 			mcpgo.WithArray("options",
 				mcpgo.Description("Choice strings; only meaningful when question_type=multiple-choice."),
 				mcpgo.Items(map[string]any{"type": "string"}),
+			),
+			mcpgo.WithBoolean("criteria_ambiguity",
+				mcpgo.Description("Epic child only: set true when you cannot tell what \"done\" means from the item's acceptance criteria. The epic is re-planned once, then the owner is asked."),
 			),
 		),
 		h.createGuidanceRequest,

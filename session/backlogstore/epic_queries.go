@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/ent/backlogitem"
+	"github.com/tstapler/stapler-squad/session/ent/backlogitemdependency"
 	"github.com/tstapler/stapler-squad/session/epicplan"
 )
 
@@ -86,20 +87,184 @@ var epicActiveStatuses = []string{
 	string(domain.BacklogStatusPRPending),
 }
 
-// CountEpicChildrenInProgress counts the epic's children currently in_progress: the quantity the
-// per-epic concurrency cap limits.
-func (b *Backlog) CountEpicChildrenInProgress(ctx context.Context, epicID string) (int, error) {
+// ListOpenEpics returns every epic that is neither done nor archived.
+func (b *Backlog) ListOpenEpics(ctx context.Context) ([]backlogdto.BacklogItemData, error) {
+	rows, err := b.client.BacklogItem.Query().
+		Where(backlogitem.ItemType(epicplan.ItemTypeEpic),
+			backlogitem.StatusNotIn(string(domain.BacklogStatusDone), string(domain.BacklogStatusArchived))).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list open epics: %w", err)
+	}
+	return itemsToData(rows), nil
+}
+
+// ListEpicPlanChildren returns the children that make up the epic's plan: no integration child,
+// and no child that was archived without ever passing.
+func (b *Backlog) ListEpicPlanChildren(ctx context.Context, epicID string) ([]backlogdto.BacklogItemData, error) {
 	id, err := uuid.Parse(epicID)
 	if err != nil {
-		return 0, fmt.Errorf("parse epic id: %w", err)
+		return nil, fmt.Errorf("parse epic id: %w", err)
 	}
-	n, err := b.client.BacklogItem.Query().
-		Where(backlogitem.ParentID(id), backlogitem.Status(string(domain.BacklogStatusInProgress))).
-		Count(ctx)
+	rows, err := b.epicPlanRows(ctx, id)
 	if err != nil {
-		return 0, fmt.Errorf("count in-progress epic children: %w", err)
+		return nil, err
 	}
-	return n, nil
+	return itemsToData(rows), nil
+}
+
+func (b *Backlog) epicPlanRows(ctx context.Context, epicID uuid.UUID) ([]*ent.BacklogItem, error) {
+	rows, err := b.client.BacklogItem.Query().
+		Where(backlogitem.ParentID(epicID), backlogitem.IsIntegrationChild(false)).
+		Order(ent.Asc(backlogitem.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list epic plan children: %w", err)
+	}
+	out := rows[:0]
+	for _, r := range rows {
+		if r.Status == string(domain.BacklogStatusArchived) {
+			passed, passErr := integrationChildPassed(ctx, b.client.BacklogStatusEvent, r)
+			if passErr != nil {
+				return nil, passErr
+			}
+			if !passed {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func itemsToData(rows []*ent.BacklogItem) []backlogdto.BacklogItemData {
+	out := make([]backlogdto.BacklogItemData, len(rows))
+	for i, r := range rows {
+		out[i] = BacklogItemToData(r)
+	}
+	return out
+}
+
+// InvalidateEpicPlan marks the epic's plan unvalidated and unapproved, so none of its children
+// dispatch until a planner run validates it again and the owner re-approves it.
+func (b *Backlog) InvalidateEpicPlan(ctx context.Context, epicID string) error {
+	id, err := uuid.Parse(epicID)
+	if err != nil {
+		return fmt.Errorf("parse epic id: %w", err)
+	}
+	if _, err := b.client.BacklogItem.Update().
+		Where(backlogitem.ID(id), backlogitem.ItemType(epicplan.ItemTypeEpic)).
+		SetPlanValidatedVersion(0).
+		SetPlanApproved(false).
+		ClearPlanApprovedAt().
+		Save(ctx); err != nil {
+		return fmt.Errorf("invalidate epic plan: %w", err)
+	}
+	return nil
+}
+
+// SetEpicPlanValidated records that plan_version version passed validation. ok is false when the
+// epic has since been re-planned.
+func (b *Backlog) SetEpicPlanValidated(ctx context.Context, epicID string, version int) (ok bool, err error) {
+	id, err := uuid.Parse(epicID)
+	if err != nil {
+		return false, fmt.Errorf("parse epic id: %w", err)
+	}
+	n, err := b.client.BacklogItem.Update().
+		Where(backlogitem.ID(id), backlogitem.PlanVersion(version)).
+		SetPlanValidatedVersion(version).
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("record validated plan: %w", err)
+	}
+	return n > 0, nil
+}
+
+// DetachIntegrationChild unlinks childID as the epic's integration child so a fresh one can be
+// created. It is a compare-and-swap: ok is false when the epic no longer points at childID.
+func (b *Backlog) DetachIntegrationChild(ctx context.Context, epicID, childID string) (ok bool, err error) {
+	id, err := uuid.Parse(epicID)
+	if err != nil {
+		return false, fmt.Errorf("parse epic id: %w", err)
+	}
+	child, err := uuid.Parse(childID)
+	if err != nil {
+		return false, fmt.Errorf("parse integration child id: %w", err)
+	}
+	n, err := b.client.BacklogItem.Update().
+		Where(backlogitem.ID(id), backlogitem.IntegrationChildID(child)).
+		ClearIntegrationChildID().
+		Save(ctx)
+	if err != nil {
+		return false, fmt.Errorf("detach integration child: %w", err)
+	}
+	return n > 0, nil
+}
+
+// CheckEpicDoneGate reports why the item cannot be marked done yet (nil when it can).
+func (b *Backlog) CheckEpicDoneGate(ctx context.Context, epicID string) error {
+	id, err := uuid.Parse(epicID)
+	if err != nil {
+		return fmt.Errorf("parse epic id: %w", err)
+	}
+	epic, err := b.client.BacklogItem.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("load epic: %w", err)
+	}
+	return b.integrationGate(ctx, epic)
+}
+
+// epicDoneGate fails closed: an epic closes only on a validated plan whose every child is done
+// and was a blocker of the integration child that passed.
+func (b *Backlog) epicDoneGate(ctx context.Context, epic *ent.BacklogItem) error {
+	pending := func(format string, args ...any) error {
+		return fmt.Errorf("%w: "+format, append([]any{backlogdto.ErrIntegrationCheckPending}, args...)...)
+	}
+	if epic.PlanValidatedVersion != epic.PlanVersion {
+		return pending("plan_version %d of epic %s has not been validated", epic.PlanVersion, epic.ID)
+	}
+	if epic.IntegrationChildID == nil {
+		return pending("epic %s has no integration child", epic.ID)
+	}
+	child, err := b.client.BacklogItem.Get(ctx, *epic.IntegrationChildID)
+	if ent.IsNotFound(err) {
+		return pending("the integration child of epic %s was deleted", epic.ID)
+	}
+	if err != nil {
+		return fmt.Errorf("check integration child of %s: %w", epic.ID, err)
+	}
+	passed, err := integrationChildPassed(ctx, b.client.BacklogStatusEvent, child)
+	if err != nil {
+		return fmt.Errorf("check integration child of %s: %w", epic.ID, err)
+	}
+	if !passed {
+		return pending("integration child %s is %s", child.ID, child.Status)
+	}
+	return b.epicChildrenCovered(ctx, epic.ID, child.ID, pending)
+}
+
+func (b *Backlog) epicChildrenCovered(ctx context.Context, epicID, integrationID uuid.UUID, pending func(string, ...any) error) error {
+	rows, err := b.epicPlanRows(ctx, epicID)
+	if err != nil {
+		return err
+	}
+	edges, err := b.client.BacklogItemDependency.Query().Where(backlogitemdependency.BlockedID(integrationID)).All(ctx)
+	if err != nil {
+		return fmt.Errorf("list integration child dependencies: %w", err)
+	}
+	covered := make(map[uuid.UUID]bool, len(edges))
+	for _, e := range edges {
+		covered[e.BlockerID] = true
+	}
+	for _, r := range rows {
+		if r.Status != string(domain.BacklogStatusDone) && r.Status != string(domain.BacklogStatusArchived) {
+			return pending("child %s is %s", r.ID, r.Status)
+		}
+		if !covered[r.ID] {
+			return pending("child %s was added after the integration check", r.ID)
+		}
+	}
+	return nil
 }
 
 // ListEpicActiveSiblings returns the epic's children whose work may still touch files
@@ -152,6 +317,8 @@ func (b *Backlog) RecordReplan(ctx context.Context, epicID string, expectedVersi
 		Where(backlogitem.ID(id), backlogitem.PlanVersion(expectedVersion)).
 		SetPlanVersion(expectedVersion + 1).
 		SetPlanLog(newLogJSON).
+		SetPlanApproved(false).
+		ClearPlanApprovedAt().
 		Save(ctx)
 	if err != nil {
 		return 0, false, fmt.Errorf("record re-plan: %w", err)

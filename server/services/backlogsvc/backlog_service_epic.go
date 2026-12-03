@@ -16,10 +16,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlogstore"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 )
 
-const integrationFixLabel = "integration-fix"
+const integrationFixLabel = epicplan.IntegrationFixLabel
 
 // IntegrationOutcome reports what OnIntegrationChildFailed did.
 type IntegrationOutcome struct {
@@ -27,6 +28,7 @@ type IntegrationOutcome struct {
 	AttributedTo      string  // sibling the failure was attributed to ("" = unattributed)
 	Confidence        float64 // overlap score of AttributedTo
 	GuidanceRequestID string  // set when the failure escalated to the epic's owner
+	Deferred          bool    // an epic is already re-planning around, or re-checking, this failure
 }
 
 // OnEpicPlanningComplete creates the epic's integration child once all siblingIDs exist. The
@@ -65,7 +67,7 @@ func (s *BacklogService) epicIntegrationEnabled() bool {
 	if s.epicIntegrationFlag != nil {
 		return s.epicIntegrationFlag()
 	}
-	return config.LoadConfig().GetFeatureFlagWithDefault(featureflags.EpicIntegrationChildFlagName, config.EpicIntegrationChildDefault)
+	return config.LoadConfig().GetFeatureFlag(featureflags.EpicIntegrationChildFlagName)
 }
 
 func (s *BacklogService) doneCommandTemplate(ctx context.Context, slug string) string {
@@ -93,7 +95,20 @@ func (s *BacklogService) handleIntegrationCheckFailure(ctx context.Context, chil
 		log.Warn("[EpicIntegration] failure hand-off failed; falling back to the normal rework path", "item", child.ID, "error", err)
 		return false
 	}
-	return out.FixChildID != "" || out.GuidanceRequestID != ""
+	return out.FixChildID != "" || out.GuidanceRequestID != "" || out.Deferred
+}
+
+// epicFailureAlreadyInHand reports that a repeated report of a failed check needs no new action:
+// the epic is being re-planned (or an owner answer is about to re-plan it), or the fix is done
+// and the check was just sent back to run again.
+func (s *BacklogService) epicFailureAlreadyInHand(ctx context.Context, epic *backlogdto.BacklogItemData) bool {
+	if epic.PlanValidatedVersion != epic.PlanVersion {
+		return true
+	}
+	if answers, err := s.epicFlow.UnconsumedAnswers(ctx, epic); err == nil && len(answers) > 0 {
+		return true
+	}
+	return s.epicFlow.RerunIntegrationAfterFix(ctx, epic)
 }
 
 // integrationFailingFiles lists the files the integration child's latest work session changed,
@@ -144,6 +159,9 @@ func (s *BacklogService) OnIntegrationChildFailed(ctx context.Context, integrati
 	// concurrent failure reports (duplicate verdict, retry) must not each create a fix child.
 	s.integrationFailMu.Lock()
 	defer s.integrationFailMu.Unlock()
+	if epic.ItemType == epicplan.ItemTypeEpic && s.epicFailureAlreadyInHand(ctx, epic) {
+		return &IntegrationOutcome{Deferred: true}, nil
+	}
 	siblingIDs, openFixID, err := s.integrationSiblingIDs(ctx, child.ID)
 	if err != nil {
 		return nil, err
@@ -215,7 +233,7 @@ func (s *BacklogService) createIntegrationFixChild(ctx context.Context, epic, ch
 	if err != nil {
 		return nil, err
 	}
-	fix, err := s.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+	data := backlogdto.BacklogItemData{
 		Title: "Fix integration failure from: " + sibling.Title,
 		Description: fmt.Sprintf("The end-to-end check of epic %q failed and was attributed to %q (files: %s). "+
 			"Fix the failure so the integration check can pass.", epic.Title, sibling.Title, quotedList(failingFiles)),
@@ -227,7 +245,14 @@ func (s *BacklogService) createIntegrationFixChild(ctx context.Context, epic, ch
 		SkipPlanning:       true,
 		AutoSpawnSession:   true,
 		Labels:             []string{integrationFixLabel},
-	})
+	}
+	isEpic := epic.ItemType == epicplan.ItemTypeEpic
+	if isEpic {
+		// Part of the epic's plan, so epic holds apply; never the planner pipeline.
+		data.ParentID, data.PipelineMode = epic.ID, ""
+		data.FileBoundaries = sibling.FileBoundaries
+	}
+	fix, err := s.storage.CreateBacklogItem(ctx, data)
 	if err != nil {
 		return nil, fmt.Errorf("create integration fix child: %w", err)
 	}
@@ -241,6 +266,11 @@ func (s *BacklogService) createIntegrationFixChild(ctx context.Context, epic, ch
 				log.Warn("[EpicIntegration] could not remove half-linked fix child", "fix", fix.ID, "error", delErr)
 			}
 			return nil, fmt.Errorf("link integration fix child: %w", err)
+		}
+	}
+	if isEpic {
+		if err := s.epicFlow.Promote(ctx, fix.ID); err != nil {
+			log.Warn("[EpicIntegration] could not promote fix child; the epic sweep retries", "fix", fix.ID, "error", err)
 		}
 	}
 	return fix, nil
@@ -258,15 +288,19 @@ func (s *BacklogService) escalateIntegrationFailure(ctx context.Context, epic, c
 		return "", fmt.Errorf("list pending guidance for epic: %w", err)
 	}
 	for _, p := range pending {
-		if strings.HasPrefix(p.QuestionText, "Integration check ") {
+		if strings.HasPrefix(strings.TrimPrefix(p.QuestionText, epicEscalationPrefix), "Integration check ") {
 			return p.ID, nil
 		}
+	}
+	prefix := ""
+	if epic.ItemType == epicplan.ItemTypeEpic {
+		prefix = epicEscalationPrefix // pauses the epic and routes the answer to its planner
 	}
 	row, err := s.storage.CreateGuidanceRequest(ctx, domain.CreateGuidanceRequestInput{
 		Scope:  domain.RequestScopeBacklogItem,
 		ItemID: &id,
-		QuestionText: fmt.Sprintf("Integration check %q failed (%s). Implicated files: %s. How should the epic proceed?",
-			child.Title, reason, quotedList(failingFiles)),
+		QuestionText: fmt.Sprintf("%sIntegration check %q failed (%s). Implicated files: %s. How should the epic proceed?",
+			prefix, child.Title, reason, quotedList(failingFiles)),
 		QuestionType: domain.QuestionTypeShortAnswer,
 	})
 	if err != nil {

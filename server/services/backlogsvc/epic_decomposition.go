@@ -2,14 +2,15 @@ package backlogsvc
 
 // Epic decomposition: an epic item is decomposed by a planner (triage-role) session into a DAG of
 // child items. This file holds the service rules around it: normalizing epic and child items at
-// creation, holding children back at dispatch (concurrency cap, file overlap, escalation pause),
-// validating the finished plan, re-planning, and escalating to the owner. The pure rules live in
-// session/epicplan.
+// creation, holding children back at dispatch, validating the finished plan, re-planning, and
+// escalating to the owner. The pure rules live in session/epicplan; the lifecycle outside the
+// planner (planner runs, promotion, close, recovery sweep) lives in backlogsvc/epicflow.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/epicflow"
 	"github.com/tstapler/stapler-squad/session/backlogstore"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -29,7 +31,7 @@ import (
 
 // epicEscalationPrefix starts every escalation question so a pending one is recognizable: it
 // pauses the epic's dispatch and coalesces repeated escalations.
-const epicEscalationPrefix = "[Epic escalation] "
+const epicEscalationPrefix = epicplan.EscalationPrefix
 
 // defaultEpicE2ECommand is the integration check used when the epic names no "e2e:" criterion.
 const defaultEpicE2ECommand = "verify every acceptance criterion of the epic end to end across all of its children"
@@ -54,6 +56,12 @@ func (s *BacklogService) NormalizeEpicItem(ctx context.Context, data *backlogdto
 	if data.ItemType != "" && data.ItemType != epicplan.ItemTypeEpic {
 		return fmt.Errorf("unknown item_type %q", data.ItemType)
 	}
+	if data.ItemType == "" && data.ParentID == "" && data.DiscoveredFromItemID == "" && data.ItemSubtype == "" {
+		return nil
+	}
+	if !s.epicItemsEnabled() {
+		return epicflow.ErrDisabled
+	}
 	if err := s.inheritParentFromDiscovery(ctx, data); err != nil {
 		return err
 	}
@@ -65,13 +73,12 @@ func (s *BacklogService) NormalizeEpicItem(ctx context.Context, data *backlogdto
 		data.PlanVersion = 1
 		data.ItemSubtype = ""
 		data.EpicConcurrencyCap = clampEpicCap(data.EpicConcurrencyCap)
+		// The owner approves an epic's plan by hand, and an epic is never worked directly.
+		data.AutoApprovePlan, data.SkipPlanning, data.AutoSpawnSession = false, false, false
 		return nil
 	}
 	if data.ParentID == "" {
-		if data.ItemSubtype != "" {
-			return errors.New("item_subtype requires parent_id")
-		}
-		return nil
+		return errors.New("item_subtype requires parent_id")
 	}
 	return s.normalizeEpicChild(ctx, data)
 }
@@ -88,12 +95,9 @@ func (s *BacklogService) inheritParentFromDiscovery(ctx context.Context, data *b
 	if data.DiscoveredFromItemID == "" {
 		return nil
 	}
-	source, err := s.storage.GetBacklogItem(ctx, data.DiscoveredFromItemID)
+	source, err := s.discoverySource(ctx, data.DiscoveredFromItemID)
 	if err != nil {
-		return fmt.Errorf("discovered_from_item_id %s: %w", data.DiscoveredFromItemID, err)
-	}
-	if source.ParentID == "" {
-		return fmt.Errorf("discovered_from_item_id %s is not an epic child", data.DiscoveredFromItemID)
+		return err
 	}
 	if data.ParentID == "" {
 		data.ParentID = source.ParentID
@@ -104,6 +108,18 @@ func (s *BacklogService) inheritParentFromDiscovery(ctx context.Context, data *b
 	return nil
 }
 
+// discoverySource loads the epic child a new item was discovered from.
+func (s *BacklogService) discoverySource(ctx context.Context, id string) (*backlogdto.BacklogItemData, error) {
+	source, err := s.storage.GetBacklogItem(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("discovered_from_item_id %s: %w", id, err)
+	}
+	if source.ParentID == "" {
+		return nil, fmt.Errorf("discovered_from_item_id %s is not an epic child", id)
+	}
+	return source, nil
+}
+
 func (s *BacklogService) normalizeEpicChild(ctx context.Context, data *backlogdto.BacklogItemData) error {
 	parent, err := s.storage.GetBacklogItem(ctx, data.ParentID)
 	if err != nil {
@@ -112,11 +128,17 @@ func (s *BacklogService) normalizeEpicChild(ctx context.Context, data *backlogdt
 	if parent.ItemType != epicplan.ItemTypeEpic {
 		return fmt.Errorf("parent_id %s: %w", data.ParentID, ErrNotEpic)
 	}
+	if st := domain.BacklogStatus(parent.Status); st == domain.BacklogStatusDone || st == domain.BacklogStatusArchived {
+		return fmt.Errorf("parent_id %s: the epic is %s", data.ParentID, st)
+	}
 	if err := epicplan.ValidateSubtype(data.ItemSubtype); err != nil {
 		return err
 	}
 	if data.ItemSubtype == epicplan.SubtypeIntegration {
 		return errors.New("integration children are created automatically after planning")
+	}
+	if criteria, err := data.AcceptanceCriteria.Parse(); err != nil || len(criteria) == 0 {
+		return errors.New("an epic child needs at least one acceptance criterion")
 	}
 	siblings, err := s.storage.Repo.ListEpicChildren(ctx, parent.ID)
 	if err != nil {
@@ -141,36 +163,68 @@ func (s *BacklogService) normalizeEpicChild(ctx context.Context, data *backlogdt
 func countPlanChildren(children []backlogdto.BacklogItemData) int {
 	n := 0
 	for _, c := range children {
-		if !c.IsIntegrationChild {
+		if !c.IsIntegrationChild && c.Status != string(domain.BacklogStatusArchived) {
 			n++
 		}
 	}
 	return n
 }
 
-// AfterEpicItemCreated runs the epic hooks once an item exists: a child that discovered new work
-// triggers a re-plan of its epic.
-func (s *BacklogService) AfterEpicItemCreated(ctx context.Context, created *backlogdto.BacklogItemData) {
-	if created == nil || created.DiscoveredFromItemID == "" || created.ParentID == "" {
-		return
+// CreateEpicChild normalizes and stores an epic child under the epic's lock, so concurrent
+// creations cannot pass the child limit together. Only the epic's planner reaches it.
+func (s *BacklogService) CreateEpicChild(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error) {
+	if data.ParentID == "" {
+		return nil, errors.New("parent_id is required")
 	}
-	reason := fmt.Sprintf("child %s discovered new work: %q", created.DiscoveredFromItemID, created.Title)
-	if err := s.TriggerReplan(ctx, created.ParentID, reason, []string{created.ID}); err != nil {
-		log.Warn("[Epic] re-plan after discovered_from failed", "epic", created.ParentID, "child", created.ID, "error", err)
+	mu := s.epicLock(data.ParentID)
+	mu.Lock()
+	defer mu.Unlock()
+	if err := s.NormalizeEpicItem(ctx, &data); err != nil {
+		return nil, err
 	}
+	data.Status = string(domain.BacklogStatusIdea) // only a validated plan promotes a child
+	return s.storage.CreateBacklogItem(ctx, data)
+}
+
+// ProposeDiscoveredWork records work an epic child's session found outside its scope. The item
+// is stored outside the epic (the planner alone adds children) and the epic is re-planned.
+func (s *BacklogService) ProposeDiscoveredWork(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error) {
+	if !s.epicItemsEnabled() {
+		return nil, epicflow.ErrDisabled
+	}
+	source, err := s.discoverySource(ctx, data.DiscoveredFromItemID)
+	if err != nil {
+		return nil, err
+	}
+	data.ItemType, data.ItemSubtype, data.ParentID, data.FileBoundaries = "", "", "", nil
+	data.RepoPath = source.RepoPath
+	data.Status = string(domain.BacklogStatusIdea)
+	created, err := s.storage.CreateBacklogItem(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	reason := fmt.Sprintf("child %s discovered new work, recorded as item %s outside the epic: %q", source.ID, created.ID, created.Title)
+	if err := s.TriggerReplan(ctx, source.ParentID, reason, []string{created.ID}); err != nil {
+		log.Warn("[Epic] re-plan after discovered_from failed", "epic", source.ParentID, "item", created.ID, "error", err)
+	}
+	return created, nil
 }
 
 // --- Dispatch holds ---
 
-// epicHold is why an epic child must wait this sweep.
+// epicHold is why an epic child must wait.
 type epicHold struct {
 	reason  domain.StuckReason
 	message string
 }
 
-// epicSweepEntry is what one dequeue sweep learned about an epic: the epic itself (nil when it
-// could not be loaded) and the epic-wide hold, so the escalation, planner and token-budget
-// lookups run once per epic rather than once per candidate child.
+func escalationHold(message string) *epicHold {
+	return &epicHold{domain.StuckReasonBlockedByEpicEscalation, message}
+}
+
+// epicSweepEntry is what one dequeue sweep learned about an epic: the epic itself (nil when the
+// item's parent is not an epic) and the epic-wide hold, so the epic-wide lookups run once per
+// epic rather than once per candidate child.
 type epicSweepEntry struct {
 	epic *backlogdto.BacklogItemData
 	hold *epicHold
@@ -179,8 +233,8 @@ type epicSweepEntry struct {
 // epicSweepCache memoizes epic lookups within one dequeue sweep.
 type epicSweepCache map[string]*epicSweepEntry
 
-// epicDispatchHold decides whether a dequeue candidate must wait on its epic. It returns nil when
-// the item is not an epic child or may dispatch.
+// epicDispatchHold decides whether an epic child must wait. It returns nil when the item is not
+// an epic child or may run. Anything it cannot verify holds the child.
 func (s *BacklogService) epicDispatchHold(ctx context.Context, item *backlogdto.BacklogItemData, cache epicSweepCache) *epicHold {
 	if item.ParentID == "" {
 		return nil
@@ -189,55 +243,74 @@ func (s *BacklogService) epicDispatchHold(ctx context.Context, item *backlogdto.
 	if !ok {
 		entry = &epicSweepEntry{}
 		cache[item.ParentID] = entry
-		loaded, err := s.storage.GetBacklogItem(ctx, item.ParentID)
-		if err != nil {
-			log.Warn("[Epic] cannot load epic for dispatch hold; dispatching without epic limits", "item", item.ID, "epic", item.ParentID, "error", err)
-		} else {
+		switch loaded, err := s.storage.GetBacklogItem(ctx, item.ParentID); {
+		case err != nil:
+			log.Warn("[Epic] cannot load epic; holding child", "item", item.ID, "epic", item.ParentID, "error", err)
+			entry.hold = escalationHold("could not load the epic")
+		case loaded.ItemType == epicplan.ItemTypeEpic:
 			entry.epic = loaded
 			entry.hold = s.epicWideHold(ctx, loaded)
 		}
 	}
-	if entry.epic == nil {
-		return nil
-	}
 	if entry.hold != nil {
 		return entry.hold
+	}
+	if entry.epic == nil {
+		return nil
 	}
 	return s.epicLimitHold(ctx, item, entry.epic)
 }
 
 // epicWideHold is the hold that applies to every child of the epic.
 func (s *BacklogService) epicWideHold(ctx context.Context, epic *backlogdto.BacklogItemData) *epicHold {
-	if s.epicEscalationPending(ctx, epic.ID) {
-		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic has an open escalation; answer it to resume dispatch"}
+	switch {
+	case !s.epicItemsEnabled():
+		return escalationHold("epic items are turned off (feature flag epic_items_enabled)")
+	case epic.Status != string(domain.BacklogStatusReady):
+		return escalationHold(fmt.Sprintf("the epic is %s; children run only while it is ready", epic.Status))
+	case epic.PlanValidatedVersion != epic.PlanVersion:
+		return escalationHold("the epic plan has not passed validation")
+	case !epic.PlanApproved:
+		return escalationHold("waiting for the owner to approve the epic plan")
 	}
-	if _, validating := s.epicValidating.Load(epic.ID); validating || s.IsTriageLive(epic.ID) {
-		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic planner is still decomposing the epic"}
+	if pending, err := s.pendingEscalation(ctx, epic.ID); err != nil || pending {
+		return escalationHold("the epic has an open escalation; answer it to resume dispatch")
+	}
+	if answers, err := s.epicFlow.UnconsumedAnswers(ctx, epic); err != nil || len(answers) > 0 {
+		return escalationHold("the owner's answer has not reached the planner yet")
 	}
 	if s.epicBudgetExceeded(ctx, epic) {
-		return &epicHold{domain.StuckReasonBlockedByEpicEscalation, "the epic exceeded its token budget"}
+		return escalationHold("the epic exceeded its token budget")
 	}
 	return nil
 }
 
+// epicLimitHold applies the concurrency cap and file overlap. An item already under way
+// (in_progress, review, pr_pending) being reopened is measured against running siblings only, so
+// two idle ones cannot hold each other forever.
 func (s *BacklogService) epicLimitHold(ctx context.Context, item, epic *backlogdto.BacklogItemData) *epicHold {
-	inProgress, err := s.storage.Repo.CountEpicChildrenInProgress(ctx, epic.ID)
-	if err != nil {
-		log.Warn("[Epic] cannot count in-progress children; holding child this sweep", "epic", epic.ID, "error", err)
-		return &epicHold{domain.StuckReasonBlockedByEpicCap, "could not verify the epic's concurrency cap"}
-	}
-	if cap := epicplan.CapOrDefault(epic.EpicConcurrencyCap); inProgress >= cap {
-		return &epicHold{domain.StuckReasonBlockedByEpicCap, fmt.Sprintf("the epic already has %d/%d children in progress", inProgress, cap)}
-	}
-	if len(item.FileBoundaries) == 0 {
-		return nil
-	}
 	siblings, err := s.storage.Repo.ListEpicActiveSiblings(ctx, epic.ID, item.ID)
 	if err != nil {
-		log.Warn("[Epic] cannot list active siblings; holding child this sweep", "epic", epic.ID, "error", err)
-		return &epicHold{domain.StuckReasonBlockedByFileOverlap, "could not verify file overlap with in-flight siblings"}
+		log.Warn("[Epic] cannot list active siblings; holding child", "epic", epic.ID, "error", err)
+		return &epicHold{domain.StuckReasonBlockedByEpicCap, "could not verify the epic's concurrency cap"}
 	}
+	reopen := slices.Contains([]domain.BacklogStatus{domain.BacklogStatusInProgress, domain.BacklogStatusReview, domain.BacklogStatusPRPending}, domain.BacklogStatus(item.Status))
+	running := 0
+	var contenders []backlogdto.BacklogItemData
 	for _, sib := range siblings {
+		st := domain.BacklogStatus(sib.Status)
+		if reopen && st != domain.BacklogStatusInProgress {
+			continue
+		}
+		if st != domain.BacklogStatusPRPending {
+			running++
+		}
+		contenders = append(contenders, sib)
+	}
+	if limit := epicplan.CapOrDefault(epic.EpicConcurrencyCap); running >= limit {
+		return &epicHold{domain.StuckReasonBlockedByEpicCap, fmt.Sprintf("the epic already has %d/%d children under way", running, limit)}
+	}
+	for _, sib := range contenders {
 		if hits := epicplan.OverlappingBoundaries(item.FileBoundaries, sib.FileBoundaries); len(hits) > 0 {
 			return &epicHold{domain.StuckReasonBlockedByFileOverlap, fmt.Sprintf("file boundaries overlap in-flight sibling %q: %s", sib.Title, quotedList(hits))}
 		}
@@ -245,9 +318,29 @@ func (s *BacklogService) epicLimitHold(ctx context.Context, item, epic *backlogd
 	return nil
 }
 
+// holdIfEpicChildMustWait records and returns why a single item may not start or reopen now.
+func (s *BacklogService) holdIfEpicChildMustWait(ctx context.Context, item *backlogdto.BacklogItemData) *epicHold {
+	hold := s.epicDispatchHold(ctx, item, epicSweepCache{})
+	if hold != nil {
+		s.holdEpicChild(ctx, item, hold)
+	}
+	return hold
+}
+
+// lockEpicSpawn serializes check-then-spawn across one epic's children; plain items need none.
+func (s *BacklogService) lockEpicSpawn(parentID string) (unlock func()) {
+	if parentID == "" {
+		return func() {}
+	}
+	mu, _ := s.epicSpawnLocks.LoadOrStore(parentID, new(sync.Mutex))
+	lock := mu.(*sync.Mutex)
+	lock.Lock()
+	return lock.Unlock
+}
+
 // holdEpicChild records the hold as a durable stuck row so the item detail view explains it.
 func (s *BacklogService) holdEpicChild(ctx context.Context, item *backlogdto.BacklogItemData, hold *epicHold) {
-	for _, other := range []domain.StuckReason{domain.StuckReasonBlockedByEpicCap, domain.StuckReasonBlockedByFileOverlap, domain.StuckReasonBlockedByEpicEscalation} {
+	for _, other := range epicHoldReasons {
 		if other != hold.reason {
 			if _, err := s.storage.ResolveStuck(ctx, item.ID, other); err != nil {
 				log.Warn("[Epic] ResolveStuck failed", "item", item.ID, "reason", other, "error", err)
@@ -259,11 +352,13 @@ func (s *BacklogService) holdEpicChild(ctx context.Context, item *backlogdto.Bac
 	}
 }
 
+var epicHoldReasons = []domain.StuckReason{
+	domain.StuckReasonBlockedByEpicCap, domain.StuckReasonBlockedByFileOverlap, domain.StuckReasonBlockedByEpicEscalation,
+}
+
 // clearEpicHolds resolves every epic hold row on an item that has just been dispatched.
 func (s *BacklogService) clearEpicHolds(ctx context.Context, itemID string) {
-	for _, reason := range []domain.StuckReason{
-		domain.StuckReasonBlockedByEpicCap, domain.StuckReasonBlockedByFileOverlap, domain.StuckReasonBlockedByEpicEscalation,
-	} {
+	for _, reason := range epicHoldReasons {
 		if _, err := s.storage.ResolveStuck(ctx, itemID, reason); err != nil {
 			log.Warn("[Epic] ResolveStuck failed", "item", itemID, "reason", reason, "error", err)
 		}
@@ -272,10 +367,10 @@ func (s *BacklogService) clearEpicHolds(ctx context.Context, itemID string) {
 
 // --- Plan completion ---
 
-// CompleteEpicPlanning runs when the planner session submits its result. It validates the
-// decomposition (contract and tracer-bullet first, no cycles) and creates the integration child.
-// A violation the planner can fix returns ErrEpicPlanInvalid; a dependency cycle also escalates
-// to the owner.
+// CompleteEpicPlanning checks the decomposition (contract and tracer-bullet first, no cycles) and
+// creates the integration child. It does not mark the plan validated: only a successful planner
+// run or the owner does (finalizeEpicPlan). A violation the planner can fix returns
+// ErrEpicPlanInvalid; a dependency cycle also escalates to the owner.
 func (s *BacklogService) CompleteEpicPlanning(ctx context.Context, epicID string) (*EpicPlanOutcome, error) {
 	epic, err := s.storage.GetBacklogItem(ctx, epicID)
 	if err != nil {
@@ -284,7 +379,7 @@ func (s *BacklogService) CompleteEpicPlanning(ctx context.Context, epicID string
 	if epic.ItemType != epicplan.ItemTypeEpic {
 		return nil, ErrNotEpic
 	}
-	children, err := s.storage.Repo.ListEpicChildren(ctx, epic.ID)
+	children, err := s.storage.Repo.ListEpicPlanChildren(ctx, epic.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -306,14 +401,11 @@ func (s *BacklogService) CompleteEpicPlanning(ctx context.Context, epicID string
 	return &EpicPlanOutcome{IntegrationChildID: integration.ID, ChildCount: len(siblingIDs)}, nil
 }
 
-// planChildren converts the epic's non-integration children into planner-visible nodes.
+// planChildren converts the epic's plan children into planner-visible nodes.
 func (s *BacklogService) planChildren(ctx context.Context, children []backlogdto.BacklogItemData) ([]epicplan.Child, []string, error) {
 	var out []epicplan.Child
 	var ids []string
 	for _, c := range children {
-		if c.IsIntegrationChild {
-			continue
-		}
 		blockedBy, _, err := s.storage.ListBacklogItemDependencies(ctx, c.ID)
 		if err != nil {
 			return nil, nil, fmt.Errorf("list dependencies of %s: %w", c.ID, err)
@@ -329,8 +421,11 @@ func (s *BacklogService) planChildren(ctx context.Context, children []backlogdto
 }
 
 // ensureEpicIntegrationChild creates the integration child once and, on a re-plan, makes it wait
-// on children added since.
+// on children added since. A check that already started before the re-plan is replaced.
 func (s *BacklogService) ensureEpicIntegrationChild(ctx context.Context, epic *backlogdto.BacklogItemData, siblingIDs []string) (*backlogdto.BacklogItemData, error) {
+	if err := s.epicFlow.SupersedeStaleIntegration(ctx, epic); err != nil {
+		return nil, err
+	}
 	cmd := backlogstore.ExtractE2ECommand(string(epic.AcceptanceCriteria), s.doneCommandTemplate(ctx, epic.PipelineMode))
 	if cmd == "" {
 		cmd = defaultEpicE2ECommand
@@ -354,23 +449,42 @@ func (s *BacklogService) ensureEpicIntegrationChild(ctx context.Context, epic *b
 // session. Re-plans of one epic are serialized; past epicplan.MaxPlanVersion it escalates to the
 // owner instead.
 func (s *BacklogService) TriggerReplan(ctx context.Context, epicID, reason string, changedChildren []string) error {
-	epic, err := s.recordEpicReplan(ctx, epicID, reason, changedChildren)
+	return s.replan(ctx, replanRequest{epicID: epicID, reason: reason, changed: changedChildren})
+}
+
+// replanForOwner re-plans on the owner's own answer, which may go past the automatic limit.
+func (s *BacklogService) replanForOwner(ctx context.Context, epicID, reason string) error {
+	return s.replan(ctx, replanRequest{epicID: epicID, reason: reason, byOwner: true})
+}
+
+type replanRequest struct {
+	epicID  string
+	reason  string
+	changed []string
+	byOwner bool
+}
+
+func (s *BacklogService) replan(ctx context.Context, req replanRequest) error {
+	epic, err := s.recordEpicReplan(ctx, req)
 	if err != nil || epic == nil {
 		return err
 	}
 	// Outside the epic lock: respawning a planner is slow, and RecordReplan's compare-and-swap
 	// already made this re-plan the single winner of its version.
-	return s.respawnEpicPlanner(ctx, epic)
+	return s.respawnEpicPlanner(ctx, epic.ID)
 }
 
 // recordEpicReplan books a re-plan under the epic lock. It returns the epic to respawn a planner
-// for, or nil when nothing needs respawning (finished epic, limit escalation, lost the race).
-func (s *BacklogService) recordEpicReplan(ctx context.Context, epicID, reason string, changedChildren []string) (*backlogdto.BacklogItemData, error) {
-	mu := s.epicLock(epicID)
+// for, or nil when nothing needs respawning (flag off, finished epic, limit escalation, lost race).
+func (s *BacklogService) recordEpicReplan(ctx context.Context, req replanRequest) (*backlogdto.BacklogItemData, error) {
+	if !s.epicItemsEnabled() {
+		return nil, nil //nolint:nilnil // nil epic means nothing to respawn: the feature is off
+	}
+	mu := s.epicLock(req.epicID)
 	mu.Lock()
 	defer mu.Unlock()
 
-	epic, err := s.storage.GetBacklogItem(ctx, epicID)
+	epic, err := s.storage.GetBacklogItem(ctx, req.epicID)
 	if err != nil {
 		return nil, fmt.Errorf("load epic: %w", err)
 	}
@@ -378,15 +492,15 @@ func (s *BacklogService) recordEpicReplan(ctx context.Context, epicID, reason st
 		return nil, ErrNotEpic
 	}
 	if st := domain.BacklogStatus(epic.Status); st == domain.BacklogStatusDone || st == domain.BacklogStatusArchived {
-		s.evictEpicLock(epicID)
+		s.evictEpicLock(req.epicID)
 		return nil, nil //nolint:nilnil // nil epic means nothing to respawn: a finished epic is not re-planned
 	}
-	if epic.PlanVersion >= epicplan.MaxPlanVersion {
-		s.escalateEpicLocked(ctx, epic, "re-plan limit", fmt.Sprintf("The plan has been revised %d times (latest trigger: %s). Continue, or stop and rethink the epic?", epic.PlanVersion, reason))
+	if epic.PlanVersion >= epicplan.MaxPlanVersion && !req.byOwner {
+		s.escalateEpicLocked(ctx, epic, "re-plan limit", fmt.Sprintf("The plan has been revised %d times (latest trigger: %s). Answer to allow one more revision, or archive the epic.", epic.PlanVersion, req.reason))
 		return nil, nil //nolint:nilnil // nil epic means nothing to respawn: the owner decides after the escalation
 	}
 	logJSON, err := epicplan.AppendLog(epic.PlanLog, epicplan.LogEntry{
-		Version: epic.PlanVersion + 1, Reason: reason, ChangedChildren: changedChildren, Timestamp: time.Now().UTC(),
+		Version: epic.PlanVersion + 1, Reason: req.reason, ChangedChildren: req.changed, Timestamp: time.Now().UTC(),
 	})
 	if err != nil {
 		return nil, err
@@ -412,13 +526,13 @@ func (s *BacklogService) epicLock(epicID string) *sync.Mutex {
 
 // respawnEpicPlanner starts a fresh planner session; the prompt carries the new plan_version and
 // the children's current state (epicPromptSuffix). TriggerTriage itself moves a ready epic back
-// to idea and refuses while a planner is already running, which is fine: that planner re-reads
-// the epic state on its next call.
-func (s *BacklogService) respawnEpicPlanner(ctx context.Context, epic *backlogdto.BacklogItemData) error {
+// to idea and refuses while a planner is already running, which is fine: that planner's finish
+// notices the newer plan_version.
+func (s *BacklogService) respawnEpicPlanner(ctx context.Context, epicID string) error {
 	if !s.HeadlessAvailable() {
 		return nil
 	}
-	_, err := s.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: epic.ID}))
+	_, err := s.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{ItemId: epicID}))
 	if err != nil && connect.CodeOf(err) != connect.CodeAlreadyExists {
 		return fmt.Errorf("respawn epic planner: %w", err)
 	}
@@ -430,7 +544,7 @@ func (s *BacklogService) respawnEpicPlanner(ctx context.Context, epic *backlogdt
 // maybeFlagNeedsSplit marks an epic child that has failed review epicplan.DefaultSplitThreshold
 // times and re-plans its epic around it. failedRounds is the number of failed review rounds so far.
 func (s *BacklogService) maybeFlagNeedsSplit(ctx context.Context, item *backlogdto.BacklogItemData, failedRounds int) {
-	if item.ParentID == "" || item.IsIntegrationChild || !epicplan.ShouldSplit(failedRounds, 0) {
+	if item.ParentID == "" || item.IsIntegrationChild || !s.epicItemsEnabled() || !epicplan.ShouldSplit(failedRounds, 0) {
 		return
 	}
 	changed, err := s.storage.Repo.SetNeedsSplit(ctx, item.ID, true)
@@ -449,22 +563,20 @@ func (s *BacklogService) maybeFlagNeedsSplit(ctx context.Context, item *backlogd
 
 // --- Escalation ---
 
-// epicEscalationPending reports whether the epic has an unanswered escalation.
-func (s *BacklogService) epicEscalationPending(ctx context.Context, epicID string) bool {
+// pendingEscalation reports whether the epic has an unanswered escalation. Callers hold the
+// epic's children back on an error.
+func (s *BacklogService) pendingEscalation(ctx context.Context, epicID string) (bool, error) {
 	id, err := uuid.Parse(epicID)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("parse epic id: %w", err)
 	}
 	pending, _, _, err := s.storage.ListPendingGuidanceRequests(ctx, domain.RequestScopeBacklogItem, id.String(), 0)
 	if err != nil {
-		return false
+		return false, fmt.Errorf("list pending escalations: %w", err)
 	}
-	for _, p := range pending {
-		if strings.HasPrefix(p.QuestionText, epicEscalationPrefix) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(pending, func(p *domain.GuidanceRequestData) bool {
+		return strings.HasPrefix(p.QuestionText, epicEscalationPrefix)
+	}), nil
 }
 
 // escalateEpic asks the epic's owner a question via GuidanceRequest on the epic; open escalations
@@ -520,32 +632,36 @@ func (s *BacklogService) escalateEpicDependencyCycle(ctx context.Context, edge b
 		return
 	}
 	epic, err := s.storage.GetBacklogItem(ctx, blocked.ParentID)
-	if err != nil {
+	if err != nil || !s.epicItemsEnabled() {
 		return
 	}
 	s.escalateEpic(ctx, epic, "dependency cycle", fmt.Sprintf("Making %q depend on %q would introduce a cycle. How should the dependencies be resolved?", blocked.Title, blocker.Title))
 }
 
 // OnChildCriteriaAmbiguous handles a child session reporting that it cannot tell what "done"
-// means. The first report re-plans the epic with the question (the one clarification); a second
-// report for the same child escalates to the owner.
-func (s *BacklogService) OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, detail string) {
-	if child == nil || child.ParentID == "" {
+// means. The first question re-plans the epic with it (the one clarification); a second,
+// different question from the same child escalates to the owner. A repeat of a question already
+// routed (the guidance store returns the same request) does nothing.
+func (s *BacklogService) OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, questionID, detail string) {
+	if child == nil || child.ParentID == "" || !s.epicItemsEnabled() {
 		return
 	}
 	epic, err := s.storage.GetBacklogItem(ctx, child.ParentID)
-	if err != nil {
+	if err != nil || epic.ItemType != epicplan.ItemTypeEpic {
 		return
 	}
 	detail = epicplan.SanitizeText(detail, 300)
 	marker := "criteria ambiguity in child " + child.ID
-	for _, e := range epicplan.ParseLog(epic.PlanLog) {
-		if strings.HasPrefix(e.Reason, marker) {
-			s.escalateEpic(ctx, epic, "criteria ambiguity", fmt.Sprintf("Child %q still cannot determine done after a clarification: %q. Please clarify.", child.Title, detail))
-			return
-		}
+	asked := "[q:" + questionID + "]"
+	entries := epicplan.ParseLog(epic.PlanLog)
+	if slices.ContainsFunc(entries, func(e epicplan.LogEntry) bool { return strings.Contains(e.Reason, asked) }) {
+		return
 	}
-	if err := s.TriggerReplan(ctx, epic.ID, fmt.Sprintf("%s: %s", marker, detail), []string{child.ID}); err != nil {
+	if slices.ContainsFunc(entries, func(e epicplan.LogEntry) bool { return strings.HasPrefix(e.Reason, marker) }) {
+		s.escalateEpic(ctx, epic, "criteria ambiguity", fmt.Sprintf("Child %q still cannot determine done after a clarification: %q. Please clarify.", child.Title, detail))
+		return
+	}
+	if err := s.TriggerReplan(ctx, epic.ID, fmt.Sprintf("%s %s: %s", marker, asked, detail), []string{child.ID}); err != nil {
 		log.Warn("[Epic] clarification re-plan failed", "epic", epic.ID, "error", err)
 	}
 }
@@ -567,13 +683,13 @@ func (s *BacklogService) epicBudgetExceeded(ctx context.Context, epic *backlogdt
 	if !epicplan.BudgetExceeded(used, epic.EpicBudgetTokens) {
 		return false
 	}
-	if s.epicEscalationPending(ctx, epic.ID) {
+	if pending, err := s.pendingEscalation(ctx, epic.ID); err != nil || pending {
 		return true
 	}
 	// Answering the escalation must be able to resume the epic: the budget is raised by half for the
 	// continuation (an owner who wants to stop archives the epic), so the next sweep does not re-ask.
 	raised := epic.EpicBudgetTokens + epic.EpicBudgetTokens/2
-	if s.escalateEpic(ctx, epic, "budget exceeded", fmt.Sprintf("The epic has consumed %d tokens (budget: %d, raised to %d for the continuation). Answer to continue, or archive the epic to stop.", used, epic.EpicBudgetTokens, raised)) == "" {
+	if s.escalateEpic(ctx, epic, epicplan.BudgetEscalationKind, fmt.Sprintf("The epic has consumed %d tokens (budget: %d, raised to %d for the continuation). Answer to continue, or archive the epic to stop.", used, epic.EpicBudgetTokens, raised)) == "" {
 		return true // no question reached the owner: keep the budget so the next sweep retries
 	}
 	if err := s.storage.Repo.SetEpicBudget(ctx, epic.ID, raised); err != nil {
@@ -626,19 +742,27 @@ func sumSessionTokens(store tokens.TokenStoreReader, convByTmux map[string]strin
 
 // --- Child completion ---
 
-// OnEpicChildDone re-evaluates the epic's siblings the moment a child reaches done instead of
-// waiting for the next sweep. An integration child that passed marks the epic ready to close.
+// OnEpicChildDone reacts the moment a child reaches done instead of waiting for the next sweep:
+// a finished fix re-runs the integration check, a passed check closes the epic, and siblings
+// that became unblocked are dispatched.
 func (s *BacklogService) OnEpicChildDone(ctx context.Context, child *backlogdto.BacklogItemData) {
-	if child == nil || child.ParentID == "" {
+	if child == nil || child.ParentID == "" || !s.epicItemsEnabled() {
+		return
+	}
+	epic, err := s.storage.GetBacklogItem(ctx, child.ParentID)
+	if err != nil || epic.ItemType != epicplan.ItemTypeEpic {
 		return
 	}
 	if child.IsIntegrationChild {
-		if err := s.storage.AppendProgressNote(ctx, child.ParentID, -1, "Integration check passed: every child is done and the epic can be closed.", ""); err != nil {
-			log.Warn("[Epic] could not note passed integration check", "epic", child.ParentID, "error", err)
+		if err := s.storage.AppendProgressNote(ctx, epic.ID, -1, "Integration check passed.", ""); err != nil {
+			log.Warn("[Epic] could not note passed integration check", "epic", epic.ID, "error", err)
 		}
-		return
 	}
+	if slices.Contains(child.Labels, epicplan.IntegrationFixLabel) {
+		s.epicFlow.RerunIntegrationAfterFix(ctx, epic)
+	}
+	s.epicFlow.Close(ctx, epic.ID)
 	if err := s.DequeueNextQueuedItems(ctx); err != nil {
-		log.Warn("[Epic] dequeue after child done failed", "epic", child.ParentID, "child", child.ID, "error", err)
+		log.Warn("[Epic] dequeue after child done failed", "epic", epic.ID, "child", child.ID, "error", err)
 	}
 }

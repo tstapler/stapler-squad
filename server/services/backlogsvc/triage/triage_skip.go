@@ -90,6 +90,9 @@ func NewItemTriageSkipReason(item *backlogdto.BacklogItemData) string {
 // UnchangedRetriageSkipReason returns why re-triaging is pointless ("" = run): the last
 // completed triage result was produced from input identical to the item's current content.
 func UnchangedRetriageSkipReason(item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) string {
+	if item.ItemType == epicplan.ItemTypeEpic && item.PlanValidatedVersion != item.PlanVersion {
+		return "" // a re-plan changes nothing in the item's text but still needs its planner run
+	}
 	prior, ok := findPriorTriageResult(sessions)
 	if !ok || prior.InputHash == "" || prior.InputHash != itemTriageInputHash(item) {
 		return ""

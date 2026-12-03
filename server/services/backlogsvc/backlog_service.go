@@ -30,6 +30,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/epicflow"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/reads"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/steer"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
@@ -229,13 +230,16 @@ type BacklogService struct {
 
 	// epicLocks serializes re-plans per epic (epic ID -> *sync.Mutex).
 	epicLocks sync.Map
-	// epicValidating holds an epic's children back from the moment its planner stops until the plan
-	// has been validated (epic ID -> struct{}).
-	epicValidating sync.Map
+	// epicSpawnLocks serializes the check-then-spawn of one epic's children (epic ID -> *sync.Mutex).
+	epicSpawnLocks sync.Map
+	// epicFlow drives epic lifecycles outside the planner.
+	epicFlow *epicflow.Flow
 	// epicSweepQueued coalesces the sweeps child-done events request.
 	epicSweepQueued atomic.Bool
 	// epicTokensFn replaces the token-store lookup behind an epic's token budget (tests only).
 	epicTokensFn func(ctx context.Context, epicID string) int64
+	// epicItemsFlag replaces the epic_items_enabled lookup (tests only).
+	epicItemsFlag func() bool
 	// tokenStore and pricing power per-session cost estimates surfaced in the UI.
 	tokenStore tokens.TokenStoreReader
 	pricing    *tokens.PricingTable
@@ -426,6 +430,7 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		BuildCostLookup:      s.buildCostLookup,
 		CheckWorkStageBudget: s.checkWorkStageBudget,
 	})
+	s.epicFlow = epicflow.New(storage, s.epicPorts())
 	s.TriageHandlers = triage.New(triage.Deps{
 		Storage:        storage,
 		Config:         cfg,
@@ -452,11 +457,8 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		NotifyTransitionFailed:        s.notifyTransitionFailed,
 		IsCodeShippedToMain:           s.isCodeShippedToMain,
 		EpicPromptSuffix:              s.epicPromptSuffix,
-		HoldEpicChildren: func(epicID string) func() {
-			s.epicValidating.Store(epicID, struct{}{})
-			return func() { s.epicValidating.Delete(epicID) }
-		},
-		AfterEpicPlannerRan: s.afterEpicPlannerRan,
+		BeginEpicPlanner:              s.epicFlow.BeginPlanner,
+		AfterEpicPlannerRan:           s.afterEpicPlannerRan,
 	})
 	return s
 }

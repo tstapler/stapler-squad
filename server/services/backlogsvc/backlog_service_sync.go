@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
 
@@ -57,6 +58,10 @@ func (s *BacklogService) AttachSessionToItem(
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
+	}
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("item %s is an epic: no session can be attached to it", item.ID))
 	}
 
 	if item.Status != string(domain.BacklogStatusIdea) &&
