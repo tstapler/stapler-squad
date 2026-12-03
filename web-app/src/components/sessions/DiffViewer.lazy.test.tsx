@@ -2,9 +2,16 @@
 import { render, screen, act, within } from "@testing-library/react";
 
 const ensureDiff = jest.fn();
-let mockDiff: { content: string; added: number; removed: number } | null = null;
+let mockDiff: { content: string; added: number; removed: number; contextLines?: number } | null = null;
 jest.mock("@/lib/contexts/SessionVcsContext", () => ({
-  useSessionVcsContext: () => ({ diff: mockDiff, diffLoading: mockDiff === null, refreshDiff: jest.fn(), ensureDiff }),
+  useSessionVcsContext: () => ({
+    diff: mockDiff,
+    diffLoading: mockDiff === null,
+    refreshDiff: jest.fn(),
+    ensureDiff,
+    diffContextLines: 13, // what is currently requested, which the content may lag behind
+    setDiffContextLines: jest.fn(),
+  }),
 }));
 jest.mock("./CIStatusBadge", () => ({ CIStatusBadge: () => null }));
 
@@ -29,6 +36,22 @@ describe("DiffViewer lazy diff", () => {
 
   it("DiffViewer_should_NotRequestDiff_When_NotMounted", () => {
     expect(ensureDiff).not.toHaveBeenCalled();
+  });
+
+  /** A 10-line file with line 3 changed, shown with `last` as its final line. */
+  const shortFile = (last: number) =>
+    [
+      "diff --git a/s.txt b/s.txt", "--- a/s.txt", "+++ b/s.txt", `@@ -1,${last} +1,${last} @@`, " 1", " 2", "-3", "+three",
+      ...Array.from({ length: last - 3 }, (_, i) => ` ${i + 4}`), "",
+    ].join("\n");
+
+  it.each([
+    ["the expanded content has arrived", shortFile(10), 13, 0],
+    ["the old content is still shown", shortFile(6), 0, 1],
+  ])("DiffViewer_should_judgeMoreBelowByTheContentsOwnContext_When %s", (_name, content, contextLines, buttons) => {
+    mockDiff = { content, added: 1, removed: 1, contextLines };
+    render(<DiffViewer />);
+    expect(screen.queryAllByTestId("diff-expand-below")).toHaveLength(buttons);
   });
 
   it("DiffViewer_should_renderFileBodiesOnlyWhenScrolledNearView", () => {

@@ -19,6 +19,8 @@ interface DiffPaneProps {
   loading?: boolean;
   onRefresh?: () => void;
   contextLines?: number;
+  /** The context request `content` answers, when known (see `SessionDiff.contextLines`). */
+  contentContextLines?: number;
   onContextLinesChange?: (contextLines: number) => void;
   header?: ReactNode;
   /** Namespaces the persisted "Viewed" checkmarks; without it they last only for this mount. */
@@ -39,6 +41,7 @@ export function DiffPane({
   loading,
   onRefresh,
   contextLines,
+  contentContextLines,
   onContextLinesChange,
   header,
   sessionKey,
@@ -104,6 +107,7 @@ export function DiffPane({
         highlighter={highlighter}
         languageForFile={detectLanguage}
         contextLines={contextLines}
+        contentContextLines={contentContextLines}
         onContextLinesChange={onContextLinesChange}
       />
     </div>

@@ -30,6 +30,8 @@ export interface RichDiffProps extends SharedDiffProps, DiffHighlightProps, Diff
   setPrefs: ReturnType<typeof useDiffPrefs>["set"];
   viewed: Set<string>;
   onToggleViewed: (path: string) => void;
+  /** The context request `content` answers; unlike `contextLines` it never runs ahead of the content. */
+  contentContextLines?: number;
 }
 
 /** Context lines added per expand click. */
@@ -39,7 +41,8 @@ const HUNK_ID = /^diff-hunk-(\d+)-\d+$/;
 export function RichDiff(p: RichDiffProps) {
   const { prefs, setPrefs, contextLines = CONTEXT_SERVER_DEFAULT, onContextLinesChange } = p;
   const diff = useMemo(() => parseDiff(p.content), [p.content]);
-  const context = useMemo(() => shownContext(diff), [diff]);
+  // Hunk edges understate the context in short files, where no edge runs the full length.
+  const context = useMemo(() => Math.max(shownContext(diff), p.contentContextLines ?? 0), [diff, p.contentContextLines]);
   const hunkIds = useMemo(() => buildHunkList(diff).map((r) => hunkDomId(r.fileIndex, r.hunkIndex)), [diff]);
   const activeHunkFile = p.activeHunkId ? Number(HUNK_ID.exec(p.activeHunkId)?.[1] ?? NaN) : NaN;
   const activeHunkNumber = p.activeHunkId ? hunkIds.indexOf(p.activeHunkId) + 1 || null : null;

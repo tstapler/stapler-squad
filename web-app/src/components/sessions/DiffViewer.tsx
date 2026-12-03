@@ -44,6 +44,7 @@ export function DiffViewer({ session }: DiffViewerProps) {
       loading={loading && !rawDiff}
       onRefresh={refreshDiff}
       contextLines={diffContextLines}
+      contentContextLines={rawDiff?.contextLines}
       onContextLinesChange={setDiffContextLines}
     />
   );
