@@ -51,6 +51,7 @@ go_test(
         "claim_advertisement_test.go",
         "cookie_test.go",
         "handlers_characterization_test.go",
+        "handlers_proxy_gate_test.go",
         "handlers_test.go",
         "host_advertisement_test.go",
         "listener_test.go",
@@ -61,6 +62,7 @@ go_test(
         "session_test.go",
         "status_test.go",
         "webauthn_proxy_origin_test.go",
+        "webauthn_proxy_policy_test.go",
         "webauthn_test.go",
     ],
     data = ["session.go"],  # keep: a clock-injection guard reads this source
@@ -71,6 +73,7 @@ go_test(
         "//session/hostclaim",
         "@com_github_go_webauthn_webauthn//protocol",
         "@com_github_go_webauthn_webauthn//protocol/webauthncbor",
+        "@com_github_go_webauthn_webauthn//webauthn",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
         "@io_opentelemetry_go_otel_sdk_metric//:metric",
