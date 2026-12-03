@@ -120,6 +120,47 @@ func WriteFiles(dir string, files []File) error {
 	return nil
 }
 
+// nonInteractive makes a stand-in agent fail fast for one-shot and probe invocations.
+const nonInteractive = `case " $* " in *" -p "*|*" --print "*|*" --help "*|*" --version "*) exit 1 ;; esac`
+
+// WriteAgentProgram writes dir/name, an interactive stand-in agent that prints idle, then
+// result once it reads a line (the prompt the server types). Echo is off so the typed prompt
+// does not overwrite the canned screen.
+func WriteAgentProgram(dir, name string, idle, result []byte) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	idleTxt, resultTxt := filepath.Join(dir, name+".idle.txt"), filepath.Join(dir, name+".result.txt")
+	for path, data := range map[string][]byte{idleTxt: idle, resultTxt: result} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			return err
+		}
+	}
+	body := fmt.Sprintf(`#!/bin/sh
+%s
+shown='%s'
+draw() { printf '\033[2J\033[%%d;1H' "$(stty size | cut -d' ' -f1)"; cat "$shown"; }
+trap draw WINCH
+stty -echo 2>/dev/null
+draw
+while :; do
+	read -r line || { sleep 1; continue; }
+	[ -n "$line" ] || continue
+	shown='%s'
+	draw
+done
+`, nonInteractive, idleTxt, resultTxt)
+	// #nosec G306 -- the script must be executable to be used as a session program.
+	return os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700)
+}
+
+// WriteClaudeStandIn writes dir/claude, which runs the named agent in dir.
+func WriteClaudeStandIn(dir, agent string) error {
+	body := fmt.Sprintf("#!/bin/sh\n%s\nexec '%s'\n", nonInteractive, filepath.Join(dir, agent))
+	// #nosec G306 -- the script must be executable to stand in for the CLI.
+	return os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o700)
+}
+
 // WriteBrowserProgram is WriteTerminalProgram for a session that also shows page
 // in a headless browser. The server puts a wrapper for these binary names on the
 // session's PATH, which is how its Browser tab finds the page.

@@ -7,6 +7,7 @@ package scenario
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -88,6 +89,8 @@ func builders() []builder {
 		{"fanout", fanoutBundle},
 		{"files", filesBundle},
 		{"history", historyBundle},
+		{"omnibar", omnibarBundle},
+		{"reusable", reusableBundle},
 	}
 }
 
@@ -175,6 +178,9 @@ func (c *Composite) SeedFiles(dir string, ref time.Time) error {
 		return err
 	}
 	if err := writeTranscripts(dir, b.Transcripts); err != nil {
+		return err
+	}
+	if err := writeAgents(filepath.Join(dir, agentBinDir), b.Agents); err != nil {
 		return err
 	}
 	if len(b.Sessions) == 0 {

@@ -114,10 +114,16 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 			return err
 		}
 	}
+	var home string
 	steps := []func() error{
 		func() error { return c.seedHome(ctx, cl, b.HomeFiles) },
+		func() (err error) {
+			home, err = c.seedHomeRepos(ctx, cl, b.HomeRepos)
+			return err
+		},
+		func() error { return seedAliases(ctx, cl, b.Programs, b.Aliases) },
 		func() error { return c.seedBacklog(ctx, cl, b.Backlog) },
-		func() error { return c.seedAutomation(ctx, cl, b) },
+		func() error { return c.seedAutomation(ctx, cl, b, home) },
 		func() error { return c.seedTerminals(ctx, cl, b.Terminals) },
 		// Hooks and notifications name sessions, so they follow them.
 		func() error { return seedHooks(ctx, cl, b.HookRequests) },
@@ -134,14 +140,10 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 // homeProbe is written through the server to learn where its ~/.claude is.
 const homeProbe = "demo-probe.md"
 
-// seedHome writes files into the server's ~/.claude. It refuses to touch the
-// seeding user's own directory or one that already has a history.
-func (c *Composite) seedHome(ctx context.Context, cl Client, files []HomeFile) error {
-	if len(files) == 0 {
-		return nil
-	}
+// serverClaudeDir asks the server where its ~/.claude is and refuses the seeding user's own.
+func (c *Composite) serverClaudeDir(ctx context.Context, cl Client) (string, error) {
 	if c.deps.OwnHome == "" {
-		return fmt.Errorf("seeding ~/.claude needs Deps.OwnHome to protect it")
+		return "", fmt.Errorf("seeding ~/.claude needs Deps.OwnHome to protect it")
 	}
 	var out struct {
 		Config struct {
@@ -150,17 +152,67 @@ func (c *Composite) seedHome(ctx context.Context, cl Client, files []HomeFile) e
 	}
 	req := map[string]any{"filename": homeProbe, "content": "demo seed probe\n"}
 	if err := cl.Call(ctx, "SessionService", "UpdateClaudeConfig", req, &out); err != nil {
-		return err
+		return "", err
 	}
 	if filepath.Base(out.Config.Path) != homeProbe {
-		return fmt.Errorf("unexpected probe path %q", out.Config.Path)
+		return "", fmt.Errorf("unexpected probe path %q", out.Config.Path)
 	}
 	claudeDir := filepath.Dir(out.Config.Path)
 	if err := os.Remove(out.Config.Path); err != nil {
-		return fmt.Errorf("the server must run on this host: %w", err)
+		return "", fmt.Errorf("the server must run on this host: %w", err)
 	}
 	if sameDir(claudeDir, filepath.Join(c.deps.OwnHome, ".claude")) {
-		return fmt.Errorf("refusing to seed %s: it is your own ~/.claude; start the server with a scratch HOME", claudeDir)
+		return "", fmt.Errorf("refusing to seed %s: it is your own ~/.claude; start the server with a scratch HOME", claudeDir)
+	}
+	return claudeDir, nil
+}
+
+// seedHomeRepos builds fixture repos below the server's HOME and returns that directory.
+func (c *Composite) seedHomeRepos(ctx context.Context, cl Client, repos []HomeRepo) (string, error) {
+	if len(repos) == 0 {
+		return "", nil
+	}
+	claudeDir, err := c.serverClaudeDir(ctx, cl)
+	if err != nil {
+		return "", err
+	}
+	home := filepath.Dir(claudeDir)
+	for _, r := range repos {
+		if err := initFixtureRepo(filepath.Join(home, filepath.FromSlash(r.Dir)), r.Repo); err != nil {
+			return "", fmt.Errorf("home repo %s: %w", r.Dir, err)
+		}
+	}
+	return home, nil
+}
+
+// seedAliases saves the custom programs, then the aliases that may name them.
+func seedAliases(ctx context.Context, cl Client, programs []Program, aliases []Alias) error {
+	for _, p := range programs {
+		req := map[string]any{"program": map[string]any{"id": p.ID, "label": p.Label, "command": p.Command, "description": p.Description}}
+		if err := cl.Call(ctx, "SessionService", "UpsertProgramConfig", req, nil); err != nil {
+			return err
+		}
+	}
+	for _, a := range aliases {
+		req := map[string]any{"alias": map[string]any{
+			"name": a.Name, "group": a.Group, "description": a.Description, "path": a.Path, "program": a.Program, "tags": a.Tags,
+		}}
+		if err := cl.Call(ctx, "SessionService", "UpsertAlias", req, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// seedHome writes files into the server's ~/.claude. It refuses to touch the
+// seeding user's own directory or one that already has a history.
+func (c *Composite) seedHome(ctx context.Context, cl Client, files []HomeFile) error {
+	if len(files) == 0 {
+		return nil
+	}
+	claudeDir, err := c.serverClaudeDir(ctx, cl)
+	if err != nil {
+		return err
 	}
 	if _, err := os.Stat(filepath.Join(claudeDir, "history.jsonl")); err == nil {
 		return fmt.Errorf("refusing to seed %s: it already has a history.jsonl", claudeDir)
@@ -238,7 +290,7 @@ func (c *Composite) seedBacklog(ctx context.Context, cl Client, items []BacklogI
 	return c.deps.Backdate(ctx, history)
 }
 
-func (c *Composite) seedAutomation(ctx context.Context, cl Client, b Bundle) error {
+func (c *Composite) seedAutomation(ctx context.Context, cl Client, b Bundle, home string) error {
 	for _, r := range b.TaggingRules {
 		req := map[string]any{"rule": map[string]any{
 			"id": r.ID, "name": r.Name, "pathPattern": r.PathPattern, "outputTag": r.OutputTag,
@@ -257,8 +309,19 @@ func (c *Composite) seedAutomation(ctx context.Context, cl Client, b Bundle) err
 		return fmt.Errorf("workflow directory: %w", err)
 	}
 	for _, w := range b.Workflows {
+		target := dir
+		if w.HomeDir != "" {
+			if home == "" {
+				return fmt.Errorf("workflow %s: HomeDir needs a HomeRepo", w.Slug)
+			}
+			target = filepath.Join(home, filepath.FromSlash(w.HomeDir))
+		}
 		req := map[string]any{"slug": w.Slug, "name": w.Name, "description": w.Description, "command": w.Command,
-			"targetDirectory": dir, "cronExpression": w.Cron, "cronEnabled": w.Cron != ""}
+			"inputTemplate": w.InputTemplate, "agentType": w.Program,
+			"targetDirectory": target, "cronExpression": w.Cron, "cronEnabled": w.Cron != ""}
+		if w.KeepSessions > 0 {
+			req["keepSessions"] = w.KeepSessions
+		}
 		if err := cl.Call(ctx, "SessionService", "CreateWorkflow", req, nil); err != nil {
 			return err
 		}

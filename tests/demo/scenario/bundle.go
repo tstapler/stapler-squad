@@ -57,6 +57,35 @@ type TaggingRule struct {
 // Workflow is seeded through CreateWorkflow; a non-empty Cron makes it a scheduled trigger.
 type Workflow struct {
 	Slug, Name, Description, Command, Cron string
+	// InputTemplate is appended to Command at run time, with {{input}} replaced.
+	InputTemplate string
+	// Program is the agent a run starts; empty means the server default.
+	Program string
+	// HomeDir is a HomeRepo directory the run starts in; empty means the checkout fixture repo.
+	HomeDir      string
+	KeepSessions int
+}
+
+// Alias is seeded through UpsertAlias; Path may start with "~/" (the server's HOME).
+type Alias struct {
+	Name, Group, Description, Path, Program string
+	Tags                                    []string
+}
+
+// Program is a custom program definition seeded through UpsertProgramConfig.
+type Program struct {
+	ID, Label, Command, Description string
+}
+
+// HomeRepo is a fixture repo built below the server's HOME, so the UI can name it "~/Dir".
+type HomeRepo struct {
+	Dir, Repo string
+}
+
+// Agent is a canned program written to <data dir>/bin, which the record script puts first on
+// the server's PATH. It prints the Idle transcript until it reads a line (the prompt), then Result.
+type Agent struct {
+	Name, Idle, Result string
 }
 
 // Terminal is a session whose program prints a canned transcript, created over
@@ -121,6 +150,10 @@ type Bundle struct {
 	Notifications []Notification
 	TaggingRules  []TaggingRule
 	Workflows     []Workflow
+	Aliases       []Alias
+	Programs      []Program
+	HomeRepos     []HomeRepo
+	Agents        []Agent
 	HookRequests  []HookRequest
 	HomeFiles     []HomeFile
 	Routes        []RouteFixture
@@ -136,6 +169,10 @@ func (b *Bundle) append(o Bundle) {
 	b.Notifications = append(b.Notifications, o.Notifications...)
 	b.TaggingRules = append(b.TaggingRules, o.TaggingRules...)
 	b.Workflows = append(b.Workflows, o.Workflows...)
+	b.Aliases = append(b.Aliases, o.Aliases...)
+	b.Programs = append(b.Programs, o.Programs...)
+	b.HomeRepos = append(b.HomeRepos, o.HomeRepos...)
+	b.Agents = append(b.Agents, o.Agents...)
 	b.HookRequests = append(b.HookRequests, o.HookRequests...)
 	b.HomeFiles = append(b.HomeFiles, o.HomeFiles...)
 	b.Routes = append(b.Routes, o.Routes...)
@@ -169,6 +206,18 @@ func (b Bundle) keys() []string {
 	}
 	for _, w := range b.Workflows {
 		add("workflow", w.Slug)
+	}
+	for _, a := range b.Aliases {
+		add("alias", a.Name)
+	}
+	for _, p := range b.Programs {
+		add("program", p.ID)
+	}
+	for _, r := range b.HomeRepos {
+		add("home-repo", r.Dir)
+	}
+	for _, a := range b.Agents {
+		add("agent", a.Name)
 	}
 	for _, h := range b.HookRequests {
 		add("hook", h.ID)

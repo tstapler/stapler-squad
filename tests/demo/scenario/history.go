@@ -8,19 +8,29 @@ import (
 	"time"
 )
 
+const (
+	modelSonnet = "claude-sonnet-4-6"
+	modelOpus   = "claude-opus-4-8"
+	modelHaiku  = "claude-haiku-4-5"
+)
+
 type conversation struct {
 	project, prompt, reply string
 	age                    time.Duration
+	model                  string
 }
 
 func conversations() []conversation {
+	const day = 24 * time.Hour
 	return []conversation{
-		{"checkout-service", "Fix the flaky checkout test", "I pinned the clock and removed a real sleep; the test passed 50 runs in a row.", 3 * time.Hour},
-		{"search-service", "Rebuild the stale search index", "The index job now records its high-water mark, so a restart resumes where it stopped.", 9 * time.Hour},
-		{"order-service", "Add pagination to order history", "The endpoint returns 50 orders per page with an opaque cursor.", 26 * time.Hour},
-		{"infra-modules", "Tune the autoscaling thresholds", "I raised the target CPU to 65 percent and added a scale-down delay.", 50 * time.Hour},
-		{"storefront", "Add a dark mode toggle", "The toggle follows the system setting until the shopper overrides it.", 74 * time.Hour},
-		{"checkout-service", "Explain the retry backoff", "Retries double from 200 ms and stop after five attempts.", 98 * time.Hour},
+		{"checkout-service", "Fix the flaky checkout test", "I pinned the clock and removed a real sleep; the test passed 50 runs in a row.", 3 * time.Hour, modelSonnet},
+		{"search-service", "Rebuild the stale search index", "The index job now records its high-water mark, so a restart resumes where it stopped.", 9 * time.Hour, modelOpus},
+		{"order-service", "Add pagination to order history", "The endpoint returns 50 orders per page with an opaque cursor.", 26 * time.Hour, modelSonnet},
+		{"infra-modules", "Tune the autoscaling thresholds", "I raised the target CPU to 65 percent and added a scale-down delay.", 50 * time.Hour, modelOpus},
+		{"storefront", "Add a dark mode toggle", "The toggle follows the system setting until the shopper overrides it.", 74 * time.Hour, modelHaiku},
+		{"checkout-service", "Explain the retry backoff", "Retries double from 200 ms and stop after five attempts.", 98 * time.Hour, modelHaiku},
+		{"search-service", "Plan the search ranking rewrite", "I wrote the plan in three steps, starting with a golden set of queries.", 40 * day, modelOpus},
+		{"order-service", "Rename the order status column", "The migration adds the new column, backfills it and drops the old one later.", 55 * day, modelSonnet},
 	}
 }
 
@@ -40,7 +50,7 @@ func historyBundle(ref time.Time) Bundle {
 		for j, m := range []struct{ role, text string }{{"user", c.prompt}, {"assistant", c.reply}} {
 			msg := map[string]any{"role": m.role, "content": []map[string]any{{"type": "text", "text": m.text}}}
 			if m.role == "assistant" {
-				msg["model"] = "claude-sonnet-4-6"
+				msg["model"] = c.model
 			}
 			_ = te.Encode(map[string]any{
 				"type": m.role, "sessionId": id, "uuid": fmt.Sprintf("%s-%d", id, j), "cwd": project,

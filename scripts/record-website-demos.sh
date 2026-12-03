@@ -41,7 +41,7 @@ READY_TIMEOUT_S=300   # hostname detection alone can take minutes on a corporate
 
 ONLY=""
 SCENARIOS="default"
-ALL_SCENARIOS="default,dashboard,approvals,backlog,insights,notifications,automation,fanout,files,history"
+ALL_SCENARIOS="default,dashboard,approvals,backlog,insights,notifications,automation,fanout,files,history,omnibar,reusable"
 SMOKE_SCENES="dashboard-lifecycle"
 
 while [[ $# -gt 0 ]]; do
@@ -90,11 +90,12 @@ if [[ -z "${TEST_SERVER_URL:-}" ]]; then
   [[ -x "$BIN" ]] || { echo "❌  $BIN not found; build it first (make build)" >&2; exit 1; }
   # Session rows print the work dir under DEMO_DIR; a bare `mktemp -d` name (/tmp/tmp.XXXX) is what termcheck's leak scan flags.
   DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ssq-demo-XXXXXX")"
-  SERVER_HOME="$(mktemp -d)"
+  SERVER_HOME="$(mktemp -d "${TMPDIR:-/tmp}/ssq-home-XXXXXX")"
   (cd "$REPO_ROOT" && "${SEED[@]}" --scenario "$SCENARIOS" --ref "$DEMO_REF_TIME" "$DEMO_DIR")
   PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
   # Private tmux socket so this never touches a developer's live sessions.
-  HOME="$SERVER_HOME" PORT="$PORT" STAPLER_SQUAD_TMUX_SOCKET="$TMUX_SOCKET" STAPLER_SQUAD_USE_CONTROL_MODE=false \
+  # The omnibar and reusable scenarios write canned agents, including a "claude", into $DEMO_DIR/bin.
+  PATH="$DEMO_DIR/bin:$PATH" HOME="$SERVER_HOME" PORT="$PORT" STAPLER_SQUAD_TMUX_SOCKET="$TMUX_SOCKET" STAPLER_SQUAD_USE_CONTROL_MODE=false \
     "$BIN" --test-mode --test-dir "$DEMO_DIR" --tmux-keep-server >"$DEMO_DIR/server.log" 2>&1 &
   SERVER_PID=$!
   export TEST_SERVER_URL="http://localhost:$PORT"

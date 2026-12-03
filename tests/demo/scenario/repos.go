@@ -7,6 +7,9 @@ const (
 	repoCheckout   = "checkout-service"
 	repoPricing    = "pricing-service"
 	repoStorefront = "storefront"
+	repoInfra      = "infra-modules"
+	repoSearch     = "search-service"
+	repoWiki       = "wiki"
 )
 
 func fixtureRepos() map[string][]fixtures.File {
@@ -19,6 +22,9 @@ func fixtureRepos() map[string][]fixtures.File {
 		repoPricing: {ignore, {Path: "pricing/cache.go", Content: pricingCacheBefore}},
 		repoStorefront: {ignore,
 			{Path: "README.md", Content: "# Storefront\n\nA fictional shop front used in the tours.\n"}},
+		repoInfra:  {ignore, {Path: "README.md", Content: "# Infra modules\n\nFictional deployment modules.\n"}},
+		repoSearch: {ignore, {Path: "README.md", Content: "# Search service\n\nA fictional product search.\n"}},
+		repoWiki:   {ignore, {Path: "topics/index.md", Content: "# Topics\n\nA fictional notes wiki.\n"}},
 	}
 }
 
