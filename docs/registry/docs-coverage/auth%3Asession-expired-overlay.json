@@ -1,5 +1,5 @@
 {
   "id": "auth:session-expired-overlay",
   "help": "signing-in#session-expired-overlay",
-  "website": "help/signing-in#session-expired-overlay"
+  "website": "guides/signing-in#session-expired-overlay"
 }
