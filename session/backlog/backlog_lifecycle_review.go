@@ -570,6 +570,11 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 			}
 		}
 
+		if v := latest.Edges.ReviewVerdict; v != nil && domain.ReviewOutcome(v.OverallOutcome) == domain.ReviewVerdictPass &&
+			l.shipHeld(ctx, er, &itemData, v.CreatedAt) {
+			continue
+		}
+
 		if latest.Edges.ReviewVerdict != nil {
 			log.WarningLog().Printf("[BacklogLifecycle] item %s: review session %s has an unprocessed %s verdict — applying it now",
 				item.ID, latest.SessionUUID, latest.Edges.ReviewVerdict.OverallOutcome)

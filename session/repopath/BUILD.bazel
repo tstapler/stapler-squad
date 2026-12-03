@@ -5,6 +5,7 @@ go_library(
     name = "repopath",
     srcs = [
         "github_metadata.go",
+        "pr_url_repo.go",
         "repo_path.go",
         "session_path.go",
         "worktree_enricher.go",
@@ -23,6 +24,7 @@ go_library(
         "//session/scanqueue",
         "//telemetry",
         "@com_github_go_git_go_git_v5//plumbing",
+        "@com_github_kevinburke_ssh_config//:ssh_config",
         "@io_opentelemetry_go_otel//attribute",
         "@io_opentelemetry_go_otel_metric//:metric",
         "@org_golang_x_sync//singleflight",
@@ -40,6 +42,7 @@ go_test(
     srcs = [
         "github_metadata_test.go",
         "main_test.go",
+        "pr_url_repo_test.go",
         "repo_path_test.go",
         "worktree_enricher_internal_test.go",
     ],
@@ -51,6 +54,7 @@ go_test(
         "//session/gitwiring",
         "//session/internal/sessiontest",
         "@com_github_go_git_go_git_v5//:go-git",
+        "@com_github_go_git_go_git_v5//config",
         "@com_github_go_git_go_git_v5//plumbing/object",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

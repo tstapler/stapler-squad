@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/ent/triggerfireevent"
@@ -335,20 +336,36 @@ type fakePRFixEventRouter struct {
 	mu    sync.Mutex
 	calls []struct {
 		repoFullName string
+		host         string
 		prNumber     int
 	}
 	matched bool
 	err     error
 }
 
-func (f *fakePRFixEventRouter) TriggerPRFixForEvent(_ context.Context, repoFullName string, prNumber int) (bool, error) {
+func (f *fakePRFixEventRouter) TriggerPRFixForEvent(_ context.Context, repo github.RepoRef, prNumber int) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, struct {
 		repoFullName string
+		host         string
 		prNumber     int
-	}{repoFullName, prNumber})
+	}{repo.String(), repo.Host(), prNumber})
 	return f.matched, f.err
+}
+
+// The router must be told which host a delivery came from.
+func TestEventRepoRef(t *testing.T) {
+	t.Parallel()
+	for htmlURL, want := range map[string]string{
+		"":                            "github.com/o/r#1",
+		"https://github.com/o/r":      "github.com/o/r#1",
+		"https://ghe.example.com/o/r": "ghe.example.com/o/r#1",
+	} {
+		payload := map[string]interface{}{"repository": map[string]interface{}{"html_url": htmlURL}}
+		assert.Equal(t, github.LinkKey(want), eventRepoRef(payload, "O/R").PRKey(1), htmlURL)
+	}
+	assert.False(t, eventRepoRef(nil, "not-a-full-name").IsValid())
 }
 
 func (f *fakePRFixEventRouter) callCount() int {
@@ -481,6 +498,28 @@ func TestHandlePRFixEvent_should_CallRouterAndPersistFiredSuccess_When_DeliveryA
 	assert.Equal(t, "tstapler/stapler-squad", router.calls[0].repoFullName)
 	assert.Equal(t, 189, router.calls[0].prNumber)
 	requirePersistedOutcome(t, infra, bodyDeliveryKey(body), "fired_success")
+}
+
+func TestHandlePRFixEvent_should_RouteTheDeliveryHost_When_PayloadNamesOne(t *testing.T) {
+	infra := svctest.NewWebhookTestInfra(t)
+	infra.Cfg.FeatureFlags["pr_event_webhooks"] = true
+	newGitHubPushWorkflow(t, infra, "gh-host", "s3cr3t", "tstapler/stapler-squad", "main", "x")
+	router := &fakePRFixEventRouter{matched: true}
+	h := NewGitHubWebhookHandler(infra.WorkflowRepo, infra.Scheduler, infra.FireEvents, infra.Cfg, router, nil)
+
+	body := jsonBody(t, map[string]interface{}{
+		"action": "completed",
+		"check_run": map[string]interface{}{
+			"conclusion":    "failure",
+			"pull_requests": []interface{}{map[string]interface{}{"number": float64(189)}},
+		},
+		"repository": map[string]interface{}{"full_name": "tstapler/stapler-squad", "html_url": "https://ghe.example.com/tstapler/stapler-squad"},
+	})
+	rec := doPRFixEventRequest(t, h, "check_run", body, "delivery-host", sign("s3cr3t", body))
+
+	assert.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, 1, router.callCount())
+	assert.Equal(t, "ghe.example.com", router.calls[0].host)
 }
 
 // TestHandlePRFixEvent_should_CallInvalidateForEventOncePerPRNumber_When_CheckRunEventReceived

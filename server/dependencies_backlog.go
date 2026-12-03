@@ -350,6 +350,7 @@ func wireBacklogLifecycle(svc *ServiceDeps, cfg *config.Config, backlogLifecycle
 	backlogCtrl, quotaGate := control.ctrl, control.quotaGate
 	backlogLifecycleListener.SetAutoReopener(backlogSvc)
 	backlogLifecycleListener.SetPRFixSpawner(backlogSvc)
+	backlogSvc.SetPRVerifier(backlogLifecycleListener)
 	backlogLifecycleListener.SetReviewRespawner(backlogSvc)
 	backlogSvc.SetReviewSpawnGuard(backlogLifecycleListener.ReviewSpawnGuard())
 	// Wires reconcileCustomGateChecks' scan for overdue custom-check
