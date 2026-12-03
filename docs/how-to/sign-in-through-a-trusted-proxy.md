@@ -84,12 +84,12 @@ Set the flag in that workspace's `~/.stapler-squad/config.json`, then restart st
 
 1. Sign in with the command. Open **Account**.
 2. Choose "Add a passkey for `<proxy-host>`" and confirm. The dialog states that the passkey works only at that address, lasts as long as you keep it, and can be removed from the page.
-3. Approve the browser prompt. The list shows the passkey with its address. A passkey added before this feature shows "Older passkey (address not recorded)".
+3. Approve the browser prompt. The list shows the passkey with its address. The list holds only passkeys for the address you are on, so passkeys added at other addresses, and passkeys from before this feature, do not appear here. The add button only appears when you are signed in at a trusted proxy address; on `localhost` or a LAN address it is hidden.
 4. Next time, choose "Sign in with passkey" on the login page. A passkey session lasts 12 hours, the same as a command session, and the chip reads "Passkey".
 
-Your device asks for a fingerprint, face or PIN when you add and when you use a passkey. A session on a proxy address can remove only passkeys registered on that address; the list still shows the others, with their Revoke button disabled.
+Your device asks for a fingerprint, face or PIN when you add and when you use a passkey. A session on a proxy address lists and removes only the passkeys registered on that address.
 
-If the browser prompt is cancelled the dialog says "Cancelled, try again". If the passkey does not work at sign-in, the page says "Passkey did not work. Use the command instead." and the steps stay on screen.
+If the browser prompt is cancelled the dialog says "Cancelled, try again". If the passkey does not work at sign-in (for example it was registered at another address), the page says "Passkey did not work. Use the command below, then add a passkey for this address in Account." and the steps stay on screen.
 
 ### Owner checklist
 
@@ -100,7 +100,7 @@ Run these through the real proxy and record pass or fail for each. Never paste a
 | 1 | Register | **Account** > "Add a passkey for `<proxy-host>`" succeeds and the list shows `<proxy-host>`. | |
 | 2 | Sign out | Sign out from the account chip; a reload stays on `/login`. | |
 | 3 | Passkey sign-in | "Sign in with passkey" signs you in and the chip shows "Passkey". | |
-| 4 | Revoke | Remove one of two passkeys from **Account**; your session stays signed in. Then remove the last one: when no passkey of any address remains, the server ends all sessions, the page returns to `/login`, and the command still signs you in. The login page shows only the command: `/auth/status` reports `has_credentials: false`, so the passkey button is hidden even though `login_methods` still lists `passkey`. | |
+| 4 | Revoke | Remove one of two passkeys from **Account**; your session stays signed in. Then remove the last one for that address: the server ends the sessions of that address only (sessions on `localhost`, the LAN and other proxy addresses stay signed in), the page returns to `/login`, and the command still signs you in. The login page shows only the command: for that address `/auth/status` reports `has_credentials: false`, so the passkey button is hidden even though `login_methods` still lists `passkey`. | |
 | 5 | Safari and iOS | Try "Sign in with passkey" in Safari on iOS. The browser may refuse the prompt if the tap lapses while the page fetches the sign-in challenge; note the outcome. | |
 
 ### Roll back
@@ -121,6 +121,8 @@ If you also roll back to a binary from before this feature, be aware that it doe
 | `expires_at`, `expires_in_seconds` | absent | present (RFC 3339, whole seconds) | absent |
 | `login_methods` | `["local_code"]`, or `["local_code","passkey"]` with `passkey_proxy_enabled` on | same as anonymous | same as anonymous |
 | `local_token_header_hint` | home-relative path of the token header file | same | same |
+| `has_credentials` | with `passkey_proxy_enabled` on, a proxy host: whether a passkey exists for that exact host; otherwise whether any passkey exists | same | same |
+| `passkey_rp_id` | absent | the proxy host, only on a trusted proxy address with `passkey_proxy_enabled` on | absent |
 
 `local_token_header_hint` is returned to anonymous callers on purpose: the login page needs it to print the sign-in command. It is a path to the header file, never the token.
 
