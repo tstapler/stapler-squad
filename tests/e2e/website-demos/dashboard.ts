@@ -39,4 +39,10 @@ export async function terminalConnected(page: Page): Promise<void> {
     .getByText(/^(Initializing terminal|Starting session|Loading terminal content)\.\.\.$/)
     .first()
     .waitFor({ state: 'hidden', timeout: 30_000 });
+  // "Connected" can show for an instant before a drop; capture only a view that is still connected and clear of failure text.
+  await page
+    .getByText(/Reconnecting \(attempt|Terminal unavailable|^Disconnected$/)
+    .first()
+    .waitFor({ state: 'hidden', timeout: 10_000 });
+  await page.getByText('Connected', { exact: true }).first().waitFor({ timeout: 10_000 });
 }
