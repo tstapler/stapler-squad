@@ -153,13 +153,14 @@ jobs:
         if: ${{ !cancelled() }}
         run: tools/ci/check-tymux-pin_test.sh
 
-      # main-ci.yml only runs after merge. The second command partitions the real `go list`
-      # output, so a renamed package fails here instead of there.
+      # main-ci.yml only runs after merge. The `go run`s partition the real `go list` output
+      # (main-ci.yml's plan, then build.yml's PR plan), so a renamed package fails here.
       - name: Full-suite shard guard
         if: ${{ !cancelled() }}
         run: |
           go test ./tools/ci/testshards
           go run ./tools/ci/testshards rest > /dev/null
+          go run ./tools/ci/testshards -pr rest > /dev/null
 
       # Here, not in bazel-guards: a `needs` or `if` added to that job would skip a test inside it,
       # and test-affected narrows on .go files, so a bazel.yml-only PR would not run the test.
