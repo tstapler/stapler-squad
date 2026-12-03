@@ -54,6 +54,8 @@ type StoredCredentialInfo struct {
 	CreatedAt   *time.Time `json:"created_at,omitempty"`
 	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
 	SignCount   uint32     `json:"sign_count"`
+	// RPID labels the address the passkey belongs to; empty for LAN and legacy credentials.
+	RPID string `json:"rp_id,omitempty"`
 }
 
 // NewCredentialStore creates or loads the credential store from the workspace
@@ -169,6 +171,7 @@ func (cs *CredentialStore) ListCredentials() []StoredCredentialInfo {
 			CreatedAt:   createdAt,
 			LastUsedAt:  sc.LastUsedAt,
 			SignCount:   sc.Authenticator.SignCount,
+			RPID:        sc.RPID,
 		})
 	}
 	return out

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/webauthn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -129,6 +130,26 @@ func TestCredentialStore_ShouldPersistRPIDAndLoadLegacyRecords_When_SavedAndRelo
 	raw, err := json.Marshal(old.data.Credentials[0])
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "rp_id", "an empty RPID is omitted")
+}
+
+func TestCredentialStore_ShouldListRPIDAndOmitItForLegacy_When_Listed(t *testing.T) {
+	t.Parallel()
+	cs := &CredentialStore{filePath: filepath.Join(t.TempDir(), "passkeys.json")}
+	require.NoError(t, cs.AddCredential(webauthn.Credential{ID: []byte{0x01}}, "proxy", proxyTestHost))
+	require.NoError(t, cs.AddCredential(webauthn.Credential{ID: []byte{0x02}}, "lan", ""))
+
+	listed := cs.ListCredentials()
+	require.Len(t, listed, 2)
+	byName := map[string]StoredCredentialInfo{listed[0].DisplayName: listed[0], listed[1].DisplayName: listed[1]}
+	assert.Equal(t, proxyTestHost, byName["proxy"].RPID)
+	assert.Empty(t, byName["lan"].RPID)
+
+	raw, err := json.Marshal(byName["lan"])
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "rp_id", "a legacy credential has no rp_id key")
+	raw, err = json.Marshal(byName["proxy"])
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"rp_id":"`+proxyTestHost+`"`)
 }
 
 // registerCredential runs a full registration ceremony on host and returns the
