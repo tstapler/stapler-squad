@@ -56,6 +56,7 @@ func newGateRigWith(t *testing.T, invites *InviteManager, caPath string, opts ..
 }
 
 type gateReq struct {
+	method   string
 	path     string
 	host     string
 	stamp    string
@@ -74,11 +75,15 @@ func (g *gateRig) do(r gateReq) *httptest.ResponseRecorder {
 	if r.query != "" {
 		target += "?" + r.query
 	}
+	method := r.method
+	if method == "" {
+		method = http.MethodPost
+	}
 	var req *http.Request
 	if r.body != nil {
-		req = httptest.NewRequest(http.MethodPost, target, r.body)
+		req = httptest.NewRequest(method, target, r.body)
 	} else {
-		req = httptest.NewRequest(http.MethodPost, target, nil)
+		req = httptest.NewRequest(method, target, nil)
 	}
 	req.Host = r.host
 	if r.stamp != "" {
@@ -129,13 +134,14 @@ func TestRegistrationGate_ShouldBeKeyedOnListener_When_RemoteAccessOnSharedMux(t
 	t.Parallel()
 	g := newGateRig(t, SessionOnlyOnProxy())
 	q := "setup_token=" + g.setupTok
-	begin := func(stamp string) int {
-		return g.do(gateReq{path: "/auth/register/begin", host: proxyTestHost, stamp: stamp, query: q}).Code
+	begin := func(host, stamp string) int {
+		return g.do(gateReq{path: "/auth/register/begin", host: host, stamp: stamp, query: q}).Code
 	}
-	assert.Equal(t, http.StatusUnauthorized, begin(ListenerLocal), "local listener refuses the setup token")
-	assert.Equal(t, http.StatusUnauthorized, begin(""), "an unstamped request fails closed")
-	assert.Equal(t, http.StatusUnauthorized, begin(ListenerUnknown))
-	assert.Equal(t, http.StatusOK, begin(ListenerRemote), "the :8444 bootstrap is unchanged")
+	assert.Equal(t, http.StatusUnauthorized, begin(proxyTestHost, ListenerLocal), "local listener refuses the setup token")
+	assert.Equal(t, http.StatusUnauthorized, begin(proxyTestHost, ""), "an unstamped request fails closed")
+	assert.Equal(t, http.StatusUnauthorized, begin(proxyTestHost, ListenerUnknown))
+	assert.Equal(t, http.StatusOK, begin(lanTestHost, ListenerRemote), "the :8444 bootstrap is unchanged")
+	assert.Equal(t, http.StatusForbidden, begin(proxyTestHost, ListenerRemote), "a proxy host is not served on :8444")
 }
 
 func TestRegistrationGate_ShouldFailClosed_When_ResolverMissingOrNil(t *testing.T) {
@@ -166,7 +172,7 @@ func TestRegistrationGate_ShouldNotConsumeSetupToken_When_RefusedOrSessionAuthor
 	assert.Contains(t, rec.Body.String(), "ceremony session not found", "past the gate, into the ceremony")
 	assert.True(t, g.setup.IsValid(g.setupTok), "setup_token is ignored before Consume when a session authorises the request")
 
-	g.do(gateReq{path: "/auth/register/finish", host: proxyTestHost, stamp: ListenerRemote, query: q, cookies: []string{t1}})
+	g.do(gateReq{path: "/auth/register/finish", host: lanTestHost, stamp: ListenerRemote, query: q, cookies: []string{t1}})
 	assert.False(t, g.setup.IsValid(g.setupTok), "contrast: on the remote listener the token is consumed as before")
 }
 
@@ -184,9 +190,10 @@ func TestRegistrationGate_ShouldBehaveAsBefore_When_OptionOff(t *testing.T) {
 	t.Parallel()
 	g := newGateRig(t)
 	q := "setup_token=" + g.setupTok
-	for _, stamp := range []string{ListenerLocal, ListenerRemote, ""} {
+	for _, stamp := range []string{ListenerLocal, ""} {
 		assert.Equal(t, http.StatusOK, g.do(gateReq{path: "/auth/register/begin", host: proxyTestHost, stamp: stamp, query: q}).Code, stamp)
 	}
+	assert.Equal(t, http.StatusOK, g.do(gateReq{path: "/auth/register/begin", host: lanTestHost, stamp: ListenerRemote, query: q}).Code)
 }
 
 func TestRegistrationGate_ShouldCheckOriginAgainstAllowedSet_When_SessionOnly(t *testing.T) {

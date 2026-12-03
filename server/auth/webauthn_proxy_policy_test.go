@@ -268,23 +268,21 @@ func TestBeginLogin_ShouldListOnlyServingRPIDCredentials_When_ProxyAndLANCredent
 	assert.Equal(t, [][]byte{c2.credID}, allowedCredentialIDs(t, assertion), "legacy credentials still work on their own listener")
 }
 
-func TestFinishLogin_ShouldFailOnRPIDHash_When_LANCredentialPresentedOnProxyOrigin(t *testing.T) {
+func TestFinishLogin_ShouldRefuseLANCredential_When_FinishedOnProxyOriginAfterLANBegin(t *testing.T) {
 	t.Parallel()
 	h := newProxyOriginHandler(t, proxyTestHost, "https://"+proxyTestHost)
 	c1, c2 := newSoftAuthenticatorID(t, 0x21), newSoftAuthenticatorID(t, 0x22)
 	registerCredential(t, h, proxyTestHost, c1)
 	registerCredential(t, h, lanTestHost, c2)
 
-	// The ceremony is begun on the LAN origin, so c2 is in its allowed list and the
-	// only remaining defence is the rpIdHash check on the proxy instance.
+	// c2 is in the LAN ceremony's allowed list; the ceremony's RP binding (and,
+	// behind it, go-webauthn's rpIdHash check) must still keep it off the proxy origin.
 	assertion, key, err := h.BeginLogin(proxyReq(lanTestHost, nil))
 	require.NoError(t, err)
 	challenge := assertion.(*protocol.CredentialAssertion).Response.Challenge.String()
 	body := c2.loginBody(t, lanTestHost, challenge, "https://"+proxyTestHost)
 	_, err = h.FinishLogin(key, proxyReq(proxyTestHost, body))
-	var perr *protocol.Error
-	require.ErrorAs(t, err, &perr)
-	assert.Contains(t, perr.DevInfo, "RP Hash", "must fail on the rpIdHash check, not elsewhere")
+	require.ErrorIs(t, err, errCeremonyRPMismatch)
 }
 
 func TestFinishLogin_ShouldRefuseLANCredential_When_ProxyCeremonyDidNotAllowIt(t *testing.T) {

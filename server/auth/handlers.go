@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -140,7 +141,7 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	st := SessionStatus{HasCredentials: h.store.HasCredentials(), SetupActive: h.setup.IsActive()}
+	st := SessionStatus{HasCredentials: h.hasCredentials(r), SetupActive: h.setup.IsActive()}
 
 	if h.openToCaller(r) {
 		st.Authenticated = true
@@ -154,8 +155,22 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 		st.Authenticated = h.sessions.ValidateAuthSession(token)
 	}
 	st.decorateWithCookieSession(r, h.sessions, h.sessions.now())
+	if st.Authenticated && h.proxyGateApplies(r) && h.wa != nil {
+		st.PasskeyRPID = h.wa.servingRPID(r)
+	}
 	st.setLoginMethods(h.loginMethods(), h.headerHint)
 	writeStatus(w, st)
+}
+
+// hasCredentials reports whether passkeys exist for the address r was served
+// on. Under the proxy gate that is the serving RP ID's credentials only, so a
+// proxy host does not advertise (or hide) passkeys registered elsewhere; every
+// other request sees the store as a whole, as before.
+func (h *httpHandlers) hasCredentials(r *http.Request) bool {
+	if h.wa != nil && h.proxyGateApplies(r) {
+		return h.store.HasCredentialsForRP(h.wa.servingRPID(r))
+	}
+	return h.store.HasCredentials()
 }
 
 // loginMethods lists what is mounted on the shared mux, not per listener.
@@ -179,6 +194,9 @@ func (h *httpHandlers) beginRegistration(w http.ResponseWriter, r *http.Request)
 	}
 	if h.wa == nil {
 		http.Error(w, "passkey auth not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if h.refuseProxyCeremonyOnRemote(w, r) {
 		return
 	}
 
@@ -211,6 +229,9 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 	}
 	if h.wa == nil {
 		http.Error(w, "passkey auth not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if h.refuseProxyCeremonyOnRemote(w, r) {
 		return
 	}
 
@@ -254,6 +275,18 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
+// refuseProxyCeremonyOnRemote writes a 403 and returns true when r is stamped
+// remote but names a proxy RP ID in its Host: a proxy-origin ceremony is only
+// valid through the proxy, never on :8444 (where a setup token could otherwise
+// mint a proxy credential and session without the session-only rule).
+func (h *httpHandlers) refuseProxyCeremonyOnRemote(w http.ResponseWriter, r *http.Request) bool {
+	if h.wa == nil || !h.isRemote(r) || !h.wa.isProxyRequest(r) {
+		return false
+	}
+	http.Error(w, "forbidden: this address is not available on the remote listener", http.StatusForbidden)
+	return true
+}
+
 // proxyGateApplies reports whether the proxy-origin hardening covers r: the
 // gate is on and the listener is not (known to be) remote. It is false on every
 // flag-off server and for requests stamped remote (:8444).
@@ -277,15 +310,72 @@ func (h *httpHandlers) originRefused(w http.ResponseWriter, r *http.Request) boo
 	if !h.proxyGateApplies(r) {
 		return false
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && !h.originAllowed(origin) {
+	if origin := r.Header.Get("Origin"); origin != "" && !h.originAllowedFor(r, origin) {
 		http.Error(w, "forbidden: origin mismatch", http.StatusForbidden)
 		return true
 	}
 	return false
 }
 
-func (h *httpHandlers) originAllowed(origin string) bool {
-	return h.isAllowedOrigin != nil && h.isAllowedOrigin(origin)
+// originAllowedFor is the Origin decision of the proxy gate for r. On a trusted
+// proxy host it is exactly https://<lower-case host> (never another allowed
+// origin, which would not be bound to Host); elsewhere the server's allowed set
+// plus the loopback spellings of the port r was served on, so a browser at
+// http://127.0.0.1:8543 or [::1] is not locked out. Without an injected
+// allowed-origin predicate it refuses everything.
+func (h *httpHandlers) originAllowedFor(r *http.Request, origin string) bool {
+	if h.isAllowedOrigin == nil {
+		return false
+	}
+	if host, ok := h.proxyHostOf(r); ok {
+		return origin == "https://"+host && h.isAllowedOrigin(origin)
+	}
+	return h.isAllowedOrigin(origin) || loopbackOriginOfHost(r, origin)
+}
+
+// proxyHostOf is r's lower-case host name when it is a trusted proxy host, whether
+// or not a proxy RP ID is registered for it.
+func (h *httpHandlers) proxyHostOf(r *http.Request) (string, bool) {
+	if h.wa != nil && h.wa.isProxyRequest(r) {
+		return proxyLookupKey(r), true
+	}
+	if h.isTrustedProxyHost != nil && h.isTrustedProxyHost(r.Host) {
+		return proxyLookupKey(r), true
+	}
+	return "", false
+}
+
+// loopbackOriginOfHost reports whether origin is http://<loopback name>:<port>
+// for the port in r.Host, with r.Host itself a loopback name. Any other port
+// would let a different localhost server's page pass as same-site.
+func loopbackOriginOfHost(r *http.Request, origin string) bool {
+	if !isLoopbackName(requestHostname(r)) {
+		return false
+	}
+	_, port, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		port = ""
+	}
+	for _, name := range []string{"localhost", "127.0.0.1", "::1"} {
+		want := "http://" + name
+		if port != "" {
+			want = "http://" + net.JoinHostPort(name, port)
+		} else if name == "::1" {
+			want = "http://[::1]"
+		}
+		if strings.EqualFold(origin, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func isLoopbackName(host string) bool {
+	switch strings.ToLower(strings.Trim(host, "[]")) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // allowRegistration is the begin/finish registration gate; it writes the
@@ -301,7 +391,7 @@ func (h *httpHandlers) allowRegistration(w http.ResponseWriter, r *http.Request)
 	}
 	// Unlike the other POSTs, a missing Origin is refused too: the browser always
 	// sends one on these fetches, so a request without it is not from the UI.
-	if origin := r.Header.Get("Origin"); origin == "" || !h.originAllowed(origin) {
+	if origin := r.Header.Get("Origin"); origin == "" || !h.originAllowedFor(r, origin) {
 		http.Error(w, "forbidden: origin mismatch", http.StatusForbidden)
 		return false
 	}
@@ -375,6 +465,9 @@ func (h *httpHandlers) beginLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "passkey auth not configured", http.StatusServiceUnavailable)
 		return
 	}
+	if h.refuseProxyCeremonyOnRemote(w, r) {
+		return
+	}
 	if !h.store.HasCredentials() {
 		http.Error(w, "no passkeys registered", http.StatusPreconditionFailed)
 		return
@@ -401,6 +494,9 @@ func (h *httpHandlers) finishLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.wa == nil {
 		http.Error(w, "passkey auth not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if h.refuseProxyCeremonyOnRemote(w, r) {
 		return
 	}
 
@@ -435,7 +531,11 @@ func (h *httpHandlers) logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	recordLogoutAudit(r, h.sessions, h.listener, h.metrics)
-	revokeAndClearCookie(w, r, h.sessions, h.cookieAttrs(r, CookiePolicyPasskeyRemote), true)
+	policy := CookiePolicyPasskeyRemote
+	if h.wa != nil {
+		policy, _ = h.wa.SessionPolicy(r)
+	}
+	revokeAndClearCookie(w, r, h.sessions, h.cookieAttrs(r, policy), true)
 
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
@@ -479,10 +579,8 @@ func (h *httpHandlers) serveCACert(w http.ResponseWriter, r *http.Request) {
 // a valid setup token, or a valid invite token in the query string.
 // Tokens are NOT consumed here — consume them explicitly after the ceremony.
 func (h *httpHandlers) isAuthorised(r *http.Request) bool {
-	if token, err := getAuthToken(r, h.sessions.ValidateAuthSession); err == nil {
-		if h.sessions.ValidateAuthSession(token) {
-			return true
-		}
+	if h.isAuthorisedBySession(r) {
+		return true
 	}
 	if setupToken := r.URL.Query().Get("setup_token"); setupToken != "" {
 		if h.setup.IsValid(setupToken) {
@@ -499,11 +597,30 @@ func (h *httpHandlers) isAuthorised(r *http.Request) bool {
 // long-lived auth session cookie or Bearer token (not a setup/invite token).
 // Used for endpoints that require an already-authenticated user.
 func (h *httpHandlers) isAuthorisedBySession(r *http.Request) bool {
-	token, err := getAuthToken(r, h.sessions.ValidateAuthSession)
-	if err != nil {
-		return false
+	_, ok := h.liveSession(r)
+	return ok
+}
+
+// isRemote reports whether r is stamped as served by the remote (:8444) listener.
+func (h *httpHandlers) isRemote(r *http.Request) bool {
+	return h.listener != nil && h.listener(r) == ListenerRemote
+}
+
+// liveSession returns the first presented session token that is live and may be
+// used on r's listener. A session confined to a proxy origin (RPID set) is not
+// usable on the remote listener: it was minted under the proxy origin's limits
+// and must not carry them over to :8444's invite, revoke and registration.
+func (h *httpHandlers) liveSession(r *http.Request) (string, bool) {
+	remote := h.isRemote(r)
+	usable := func(t string) bool {
+		info, live := h.sessions.SessionInfo(t)
+		return live && (info.RPID == "" || !remote)
 	}
-	return h.sessions.ValidateAuthSession(token)
+	token, err := getAuthToken(r, usable)
+	if err != nil || !usable(token) {
+		return "", false
+	}
+	return token, true
 }
 
 // maxPresentedSessionTokens caps the distinct cs_auth values tried per request; the rest are
@@ -693,6 +810,9 @@ func (h *httpHandlers) listCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 
 	creds := h.store.ListCredentials()
+	if h.wa != nil && h.proxyGateApplies(r) {
+		creds = h.store.ListCredentialsForRP(h.wa.servingRPID(r))
+	}
 	jsonResponse(w, map[string]interface{}{"credentials": creds})
 }
 
@@ -728,16 +848,36 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	lastCredential := !h.store.HasCredentials()
-	if lastCredential {
-		h.sessions.RevokeAllSessions()
-		log.Info("auth: last credential revoked — all sessions invalidated")
-	}
+	lastCredential := h.revokeSessionsIfLastCredential(r)
 
 	jsonResponse(w, map[string]interface{}{
 		"ok":              true,
 		"last_credential": lastCredential,
 	})
+}
+
+// revokeSessionsIfLastCredential ends the sessions that depended on the
+// credential just removed and reports whether none remain. Under the proxy gate
+// on a proxy RP ID it is scoped to that RP ID's credentials and sessions, so
+// removing the last proxy passkey leaves LAN sessions alone; every other request
+// keeps the store-wide rule.
+func (h *httpHandlers) revokeSessionsIfLastCredential(r *http.Request) bool {
+	if h.wa != nil && h.proxyGateApplies(r) {
+		if rpID := h.wa.servingRPID(r); rpID != "" {
+			if h.store.HasCredentialsForRP(rpID) {
+				return false
+			}
+			h.sessions.RevokeSessionsForRP(rpID)
+			log.Info("auth: last proxy credential revoked — that address's sessions invalidated", "rp_id", rpID)
+			return true
+		}
+	}
+	if h.store.HasCredentials() {
+		return false
+	}
+	h.sessions.RevokeAllSessions()
+	log.Info("auth: last credential revoked — all sessions invalidated")
+	return true
 }
 
 // removeCredential deletes credID. Where the proxy gate applies it may only

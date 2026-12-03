@@ -87,6 +87,19 @@ func (cs *CredentialStore) HasCredentials() bool {
 	return len(cs.data.Credentials) > 0
 }
 
+// HasCredentialsForRP reports whether any credential is registered for rpID
+// ("" selecting LAN and legacy ones).
+func (cs *CredentialStore) HasCredentialsForRP(rpID string) bool {
+	cs.mu.RLock()
+	defer cs.mu.RUnlock()
+	for _, sc := range cs.data.Credentials {
+		if sc.RPID == rpID {
+			return true
+		}
+	}
+	return false
+}
+
 // GetCredentials returns a copy of all stored credentials.
 func (cs *CredentialStore) GetCredentials() []webauthn.Credential {
 	return cs.credentialsWhere(func(storedCredential) bool { return true })
@@ -155,11 +168,24 @@ func (cs *CredentialStore) UpdateCredential(cred webauthn.Credential) error {
 
 // ListCredentials returns credential metadata for all stored credentials.
 func (cs *CredentialStore) ListCredentials() []StoredCredentialInfo {
+	return cs.listWhere(func(storedCredential) bool { return true })
+}
+
+// ListCredentialsForRP is ListCredentials limited to rpID ("" selecting LAN and
+// legacy credentials).
+func (cs *CredentialStore) ListCredentialsForRP(rpID string) []StoredCredentialInfo {
+	return cs.listWhere(func(sc storedCredential) bool { return sc.RPID == rpID })
+}
+
+func (cs *CredentialStore) listWhere(keep func(storedCredential) bool) []StoredCredentialInfo {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()
 
 	out := make([]StoredCredentialInfo, 0, len(cs.data.Credentials))
 	for _, sc := range cs.data.Credentials {
+		if !keep(sc) {
+			continue
+		}
 		var createdAt *time.Time
 		if !sc.CreatedAt.IsZero() {
 			t := sc.CreatedAt

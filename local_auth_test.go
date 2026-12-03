@@ -410,3 +410,16 @@ func TestSetupLocalAuth_ShouldNotCreatePasskeysFile_When_FlagOff(t *testing.T) {
 	_, statErr := os.Stat(filepath.Join(configDir, "passkeys.json"))
 	assert.True(t, os.IsNotExist(statErr), "passkeys.json must not exist with the flag off (state dir %s)", dir)
 }
+
+func TestProxyRPIDOf_ShouldReturnLowerCasedHost_When_HostIsTrustedProxyHost(t *testing.T) {
+	t.Parallel()
+	of := proxyRPIDOf(newFakeAuthHost(proxyHost))
+	req := func(host string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Host = host
+		return r
+	}
+	assert.Equal(t, proxyHost, of(req(proxyHost)))
+	assert.Equal(t, proxyHost, of(req(proxyHost+":8543")))
+	assert.Empty(t, of(req("localhost:8543")), "a LAN host is LAN class")
+}

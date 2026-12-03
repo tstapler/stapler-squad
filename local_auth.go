@@ -2,9 +2,11 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -107,13 +109,17 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	}
 	sessions := sharedAuthSessions(configDir)
 	validator := serverauth.NewLocalValidator(sessions, token)
-	login := serverauth.NewLocalLogin(sessions, validator,
+	loginOpts := []serverauth.LocalLoginOption{
 		serverauth.WithLoginHeaderHint(localTokenHeaderHint(configDir)),
 		serverauth.WithLoginListener(listenerOf),
 		serverauth.WithLoginTrustedProxyHost(srv.IsTrustedProxyHost),
 		serverauth.WithLoginAllowedOrigin(srv.IsAllowedOrigin),
 		serverauth.WithLoginMetrics(telemetry.GetMeter()),
-	)
+	}
+	if proxyOn {
+		loginOpts = append(loginOpts, serverauth.WithLoginSessionRPID(proxyRPIDOf(srv)))
+	}
+	login := serverauth.NewLocalLogin(sessions, validator, loginOpts...)
 	proxyPasskeys := withStatusRoute && proxyOn
 	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute && !proxyPasskeys)
 	if proxyPasskeys {
@@ -128,6 +134,21 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	srv.SetupAuth(middleware.Auth(validator), middleware.AuthRequires(validator))
 	log.Info("local listener auth enabled", "token_file", localtoken.Path(configDir))
 	return nil
+}
+
+// proxyRPIDOf names the proxy origin a request's session is confined to: the
+// lower-cased Host (port stripped) when it is a trusted proxy host, else "" (LAN class).
+func proxyRPIDOf(srv authHost) func(*http.Request) string {
+	return func(r *http.Request) string {
+		if !srv.IsTrustedProxyHost(r.Host) {
+			return ""
+		}
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		return strings.ToLower(host)
+	}
 }
 
 // setupProxyPasskeys builds the token-only (no remote access) passkey stack: a

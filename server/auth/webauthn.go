@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -359,7 +360,7 @@ func (h *Handler) SessionPolicy(r *http.Request) (CookiePolicy, time.Duration) {
 // mintSession issues a passkey session sized by r's RP ID.
 func (h *Handler) mintSession(r *http.Request) (string, error) {
 	_, ttl := h.SessionPolicy(r)
-	token, err := h.session.CreateAuthSessionTTL(ttl, SessionMethodPasskey)
+	token, err := h.session.CreateAuthSessionRP(ttl, SessionMethodPasskey, h.servingRPID(r))
 	if err != nil {
 		return "", fmt.Errorf("create auth session: %w", err)
 	}
@@ -371,6 +372,14 @@ func (h *Handler) hasLiveSession(r *http.Request) bool {
 	token, err := getAuthToken(r, h.session.ValidateAuthSession)
 	return err == nil && h.session.ValidateAuthSession(token)
 }
+
+var (
+	// errCeremonyRPMismatch: go-webauthn takes shouldVerifyUser from the begin-time
+	// data, so a ceremony begun on a UV-optional RP must not finish on a proxy RP.
+	errCeremonyRPMismatch = errors.New("ceremony was begun on a different address")
+	// errUserVerificationRequired backs up the library's own UV check on a proxy RP.
+	errUserVerificationRequired = errors.New("user verification required on this address")
+)
 
 // BeginRegistration starts a passkey registration ceremony.
 func (h *Handler) BeginRegistration(r *http.Request) (*webauthn.SessionData, interface{}, string, error) {
@@ -385,7 +394,7 @@ func (h *Handler) BeginRegistration(r *http.Request) (*webauthn.SessionData, int
 		return nil, nil, "", fmt.Errorf("begin registration: %w", err)
 	}
 
-	key, err := h.session.StoreCeremony(ceremonyRegister, *sessionData)
+	key, err := h.session.StoreCeremonyForRP(ceremonyRegister, *sessionData, h.servingRPID(r))
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("store ceremony: %w", err)
 	}
@@ -404,15 +413,21 @@ func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displa
 		return "", false, err
 	}
 
-	sessionData, ok := h.session.GetCeremony(ceremonyKey)
+	sessionData, beganOn, ok := h.session.GetCeremonyForRP(ceremonyKey)
 	if !ok {
 		return "", false, fmt.Errorf("ceremony session not found or expired")
 	}
 
 	rpID := h.servingRPID(r)
+	if beganOn != rpID {
+		return "", false, errCeremonyRPMismatch
+	}
 	cred, err := wa.FinishRegistration(newLocalUserForRP(h.store, rpID), sessionData, r)
 	if err != nil {
 		return "", false, fmt.Errorf("finish registration: %w", err)
+	}
+	if rpID != "" && !cred.Flags.UserVerified {
+		return "", false, errUserVerificationRequired
 	}
 
 	if err := h.store.AddCredential(*cred, displayName, rpID); err != nil {
@@ -444,7 +459,7 @@ func (h *Handler) BeginLogin(r *http.Request) (interface{}, string, error) {
 		return nil, "", fmt.Errorf("begin login: %w", err)
 	}
 
-	key, err := h.session.StoreCeremony(ceremonyLogin, *sessionData)
+	key, err := h.session.StoreCeremonyForRP(ceremonyLogin, *sessionData, h.servingRPID(r))
 	if err != nil {
 		return nil, "", fmt.Errorf("store ceremony: %w", err)
 	}
@@ -463,22 +478,27 @@ func (h *Handler) loginOptions(r *http.Request) []webauthn.LoginOption {
 
 // FinishLogin completes the login ceremony. It looks the credential up among
 // all stored ones on purpose: hiding other origins' credentials in BeginLogin is
-// not the defence, go-webauthn's rpIdHash check is (see
-// Test_FinishLogin_should_FailOnRPIDHash_When_LANCredentialPresentedOnProxyOrigin).
+// not the defence; the ceremony's RP binding and go-webauthn's rpIdHash check are.
 func (h *Handler) FinishLogin(ceremonyKey string, r *http.Request) (string, error) {
 	wa, err := h.webauthnForHost(r)
 	if err != nil {
 		return "", err
 	}
-	sessionData, ok := h.session.GetCeremony(ceremonyKey)
+	sessionData, beganOn, ok := h.session.GetCeremonyForRP(ceremonyKey)
 	if !ok {
 		return "", fmt.Errorf("ceremony session not found or expired")
+	}
+	if beganOn != h.servingRPID(r) {
+		return "", errCeremonyRPMismatch
 	}
 
 	user := newLocalUser(h.store)
 	cred, err := wa.FinishLogin(user, sessionData, r)
 	if err != nil {
 		return "", fmt.Errorf("finish login: %w", err)
+	}
+	if h.isProxyRequest(r) && !cred.Flags.UserVerified {
+		return "", errUserVerificationRequired
 	}
 
 	// Update sign count to detect cloned authenticators.
