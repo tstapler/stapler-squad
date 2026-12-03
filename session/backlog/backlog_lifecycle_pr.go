@@ -1210,9 +1210,10 @@ var unrecoverableByMergeSignatures = []string{
 	"you are not permitted to push",
 	"signed commits",
 	// Another repo's PR that will not pick up the branch, or that agent output
-	// named without tying it to the item: merging and pushing again helps neither.
+	// named and could not be tied to the item: merging and pushing again helps neither.
 	"open a follow-up pr",
 	outputPRRejected,
+	outputPRUnchecked,
 }
 
 // isNonFastForwardRecoverable reports whether failureContext (a push_failed

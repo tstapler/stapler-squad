@@ -27,11 +27,14 @@ const outputPRRejected = "nothing ties it to this item's work; to attach it, cal
 // one-shot, so the out-of-band side effect leaves a rejected PR for it to report.
 type shipReportsRejection struct{}
 
+// outputPRUnchecked opens the reason given when that verification itself failed.
+const outputPRUnchecked = "it could not be checked"
+
 // outputPRRejection explains why a PR from agent output was not recorded;
 // checkErr is set when the check itself failed.
 func outputPRRejection(checkErr error) error {
 	if checkErr != nil {
-		return fmt.Errorf("it could not be checked (%w); retry, or attach it with report_pr_created from the item's work session", checkErr)
+		return fmt.Errorf("%s (%w); retry, or attach it with report_pr_created from the item's work session", outputPRUnchecked, checkErr)
 	}
 	return errors.New(outputPRRejected)
 }

@@ -438,10 +438,20 @@ func TestReconcileUnprocessedReviewVerdicts_CrossRepoHeldOnce(t *testing.T) {
 	assert.Equal(t, 2, pushes, "snoozing must not restart the commit and push")
 }
 
-// A rejected agent-output PR leaves the item without a PrURL; the sweep must not
-// pay for another one-shot, snoozed or not.
+// A rejected or uncheckable agent-output PR leaves the item without a PrURL; the
+// sweep must not pay for another one-shot, snoozed or not.
 func TestReconcileUnprocessedReviewVerdicts_RejectedOutputPRShipsOnce(t *testing.T) {
 	t.Parallel()
+	for name, findErr := range map[string]error{"rejected": nil, "lookup fails": errors.New("boom")} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assertOutputPRShipsOnce(t, findErr)
+		})
+	}
+}
+
+func assertOutputPRShipsOnce(t *testing.T, findErr error) {
+	t.Helper()
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 	ctx := context.Background()
@@ -452,7 +462,10 @@ func TestReconcileUnprocessedReviewVerdicts_RejectedOutputPRShipsOnce(t *testing
 	saveEndedPassVerdict(t, storage, item.ID)
 
 	listener := NewBacklogLifecycleListener(storage)
-	stubPR(listener, github.PRInfo{State: "open", HeadRef: "feat/gutter", Author: "stranger"})
+	stubSelfLogin(listener, "me")
+	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
+		return &github.PRInfo{State: "open", HeadRef: "feat/gutter", Author: "stranger"}, findErr
+	})
 	runner := &fakeOneShotShipRunner{prURL: crossRepoPRURL}
 	listener.SetOneShotShipRunner(runner)
 
