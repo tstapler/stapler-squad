@@ -99,7 +99,7 @@ export function WorkflowsPanel() {
   const [editTarget, setEditTarget] = useState<WorkflowProto | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
-  const [runError, setRunError] = useState<string | null>(null);
+  const [runError, setRunError] = useState<{ workflowId: string; message: string } | null>(null);
   const [runDialogTarget, setRunDialogTarget] = useState<WorkflowProto | null>(null);
   const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
   const [confirmDeleteFailedId, setConfirmDeleteFailedId] = useState<string | null>(null);
@@ -172,7 +172,10 @@ export function WorkflowsPanel() {
     setRunError(null);
     const sessionId = await runWorkflow(
       { id: wf.id, arg, attachmentPaths },
-      { onFailure: (err) => setRunError(`Could not run ${wf.name}: ${getErrorMessage(err, "unknown error")}`) },
+      {
+        onFailure: (err) =>
+          setRunError({ workflowId: wf.id, message: `Could not run ${wf.name}: ${getErrorMessage(err, "unknown error")}` }),
+      },
     );
     setRunningId(null);
     if (!sessionId) return false;
@@ -183,6 +186,7 @@ export function WorkflowsPanel() {
   // Workflows with an {{input}} slot collect the input (and images) first.
   function handleRun(wf: WorkflowProto) {
     if (workflowTakesInput(wf)) {
+      setRunError(null);
       setRunDialogTarget(wf);
       return;
     }
@@ -196,14 +200,16 @@ export function WorkflowsPanel() {
     return started;
   }
 
+  // Another workflow's late failure stays for the panel to show once this dialog closes.
   const closeRunDialog = () => {
+    setRunError((e) => (e?.workflowId === runDialogTarget?.id ? null : e));
     setRunDialogTarget(null);
-    setRunError(null);
   };
 
-  const runErrorAlert = runError && (
+  const showRunError = runError && (!runDialogTarget || runDialogTarget.id === runError.workflowId);
+  const runErrorAlert = showRunError && (
     <div className={styles.error} role="alert" data-testid="workflow-run-error">
-      {runError}
+      {runError.message}
     </div>
   );
 
