@@ -22,18 +22,23 @@
 
 set -euo pipefail
 
+# CI sets REQUIRE_MEDIA_TOOLS so a missing tool fails there instead of skipping.
+skip() {
+  echo "SKIP: $1"
+  [[ -z "${REQUIRE_MEDIA_TOOLS:-}" ]] || exit 1
+  exit 0
+}
+
 for tool in ffmpeg ffprobe rsvg-convert bc; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "SKIP: $tool not installed; demo-post-process tests need ffmpeg, ffprobe, rsvg-convert and bc"
-    exit 0
+    skip "$tool not installed; demo-post-process tests need ffmpeg, ffprobe, rsvg-convert and bc"
   fi
 done
 
 # Captured first: under pipefail, `grep -q` closing the pipe early fails ffmpeg with SIGPIPE.
 encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"
 if [[ "$encoders" != *libvpx-vp9* ]]; then
-  echo "SKIP: ffmpeg has no libvpx-vp9 encoder"
-  exit 0
+  skip "ffmpeg has no libvpx-vp9 encoder"
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"

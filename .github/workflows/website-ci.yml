@@ -29,6 +29,7 @@ on:
       - 'scripts/record-website-demos.sh'
       - 'scripts/demo-post-process.sh'
       - 'scripts/demo-post-process.test.sh'
+      - 'web-app/public/logo.svg'
       - 'scripts/ocr-scan-media.sh'
       - '.github/workflows/deploy-website.yml'
       - '.github/workflows/website-ci.yml'
@@ -116,6 +117,8 @@ jobs:
           tools: rsvg-convert cwebp jq tmux tesseract
 
       - name: "Smoke: video post-processing tests"
+        env:
+          REQUIRE_MEDIA_TOOLS: '1'
         run: scripts/demo-post-process.test.sh
 
       # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
