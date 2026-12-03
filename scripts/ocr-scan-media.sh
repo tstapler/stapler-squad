@@ -6,7 +6,8 @@
 # usage: ocr-scan-media.sh <termcheck> <out-dir> <min-words> <path>...
 #   <out-dir>    receives one Tesseract TSV per image or frame; also the directory termcheck scans
 #   <min-words>  the scan fails when OCR recognised fewer words than this in total (an OCR run that
-#                reads nothing finds nothing)
+#                reads nothing finds nothing); each image or video also needs
+#                OCR_MIN_WORDS_PER_SOURCE words (default 5)
 #   <path>       a directory or file; absent paths are skipped, but at least one image or video must exist
 set -euo pipefail
 shopt -s nullglob
@@ -25,6 +26,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Frames per clip: one every FRAME_EVERY_S seconds, capped so a long clip cannot stall the shard.
 frame_every_s="${OCR_FRAME_EVERY_S:-3}"
+min_words_per_source="${OCR_MIN_WORDS_PER_SOURCE:-5}"
 max_frames="${OCR_MAX_FRAMES:-30}"
 
 ocr_png() { # <png> <name>
@@ -38,9 +40,10 @@ for root in "$@"; do
   while IFS= read -r file; do
     rel="${file#"$root"}"
     rel="${rel#/}"
-    name="$base/$rel"
-    name="${name//\//__}"
-    name="${name//./_}"
+    # <root>__<name>--<ext>: termcheck takes <name> as the ocr-allowlist.txt key.
+    if [[ -z "$rel" ]]; then name="${base%.*}"; else name="$base/${rel%.*}"; fi
+    ext="${file##*.}"
+    name="${name//\//__}--${ext,,}"
     sources=$((sources + 1))
     case "${file,,}" in
       *.webm | *.mp4)
@@ -51,7 +54,7 @@ for root in "$@"; do
           exit 1
         fi
         for frame in "${frames[@]}"; do
-          ocr_png "$frame" "${name}__$(basename "${frame%.png}")"
+          ocr_png "$frame" "${name}--$(basename "${frame%.png}")"
           rm -f "$frame"
         done
         ;;
@@ -72,5 +75,5 @@ if ! compgen -G "$out/*.tsv" >/dev/null; then
   echo "::error::OCR produced no output for $sources images and videos" >&2
   exit 1
 fi
-"$termcheck" -redact -mode=media-text -min-words "$min_words" -dir "$out"
+"$termcheck" -redact -mode=media-text -min-words "$min_words" -min-words-per-source "$min_words_per_source" -dir "$out"
 "$termcheck" -redact -patterns=leak -leak-ignore /Users/dev/ -dir "$out"

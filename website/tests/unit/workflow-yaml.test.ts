@@ -802,9 +802,9 @@ test('ocrScript_should_ReadPngAndWebpStillsAndEveryClipFrame', () => {
   assert.equal(run.status, 0, run.stderr);
   // 2 stills, plus 2 stub frames for each of the 2 clips.
   assert.equal(run.reads.length, 6, run.reads.join(','));
-  assert.ok(run.reads.some((name) => name.startsWith('media__shots__b_png')), 'a .png still is read');
-  assert.ok(run.reads.some((name) => name.startsWith('media__clips__c_webm__')), 'clip frames are read');
-  assert.match(run.termcheckArgs, /-redact -mode=media-text -min-words 50 -dir /);
+  assert.ok(run.reads.includes('media__shots__b--png'), 'a .png still is read');
+  assert.ok(run.reads.includes('media__clips__c--webm--frame-001'), 'clip frames are read');
+  assert.match(run.termcheckArgs, /-redact -mode=media-text -min-words 50 -min-words-per-source 5 -dir /);
   assert.match(run.termcheckArgs, /^-redact -patterns=leak -leak-ignore \/Users\/dev\/ -dir \S+$/m, 'the leak patterns run over the OCR text');
 });
 

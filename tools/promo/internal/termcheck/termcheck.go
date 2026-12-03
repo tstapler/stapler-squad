@@ -44,6 +44,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	budgets := fs.String("budgets", BudgetsPath, "budgets file read for ocrMinConfidence (media-text mode; absent means the default)")
 	ocrAllow := fs.String("ocr-allowlist", OCRAllowlistPath, "OCR false-positive allow-list, shot-name:reason (media-text mode; absent means empty)")
 	minWords := fs.Int("min-words", 0, "media-text mode: fail unless OCR recognised at least this many words in total")
+	minPerSource := fs.Int("min-words-per-source", 0, "media-text mode: fail unless OCR recognised at least this many words in each image or video")
 	leakIgnore := fs.String("leak-ignore", "", "leak mode: comma-separated documented fake path prefixes removed before matching (tests/demo/scenario/leak_test.go)")
 	hosts := fs.String("capture-hosts", "", "leak mode: comma-separated host names that must not appear; this host's name is always added")
 	redact := fs.Bool("redact", false, "name only the file and line of a finding, never the term (CI logs are public)")
@@ -59,7 +60,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return ExitError
 	}
 	if *mode == "media-text" {
-		return runMediaText(*dir, *budgets, *ocrAllow, *minWords, redactor(*redact), stdout, stderr)
+		return runMediaText(*dir, *budgets, *ocrAllow, wordFloors{*minWords, *minPerSource}, redactor(*redact), stdout, stderr)
 	}
 	res, err := run(*mode, *repo, *base, *allowPath, *dir)
 	if err != nil {
