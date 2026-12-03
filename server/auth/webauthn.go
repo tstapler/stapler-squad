@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/tstapler/stapler-squad/log"
 
@@ -95,14 +96,12 @@ func NewHandler(rpIDs []string, origins []string, store *CredentialStore, sessio
 // hostname for the rest of the process's life, fall back to hostnameValidator
 // and register the hostname as a new rpID on demand.
 func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
-	hostname := r.Host
-	if host, _, err := net.SplitHostPort(r.Host); err == nil {
-		hostname = host
-	}
+	hostname := requestHostname(r)
 
 	h.mu.RLock()
-	if _, ok := h.proxyRPIDs[hostname]; ok {
-		wa := h.webauthn[hostname]
+	key := proxyLookupKey(r)
+	if _, ok := h.proxyRPIDs[key]; ok {
+		wa := h.webauthn[key]
 		h.mu.RUnlock()
 		return wa, nil
 	}
@@ -140,12 +139,14 @@ func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
 	return h.registerRPIDLocked(hostname)
 }
 
-// RegisterOrigin adds a WebAuthn instance for rpID that accepts exactly origin
-// (https://<host>, no port, for a trusted proxy host). Unknown hosts still fail
-// closed in webauthnForHost.
+// RegisterOrigin adds a WebAuthn instance for a trusted proxy host. rpID must
+// be a lower-case DNS name, origin exactly https://<rpID> (no port, path or
+// userinfo). It refuses a duplicate or an rpID that collides with a LAN rpID,
+// so a proxy instance can never be replaced or shadow an existing one. Unknown
+// hosts still fail closed in webauthnForHost.
 func (h *Handler) RegisterOrigin(rpID, origin string) error {
-	if rpID == "" || origin == "" {
-		return fmt.Errorf("rpID and origin are required")
+	if err := validateProxyOrigin(rpID, origin); err != nil {
+		return err
 	}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPDisplayName: "Stapler Squad",
@@ -157,10 +158,59 @@ func (h *Handler) RegisterOrigin(rpID, origin string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if _, dup := h.proxyRPIDs[rpID]; dup {
+		return fmt.Errorf("proxy rpID %s is already registered", rpID)
+	}
+	if _, taken := h.webauthn[rpID]; taken {
+		return fmt.Errorf("proxy rpID %s collides with an existing rpID", rpID)
+	}
+	for _, lan := range h.rpIDs {
+		if hostnameMatchesRPID(rpID, lan) {
+			return fmt.Errorf("proxy rpID %s collides with LAN rpID %s", rpID, lan)
+		}
+	}
 	h.webauthn[rpID] = wa
 	h.proxyRPIDs[rpID] = struct{}{}
 	return nil
 }
+
+// validateProxyOrigin checks the shape RegisterOrigin accepts.
+func validateProxyOrigin(rpID, origin string) error {
+	if rpID == "" || origin == "" {
+		return fmt.Errorf("rpID and origin are required")
+	}
+	if rpID != strings.ToLower(rpID) || strings.ContainsAny(rpID, ":/@ ") || net.ParseIP(rpID) != nil {
+		return fmt.Errorf("proxy rpID %q must be a lower-case host name", rpID)
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return fmt.Errorf("parse proxy origin %q: %w", origin, err)
+	}
+	if u.Scheme != "https" || u.Hostname() != rpID || u.Port() != "" || u.Host != rpID ||
+		u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return fmt.Errorf("proxy origin %q must be exactly https://%s", origin, rpID)
+	}
+	return nil
+}
+
+// isProxyRequest reports whether r is served by a proxy RP ID, which is an
+// exact (case-insensitive) host match and never a suffix match.
+func (h *Handler) isProxyRequest(r *http.Request) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	_, ok := h.proxyRPIDs[proxyLookupKey(r)]
+	return ok
+}
+
+// requestHostname is r.Host without its port.
+func requestHostname(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.Host); err == nil {
+		return host
+	}
+	return r.Host
+}
+
+func proxyLookupKey(r *http.Request) string { return strings.ToLower(requestHostname(r)) }
 
 // registerRPIDLocked adds hostname to h.webauthn/h.rpIDs/h.origins. Callers
 // must already hold h.mu.Lock().
@@ -200,6 +250,9 @@ func (h *Handler) registerRPIDLocked(hostname string) (*webauthn.WebAuthn, error
 func (h *Handler) RegisterHostname(hostname string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if _, proxy := h.proxyRPIDs[strings.ToLower(hostname)]; proxy {
+		return fmt.Errorf("hostname %s is a proxy rpID and cannot be re-registered as a LAN rpID", hostname)
+	}
 	for _, rpID := range h.rpIDs {
 		if hostnameMatchesRPID(hostname, rpID) {
 			return nil // already registered
@@ -237,13 +290,48 @@ func originForHost(origins []string, hostname string) string {
 	return fmt.Sprintf("%s://%s", u.Scheme, hostname)
 }
 
+// servingRPID is the RP ID credentials are recorded and filtered under for r:
+// the exact proxy host, or "" for the LAN instances.
+func (h *Handler) servingRPID(r *http.Request) string {
+	if h.isProxyRequest(r) {
+		return proxyLookupKey(r)
+	}
+	return ""
+}
+
+// SessionPolicy is the cookie policy and lifetime of a session minted for r:
+// 12 hours with the Lax proxy policy on a proxy RP ID, 30 days with the Strict
+// remote policy elsewhere.
+func (h *Handler) SessionPolicy(r *http.Request) (CookiePolicy, time.Duration) {
+	if h.isProxyRequest(r) {
+		return CookiePolicyPasskeyProxy, proxySessionTTL
+	}
+	return CookiePolicyPasskeyRemote, authTokenTTL
+}
+
+// mintSession issues a passkey session sized by r's RP ID.
+func (h *Handler) mintSession(r *http.Request) (string, error) {
+	_, ttl := h.SessionPolicy(r)
+	token, err := h.session.CreateAuthSessionTTL(ttl, SessionMethodPasskey)
+	if err != nil {
+		return "", fmt.Errorf("create auth session: %w", err)
+	}
+	return token, nil
+}
+
+// hasLiveSession reports whether r already carries a valid auth session.
+func (h *Handler) hasLiveSession(r *http.Request) bool {
+	token, err := getAuthToken(r, h.session.ValidateAuthSession)
+	return err == nil && h.session.ValidateAuthSession(token)
+}
+
 // BeginRegistration starts a passkey registration ceremony.
 func (h *Handler) BeginRegistration(r *http.Request) (*webauthn.SessionData, interface{}, string, error) {
 	wa, err := h.webauthnForHost(r)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	user := newLocalUser(h.store)
+	user := newLocalUserForRP(h.store, h.servingRPID(r))
 
 	creation, sessionData, err := wa.BeginRegistration(user)
 	if err != nil {
@@ -258,45 +346,51 @@ func (h *Handler) BeginRegistration(r *http.Request) (*webauthn.SessionData, int
 	return sessionData, creation, key, nil
 }
 
-// FinishRegistration completes the registration ceremony.
-// displayName is the label provided during invite generation; empty string is accepted.
-func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displayName string) (string, error) {
+// FinishRegistration completes the registration ceremony and records the
+// credential under the serving RP ID. displayName is the label provided during
+// invite generation; empty string is accepted. It mints a session only when r
+// carries none (the first-passkey bootstrap); with a live session it returns
+// ("", false, nil) and leaves that session untouched.
+func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displayName string) (token string, minted bool, err error) {
 	wa, err := h.webauthnForHost(r)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	sessionData, ok := h.session.GetCeremony(ceremonyKey)
 	if !ok {
-		return "", fmt.Errorf("ceremony session not found or expired")
+		return "", false, fmt.Errorf("ceremony session not found or expired")
 	}
 
-	user := newLocalUser(h.store)
-	cred, err := wa.FinishRegistration(user, sessionData, r)
+	rpID := h.servingRPID(r)
+	cred, err := wa.FinishRegistration(newLocalUserForRP(h.store, rpID), sessionData, r)
 	if err != nil {
-		return "", fmt.Errorf("finish registration: %w", err)
+		return "", false, fmt.Errorf("finish registration: %w", err)
 	}
 
-	if err := h.store.AddCredential(*cred, displayName); err != nil {
-		return "", fmt.Errorf("persist credential: %w", err)
+	if err := h.store.AddCredential(*cred, displayName, rpID); err != nil {
+		return "", false, fmt.Errorf("persist credential: %w", err)
 	}
+	log.Info("auth: new passkey registered", "credential_id", fmt.Sprintf("%x", cred.ID), "rp_id", rpID)
 
-	token, err := h.session.CreateAuthSession(SessionMethodPasskey)
+	if h.hasLiveSession(r) {
+		return "", false, nil
+	}
+	token, err = h.mintSession(r)
 	if err != nil {
-		return "", fmt.Errorf("create auth session: %w", err)
+		return "", false, err
 	}
-
-	log.Info("auth: new passkey registered", "credential_id", fmt.Sprintf("%x", cred.ID))
-	return token, nil
+	return token, true, nil
 }
 
-// BeginLogin starts a passkey login ceremony.
+// BeginLogin starts a passkey login ceremony offering only the serving RP ID's
+// credentials.
 func (h *Handler) BeginLogin(r *http.Request) (interface{}, string, error) {
 	wa, err := h.webauthnForHost(r)
 	if err != nil {
 		return nil, "", err
 	}
-	user := newLocalUser(h.store)
+	user := newLocalUserForRP(h.store, h.servingRPID(r))
 
 	assertion, sessionData, err := wa.BeginLogin(user)
 	if err != nil {
@@ -311,7 +405,10 @@ func (h *Handler) BeginLogin(r *http.Request) (interface{}, string, error) {
 	return assertion, key, nil
 }
 
-// FinishLogin completes the login ceremony.
+// FinishLogin completes the login ceremony. It looks the credential up among
+// all stored ones on purpose: hiding other origins' credentials in BeginLogin is
+// not the defence, go-webauthn's rpIdHash check is (see
+// Test_FinishLogin_should_FailOnRPIDHash_When_LANCredentialPresentedOnProxyOrigin).
 func (h *Handler) FinishLogin(ceremonyKey string, r *http.Request) (string, error) {
 	wa, err := h.webauthnForHost(r)
 	if err != nil {
@@ -333,9 +430,9 @@ func (h *Handler) FinishLogin(ceremonyKey string, r *http.Request) (string, erro
 		log.Warn("auth: failed to update credential sign count", "err", updateErr)
 	}
 
-	token, err := h.session.CreateAuthSession(SessionMethodPasskey)
+	token, err := h.mintSession(r)
 	if err != nil {
-		return "", fmt.Errorf("create auth session: %w", err)
+		return "", err
 	}
 
 	log.Info("auth: login successful", "credential_id", fmt.Sprintf("%x", cred.ID))

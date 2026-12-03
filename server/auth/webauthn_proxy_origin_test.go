@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/webauthn"
 )
 
 const proxyTestHost = "app.example.test"
@@ -28,13 +29,17 @@ type softAuthenticator struct {
 	credID []byte
 }
 
-func newSoftAuthenticator(t *testing.T) *softAuthenticator {
+func newSoftAuthenticator(t *testing.T) *softAuthenticator { return newSoftAuthenticatorID(t, 0x42) }
+
+// newSoftAuthenticatorID makes an authenticator whose credential ID is 16 bytes
+// of idByte, so one store can hold several distinct credentials.
+func newSoftAuthenticatorID(t *testing.T, idByte byte) *softAuthenticator {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	return &softAuthenticator{key: key, credID: bytes.Repeat([]byte{0x42}, 16)}
+	return &softAuthenticator{key: key, credID: bytes.Repeat([]byte{idByte}, 16)}
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -110,16 +115,24 @@ func jsonBody(t *testing.T, v any) *bytes.Reader {
 	return bytes.NewReader(b)
 }
 
-func newProxyOriginHandler(t *testing.T, rpID, origin string) *Handler {
+// newBareProxyHandler is a Handler with one LAN rpID (onyx.local) and no proxy origin.
+func newBareProxyHandler(t *testing.T) *Handler {
 	t.Helper()
 	// A store rooted in t.TempDir() keeps the test parallel; NewCredentialStore
 	// would need t.Setenv.
 	store := &CredentialStore{filePath: filepath.Join(t.TempDir(), "passkeys.json")}
 	sessions := NewSessionManager(filepath.Join(t.TempDir(), "auth-sessions.json"))
+	t.Cleanup(sessions.Close)
 	h, err := NewHandler([]string{"onyx.local"}, []string{"https://onyx.local"}, store, sessions, nil)
 	if err != nil {
 		t.Fatalf("NewHandler: %v", err)
 	}
+	return h
+}
+
+func newProxyOriginHandler(t *testing.T, rpID, origin string) *Handler {
+	t.Helper()
+	h := newBareProxyHandler(t)
 	if err := h.RegisterOrigin(rpID, origin); err != nil {
 		t.Fatalf("RegisterOrigin: %v", err)
 	}
@@ -148,7 +161,7 @@ func Test_ProxyOrigin_should_VerifyRegistrationAndLogin_When_PortlessHTTPSOrigin
 		t.Fatalf("BeginRegistration: %v", err)
 	}
 	body := auth.registrationBody(t, proxyTestHost, sd.Challenge, origin)
-	if _, err := h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike"); err != nil {
+	if _, _, err := h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike"); err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
 
@@ -165,7 +178,15 @@ func Test_ProxyOrigin_should_VerifyRegistrationAndLogin_When_PortlessHTTPSOrigin
 
 func Test_ProxyOrigin_should_FailFinish_When_RegisteredOriginHasPort(t *testing.T) {
 	t.Parallel()
-	h := newProxyOriginHandler(t, proxyTestHost, "https://"+proxyTestHost+":8444")
+	// RegisterOrigin refuses a ported origin, so seed the instance directly to
+	// document how go-webauthn behaves when a ported origin is configured.
+	h := newBareProxyHandler(t)
+	wa, err := webauthn.New(&webauthn.Config{RPDisplayName: "x", RPID: proxyTestHost, RPOrigins: []string{"https://" + proxyTestHost + ":8444"}})
+	if err != nil {
+		t.Fatalf("webauthn.New: %v", err)
+	}
+	h.webauthn[proxyTestHost] = wa
+	h.proxyRPIDs[proxyTestHost] = struct{}{}
 	auth := newSoftAuthenticator(t)
 
 	sd, _, regKey, err := h.BeginRegistration(proxyReq(proxyTestHost, nil))
@@ -174,7 +195,7 @@ func Test_ProxyOrigin_should_FailFinish_When_RegisteredOriginHasPort(t *testing.
 	}
 	// A browser on the proxy origin sends the port-less origin.
 	body := auth.registrationBody(t, proxyTestHost, sd.Challenge, "https://"+proxyTestHost)
-	_, err = h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike")
+	_, _, err = h.FinishRegistration(regKey, proxyReq(proxyTestHost, body), "spike")
 	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "origin") {
 		t.Fatalf("FinishRegistration error = %v, want origin mismatch", err)
 	}

@@ -213,31 +213,58 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 	// error, network interruption), the invite token is permanently burned and
 	// the user must generate a new one. This is acceptable for the expected
 	// LAN/Tailscale environment where WebAuthn ceremony failures are rare.
-	var displayName string
-	if setupToken := r.URL.Query().Get("setup_token"); setupToken != "" {
-		consumed := h.setup.Consume(setupToken)
-		if !consumed && h.invites != nil {
-			var label string
-			label, consumed = h.invites.Consume(setupToken)
-			if consumed {
-				displayName = label
-			}
-		}
-		if !consumed {
-			http.Error(w, "setup token invalid or already used", http.StatusUnauthorized)
-			return
-		}
+	displayName, ok := h.consumeSetupToken(w, r)
+	if !ok {
+		return
 	}
 
-	token, err := h.wa.FinishRegistration(ceremonyKey, r, displayName)
+	token, minted, err := h.wa.FinishRegistration(ceremonyKey, r, displayName)
 	if err != nil {
 		log.Error("auth: finish registration failed", "err", err)
 		http.Error(w, fmt.Sprintf("registration failed: %v", err), http.StatusBadRequest)
 		return
 	}
 
-	setAuthCookie(w, token)
+	if minted {
+		h.setPasskeyCookie(w, r, token)
+	}
 	jsonResponse(w, map[string]interface{}{"ok": true})
+}
+
+// consumeSetupToken burns the request's setup or invite token, if it has one.
+// ok=false means the response was already written.
+func (h *httpHandlers) consumeSetupToken(w http.ResponseWriter, r *http.Request) (displayName string, ok bool) {
+	setupToken := r.URL.Query().Get("setup_token")
+	if setupToken == "" {
+		return "", true
+	}
+	consumed := h.setup.Consume(setupToken)
+	if !consumed && h.invites != nil {
+		var label string
+		label, consumed = h.invites.Consume(setupToken)
+		if consumed {
+			displayName = label
+		}
+	}
+	if !consumed {
+		http.Error(w, "setup token invalid or already used", http.StatusUnauthorized)
+		return "", false
+	}
+	return displayName, true
+}
+
+// setPasskeyCookie sets the session cookie a passkey ceremony minted, with the
+// lifetime and attributes of the serving RP ID's policy.
+func (h *httpHandlers) setPasskeyCookie(w http.ResponseWriter, r *http.Request, token string) {
+	policy, ttl := h.wa.SessionPolicy(r)
+	if policy == CookiePolicyPasskeyRemote {
+		setAuthCookie(w, token)
+		return
+	}
+	c := newSessionCookie(token, sessionCookieAttrs(r, policy, h.isTrustedProxyHost, h.listener))
+	c.MaxAge = int(ttl.Seconds())
+	c.Expires = time.Now().Add(ttl)
+	http.SetCookie(w, c)
 }
 
 // beginLogin starts a WebAuthn login ceremony.
@@ -294,7 +321,7 @@ func (h *httpHandlers) finishLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.metrics.recordLogin(SessionMethodPasskey, true)
-	setAuthCookie(w, token)
+	h.setPasskeyCookie(w, r, token)
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 

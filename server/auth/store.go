@@ -42,6 +42,9 @@ type storedCredential struct {
 	DisplayName     string                 `json:"display_name,omitempty"`
 	CreatedAt       time.Time              `json:"created_at,omitempty"`
 	LastUsedAt      *time.Time             `json:"last_used_at,omitempty"`
+	// RPID is the proxy RP ID the credential was registered on. Empty for LAN
+	// credentials and for every record written before the field existed.
+	RPID string `json:"rp_id,omitempty"`
 }
 
 // StoredCredentialInfo is the public view of a stored credential for the HTTP API.
@@ -80,11 +83,24 @@ func (cs *CredentialStore) HasCredentials() bool {
 
 // GetCredentials returns a copy of all stored credentials.
 func (cs *CredentialStore) GetCredentials() []webauthn.Credential {
+	return cs.credentialsWhere(func(storedCredential) bool { return true })
+}
+
+// GetCredentialsForRP returns the credentials registered for rpID. An empty
+// rpID selects the LAN and legacy credentials, which never carry an RPID.
+func (cs *CredentialStore) GetCredentialsForRP(rpID string) []webauthn.Credential {
+	return cs.credentialsWhere(func(sc storedCredential) bool { return sc.RPID == rpID })
+}
+
+func (cs *CredentialStore) credentialsWhere(keep func(storedCredential) bool) []webauthn.Credential {
 	cs.mu.RLock()
 	defer cs.mu.RUnlock()
 
 	creds := make([]webauthn.Credential, 0, len(cs.data.Credentials))
 	for _, sc := range cs.data.Credentials {
+		if !keep(sc) {
+			continue
+		}
 		creds = append(creds, webauthn.Credential{
 			ID:              sc.ID,
 			PublicKey:       sc.PublicKey,
@@ -96,8 +112,9 @@ func (cs *CredentialStore) GetCredentials() []webauthn.Credential {
 }
 
 // AddCredential persists a new credential atomically.
-// displayName is stored as-is; callers may pass an empty string.
-func (cs *CredentialStore) AddCredential(cred webauthn.Credential, displayName string) error {
+// displayName is stored as-is; callers may pass an empty string. rpID is the
+// proxy RP ID the credential belongs to, or "" for a LAN credential.
+func (cs *CredentialStore) AddCredential(cred webauthn.Credential, displayName, rpID string) error {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
 
@@ -108,6 +125,7 @@ func (cs *CredentialStore) AddCredential(cred webauthn.Credential, displayName s
 		Authenticator:   cred.Authenticator,
 		DisplayName:     displayName,
 		CreatedAt:       time.Now().UTC(),
+		RPID:            rpID,
 	})
 
 	return cs.save()

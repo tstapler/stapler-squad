@@ -21,6 +21,11 @@ const (
 	// authTokenTTL is how long an authenticated session lasts.
 	authTokenTTL = 30 * 24 * time.Hour
 
+	// proxySessionTTL is how long a passkey session minted on a proxy origin
+	// lasts; shorter than authTokenTTL because that origin is reachable by anyone
+	// the proxy admits.
+	proxySessionTTL = 12 * time.Hour
+
 	// ceremonySessionTTL is how long a WebAuthn ceremony (register/login) is
 	// valid. Must be long enough for the user to complete the browser flow.
 	ceremonySessionTTL = 5 * time.Minute
