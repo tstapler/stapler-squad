@@ -40,6 +40,9 @@ type Handler struct {
 	// RP IDs added by RegisterOrigin. webauthnForHost matches them with == only,
 	// never hostnameMatchesRPID, so a subdomain cannot pick a proxy instance.
 	proxyRPIDs map[string]struct{}
+	// isTrustedProxyHost, when set, makes webauthnForHost refuse a trusted proxy
+	// host that has no proxy RP ID. Nil (flag off) keeps the LAN-only behaviour.
+	isTrustedProxyHost func(string) bool
 	// The credential and session stores.
 	store   *CredentialStore
 	session *SessionManager
@@ -130,6 +133,10 @@ func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
 		h.mu.RUnlock()
 		return wa, nil
 	}
+	if h.isTrustedProxyHost != nil && h.isTrustedProxyHost(hostname) {
+		h.mu.RUnlock()
+		return nil, fmt.Errorf("no proxy rpID registered for trusted host %s", hostname)
+	}
 	for _, rpID := range h.rpIDs {
 		if hostnameMatchesRPID(hostname, rpID) {
 			wa := h.webauthn[rpID]
@@ -162,6 +169,16 @@ func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
 		return wa, nil
 	}
 	return h.registerRPIDLocked(hostname)
+}
+
+// RefuseUnregisteredProxyHosts makes webauthnForHost fail closed for any host
+// isTrusted accepts but RegisterOrigin has not (yet, or ever) registered, so such
+// a host can never be adopted as a LAN RP ID through the hostname validator or a
+// LAN suffix match. Call it before the routes are mounted.
+func (h *Handler) RefuseUnregisteredProxyHosts(isTrusted func(string) bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.isTrustedProxyHost = isTrusted
 }
 
 // RegisterOrigin adds a WebAuthn instance for a trusted proxy host. rpID must
@@ -279,6 +296,9 @@ func (h *Handler) RegisterHostname(hostname string) error {
 	defer h.mu.Unlock()
 	if _, proxy := h.proxyRPIDs[strings.ToLower(hostname)]; proxy {
 		return fmt.Errorf("hostname %s is a proxy rpID and cannot be re-registered as a LAN rpID", hostname)
+	}
+	if h.isTrustedProxyHost != nil && h.isTrustedProxyHost(hostname) {
+		return fmt.Errorf("hostname %s is a trusted proxy host and cannot be registered as a LAN rpID", hostname)
 	}
 	for _, rpID := range h.rpIDs {
 		if hostnameMatchesRPID(hostname, rpID) {

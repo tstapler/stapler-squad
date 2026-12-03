@@ -311,12 +311,12 @@ func TestRemoteOnTopology_ShouldBehaveAsMain_When_FlagOff(t *testing.T) {
 	local := muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: "onyx.local", stamp: access.ListenerLocal}.serve(host.mux)
 	assert.Equal(t, http.StatusOK, local.Code, "setup-token flow still works on both listeners")
 
-	registerProxyPasskeyOrigins(&remoteAccessResult{Handler: wa})
+	installProxyPasskeyOrigins(wa, host)
 	proxy := muxReq{method: http.MethodPost, path: "/auth/register/begin?setup_token=" + tok, host: proxyHost, stamp: access.ListenerRemote}.serve(host.mux)
 	assert.GreaterOrEqual(t, proxy.Code, 400, "the proxy host is not a seeded RP ID")
 }
 
-func TestRegisterProxyPasskeyOrigins_ShouldRegisterOncePerHost_When_CachedFlagOnAndSkipWhenNilOrOff(t *testing.T) {
+func TestInstallProxyPasskeyOrigins_ShouldRegisterOncePerHost_When_CachedFlagOnAndSkipWhenOff(t *testing.T) {
 	t.Setenv(server.TrustedProxyHostsEnv, proxyHost+", "+proxyHost+",second.example.test")
 	sessions := serverauth.NewSessionManager("")
 	t.Cleanup(sessions.Close)
@@ -327,23 +327,21 @@ func TestRegisterProxyPasskeyOrigins_ShouldRegisterOncePerHost_When_CachedFlagOn
 	}
 
 	setPasskeyProxy(t, true)
-	registerProxyPasskeyOrigins(nil)
-	registerProxyPasskeyOrigins(&remoteAccessResult{})
 	wa := newHandler()
-	registerProxyPasskeyOrigins(&remoteAccessResult{Handler: wa})
+	installProxyPasskeyOrigins(wa, newFakeAuthHost(proxyHost, "second.example.test"))
 	assert.ErrorContains(t, wa.RegisterOrigin(proxyHost, "https://"+proxyHost), "already registered")
 	assert.ErrorContains(t, wa.RegisterOrigin("second.example.test", "https://second.example.test"), "already registered")
 	assert.NoError(t, wa.RegisterOrigin("third.example.test", "https://third.example.test"), "only the trusted hosts were registered")
 
 	setPasskeyProxy(t, false)
 	off := newHandler()
-	registerProxyPasskeyOrigins(&remoteAccessResult{Handler: off})
+	installProxyPasskeyOrigins(off, newFakeAuthHost(proxyHost))
 	assert.NoError(t, off.RegisterOrigin(proxyHost, "https://"+proxyHost), "cached flag off registers nothing")
 }
 
 // The flag is read once, at setupLocalAuth: flipping the live config afterwards
 // must not register proxy RP IDs behind a gate that was built without them.
-func TestRegisterProxyPasskeyOrigins_ShouldRegisterNothing_When_LiveFlagFlipsOnAfterSetup(t *testing.T) {
+func TestInstallProxyPasskeyOrigins_ShouldRegisterNothing_When_LiveFlagFlipsOnAfterSetup(t *testing.T) {
 	envtest.NewIsolatedStateDir(t)
 	t.Setenv(server.TrustedProxyHostsEnv, proxyHost)
 	setPasskeyProxy(t, false)
@@ -357,7 +355,7 @@ func TestRegisterProxyPasskeyOrigins_ShouldRegisterNothing_When_LiveFlagFlipsOnA
 	t.Cleanup(sessions.Close)
 	wa, err := serverauth.NewHandler([]string{"onyx.local"}, []string{"https://onyx.local"}, &serverauth.CredentialStore{}, sessions, nil)
 	require.NoError(t, err)
-	registerProxyPasskeyOrigins(&remoteAccessResult{Handler: wa})
+	installProxyPasskeyOrigins(wa, newFakeAuthHost(proxyHost))
 	assert.NoError(t, wa.RegisterOrigin(proxyHost, "https://"+proxyHost), "no proxy origin was registered by the cached-off decision")
 }
 

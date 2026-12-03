@@ -152,27 +152,31 @@ func setupProxyPasskeys(srv authHost, sessions *serverauth.SessionManager, store
 	return nil
 }
 
-// registerProxyPasskeyOrigins adds the trusted proxy hosts as RP IDs on the
-// remote-access Handler (which already owns the /auth/* routes). It does
-// nothing when the cached flag decision is off or remote access is not running.
-// A host that cannot be registered (for example one under a LAN RP ID) is
-// logged and skipped.
-func registerProxyPasskeyOrigins(remote *remoteAccessResult) {
-	if remote == nil || remote.Handler == nil {
+// installProxyPasskeyOrigins makes the trusted proxy hosts RP IDs of the
+// remote-access Handler and makes that Handler refuse any trusted host it could
+// not register. initRemoteAuth calls it between NewHandler and RegisterRoutes, so
+// no request can reach the shared mux while a proxy host is still unregistered.
+// It needs setupLocalAuth to have run first (it reads the cached flag decision)
+// and does nothing when that decision is off.
+func installProxyPasskeyOrigins(wa *serverauth.Handler, srv authHost) {
+	if !passkeyProxyOn.Load() {
 		return
 	}
-	registerProxyOrigins(remote.Handler, trustedProxyHostsFromEnv())
+	wa.RefuseUnregisteredProxyHosts(srv.IsTrustedProxyHost)
+	registerProxyOrigins(wa, trustedProxyHostsFromEnv())
 }
 
 // registerProxyOrigins is the only place that calls RegisterOrigin, and it
-// refuses unless the cached flag decision is on.
+// refuses unless the cached flag decision is on. A host that cannot be
+// registered stays refused (see installProxyPasskeyOrigins), so the failure is
+// fail-closed and loud rather than fatal to remote access.
 func registerProxyOrigins(wa *serverauth.Handler, hosts []string) {
 	if !passkeyProxyOn.Load() {
 		return
 	}
 	for _, host := range hosts {
 		if err := wa.RegisterOrigin(host, "https://"+host); err != nil {
-			log.Warn("proxy passkey origin not registered", "host", host, "err", err)
+			log.Error("proxy passkey origin not registered; host refused", "host", host, "err", err)
 		}
 	}
 }

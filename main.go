@@ -549,7 +549,6 @@ var (
 						return fmt.Errorf("start remote access: %w", raErr)
 					}
 				}
-				registerProxyPasskeyOrigins(remoteAccess)
 
 				// The hostname detector always starts, regardless of the
 				// remote-access/passkey setting -- periodic redetection of
@@ -1483,6 +1482,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	if err != nil {
 		return nil, fmt.Errorf("create webauthn handler: %w", err)
 	}
+	installProxyPasskeyOrigins(waHandler, srv)
 
 	setupMgr := serverauth.NewSetupManager()
 	inviteMgr := serverauth.NewInviteManager()
