@@ -187,6 +187,8 @@ func TestHealthRecovery_should_CloseTheNewPane_When_SessionIsRetiredDuringStart(
 		{"archive", true},
 		{"pause", true},
 		{"hibernate", true},
+		{"delete", false},
+		{"delete", true},
 		// Not "stop" after a dead-pane kill: see retiredSinceLoad's ownKill.
 	}
 	for _, tc := range cases {
@@ -200,7 +202,13 @@ func TestHealthRecovery_should_CloseTheNewPane_When_SessionIsRetiredDuringStart(
 			checker := NewSessionHealthChecker(f.storage)
 			checker.startedAt = time.Time{}
 			var left *domain.InstanceData
+			retired := false
 			checker.beforeStart = func() {
+				retired = true
+				if tc.action == "delete" {
+					f.delete(t)
+					return
+				}
 				f.retire(t, tc.action)
 				left = f.record(t)
 			}
@@ -215,12 +223,123 @@ func TestHealthRecovery_should_CloseTheNewPane_When_SessionIsRetiredDuringStart(
 			checker.checkInstances([]*instance.Instance{loaded})
 			results := checker.checkInstances([]*instance.Instance{loaded})
 
-			require.NotNil(t, left, "the recovery never reached the start")
+			require.True(t, retired, "the recovery never reached the start")
 			require.Len(t, results, 1)
 			assert.False(t, results[0].RecoveryAttempted)
+			if tc.action == "delete" {
+				assert.False(t, f.paneExists(t), "a deleted session must not be left with a live pane")
+				return
+			}
 			f.assertNoRecoveredPane(t, left)
 		})
 	}
+}
+
+func (f *retireFixture) delete(t *testing.T) {
+	t.Helper()
+	require.NoError(t, f.live.Destroy())
+	require.NoError(t, f.storage.DeleteInstance(f.live.Title))
+}
+
+// A row written before UUIDs existed gets a fresh UUID on every load, so only its title finds it.
+func TestHealthRecovery_should_UseTheTitle_When_TheStoredRowHasNoUUID(t *testing.T) {
+	t.Parallel()
+	for name, archived := range map[string]bool{"recovers": false, "respects_archive": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRetireFixture(t)
+			repo := session.NewTestEntRepository(t)
+			storage, err := session.NewStorageWithRepository(repo)
+			require.NoError(t, err)
+			data := f.live.ToInstanceData()
+			data.UUID = ""
+			require.NoError(t, repo.Create(context.Background(), data))
+			loaded, err := instance.FromInstanceDataDeferred(data)
+			require.NoError(t, err)
+			require.NotEmpty(t, loaded.UUID)
+			require.Equal(t, f.socket, loaded.TmuxServerSocket)
+			t.Cleanup(func() { _ = loaded.KillSession() })
+			if archived {
+				done, err := storage.ArchiveInstanceDataByID(data.Title, time.Now())
+				require.NoError(t, err)
+				require.True(t, done)
+			}
+			require.NoError(t, f.live.KillSession())
+			checker := NewSessionHealthChecker(storage)
+
+			checker.checkInstances([]*instance.Instance{loaded})
+			results := checker.checkInstances([]*instance.Instance{loaded})
+
+			require.Len(t, results, 1)
+			assert.Equal(t, !archived, results[0].RecoverySuccess, "actions: %v", results[0].Actions)
+			assert.Equal(t, !archived, f.paneExists(t))
+		})
+	}
+}
+
+// A record that cannot be read before the kill leaves the dead pane and its status alone.
+func TestHealthRecovery_should_LeaveTheDeadPane_When_TheRecordIsUnreadableBeforeTheKill(t *testing.T) {
+	t.Parallel()
+	for name, grace := range map[string]bool{"post_grace": false, "startup_grace": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRetireFixture(t)
+			repo := session.NewTestEntRepository(t)
+			storage, err := session.NewStorageWithRepository(repo)
+			require.NoError(t, err)
+			require.NoError(t, storage.AddInstance(f.live))
+			checker := NewSessionHealthChecker(storage, WithDeadPaneRecorder(
+				func(string, string, domain.StopSnapshot, domain.ObservedState) {
+					require.NoError(t, repo.Close())
+				}))
+			if !grace {
+				checker.startedAt = time.Time{}
+			}
+			f.crashPane(t)
+			loaded := f.copyOfLive(t)
+
+			checker.checkInstances([]*instance.Instance{loaded})
+			results := checker.checkInstances([]*instance.Instance{loaded})
+
+			require.Len(t, results, 1)
+			assert.False(t, results[0].RecoverySuccess, "actions: %v", results[0].Actions)
+			assert.True(t, f.paneExists(t), "the dead pane must be kept")
+			assert.Equal(t, domain.Active, loaded.GetLifecycleStatus())
+		})
+	}
+}
+
+// The title's tmux name now belongs to a newer session, so closing by name would kill its pane.
+func TestHealthRecovery_should_LeaveThePane_When_TheTitleIsRecreatedDuringStart(t *testing.T) {
+	t.Parallel()
+	f := newRetireFixture(t)
+	checker := NewSessionHealthChecker(f.storage)
+	loaded := f.copyOfLive(t)
+	require.NoError(t, f.live.KillSession())
+	var newer *instance.Instance
+	checker.beforeStart = func() {
+		require.NoError(t, f.storage.DeleteInstance(f.live.Title))
+		var err error
+		newer, err = instance.NewInstance(instance.InstanceOptions{
+			Title: f.live.Title, Path: t.TempDir(), Program: "sleep 600",
+			SessionType: domain.SessionTypeDirectory, TmuxPrefix: "test_retire_", TmuxServerSocket: f.socket,
+		})
+		require.NoError(t, err)
+		require.NoError(t, newer.Start(true))
+		require.NoError(t, f.storage.AddInstance(newer))
+	}
+	t.Cleanup(func() {
+		if newer != nil {
+			_ = newer.Destroy()
+		}
+	})
+
+	checker.checkInstances([]*instance.Instance{loaded})
+	checker.checkInstances([]*instance.Instance{loaded})
+
+	require.NotNil(t, newer, "the recovery never reached the start")
+	require.Equal(t, f.live.GetTmuxSessionName(), newer.GetTmuxSessionName())
+	assert.True(t, f.paneExists(t), "the newer session's pane must survive")
 }
 
 // exitSaver persists the running instance when it sees its process exit, as the server does.

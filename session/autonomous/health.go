@@ -285,11 +285,35 @@ func suspendedSkipReason(status domain.Status) (string, bool) {
 	}
 }
 
+// errStateUnconfirmed marks a recovery abandoned because the stored record could not be read.
+var errStateUnconfirmed = errors.New("current session state unconfirmed")
+
 // retirement is why a recovery must not leave a pane running. unreadable is set when the
 // stored record could not be read, so nothing is known either way.
 type retirement struct {
 	reason     string
+	deleted    bool
 	unreadable error
+}
+
+// storedRecord finds inst's row. A row with no UUID gets a random one on every load, so on a
+// miss the title is tried, and accepted only for such a row.
+func (h *SessionHealthChecker) storedRecord(inst *instance.Instance) (*domain.InstanceData, error) {
+	record, err := h.storage.FindInstanceDataByID(inst.UUID)
+	if !errors.Is(err, domain.ErrInstanceDataNotFound) {
+		return record, err
+	}
+	record, err = h.storage.FindInstanceDataByID(inst.Title)
+	if err == nil && record.UUID != "" {
+		return nil, domain.ErrInstanceDataNotFound
+	}
+	return record, err
+}
+
+// titleMayBeReused reports whether another record may now hold title, and so its tmux name.
+func (h *SessionHealthChecker) titleMayBeReused(title string) bool {
+	_, err := h.storage.FindInstanceDataByID(title)
+	return !errors.Is(err, domain.ErrInstanceDataNotFound)
 }
 
 // retiredSinceLoad re-reads the stored record: the copy under recovery was loaded at the start
@@ -299,16 +323,12 @@ func (h *SessionHealthChecker) retiredSinceLoad(inst *instance.Instance, ownKill
 	if h.storage == nil {
 		return retirement{}, false // unit tests without persistence
 	}
-	id := inst.UUID
-	if id == "" {
-		id = inst.Title
-	}
-	record, err := h.storage.FindInstanceDataByID(id)
+	record, err := h.storedRecord(inst)
 	switch {
 	case errors.Is(err, domain.ErrInstanceDataNotFound):
-		return retirement{reason: "Skipped (session was deleted)"}, true
+		return retirement{reason: "Skipped (session was deleted)", deleted: true}, true
 	case err != nil:
-		return retirement{unreadable: fmt.Errorf("read current session state: %w", err)}, true
+		return retirement{unreadable: fmt.Errorf("%w: %w", errStateUnconfirmed, err)}, true
 	case record.ArchivedAt != nil:
 		return retirement{reason: "Skipped (session is archived)"}, true
 	case ownKill && record.Status == domain.Stopped:
@@ -320,7 +340,7 @@ func (h *SessionHealthChecker) retiredSinceLoad(inst *instance.Instance, ownKill
 
 // startUnlessRetired starts a pane for inst, a throwaway copy, only while the stored record
 // still wants one, and closes it again if the record was retired during the start. It never
-// writes the record. A non-empty retired is why no pane was left running.
+// writes the record. A non-empty retired is why the recovery stood down.
 func (h *SessionHealthChecker) startUnlessRetired(inst *instance.Instance, ownKill bool) (retired string, err error) {
 	if r, ok := h.retiredSinceLoad(inst, ownKill); ok {
 		return r.reason, r.unreadable
@@ -341,6 +361,11 @@ func (h *SessionHealthChecker) startUnlessRetired(inst *instance.Instance, ownKi
 	}
 	inst.Display().StopVNC()
 	inst.Display().StopCDP()
+	// Panes are closed by tmux name, which a session re-created under this title shares.
+	if r.deleted && h.titleMayBeReused(inst.Title) {
+		log.Warn("health check: session deleted and its title reused, leaving the pane", "session", inst.Title)
+		return r.reason, nil
+	}
 	if err := inst.KillSession(); err != nil {
 		return "", fmt.Errorf("close the pane of a session retired mid-recovery (%s): %w", r.reason, err)
 	}
@@ -621,6 +646,11 @@ func (h *SessionHealthChecker) handleCrashedPane(instance *instance.Instance, ex
 	}
 
 	retired, err := h.respawnDeadPane(instance)
+	if errors.Is(err, errStateUnconfirmed) {
+		// Not a failed respawn: MarkCrashed would kill the pane of a session nothing is known about.
+		recordStartFailure(instance, err, "Failed to respawn dead pane", result)
+		return
+	}
 	if err != nil {
 		exitReason = fmt.Sprintf("%s (auto-recovery failed: %v)", exitReason, err)
 		if markErr := instance.MarkCrashed(exitReason); markErr != nil {
