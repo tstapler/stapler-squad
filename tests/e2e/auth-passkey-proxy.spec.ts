@@ -63,7 +63,8 @@ async function addVirtualAuthenticator(context: BrowserContext, page: Page): Pro
 }
 
 test.describe('passkeys on the proxy origin (passkey_proxy_enabled)', () => {
-  test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT_MS });
+  // retries: 0 because the server keeps the registered passkey, so a retry would add a second one and break the single-row assertion.
+  test.describe.configure({ mode: 'serial', timeout: TEST_TIMEOUT_MS, retries: 0 });
 
   let server: TestServer;
 
@@ -77,34 +78,37 @@ test.describe('passkeys on the proxy origin (passkey_proxy_enabled)', () => {
   });
 
   test('passkeyProxy_should_RegisterThenSignInWithPasskey_When_VirtualAuthenticator', async ({ page, context }) => {
-    await dismissTours(context);
-    await routeProxyOrigin(context, server);
-    await addVirtualAuthenticator(context, page);
-    await page.setViewportSize({ width: 1280, height: 800 });
+    try {
+      await dismissTours(context);
+      await routeProxyOrigin(context, server);
+      await addVirtualAuthenticator(context, page);
+      await page.setViewportSize({ width: 1280, height: 800 });
 
-    await page.goto(`${PROXY_ORIGIN}/login`);
-    await expect(page.getByRole('button', { name: 'Sign in with passkey' })).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
-    await expect(page.getByTestId('signin-command')).toBeVisible();
+      await page.goto(`${PROXY_ORIGIN}/login`);
+      await expect(page.getByRole('button', { name: 'Sign in with passkey' })).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+      await expect(page.getByTestId('signin-command')).toBeVisible();
 
-    await page.goto(`${PROXY_ORIGIN}/auth/local-login?code=${await mintSignInCode(server)}`);
-    await expect(page).not.toHaveURL(/\/login/, { timeout: FIRST_PAINT_TIMEOUT_MS });
+      await page.goto(`${PROXY_ORIGIN}/auth/local-login?code=${await mintSignInCode(server)}`);
+      await expect(page).not.toHaveURL(/\/login/, { timeout: FIRST_PAINT_TIMEOUT_MS });
 
-    await page.goto(`${PROXY_ORIGIN}/account`);
-    await page.getByRole('button', { name: `Add a passkey for ${PROXY_HOST}` }).click();
-    await page.getByRole('button', { name: 'Add passkey' }).click();
-    await expect(page.getByText(`Passkey added for ${PROXY_HOST}.`)).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
-    await expect(page.getByTestId('credential-address')).toHaveText(PROXY_HOST);
+      await page.goto(`${PROXY_ORIGIN}/account`);
+      await page.getByRole('button', { name: `Add a passkey for ${PROXY_HOST}` }).click();
+      await page.getByRole('button', { name: 'Add passkey' }).click();
+      await expect(page.getByText(`Passkey added for ${PROXY_HOST}.`)).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+      await expect(page.getByTestId('credential-address')).toHaveText(PROXY_HOST);
 
-    const chip = page.getByRole('button', { name: /^Signed in with sign-in link, expires in .* Open account menu/ });
-    await chip.click();
-    await page.getByRole('group', { name: 'Session', exact: true }).getByRole('button', { name: 'Sign out' }).click();
-    await expect(page).toHaveURL(/\/login\?reason=signed_out/);
+      const chip = page.getByRole('button', { name: /^Signed in with sign-in link, expires in .* Open account menu/ });
+      await chip.click();
+      await page.getByRole('group', { name: 'Session', exact: true }).getByRole('button', { name: 'Sign out' }).click();
+      await expect(page).toHaveURL(/\/login\?reason=signed_out/);
 
-    await page.getByRole('button', { name: 'Sign in with passkey' }).click();
-    await expect(page).not.toHaveURL(/\/login/, { timeout: FIRST_PAINT_TIMEOUT_MS });
-    await expect(page.getByRole('button', { name: /^Signed in with passkey, expires in .* Open account menu/i })).toBeVisible({
-      timeout: FIRST_PAINT_TIMEOUT_MS,
-    });
-    await stopRouting(context);
+      await page.getByRole('button', { name: 'Sign in with passkey' }).click();
+      await expect(page).not.toHaveURL(/\/login/, { timeout: FIRST_PAINT_TIMEOUT_MS });
+      await expect(page.getByRole('button', { name: /^Signed in with passkey, expires in .* Open account menu/i })).toBeVisible({
+        timeout: FIRST_PAINT_TIMEOUT_MS,
+      });
+    } finally {
+      await stopRouting(context);
+    }
   });
 });
