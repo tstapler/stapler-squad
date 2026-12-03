@@ -781,6 +781,21 @@ export function ReviewQueuePanel({
   // Approval actions for APPROVAL_PENDING items
   const { approve: approveRequest, deny: denyRequest } = useApprovalsContext();
 
+  // Acknowledge only once the decision lands: after a failure the approval is still pending,
+  // so its item must stay.
+  const acknowledgeOnSuccess = useCallback(
+    (decision: Promise<void>, sessionId: string) => {
+      void decision.then(
+        () => {
+          acknowledgeSession(sessionId);
+          onAcknowledged?.(sessionId);
+        },
+        (err: unknown) => console.error("[ReviewQueuePanel] failed to resolve approval:", err)
+      );
+    },
+    [acknowledgeSession, onAcknowledged]
+  );
+
   // Keyboard navigation
   const { currentIndex, goToNext, goToPrevious } = useReviewQueueNavigation({
     items,
@@ -1204,10 +1219,7 @@ export function ReviewQueuePanel({
               disabled={isAutoResolved}
               onClick={(e) => {
                 e.stopPropagation();
-                approveRequest(approvalId).finally(() => {
-                  acknowledgeSession(queueItem.sessionId);
-                  onAcknowledged?.(queueItem.sessionId);
-                });
+                acknowledgeOnSuccess(approveRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Approve this tool-use request"}
               aria-label="Approve"
@@ -1221,10 +1233,7 @@ export function ReviewQueuePanel({
               disabled={isAutoResolved}
               onClick={(e) => {
                 e.stopPropagation();
-                denyRequest(approvalId).finally(() => {
-                  acknowledgeSession(queueItem.sessionId);
-                  onAcknowledged?.(queueItem.sessionId);
-                });
+                acknowledgeOnSuccess(denyRequest(approvalId), queueItem.sessionId);
               }}
               title={isAutoResolved ? `Auto-resolved by rule: ${autoResolvedRuleName} — no action needed` : "Deny this tool-use request"}
               aria-label="Deny"

@@ -2051,6 +2051,26 @@ describe("ReviewQueuePanel — auto-resolved-by-rule disable-in-place", () => {
     expect(mockDeny).not.toHaveBeenCalledWith("");
   });
 
+  it.each([
+    ["approve", mockApprove],
+    ["deny", mockDeny],
+  ])("%s_should_AcknowledgeOnlyAfterSuccess_When_Clicked", async (action, decide) => {
+    mockAcknowledge.mockClear();
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => {});
+    decide.mockRejectedValueOnce(new Error("expired"));
+    mockUseReviewQueueContext.mockReturnValue(makeContextValue([makeApprovalItem()]));
+    renderPanel();
+    const button = screen.getByTestId(`${action}-session-approval`);
+
+    fireEvent.click(button);
+    await waitFor(() => expect(consoleError).toHaveBeenCalled());
+    expect(mockAcknowledge).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
+    await waitFor(() => expect(mockAcknowledge).toHaveBeenCalledWith("session-approval"));
+    consoleError.mockRestore();
+  });
+
   it("approveDeny_should_PassThePendingApprovalId_When_Clicked", () => {
     mockUseReviewQueueContext.mockReturnValue(makeContextValue([makeApprovalItem()]));
 
