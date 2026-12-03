@@ -163,7 +163,7 @@ jobs:
           go run ./tools/ci/testshards -pr rest > /dev/null
 
       # Here, not in bazel-guards: a `needs` or `if` added to that job would skip a test inside it,
-      # and test-affected narrows on .go files, so a bazel.yml-only PR would not run the test.
+      # and test-shard narrows on .go files, so a bazel.yml-only PR would not run the test.
       - name: services-cap CI wiring pin
         if: ${{ !cancelled() }}
         run: |

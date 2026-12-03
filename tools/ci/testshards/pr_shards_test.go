@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,17 +51,43 @@ func assertSamePackages(t *testing.T, got, want []string) {
 
 type prWorkflow struct {
 	Jobs map[string]struct {
-		Name     string
-		If       string
-		Needs    any
-		Strategy struct {
+		Name            string
+		If              string
+		ContinueOnError any `yaml:"continue-on-error"`
+		Strategy        struct {
 			FailFast *bool `yaml:"fail-fast"`
-			Matrix   struct{ Shard []string }
+			// A map, so an exclude, include or second axis is visible.
+			Matrix map[string]any
 		}
-		Steps []struct {
-			Name, Run, If string
-			Env           map[string]string
-		}
+		Steps []prStep
+	}
+}
+
+type prStep struct {
+	Name, Run, If   string
+	ContinueOnError any `yaml:"continue-on-error"`
+	Env             map[string]string
+}
+
+// matrixShards returns the shard job's legs.
+func matrixShards(t *testing.T, matrix map[string]any) []string {
+	t.Helper()
+	list, ok := matrix["shard"].([]any)
+	if !ok || len(matrix) != 1 {
+		t.Fatalf("matrix = %v: want only a shard list; exclude, include or another axis changes which legs run", matrix)
+	}
+	var out []string
+	for _, v := range list {
+		out = append(out, fmt.Sprint(v))
+	}
+	return out
+}
+
+// assertAlwaysGates fails if the step can be skipped or its failure ignored.
+func assertAlwaysGates(t *testing.T, s prStep) {
+	t.Helper()
+	if s.If != "" || s.ContinueOnError != nil {
+		t.Errorf("step %q: if = %q, continue-on-error = %v; want neither", s.Name, s.If, s.ContinueOnError)
 	}
 }
 
@@ -99,10 +126,15 @@ func TestBuild_should_RunEveryPRShardExactlyOnce(t *testing.T) {
 	for _, s := range prPlan.shards {
 		want = append(want, s.name)
 	}
-	assertSamePackages(t, job.Strategy.Matrix.Shard, want)
-	if job.If != "" {
-		t.Errorf("test-shard has if: %q; a skipped leg would drop its packages", job.If)
+	assertSamePackages(t, matrixShards(t, job.Strategy.Matrix), want)
+	if job.If != "" || job.ContinueOnError != nil {
+		t.Errorf("test-shard: if = %q, continue-on-error = %v; either would hide a leg's packages", job.If, job.ContinueOnError)
 	}
+	i := slices.IndexFunc(job.Steps, func(s prStep) bool { return s.Name == "Run affected-package tests" })
+	if i < 0 {
+		t.Fatal("test-shard has no test step")
+	}
+	assertAlwaysGates(t, job.Steps[i])
 	if job.Strategy.FailFast == nil || *job.Strategy.FailFast {
 		t.Error("test-shard must set fail-fast: false")
 	}
@@ -117,12 +149,16 @@ func TestBuild_should_ReportOneVerdictUnderTheOldCheckName(t *testing.T) {
 	if job.If != "always() && needs.test-shard.result != 'skipped'" {
 		t.Errorf("if = %q: a failed or cancelled shard must not skip the verdict", job.If)
 	}
+	if job.ContinueOnError != nil {
+		t.Errorf("test-affected: continue-on-error = %v", job.ContinueOnError)
+	}
 	for _, s := range job.Steps {
 		if s.Name != "Require every test shard to pass" {
 			continue
 		}
-		if s.If != "" || s.Env["SHARD_RESULT"] != "${{ needs.test-shard.result }}" {
-			t.Fatalf("verdict step: if = %q, env = %v", s.If, s.Env)
+		assertAlwaysGates(t, s)
+		if s.Env["SHARD_RESULT"] != "${{ needs.test-shard.result }}" {
+			t.Fatalf("verdict step: env = %v", s.Env)
 		}
 		requireTools(t, "bash")
 		for result, pass := range map[string]bool{"success": true, "failure": false, "cancelled": false, "": false} {
@@ -191,7 +227,7 @@ func runPRShards(t *testing.T, affected []string, failShard string) (tested []st
 	}
 	write("affected", strings.Join(affected, "\n")+"\n", 0o644)
 	script := affectedStep(t, "pull_request", "base", "")
-	for _, s := range readBuildWorkflow(t).Jobs["test-shard"].Strategy.Matrix.Shard {
+	for _, s := range matrixShards(t, readBuildWorkflow(t).Jobs["test-shard"].Strategy.Matrix) {
 		cmd := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script)
 		cmd.Dir = dir
 		cmd.Env = isolatedEnv("PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -228,12 +264,35 @@ func TestShardStep_should_TestEveryAffectedPackageExactlyOnce(t *testing.T) {
 	assertSamePackages(t, tested, affected)
 }
 
+// The full suite and an affected subset are separate gotestsum calls in the step.
 func TestShardStep_should_FailOnlyTheShardWhoseTestsFail(t *testing.T) {
 	t.Parallel()
-	_, failed := runPRShards(t, []string{"__ALL__"}, "session")
-	if !slices.Equal(failed, []string{"session"}) {
-		t.Fatalf("failed shards = %v, want [session]", failed)
+	for name, affected := range map[string][]string{
+		"full suite":      {"__ALL__"},
+		"affected subset": pkgs("session/backlog", "session/instance", "server"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, failed := runPRShards(t, affected, "session")
+			if !slices.Equal(failed, []string{"session"}) {
+				t.Fatalf("failed shards = %v, want [session]", failed)
+			}
+		})
 	}
+}
+
+func TestFilterShard_should_KeepEveryPackageInExactlyOneShard(t *testing.T) {
+	t.Parallel()
+	in := strings.Join(prFixture(), "\n")
+	var union []string
+	for _, s := range prPlan.shards {
+		got, err := filterShard(prPlan.shards, s.name, strings.NewReader(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		union = append(union, got...)
+	}
+	assertSamePackages(t, union, prFixture())
 }
 
 func TestRun_should_FilterStdinToTheShard(t *testing.T) {
