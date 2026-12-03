@@ -65,6 +65,10 @@ func (Session) Fields() []ent.Field {
 			Optional(),
 		field.String("tmux_prefix").
 			Optional(),
+		// tmux_title is the title the live tmux session was named after, set when a
+		// rename leaves it behind. Empty means the current title.
+		field.String("tmux_title").
+			Optional(),
 		field.String("backend").
 			Optional().
 			Default("").
@@ -88,6 +92,13 @@ func (Session) Fields() []ent.Field {
 			Optional().
 			Nillable(),
 		field.Time("last_acknowledged").
+			Optional().
+			Nillable(),
+		field.String("pi_session_id").
+			Optional().
+			Default("").
+			Comment("pi coding-agent session id, passed as --session to resume. Empty for non-pi sessions."),
+		field.Time("pi_last_attached").
 			Optional().
 			Nillable(),
 		field.String("mcp_server_url").

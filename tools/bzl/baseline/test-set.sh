@@ -28,7 +28,7 @@ need jq; need git; need go
 if ((DRY)); then
   jq -n --arg out "$OUT" --arg l "$(loadavg1)" '{dry_run:true, out:$out, loadavg1_now:($l|tonumber), max_loadavg1:2.0,
     steps:["require_quiet_host","git worktree add --detach <tmp>/wt HEAD","make proto-gen ent-gen bin/tmux",
-           "gotestsum --jsonfile (session,session/mux,session/tmux,testutil with -p 1)","gotestsum --jsonfile (rest)","write JSON"]}'
+           "gotestsum --jsonfile (session,session/mux,session/sshtransport,session/tmux,testutil with -p 1)","gotestsum --jsonfile (rest)","write JSON"]}'
   exit 0
 fi
 command -v gotestsum >/dev/null || die "gotestsum not installed (make test auto-installs it)"
@@ -42,10 +42,10 @@ unset npm_config_user_agent
 make proto-gen ent-gen bin/tmux >"$TMP/prep.log" 2>&1 || die "prep failed; see $TMP/prep.log"
 export STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN="$PWD/bin/tmux"
 set +e
-gotestsum --jsonfile "$TMP/a.json" --format pkgname-and-test-fails -- -short -timeout=20m -p 1 ./session ./session/mux ./session/tmux ./testutil >"$TMP/a.log" 2>&1
+gotestsum --jsonfile "$TMP/a.json" --format pkgname-and-test-fails -- -short -timeout=20m -p 1 ./session ./session/mux ./session/sshtransport ./session/tmux ./testutil >"$TMP/a.log" 2>&1
 # shellcheck disable=SC2046
 gotestsum --jsonfile "$TMP/b.json" --format pkgname-and-test-fails -- -short -timeout=20m \
-  $(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/tmux|testutil)$') >"$TMP/b.log" 2>&1
+  $(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/sshtransport|session/tmux|testutil)$') >"$TMP/b.log" 2>&1
 set -e
 cat "$TMP/a.json" "$TMP/b.json" | jq -s --arg head "$(git rev-parse --short HEAD)" --arg d "$(date -u +%FT%TZ)" '
   map(select(.Test != null and (.Action=="pass" or .Action=="fail")))

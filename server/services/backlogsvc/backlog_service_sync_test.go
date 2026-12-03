@@ -10,10 +10,12 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
 )
 
@@ -133,7 +135,7 @@ func TestAttachSessionToItem_should_RegenerateSlashCommandsWithNewItemID_When_Re
 	item2ID := makeItem("second item", 3)
 
 	const attachUUID = "relink-session-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "relink-target",
 		UUID:  attachUUID,
 		Path:  worktreePath,
@@ -144,7 +146,7 @@ func TestAttachSessionToItem_should_RegenerateSlashCommandsWithNewItemID_When_Re
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 
 	_, err := svc.AttachSessionToItem(t.Context(), connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
 		ItemId: item1ID, SessionUuid: attachUUID,

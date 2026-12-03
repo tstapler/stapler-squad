@@ -89,7 +89,7 @@ endif
 		touch $(ASDF_STAMP); \
 	fi
 
-.PHONY: setup-git help test-tymux-pin ports build test benchmark install-tools lint lint-custom actor-lint analyze nil-safety security format fmt-check check-deps clean all proto-gen proto-lint proto-build proto-breaking ent-gen web-build test-web-build verify-eval-patch lint-workflows web-dev restart-webrestart-web-profile qr demo-video demo-post-process demo-gif benchmark-baseline benchmark-compare benchmark-tier1 profile-goroutines profile-block profile-mutex profile-trace build-mux install-mux install-service install-service-preflight install-hooks rollback backup-binary uninstall-service setup-codesign _codesign-binary verify-codesign tcc-reset preview dev-stack coverage-func coverage-gaps coverage-pkg coverage-refactor registry-generate-backend registry-generate-frontend registry-generate registry-diff e2e-report e2e-lighthouse build-tmux build-tmux-embed build-ghostty-wasm test-ghostty-wasm verify-ghostty-wasm fetch-ghostty-wasm build-embedded build-embedded-tymux clean-tmux init-submodules fetch-tymuxd build-tymuxd-embed test-with-pinned-tmux test-trace test-profile vet-architecture vet-rpc-markers coverage-integration actor-field-guard pr-field-guard pr-state-write-guard ptmx-field-guard checklocks ensure-otelc otel-auto-smoke otel-auto-smoke-suppression otel-auto-test
+.PHONY: setup-git help test-tymux-pin ports build test benchmark install-tools lint lint-custom actor-lint analyze nil-safety security format fmt-check check-deps clean all proto-gen proto-lint proto-build proto-breaking ent-gen web-build test-web-build verify-eval-patch lint-workflows web-dev restart-webrestart-web-profile qr demo-video demo-post-process demo-gif benchmark-baseline benchmark-compare benchmark-tier1 profile-goroutines profile-block profile-mutex profile-trace build-mux install-mux build-ssq install-ssq install-service install-service-preflight install-hooks rollback backup-binary uninstall-service setup-codesign _codesign-binary verify-codesign tcc-reset preview dev-stack coverage-func coverage-gaps coverage-pkg coverage-refactor registry-generate-backend registry-generate-frontend registry-generate registry-diff e2e-report e2e-lighthouse build-tmux build-tmux-embed build-ghostty-wasm test-ghostty-wasm verify-ghostty-wasm fetch-ghostty-wasm build-embedded build-embedded-tymux clean-tmux init-submodules fetch-tymuxd build-tymuxd-embed test-with-pinned-tmux test-trace test-profile vet-architecture vet-rpc-markers coverage-integration actor-field-guard pr-field-guard pr-state-write-guard ptmx-field-guard checklocks ensure-otelc otel-auto-smoke otel-auto-smoke-suppression otel-auto-test
 
 # Default target
 help: ## Show this help message
@@ -346,6 +346,13 @@ build-mux: ensure-tools ## Build the ssq-mux PTY multiplexer binary (Bazel: //cm
 
 install-mux: ensure-tools ## Build and install ssq-mux to ~/.local/bin
 	@./scripts/install-mux.sh
+
+build-ssq: ensure-tools proto-gen ## Build the ssq API CLI (commands come from the proto descriptors at runtime) (Bazel: //cmd/ssq)
+	go build -o ssq ./cmd/ssq
+	@echo "✅ ssq built to ./ssq"
+
+install-ssq: ensure-tools proto-gen ## Build and install the ssq API CLI to ~/.local/bin (Bazel: //cmd/ssq)
+	go build -o ~/.local/bin/ssq ./cmd/ssq
 
 # ── Pinned tmux binary (for test isolation) ────────────────────────────────
 # Builds tmux 3.8 from the third_party/tmux git submodule.
@@ -725,8 +732,8 @@ test: gen-gate-strict ensure-tools proto-gen $(BIN_TMUX) $(GOTESTSUM_BIN) ## Run
 	# default is 10s -- see session/tmux/tmux.go's sessionCreateTimeoutDefault).
 	# testutil also forks real tmux subprocesses (TestRealTmuxSessionLifecycle) and
 	# hit the same contention under full-suite load -- included in the -p 1 group.
-	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m -p 1 ./session ./session/mux ./session/tmux ./testutil
-	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m $$(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/tmux|testutil)$$')
+	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m -p 1 ./session ./session/mux ./session/sshtransport ./session/tmux ./testutil
+	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m $$(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/sshtransport|session/tmux|testutil)$$')
 endif
 
 test-verbose: ensure-tools proto-gen ## Run tests with verbose output
@@ -761,8 +768,8 @@ test-coverage: ensure-tools proto-gen $(BIN_TMUX) $(GOTESTSUM_BIN) ## Run tests 
 	# Same tmux-contention root cause as the test target above -- see its comment.
 	# Split into two invocations and merge the resulting coverage profiles since
 	# go test only writes one -coverprofile per invocation.
-	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m -p 1 -cover -coverprofile=coverage.tmux.out ./session ./session/mux ./session/tmux ./testutil
-	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m -cover -coverprofile=coverage.rest.out $$(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/tmux|testutil)$$')
+	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m -p 1 -cover -coverprofile=coverage.tmux.out ./session ./session/mux ./session/sshtransport ./session/tmux ./testutil
+	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -short -timeout=20m -cover -coverprofile=coverage.rest.out $$(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/sshtransport|session/tmux|testutil)$$')
 	head -n 1 coverage.tmux.out > coverage.out
 	tail -q -n +2 coverage.tmux.out coverage.rest.out >> coverage.out
 	rm -f coverage.tmux.out coverage.rest.out
@@ -819,8 +826,8 @@ ifneq ($(BUILD_SYSTEM),bazel)
 test-race: gen-gate-strict ensure-tools proto-gen $(BIN_TMUX) $(GOTESTSUM_BIN) ## Run tests with race detector enabled, skipping slow integration tests (Bazel: bazel test --config=race)
 	@echo "[build-system=make] gotestsum -- -race -short -timeout=20m (see Makefile test-race)"
 	# Same tmux-contention root cause as the test target above -- see its comment.
-	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -race -short -timeout=20m -p 1 ./session ./session/mux ./session/tmux ./testutil
-	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -race -short -timeout=20m $$(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/tmux|testutil)$$')
+	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -race -short -timeout=20m -p 1 ./session ./session/mux ./session/sshtransport ./session/tmux ./testutil
+	STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS=30 TMUX_BIN=$(CURDIR)/$(BIN_TMUX) $(GOTESTSUM_BIN) --format pkgname-and-test-fails -- -race -short -timeout=20m $$(go list ./... | grep -vE '^github\.com/tstapler/stapler-squad/(session|session/mux|session/sshtransport|session/tmux|testutil)$$')
 endif
 
 ifneq ($(BUILD_SYSTEM),bazel)
@@ -900,7 +907,7 @@ coverage-integration: ensure-tools proto-gen ## Run integration tests, emit inte
 test-ux-polish: ## Run tests registered in docs/registry/features/ (no server/tmux required)
 	@RUN=$$(python3 -c "import json,glob; ids=[t for p in glob.glob('docs/registry/features/backend/**/*.json',recursive=True) for t in json.load(open(p)).get('testIds',[])]; print('|'.join(sorted(set(ids))))"); \
 	echo "Running: $$RUN"; \
-	go test ./server/services/ -run "$$RUN" -v -timeout 120s
+	go test ./server/services/... -run "$$RUN" -v -timeout 120s
 	go test ./session/prompts/... -v -timeout 30s
 
 test-with-pinned-tmux: ensure-tools proto-gen $(BIN_TMUX) ## Run tests using the pinned tmux binary (reproducible)
@@ -1205,6 +1212,7 @@ ready-scoping-budget: ## Fail when a budgeted package outgrows tools/bzl/scoping
 ready-scoping-boundaries: ## Fail when a scoped package depends (transitively) on a package listed in tools/bzl/scoping/boundaries.txt
 	go run ./tools/bzl/scoping boundaries
 
+# 10m as in lint.yml: a cold runner took 5m33s to report "0 issues".
 ready-complexity-gate: ensure-tools ## New-code-only gocyclo/gocognit/funlen/revive/dupl gate, mirroring lint.yml's PR-only complexity/duplication check
 	@GOBIN=$$(go env GOBIN); \
 	if [ -z "$$GOBIN" ]; then GOBIN=$$(go env GOPATH)/bin; fi; \
@@ -1212,7 +1220,7 @@ ready-complexity-gate: ensure-tools ## New-code-only gocyclo/gocognit/funlen/rev
 		echo "Installing golangci-lint v2..."; \
 		go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
 	fi; \
-	golangci-lint run --timeout=5m --max-issues-per-linter=0 --max-same-issues=0 \
+	golangci-lint run --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 \
 		--enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
 
 # Blocking (2026-08-24): web-app/.jscpd.json sets minLines/minTokens to a precision-tuned
@@ -1256,20 +1264,22 @@ ready-vt-conformance-gate: ## Blocking VT conformance gate: xterm.js and ghostty
 # Package elapsed (go test -json, compile excluded) of `go test -race -short ./server/services` on origin/main at the
 # branch merge base 51132ee23, measured 2026-10-16 on a loaded 127%-CPU machine: 270.229s, 2813 tests, all pass.
 # Refresh these two values only by re-measuring on a clean checkout, never to make a gate pass.
+# The gate now sums FILES_VIEWER_RACE_PACKAGES (run with -p 1); the baseline predates that split and was not re-measured.
+FILES_VIEWER_RACE_PACKAGES = ./server/services ./server/services/contentsearch ./server/services/fileops ./server/services/pathcomplete ./server/services/fsops ./server/services/sessioncreate
 FILES_VIEWER_RACE_BASELINE_SECONDS ?= 270
 FILES_VIEWER_RACE_BUDGET_PERCENT ?= 10
 FILES_VIEWER_JSCPD_THRESHOLD ?= 0.14
 FILES_VIEWER_JSCPD_MIN_HEADROOM ?= 0.02
 # Fixed list of test-name prefixes owned by the files viewer; extend as stories land.
-FILES_VIEWER_GO_TEST_RUN ?= ^(TestOsRoot|TestResolveInWorktree|TestResolveFileRequest|TestFilesFlags|TestFilesViewerGoTests|TestGenFixtureTree|TestStreamingSpike|TestTransportSpike|TestGetFileContent|TestListFiles|TestSearchFiles|TestContent|TestWriteFile|TestFileCodec|TestNewFileVersionToken|TestParseFileVersionToken|TestClassifyReadOnly|TestTruncateOnRuneBoundary|TestStatFile|TestFileAtomic|TestFilesTelemetry|TestAtomicReplace|TestSearchContentHandler|TestStreamLimiter|TestSearchRegistry|TestPathMutexRegistry|TestNewSearchOptions|TestAnalyze|FuzzAnalyze|TestAnalysisCache|TestReadRange|TestFileOps|TestCapabilities)
+FILES_VIEWER_GO_TEST_RUN ?= ^(TestOsRoot|TestResolveInWorktree|TestResolveFileRequest|TestFilesFlags|TestFilesViewerGoTests|TestGenFixtureTree|TestStreamingSpike|TestTransportSpike|TestGetFileContent|TestListFiles|TestSearchFiles|TestContent|TestWriteFile|TestFileCodec|TestNewFileVersionToken|TestParseFileVersionToken|TestClassifyReadOnly|TestTruncateOnRuneBoundary|TestStatFile|TestFileAtomic|TestFilesTelemetry|TestAtomicReplace|TestSearchContentHandler|TestStreamLimiter|TestSearchRegistry|TestPathMutexRegistry|TestNewSearchOptions|TestAnalyze|FuzzAnalyze|TestAnalysisCache|TestReadRange|TestFileOps|TestCapabilities|TestSessionServiceWriteFile|TestSessionService_ShouldServePathCompletions|TestWorkspaceService_ShouldEvictVcsStatusCache|TestNewGatedSessionService_ShouldInjectRegistryIntoFileService|TestRangeLimiter|TestFileService_SetFlagRegistry|TestListPathCompletions|TestNewFileService|TestNewFileOps|TestListWorktrees|TestSplitPathPrefix|TestWorktreeEntries|TestExpandTilde|TestDirCache)
 
 .PHONY: files-viewer-go-tests files-viewer-perf files-viewer-gates files-viewer-server-length-probe
 
 files-viewer-go-tests: ensure-tools proto-gen ## Iterate on the files-viewer Go tests only, with -race (fixed -run prefix list)
-	go test -race -short -timeout=20m -run '$(FILES_VIEWER_GO_TEST_RUN)' ./server/services
+	go test -race -short -timeout=20m -run '$(FILES_VIEWER_GO_TEST_RUN)' ./server/services ./server/services/contentsearch ./server/services/fileops ./server/services/pathcomplete ./server/services/fsops ./server/services/sessioncreate
 
 files-viewer-perf: ensure-tools proto-gen ## Files-viewer benchmarks on full 50k-file fixtures (non-race, run in the background)
-	go test -run '^$$' -bench 'ContentSearch|Transport|Scan64MiB' -benchtime=1x -timeout=30m ./server/services
+	go test -run '^$$' -bench 'ContentSearch|Transport|Scan64MiB' -benchtime=1x -timeout=30m ./server/services ./server/services/contentsearch
 
 # Probe for Task 0.2.4f: does revive(file-length-limit) report an edit to server/server.go?
 files-viewer-server-length-probe: ensure-tools
@@ -1297,13 +1307,13 @@ files-viewer-gates: ensure-tools proto-gen ## End-of-wave gates: jscpd + headroo
 	echo "== server/server.go length =="; \
 	echo "server/server.go non-blank, non-comment lines: $$(grep -vE '^[[:space:]]*(//|$$)' server/server.go | wc -l)"; \
 	if [ "$(WAVE)" = "4" ]; then $(MAKE) --no-print-directory files-viewer-server-length-probe; fi; \
-	echo "== server/services race wall-clock =="; \
+	echo "== files viewer race wall-clock =="; \
 	if [ -n "$(FILES_VIEWER_SKIP_RACE)" ]; then echo "race timing: SKIPPED (FILES_VIEWER_SKIP_RACE set)"; else \
-	  go test -race -short -timeout=22m -json ./server/services > .cache/files-race.json && rc=0 || rc=$$?; \
-	  secs=$$(jq -r 'select(.Test==null and (.Action=="pass" or .Action=="fail")) | .Elapsed' .cache/files-race.json | tail -1); \
+	  go test -p 1 -race -short -timeout=22m -json $(FILES_VIEWER_RACE_PACKAGES) > .cache/files-race.json && rc=0 || rc=$$?; \
+	  secs=$$(jq -s '[.[] | select(.Test==null and (.Action=="pass" or .Action=="fail")) | .Elapsed] | add' .cache/files-race.json); \
 	  base=$(FILES_VIEWER_RACE_BASELINE_SECONDS); \
 	  delta=$$(awk -v s=$$secs -v b=$$base 'BEGIN{printf "%.1f", (s-b)/b*100}'); \
-	  echo "server/services -race -short package elapsed: $${secs}s (baseline $${base}s, delta $${delta}%, test exit $$rc)"; \
+	  echo "files viewer -race -short summed package elapsed: $${secs}s (baseline $${base}s, delta $${delta}%, test exit $$rc)"; \
 	  awk -v d=$$delta -v m=$(FILES_VIEWER_RACE_BUDGET_PERCENT) 'BEGIN{ if (d > m) print "FLAG: delta over " m "% budget, consider Task 0.2.4d" }'; fi; \
 	exit $$jscpd_rc
 
@@ -1317,7 +1327,7 @@ pre-commit: format vet test test-race lint vet-architecture ## Pre-commit valida
 # Hard-coded on purpose; the recipe fails when a listed file is missing (a move out of server/services must update this list).
 ACTOR_FIELD_GUARD_FILES := \
 	server/services/session_service.go \
-	server/services/workflow_service.go \
+	server/services/workflowrpc/workflow_service.go \
 	session/prpoller/pr_status_poller.go \
 	session/review_queue_poller.go \
 	session/autonomous/autonomous_driver.go \

@@ -10,6 +10,10 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/reviewqueue"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/checkpointrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
+	"github.com/tstapler/stapler-squad/server/services/webhooks"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/cdp"
@@ -22,6 +26,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/scrollback"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
@@ -35,7 +40,7 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 	// Warren is designed for named scalar setters, not loop iterations. Left unwrapped.
 	for _, inst := range instances {
 		inst.SetReviewQueue(reviewQueue)
-		inst.SetNotifier(&services.EventBusNotifier{Bus: eventBus})
+		inst.SetNotifier(&notify.EventBusNotifier{Bus: eventBus})
 		inst.SetStatusManager(statusManager)
 		backlogLifecycleListener.WireToInstance(inst)
 		if sessionSummaryGenerator != nil {
@@ -49,7 +54,7 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 		var dirUUIDs []string
 		dirInstMap := make(map[string]*instance.Instance)
 		for _, inst := range instances {
-			if !inst.IsWorktree && inst.HasTag(instance.TagBacklogWork) {
+			if !inst.IsWorktree && inst.HasTag(tagging.TagBacklogWork) {
 				dirUUIDs = append(dirUUIDs, inst.UUID)
 				dirInstMap[inst.UUID] = inst
 			}
@@ -87,6 +92,14 @@ func wireLoadedInstances(svc *ServiceDeps, instances []*instance.Instance, backl
 // The returned stop cancels the remaining steps and waits for the goroutine to exit, so
 // an owner that tears down its state dir cannot be written into afterwards.
 // gate, nil in production, runs first inside the goroutine so a test can hold it at a known point.
+// bootStep reports a boot-init step to ServiceDeps.BootStepHook (nil in production), so a
+// test can assert the real step order.
+func (svc *ServiceDeps) bootStep(step string) {
+	if svc.BootStepHook != nil {
+		svc.BootStepHook(step)
+	}
+}
+
 func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gate func()) (stop func()) {
 	storage, reviewQueue, statusManager, eventBus := svc.Storage, svc.ReviewQueue, svc.StatusManager, svc.EventBus
 	// Perform heavy initialization (tmux starting, controllers, scanning) in the background
@@ -98,13 +111,16 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		defer func() {
 			if r := recover(); r != nil {
 				log.ErrorLog().Printf("[startup] panic in background init goroutine: %v", r)
+				log.Error("[startup] boot init stopped early; autonomous driver re-adoption did not run, so autonomous sessions keep their mode without a driver until the next restart")
 			}
 		}()
 		if gate != nil {
 			gate()
 		}
+		svc.bootStep("start_instances")
 		bootStartInstances(instances, eventBus)
 
+		svc.bootStep("hot_restore")
 		bootHotRestoreLive(instances, eventBus)
 		if ctx.Err() != nil {
 			return
@@ -114,7 +130,7 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		// shells that were running when the server last shut down. Must run after
 		// Step 6/6b so tmux sessions are attached before shell liveness probes fire.
 		for _, inst := range instances {
-			inst.ReconcileShells(context.Background())
+			inst.Shells().ReconcileShells(context.Background())
 		}
 
 		// Step 6d: Kill orphaned tmux sessions — staplersquad_ sessions with no
@@ -167,11 +183,13 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		if ctx.Err() != nil {
 			return
 		}
+		svc.bootStep("controllers")
 		bootStartControllers(instances)
 
 		if ctx.Err() != nil {
 			return
 		}
+		svc.bootStep("resume_drivers")
 		bootResumeDrivers(instances)
 
 		// Step 7.6: Startup scan and orphaned approval sync
@@ -186,6 +204,14 @@ func startInstanceBootInit(svc *ServiceDeps, instances []*instance.Instance, gat
 		scanner.SetOptionsSource(svc.AttentionOptions)
 		scanner.Scan(instances, reviewQueue)
 		syncOrphanedApprovalsToQueue(svc.ApprovalStore, instances, reviewQueue)
+
+		// Last step: autonomous driver re-adoption needs every instance started, hot-restored
+		// and controller-attached, or a session about to become live would lose its mode.
+		if ctx.Err() != nil {
+			return
+		}
+		svc.bootStep("readopt")
+		svc.SessionService.ReadoptAutonomousDrivers(ctx)
 	}()
 	return func() {
 		cancel()
@@ -242,7 +268,7 @@ func bootHotRestoreLive(instances []*instance.Instance, eventBus *events.EventBu
 			continue
 		}
 		title, status := inst.Title, inst.GetLifecycleStatus()
-		outcome, err := instance.HotRestoreIfLive(inst, inst.IsLiveOrStoredSessionLive)
+		outcome, err := instance.HotRestoreIfLive(inst, inst.Terminal().IsLiveOrStoredSessionLive)
 		switch {
 		case err != nil:
 			log.Warn("Reconcile: hot-restore failed", "session", title, "err", err)
@@ -296,7 +322,7 @@ func bootResumeDrivers(instances []*instance.Instance) {
 
 // buildReactiveQueue builds the reactive queue manager with its Slack notifier and the
 // shared callback dispatcher.
-func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.ReactiveQueueManager, *services.SlackNotifier) {
+func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.ReactiveQueueManager, *notify.SlackNotifier) {
 	storage, reviewQueue, statusManager, reviewQueuePoller, eventBus, sessionService := svc.Storage, svc.ReviewQueue, svc.StatusManager, svc.ReviewQueuePoller, svc.EventBus, svc.SessionService
 	// Step 8: ReactiveQueueManager
 	reactiveQueueMgr := reviewqueue.NewReactiveQueueManager(reviewQueue, reviewQueuePoller, eventBus, statusManager, storage)
@@ -310,7 +336,7 @@ func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.Reac
 	// constructed and wired — self-gating per-call when unconfigured (see
 	// slack_notifier.go's Notify*/MaybeNotify* no-op-when-unconfigured design),
 	// so no conditional construction is needed here.
-	slackNotifier := services.NewSlackNotifier()
+	slackNotifier := notify.NewSlackNotifier()
 	reactiveQueueMgr.SetSlackNotifier(slackNotifier)
 
 	// CallbackDispatcher (webhook-triggers Phase 5, FR7-FR9): a single shared
@@ -321,7 +347,7 @@ func buildReactiveQueue(svc *ServiceDeps, cfg *config.Config) (*reviewqueue.Reac
 	// SetSharedBacklogConfig below. Wired to both the EntRepository (via
 	// Storage's forwarding setter, for on_session_complete/on_session_stale) and
 	// ReactiveQueueManager (for on_queue_item_created).
-	callbackDispatcher := services.NewCallbackDispatcher(cfg)
+	callbackDispatcher := webhooks.NewCallbackDispatcher(cfg)
 	storage.SetCallbackDispatcher(callbackDispatcher)
 	reactiveQueueMgr.SetCallbackDispatcher(callbackDispatcher)
 	// Share callbackDispatcher's live *config.Config instance (and its guarding
@@ -354,7 +380,7 @@ func wireExternalSessions(svc *ServiceDeps, historyLinker *importer.HistoryLinke
 		}
 		// Wire dependencies so the external session appears in the review queue
 		instance.SetReviewQueue(reviewQueue)
-		instance.SetNotifier(&services.EventBusNotifier{Bus: eventBus})
+		instance.SetNotifier(&notify.EventBusNotifier{Bus: eventBus})
 		instance.SetStatusManager(statusManager)
 		reviewQueuePoller.AddInstance(instance)
 		svc.PRStatusPoller.AddInstance(instance)
@@ -442,11 +468,11 @@ func wireSessionServiceRuntime(sessionService *services.SessionService, reactive
 
 	w3 := warren.NewWire("RuntimeDeps.SessionService")
 	// ReactiveQueueManager is an exported interface; cast to infer correct type param.
-	warren.Set(w3, "ReactiveQueueManager", sessionService.SetReactiveQueueManager, services.ReactiveQueueManager(reactiveQueueMgr))
+	warren.Set(w3, "ReactiveQueueManager", sessionService.SetReactiveQueueManager, reviewqueuerpc.ReactiveQueueManager(reactiveQueueMgr))
 	warren.Set(w3, "HistoryLinker", sessionService.SetHistoryLinker, historyLinker)
 	// SetInstances accepts a slice (non-comparable) so use SetAlways.
 	warren.SetAlways(w3, "HistoryLinker.Instances", historyLinker.SetInstances, instances)
-	warren.Set(w3, "ScrollbackManager", sessionService.SetScrollbackManager, services.ScrollbackSequencer(scrollbackManager))
+	warren.Set(w3, "ScrollbackManager", sessionService.SetScrollbackManager, checkpointrpc.ScrollbackSequencer(scrollbackManager))
 	warren.Set(w3, "ExternalDiscovery", sessionService.SetExternalDiscovery, externalDiscovery)
 	// UnfinishedWorkService is optional — nil when config directory is unavailable.
 	// Do not add to Warren Wire; nil is a valid production value documented on RuntimeDeps.

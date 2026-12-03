@@ -15,6 +15,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/launchcmd"
+	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tymux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -45,9 +47,7 @@ func useSeamFake(t *testing.T) *seamFakeTymux {
 	t.Helper()
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	fake := &seamFakeTymux{}
-	orig := newTymuxSessionFn
-	newTymuxSessionFn = func() tymux.TymuxManager { return fake }
-	t.Cleanup(func() { newTymuxSessionFn = orig })
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return fake })
 	return fake
 }
 
@@ -102,7 +102,7 @@ func TestSeam_NewInstancePinsResolvedBackend(t *testing.T) {
 	useSeamFake(t)
 	created, err := instance.NewInstance(instance.InstanceOptions{Title: "pin-new", Path: t.TempDir(), Program: "claude"})
 	require.NoError(t, err)
-	want := instance.ProcessManagerBackendKey(created.ProcessManagerForTest())
+	want := proccontract.ProcessManagerBackendKey(created.ProcessManagerForTest())
 
 	assert.Equal(t, want, created.Backend)
 	assert.Equal(t, want, created.ToInstanceData().Backend)
@@ -174,18 +174,16 @@ func (f *seamProbeTymux) StoredSessionLive() bool { return f.live }
 func TestSeam_ShadowLivenessUsesStoredDaemonSession(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	probe := &seamProbeTymux{live: true}
-	orig := newTymuxSessionFn
-	newTymuxSessionFn = func() tymux.TymuxManager { return probe }
-	t.Cleanup(func() { newTymuxSessionFn = orig })
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return probe })
 	data := restoredPausedData(t, "shadow-live")
 	data.Backend = domain.BackendTymux
 	data.TymuxSessionID = "d-90"
 	shadow, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
-	assert.True(t, shadow.IsLiveOrStoredSessionLive())
+	assert.True(t, shadow.Terminal().IsLiveOrStoredSessionLive())
 	probe.live = false
-	assert.False(t, shadow.IsLiveOrStoredSessionLive())
+	assert.False(t, shadow.Terminal().IsLiveOrStoredSessionLive())
 }
 
 // The stored-session probe is for shadow liveness lookups only; the stream
@@ -194,17 +192,15 @@ func TestSeam_ShadowLivenessUsesStoredDaemonSession(t *testing.T) {
 func TestSeam_IsBackendProcessAliveIgnoresStoredSessionOfUnrestoredView(t *testing.T) {
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
 	probe := &seamProbeTymux{live: true}
-	orig := newTymuxSessionFn
-	newTymuxSessionFn = func() tymux.TymuxManager { return probe }
-	t.Cleanup(func() { newTymuxSessionFn = orig })
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return probe })
 	data := restoredPausedData(t, "unrestored-stream")
 	data.Backend = domain.BackendTymux
 	data.TymuxSessionID = "d-91"
 	view, err := instance.FromInstanceDataDeferred(data)
 	require.NoError(t, err)
 
-	assert.False(t, view.IsBackendProcessAlive())
-	assert.True(t, view.IsLiveOrStoredSessionLive())
+	assert.False(t, view.Terminal().IsBackendProcessAlive())
+	assert.True(t, view.Terminal().IsLiveOrStoredSessionLive())
 }
 
 // failingStartTymux fails every Start, as a transient CreateSession error would.
@@ -223,9 +219,7 @@ func (f *failingStartTymux) GetPTY() (*os.File, error)      { return nil, errors
 func TestSeam_FailedStartOfUnrestoredRecordDoesNotKillStoredSession(t *testing.T) {
 	fake := &failingStartTymux{}
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	orig := newTymuxSessionFn
-	newTymuxSessionFn = func() tymux.TymuxManager { return fake }
-	t.Cleanup(func() { newTymuxSessionFn = orig })
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return fake })
 	data := restoredPausedData(t, "failed-start-keeps-session")
 	data.Backend = domain.BackendTymux
 	data.TymuxSessionID = "d-80"
@@ -253,9 +247,7 @@ func (f *releasingTymux) ReleaseAdoptedSession() bool { f.released++; return tru
 func restoredTymuxWith(t *testing.T, fake tymux.TymuxManager, title string) *instance.Instance {
 	t.Helper()
 	t.Setenv("STAPLER_SQUAD_TEST_DIR", t.TempDir())
-	orig := newTymuxSessionFn
-	newTymuxSessionFn = func() tymux.TymuxManager { return fake }
-	t.Cleanup(func() { newTymuxSessionFn = orig })
+	procbackend.SetTymuxManagerFactoryForTest(t, func() tymux.TymuxManager { return fake })
 	data := restoredPausedData(t, title)
 	data.Backend = domain.BackendTymux
 	data.TymuxSessionID = "d-81"

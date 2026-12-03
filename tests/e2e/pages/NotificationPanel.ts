@@ -155,6 +155,35 @@ export class ToastDeck {
   }
 }
 
+/** Holds every toast that starts entering from now on at the first frame of its slide, so the frame can be inspected. */
+export async function holdToastEntrances(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    document.addEventListener('animationstart', (e) => {
+      const el = e.target as HTMLElement;
+      if (el.dataset.testid !== 'toast') return;
+      for (const a of el.getAnimations()) {
+        a.pause();
+        a.currentTime = 0;
+      }
+    });
+  });
+}
+
+/**
+ * Where a toast's box (as transformed right now) overlaps the tray: the overlap width in px, and whether a
+ * pointer at the middle of that overlap would hit the toast rather than the tray.
+ */
+export async function toastOverTray(toast: Locator): Promise<{ overlapPx: number; takesPointer: boolean }> {
+  return toast.evaluate((el) => {
+    const t = el.getBoundingClientRect();
+    const tray = document.querySelector('[data-testid="notification-tray"]')!.getBoundingClientRect();
+    const left = Math.max(t.left, tray.left);
+    const right = Math.min(t.right, tray.right, window.innerWidth);
+    const hit = document.elementFromPoint((left + right) / 2, (t.top + t.bottom) / 2);
+    return { overlapPx: right - left, takesPointer: el.contains(hit) };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Notification tray
 // ---------------------------------------------------------------------------
@@ -316,8 +345,8 @@ async function waitForStableBox(control: Locator, quietMs = 400): Promise<void> 
  * 300 ms and the tray drops a press right after a scroll, so `press` scrolls, then waits for both before it clicks.
  */
 export class InlineActionRow {
-  readonly row: Locator;
-  readonly actions: Locator;
+  row: Locator;
+  actions: Locator;
   readonly status: Locator;
   readonly approve: Locator;
   readonly deny: Locator;
@@ -355,13 +384,18 @@ export class InlineActionRow {
     // Scroll first: the click's own scroll-into-view would fire a scroll event right before the press.
     await control.scrollIntoViewIfNeeded();
     await waitForStableBox(control);
+    // click() can scroll again to get an unobstructed hit point; the trial does that now, outside the fling guard.
+    if (!force) await control.click({ trial: true });
     await waitForTrayScrollIdle(this.page);
     if (tap) await control.tap({ force });
     else await control.click({ force });
   }
 }
 
-/** A question card (session:guidance-structured): the shared form and its one delivery-state line. */
+/**
+ * A question card (session:guidance-structured): the shared form and its one delivery-state line.
+ * `row` is narrowed to the row with the form: the session's own "input required" alert is a second row.
+ */
 export class QuestionCard extends InlineActionRow {
   readonly form: Locator;
   readonly deliveryText: Locator;
@@ -371,6 +405,8 @@ export class QuestionCard extends InlineActionRow {
 
   constructor(page: Page, text: string) {
     super(page, text);
+    this.row = this.row.filter({ has: page.getByTestId(/^guidance-form-/) });
+    this.actions = this.row.getByTestId('action-row');
     this.form = this.row.getByRole('form');
     this.deliveryText = this.row.getByTestId('delivery-text');
     this.chip = this.row.getByTestId('delivery-chip');

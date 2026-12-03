@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session/domain"
 )
@@ -44,36 +45,36 @@ const helpAbortReason = "request_aborted"
 
 // peerHelpHandlers backs request_help and answer_help.
 type peerHelpHandlers struct {
-	gate    *callerIdentityGate
+	gate    *mcpkit.CallerIdentityGate
 	flags   wakeFlags
 	deps    func() *WakeToolDeps
-	storage GuidanceStore
+	storage mcpkit.GuidanceStore
 	now     func() time.Time
 	// bus is optional; request_owner_action publishes its notification through it.
 	bus *events.EventBus
 }
 
-func newPeerHelpHandlers(gate *callerIdentityGate, storage GuidanceStore, bus *events.EventBus) *peerHelpHandlers {
+func newPeerHelpHandlers(gate *mcpkit.CallerIdentityGate, storage mcpkit.GuidanceStore, bus *events.EventBus) *peerHelpHandlers {
 	return &peerHelpHandlers{gate: gate, deps: currentWakeToolDeps, storage: storage, now: time.Now, bus: bus}
 }
 
 func registerPeerHelpTools(s *mcpserver.MCPServer, h *peerHelpHandlers) {
-	s.AddTool(mcpgo.NewTool(toolRequestHelp,
+	s.AddTool(mcpgo.NewTool(mcpkit.ToolRequestHelp,
 		mcpgo.WithDescription("Ask another session in your workspace, or the human (peer=human), for help without polling. You are woken when it is answered. A peer must be a live or stopped, non-archived, non-one-shot session of the same repository; a refused request returns a `rejected` result with the reason and creates nothing."),
 		mcpgo.WithString("peer", mcpgo.Required(), mcpgo.Description("Session UUID of the peer, or \"human\".")),
 		mcpgo.WithString("question", mcpgo.Required()),
-	), withCallerIdentityGate(h.gate, toolRequestHelp, h.requestHelp))
+	), mcpkit.WithCallerIdentityGate(h.gate, mcpkit.ToolRequestHelp, h.requestHelp))
 
-	s.AddTool(mcpgo.NewTool(toolAnswerHelp,
+	s.AddTool(mcpgo.NewTool(mcpkit.ToolAnswerHelp,
 		mcpgo.WithDescription("Answer a help request addressed to you. Only the session the request names can answer it."),
 		mcpgo.WithString("request_id", mcpgo.Required()),
 		mcpgo.WithString("answer", mcpgo.Required()),
-	), withCallerIdentityGate(h.gate, toolAnswerHelp, h.answerHelp))
+	), mcpkit.WithCallerIdentityGate(h.gate, mcpkit.ToolAnswerHelp, h.answerHelp))
 }
 
 // RequestHelpResult is request_help's success shape.
 type RequestHelpResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	RequestID string `json:"request_id"`
 	Peer      string `json:"peer"`
 	State     string `json:"state"`
@@ -85,26 +86,26 @@ type RequestHelpResult struct {
 
 func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
 	deps := h.deps()
-	if scope := h.flags.toolOff(toolRequestHelp); scope != "" {
+	if scope := h.flags.toolOff(mcpkit.ToolRequestHelp); scope != "" {
 		return flagOff(scope), nil
 	}
 	if scope := h.flags.triggerOff(domain.WakeTriggerGuidanceAnswered); scope != "" {
 		return flagOff(scope), nil // without the answer wake the asker could only poll
 	}
 	if deps == nil || deps.Backend == nil || deps.Owners == nil {
-		return typedErrorResult(CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later."), nil
+		return mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "", "the wake dispatcher is not running in this process", "Try again later."), nil
 	}
 	args := req.GetArguments()
 	peer, question := stringArg(args, "peer"), stringArg(args, "question")
 	if peer == "" || question == "" {
-		return errResult(ErrInvalidArgument, "peer and question are required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "peer and question are required", ""), nil
 	}
 	if n := utf8.RuneCountInString(question); n > deps.Backend.Limits().PayloadChars {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("question is %d characters, the limit is %d", n, deps.Backend.Limits().PayloadChars), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question is %d characters, the limit is %d", n, deps.Backend.Limits().PayloadChars), ""), nil
 	}
 	if peer != peerHuman {
 		if rejection := h.rejectPeer(ctx, deps, caller, peer); rejection != nil {
-			h.gate.metrics.Inc(wakes.MetricPeerHelp, peerStateRejected)
+			h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateRejected)
 			return rejection, nil
 		}
 	}
@@ -116,30 +117,30 @@ func (h *peerHelpHandlers) requestHelp(ctx context.Context, caller string, req m
 		h.abort(ctx, row.ID)
 		return scheduleErrorResult(err), nil
 	}
-	h.gate.metrics.Inc(wakes.MetricPeerHelp, peerStateWaiting)
-	out := RequestHelpResult{MCPResult: MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}
+	h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateWaiting)
+	out := RequestHelpResult{MCPResult: mcpkit.MCPResult{Success: true}, RequestID: row.ID, Peer: peer, State: peerStateWaiting}
 	if peer != peerHuman {
 		out.Delivery, out.DeliveryReason = h.promptPeer(ctx, deps, caller, peer, row.ID, question)
 	}
-	return okResult(out), nil
+	return mcpkit.OkResult(out), nil
 }
 
 // rejectPeer returns the typed `rejected` result for a peer that cannot be
 // asked, or nil. It reads the peer's state now; the request row does not exist yet.
 func (h *peerHelpHandlers) rejectPeer(ctx context.Context, deps *WakeToolDeps, caller, peer string) *mcpgo.CallToolResult {
 	reject := func(reason, msg string) *mcpgo.CallToolResult {
-		return typedErrorResult(CodeRejected, reason, msg, "")
+		return mcpkit.TypedErrorResult(mcpkit.CodeRejected, reason, msg, "")
 	}
 	if peer == caller {
 		return reject(rejectSelfTarget, "a session cannot ask itself for help")
 	}
 	facts, err := deps.Owners.Owner(ctx, peer)
 	if err != nil {
-		return errResult(ErrInternalError, err.Error(), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), "")
 	}
 	asker, err := deps.Owners.Owner(ctx, caller)
 	if err != nil {
-		return errResult(ErrInternalError, err.Error(), "")
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), "")
 	}
 	switch {
 	case !facts.Exists:
@@ -175,13 +176,13 @@ func (h *peerHelpHandlers) createRequest(ctx context.Context, deps *WakeToolDeps
 
 func (h *peerHelpHandlers) createErrorResult(err error) *mcpgo.CallToolResult {
 	if errors.Is(err, domain.ErrPendingCapExceeded) {
-		h.gate.metrics.Inc(wakes.MetricLimitHit, wakes.LimitPeerOpenPerAsker, wakes.PhaseCreate)
-		return rawTypedError(typedError{
-			MCPError: MCPError{Code: CodeCapExceeded, Message: err.Error(), Remediation: "Wait for an open request to be answered, or cancel it."},
+		h.gate.Metrics.Inc(wakes.MetricLimitHit, wakes.LimitPeerOpenPerAsker, wakes.PhaseCreate)
+		return mcpkit.RawTypedError(mcpkit.TypedError{
+			MCPError: mcpkit.MCPError{Code: mcpkit.CodeCapExceeded, Message: err.Error(), Remediation: "Wait for an open request to be answered, or cancel it."},
 			Limit:    wakes.LimitPeerOpenPerAsker,
 		})
 	}
-	return errResult(ErrInternalError, err.Error(), "")
+	return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), "")
 }
 
 // scheduleAnswerWake arms the asker's implicit guidance_answered wake, so it is
@@ -227,7 +228,7 @@ func (h *peerHelpHandlers) promptPeer(ctx context.Context, deps *WakeToolDeps, a
 		})
 	}
 	if err != nil {
-		h.gate.metrics.Inc(wakes.MetricPeerHelp, peerStateNotSent)
+		h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateNotSent)
 		log.Warn("request_help: could not queue the prompt for the peer", "request_id", requestID, "peer", peer, "error", err)
 		return "not_sent", err.Error()
 	}
@@ -236,7 +237,7 @@ func (h *peerHelpHandlers) promptPeer(ctx context.Context, deps *WakeToolDeps, a
 
 // AnswerHelpResult is answer_help's success shape.
 type AnswerHelpResult struct {
-	MCPResult
+	mcpkit.MCPResult
 	RequestID string `json:"request_id"`
 	// Applied is false when the request was already answered or cancelled.
 	Applied bool   `json:"applied"`
@@ -245,34 +246,34 @@ type AnswerHelpResult struct {
 }
 
 func (h *peerHelpHandlers) answerHelp(ctx context.Context, caller string, req mcpgo.CallToolRequest) (*mcpgo.CallToolResult, error) {
-	if scope := h.flags.toolOff(toolAnswerHelp); scope != "" {
+	if scope := h.flags.toolOff(mcpkit.ToolAnswerHelp); scope != "" {
 		return flagOff(scope), nil
 	}
 	deps := h.deps()
 	if deps == nil || deps.Answerer == nil || deps.Backend == nil {
-		return typedErrorResult(CodeUnavailable, "", "answering is not available in this process", ""), nil
+		return mcpkit.TypedErrorResult(mcpkit.CodeUnavailable, "", "answering is not available in this process", ""), nil
 	}
 	args := req.GetArguments()
 	id, answer := stringArg(args, "request_id"), stringArg(args, "answer")
 	if id == "" || answer == "" {
-		return errResult(ErrInvalidArgument, "request_id and answer are required", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "request_id and answer are required", ""), nil
 	}
 	if n := utf8.RuneCountInString(answer); n > deps.Backend.Limits().PayloadChars {
-		return errResult(ErrInvalidArgument, fmt.Sprintf("answer is %d characters, the limit is %d", n, deps.Backend.Limits().PayloadChars), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("answer is %d characters, the limit is %d", n, deps.Backend.Limits().PayloadChars), ""), nil
 	}
 	data, applied, err := deps.Answerer.AnswerAsSession(ctx, id, answer, caller)
 	switch {
 	case errors.Is(err, domain.ErrAnswererForbidden):
-		return typedErrorResult(CodeForbidden, "", "this request is not addressed to your session", ""), nil
+		return mcpkit.TypedErrorResult(mcpkit.CodeForbidden, "", "this request is not addressed to your session", ""), nil
 	case errors.Is(err, domain.ErrNotFound):
-		return errResult(ErrItemNotFound, "no such help request", ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrItemNotFound, "no such help request", ""), nil
 	case err != nil:
-		return errResult(ErrInternalError, err.Error(), ""), nil
+		return mcpkit.ErrResult(mcpkit.ErrInternalError, err.Error(), ""), nil
 	}
 	if applied {
-		h.gate.metrics.Inc(wakes.MetricPeerHelp, peerStateAnswered)
+		h.gate.Metrics.Inc(wakes.MetricPeerHelp, peerStateAnswered)
 	}
-	return okResult(AnswerHelpResult{
-		MCPResult: MCPResult{Success: true}, RequestID: data.ID, Applied: applied, Status: string(data.Status()), Answer: data.Answer,
+	return mcpkit.OkResult(AnswerHelpResult{
+		MCPResult: mcpkit.MCPResult{Success: true}, RequestID: data.ID, Applied: applied, Status: string(data.Status()), Answer: data.Answer,
 	}), nil
 }

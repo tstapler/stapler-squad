@@ -29,6 +29,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
@@ -907,7 +908,7 @@ func TestStreamViaHub_should_SendHubStartFailedError_When_HubCreationAndLegacyFa
 	// returns non-nil below — otherwise streamViaControlMode's "session
 	// missing, restore" branch never runs at all (a nil GetTmuxSession()
 	// skips straight to a no-op StartControlMode success, per
-	// session/tmux_process_manager.go's StartControlMode returning nil when
+	// session/procbackend/tmux_process_manager.go's StartControlMode returning nil when
 	// no session is set). NewTmuxSessionWithDeps (rather than
 	// NewTmuxSessionWithPrefix) is what makes the fake executor — and thus
 	// the call-counted exists/doesn't-exist answers — take effect; it also
@@ -987,7 +988,7 @@ func TestStreamViaHub_should_SendHubStartFailedError_When_HubCreationAndLegacyFa
 // successful attach (no HubStartFailedErrorCode frame), Started() flips
 // true, and a direct capture call no longer reports ErrSessionNotStarted.
 func TestStreamViaHub_should_SelfHealAndStreamSuccessfully_When_StartedFalseButTmuxAlive(t *testing.T) {
-	// Instance.StartControlMode() (session/instance_tmux.go) resolves this
+	// Terminal.StartControlMode() (session/pane) resolves this
 	// session's StreamOwnershipLock via its own effectiveStreamHubFlag()
 	// read, before streamViaHub ever reaches HubRegistry.GetOrCreate's own
 	// AcquireAndResolveExpecting(true, PathHubOwned, ...) call. Without the
@@ -1093,7 +1094,7 @@ func TestStreamViaHub_should_SelfHealAndStreamSuccessfully_When_StartedFalseButT
 
 	// The regression this test guards: before the self-heal branch existed, Started() stayed
 	// false forever, so every capture call returned streamhub.ErrSessionNotStarted.
-	_, captureErr := inst.CapturePaneContentRaw()
+	_, captureErr := inst.Terminal().CapturePaneContentRaw()
 	require.NotErrorIs(t, captureErr, streamhub.ErrSessionNotStarted,
 		"capture must no longer report ErrSessionNotStarted once self-heal has run")
 
@@ -2850,7 +2851,7 @@ func TestWaitForEvent_should_ReturnFalse_When_BusIsNil(t *testing.T) {
 // state, PR URL, ...). An event for the right instance whose Session isn't actually
 // Started() must not be treated as the started signal.
 func TestWaitForInstanceStartedEvent_should_Ignore_UnrelatedUpdateOnSameInstance(t *testing.T) {
-	inst := &instance.Instance{UUID: "same-uuid"}
+	inst := instance.NewWithData(fields.Data{UUID: "same-uuid"})
 	bus := events.NewEventBus(1)
 	go func() {
 		wait.RequireEventually(t, func() bool { return bus.SubscriberCount() >= 1 }, 2*time.Second, time.Millisecond, "waitForInstanceStartedEvent never subscribed")
@@ -2867,7 +2868,7 @@ func TestWaitForInstanceStartedEvent_should_Ignore_UnrelatedUpdateOnSameInstance
 // TestWaitForInstanceStartedEvent_should_ReturnFalse_When_BusIsNil covers the fallback path
 // for an unwired event bus — falls back to instance.Started() rather than hanging.
 func TestWaitForInstanceStartedEvent_should_ReturnFalse_When_BusIsNil(t *testing.T) {
-	inst := &instance.Instance{UUID: "some-uuid"}
+	inst := instance.NewWithData(fields.Data{UUID: "some-uuid"})
 
 	if waitForInstanceStartedEvent(nil, inst, 50*time.Millisecond) {
 		t.Error("expected false: nil bus falls back to instance.Started(), which is false for a never-started Instance")
@@ -3001,7 +3002,7 @@ func TestHandleBatchedCurrentPaneRequest_should_PreserveCorrelationPerRequest_Wh
 // project (Epics 3.2, 4.1, 4.2, 5.1, 5.2, 6.1, 8.3). Epic 8.1's job is to prove all seven
 // compose correctly, so the round-trip and spot-check tests below need the complete set in
 // one place rather than each hand-rolling its own (partial, driftable) list. All seven have
-// named Go constants (see feature_flag_service.go); three of them
+// named Go constants (see flagsvc/feature_flag_service.go); three of them
 // (terminalResyncVisibilityScopeFlagName, terminalResyncStaggerFlagName,
 // terminalResyncBatchingFlagName) are pure client-side concerns with no Go production call
 // site to share the constant with, but are still named for consistency and so this list and
@@ -3608,7 +3609,7 @@ func assertScrollbackRequestRoutesTo(t *testing.T, onScrollbackRequest func(star
 // false.
 func TestScrollbackResultForRequest_should_SkipAppScrollGate_When_FlagIsOff(t *testing.T) {
 	svctest.WithIsolatedStateDir(t)
-	// Flag intentionally left unset (defaults false).
+	require.NoError(t, config.LoadConfig().SetFeatureFlag(featureflags.TerminalAppScrollForwardingClaudeFlagName, false))
 
 	fallbackCalled := false
 	result, err := scrollbackResultForRequest(scrollbackRequestParams{

@@ -42,6 +42,7 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 		Note:                sess.Note,
 		IsExpanded:          sess.IsExpanded,
 		TmuxPrefix:          sess.TmuxPrefix,
+		TmuxTitle:           sess.TmuxTitle,
 		Backend:             domain.ProcessManagerBackend(sess.Backend),
 		TymuxSessionID:      sess.TymuxSessionID,
 		LastOutputSignature: sess.LastOutputSignature,
@@ -79,11 +80,16 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	if sess.InitialPromptSentAt != nil {
 		data.InitialPromptSentAt = *sess.InitialPromptSentAt
 	}
+	data.PiSession.SessionID = sess.PiSessionID
+	if sess.PiLastAttached != nil {
+		data.PiSession.LastAttached = *sess.PiLastAttached
+	}
 	data.LastPromptSignature = sess.LastPromptSignature
 	data.PauseReason = sess.PauseReason
 	data.ExitReason = sess.ExitReason
 	data.WorkflowID = sess.WorkflowID
 	data.ArchivedAt = sess.ArchivedAt
+	data.CreationEpoch = sess.CreationEpoch
 	if sess.CreationProgressUpdatedAt != nil {
 		data.CreationProgressUpdatedAt = *sess.CreationProgressUpdatedAt
 	}

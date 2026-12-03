@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/mux"
+	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -117,6 +119,13 @@ func (e *ExternalSessionDiscovery) GetSession(socketPath string) *instance.Insta
 	return e.sessions[socketPath]
 }
 
+// AddSessionForTest registers a discovered session without a mux socket.
+func (e *ExternalSessionDiscovery) AddSessionForTest(socketPath string, inst *instance.Instance) {
+	e.sessionsMu.Lock()
+	defer e.sessionsMu.Unlock()
+	e.sessions[socketPath] = inst
+}
+
 // GetSessionByTmux returns a specific external session by tmux session name.
 func (e *ExternalSessionDiscovery) GetSessionByTmux(tmuxSessionName string) *instance.Instance {
 	e.sessionsMu.RLock()
@@ -148,7 +157,7 @@ func (e *ExternalSessionDiscovery) handleNewSession(discovered *mux.DiscoveredSe
 
 	// Create Instance wrapper
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:        title,
 		Path:         discovered.Metadata.Cwd,
 		Program:      discovered.Metadata.Command,
@@ -173,14 +182,14 @@ func (e *ExternalSessionDiscovery) handleNewSession(discovered *mux.DiscoveredSe
 			TmuxSessionName: discovered.Metadata.TmuxSession, // For unified tmux control
 		},
 		// Use mux permissions which enable destroy (unified architecture)
-		Permissions: instance.GetMuxExternalPermissions(),
-	}
+		Permissions: domain.GetMuxExternalPermissions(),
+	})
 
 	// Initialize the process manager for external instances. An unrecognized
 	// inst.Backend value here means genuinely corrupted/unexpected data —
 	// log it loudly and skip wrapping this discovered session rather than
 	// registering an Instance with no process manager.
-	pm, err := session.NewProcessManager(context.Background(), domain.BackendTmux, instance.ProcessManagerOptions{Backend: inst.Backend})
+	pm, err := procbackend.NewProcessManager(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: inst.Backend})
 	if err != nil {
 		log.Error("failed to construct process manager for external session", "tmux_session", discovered.Metadata.TmuxSession, "title", title, "err", err)
 		return

@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
 
 	"github.com/tstapler/stapler-squad/internal/dirwatch"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -28,7 +29,7 @@ import (
 type noopDriverControl struct{}
 
 func (noopDriverControl) Start(*instance.Instance, string) {}
-func (noopDriverControl) RestartForRetry(*instance.Instance, string, string, instance.RetryPolicy, <-chan struct{}) error {
+func (noopDriverControl) RestartForRetry(*instance.Instance, string, string, retrypolicy.RetryPolicy, <-chan struct{}) error {
 	return nil
 }
 
@@ -37,6 +38,28 @@ func TestMain(m *testing.M) {
 	dirwatch.ForceFSNotify(true) // history/worktree tests need synchronous in-kernel event delivery
 	instance.DriverControlHook = noopDriverControl{}
 	os.Exit(sessiontest.Main(m))
+}
+
+// newInstanceWithCleanup returns a new instance and a func that destroys it if it was started.
+func newInstanceWithCleanup(opts instance.InstanceOptions) (*instance.Instance, tmux.CleanupFunc, error) {
+	inst, err := instance.NewInstance(opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	return inst, func() error {
+		if !inst.Started() {
+			return nil
+		}
+		return inst.Destroy()
+	}, nil
+}
+
+// startWithCleanup runs the production Start and, on success, returns Destroy as the cleanup.
+func startWithCleanup(inst *instance.Instance, firstTimeSetup bool) (tmux.CleanupFunc, error) {
+	if err := inst.Start(firstTimeSetup); err != nil {
+		return nil, err
+	}
+	return inst.Destroy, nil
 }
 
 // Test utilities for waiting without static sleeps. Both delegate their polling
@@ -146,7 +169,7 @@ func testSessionRestoredInCorrectWorktree(t *testing.T) {
 	tempRepo := fixturetest.SetupTestRepository(t)
 	defer os.RemoveAll(tempRepo)
 
-	instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "recovery-test",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd; read'",
@@ -163,7 +186,7 @@ func testSessionRestoredInCorrectWorktree(t *testing.T) {
 	// Set branch to create a worktree instead of directory session
 	instance.Branch = "recovery-test-branch"
 
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup(); err != nil {
@@ -232,7 +255,7 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 	defer os.RemoveAll(tempRepo)
 
 	// Create two instances using new API with cleanup
-	instance1, cleanup1, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance1, cleanup1, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-session-1",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd && sleep 30'",
@@ -246,7 +269,7 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 		}
 	}()
 
-	instance2, cleanup2, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance2, cleanup2, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-session-2",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd && sleep 30'",
@@ -261,7 +284,7 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 	}()
 
 	// Start both instances using new API
-	startCleanup1, err := instance1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(instance1, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup1(); err != nil {
@@ -269,7 +292,7 @@ func testMultipleSessionsRestoreIndependently(t *testing.T) {
 		}
 	}()
 
-	startCleanup2, err := instance2.StartWithCleanup(true)
+	startCleanup2, err := startWithCleanup(instance2, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup2(); err != nil {
@@ -355,7 +378,7 @@ func testSessionRecoveryWithExistingChanges(t *testing.T) {
 	tempRepo := fixturetest.SetupTestRepository(t)
 	defer os.RemoveAll(tempRepo)
 
-	instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            "test-changes-session",
 		Path:             tempRepo,
 		Program:          "bash -c 'pwd && sleep 30'",
@@ -369,7 +392,7 @@ func testSessionRecoveryWithExistingChanges(t *testing.T) {
 		}
 	}()
 
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup(); err != nil {
@@ -490,7 +513,7 @@ func testExistingSessionResumption(t *testing.T, tempRepo string) {
 	require.True(t, tmuxSession.DoesSessionExist(), "Tmux session should exist after start")
 
 	// Now try to create an instance with the same session name - this would previously fail
-	instance, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionName,
 		Path:             tempRepo,
 		Program:          "bash -c 'echo resumed && sleep 30'",
@@ -507,7 +530,7 @@ func testExistingSessionResumption(t *testing.T, tempRepo string) {
 	instance.SetTmuxSession(tmuxSession)
 
 	// This should succeed by reusing the existing session instead of failing
-	startCleanup, err := instance.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(instance, true)
 	require.NoError(t, err, "Should be able to start instance with existing tmux session")
 	defer func() {
 		if err := startCleanup(); err != nil {
@@ -533,7 +556,7 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	sessionName := "existing-worktree-test"
 
 	// Create first instance to set up the worktree
-	instance1, cleanup1, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance1, cleanup1, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionName + "-1",
 		Path:             tempRepo,
 		Program:          "bash -c 'echo first && sleep 30'",
@@ -550,7 +573,7 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	// Manually set branch to test worktree reuse
 	instance1.Branch = "feature-existing-worktree"
 
-	startCleanup1, err := instance1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(instance1, true)
 	require.NoError(t, err)
 	defer func() {
 		if err := startCleanup1(); err != nil {
@@ -564,7 +587,7 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	worktreePath1 := gitWorktree1.GetWorktreePath()
 
 	// Now try to create a second instance with the same branch - this would previously fail
-	instance2, cleanup2, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance2, cleanup2, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionName + "-2",
 		Path:             tempRepo,
 		Program:          "bash -c 'echo second && sleep 30'",
@@ -582,7 +605,7 @@ func testExistingWorktreeResumption(t *testing.T, tempRepo string) {
 	instance2.Branch = "feature-existing-worktree"
 
 	// This should succeed by finding and reusing the existing worktree
-	startCleanup2, err := instance2.StartWithCleanup(true)
+	startCleanup2, err := startWithCleanup(instance2, true)
 	require.NoError(t, err, "Should be able to start instance with existing worktree")
 	defer func() {
 		if err := startCleanup2(); err != nil {
@@ -641,7 +664,7 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 	t.Logf("Testing full resumption scenario with session '%s' and branch '%s'", sessionTitle, branchName)
 
 	// Create initial session (first attempt)
-	instance1, cleanup1, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance1, cleanup1, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionTitle,
 		Path:             tempRepo,
 		Program:          "bash -c 'echo initial session && sleep 30'",
@@ -658,7 +681,7 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 	// Set the branch manually to test resumption behavior
 	instance1.Branch = branchName
 
-	startCleanup1, err := instance1.StartWithCleanup(true)
+	startCleanup1, err := startWithCleanup(instance1, true)
 	require.NoError(t, err, "First session creation should succeed")
 	defer func() {
 		if err := startCleanup1(); err != nil {
@@ -674,7 +697,7 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 
 	// Now simulate the user trying to create the session again (second attempt)
 	// This should reuse both the existing tmux session and worktree
-	instance2, cleanup2, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	instance2, cleanup2, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            sessionTitle, // Same title
 		Path:             tempRepo,     // Same path
 		Program:          "bash -c 'echo resumed session && sleep 30'",
@@ -693,7 +716,7 @@ func testFullResumptionScenario(t *testing.T, tempRepo string) {
 
 	// This is the critical test - this should NOT hang or fail
 	// It should reuse the existing session and worktree
-	startCleanup2, err := instance2.StartWithCleanup(true)
+	startCleanup2, err := startWithCleanup(instance2, true)
 	require.NoError(t, err, "Second session creation should succeed by reusing existing resources")
 	defer func() {
 		if err := startCleanup2(); err != nil {

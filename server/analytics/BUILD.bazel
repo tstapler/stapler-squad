@@ -69,6 +69,7 @@ go_test(
         "//session/dbpool",
         "//session/domain",
         "//session/instance",
+        "//session/instance/fields",
         "//tools/bzl/ent",
         "//tools/bzl/ent:analyticsevent",
         "@com_github_stretchr_testify//assert",

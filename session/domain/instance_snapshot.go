@@ -55,8 +55,8 @@ type AutonomousModeState struct {
 // fields. Published via Instance.snapshot (atomic.Pointer) inside stateMutex
 // at the end of every mutator so lock-free readers always see consistent state.
 //
-// Excluded: manager/dependency objects (gitManager, vncManager, cdpManager,
-// processManager, controllerManager, tagManager, shellRepo, historyDetector)
+// Excluded: manager/dependency objects (gitManager, displayState,
+// processManager, controllerManager, tagManager, shellState, historyDetector)
 // and callback registrations (lifecycleListeners, onRateLimitDetected,
 // onStatusChange). Those are behavior, not data; callers needing them go
 // through dedicated accessors or mailbox round-trips (Epic 3).
@@ -87,6 +87,7 @@ type InstanceSnapshot struct {
 	Note                  string
 	SessionType           SessionType
 	TmuxPrefix            string
+	TmuxTitle             string
 	TmuxServerSocket      string
 	Backend               ProcessManagerBackend
 	Tags                  []string // defensive deep copy — see buildSnapshot

@@ -9,11 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	appconfig "github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/memory/memorytest"
+	"github.com/tstapler/stapler-squad/session/procbackend"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -118,7 +121,7 @@ func makeTestSweeper(t *testing.T, memReader *memorytest.FakeReader, threshold i
 func makeIdleInstance(t *testing.T, uuid, title string, idleFor time.Duration) *instance.Instance {
 	t.Helper()
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		UUID:      uuid,
 		Title:     title,
 		Path:      "/tmp/test",
@@ -126,7 +129,7 @@ func makeIdleInstance(t *testing.T, uuid, title string, idleFor time.Duration) *
 		Program:   "claude",
 		CreatedAt: now.Add(-idleFor),
 		UpdatedAt: now,
-	}
+	})
 	// Set LastMeaningfulOutput so TimeSinceLastMeaningfulOutput returns idleFor.
 	inst.LastMeaningfulOutput = now.Add(-idleFor)
 	// TimeSinceLastMeaningfulOutput() reads the lock-free atomic shadow, not the plain
@@ -333,9 +336,9 @@ func TestSweeper_warmRSSCache_should_batchAllActiveSessions_When_Multiple(t *tes
 	// otherwise every session collapses onto the same "" cache key and this
 	// test can't tell a correct name->UUID mapping from a broken one.
 	instA := makeIdleInstance(t, "uuid-a", "session-a", time.Minute)
-	instA.SetProcessManagerForTest(session.NewTmuxBackend(&mockTmuxManager{tmuxSessionName: "tmux-a"}))
+	instA.SetProcessManagerForTest(procbackend.NewTmuxBackend(&mockTmuxManager{tmuxSessionName: "tmux-a"}))
 	instB := makeIdleInstance(t, "uuid-b", "session-b", time.Minute)
-	instB.SetProcessManagerForTest(session.NewTmuxBackend(&mockTmuxManager{tmuxSessionName: "tmux-b"}))
+	instB.SetProcessManagerForTest(procbackend.NewTmuxBackend(&mockTmuxManager{tmuxSessionName: "tmux-b"}))
 	instC := makeIdleInstance(t, "uuid-c", "session-c", time.Minute)
 	instC.Status = domain.Paused // inactive — should be excluded from the batch
 

@@ -7,7 +7,7 @@ package services
 //  1. Validate required fields.
 //  2. Resolve the session title (FindLiveInstance accepts a title).
 //  3. Look up the live Instance via FindLiveInstance.
-//  4. Delegate to the Instance method (instance_shells.go).
+//  4. Delegate to the instance's shells component (session/shells).
 //  5. Convert Go types to proto types and return the response.
 
 import (
@@ -19,17 +19,86 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
+// deleteShellStopBudget is how long DeleteSession waits for a session's shells to stop. The stop
+// goes on in the background past it.
+const deleteShellStopBudget = 300 * time.Millisecond
+
+// stopShellsBeforeDelete stops the shells of the session being deleted before its row goes. A
+// live session stops its own; one the poller no longer holds (for example after a restart) is
+// rebuilt from its stored record so that its persisted shells are found and closed too. The
+// session's own tmux kill (killTmuxSessionByTitle) does not reach its sibling shell sessions.
+func (s *SessionService) stopShellsBeforeDelete(liveInst *instance.Instance, stored domain.InstanceData) {
+	if liveInst != nil {
+		liveInst.StopShellsWithin(deleteShellStopBudget)
+		return
+	}
+	if s.concStorage == nil {
+		return
+	}
+	s.stopStoredShells(stored, instance.FromInstanceDataDeferred, s.concStorage.ShellRepository(), deleteShellStopBudget)
+}
+
+// stopStoredShells rebuilds a session from its stored record and stops its shells, waiting at
+// most budget. The persisted rows are read first and waited for without the budget (DeleteSession
+// waits on the database anyway, and a slow read under writer contention is common), because they
+// are found through the session's row: a rebuild that outlasts the budget (it stats the worktree
+// and probes tmux) finishes the stop in the background, and by then the delete may have removed it.
+// The rebuild starts no session (deferred) and its changes stay on the throwaway instance. Its
+// probes can outlive the budget, and are not cancelled.
+func (s *SessionService) stopStoredShells(stored domain.InstanceData, build func(domain.InstanceData) (*instance.Instance, error), repo shells.ShellRepository, budget time.Duration) {
+	if stored.Title == "" {
+		return
+	}
+	rows, listErr := repo.ListShellsForSession(context.Background(), stored.Title, stored.UUID)
+	if listErr != nil {
+		log.Warn("could not list a stored session's shells before its delete", "session", stored.Title, "err", listErr)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		shadow, err := build(stored)
+		if err != nil {
+			log.Warn("could not rebuild session to stop its shells", "session", stored.Title, "err", err)
+			return
+		}
+		shadow.Shells().SetShellRepository(repo)
+		if listErr == nil {
+			shadow.Shells().UseListedForStop(context.Background(), runningShells(rows), shells.FreshGeneration)
+		}
+		shadow.Shells().StopAll(context.Background())
+	}()
+	select {
+	case <-done:
+	case <-time.After(budget):
+		log.Warn("timed out stopping a stored session's shells; the stop finishes in the background", "session", stored.Title)
+	}
+}
+
+func runningShells(rows []domain.ShellData) []domain.ShellData {
+	var running []domain.ShellData
+	for _, row := range rows {
+		if row.Status == string(shells.ShellStatusRunning) {
+			running = append(running, row)
+		}
+	}
+	return running
+}
+
 // goShellStatusToProto maps the Go-side ShellStatus string constant to the proto enum.
-func goShellStatusToProto(s instance.ShellStatus) sessionv1.ShellStatus {
+func goShellStatusToProto(s shells.ShellStatus) sessionv1.ShellStatus {
 	switch s {
-	case instance.ShellStatusRunning:
+	case shells.ShellStatusRunning:
 		return sessionv1.ShellStatus_SHELL_STATUS_RUNNING
-	case instance.ShellStatusStopped:
+	case shells.ShellStatusStopped:
 		return sessionv1.ShellStatus_SHELL_STATUS_STOPPED
-	case instance.ShellStatusError:
+	case shells.ShellStatusError:
 		return sessionv1.ShellStatus_SHELL_STATUS_ERROR
 	default:
 		return sessionv1.ShellStatus_SHELL_STATUS_UNSPECIFIED
@@ -37,7 +106,7 @@ func goShellStatusToProto(s instance.ShellStatus) sessionv1.ShellStatus {
 }
 
 // shellToProto converts an in-memory session.Shell to the proto Shell message.
-func shellToProto(sh *instance.Shell) *sessionv1.Shell {
+func shellToProto(sh *shells.Shell) *sessionv1.Shell {
 	if sh == nil {
 		return nil
 	}
@@ -103,12 +172,12 @@ func (s *SessionService) SpawnShell(
 			fmt.Errorf("session %q is not running", req.Msg.SessionId))
 	}
 
-	if _, err := AccessForUnary(inst, s.guards).Writer(nil); err != nil {
+	if _, err := access.AccessForUnary(inst, s.guards).Writer(nil); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("session %q is a background session and is read-only: %w", req.Msg.SessionId, err))
 	}
 
-	shell, spawnErr := inst.SpawnShell(ctx, instance.SpawnShellRequest{
+	shell, spawnErr := inst.Shells().SpawnShell(ctx, shells.SpawnShellRequest{
 		Name:       req.Msg.Name,
 		Command:    req.Msg.Command,
 		WorkingDir: req.Msg.WorkingDir,
@@ -152,9 +221,9 @@ func (s *SessionService) StopShell(
 
 	// Capture the shell's tmux session name before stopping so a stale streamer
 	// for it can be evicted below; StopShell doesn't return this itself.
-	tmuxSessionName, hasTmuxName := inst.GetShellTmuxSessionName(req.Msg.ShellId)
+	tmuxSessionName, hasTmuxName := inst.Shells().GetShellTmuxSessionName(req.Msg.ShellId)
 
-	if stopErr := inst.StopShell(ctx, req.Msg.ShellId); stopErr != nil {
+	if stopErr := inst.Shells().StopShell(ctx, req.Msg.ShellId); stopErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("StopShell failed: %w", stopErr))
 	}
 
@@ -193,7 +262,7 @@ func (s *SessionService) RestartShell(
 			fmt.Errorf("session %q is not running", req.Msg.SessionId))
 	}
 
-	if _, err := AccessForUnary(inst, s.guards).Writer(nil); err != nil {
+	if _, err := access.AccessForUnary(inst, s.guards).Writer(nil); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("session %q is a background session and is read-only: %w", req.Msg.SessionId, err))
 	}
@@ -201,12 +270,12 @@ func (s *SessionService) RestartShell(
 	// shellTmuxSessionName is deterministic per shell ID, so RestartShell reuses the
 	// same tmux session name — evict any existing streamer first so the new session
 	// gets a fresh one rather than a streamer still caching content from before the restart.
-	tmuxSessionName, hasTmuxName := inst.GetShellTmuxSessionName(req.Msg.ShellId)
+	tmuxSessionName, hasTmuxName := inst.Shells().GetShellTmuxSessionName(req.Msg.ShellId)
 	if hasTmuxName && s.tmuxStreamerManager != nil {
 		s.tmuxStreamerManager.Remove(tmuxSessionName)
 	}
 
-	if restartErr := inst.RestartShell(ctx, req.Msg.ShellId); restartErr != nil {
+	if restartErr := inst.Shells().RestartShell(ctx, req.Msg.ShellId); restartErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("RestartShell failed: %w", restartErr))
 	}
 
@@ -239,7 +308,7 @@ func (s *SessionService) ListShells(
 		}), nil
 	}
 
-	goShells := inst.ListShellsInMemory()
+	goShells := inst.Shells().ListShellsInMemory()
 	protoShells := make([]*sessionv1.Shell, 0, len(goShells))
 	for _, sh := range goShells {
 		protoShells = append(protoShells, shellToProto(sh))
@@ -273,9 +342,9 @@ func (s *SessionService) DeleteShell(
 			fmt.Errorf("session %q is not running", req.Msg.SessionId))
 	}
 
-	tmuxSessionName, hasTmuxName := inst.GetShellTmuxSessionName(req.Msg.ShellId)
+	tmuxSessionName, hasTmuxName := inst.Shells().GetShellTmuxSessionName(req.Msg.ShellId)
 
-	if delErr := inst.DeleteShell(ctx, req.Msg.ShellId); delErr != nil {
+	if delErr := inst.Shells().DeleteShell(ctx, req.Msg.ShellId); delErr != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("DeleteShell failed: %w", delErr))
 	}
 

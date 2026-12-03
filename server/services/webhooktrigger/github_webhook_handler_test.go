@@ -84,7 +84,7 @@ func TestGitHubWebhookHandler_should_CreateSessionAndRecordFiredSuccess_When_Sig
 	require.NoError(t, err)
 	require.Len(t, events, 1)
 	assert.Equal(t, "fired_success", events[0].Outcome)
-	assert.Equal(t, "delivery-1", events[0].DeliveryID)
+	assert.Equal(t, bodyDeliveryKey(body), events[0].DeliveryID)
 	assert.NotEmpty(t, events[0].SessionID)
 
 	// Task 3.2.1c: the real render path (not the Phase 2 stub) reached CreateSession —

@@ -24,7 +24,7 @@ import (
 // newCancelTestInstance builds a *session.Instance registered with both
 // storage (so CancelSessionCreation's storage.DeleteInstance call has a row
 // to remove) and svc's live poller (so FindLiveInstance resolves it), mirroring
-// newAwaitTestInstance (session_creation_await_test.go) but additionally
+// newAwaitTestInstance (sessioncreate/await_test.go) but additionally
 // persisting to storage — CancelSessionCreation, unlike AwaitCreationTerminal,
 // deletes the storage row on success. wrapLive controls whether the instance
 // is wrapped in a session.LiveInstance: the race test needs the actor mailbox
@@ -57,7 +57,7 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	t.Parallel()
 	storage := svctest.CreateTestStorage(t)
 	svc := newCreateTestService(t, storage)
-	newCancelTestInstance(t, svc, storage, "cancel-happy-path", false)
+	inst := newCancelTestInstance(t, svc, storage, "cancel-happy-path", false)
 
 	resp, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{
 		Id: "cancel-happy-path",
@@ -67,6 +67,7 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	assert.True(t, resp.Msg.Success)
 
 	assert.Nil(t, svc.ReviewQueuePoller.FindInstance("cancel-happy-path"), "instance should be removed from the live poller")
+	assert.True(t, inst.IsDeleted(), "a cancelled creation's record must be marked deleted before its cleanup")
 
 	_, getErr := svc.GetSession(context.Background(), connect.NewRequest(&sessionv1.GetSessionRequest{
 		Id: "cancel-happy-path",
@@ -75,6 +76,20 @@ func TestCancelSessionCreation_should_RemoveInstanceAndCleanUp_When_StatusIsCrea
 	connectErr, ok := getErr.(*connect.Error)
 	require.True(t, ok, "expected *connect.Error, got %T", getErr)
 	assert.Equal(t, connect.CodeNotFound, connectErr.Code())
+}
+
+// A failed row delete leaves the session in place, so the mark that cancel set must not stay.
+func TestCancelSessionCreation_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	storage := svctest.CreateTestStorage(t)
+	svc := newCreateTestService(t, storage)
+	inst := newCancelTestInstance(t, svc, storage, "cancel-delete-fails", false)
+	svc.storage = failingDeleteStore{svc.storage}
+
+	_, err := svc.CancelSessionCreation(context.Background(), connect.NewRequest(&sessionv1.CancelSessionCreationRequest{Id: "cancel-delete-fails"}))
+
+	require.Error(t, err)
+	assert.False(t, inst.IsDeleted())
 }
 
 // TestCancelSessionCreation_should_SucceedWithoutPanic_When_CancelFuncIsNil
@@ -236,7 +251,7 @@ func TestCancelSessionCreation_should_ResolveAwaitCreationTerminalPromptly_When_
 	awaitDone := make(chan awaitResult, 1)
 	start := time.Now()
 	go func() {
-		outcome, err := svc.awaitCreationTerminal(context.Background(), "cancel-await-race", 5*time.Second, 10*time.Millisecond)
+		outcome, err := svc.AwaitCreationTerminal(context.Background(), "cancel-await-race", 5*time.Second)
 		awaitDone <- awaitResult{outcome, err}
 	}()
 

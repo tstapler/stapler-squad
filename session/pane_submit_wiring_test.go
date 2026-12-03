@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/sendkeysguard"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // TestWaitForPaneUpdate_ReturnsTrue_AsSoonAsChangeObserved is the direct
@@ -23,7 +23,7 @@ func TestWaitForPaneUpdate_ReturnsTrue_AsSoonAsChangeObserved(t *testing.T) {
 	checker := &fixturetest.FakePaneSettleChecker{Updates: []bool{false, false, true}}
 
 	start := time.Now()
-	updated := instance.WaitForPaneUpdate(context.Background(), checker, 5*time.Millisecond, time.Second)
+	updated := writelease.WaitForPaneUpdate(context.Background(), checker, 5*time.Millisecond, time.Second)
 	elapsed := time.Since(start)
 
 	if !updated {
@@ -41,7 +41,7 @@ func TestWaitForPaneUpdate_ReturnsFalse_When_PaneNeverChanges(t *testing.T) {
 	t.Parallel()
 	checker := &fixturetest.FakePaneSettleChecker{Updates: []bool{false}}
 
-	if instance.WaitForPaneUpdate(context.Background(), checker, time.Millisecond, 20*time.Millisecond) {
+	if writelease.WaitForPaneUpdate(context.Background(), checker, time.Millisecond, 20*time.Millisecond) {
 		t.Error("waitForPaneUpdate returned true even though the pane never reported a change")
 	}
 }
@@ -55,7 +55,7 @@ func TestWaitForPaneUpdate_ReturnsFalse_When_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if instance.WaitForPaneUpdate(ctx, checker, time.Millisecond, time.Second) {
+	if writelease.WaitForPaneUpdate(ctx, checker, time.Millisecond, time.Second) {
 		t.Error("waitForPaneUpdate returned true after context was already cancelled")
 	}
 }
@@ -66,5 +66,5 @@ func TestWaitForPaneUpdate_ReturnsFalse_When_ContextCancelled(t *testing.T) {
 // this guards against reappeared independently in all three.
 func TestSessionPackage_NoDirectSendKeysPlusEnterConcatenation(t *testing.T) {
 	t.Parallel()
-	sendkeysguard.CheckNoSingleWriteEnterConcatenation(t, ".", "pane_submit.go")
+	sendkeysguard.CheckNoSingleWriteEnterConcatenation(t, ".")
 }

@@ -12,6 +12,7 @@ import (
 	gogit "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/envtest"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -22,7 +23,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -34,7 +37,7 @@ import (
 // exactly this case.
 func TestOnControllerStatusChange_NilContextBeforeStart_DoesNotPanic(t *testing.T) {
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 	t.Cleanup(eventBus.Close)
@@ -43,7 +46,7 @@ func TestOnControllerStatusChange_NilContextBeforeStart_DoesNotPanic(t *testing.
 	// rqm.ctx is intentionally nil here — Start() is never called.
 
 	require.NotPanics(t, func() {
-		rqm.OnControllerStatusChange(&instance.Instance{Title: "never-started"}, detection.DetectedStatus(0))
+		rqm.OnControllerStatusChange(instance.NewWithData(fields.Data{Title: "never-started"}), detection.DetectedStatus(0))
 	})
 
 	// OnControllerStatusChange dispatches to a background goroutine; give it a moment to
@@ -56,7 +59,7 @@ func TestOnControllerStatusChange_NilContextBeforeStart_DoesNotPanic(t *testing.
 func TestReactiveQueueManagerIntegration(t *testing.T) {
 	// Setup components
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 	repo := session.NewTestEntRepository(t)
@@ -182,7 +185,7 @@ func TestReactiveQueueManagerIntegration(t *testing.T) {
 // All other reasons SHOULD publish to the EventBus for history/toast routing.
 func TestOnItemAdded_EventBusBehavior_BUG001(t *testing.T) {
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 
@@ -341,7 +344,7 @@ func drainEvents(ch <-chan *sessionv1.ReviewQueueEvent, timeout time.Duration) {
 func TestReactiveQueueManagerMultipleClients(t *testing.T) {
 	// Setup
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 	repo := session.NewTestEntRepository(t)
@@ -432,7 +435,7 @@ func TestReactiveQueueManagerMultipleClients(t *testing.T) {
 func TestReactiveQueueManagerFiltering(t *testing.T) {
 	// Setup
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 	repo := session.NewTestEntRepository(t)
@@ -511,7 +514,7 @@ func TestReactiveQueueManagerFiltering(t *testing.T) {
 func TestReactiveQueueManagerEventTypes(t *testing.T) {
 	// Setup
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 	repo := session.NewTestEntRepository(t)
@@ -578,10 +581,10 @@ func TestReactiveQueueManagerEventTypes(t *testing.T) {
 // fixture for TestOnItemRemoved_AutoResolvedByRule_SetsReasonAndRuleName as a
 // helper rather than a literal copy of the setup block already repeated across
 // this file's other ReactiveQueueManager tests.
-func newAutoResolvedRemovalTestFixture(t *testing.T) (*queuepkg.ReviewQueue, *session.ReviewQueuePoller, *events.EventBus, *instance.InstanceStatusManager, *session.Storage) {
+func newAutoResolvedRemovalTestFixture(t *testing.T) (*queuepkg.ReviewQueue, *session.ReviewQueuePoller, *events.EventBus, *statusmgr.InstanceStatusManager, *session.Storage) {
 	t.Helper()
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	reviewQueuePoller := session.NewReviewQueuePoller(queue, statusManager, nil)
 	eventBus := events.NewEventBus(10)
 	repo := session.NewTestEntRepository(t)
@@ -668,7 +671,7 @@ func waitForEvent(t *testing.T, eventCh <-chan *sessionv1.ReviewQueueEvent, even
 func BenchmarkReactiveQueueManagerThroughput(b *testing.B) {
 	// Setup
 	queue := queuepkg.NewReviewQueue()
-	statusManager := instance.NewInstanceStatusManager()
+	statusManager := statusmgr.NewInstanceStatusManager()
 	// Use a fast poll interval so event delivery isn't gated on the default 2s cycle.
 	benchPollerCfg := session.DefaultReviewQueuePollerConfig()
 	benchPollerCfg.PollInterval = 10 * time.Millisecond
@@ -761,7 +764,7 @@ func newReactiveQueueTestSetup(t *testing.T) (*ReactiveQueueManager, *session.Re
 	}
 
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	bus := events.NewEventBus(32)
 	t.Cleanup(bus.Close)
@@ -778,10 +781,10 @@ func TestOnItemAdded_NotificationUsesStableID(t *testing.T) {
 
 	const sessionTitle = "stelekit"
 	const sessionUUID = "aaaabbbb-1111-2222-3333-ffffffffffff"
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: sessionTitle,
 		UUID:  sessionUUID,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -891,7 +894,7 @@ func newReactiveQueueTestSetupWithStorage(t *testing.T) (*ReactiveQueueManager, 
 	}
 
 	queue := queuepkg.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 	bus := events.NewEventBus(32)
 	t.Cleanup(bus.Close)
@@ -946,7 +949,7 @@ func TestMaybeAutoCreatePR_RunsOneShot_When_AutoCreatePREnabled(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1007,7 +1010,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_AutoCreatePRDisabled(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1055,7 +1058,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_SessionNotBacklogLinked(t *testing.T
 
 	const sessionTitle = "ad-hoc-session"
 	const sessionUUID = "eeee1111-2222-3333-4444-555566667777"
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 	// Deliberately no CreateBacklogItem / CreateItemSession call.
 
@@ -1100,7 +1103,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_PRAlreadyExists(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID, GitHubPRURL: "https://github.com/acme/widgets/pull/1"}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID, GitHubPRURL: "https://github.com/acme/widgets/pull/1"})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1144,7 +1147,7 @@ func TestMaybeAutoCreatePR_DoesNothing_When_ReasonNotTaskComplete(t *testing.T) 
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	mgr.OnItemAdded(&queuepkg.ReviewItem{
@@ -1196,7 +1199,7 @@ func TestMaybeAutoCreatePR_TriggersViaOnQueueUpdated_When_ItemChangesReasonWhile
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{Title: sessionTitle, UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{Title: sessionTitle, UUID: sessionUUID})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	// Item first enters the queue for an unrelated reason — exists==false,
@@ -1265,11 +1268,11 @@ func TestOnItemAdded_SuppressesNotification_When_SessionHidden(t *testing.T) {
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  "review:153f8eac",
 		UUID:   sessionUUID,
 		Hidden: true,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 	gateBusOn(t, mgr, true, inst)
 
@@ -1326,11 +1329,11 @@ func TestOnItemAdded_SuppressesNotification_When_SessionHidden_ReasonVariants(t 
 				t.Fatalf("CreateItemSession: %v", err)
 			}
 
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:  "review:153f8eac",
 				UUID:   sessionUUID,
 				Hidden: true,
-			}
+			})
 			poller.SetInstances([]*instance.Instance{inst})
 			gateBusOn(t, mgr, true, inst)
 
@@ -1383,11 +1386,11 @@ func TestOnItemAdded_PublishesNotification_When_SessionNotHidden_EvenIfBacklogLi
 		t.Fatalf("CreateItemSession: %v", err)
 	}
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:  sessionTitle,
 		UUID:   sessionUUID,
 		Hidden: false,
-	}
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -1465,11 +1468,11 @@ func TestOnItemAdded_PublishesNotification_When_SessionHidden_AndReasonIsErrorSt
 				t.Fatalf("CreateItemSession: %v", err)
 			}
 
-			inst := &instance.Instance{
+			inst := instance.NewWithData(fields.Data{
 				Title:  "review:hidden-problem",
 				UUID:   sessionUUID,
 				Hidden: true,
-			}
+			})
 			poller.SetInstances([]*instance.Instance{inst})
 			gateBusOn(t, mgr, true, inst)
 
@@ -1502,7 +1505,7 @@ func TestOnItemAdded_PublishesNotification_When_SessionHidden_AndReasonIsErrorSt
 
 // fakeSlackNotifierWiring is a test double for SlackNotifierWiring that records
 // every call so OnItemAdded's Slack-wiring behavior can be asserted without a
-// real *services.SlackNotifier or network access.
+// real *notify.SlackNotifier or network access.
 type fakeSlackNotifierWiring struct {
 	mu                                  sync.Mutex
 	notifyReviewQueueItemCalls          int
@@ -1713,7 +1716,7 @@ func TestReviewQueue_ShouldNeverEmitRoutineReasonsForHidden_WhenPollerSkipAndDet
 			storage, err := session.NewStorageWithRepository(repo)
 			require.NoError(t, err)
 			queue := queuepkg.NewReviewQueue()
-			statusMgr := instance.NewInstanceStatusManager()
+			statusMgr := statusmgr.NewInstanceStatusManager()
 			poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 			bus := events.NewEventBus(32)
 			t.Cleanup(bus.Close)
@@ -1724,7 +1727,7 @@ func TestReviewQueue_ShouldNeverEmitRoutineReasonsForHidden_WhenPollerSkipAndDet
 			bus.SetPublishFilter(gate.PublishFilter())
 			mgr := NewReactiveQueueManager(queue, poller, bus, statusMgr, storage)
 
-			hidden := &instance.Instance{Title: "review:lg08", UUID: "lg08-uuid", Status: domain.Active, Hidden: true}
+			hidden := instance.NewWithData(fields.Data{Title: "review:lg08", UUID: "lg08-uuid", Status: domain.Active, Hidden: true})
 			poller.SetInstances([]*instance.Instance{hidden})
 			gate.SeedFromInstances([]*instance.Instance{hidden})
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1737,7 +1740,7 @@ func TestReviewQueue_ShouldNeverEmitRoutineReasonsForHidden_WhenPollerSkipAndDet
 
 			// Layer 2: the determiner downgrades a routine Add for it to Skip.
 			determiner := session.NewDefaultStatusDeterminer(session.DefaultReviewQueuePollerConfig())
-			res := determiner.Determine(hidden, "", instance.InstanceStatusInfo{
+			res := determiner.Determine(hidden, "", statusmgr.InstanceStatusInfo{
 				IsControllerActive: true, ClaudeStatus: detection.StatusSuccess,
 			}, detection.NewStatusDetector(), session.DeterminerOptions{})
 			require.Equal(t, session.DetectionActionSkip, res.Action)
@@ -1799,7 +1802,7 @@ func TestAutoCreate_ShouldShortCircuitOnlyOnOpenPROnCurrentBranch(t *testing.T) 
 			_, err = storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: sessionUUID, SessionRole: "work"})
 			require.NoError(t, err)
 
-			inst := &instance.Instance{Title: "multi-pr-session", UUID: sessionUUID, Branch: "feat-b", GitHubOwner: "acme", GitHubRepo: "widgets"}
+			inst := instance.NewWithData(fields.Data{Title: "multi-pr-session", UUID: sessionUUID, Branch: "feat-b", GitHubOwner: "acme", GitHubRepo: "widgets"})
 			ref, err := domain.NewPRRef("", "acme", "widgets", 11)
 			require.NoError(t, err)
 			require.NoError(t, inst.AttachPR(ref, domain.AttachSourceBranchDiscovery,
@@ -1850,8 +1853,10 @@ func autoCreatePRSessionWithOpenPR(t *testing.T, gitInit bool, sessionUUID strin
 	}
 	ref, err := domain.NewPRRef("", "acme", "widgets", 1)
 	require.NoError(t, err)
-	inst := &instance.Instance{Title: "empty-branch", UUID: sessionUUID, Path: dir, HasPRLinks: true,
-		PRs: []domain.PRView{{Ref: ref, State: domain.PRStateOpen, HeadBranch: "feature-x", SessionUUID: sessionUUID}}}
+	inst := instance.NewWithData(fields.Data{
+		Title: "empty-branch", UUID: sessionUUID, Path: dir, HasPRLinks: true,
+		PRs: []domain.PRView{{Ref: ref, State: domain.PRStateOpen, HeadBranch: "feature-x", SessionUUID: sessionUUID}},
+	})
 	poller.SetInstances([]*instance.Instance{inst})
 	return mgr, fake, &queuepkg.ReviewItem{SessionID: "empty-branch", SessionName: "empty-branch", Reason: queuepkg.ReasonTaskComplete, Priority: queuepkg.PriorityLow, DetectedAt: time.Now()}
 }

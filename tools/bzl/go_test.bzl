@@ -6,12 +6,22 @@ load("@rules_go//go:def.bzl", _go_test = "go_test")
 _SIZES = {
     "server/services": ("enormous", 4),
     "session": ("large", 2),
+    # ~120 CPU-s of repo building: 30-123s on a quiet runner, over 300s when starved by a cold full-graph build (run 45484212458).
+    "session/unfinished": ("large", None),
 }
 
 # package -> SandboxClasses (Epic 0 census S8/S9 and test-exclusions.yaml) that make a result depend on the host.
 # A ratchet: entries leave as Story 4.10 sweeps declare each test's inputs; none may be added without a census row.
 _HOST_COUPLED = {
     "server/services": ["exec-host-binary"],
+    "server/services/approvals": ["exec-host-binary"],
+    "server/services/debuglogs": ["exec-host-binary"],  # debug snapshot tests run tmux
+    "server/services/pathcomplete": ["exec-host-binary"],  # ListWorktrees tests run git, recorded under server/services
+    "server/services/prs": ["exec-host-binary"],  # census rows: create_pull_request_test, recorded under server/services (gh, git)
+    "server/services/sessioncreate": ["exec-host-binary"],  # creation tests run tmux and git, recorded under server/services
+    "server/services/tmuxadmin": ["exec-host-binary"],  # restart tests run tmux
+    "server/services/vcsstatus": ["exec-host-binary"],  # coalescing tests run git on temp repos, recorded under server/services
+    "server/services/workspacerpc": ["exec-host-binary"],  # VCS status and workspace tests run git on temp repos, recorded under server/services
     "session": ["exec-host-binary", "home"],
     "session/vc": ["home"],
 }

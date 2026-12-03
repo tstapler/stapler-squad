@@ -1,5 +1,6 @@
 
-import { planLeafMove } from "../paneUtils";
+import { createLeaf, getMountedLeaves, planLeafMove } from "../paneUtils";
+import type { PaneNode, SplitPane } from "../paneTypes";
 
 describe("planLeafMove", () => {
   const ids = ["a", "b", "c", "d"];
@@ -27,5 +28,40 @@ describe("planLeafMove", () => {
   it("does nothing for a no-op or out-of-range move", () => {
     expect(planLeafMove(ids, 2, 2, 0).swaps).toEqual([]);
     expect(planLeafMove(ids, 0, 9, 0).swaps).toEqual([]);
+  });
+});
+
+import { titleFirstLine } from "../paneUtils";
+
+describe("titleFirstLine", () => {
+  it("returns the first non-empty line, trimmed", () => {
+    expect(titleFirstLine("\n  Fix the bug  \nlong body")).toBe("Fix the bug");
+  });
+  it("returns a single-line title unchanged", () => {
+    expect(titleFirstLine("Plain")).toBe("Plain");
+  });
+  it("falls back to the original when every line is blank", () => {
+    expect(titleFirstLine("  \n ")).toBe("  \n ");
+  });
+});
+
+describe("getMountedLeaves", () => {
+  const leaf = (id: string) => createLeaf(id);
+  const split = (id: string, first: PaneNode, second: PaneNode): SplitPane => ({
+    type: "split", id, direction: "vertical", ratio: 0.5, first, second,
+  });
+  const root = split("s1", split("s2", leaf("a"), leaf("b")), split("s3", leaf("c"), leaf("d")));
+  const ids = (focused: string, narrow: boolean) => getMountedLeaves(root, focused, narrow).map((l) => l.id);
+
+  it("returns every leaf on a wide viewport", () => {
+    expect(ids("b", false)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("returns only the focused leaf on a narrow viewport", () => {
+    for (const id of ["a", "b", "c", "d"]) expect(ids(id, true)).toEqual([id]);
+  });
+
+  it("follows the renderer to the last leaf when the focused id is not in the tree", () => {
+    expect(ids("gone", true)).toEqual(["d"]);
   });
 });

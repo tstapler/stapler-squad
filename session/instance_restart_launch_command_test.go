@@ -37,7 +37,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 	fixturetest.CheckTmuxAvailable(t)
 
 	title := fmt.Sprintf("test-spike-%d", time.Now().UnixNano())
-	inst, cleanup, err := instance.NewInstanceWithCleanup(instance.InstanceOptions{
+	inst, cleanup, err := newInstanceWithCleanup(instance.InstanceOptions{
 		Title:            title,
 		Path:             t.TempDir(),
 		Program:          fixturetest.StubClaudeBinary(t),
@@ -55,7 +55,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 
 	// First start with no UUID set: original launch command has no --resume, and
 	// this construction is what registers the TmuxSession object via SetSession().
-	startCleanup, err := inst.StartWithCleanup(true)
+	startCleanup, err := startWithCleanup(inst, true)
 	require.NoError(t, err, "first start should succeed")
 	defer func() {
 		if startCleanup != nil {
@@ -64,7 +64,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 			}
 		}
 	}()
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after first start")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after first start")
 	require.NotContains(t, inst.LaunchCommand, "--resume", "sanity: first launch had no UUID set yet")
 
 	// Simulate the UUID being captured while the session was running (exactly what
@@ -78,7 +78,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 
 	// health.go's dead-pane recovery path: KillSession() then Start(false).
 	require.NoError(t, inst.Start(false), "Start(false) after KillSession should succeed")
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after KillSession()+Start(false)")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after KillSession()+Start(false)")
 
 	t.Logf("LaunchCommand after KillSession()+Start(false): %q", inst.LaunchCommand)
 	assert.Contains(t, inst.LaunchCommand, "--resume",
@@ -99,7 +99,7 @@ func TestKillSessionThenStart_RebuildsLaunchCommand(t *testing.T) {
 	})
 	inst.LaunchCommand = "" // Restart must repopulate it, not inherit the previous value
 	require.NoError(t, inst.Restart(false, ""), "Restart should succeed")
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after Restart")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after Restart")
 	assert.Contains(t, inst.LaunchCommand, "--resume", "Restart() is expected to rebuild the launch command with --resume")
 	assert.Contains(t, inst.LaunchCommand, "550e8400-e29b-41d4-a716-446655440000")
 }

@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tymux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // ReplyStep is one key write and the frame the pane must show right before it.
@@ -48,6 +48,8 @@ type SequenceOptions struct {
 	// StageDialogClosed vs StageDialogStillOpen after the last key.
 	StillOpen       func(capture string) bool
 	BeforeFirstByte func() error
+	// BeforeEachWrite runs last before every key; an error stops the sequence there.
+	BeforeEachWrite func() error
 	SendTimeout     time.Duration
 	PollEvery       time.Duration
 	StepWindow      time.Duration
@@ -84,7 +86,7 @@ func (o SequenceOptions) withDefaults() SequenceOptions {
 
 // SubmitReplySequence runs steps under lease and releases it exactly once. See
 // the file comment for the guarantees; SubmitReplyOnce's single-byte contract is unchanged.
-func SubmitReplySequence(ctx context.Context, pane replyPane, lease *instance.HeldLease, steps []ReplyStep, opts SequenceOptions) SequenceResult {
+func SubmitReplySequence(ctx context.Context, pane replyPane, lease *writelease.HeldLease, steps []ReplyStep, opts SequenceOptions) SequenceResult {
 	total := len(steps)
 	fail := func(err error) SequenceResult {
 		lease.Release()
@@ -173,6 +175,11 @@ func (r *sequenceRun) execute(ctx context.Context) SequenceResult {
 		if i == 0 && r.opts.BeforeFirstByte != nil {
 			if err := r.opts.BeforeFirstByte(); err != nil {
 				return res(StageNotStarted, false, err)
+			}
+		}
+		if r.opts.BeforeEachWrite != nil {
+			if err := r.opts.BeforeEachWrite(); err != nil {
+				return res(r.stageBefore(), false, err)
 			}
 		}
 		if stage, err := r.write(step.Keys); err != nil {

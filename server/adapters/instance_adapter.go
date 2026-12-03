@@ -6,13 +6,16 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/terminalstate"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/cdp"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tokens"
 	"github.com/tstapler/stapler-squad/session/vnc"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -29,7 +32,7 @@ var (
 	piExtensionHealthResolver   func(sessionID, program string) sessionv1.PiExtensionHealth
 )
 
-// SetPiExtensionHealthResolver wires server/services.PiExtensionHealthTracker
+// SetPiExtensionHealthResolver wires server/services/piextension.PiExtensionHealthTracker
 // (pi-support Epic 4.2) into InstanceToProto. adapters cannot import
 // server/services directly (services already imports adapters), so server.go's
 // wireDepsIntoServer supplies this closure during real server wiring, exactly
@@ -147,7 +150,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 		GithubMergeable:       inst.GitHubMergeable,
 		LastPrStatusCheck:     timestamppb.New(inst.LastPRStatusCheck),
 		WorkspaceKey:          inst.WorkspaceKey(),
-		LaunchCommand:         inst.LaunchCommand,
+		LaunchCommand:         snap.LaunchCommand,
 		// Restart-from-session lineage (Story 2.3.1)
 		RestartedFromSessionId: snap.RestartedFromSessionID,
 	}
@@ -159,8 +162,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 	applyWorktreeAndDiff(protoSession, inst)
 
 	// Convert Claude session data if available
-	if inst.GetClaudeSession() != nil {
-		cs := inst.GetClaudeSession()
+	if cs := inst.GetClaudeSession(); cs != nil {
 		protoSession.ClaudeSession = &sessionv1.ClaudeSession{
 			SessionId:      cs.ConversationUUID,
 			ConversationId: cs.SquadSessionID,
@@ -207,7 +209,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 	// Hidden flag — system/background sessions excluded from default list/review queue.
 	protoSession.Hidden = snap.Hidden
 	protoSession.Pinned = snap.Pinned
-	protoSession.TerminalReadOnly, _ = session.TerminalInputBlock(snap)
+	protoSession.TerminalReadOnly, _ = terminalstate.TerminalInputBlock(snap)
 
 	// Workflow linkage, name, and archive state.
 	protoSession.WorkflowId = snap.WorkflowID
@@ -222,7 +224,7 @@ func InstanceToProto(inst *instance.Instance, workflowNames map[string]string) *
 	// Epic 6.2). Derived live from ExecutionTarget rather than a persisted field --
 	// see the proto field's doc comment for why (ExecutionTarget is `json:"-"`, not
 	// reconstructed across a restart). Empty (the zero value) for a LocalTarget.
-	if remoteTarget, ok := inst.GetExecutionTarget().(instance.RemoteExecutionTarget); ok {
+	if remoteTarget, ok := inst.GetExecutionTarget().(proccontract.RemoteExecutionTarget); ok {
 		protoSession.RemoteName = remoteTarget.Target().Name
 	}
 
@@ -292,7 +294,7 @@ func applyWorktreeAndDiff(protoSession *sessionv1.Session, inst *instance.Instan
 // applyBrowserStreamStates copies the VNC and CDP browser-streaming state.
 func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// VNC / browser-passthrough state.
-	if vncMgr := inst.VNCManager(); vncMgr != nil {
+	if vncMgr := inst.Display().VNCManager(); vncMgr != nil {
 		vncState := vncMgr.State()
 		protoSession.VncState = &sessionv1.VNCState{
 			Status:                mapVNCStatus(vncState.Status),
@@ -303,7 +305,7 @@ func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.In
 	}
 
 	// CDP / browser-streaming state.
-	if cdpMgr := inst.CDPManager(); cdpMgr != nil {
+	if cdpMgr := inst.Display().CDPManager(); cdpMgr != nil {
 		cdpState := cdpMgr.State()
 		protoSession.CdpState = &sessionv1.CDPState{
 			Status: mapCDPStatus(cdpState.Status),
@@ -314,7 +316,7 @@ func applyBrowserStreamStates(protoSession *sessionv1.Session, inst *instance.In
 // applyStatusDetection copies SubStatus, DetectedStatus/Context, ContextHealth and SubagentCount.
 func applyStatusDetection(protoSession *sessionv1.Session, inst *instance.Instance, snap *domain.InstanceSnapshot) {
 	// Compute status info once for SubStatus + DetectedStatus + DetectedContext.
-	var statusInfo instance.InstanceStatusInfo
+	var statusInfo statusmgr.InstanceStatusInfo
 	if snap.Status == domain.Active {
 		if mgr := inst.GetStatusManager(); mgr != nil {
 			statusInfo = mgr.GetStatus(inst)
@@ -348,8 +350,8 @@ func applyStatusDetection(protoSession *sessionv1.Session, inst *instance.Instan
 // applySessionGoal copies the goal summary set via the set_session_goal MCP tool.
 func applySessionGoal(protoSession *sessionv1.Session, inst *instance.Instance) {
 	// Session goal summary — populated when a goal has been set via set_session_goal MCP tool.
-	if g := inst.GetSessionGoal(); g != nil {
-		tasksJSON, _ := instance.EncodeTasks(g.Tasks) // empty string on error is safe
+	if g := inst.Goal().Get(); g != nil {
+		tasksJSON, _ := sessiongoal.EncodeTasks(g.Tasks) // empty string on error is safe
 		protoSession.Goal = &sessionv1.SessionGoalSummary{
 			GoalText:   g.Goal,
 			Status:     g.Status,
@@ -398,7 +400,7 @@ func mapCDPStatus(status cdp.CDPStatus) sessionv1.CDPStatus {
 // toProtoSubStatusFromInfo derives the SubStatus proto enum from pre-computed status info.
 // Returns SUB_STATUS_UNSPECIFIED for non-Active sessions or when no detection data is available.
 // Rate limit state takes precedence over ClaudeController-detected sub-status.
-func toProtoSubStatusFromInfo(basicStatus domain.Status, rateLimitState int, info instance.InstanceStatusInfo) sessionv1.SubStatus {
+func toProtoSubStatusFromInfo(basicStatus domain.Status, rateLimitState int, info statusmgr.InstanceStatusInfo) sessionv1.SubStatus {
 	if basicStatus != domain.Active {
 		return sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED
 	}

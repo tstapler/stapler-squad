@@ -30,7 +30,7 @@ func (b *Backlog) PublishItemChanged(ctx context.Context, item *backlogdto.Backl
 // mutation (Get/UpdateOneID().Save()) that does NOT eager-load the
 // item_sessions edge — unlike the REST list/detail read paths
 // (ListBacklogItemSummaries, GetBacklogItem's sibling patterns), which do.
-// backlogItemToProto (server/services/backlog_service.go) only populates the
+// backlogproto.BacklogItemToProto (server/services/backlogsvc) only populates the
 // wire ItemSessions field "when eagerly loaded", and the frontend derives
 // gateVerdict/gateVerdictSummary/triageStatus entirely from itemSessions
 // (web-app/src/lib/hooks/useBacklogService.ts's mapBacklogItem) — so without

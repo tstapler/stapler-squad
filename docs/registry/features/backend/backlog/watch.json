@@ -5,7 +5,7 @@
   "method": "WatchBacklogItems",
   "protoFile": "proto/session/v1/backlog.proto",
   "markerFound": true,
-  "handlerFile": "server/services/backlogsvc/backlog_service_events.go",
+  "handlerFile": "server/services/backlogsvc/reads/events.go",
   "tested": true,
   "testIds": [
     "TestWatchBacklogItems_should_sendSnapshotEventsForAllItems_When_AfterSeqIsZero",
@@ -20,5 +20,5 @@
     "TestWatchBacklogItems_should_unsubscribeAndReturn_When_ContextIsCanceled",
     "TestConvertEventToBacklogItemEvent_should_buildMatchingOneofVariant_When_KindVaries"
   ],
-  "lastModified": "2026-11-04T19:49:24.282436485-08:00"
+  "lastModified": "2026-12-01T02:12:21.265882451-08:00"
 }

@@ -1,10 +1,9 @@
 package instance
 
 import (
-	"os"
 	"time"
 
-	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 )
 
 // detectAdoptableByPath is DetectByPath minus conversations this instance must
@@ -12,7 +11,7 @@ import (
 // another live session, and (for a session that never had a conversation) ones
 // that began before it was created. Candidates are tried newest-first; returns
 // nil, nil when none qualify.
-func (i *Instance) detectAdoptableByPath(detector *HistoryFileDetector, path string) (*HistoryFileInfo, error) {
+func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetector, path string) (*claudeproc.HistoryFileInfo, error) {
 	candidates, err := detector.DetectAllByPath(path)
 	if err != nil || len(candidates) == 0 {
 		return nil, err
@@ -27,33 +26,13 @@ func (i *Instance) detectAdoptableByPath(detector *HistoryFileDetector, path str
 		notBefore = snap.CreatedAt
 	}
 
-	for idx := range candidates {
-		c := &candidates[idx]
-		if !clearedAt.IsZero() {
-			if st, statErr := os.Stat(c.HistoryFilePath); statErr == nil && !st.ModTime().After(clearedAt) {
-				log.Debug("tryextractconversationuuid: found jsonl predates last explicit clear, skipping recovery",
-					"session", i.Title, "path", c.HistoryFilePath, "clearedAt", clearedAt)
-				continue
-			}
-		}
-		// Cross-session ownership guard (worktree-envvars-hijack Story 1.4.2): the
-		// guard's selfUUID exclusion lets a cold-restoring session re-adopt its own
-		// conversation; only a still-live sibling's is refused.
-		if i.conversationOwnershipGuard != nil {
-			if ownerUUID, owned := i.conversationOwnershipGuard(c.ConversationUUID, path); owned {
-				log.Warn("tryextractconversationuuid: conversation UUID owned by another live session, not adopting",
-					"session", i.Title, "path", path, "owner_uuid", ownerUUID)
-				continue
-			}
-		}
-		if !notBefore.IsZero() {
-			if started, ok := JsonlStartTime(c.HistoryFilePath); ok && started.Before(notBefore) {
-				log.Debug("tryextractconversationuuid: skipping conversation that predates session",
-					"session", i.Title, "conv_uuid", c.ConversationUUID)
-				continue
-			}
-		}
-		return c, nil
-	}
-	return nil, nil //nolint:nilnil
+	// A worktree is this session's own directory, so its newest conversation is its own.
+	// Any other directory can hold several sessions' conversations: never guess there.
+	return claudeproc.PickAdoptable(candidates, path, claudeproc.AdoptionFilter{
+		SessionTitle: i.Title,
+		ClearedAt:    clearedAt,
+		NotBefore:    notBefore,
+		ExclusiveDir: i.gitManager.HasWorktree(),
+		OwnedByOther: i.conversationOwnershipGuard,
+	}), nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	gitutil "github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // TestCreateSession_MainCheckoutBranchCollision confirms a branch already
@@ -58,18 +59,18 @@ func TestCreateSession_MainCheckoutBranchCollision(t *testing.T) {
 	// this test proves/refutes is purely a git-level fact on disk -- but the
 	// acceptance criteria's scenario names a live occupant explicitly, so it
 	// is seeded for fidelity to the reported bug shape.
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:   "epic11-collision-main-checkout",
 		Path:    repoDir,
 		Branch:  "collide-branch",
 		Program: "sh",
 		Status:  domain.Active,
-	}))
+	})))
 
 	// Capture creation-progress phase text (same seam
 	// TestCreateSession_should_ReachActiveViaPipeline's ModeIsRestart subtest
 	// uses): the pipeline's FailureReason is always the fixed label
-	// "StartupError" (session_creation_pipeline.go), never the underlying
+	// "StartupError" (sessioncreate/pipeline.go), never the underlying
 	// error text, so the phase hook is the only way to observe whether a
 	// Failed outcome actually names the worktree/branch conflict versus some
 	// unrelated startup failure.
@@ -92,7 +93,7 @@ func TestCreateSession_MainCheckoutBranchCollision(t *testing.T) {
 	id := resp.Msg.Session.Id
 	t.Cleanup(func() { destroyCreatedSession(t, fix.svc, id) })
 
-	outcome, err := fix.svc.awaitCreationTerminal(context.Background(), id, 30*time.Second, 20*time.Millisecond)
+	outcome, err := fix.svc.AwaitCreationTerminal(context.Background(), id, 30*time.Second)
 	require.NoError(t, err, "AwaitCreationTerminal must not error before the pipeline reaches a terminal status")
 
 	mu.Lock()

@@ -9,7 +9,8 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
+	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 
 	"connectrpc.com/connect"
@@ -49,8 +50,8 @@ type triggerFireEventRecorder interface {
 }
 
 // triggerRateLimiterGate is the narrow interface Scheduler needs for per-Workflow rate
-// limiting (webhook-triggers Epic 2.4.2) — satisfied by *services.TriggerRateLimiter's
-// Allow method. Defined here (consumer-defined), not in server/services, to avoid a
+// limiting (webhook-triggers Epic 2.4.2) — satisfied by *triggerlimit.TriggerRateLimiter's
+// Allow method. Defined here (consumer-defined), not in server/services/triggerlimit, to avoid a
 // server/workflows -> server/services import — per the `interface-pollution-checklist`
 // skill.
 type triggerRateLimiterGate interface {
@@ -341,14 +342,14 @@ func deriveWorkflowSessionTitle(wf *ent.Workflow, arg string) string {
 	if trimmed == "" {
 		return defaultWorkflowSessionTitle(wf)
 	}
-	ref, err := instance.ParseGitHubURLWithHosts(trimmed, enterpriseHostnames(config.LoadConfig().GetGitHubEnterpriseHosts()))
+	ref, err := repopath.ParseGitHubURLWithHosts(trimmed, enterpriseHostnames(config.LoadConfig().GetGitHubEnterpriseHosts()))
 	if err != nil {
 		return defaultWorkflowSessionTitle(wf)
 	}
 	switch ref.Type {
-	case instance.GitHubRefTypePR:
+	case repopath.GitHubRefTypePR:
 		return fmt.Sprintf("%s/%s#%d", ref.Owner, ref.Repo, ref.PRNumber)
-	case instance.GitHubRefTypeBranch:
+	case repopath.GitHubRefTypeBranch:
 		return fmt.Sprintf("%s/%s:%s", ref.Owner, ref.Repo, ref.Branch)
 	default:
 		return fmt.Sprintf("%s/%s", ref.Owner, ref.Repo)
@@ -528,6 +529,7 @@ func (s *Scheduler) fireTrigger(ctx context.Context, wf *ent.Workflow, p firePar
 		WorkflowId:            wf.ID.String(),
 		TriggeredByChainDepth: chainDepth,
 	})
+	ctx = instancepkg.WithServerOrigin(ctx) // a workflow run may carry its workflow id
 	resp, err := s.sessionSvc.CreateSession(ctx, req)
 	// Auto-dedupe a title collision (e.g. re-running the same PR reference, or a
 	// racing sibling fire): retry with " (n)" appended. The prompt embeds the

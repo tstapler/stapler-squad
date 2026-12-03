@@ -7,10 +7,12 @@ import (
 	connect "connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // ─── CreateCheckpoint ─────────────────────────────────────────────────────────
@@ -70,12 +72,12 @@ func TestCreateCheckpoint_SessionNotStarted(t *testing.T) {
 	// creation via CreateCheckpoint on the instance. An unstarted instance (Status=Paused,
 	// but started=false) will return FailedPrecondition.
 	// Using a minimal instance where Started() returns false (no tmux, no Start call).
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "not-started-session",
 		Path:    "/tmp/test",
 		Status:  domain.Stopped,
 		Program: "claude",
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	_, err := fix.svc.CreateCheckpoint(context.Background(), connect.NewRequest(&sessionv1.CreateCheckpointRequest{
@@ -141,12 +143,12 @@ func TestListCheckpoints_EmptyWhenNoCheckpoints(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "no-checkpoints-session",
 		Path:    "/tmp/test",
 		Status:  domain.Active,
 		Program: "claude",
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 
 	resp, err := fix.svc.ListCheckpoints(context.Background(), connect.NewRequest(&sessionv1.ListCheckpointsRequest{

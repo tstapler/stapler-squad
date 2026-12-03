@@ -7,17 +7,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
 // attentionCall is one RecordAttentionRaised/Cleared invocation.
 type attentionCall struct {
-	kind   instance.SessionEventKind
+	kind   sessionevents.SessionEventKind
 	title  string
 	reason queue.AttentionReason
 }
 
 type attentionRecorder struct {
-	instance.NoopSessionEventRecorder
+	sessionevents.NoopSessionEventRecorder
 	mu    sync.Mutex
 	calls []attentionCall
 }
@@ -29,11 +30,11 @@ func (r *attentionRecorder) add(c attentionCall) {
 }
 
 func (r *attentionRecorder) RecordAttentionRaised(title string, reason queue.AttentionReason) {
-	r.add(attentionCall{instance.SessionEventAttentionRaised, title, reason})
+	r.add(attentionCall{sessionevents.SessionEventAttentionRaised, title, reason})
 }
 
 func (r *attentionRecorder) RecordAttentionCleared(title string, reason queue.AttentionReason) {
-	r.add(attentionCall{instance.SessionEventAttentionCleared, title, reason})
+	r.add(attentionCall{sessionevents.SessionEventAttentionCleared, title, reason})
 }
 
 func TestPoller_Should_InvokeRecordAttentionRaisedAndCleared_When_ItemAddedThenRemoved(t *testing.T) {
@@ -48,8 +49,8 @@ func TestPoller_Should_InvokeRecordAttentionRaisedAndCleared_When_ItemAddedThenR
 	poller.checkSession(inst, nil)
 
 	want := []attentionCall{
-		{instance.SessionEventAttentionRaised, "demo", queue.ReasonTaskComplete},
-		{instance.SessionEventAttentionCleared, "demo", queue.ReasonTaskComplete},
+		{sessionevents.SessionEventAttentionRaised, "demo", queue.ReasonTaskComplete},
+		{sessionevents.SessionEventAttentionCleared, "demo", queue.ReasonTaskComplete},
 	}
 	assert.Equal(t, want, rec.calls)
 	_, queued := poller.queue.Get("demo")

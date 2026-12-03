@@ -12,7 +12,10 @@ import (
 
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/qareply"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 func TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSession(t *testing.T) {
@@ -30,12 +33,12 @@ func TestConfigSurfaceProof_HiddenSessionReadonlyGuards_ChangesWriteToHiddenSess
 
 func TestConfigSurfaceProof_HiddenSessionReply_ChangesReplyOutcome(t *testing.T) {
 	e := newReplyEnv(t)
-	e.fix.svc.featureFlagSvc.SetAudit(e.sink, map[string]featureflags.FlagAuditPolicy{hiddenSessionReplyFlagName: replyFlagAuditPolicy})
+	e.fix.svc.featureFlagSvc.SetAudit(e.sink, map[string]featureflags.FlagAuditPolicy{featureflags.HiddenSessionReplyFlagName: qareply.FlagAuditPolicy})
 	e.fix.svc.wireReplyFlag()
 	replies := 0
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		require.NoError(t, flagUpdateCtx(t.Context(), e.fix.svc.featureFlagSvc, hiddenSessionReplyFlagName, setting.(bool)))
+		require.NoError(t, flagUpdateCtx(t.Context(), e.fix.svc.featureFlagSvc, featureflags.HiddenSessionReplyFlagName, setting.(bool)))
 		replies++
 		return e.replyOK("1", "bkf-reply-"+string(rune('a'+replies))).Outcome
 	}, false, true)
@@ -44,14 +47,14 @@ func TestConfigSurfaceProof_HiddenSessionReply_ChangesReplyOutcome(t *testing.T)
 func TestConfigSurfaceProof_TerminalWriteLease_ChangesLeaseExclusivity(t *testing.T) {
 	resetDefaultLeaseFlag(t)
 	svc := newGatedFlagService(t)
-	inst := &instance.Instance{UUID: "bkf-lease"}
+	inst := instance.NewWithData(fields.Data{UUID: "bkf-lease"})
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		require.NoError(t, flagUpdateCtx(t.Context(), svc.featureFlagSvc, terminalWriteLeaseFlagName, setting.(bool)))
-		first, ok := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		require.NoError(t, flagUpdateCtx(t.Context(), svc.featureFlagSvc, featureflags.TerminalWriteLeaseFlagName, setting.(bool)))
+		first, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		require.True(t, ok)
 		defer first.Release()
-		second, secondOK := inst.TryTerminalWriteLease(instance.LeaseWriterOther)
+		second, secondOK := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 		second.Release()
 		return secondOK
 	}, true, false)

@@ -18,7 +18,7 @@ type NotificationPrefs struct {
 }
 
 // CallbackConfig holds the global singleton outbound-callback URLs fired by
-// server/services.CallbackDispatcher on the three lifecycle events FR7
+// server/services/webhooks.CallbackDispatcher on the three lifecycle events FR7
 // covers. Never echoed back in plaintext by any RPC (see
 // sessionv1.CallbackConfigProto, which reports booleans only) — same
 // masked-boolean-not-value shape as the (unimplemented)
@@ -535,6 +535,11 @@ type SessionDefaults struct {
 	Aliases []AliasConfig `json:"aliases,omitempty"`
 	// Programs holds custom program definitions.
 	Programs []ProgramConfig `json:"programs,omitempty"`
+
+	// ScrollMode is the system-wide scroll routing preference: "" or "auto"
+	// (default), "tui" (always app-forwarded PageUp/Down) or "local" (always
+	// tmux capture-pane).
+	ScrollMode string `json:"scroll_mode,omitempty"`
 }
 
 // ProfileDefaults holds the configurable fields for a named profile.
@@ -636,7 +641,7 @@ type CapacityConfig struct {
 	// ProviderPriority lists fallback providers in order of preference.
 	ProviderPriority []ProviderPriority `json:"provider_priority,omitempty"`
 	// IdleWaitTurnCeiling is how many consecutive "still waiting on
-	// background work" turns (see server/services/capacity_monitor.go's
+	// background work" turns (see server/services/capacity/capacity_monitor.go's
 	// isIdleWaitTurn) trigger an auto-compact, then an escalation if the
 	// pattern continues past a second ceiling's worth of turns after that.
 	// A real incident ran into the hundreds of such turns before anyone

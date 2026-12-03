@@ -146,10 +146,16 @@ type BacklogItemData struct {
 	// replacing (not adding to) the global value. See effectiveReworkCap in
 	// server/services/backlog_service_triage.go.
 	ReworkCapOverride *int
+	// IsIntegrationChild marks the auto-created end-to-end check child of an epic.
+	IsIntegrationChild bool
+	// IntegrationChildID is set on an epic to its integration child's ID ("" = none).
+	IntegrationChildID string
+	// IntegrationFixCount counts fix children spawned for this epic's integration failures.
+	IntegrationFixCount int
 	// CostBudgetThresholdUsd is a per-item, optional soft-budget-warning
 	// threshold in USD. Nil = no threshold configured, no warning ever fires
 	// for this item. Same single-pointer-presence convention as
-	// ReworkCapOverride. See session.EvaluateBudgetThreshold.
+	// ReworkCapOverride. See backlogaux.EvaluateBudgetThreshold.
 	CostBudgetThresholdUsd *float64
 	// PipelineMode is the slug of the PipelineMode this item uses to drive
 	// triage/work/review content (see session/pipeline_engine.go). Empty
@@ -293,12 +299,12 @@ type BacklogItemData struct {
 // short scalar fields (a bool and two strings holding a path/short reason, not
 // file content), and board/list-view card actions gate on them directly (see
 // getAvailableActions in web-app/src/lib/backlog/itemActions.ts). Omitting
-// them here previously left backlogItemSummaryToProto silently zero-valuing
+// them here previously left BacklogItemSummaryToProto silently zero-valuing
 // all four — the same class of bug fixed once already for AllowedTransitions
 // (#585); see this type's ent_repository_backlog.go and
-// backlog_service.go:backlogItemSummaryToProto call sites, which must keep
+// backlogproto.BacklogItemSummaryToProto call sites, which must keep
 // setting every one of these fields to stay in parity with the full
-// BacklogItemData/backlogItemToProto path.
+// BacklogItemData/BacklogItemToProto path.
 type BacklogItemSummary struct {
 	ID                         string                `json:"id"`
 	PublicIDRaw                string                `json:"public_id"`
@@ -323,6 +329,8 @@ type BacklogItemSummary struct {
 	PlanApproved               bool                  `json:"plan_approved"`
 	PlanArtifactsPath          string                `json:"plan_artifacts_path"`
 	PlanRejectionReason        string                `json:"plan_rejection_reason"`
+	IsIntegrationChild         bool                  `json:"is_integration_child"`
+	IntegrationChildID         string                `json:"integration_child_id"`
 }
 
 // ItemSessionBacklogEntry is a lightweight join record linking a tmux session UUID

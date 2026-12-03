@@ -96,7 +96,7 @@ func NewRegistryHostResolver(stateDir string, ttl time.Duration) *registryHostRe
 // stapler-squad instance's --remote-port server (server/server.go's
 // StartRemote always calls ServeTLS -- there is no plaintext-HTTP remote
 // listener). Certificate verification is deliberately skipped: each
-// instance mints its own local, self-signed TLS CA (server/tls.go) with no
+// instance mints its own local, self-signed TLS CA (server/tlscert/tls.go) with no
 // mechanism for two independently-provisioned hosts to share or exchange
 // CAs, so per-connection TLS verification cannot succeed between peers by
 // construction. Authentication instead happens at the application layer,
@@ -276,7 +276,7 @@ func (d *DeepLinkResolver) resolveLocal(ctx context.Context, w http.ResponseWrit
 		return
 	}
 
-	// Deliberately Archived-only, not session.IsTerminalStatus: a "done" (or
+	// Deliberately Archived-only, not terminalstate.IsTerminalStatus: a "done" (or
 	// custom-terminal) item is still a real, viewable item — only "archived"
 	// means gone/hidden for deep-link purposes (Epic 2.1, Story 2.1.3 sweep —
 	// reviewed, benign; this is not the Done||Archived terminal-status

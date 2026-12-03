@@ -5,14 +5,8 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
-
-// terminalWriteLeaseFlagName is the feature flag behind the per-instance
-// terminal write lease (plan Story 5.0). Global only, default on, no env var.
-// Off makes every lease non-exclusive (the pre-lease behavior), so a lease
-// regression is reversible without a deploy.
-const terminalWriteLeaseFlagName = "terminal_write_lease"
 
 // terminalWriteLeaseAuditPolicy declares the off flip an escape hatch: it
 // loosens (it removes serialization) but it is persisted first and recorded
@@ -26,18 +20,18 @@ var terminalWriteLeaseAuditPolicy = featureflags.FlagAuditPolicy{
 
 // leaseFlagController applies the persisted flag to the injected atomic every
 // instance reads. Its IsEnabled is the live value GetFeatureFlags reports.
-type leaseFlagController struct{ flag *instance.LeaseFlag }
+type leaseFlagController struct{ flag *writelease.LeaseFlag }
 
 func (c leaseFlagController) Enable(context.Context) error { c.flag.SetEnabled(true); return nil }
 func (c leaseFlagController) Disable() error               { c.flag.SetEnabled(false); return nil }
 func (c leaseFlagController) IsEnabled() bool              { return c.flag.Enabled() }
 
-// wireLeaseFlag connects terminal_write_lease to session.DefaultLeaseFlag: the
+// wireLeaseFlag connects terminal_write_lease to writelease.DefaultLeaseFlag: the
 // controller applies every flip at once, and the starting value is the
 // persisted one. An explicit persisted false is the only way to start with the
 // lease off; a missing or unreadable config keeps it on (fails closed).
 func (s *SessionService) wireLeaseFlag() {
-	flag := instance.DefaultLeaseFlag
-	flag.SetEnabled(config.LoadConfig().GetFeatureFlagWithDefault(terminalWriteLeaseFlagName, true))
-	s.featureFlagSvc.SetFeatureController(terminalWriteLeaseFlagName, leaseFlagController{flag: flag})
+	flag := writelease.DefaultLeaseFlag
+	flag.SetEnabled(config.LoadConfig().GetFeatureFlagWithDefault(featureflags.TerminalWriteLeaseFlagName, true))
+	s.featureFlagSvc.SetFeatureController(featureflags.TerminalWriteLeaseFlagName, leaseFlagController{flag: flag})
 }

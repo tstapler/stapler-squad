@@ -5,8 +5,8 @@ package instance
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -14,12 +14,14 @@ import (
 
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // claudeExtension holds Claude Code conversation-resume session state.
-// Unlike piExtension (instance_pi_status.go), this is populated for a
+// Unlike the pi state (session/pisession), this is populated for a
 // session regardless of Program -- e.g. HistoryLinker and AgyAdapter (Import)
 // populate claudeSession for non-claude programs too, and initTmuxSession
 // (instance_tmux.go) reads claudeSession unconditionally before dispatching
@@ -50,68 +52,17 @@ type claudeExtension struct {
 	conversationClearedAt time.Time
 }
 
-// isStaleResumeExit returns true when the PTY exit tail contains CLI errors
-// indicating a stale or expired resume argument for program.
-func IsStaleResumeExit(program string, exitContent []byte) bool {
-	detector := resolveStaleResumeDetector(program)
-	return detector.IsStaleResumeExit(exitContent)
-}
-
-// stripANSISimple removes ANSI CSI/OSC/single-char escape sequences so that
-// pattern matching works regardless of terminal colour output.  It is intentionally
-// minimal — only the forms emitted by common terminal programs are handled.
-func stripANSISimple(b []byte) []byte {
-	out := make([]byte, 0, len(b))
-	i := 0
-	for i < len(b) {
-		if b[i] != 0x1b {
-			out = append(out, b[i])
-			i++
-			continue
-		}
-		if i+1 >= len(b) {
-			break
-		}
-		switch b[i+1] {
-		case '[': // CSI: ESC [ <params> <final>
-			i += 2
-			for i < len(b) && b[i] >= 0x20 && b[i] <= 0x3f {
-				i++
-			}
-			if i < len(b) && b[i] >= 0x40 && b[i] <= 0x7e {
-				i++
-			}
-		case ']': // OSC: ESC ] ... ST or BEL
-			i += 2
-			for i < len(b) {
-				if b[i] == 0x07 {
-					i++
-					break
-				}
-				if b[i] == 0x1b && i+1 < len(b) && b[i+1] == '\\' {
-					i += 2
-					break
-				}
-				i++
-			}
-		default: // ESC + single char
-			i += 2
-		}
-	}
-	return out
-}
-
 // recoverFromStaleResume clears the stale conversation UUID and restarts the session
 // fresh (without --resume) so it does not loop forever on the same bad UUID.
-// Safe to call from a goroutine; uses startMu to serialise concurrent calls.
+// Safe to call from a goroutine; its Start is serialized by the actor mailbox on a LiveInstance.
 func (i *Instance) recoverFromStaleResume() {
 	// An archived session is deliberately retired; a stale --resume on its way
 	// out is not a reason to spawn a brand-new (un-resumed) conversation
 	// (ADR-001, superseded-rework-session-retirement). KillTmuxPaneOnly closes
 	// the pane without stopping the controller, so the archive's own kill is
 	// what delivers the PTY EOF that gets here.
-	if i.IsArchived() {
-		log.Info("stale --resume uuid on an archived session; not restarting", "session", i.Title)
+	if i.IsArchived() || i.IsDeleted() {
+		log.Info("stale --resume uuid on an archived or deleted session; not restarting", "session", i.Title)
 		return
 	}
 
@@ -135,43 +86,45 @@ func (i *Instance) recoverFromStaleResume() {
 }
 
 // handleClaudeSessionReattachment attempts to re-attach to stored Claude Code session.
+// It decides on a copy of the session data, so no lock is held across its I/O.
 func (i *Instance) handleClaudeSessionReattachment() error {
-	if i.claudeSession == nil {
+	stored := i.GetClaudeSession()
+	if stored == nil {
 		log.Info("no claude code session data stored", "session", i.Title)
 		return nil
 	}
 
 	// Check if auto-reattachment is enabled
-	if !i.claudeSession.Settings.AutoReattach {
+	if !stored.Settings.AutoReattach {
 		log.Info("auto-reattachment disabled", "session", i.Title)
 		return nil
 	}
 
 	// Check if session is too old (based on timeout settings)
-	timeoutMinutes := i.claudeSession.Settings.SessionTimeoutMinutes
+	timeoutMinutes := stored.Settings.SessionTimeoutMinutes
 	if timeoutMinutes > 0 {
 		timeout := time.Duration(timeoutMinutes) * time.Minute
-		if time.Since(i.claudeSession.LastAttached) > timeout {
-			log.Info("claude code session has timed out, skipping re-attachment", "session", i.Title, "elapsed", time.Since(i.claudeSession.LastAttached))
+		if time.Since(stored.LastAttached) > timeout {
+			log.Info("claude code session has timed out, skipping re-attachment", "session", i.Title, "elapsed", time.Since(stored.LastAttached))
 			return nil
 		}
 	}
 
 	// Initialize Claude session manager
-	sessionManager := NewClaudeSessionManager()
+	sessionManager := claudeproc.NewClaudeSessionManager()
 
 	// Try to find and attach to the stored session
-	if i.claudeSession.ConversationUUID != "" {
-		log.Info("attempting to re-attach to claude code session", "session", i.Title, "uuid", i.claudeSession.ConversationUUID)
+	if stored.ConversationUUID != "" {
+		log.Info("attempting to re-attach to claude code session", "session", i.Title, "uuid", stored.ConversationUUID)
 
 		// Verify the session still exists
-		session, err := sessionManager.GetSessionByID(i.claudeSession.ConversationUUID)
+		session, err := sessionManager.GetSessionByID(stored.ConversationUUID)
 		if err != nil {
-			if i.claudeSession.Settings.CreateNewOnMissing {
+			if stored.Settings.CreateNewOnMissing {
 				log.Info("stored claude session not found, will create new session", "session", i.Title)
 				return i.createNewClaudeSession()
 			}
-			return fmt.Errorf("stored Claude session '%s' not found: %w", i.claudeSession.ConversationUUID, err)
+			return fmt.Errorf("stored Claude session '%s' not found: %w", stored.ConversationUUID, err)
 		}
 
 		// Attempt to attach to the existing session
@@ -180,7 +133,7 @@ func (i *Instance) handleClaudeSessionReattachment() error {
 		}
 
 		// Update last attached timestamp
-		i.claudeSession.LastAttached = time.Now()
+		i.WithClaudeSession(func(d *domain.ClaudeSessionData) { d.LastAttached = time.Now() })
 		log.Info("successfully re-attached to claude code session", "session_id", session.ID)
 	} else {
 		// No specific session ID stored, try to find matching sessions by project
@@ -208,7 +161,7 @@ func (i *Instance) createNewClaudeSession() error {
 	// Generate a placeholder session ID (in practice, this would come from Claude Code)
 	newSessionID := fmt.Sprintf("session_%s_%d", i.Title, time.Now().Unix())
 
-	newSession := ClaudeSession{
+	newSession := claudeproc.ClaudeSession{
 		ID:             newSessionID,
 		ConversationID: "",
 		ProjectName:    i.Title,
@@ -218,17 +171,19 @@ func (i *Instance) createNewClaudeSession() error {
 	}
 
 	// Update the instance's Claude session data
-	i.claudeSession = &domain.ClaudeSessionData{
-		ConversationUUID: newSession.ID,
-		SquadSessionID:   newSession.ConversationID,
-		ProjectName:      newSession.ProjectName,
-		LastAttached:     time.Now(),
-		Settings:         i.claudeSession.Settings, // Preserve existing settings
-		Metadata: map[string]string{
-			"working_dir": newSession.WorkingDir,
-			"created_at":  time.Now().Format(time.RFC3339),
-		},
-	}
+	i.WithClaudeSession(func(d *domain.ClaudeSessionData) {
+		*d = domain.ClaudeSessionData{
+			ConversationUUID: newSession.ID,
+			SquadSessionID:   newSession.ConversationID,
+			ProjectName:      newSession.ProjectName,
+			LastAttached:     time.Now(),
+			Settings:         d.Settings, // Preserve existing settings
+			Metadata: map[string]string{
+				"working_dir": newSession.WorkingDir,
+				"created_at":  time.Now().Format(time.RFC3339),
+			},
+		}
+	})
 
 	log.Info("created new claude code session", "session_id", newSessionID, "session", i.Title)
 
@@ -236,7 +191,7 @@ func (i *Instance) createNewClaudeSession() error {
 }
 
 // findAndAttachToProjectSession finds Claude sessions matching this instance's project.
-func (i *Instance) findAndAttachToProjectSession(sessionManager *ClaudeSessionManager) error {
+func (i *Instance) findAndAttachToProjectSession(sessionManager *claudeproc.ClaudeSessionManager) error {
 	projectPath := i.GetWorkingDirectory()
 	if projectPath == "" {
 		return fmt.Errorf("no working directory available for project matching")
@@ -249,7 +204,7 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *ClaudeSessionMa
 	}
 
 	if len(matchingSessions) == 0 {
-		if i.claudeSession.Settings.CreateNewOnMissing {
+		if stored := i.GetClaudeSession(); stored != nil && stored.Settings.CreateNewOnMissing {
 			log.Info("no matching claude sessions found for project, creating new session", "path", projectPath)
 			return i.createNewClaudeSession()
 		}
@@ -257,7 +212,7 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *ClaudeSessionMa
 	}
 
 	// Use the most recently active session
-	var selectedSession ClaudeSession
+	var selectedSession claudeproc.ClaudeSession
 	for _, session := range matchingSessions {
 		if selectedSession.ID == "" || session.LastActive.After(selectedSession.LastActive) {
 			selectedSession = session
@@ -270,29 +225,56 @@ func (i *Instance) findAndAttachToProjectSession(sessionManager *ClaudeSessionMa
 	}
 
 	// Update the instance's Claude session data
-	if i.claudeSession == nil {
-		i.claudeSession = &domain.ClaudeSessionData{}
-	}
-	i.claudeSession.ConversationUUID = selectedSession.ID
-	i.claudeSession.SquadSessionID = selectedSession.ConversationID
-	i.claudeSession.ProjectName = selectedSession.ProjectName
-	i.claudeSession.LastAttached = time.Now()
-	if i.claudeSession.Metadata == nil {
-		i.claudeSession.Metadata = make(map[string]string)
-	}
-	i.claudeSession.Metadata["working_dir"] = selectedSession.WorkingDir
+	i.WithClaudeSession(func(d *domain.ClaudeSessionData) {
+		d.ConversationUUID = selectedSession.ID
+		d.SquadSessionID = selectedSession.ConversationID
+		d.ProjectName = selectedSession.ProjectName
+		d.LastAttached = time.Now()
+		if d.Metadata == nil {
+			d.Metadata = make(map[string]string)
+		}
+		d.Metadata["working_dir"] = selectedSession.WorkingDir
+	})
 
 	log.Info("successfully attached to claude code session for project", "session_id", selectedSession.ID, "path", projectPath)
 
 	return nil
 }
 
-// GetClaudeSession returns the Claude session data for this instance.
-// Thread-safe: acquires stateMutex read lock.
+// GetClaudeSession returns a copy of the Claude session data, nil when there is none.
+// Write through WithClaudeSession; a copy cannot race with later writers.
 func (i *Instance) GetClaudeSession() *domain.ClaudeSessionData {
 	i.claudeSessionMu.RLock()
 	defer i.claudeSessionMu.RUnlock()
-	return i.claudeSession
+	if i.claudeSession == nil {
+		return nil
+	}
+	data := *i.claudeSession
+	data.Metadata = maps.Clone(data.Metadata)
+	return &data
+}
+
+// historyFile reads HistoryFilePath under the lock every writer of it holds.
+func (i *Instance) historyFile() string {
+	i.claudeSessionMu.RLock()
+	defer i.claudeSessionMu.RUnlock()
+	return i.HistoryFilePath
+}
+
+// forgetResumeConversation drops the conversation UUID and history path so the next launch
+// starts without --resume. Unlike ClearConversationState it keeps
+// EverHadConversationHistory and allows the history file to be adopted again.
+func (i *Instance) forgetResumeConversation() {
+	i.claudeSessionMu.Lock()
+	defer i.claudeSessionMu.Unlock()
+	if i.claudeSession == nil {
+		return
+	}
+	i.mu().Lock()
+	defer i.mu().Unlock()
+	i.claudeSession.ConversationUUID = ""
+	i.HistoryFilePath = ""
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // SetClaudeSession sets the Claude session data for this instance.
@@ -314,7 +296,7 @@ func (i *Instance) HasClaudeSession() bool {
 // SupportsTranscript reports whether this instance's program ever gets a
 // Claude conversation transcript linked (only the claude binary does).
 func (i *Instance) SupportsTranscript() bool {
-	return IsClaude(i.Snapshot().Program)
+	return programkind.IsClaude(i.Snapshot().Program)
 }
 
 // ClearConversationState removes the stored Claude conversation UUID and history
@@ -331,8 +313,8 @@ func (i *Instance) ClearConversationState() {
 	// that mutate fields directly under i.mu.Lock() from outside the actor.
 	// Take i.mu too (nested inside claudeSessionMu, the only lock order used
 	// anywhere for these two locks) around the writes AND the buildSnapshot
-	// call, not just the read — see runActor's doc comment in actor.go.
-	i.mu.Lock()
+	// call, not just the read — see record.Attach's doc comment.
+	i.mu().Lock()
 	if i.claudeSession != nil {
 		i.claudeSession.ConversationUUID = ""
 	}
@@ -340,8 +322,8 @@ func (i *Instance) ClearConversationState() {
 	i.EverHadConversationHistory = false
 	i.conversationClearedAt = time.Now()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 }
 
 // TryExtractConversationUUID attempts to detect the Claude conversation UUID.
@@ -355,21 +337,18 @@ func (i *Instance) ClearConversationState() {
 //
 // Does not require or assume any caller-held lock: it takes claudeSessionMu
 // itself around every read/write of claudeSession, HistoryFilePath, and
-// conversationClearedAt. The initial early-return check below is the one
-// exception — it is an unlocked read, a pre-existing, out-of-scope exposure
-// on the real lock-free call sites (SwitchWorkspace, and the two cold-restore
-// call sites in instance.go) that this fix does not claim to have closed.
+// conversationClearedAt.
 func (i *Instance) TryExtractConversationUUID() {
 	// Skip if we already have a conversation UUID.
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
+	if i.HasClaudeSession() {
 		return
 	}
 
 	detector := i.historyDetector
 	if detector == nil {
-		detector = NewHistoryFileDetectorWithRealInspector()
+		detector = claudeproc.NewHistoryFileDetectorWithRealInspector()
 	}
-	var info *HistoryFileInfo
+	var info *claudeproc.HistoryFileInfo
 
 	// Fast path: inspect open files of the live tmux pane process.
 	if i.pm().IsAlive() {
@@ -413,7 +392,7 @@ func (i *Instance) TryExtractConversationUUID() {
 	// snapshot reflects the recovered UUID immediately rather than staying
 	// stale until an unrelated mutation rebuilds it.
 	i.claudeSessionMu.Lock()
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.claudeSession == nil {
 		i.claudeSession = &domain.ClaudeSessionData{}
 	}
@@ -421,10 +400,10 @@ func (i *Instance) TryExtractConversationUUID() {
 	i.HistoryFilePath = info.HistoryFilePath
 	i.EverHadConversationHistory = true
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	i.claudeSessionMu.Unlock()
-	i.snapshot.Store(snap)
-	log.ForSession(i.Title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
+	log.ForSession(snap.Title).Info("uuid assigned via tryextractconversationuuid", "uuid", info.ConversationUUID, "path", info.HistoryFilePath)
 }
 
 // GetConversationUUID returns the Claude conversation UUID, or "" if not linked.
@@ -479,10 +458,10 @@ func (i *Instance) RunWithResume(ctx context.Context, message string) (string, e
 	out, runErr := cmd.Output()
 	output := string(out)
 
-	result := parseJSONField(output, "result")
+	result := claudeproc.ParseJSONField(output, "result")
 
 	// Update UUID in case it changed (fires save callback).
-	if newUUID := ParseClaudeSessionID(output); newUUID != "" && newUUID != uuid {
+	if newUUID := claudeproc.ParseClaudeSessionID(output); newUUID != "" && newUUID != uuid {
 		i.SetClaudeConversationUUID(newUUID)
 	}
 
@@ -550,9 +529,9 @@ func (i *Instance) RecordPortedClaudeSession(uuidStr, workspace string) {
 	}
 }
 
-// SetClaudeSessionIDSavedCallback registers a callback that fires when
-// SetClaudeConversationUUID is called. Used by the service layer to trigger
-// a storage save when the session_id is discovered.
+// SetClaudeSessionIDSavedCallback registers a callback that fires when a
+// claude conversation UUID is discovered. Used by the service layer to trigger
+// a storage save.
 func (i *Instance) SetClaudeSessionIDSavedCallback(fn func()) {
 	i.claudeSessionMu.Lock()
 	defer i.claudeSessionMu.Unlock()
@@ -604,7 +583,7 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 	// around the writes AND the buildSnapshot call, so this is ordered against
 	// legacy direct-lock setters (MarkViewed & co.) that mutate fields under
 	// i.mu.Lock() from outside the actor.
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.claudeSession == nil {
 		i.claudeSession = &domain.ClaudeSessionData{}
 	}
@@ -614,8 +593,8 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 		i.EverHadConversationHistory = true
 	}
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 
 	cb := i.claudeSessionIDSavedCallback
 	i.claudeSessionMu.Unlock()
@@ -625,59 +604,4 @@ func (i *Instance) SetHistoryInfo(conversationUUID, historyFilePath string) {
 	}
 
 	log.ForSession(i.Title).Info("conversation uuid set", "uuid", conversationUUID, "history", historyFilePath)
-}
-
-// parseJSONField extracts a string field value from a JSON blob.
-// Works with both --output-format json (single object) and stream-json (one
-// JSON object per line). Searches recursively through nested objects, so it
-// handles both top-level fields (e.g. "result") and nested fields (e.g.
-// "session_id" inside a "data" sub-object). Returns empty string if the field
-// is not found or its value is not a string.
-func parseJSONField(output, field string) string {
-	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || !strings.Contains(line, field) {
-			continue
-		}
-		var tree interface{}
-		if err := json.Unmarshal([]byte(line), &tree); err != nil {
-			continue
-		}
-		if s := searchJSONString(tree, field); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// searchJSONString recursively searches a parsed JSON tree for the first
-// occurrence of a string-valued field with the given key.
-func searchJSONString(v interface{}, field string) string {
-	switch val := v.(type) {
-	case map[string]interface{}:
-		if s, ok := val[field]; ok {
-			if str, ok := s.(string); ok {
-				return str
-			}
-		}
-		for _, child := range val {
-			if s := searchJSONString(child, field); s != "" {
-				return s
-			}
-		}
-	case []interface{}:
-		for _, item := range val {
-			if s := searchJSONString(item, field); s != "" {
-				return s
-			}
-		}
-	}
-	return ""
-}
-
-// parseClaudeSessionID extracts the "session_id" value from a JSON blob
-// (both --output-format json and --output-format stream-json).
-// Returns empty string if not found.
-func ParseClaudeSessionID(output string) string {
-	return parseJSONField(output, "session_id")
 }

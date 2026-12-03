@@ -1,27 +1,37 @@
 package instance
 
 // instance_state.go contains Instance status/state machine methods.
-// Note: InstanceStatusManager and InstanceStatusInfo are in instance_status.go.
+// Note: InstanceStatusManager and InstanceStatusInfo are in session/statusmgr.
 // This file contains the instance-level status transitions and related methods.
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
-// loadStatus sets Status directly without state machine validation.
-// Call ONLY from FromInstanceData() deserialization or test setup.
-// Never call from operational code paths.
+// loadStatus is the only writer of Status; it applies no state machine validation, so
+// operational code transitions through transitionTo or transitionToLocked.
 // Must be called with i.mu held (or before the instance is shared).
 func (i *Instance) loadStatus(status domain.Status) {
 	i.Status = status
+	i.statusMirror().Store(int32(status) + 1)
+}
+
+// gateStatus is the status the terminal I/O gates read. It never waits on i.mu, and unlike
+// Snapshot() it cannot be rolled back by a publisher that stores an older snapshot late.
+func (i *Instance) gateStatus() domain.Status {
+	if v := i.statusMirror().Load(); v != 0 {
+		return domain.Status(v - 1)
+	}
+	return i.Snapshot().Status
 }
 
 // setStatus is a backward-compatibility alias for loadStatus.
@@ -50,21 +60,40 @@ func (i *Instance) transitionTo(ctx context.Context, to domain.Status) error {
 			return fmt.Errorf("transition %s → %s blocked: %w", i.Status, to, err)
 		}
 	}
-	i.Status = to
+	i.loadStatus(to)
 	if to == domain.Creating {
-		i.creationProgressUpdatedAt = time.Now() // see transitionToLocked
+		*i.creationProgressUpdatedAt() = time.Now() // see transitionToLocked
 	}
 	i.touchUpdatedAt()
-	i.touchLocked(SessionEventStatusChanged, i.UpdatedAt)
+	i.touchLocked(sessionevents.SessionEventStatusChanged, i.UpdatedAt)
 	// Store before calling After: After hooks may spawn goroutines that race with
 	// a post-After snapshot read of the same fields.
 	// Caller already holds i.mu (see doc comment above), so buildSnapshot's
 	// "must be called while i.mu is held" contract is satisfied here.
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 	if def.After != nil {
 		def.After(ctx, i)
 	}
 	return nil
+}
+
+// liveStatus reads Status under i.mu. Actor confinement does not cover it: RecoverFromStopped
+// and friends write from any goroutine, and a plain *Instance has no actor. Caller must not hold i.mu.
+func (i *Instance) liveStatus() domain.Status {
+	i.mu().RLock()
+	defer i.mu().RUnlock()
+	return i.Status
+}
+
+// ensureActiveLocked transitions to Active, treating an instance already there as success.
+// Not atomic: transitionToLocked validates under RLock and writes under Lock without rechecking.
+func ensureActiveLocked(s *instanceState, ctx context.Context) error {
+	err := transitionToLocked(s, ctx, domain.Active)
+	var invalid domain.ErrInvalidTransition
+	if errors.As(err, &invalid) && invalid.From == domain.Active {
+		return nil
+	}
+	return err
 }
 
 // transitionToLocked executes a state transition from within an actor command.
@@ -78,11 +107,11 @@ func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status)
 	// actor entirely (a direct i.mu.Lock()-protected write, not routed through
 	// sendCtx/the mailbox), so it can genuinely run concurrently with an
 	// in-flight actor command. Reading i.Status without the lock raced with
-	// RecoverFromStopped's protected write under -race. See runActor's doc
+	// RecoverFromStopped's protected write under -race. See record.Attach's doc
 	// comment in actor.go for the full explanation.
-	i.mu.RLock()
+	i.mu().RLock()
 	status := i.Status
-	i.mu.RUnlock()
+	i.mu().RUnlock()
 	def, ok := lookupTransition(status, to)
 	if !ok {
 		return domain.ErrInvalidTransition{From: status, To: to}
@@ -101,19 +130,19 @@ func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status)
 	// the full-struct copy. An unlocked write here raced with those i.mu-locked
 	// readers under -race even though the write itself is otherwise safely
 	// confined to the actor goroutine relative to OTHER actor commands. See
-	// runActor's doc comment in actor.go for the full explanation.
-	i.mu.Lock()
+	// record.Attach's doc comment for the full explanation.
+	i.mu().Lock()
 	from := i.Status
-	i.Status = to
+	i.loadStatus(to)
 	if to == domain.Creating {
 		// Re-entering Creating (e.g. a retry) starts a new episode: without this the stale-creation
 		// sweeper reads the previous attempt's old timestamp and fails the session within a minute.
-		i.creationProgressUpdatedAt = time.Now()
+		*i.creationProgressUpdatedAt() = time.Now()
 	}
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	// Trigger side-effects inline instead of via def.After so the actor goroutine
 	// doesn't block waiting for the hook to complete.
 	switch (transitionKey{from, to}) {
@@ -143,47 +172,14 @@ func denyLocked(s *instanceState) error {
 	return nil
 }
 
-// IsCreating returns true if the instance is in the Creating state.
-//
-// Reads via Snapshot(), not i.mu.RLock() — see GetStatus's doc comment for why
-// an RLock here doesn't actually synchronize with the actor's status writes.
-func (i *Instance) IsCreating() bool {
-	return i.Snapshot().Status == domain.Creating
-}
-
-// IsActive returns true if the instance has a live AI process.
-func (i *Instance) IsActive() bool {
-	return i.Snapshot().Status == domain.Active
-}
-
-// IsPaused returns true if the instance is paused (worktree removed, branch preserved).
-func (i *Instance) IsPaused() bool {
-	return i.Snapshot().Status == domain.Paused
-}
-
-// IsStopped returns true if the instance is in the terminal Stopped state.
-func (i *Instance) IsStopped() bool {
-	return i.Snapshot().Status == domain.Stopped
-}
-
-// IsHibernated returns true if the instance has been hibernated (checkpoint written, tmux killed).
-func (i *Instance) IsHibernated() bool {
-	return i.Snapshot().Status == domain.Hibernated
-}
-
-// GetLifecycleStatus returns the current lifecycle status as a typed Status value.
-func (i *Instance) GetLifecycleStatus() domain.Status {
-	return i.Snapshot().Status
-}
-
 // FailureReason returns the human-readable reason the async creation pipeline
 // failed. Meaningful only when GetLifecycleStatus() == Failed; empty otherwise.
 // Read-only: there is no public setter (see failureReason's doc comment in
 // instance.go for why).
 func (i *Instance) FailureReason() string {
 	reason, _ := sendSyncValue(i, func(s *instanceState) (string, error) {
-		s.inst.mu.Lock()
-		defer s.inst.mu.Unlock()
+		s.inst.mu().Lock()
+		defer s.inst.mu().Unlock()
 		return s.inst.failureReason, nil
 	})
 	return reason
@@ -196,7 +192,7 @@ func (i *Instance) FailureReason() string {
 // straddle an intervening write (e.g. TryStartRetry resetting Status to
 // Creating between the two reads while leaving the prior attempt's
 // failureReason in place until TryForceStatusIfEpoch's next closure clears
-// it). Used by AwaitCreationTerminal (server/services/session_creation_await.go)
+// it). Used by AwaitCreationTerminal (server/services/sessioncreate/await.go)
 // to build its CreationOutcome snapshot atomically.
 func (i *Instance) StatusAndFailureReason() (status domain.Status, failureReason string) {
 	type statusAndReason struct {
@@ -204,8 +200,8 @@ func (i *Instance) StatusAndFailureReason() (status domain.Status, failureReason
 		reason string
 	}
 	pair, _ := sendSyncValue(i, func(s *instanceState) (statusAndReason, error) {
-		s.inst.mu.Lock()
-		defer s.inst.mu.Unlock()
+		s.inst.mu().Lock()
+		defer s.inst.mu().Unlock()
 		return statusAndReason{s.inst.Status, s.inst.failureReason}, nil
 	})
 	return pair.status, pair.reason
@@ -216,27 +212,11 @@ func (i *Instance) StatusAndFailureReason() (status domain.Status, failureReason
 // progress rather than only its Creating-onset time.
 func (i *Instance) CreationProgressUpdatedAt() time.Time {
 	t, _ := sendSyncValue(i, func(s *instanceState) (time.Time, error) {
-		s.inst.mu.Lock()
-		defer s.inst.mu.Unlock()
-		return s.inst.creationProgressUpdatedAt, nil
+		s.inst.mu().Lock()
+		defer s.inst.mu().Unlock()
+		return *s.inst.creationProgressUpdatedAt(), nil
 	})
 	return t
-}
-
-// GetCategoryPath returns the category path as a slice of strings for nested category support
-// Supports "Work/Frontend" syntax by splitting on "/" delimiter
-func (i *Instance) GetCategoryPath() []string {
-	if i.Category == "" {
-		return []string{"Uncategorized"}
-	}
-	// Split category by "/" for nested support (e.g., "Work/Frontend" -> ["Work", "Frontend"])
-	// Limit to max 2 levels deep for simplicity
-	parts := strings.Split(i.Category, "/")
-	if len(parts) > 2 {
-		// Truncate to first 2 levels if more than 2 levels are provided
-		parts = parts[:2]
-	}
-	return parts
 }
 
 // AcquireTerminalView inhibits automatic hibernation until the returned cleanup runs.
@@ -285,15 +265,16 @@ func (i *Instance) TransitionToStoppedIfActiveOrLoad(ctx context.Context) error 
 func (i *Instance) transitionIf(ctx context.Context, from, to domain.Status, loadOnError bool) error {
 	type result struct{ err error }
 	res, _ := sendCtxValue(ctx, i, func(s *instanceState) (result, error) {
-		s.inst.mu.RLock()
-		status := s.inst.Status
-		s.inst.mu.RUnlock()
-		if status != from {
+		if s.inst.liveStatus() != from {
 			return result{}, nil
 		}
 		err := transitionToLocked(s, context.Background(), to)
 		if err != nil && loadOnError {
+			s.inst.mu().Lock()
 			s.inst.loadStatus(to)
+			s.inst.touchUpdatedAt()
+			s.inst.snapshot().Store(BuildSnapshot(s.inst))
+			s.inst.mu().Unlock()
 		}
 		return result{err}, nil
 	})
@@ -330,64 +311,6 @@ func (i *Instance) HibernateAutomatically(ctx context.Context, reason string) er
 	return nil
 }
 
-func (i *Instance) MarkViewed() {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.LastViewed = time.Now()
-	i.snapshot.Store(BuildSnapshot(i))
-}
-
-// MarkUserResponded records that the user has responded to this session.
-// Returns the timestamp that was set so callers can persist it without a second lock acquisition.
-func (i *Instance) MarkUserResponded() time.Time {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.LastUserResponse = time.Now()
-	i.snapshot.Store(BuildSnapshot(i))
-	return i.LastUserResponse
-}
-
-// MarkAcknowledged records that the user has acknowledged (dismissed) this session from the review queue.
-func (i *Instance) MarkAcknowledged() {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	now := time.Now()
-	i.LastAcknowledged = now
-	// Keep the lock-free shadow in sync so IsAcknowledgedAfterOutput() can be called safely
-	// from goroutines outside the actor pattern (e.g. ReviewQueuePoller's own goroutine via
-	// review_queue_determiner.go's Determine()) — same discipline as UpdateTimestamps()
-	// storing lastMeaningfulOutputNs alongside LastMeaningfulOutput.
-	i.StoreLastAcknowledgedNs(now.UnixNano())
-	i.snapshot.Store(BuildSnapshot(i))
-}
-
-// MarkNeedsApproval is a no-op: NeedsApproval is no longer a lifecycle state.
-// Approval state is now tracked as sub-status via the detection layer.
-// Deprecated: do not call from new code.
-func (i *Instance) MarkNeedsApproval() error {
-	return nil
-}
-
-// LastMeaningfulOutputTime returns the time of the last meaningful terminal output.
-//
-// Fast path: the atomic shadow (no lock), same as GetTimeSinceLastMeaningfulOutput.
-// Fallback: Snapshot(), not a fresh i.mu-guarded read — i.mu doesn't synchronize
-// with actor commands' direct field writes (see GetStatus's doc comment).
-func (i *Instance) LastMeaningfulOutputTime() time.Time {
-	if ns := i.LoadLastMeaningfulOutputNs(); ns != 0 {
-		return time.Unix(0, ns)
-	}
-	return i.Snapshot().LastMeaningfulOutput
-}
-
-// SetLastMeaningfulOutput sets the time of the last meaningful terminal output.
-func (i *Instance) SetLastMeaningfulOutput(t time.Time) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	i.LastMeaningfulOutput = t
-	i.snapshot.Store(BuildSnapshot(i))
-}
-
 // GetEffectiveStatus returns the most accurate status for this instance,
 // combining the lifecycle status with real-time terminal detection when available.
 // Unlike Status (which only reflects lifecycle transitions), this consults the
@@ -402,20 +325,6 @@ func (i *Instance) GetEffectiveStatus() domain.Status {
 		return i.Snapshot().Status
 	}
 	return StatusFromDetected(statusInfo.ClaudeStatus)
-}
-
-// GetStatus returns the current lifecycle status of this instance as an int.
-// This is intentionally returns int to implement the SessionAccessor interface.
-//
-// Reads via Snapshot(), not i.mu.RLock(): actor commands (transitionToLocked
-// and friends) write i.Status directly while running inside the actor's own
-// serialization, not under i.mu, and only publish the change by atomically
-// storing a fresh snapshot. An RLock here doesn't synchronize with that write
-// at all — caught by -race via a concurrent GetStatus() poll during Start().
-// Do not call this from within a sendSyncErr/send/sendCtx closure (see
-// Snapshot's reentrancy note).
-func (i *Instance) GetStatus() int {
-	return int(i.Snapshot().Status)
 }
 
 // GetDetectedStatus returns the raw DetectedStatus from the terminal detection layer.
@@ -478,25 +387,6 @@ func (i *Instance) Deny() error {
 	return i.sendSyncErr(func(s *instanceState) error { return denyLocked(s) })
 }
 
-// Paused returns true if the instance is paused.
-func (i *Instance) Paused() bool {
-	return i.Snapshot().Status == domain.Paused
-}
-
-// Hibernated returns true if the instance is hibernated.
-func (i *Instance) Hibernated() bool {
-	return i.Snapshot().Status == domain.Hibernated
-}
-
-// MarkStarted flags the instance as started without starting anything; health.go
-// uses it on the throwaway copy LoadInstances builds, whose backend is already wired.
-func (i *Instance) MarkStarted() { i.started.Store(true) }
-
-// Started returns true if the instance has been started.
-func (i *Instance) Started() bool {
-	return i.started.Load()
-}
-
 // MarkStartedIfTmuxAlive flips started to true outside the normal
 // Start()/Resume()/Restart() actor flow, for a caller that has already
 // confirmed the underlying tmux session is alive AND has a genuine PTY
@@ -510,7 +400,7 @@ func (i *Instance) Started() bool {
 //
 // Routes through the actor mailbox (sendSyncErr), so it fully serializes
 // with any Start()/Resume()/Restart() actor command already in flight on
-// this instance: runActor drains the mailbox on a single goroutine, so this
+// this instance: the record actor loop drains the mailbox on a single goroutine, so this
 // command can only run strictly before or strictly after a concurrent
 // Start() — never interleaved with it. If Start() is still mid-flight when
 // this is called, this call blocks until Start() finishes (success or
@@ -574,12 +464,12 @@ func (i *Instance) wireLazilyRestoredInstance() {
 // Called only from within an actor closure; reports whether this call flipped started.
 func markStartedIfTmuxAliveLocked(s *instanceState) (marked bool) {
 	i := s.inst
-	i.mu.Lock()
-	if i.started.Load() {
+	i.mu().Lock()
+	if i.started().Load() {
 		// A concurrent Start() (or an earlier self-heal call already
 		// serialized ahead of this one via the actor mailbox) already got
 		// here first — nothing to do.
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return false
 	}
 	switch i.Status {
@@ -590,7 +480,7 @@ func markStartedIfTmuxAliveLocked(s *instanceState) (marked bool) {
 			// started if it somehow fails anyway — setting started=true with
 			// an inconsistent Status is exactly the invariant violation this
 			// method exists to avoid.
-			i.mu.Unlock()
+			i.mu().Unlock()
 			log.Warn("MarkStartedIfTmuxAlive: Creating -> Active transition failed, not self-healing", "session", i.Title, "err", err)
 			return false
 		}
@@ -599,46 +489,14 @@ func markStartedIfTmuxAliveLocked(s *instanceState) (marked bool) {
 	default:
 		// Paused/Stopped/PermanentlyFailed/Hibernated/Crashed/Failed: leave
 		// untouched, see doc comment above.
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return false
 	}
-	i.started.Store(true)
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.started().Store(true)
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 	i.FireLifecycleEvent(domain.EventStarted, "streamhub-self-heal-tmux-alive")
 	return true
-}
-
-// IsHotRestoreRecoverable reports whether the instance's current status is
-// one RecoverFromStopped will actually reset (Stopped, PermanentlyFailed, or
-// Failed) — the single source of truth for "which terminal statuses can be
-// cold-recovered via RecoverFromStopped()+Start(false)". Every caller that
-// needs to decide whether an instance is a RecoverFromStopped candidate
-// (rather than duplicating the Stopped/PermanentlyFailed/Failed status list
-// inline) must go through this method: BUG (2026-09-08) was a boot-time
-// reconcile loop in server/dependencies.go that only checked Stopped,
-// independently of this same status list already duplicated in
-// restartForRetry (retry_state.go) — a session that reached
-// PermanentlyFailed/Failed before a restart, with its tmux session still
-// alive, was left permanently stuck because the boot path's copy of the list
-// silently drifted out of sync with RecoverFromStopped's actual behavior.
-func (i *Instance) IsHotRestoreRecoverable() bool {
-	switch i.GetLifecycleStatus() {
-	case domain.Stopped, domain.PermanentlyFailed, domain.Failed:
-		return true
-	default:
-		return false
-	}
-}
-
-// IsArchived reports whether the session has been archived (deliberately
-// retired, e.g. by archiveItemWorkSessions when a backlog rework round is
-// superseded). Archived sessions must never be auto-started, auto-revived or
-// auto-retried — see ADR-001 (superseded-rework-session-retirement).
-// Reads the published snapshot, not the raw i.ArchivedAt field
-// (.claude/rules/instance-lock-free-reads.md).
-func (i *Instance) IsArchived() bool {
-	return i.Snapshot().ArchivedAt != nil
 }
 
 // RecoverFromStopped resets a stale Stopped, PermanentlyFailed, or Failed
@@ -652,15 +510,19 @@ func (i *Instance) IsArchived() bool {
 // The status set checked here MUST match IsHotRestoreRecoverable's switch —
 // that method exists so callers never need their own copy of this list.
 func (i *Instance) RecoverFromStopped() {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+	if i.IsDeleted() {
+		return // a record on its way out is never revived (see MarkDeleted)
+	}
+	i.reopenForRevival()
+	i.mu().Lock()
+	defer i.mu().Unlock()
 	if i.Status == domain.Stopped || i.Status == domain.PermanentlyFailed || i.Status == domain.Failed {
 		i.loadStatus(domain.Creating)
 		// A new Creating episode starts now; the stale-creation sweeper measures from this.
-		i.creationProgressUpdatedAt = time.Now()
+		*i.creationProgressUpdatedAt() = time.Now()
 		i.touchUpdatedAt()
-		i.started.Store(false)
-		i.snapshot.Store(BuildSnapshot(i))
+		i.started().Store(false)
+		i.snapshot().Store(BuildSnapshot(i))
 	}
 }
 
@@ -685,15 +547,15 @@ func (i *Instance) RecoverFromStopped() {
 // caller goroutines. Calling buildSnapshot() after releasing the lock left a
 // window where one of those setters could mutate fields concurrently with
 // this unguarded read — caught by -race via a concurrent MarkViewed()/
-// ForceStatus() pairing during CreateSession. See runActor's doc comment in
+// ForceStatus() pairing during CreateSession. See record.Attach's doc comment in
 // actor.go for the matching fix on the read side.
 func (i *Instance) ForceStatus(s domain.Status) {
 	_ = i.sendCtx(context.Background(), func(_ *instanceState) {
-		i.mu.Lock()
+		i.mu().Lock()
 		i.loadStatus(s)
 		i.touchUpdatedAt()
 		snap := BuildSnapshot(i)
-		i.mu.Unlock()
-		i.snapshot.Store(snap)
+		i.snapshot().Store(snap)
+		i.mu().Unlock()
 	})
 }

@@ -5,7 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,6 +49,10 @@ type ClaudeSessionHistory struct {
 
 // NewClaudeSessionHistory creates a new ClaudeSessionHistory instance
 func NewClaudeSessionHistory(historyPath string) (*ClaudeSessionHistory, error) {
+	return newClaudeSessionHistory(context.Background(), historyPath)
+}
+
+func newClaudeSessionHistory(ctx context.Context, historyPath string) (*ClaudeSessionHistory, error) {
 	sh := &ClaudeSessionHistory{
 		historyPath:  historyPath,
 		entries:      make([]ClaudeHistoryEntry, 0),
@@ -56,7 +60,7 @@ func NewClaudeSessionHistory(historyPath string) (*ClaudeSessionHistory, error) 
 	}
 
 	// Load initial data
-	if err := sh.Reload(); err != nil {
+	if err := sh.reload(ctx); err != nil {
 		// If file doesn't exist, that's okay - we'll start with empty history
 		if !os.IsNotExist(err) {
 			return nil, fmt.Errorf("failed to load history: %w", err)
@@ -68,13 +72,19 @@ func NewClaudeSessionHistory(historyPath string) (*ClaudeSessionHistory, error) 
 
 // NewClaudeSessionHistoryFromClaudeDir creates a ClaudeSessionHistory from ~/.claude directory
 func NewClaudeSessionHistoryFromClaudeDir() (*ClaudeSessionHistory, error) {
+	return NewClaudeSessionHistoryFromClaudeDirContext(context.Background())
+}
+
+// NewClaudeSessionHistoryFromClaudeDirContext is NewClaudeSessionHistoryFromClaudeDir
+// that abandons the load with ctx.Err() once ctx is cancelled.
+func NewClaudeSessionHistoryFromClaudeDirContext(ctx context.Context) (*ClaudeSessionHistory, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get user home directory: %w", err)
 	}
 
 	historyPath := filepath.Join(home, ".claude", "history.jsonl")
-	return NewClaudeSessionHistory(historyPath)
+	return newClaudeSessionHistory(ctx, historyPath)
 }
 
 // historyJSONLEntry represents a single line in ~/.claude/history.jsonl.
@@ -90,6 +100,10 @@ type historyJSONLEntry struct {
 // compact index of all conversations. Each line is one user message; we aggregate
 // by sessionId to reconstruct per-session metadata (name, timestamps, message count).
 func (sh *ClaudeSessionHistory) Reload() error {
+	return sh.reload(context.Background())
+}
+
+func (sh *ClaudeSessionHistory) reload(ctx context.Context) error {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 
@@ -123,6 +137,9 @@ func (sh *ClaudeSessionHistory) Reload() error {
 	scanner.Buffer(make([]byte, 64*1024), maxLine)
 
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		line := scanner.Bytes()
 		if len(line) == 0 {
 			continue
@@ -331,7 +348,7 @@ var conversationScanBufPool = sync.Pool{
 // loop) can abort an in-flight walk instead of blocking until it finishes on
 // its own — under -count=20 stress, concurrent walks over a large
 // ~/.claude/projects/ tree could otherwise hold a driver goroutine past
-// StopSessionDriver's stop signal long enough to blow the test binary's
+// Driver().Stop's stop signal long enough to blow the test binary's
 // global timeout.
 func findConversationFilePath(ctx context.Context, projectsDir, sessionID string) (string, error) {
 	if projectsDir == "" {
@@ -395,14 +412,14 @@ func FindConversationFilePath(ctx context.Context, sessionID string) (string, er
 // limit == 0 all messages are returned.
 //
 // Results are always in chronological order (oldest first).
-func (sh *ClaudeSessionHistory) GetMessagesFromConversationFile(sessionID string, limit int) ([]instance.ClaudeConversationMessage, error) {
+func (sh *ClaudeSessionHistory) GetMessagesFromConversationFile(sessionID string, limit int) ([]claudeproc.ClaudeConversationMessage, error) {
 	conversationFile, err := findConversationFilePath(context.Background(), "", sessionID)
 	if err != nil {
 		return nil, err
 	}
 
 	if limit > 0 {
-		return instance.ReadLastNMessagesFromFile(conversationFile, limit)
+		return claudeproc.ReadLastNMessagesFromFile(conversationFile, limit)
 	}
-	return instance.ReadAllMessagesFromFile(conversationFile)
+	return claudeproc.ReadAllMessagesFromFile(conversationFile)
 }

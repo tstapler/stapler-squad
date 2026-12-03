@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
@@ -13,20 +14,23 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
 // addTestPeer creates a peer session sharing repoPath's workspace, with a goal set, for
 // use by the workspace-peers-nudge tests below.
 func addTestPeer(t *testing.T, storage *session.Storage, repoPath string) {
 	t.Helper()
-	peer := &instance.Instance{
+	peer := instance.NewWithData(fields.Data{
 		Title: "peer-session", UUID: "peer-uuid", Path: repoPath, Branch: "main",
 		Status: domain.Active, Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(peer))
-	_, err := storage.SetSessionGoal(t.Context(), "peer-uuid", "fix the widget loader", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(t.Context(), "peer-uuid", "fix the widget loader", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
-	require.NoError(t, storage.SetSessionGoalWorkspaceKey(t.Context(), "peer-uuid", peer.WorkspaceKey()))
+	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(t.Context(), "peer-uuid", peer.WorkspaceKey()))
 }
 
 // TestSessionServiceWorkspacePeersBlockFor_should_IncludePeerNudge_When_FlagEnabledAndPeerExists

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services"
 )
 
@@ -49,7 +51,7 @@ func newTestHistoryHandlers(t *testing.T, count int, queryTerm string) (*history
 		0644,
 	))
 
-	storage := newTestBacklogStorage(t)
+	storage := mcptest.NewTestBacklogStorage(t)
 	svc := services.NewSessionService(storage, events.NewEventBus(100))
 	// Stand in for the background sync loop, which production starts at boot.
 	require.NoError(t, svc.SyncSearchIndexNow(context.Background()))
@@ -59,11 +61,11 @@ func newTestHistoryHandlers(t *testing.T, count int, queryTerm string) (*history
 func TestSearchClaudeHistory_ReturnsMatchingResults_When_QueryProvided(t *testing.T) {
 	h, ids := newTestHistoryHandlers(t, 3, "widget")
 
-	res, err := h.searchClaudeHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.searchClaudeHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"query": "widget",
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	results := out["results"].([]interface{})
 	require.NotEmpty(t, results)
@@ -76,12 +78,12 @@ func TestSearchClaudeHistory_ReturnsMatchingResults_When_QueryProvided(t *testin
 func TestSearchClaudeHistory_ClampsLimitAboveMax(t *testing.T) {
 	h, _ := newTestHistoryHandlers(t, 150, "sprocket")
 
-	res, err := h.searchClaudeHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.searchClaudeHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"query": "sprocket",
 		"limit": float64(1000),
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	results := out["results"].([]interface{})
 	require.Len(t, results, 100, "limit must be clamped to the tool's max of 100")
 }
@@ -89,22 +91,22 @@ func TestSearchClaudeHistory_ClampsLimitAboveMax(t *testing.T) {
 func TestSearchClaudeHistory_ReturnsInvalidArgument_When_QueryMissing(t *testing.T) {
 	h := &historyHandlers{} // svc left nil — query validation must happen before touching it
 
-	res, err := h.searchClaudeHistory(context.Background(), makeToolReq(map[string]interface{}{}))
+	res, err := h.searchClaudeHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.False(t, out["success"].(bool))
-	require.Equal(t, ErrInvalidArgument, out["error"].(map[string]interface{})["code"])
+	require.Equal(t, mcpkit.ErrInvalidArgument, out["error"].(map[string]interface{})["code"])
 	require.Equal(t, "query is required", out["error"].(map[string]interface{})["message"])
 }
 
 func TestSearchClaudeHistory_ReturnsDefaultLimitOf10_When_NoLimitArgGiven(t *testing.T) {
 	h, _ := newTestHistoryHandlers(t, 50, "gizmo")
 
-	res, err := h.searchClaudeHistory(context.Background(), makeToolReq(map[string]interface{}{
+	res, err := h.searchClaudeHistory(context.Background(), mcptest.MakeToolReq(map[string]interface{}{
 		"query": "gizmo",
 	}))
 	require.NoError(t, err)
-	out := parseResult(t, res)
+	out := mcptest.ParseResult(t, res)
 	require.True(t, out["success"].(bool))
 	results := out["results"].([]interface{})
 	require.LessOrEqual(t, len(results), 10, "MCP default limit must be 10, not the RPC's native default of 20")

@@ -25,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/terminalstate"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -623,7 +624,7 @@ func TestReconcileUnprocessedReviewVerdicts_should_notAct_When_ReviewSessionStil
 
 	// PASS is deferred to session-exit by design, so it never gets the eager
 	// transition submitReviewVerdict drives for FAIL/PARTIAL/UNVERIFIABLE
-	// (server/mcp/tools_backlog.go) — this idle-timeout branch is PASS's
+	// (server/mcp/backlogtools/tools_backlog.go) — this idle-timeout branch is PASS's
 	// *only* path back out of "review" once its reviewer session goes idle
 	// without exiting, so it needs its own direct coverage rather than
 	// inheriting confidence from the FAIL case above.
@@ -2754,7 +2755,7 @@ func TestReconcileTerminalItemSessions_should_BeIdempotent_When_RunTwice(t *test
 	assert.Equal(t, []string{"swept-twice-work-session"}, archiver.archivedUUIDs,
 		"a fully-processed terminal item is skipped inside the settle TTL")
 
-	clock = clock.Add(session.TerminalSweepSettleTTL)
+	clock = clock.Add(terminalstate.TerminalSweepSettleTTL)
 	listener.reconcileTerminalItemSessions(ctx)
 	assert.Equal(t, []string{"swept-twice-work-session", "swept-twice-work-session"}, archiver.archivedUUIDs,
 		"the safety net still re-verifies once the TTL elapses (idempotency is the archiver's CAS)")
@@ -4394,7 +4395,7 @@ func TestSelfHealStuck_should_ResolveAutonomousStuck_When_ItemLeavesInProgressOr
 
 // TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview is
 // the backstop test for StuckReasonVerdictUndelivered's single-status {review}
-// anchor: resolveVerdictUndeliveredLogged (server/services/backlog_service_verdict_steer.go)
+// anchor: resolveVerdictUndeliveredLogged (server/services/backlogsvc/steer/verdict_steer.go)
 // is the point-of-success resolve, but any other way the item leaves review
 // (ships, is manually moved, etc.) must also clear the row via this sweep.
 func TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview(t *testing.T) {
@@ -4589,14 +4590,14 @@ func TestSelfHealSweep_should_resolveAnyReasonRow_When_ItemReachesTerminalStatus
 
 // TestSelfHealSweep_should_ResolveAnyReasonRow_When_ItemReachesConfiguredCustomTerminalStage
 // is the Story 2.1.3 (Task 2.1.3d) regression test for selfHealStuck's
-// re-route to session.IsTerminalStatus: an operator-configured custom stage
+// re-route to terminalstate.IsTerminalStatus: an operator-configured custom stage
 // marked IsTerminal (simulated here via SetTerminalStatusChecker, standing in
 // for Epic 2.3's not-yet-built ConfiguredWorkflowEngine) must trigger the
 // same blanket terminal rule as built-in done/archived.
 func TestSelfHealSweep_should_ResolveAnyReasonRow_When_ItemReachesConfiguredCustomTerminalStage(t *testing.T) {
 	const customTerminal = domain.BacklogStatus("legal-review")
-	session.SetTerminalStatusChecker(func(s domain.BacklogStatus) bool { return s == customTerminal })
-	t.Cleanup(func() { session.SetTerminalStatusChecker(nil) })
+	terminalstate.SetTerminalStatusChecker(func(s domain.BacklogStatus) bool { return s == customTerminal })
+	t.Cleanup(func() { terminalstate.SetTerminalStatusChecker(nil) })
 
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
@@ -6247,7 +6248,7 @@ func TestReconcileTerminalItemWorktrees_should_SkipSettledItem_UntilTTLElapses(t
 	listener.reconcileTerminalItemWorktrees(ctx)
 	assert.Equal(t, []string{item.ID}, cleaner.calls())
 
-	clock = clock.Add(session.TerminalSweepSettleTTL)
+	clock = clock.Add(terminalstate.TerminalSweepSettleTTL)
 	listener.reconcileTerminalItemWorktrees(ctx)
 	assert.Equal(t, []string{item.ID, item.ID}, cleaner.calls())
 }

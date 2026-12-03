@@ -22,11 +22,11 @@ import (
 )
 
 // githubPriorityAdmissionFlagName gates AdmitOrigin's rejection branch below.
-// server/services/feature_flag_specs.go's flag Specs registers this
+// server/services/flagsvc/feature_flag_specs.go's flag Specs registers this
 // same literal under its own githubPriorityAdmissionFlagName constant — github
 // cannot import server/services (that would be a cycle; server/services
 // already imports github), so the name is duplicated here rather than shared,
-// mirroring session/instance_tmux.go's terminalResyncExecGateFastLaneFlagName
+// mirroring session/pane/capture.go's terminalResyncExecGateFastLaneFlagName
 // precedent. Keep both constants' string values in sync if this flag is ever
 // renamed. Default off — see plan.md's Risk Control section for the dated
 // flip trigger.

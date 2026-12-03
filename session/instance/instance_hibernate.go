@@ -105,9 +105,17 @@ func (i *Instance) scrollbackPath() string {
 // ResumeFromHibernation transitions a Hibernated session back to Active.
 // The actual process re-launch happens asynchronously via resumeFromHibernationLocked.
 func (i *Instance) ResumeFromHibernation(ctx context.Context) error {
+	// Before the actor closure: reopening can wait seconds on the shells' spawn lock, and the
+	// actor must not stall on it. An archived session is refused by the reopen itself.
+	if i.liveStatus() == domain.Hibernated {
+		i.reopenForRevival()
+	}
 	return i.sendSyncErr(func(s *instanceState) error {
-		if s.inst.ArchivedAt != nil || s.inst.Status != domain.Hibernated {
+		if s.inst.ArchivedAt != nil || s.inst.liveStatus() != domain.Hibernated {
 			return fmt.Errorf("session is not an unarchived hibernated session")
+		}
+		if s.inst.IsDeleted() {
+			return ErrSessionDeleted
 		}
 		return transitionToLocked(s, ctx, domain.Active)
 	})
@@ -119,13 +127,13 @@ func (i *Instance) ResumeFromHibernation(ctx context.Context) error {
 func resumeFromHibernationLocked(s *instanceState, _ context.Context) {
 	i := s.inst
 	i.terminalViewClosedAt.Store(time.Now().UnixNano())
-	i.started.Store(false)
+	i.started().Store(false)
 	i.hibernateWG.Add(1)
 	go func() {
 		defer i.hibernateWG.Done()
 		if err := i.resumeAfterTeardown(func() error {
 			return i.sendSyncErr(func(s *instanceState) error {
-				if s.inst.Status != domain.Active || s.inst.ArchivedAt != nil {
+				if s.inst.liveStatus() != domain.Active || s.inst.ArchivedAt != nil {
 					return nil
 				}
 				return startLocked(s, false)
@@ -178,16 +186,16 @@ func (i *Instance) resumeAfterTeardown(start func() error) error {
 // instance on -- an unconditional revert would clobber that later status.
 func rollbackFailedResume(s *instanceState) {
 	i := s.inst
-	i.mu.Lock()
+	i.mu().Lock()
 	if i.Status != domain.Active {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return
 	}
 	i.loadStatus(domain.Hibernated)
 	i.touchUpdatedAt()
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 }
 
 // stopJoinTimeout bounds how long Stop() waits for monitorLoop to exit.

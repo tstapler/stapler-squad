@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/user"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,17 +17,33 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/ansi"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
-	"github.com/tstapler/stapler-squad/session/cdp"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
+	"github.com/tstapler/stapler-squad/session/display"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
+	"github.com/tstapler/stapler-squad/session/launch"
+	"github.com/tstapler/stapler-squad/session/pisession"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/programkind"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/ptyio"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/restartguard"
+	"github.com/tstapler/stapler-squad/session/scrollfwd"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/sshremote"
-	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tymux"
-	"github.com/tstapler/stapler-squad/session/vnc"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // logPTYUnavailableIfUnexpected logs a GetPTY() failure as ERROR unless it's
@@ -84,256 +97,15 @@ const MaxSteerMessageLength = 10000
 
 // Instance is a running instance of claude code.
 type Instance struct {
-	// ID is the stable, immutable identifier for this instance.
-	// Set once at creation; never changes even if Title is renamed.
-	// Falls back to Title when empty for backward compatibility.
-	ID string
-	// Title is the title of the instance.
-	Title string
-	// UUID is a stable unique identifier for this instance, generated at creation time.
-	// Unlike Title, UUID does not change when the session is renamed.
-	UUID string
-	// Path is the path to the workspace repository root.
-	Path string
-	// WorkingDir is the directory within the repository to start in.
-	WorkingDir string
-	// Branch is the branch of the instance.
-	Branch string
-	// CreationWarning is a one-time, non-fatal signal set during
-	// setupFirstTimeWorktree (SessionTypeNewWorktree) when the source repo's
-	// ambient checked-out HEAD diverged from the resolved default branch the
-	// new worktree actually branched from — see newWorktreeFromResolvedBase.
-	// Surfaced to MCP callers via instanceToDetail rather than logged only,
-	// per this bug's AC1. Never cleared or updated again after creation, so
-	// no actor setter is needed for it the way GetPath()'s doc comment
-	// requires for fields background goroutines can mutate later.
-	CreationWarning string
-	// Status is the status of the instance.
-	Status domain.Status
-	// Program is the program to run in the instance.
-	Program string
-	// AltScreenActive reports whether the pane's PTY output stream is
-	// currently in the alternate screen buffer (DECSET 1049), per the last
-	// chunk observed by altScreenTracker. Written under mu by
-	// setAltScreenActiveLocked; read only via GetAltScreenActive's
-	// Snapshot() path -- see .claude/rules/instance-lock-free-reads.md.
-	AltScreenActive bool
-	// AltScreenBootstrapped distinguishes "confirmed not in alt screen" from
-	// "never checked" -- AltScreenActive's zero value is false either way, so
-	// without this a session that's genuinely not in alt screen would fail
-	// altScreenActiveForSnapshot's fast path forever and re-run
-	// IsAlternateScreenActiveBootstrap's real tmux query on every connect and
-	// resize. Set alongside AltScreenActive by setAltScreenActiveLocked.
-	AltScreenBootstrapped bool
-	// Height is the height of the instance.
-	Height int
-	// Width is the width of the instance.
-	Width int
-	// CreatedAt is the time the instance was created.
-	CreatedAt time.Time
-	// UpdatedAt is the time the instance was last updated.
-	UpdatedAt time.Time
-	// AutoYes is true if the instance should automatically press enter when prompted.
-	AutoYes bool
-	// AutoApprove is true if the launch command should get a per-agent CLI flag
-	// that skips permission/approval prompts entirely (e.g.
-	// --dangerously-skip-permissions for Claude). Independent of AutoYes (see
-	// its doc comment above) -- resolved via yoloFlagFor in instance_tmux.go.
-	AutoApprove bool
-	// Prompt is passed as a CLI argument to the program at process-spawn time (buildClaudeCommand),
-	// so it only takes effect on a truly fresh spawn (claudeSessionID == "", no --resume) or OneShot.
-	// Use for content that must exist before the process's first turn, e.g. backlog task context.
-	// See InitialPrompt for the tmux-typed alternative — the two are independent and can both be
-	// set on the same instance (e.g. Omnibar sends attachments via Prompt, typed text via InitialPrompt).
-	Prompt string
-	// InitialPrompt, unlike Prompt, is typed into the tmux pane as simulated keystrokes once the
-	// session reaches Ready state (session_driver.go) — the only delivery path that works for
-	// resuming/attaching to an already-running pane, where a CLI arg can't be injected after the
-	// fact. Replaces the static driverInitialPrompt when non-empty.
-	InitialPrompt string
-	// InitialPromptSentAt records when InitialPrompt was actually typed into the tmux pane, set
-	// via SetInitialPromptSentAt and persisted to storage. runSessionDriverWithPrompt checks this
-	// FIRST (before the output/JSONL heuristics in outputShowsConversationStarted) so a service
-	// restart's fresh driver goroutine doesn't re-derive -- and risk getting wrong -- whether the
-	// prompt was already sent, which used to re-type it into an already-completed session.
-	InitialPromptSentAt time.Time
-	// ExistingWorktree is an optional path to an existing worktree to reuse
-	ExistingWorktree string
-	// Category is used for organizing sessions into groups
-	Category string
-	// Note is a user-authored free-form markdown note attached to this session.
-	Note string
-	// IsExpanded indicates whether this session's category is expanded in the UI
-	IsExpanded bool
-	// SessionType determines the session workflow (directory, new_worktree, existing_worktree)
-	SessionType domain.SessionType
-	// CreateIfMissing: when SessionTypeDirectory, create the directory and run git init
-	// if the path does not exist. Set from the request's create_if_missing field.
-	// Not persisted — only relevant during initial session start.
-	CreateIfMissing bool `json:"-"`
-	// RequestedNewWorktree records whether the ORIGINAL wire-level CreateSession
-	// request asked explicitly for SESSION_TYPE_NEW_WORKTREE, captured before any
-	// legitimate remap (alias fallback, deferred-GitHub-URL, resume-forced-directory,
-	// remote-target remap) runs. Feeds startLocked's invariant check that a
-	// non-remote NEW_WORKTREE request always resolves to SessionTypeNewWorktree
-	// by the time startLocked runs. Not persisted; same convention as CreateIfMissing.
-	RequestedNewWorktree bool `json:"-"`
-	// TmuxPrefix is the prefix to use for tmux session names
-	TmuxPrefix string
-	// TmuxServerSocket is the server socket name for tmux isolation (used with -L flag)
-	// If empty, uses the default tmux server. For complete isolation (e.g., testing),
-	// set to a unique value like "test" or "teatest_123" to create separate tmux servers.
-	TmuxServerSocket string
-	// Backend is a per-session ProcessManager backend override (e.g. BackendTymux),
-	// threaded into NewProcessManager's ProcessManagerOptions.Backend at construction.
-	// Empty ("") means "use the process-wide default" (RegisterBackendProvider's
-	// global, or BackendTmux). See ProcessManagerOptions.Backend's doc comment for
-	// precedence. Can also change post-construction via Restart's migration path;
-	// read it via Snapshot(), not this raw field.
-	Backend domain.ProcessManagerBackend `json:"backend,omitempty"`
-	// Tags are multi-valued labels for flexible session organization
-	// Sessions can have multiple tags and appear in multiple groups simultaneously
-	// Examples: ["frontend", "urgent", "client-work"]
-	Tags []string
-	// RuleTagProvenance maps a tag value to the TaggingRule.ID (or the "llm"
-	// sentinel, llmSentinelRuleID) that most recently applied it (ADR-002).
-	// Absence of a tag here means it is user-owned and is never auto-retracted
-	// by reclassifyTagsLocked. Guarded by i.mu, same as Tags.
-	RuleTagProvenance map[string]string
-	// SuppressedRuleTags records tags the user explicitly removed while they
-	// carried rule provenance (ADR-002). The fixpoint/LLM apply paths
-	// (filterSuppressedTags) never re-add a tag present here until the user
-	// re-adds it explicitly via AddTag/SetTags, which clears its entry.
-	// Guarded by i.mu, same as Tags.
-	SuppressedRuleTags map[string]bool
-	// AutonomousMode enables autonomous Earpiece mode (crew autonomy).
-	// When true, the Fixer will inject correction prompts without user confirmation.
-	// When false (default), the session runs in supervised mode.
-	AutonomousMode bool `json:"autonomous_mode,omitempty"`
-	// AutonomousTurn is the current turn during an active autonomous run.
-	AutonomousTurn int32 `json:"autonomous_turn,omitempty"`
-	// AutonomousMaxTurns is the configured max turns for the current run.
-	AutonomousMaxTurns int32 `json:"autonomous_max_turns,omitempty"`
-	// AutonomousOutcome is the result of the last autonomous run: "", "done", or "stuck".
-	AutonomousOutcome string `json:"autonomous_outcome,omitempty"`
-	// AutonomousStopReason is why the last autonomous run ended. In-memory only
-	// (not persisted, not on the wire); written through the actor setters.
-	AutonomousStopReason domain.StopReason `json:"-"`
+	// rec holds the exported data block and the private core (lock, snapshot, status mirror,
+	// started flag); see internal/record. Reach the core through mu(), snapshot(), statusMirror()
+	// and started().
+	rec
 
-	// GitHub integration fields for PR/URL-based session creation
-	// GitHubPRNumber is the PR number if this session was created from a PR URL
-	GitHubPRNumber int `json:"github_pr_number,omitempty"`
-	// GitHubPRURL is the full URL to the PR on GitHub
-	GitHubPRURL string `json:"github_pr_url,omitempty"`
-	// GitHubOwner is the repository owner (user or organization)
-	GitHubOwner string `json:"github_owner,omitempty"`
-	// GitHubRepo is the repository name
-	GitHubRepo string `json:"github_repo,omitempty"`
-	// GitHubHost is the GitHub Enterprise host that owns GitHubOwner/GitHubRepo,
-	// or "" for github.com. Needed to poll/link the right PR for GHE sessions —
-	// see session/repo_path.go's parseGitHubRemoteURL and github.RepoRef.Host().
-	GitHubHost string `json:"github_host,omitempty"`
-	// GitHubSourceRef is the original URL or reference used to create this session
-	GitHubSourceRef string `json:"github_source_ref,omitempty"`
-	// ClonedRepoPath is the path where we cloned the repo (if cloned)
-	ClonedRepoPath string `json:"cloned_repo_path,omitempty"`
-	// MainRepoPath is the path to the main repository when Path is a worktree
-	// Detected automatically via `git rev-parse --git-common-dir`
-	MainRepoPath string `json:"main_repo_path,omitempty"`
-	// IsWorktree indicates whether Path is a git worktree (not the main repo)
-	IsWorktree bool `json:"is_worktree,omitempty"`
-	// GitHubIsFork is true when the remote repo is a fork (PR lookup uses upstream)
-	GitHubIsFork bool `json:"github_is_fork,omitempty"`
-
-	// PR status fields — populated by PRStatusPoller; not set on session creation
-	// GitHubPRState is the PR lifecycle state: "open", "closed", "merged"
-	GitHubPRState string `json:"github_pr_state,omitempty"`
-	// GitHubPRIsDraft is true when the PR is in draft mode
-	GitHubPRIsDraft bool `json:"github_pr_is_draft,omitempty"`
-	// GitHubPRPriority is the derived priority: blocking/ready/pending/draft/complete/no_pr
-	GitHubPRPriority string `json:"github_pr_priority,omitempty"`
-	// GitHubApprovedCount is the count of current non-dismissed APPROVED reviews
-	GitHubApprovedCount int `json:"github_approved_count,omitempty"`
-	// GitHubChangesReqCount is the count of current non-dismissed CHANGES_REQUESTED reviews
-	GitHubChangesReqCount int `json:"github_changes_req_count,omitempty"`
-	// GitHubCheckConclusion is the CI rollup: success/failure/pending/action_required/neutral/""
-	GitHubCheckConclusion string `json:"github_check_conclusion,omitempty"`
-	// GitHubChecks is the itemized statusCheckRollup from the last successful poll.
-	GitHubChecks []domain.GitHubCheckItem `json:"github_checks,omitempty"`
-	// GitHubReviewFeedback is the itemized review list (author/state/body) from the
-	// last successful poll.
-	GitHubReviewFeedback []domain.GitHubReviewItem `json:"github_review_feedback,omitempty"`
-	// GitHubMergeable mirrors PRInfo.Mergeable: "mergeable"/"conflicting"/"unknown".
-	GitHubMergeable string `json:"github_mergeable,omitempty"`
-	// GitHubPRStatusTerminal is true when the PR is merged/closed and polling should stop
-	GitHubPRStatusTerminal bool `json:"github_pr_status_terminal,omitempty"`
-	// PRs, LegacyPRUnrepresented and HasPRLinks back Snapshot().GitHub.PRs and its
-	// siblings. Written only by the PR setters (instance_pr_set.go) and load
-	// hydration; never serialized from here (links live in their own table).
-	PRs                   []domain.PRView `json:"-"`
-	LegacyPRUnrepresented bool            `json:"-"`
-	HasPRLinks            bool            `json:"-"`
-	// prPersistMu serializes this session's PR persists; prPersister is the
-	// storage seam (nil until injected); prPersistPending marks a PR set change
-	// the next full save must write. See instance_pr_set.go.
-	prPersistMu sync.Mutex
-	prPersister PrSetPersister
-	// prActions is the GitHub client the PR actions use; nil means the real one.
-	prActions        prActionClient
-	prPersistPending atomic.Bool
+	// prState is the PR persist lock, storage seams and pending marks; use PRTracker().
+	prState prset.State
 	// prLegacyPathLogged limits the "no uuid, legacy scalar only" line to once.
 	prLegacyPathLogged atomic.Bool
-	// terminalClearPending marks a failed immediate clear of the stored terminal
-	// flag; the next full save writes false (guarded by prPersistMu).
-	terminalClearPending atomic.Bool
-	// LastPRStatusCheck is when the PR status was last successfully fetched
-	LastPRStatusCheck time.Time `json:"last_pr_status_check,omitempty"`
-
-	Checkpoints      domain.CheckpointList
-	ActiveCheckpoint string
-	ForkedFromID     string
-	// RestartedFromSessionID is the ID of the source session this session was
-	// restarted from (CreateSessionRequest.restart_from_session_id), empty for
-	// normally-created sessions. Distinct from ForkedFromID, which records
-	// checkpoint-based forking -- this lineage comes from Story 2.3.1's
-	// restart-from-session-id flow (CreateSession's restart-source resolution
-	// block in server/services/session_service.go).
-	RestartedFromSessionID string
-
-	// OneShot runs claude in -p mode; the session exits after the task completes.
-	OneShot bool
-
-	// Hidden excludes this session from the default session list and review queue.
-	// Set true for system/background sessions (triage, validation) that should not
-	// appear in the user-facing session viewer.
-	Hidden bool
-
-	// Pinned surfaces the session in the dedicated Pinned section of the list.
-	// Cleared automatically on archive (see setArchivedAtLocked).
-	Pinned bool
-
-	// ProjectID is the optional project this session belongs to.
-	ProjectID string
-
-	// HistoryFilePath is the path to the Claude conversation JSONL history file.
-	// Set by HistoryLinker when it correlates this session to an open JSONL file.
-	HistoryFilePath string
-
-	// EverHadConversationHistory is true once a conversation UUID has ever been
-	// captured for this instance; reset to false only by ClearConversationState().
-	// Guarded by claudeSessionMu, same lock order as HistoryFilePath.
-	EverHadConversationHistory bool
-
-	// LastReviveOutcome records the outcome of the most recent start/cold-restore
-	// decision. Guarded by claudeSessionMu, same lock order as HistoryFilePath.
-	LastReviveOutcome domain.ReviveOutcome
-
-	// MCPServerURL is the URL of the stapler-squad HTTP MCP endpoint, passed
-	// as --mcp-config to claude on session start. A one-shot value resolved
-	// at construction time; buildClaudeCommand prefers mcpServerURLProvider
-	// and only falls back to this field (via GetMCPServerURL) when no
-	// provider is wired or the provider itself resolves empty.
-	MCPServerURL string `json:"mcp_server_url,omitempty"`
 
 	// mcpServerURLProvider re-resolves the MCP URL fresh on every claude
 	// launch (see buildClaudeCommand), fixing the restart-drop gap a
@@ -342,34 +114,6 @@ type Instance struct {
 	// runs inside the actor's own goroutine, so an actor-routed setter would
 	// deadlock on the mailbox (sendSyncErr) when called from there.
 	mcpServerURLProvider atomic.Pointer[func() string]
-
-	// AppendSystemPrompt, when non-empty and the program is claude, passes
-	// --append-system-prompt to inject extra instructions into the system prompt
-	// without modifying any file on disk. Survives context compaction.
-	AppendSystemPrompt string `json:"append_system_prompt,omitempty"`
-
-	// AllowedTools, when non-empty, passes --allowedTools to claude to pre-approve
-	// specific tool calls without requiring interactive permission prompts.
-	// Format: "Bash,Read,Edit" or "Bash(git commit *),Read".
-	AllowedTools string `json:"allowed_tools,omitempty"`
-
-	// PermissionMode, when non-empty, passes --permission-mode to claude.
-	// Values: "default", "acceptEdits", "bypassPermissions", "auto".
-	PermissionMode string `json:"permission_mode,omitempty"`
-
-	// CreationProgress holds a human-readable progress message during Creating state.
-	// Set by the async creation goroutine; cleared once the session becomes Active.
-	// Not persisted to the database — only meaningful in-memory during startup.
-	CreationProgress string `json:"-"`
-
-	// creationProgressUpdatedAt records when CreationProgress was last set, so the
-	// Stale-Creation Sweeper (Epic 4.1) can judge how far a killed process actually
-	// got instead of only how long ago it entered Creating. Bumped by
-	// setCreationProgressLocked on every SetCreationProgress call, in the same
-	// actor command as the progress-text write. Unlike CreationProgress itself,
-	// this IS persisted (see session/ent/schema's creation_progress_updated_at)
-	// so it survives a process restart.
-	creationProgressUpdatedAt time.Time
 
 	// failureReason holds the human-readable reason the async creation pipeline
 	// failed. Meaningful only when Status == Failed; empty otherwise. Terminal-write
@@ -400,91 +144,33 @@ type Instance struct {
 	// by i.mu like creationEpoch (see instance_actor_setters.go).
 	creationCancelFunc context.CancelFunc
 
-	// LaunchCommand is the full command passed to tmux on session start, including
-	// any injected flags (--resume, --mcp-config, -y, initial prompt). Set once on
-	// first start and updated on restart. Empty for external (mux-discovered) sessions.
-	LaunchCommand string `json:"launch_command,omitempty"`
-
-	// RateLimitAutoResume controls whether the rate-limit manager will automatically
-	// send recovery input when a rate limit expires. Persisted so the setting survives
-	// server restarts. Defaults to true (enabled) when zero value.
-	RateLimitAutoResume *bool `json:"rate_limit_auto_resume,omitempty"`
-
 	// historyDetector is used by TryExtractConversationUUID. When nil the
 	// production inspector is used. Set in tests to inject a fake home dir.
-	historyDetector *HistoryFileDetector
-
-	// shellRepo is the persistence backend for shell operations. Injected by Storage
-	// after instance creation/loading; nil disables persistence (tests, external instances).
-	shellRepo ShellRepository
+	historyDetector *claudeproc.HistoryFileDetector
 
 	// initialPromptRepo persists InitialPromptSentAt. Injected by Storage after
-	// instance creation/loading, same as shellRepo; nil disables persistence.
+	// instance creation/loading, same as the shell repository; nil disables persistence.
 	initialPromptRepo InitialPromptRepository
 
-	// shellRegistryEmbed holds in-memory shell state via a concurrent ShellRegistry.
-	// Initialized by initShellRegistry(); shell operations go through instance_shells.go.
-	shellRegistryEmbed
+	// shellState holds the custom shells; operations go through Shells().
+	shellState shells.State
 
 	// hibernateReason records why this session was hibernated.
 	// Values: "manual", "idle", "resource_pressure". Read by hibernateProcess.
 	hibernateReason string
 
-	// PauseReason records why this session was paused. Use PauseReason* constants.
-	// Empty when session has never been paused.
-	PauseReason string `json:"pause_reason,omitempty"`
-
-	// ExitReason records why this session's pane exited when Status == Crashed
-	// (e.g. "signal SIGKILL (exit code 137)"). Empty otherwise. Set by
-	// SessionHealthChecker when it detects a dead pane (session/autonomous/health.go).
-	ExitReason string `json:"exit_reason,omitempty"`
-
-	// WorkflowID is the UUID of the Workflow that spawned this session.
-	// Empty for manually-created sessions.
-	WorkflowID string `json:"workflow_id,omitempty"`
-
-	// EnvVars are session-level environment variables injected at tmux session creation.
-	EnvVars map[string]string `json:"env_vars,omitempty"`
-	// CLIFlags are additional CLI flags appended to the program launch command.
-	CLIFlags string `json:"cli_flags,omitempty"`
-	// ExtraArgs are additional argv elements appended verbatim (never whitespace-split) after
-	// CLIFlags at launch time. Populated by a selected launcher preset's argv[1:]; see
-	// buildLaunchCommand in instance_tmux.go for the shell-quoting boundary.
-	ExtraArgs []string `json:"extra_args,omitempty"`
-
-	// ArchivedAt is set when the session is archived. Nil means not archived.
-	ArchivedAt *time.Time `json:"archived_at,omitempty"`
-
 	// claudeExtension holds Claude Code conversation-resume session state
 	// (claudeSession/claudeSessionMu/conversationClearedAt), embedded
 	// anonymously so those fields stay accessible as i.claudeSession etc.
 	// See claudeExtension's doc comment (instance_claude.go) for why this is
-	// always populated regardless of Program, unlike piExtension below.
+	// always populated regardless of Program, unlike piState below.
 	claudeExtension
 
-	// piExtension holds pi-coding-agent controller and session state
-	// (piSession/piSessionMu/piStatusSrc/piStatusStartMu), embedded
-	// anonymously so those fields stay accessible as i.piSession etc. See
-	// piExtension's doc comment (instance_pi_status.go) -- it implements
-	// programExtension so StartController/StopController
-	// (instance_controller.go) dispatch to it instead of growing another
-	// if-branch.
-	piExtension
+	// piState holds the pi session data and status source; reach it through Pi().
+	piState pisession.State
 
 	// Review queue integration for tracking sessions needing attention
 	reviewQueue *queue.ReviewQueue
-
-	// ReviewState holds all review queue and terminal activity timestamps.
-	// Fields are embedded (promoted) so external code can still access inst.LastViewed etc.
-	// Protected by mu (via sendSyncErr / Snapshot).
-	domain.ReviewState
-
-	// RetryState holds the automated crash/stall retry lifecycle (attempt
-	// count, resolved max, last failure reason, pending-retry timestamp,
-	// history) for the configurable retry policy (session-retry-backoff).
-	// Fields are embedded (promoted) so callers can access inst.RetryAttempt
-	// etc. directly, mirroring ReviewState. Protected by mu.
-	domain.RetryState
 
 	// retryPolicyOverride is a per-session override for the global
 	// RetryPolicyConfig default, resolved once (global (+) override) at
@@ -498,56 +184,28 @@ type Instance struct {
 	notifier InstanceNotifier
 
 	// controllerManager owns the claudectl.ClaudeController and InstanceStatusManager references.
-	controllerManager ControllerManager
-
-	// Instance type and management metadata
-	// InstanceType indicates whether this is a squad-managed or external instance
-	InstanceType domain.InstanceType
-	// IsManaged is true if this is a squad-managed session (backward compatible helper)
-	IsManaged bool
-	// ExternalMetadata contains additional information for externally discovered instances
-	ExternalMetadata *domain.ExternalInstanceMetadata
-	// Permissions defines what operations are allowed on this instance
-	Permissions domain.InstancePermissions
+	controllerManager statusmgr.ControllerManager
 
 	// The below fields are initialized upon calling Start().
 
-	// started is read and written from many call sites across this package
-	// (tmux lifecycle, hibernation, worktree/workspace teardown, serialization
-	// restore) that don't all go through stateMutex — atomic.Bool makes every
-	// access race-free without auditing each site's lock discipline. See
-	// BUG-025 follow-up: a stateMutex-guarded bool caught a real -race failure
-	// at exactly two of these ~30+ access sites; the rest were equally unsafe.
-	started atomic.Bool
 	// processManager abstracts the terminal process lifecycle and I/O.
 	// Initialized to a TmuxBackend by default; future backends implement the ProcessManager interface.
 	pmMu           sync.Mutex
-	processManager ProcessManager
-	// claudeTrustStoreImpl backs trustStore()'s lazy default (real disk-backed
-	// store in production, in-memory in tests) -- see that method's doc
-	// comment. A test may set this directly (e.g. to a *memoryClaudeTrustStore
-	// it wants to assert against) before the first markWorkingDirTrusted call.
-	trustStoreMu         sync.Mutex
-	claudeTrustStoreImpl claudeTrustStore
+	processManager proccontract.ProcessManager
+	// launchState holds the claude trust store and the large-prompt file to remove.
+	launchState launch.State
 	// gitManager owns the git worktree and diff stats.
 	gitManager gitwt.Manager
-	// vncManager owns the Xvfb + x11vnc lifecycle for this session.
-	// Always non-nil after NewInstance() — on unsupported platforms or missing deps,
-	// a no-op manager is returned. VNCManager() returns it for external access.
-	vncManager vnc.VNCProcessManager
-	// cdpManager owns the Chrome DevTools Protocol screencast lifecycle for this
-	// session. Always non-nil after NewInstance() — when Chrome is absent, a
-	// no-op manager is returned. CDPManager() returns it for external access.
-	cdpManager cdp.CDPStreamManager
-
+	// displayState owns the VNC and CDP managers; use Display().
+	displayState display.State
 	// tagManager provides CRUD operations for session tags.
 	// Backed by a pointer to Instance.Tags for zero-sync compatibility with
 	// callers that read inst.Tags directly.
-	tagManager TagManager
+	tagManager tagging.Manager
 
 	// altScreenTracker is a stateful scanner over this instance's PTY output
 	// stream (see ObserveAltScreenTransition), not observable state itself --
-	// excluded from InstanceSnapshot like gitManager/vncManager/cdpManager
+	// excluded from InstanceSnapshot like gitManager/displayState
 	// above. Its own internal state is not mu-guarded; callers must serialize
 	// ObserveAltScreenTransition calls for a given instance (one logical PTY
 	// output stream has one writer at a time).
@@ -585,111 +243,46 @@ type Instance struct {
 	// to this instance instead. nil is a valid value and means "no ownership check configured."
 	conversationOwnershipGuard func(candidateUUID, path string) (ownerUUID string, ownedByOther bool)
 
-	// snapshot is a lock-free atomic copy of all mutable Instance fields, published
-	// by every mutator before it releases mu. Readers can call Snapshot()
-	// without acquiring any lock. Load() is guaranteed non-nil after construction.
 	// -1 reserves automatic hibernation; nonnegative values count attached streams.
 	terminalViewers      atomic.Int64
 	terminalViewClosedAt atomic.Int64
 
-	snapshot atomic.Pointer[domain.InstanceSnapshot]
-
-	// LastMeaningfulChangeAt advances only via touchLocked (see session_activity.go).
-	LastMeaningfulChangeAt time.Time
-	// TurnEnded is the latest agent turn-end fact (zero until one is recorded).
-	TurnEnded domain.TurnEnded
-
 	// collabMu guards the registration-time collaborators below; nil means no-op.
 	collabMu      sync.RWMutex
 	turnEndSink   TurnEndSink
-	eventRecorder SessionEventRecorder
+	eventRecorder sessionevents.SessionEventRecorder
 
 	// liveInstance is the actor handle for this instance; set by NewLiveInstance.
 	// Accessed atomically so actor helpers (sendSyncErr/send/sendCtx) can route
 	// commands through the mailbox without holding any other lock.
 	liveInstance atomic.Pointer[LiveInstance]
 
-	// promptFilePath tracks the most recently created temp-file-backed launch
-	// prompt (see promptArg), so Destroy can remove it immediately instead of
-	// relying solely on promptFileCleanupDelay's background timer.
-	promptFilePath atomic.Pointer[string]
-
-	// promptFileCleanupDelayOverride, when non-zero, replaces
-	// defaultPromptFileCleanupDelay for this instance's promptArg calls. It
-	// exists so tests can shrink the cleanup delay without a shared
-	// package-level var, which would race across t.Parallel() tests (each
-	// test gets its own Instance, so there is nothing to synchronize).
-	promptFileCleanupDelayOverride time.Duration
-
-	// mu protects Instance's mutable data fields (Status, started, Tags,
-	// Checkpoints, ReviewState timestamps, GitHub PR fields, Artifacts, etc.).
-	// Use sendSyncErr / send for writes and Snapshot() for reads.
-	// Not reentrant: fn passed to sendSyncErr must not call sendSyncErr or Snapshot.
-	mu sync.RWMutex
-	// startMu prevents concurrent calls to start() from racing during session setup.
-	// Held for the full duration of start(); callers that lose the race return early.
-	startMu deadlock.Mutex
-	// driverRunning tracks whether a SessionDriver goroutine is active for this instance.
-	// Guarded by CompareAndSwap — see StartSessionDriver.
-	driverRunning atomic.Bool
 	// retryInFlight guards every restart path (automated backoff-expiry,
 	// restart-grace, manual RetryNow) against running concurrently for the
 	// same instance. Claimed inside restartForRetry via CAS; the only other
 	// claimant is HotRestoreIfLive, so it cannot interleave with a restart.
-	// See session/retry_state.go's restartForRetry.
+	// See restartForRetry (session/driver).
 	retryInFlight atomic.Bool
 	// hotRestoreMu serializes HotRestoreIfLive for this instance.
 	hotRestoreMu deadlock.Mutex
 	// hotAttaching is set for the duration of a HotRestoreIfLive Start: the backing
 	// process pre-exists the attempt, so a failed Start must release it, never kill it.
 	hotAttaching atomic.Bool
-	// driverStopper carries the stop/done signaling pair for the current
-	// SessionDriver run, if one has ever been started. Set by StartSessionDriver,
-	// read by StopSessionDriver (called from Destroy) to signal and join the
-	// driver goroutine so it cannot outlive Destroy().
-	driverStopper atomic.Pointer[sessionDriverStopper]
-	// driverMu serializes StartSessionDriver/StopSessionDriver access to
-	// driverRunning/driverStopper/driverDestroyed as one atomic unit. Without
-	// it, CreateSession's async initialization goroutine (which calls
-	// instance.Start(true) and StartSessionDriver well after the RPC has
-	// already returned and the instance is discoverable via
-	// FindLiveInstance — see server/services/session_service.go) can call
-	// StartSessionDriver *after* a fast-following DeleteSession's Destroy()
-	// has already run StopSessionDriver and found no stopper yet, orphaning a
-	// driver goroutine that nothing will ever signal to stop.
-	driverMu sync.Mutex
-	// driverDestroyed is set by StopSessionDriver (called from Destroy)
-	// while holding driverMu, and checked by StartSessionDriver under the
-	// same lock: once an instance has been destroyed, no later
-	// StartSessionDriver call may spawn a new driver goroutine for it, no
-	// matter how late that call arrives relative to Destroy().
-	driverDestroyed bool
-	// driverGoroutines counts live driver goroutines (the initial one plus any
-	// restartForRetry continuation) so driverRunning clears only when the last
-	// one exits. Guarded by driverMu, like driverRunning's transitions.
-	driverGoroutines int
-	// driverWG tracks the SessionDriver goroutine (runSessionDriver or its
-	// handleDriverFailure-spawned restart) so tests can join it before
-	// t.TempDir() cleanup runs via JoinSessionDriver. StopSessionDriver
-	// (called from Destroy) is the production stop/signal mechanism;
-	// driverWG exists only so tests that don't call Destroy can still wait
-	// for the goroutine to finish before their tempdir is removed.
-	driverWG sync.WaitGroup
+	// driverState owns the SessionDriver slot, stop signal and join; use Driver().
+	driverState driverrun.State
 	// hibernateWG tracks the hibernateProcessLocked/resumeFromHibernationLocked
 	// goroutines so tests can join them before t.TempDir() cleanup runs.
 	// See JoinHibernation.
 	hibernateWG         sync.WaitGroup
 	hibernateTeardownWG sync.WaitGroup
 
-	// scrollLease serializes this instance's own concurrent
-	// Instance.ForwardScroll calls (Story 1.3.1) -- see scroll_lease.go's
-	// doc comment for why this is transient orchestration state, not a
-	// snapshot-tracked field.
-	scrollLease scrollLease
+	// scroll holds the scroll lease serializing this instance's own concurrent ForwardScroll
+	// calls: transient orchestration state, not snapshot-tracked. Use Scroll().
+	scroll scrollfwd.State
 
-	// writeLease is the per-instance terminal write lease (instance_write_lease.go);
+	// writeLease is the per-instance terminal write lease (session/writelease);
 	// transient orchestration state like scrollLease, so not in InstanceSnapshot.
-	writeLease writeLeaseState
+	writeLease writelease.Slot
 
 	// destroyed is set by Destroy() so a SessionDriver goroutine that outlives
 	// its own teardown (session_driver.go's loop only self-terminates on a
@@ -697,23 +290,31 @@ type Instance struct {
 	// which can lag well behind Destroy() returning) notices on its very next
 	// driverPollInterval tick and exits immediately instead of continuing to
 	// call SendKeys/AcquireExecSlot against a torn-down session, as a
-	// defense-in-depth fallback alongside driverStopper's proactive
+	// defense-in-depth fallback alongside Driver().Stop's proactive
 	// cancellation. Zero-value safe (false) so the many `&Instance{}`
 	// construction sites that bypass NewInstance need no changes.
 	destroyed atomic.Bool
+	// deleted is set once the record is on its way out (DeleteSession, a cancelled creation, MCP
+	// stop_session) and cleared only if that delete fails; no revival path acts on a deleted
+	// record. Guarded by lifecycleMu, like every write of destroyed.
+	deleted bool
 
-	// sessionGoal is the cached goal state for this session.
-	// Always use GetSessionGoal/SetSessionGoalCached accessors.
-	sessionGoal ptyio.Locked[*SessionGoalData]
+	// lifecycleMu orders Destroy's mark against ReopenAfterKill; destroying is true while a
+	// Destroy is running.
+	lifecycleMu sync.Mutex
+	destroying  bool
+	// shellStopTimeout bounds how long destroying waits for shells; zero means the default.
+	shellStopTimeout time.Duration
+	// piSaved persists a resumable pi session; piSaves tracks its in-flight calls so Destroy
+	// can join them.
+	piSaved atomic.Pointer[func(domain.PiSessionData)]
+	piSaves piSaveTracker
 
-	// restartCount and recentRestartTimes track rapid restarts for storm detection.
-	restartCount       int64
-	recentRestartTimes []time.Time
-	restartMu          deadlock.Mutex
-	// restartStormUntil blocks further Start() attempts until this time once
-	// trackRestartRate observes a crash loop (see its doc comment) — zero
-	// means no active cooldown.
-	restartStormUntil time.Time
+	// goalState is the cached goal; use Goal().
+	goalState sessiongoal.State
+
+	// restartGuard blocks Start() once a crash loop is observed.
+	restartGuard restartguard.Guard
 
 	// restartTriggerMu serializes every setter that can trigger a restart on an
 	// Active instance (SwitchProgram, SetAutoApprove) so a manual program-switch
@@ -745,14 +346,6 @@ type Instance struct {
 	// newly discovered session_id. Used by the service layer to trigger a storage save.
 	claudeSessionIDSavedCallback func()
 
-	// Artifacts holds structured artifacts extracted from the session's JSONL history.
-	// Populated asynchronously by ArtifactExtractor. Protected by mu.
-	Artifacts *domain.SessionArtifactsBlob
-
-	// ContextHealth is the latest transcript-derived verdict, pushed by the
-	// server's TokenStore subscriber. Zero value is HealthUnknown. Protected by mu.
-	ContextHealth domain.ContextHealthVerdict
-
 	// ExecutionTarget selects where this session's TmuxSession/GitWorktree
 	// subprocess commands run (session/execution_target.go, ssh-remote-workspaces
 	// Phase 4 Epic 4.2). Set once at construction from InstanceOptions.ExecutionTarget;
@@ -760,7 +353,7 @@ type Instance struct {
 	// &Instance{} struct literals across this codebase (tests, legacy construction
 	// sites) that bypass NewInstance are unaffected. Read via executionTarget(), never
 	// this field directly, outside of construction/serialization code.
-	ExecutionTarget ExecutionTarget `json:"-"`
+	ExecutionTarget proccontract.ExecutionTarget `json:"-"`
 
 	// GitBackend runs this session's git operations that have migrated to the backend seam.
 	// Set once at construction from InstanceOptions.GitBackend; nil means the default CLI
@@ -828,9 +421,9 @@ func (i *Instance) SetAltScreenActiveBootstrap(active bool) {
 // Every read site in this package uses this helper rather than i.ExecutionTarget
 // directly, since &Instance{} struct literals (tests, legacy construction sites)
 // bypass NewInstance's default-assignment below.
-func (i *Instance) executionTarget() ExecutionTarget {
+func (i *Instance) executionTarget() proccontract.ExecutionTarget {
 	if i.ExecutionTarget == nil {
-		return LocalTarget{}
+		return proccontract.LocalTarget{}
 	}
 	return i.ExecutionTarget
 }
@@ -843,7 +436,7 @@ func (i *Instance) executionTarget() ExecutionTarget {
 // for a newly created remote session (ssh-remote-workspaces Phase 5).
 // Mirrors IsRemote()'s existing precedent for exposing executionTarget()
 // state across the package boundary without a type switch.
-func (i *Instance) GetExecutionTarget() ExecutionTarget {
+func (i *Instance) GetExecutionTarget() proccontract.ExecutionTarget {
 	return i.executionTarget()
 }
 
@@ -881,14 +474,6 @@ const (
 	PauseReasonAutoResource   = "auto:resource"
 )
 
-// PermissionMode constants for the --permission-mode Claude Code flag.
-const (
-	PermissionModeAuto              = "auto"
-	PermissionModeBypassPermissions = "bypassPermissions"
-	PermissionModeAcceptEdits       = "acceptEdits"
-	PermissionModeManual            = "manual"
-)
-
 // Options for creating a new instance
 type InstanceOptions struct {
 	// Title is the title of the instance.
@@ -905,7 +490,7 @@ type InstanceOptions struct {
 	// SessionTypeNewWorktree, whose base-branch resolution (and any ambient-
 	// HEAD-divergence detection) already ran synchronously in CreateSession's
 	// remote mode-specific block, before this Instance exists. The local
-	// path's equivalent (newWorktreeFromResolvedBase) instead sets the field
+	// path's equivalent (gitwt.Provision, applied by applyProvision) instead sets the field
 	// directly during setupFirstTimeWorktree, since it runs after construction.
 	CreationWarning string
 	// Program is the program to run in the instance (e.g. "claude", "aider --model ollama_chat/gemma3:1b")
@@ -1014,40 +599,11 @@ type InstanceOptions struct {
 	// LocalTarget{} -- every existing caller that doesn't set this field is unaffected.
 	// Set by server/services/session_service.go's CreateSession mode-specific block when
 	// req.Msg.Remote names a configured remote.
-	ExecutionTarget ExecutionTarget
+	ExecutionTarget proccontract.ExecutionTarget
 
 	// GitBackend is the backend git operations route through (production: the gitwiring
 	// router). nil means the default CLI backend.
 	GitBackend backend.Backend
-}
-
-// ResolveSessionPath expands a leading "~" to the current user's home directory
-// and converts the result to an absolute path — the same resolution NewInstance
-// applies to InstanceOptions.Path. Callers that need to act on a session's
-// worktree path *before* calling NewInstance (e.g. writing files into it ahead of
-// spawn) must resolve through this function first, or they risk operating on a
-// different path than the one the spawned Instance actually uses.
-func ResolveSessionPath(path string) (string, error) {
-	expandedPath := path
-	if strings.HasPrefix(expandedPath, "~/") {
-		usr, err := user.Current()
-		if err != nil {
-			return "", fmt.Errorf("failed to expand home directory in path '%s': %w", path, err)
-		}
-		expandedPath = filepath.Join(usr.HomeDir, expandedPath[2:])
-	} else if expandedPath == "~" {
-		usr, err := user.Current()
-		if err != nil {
-			return "", fmt.Errorf("failed to expand home directory in path '%s': %w", path, err)
-		}
-		expandedPath = usr.HomeDir
-	}
-
-	absPath, err := filepath.Abs(expandedPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to get absolute path for '%s': %w", expandedPath, err)
-	}
-	return absPath, nil
 }
 
 func NewInstance(opts InstanceOptions) (*Instance, error) {
@@ -1056,7 +612,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 	// DEFENSIVE: Expand tilde (~) in path before converting to absolute
 	// This prevents bugs where unexpanded tildes get concatenated with current directory
 	// Example: ~/foo becomes /current/dir/~/foo instead of /home/user/foo
-	absPath, err := ResolveSessionPath(opts.Path)
+	absPath, err := repopath.ResolveSessionPath(opts.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -1071,79 +627,80 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 			sessionType, domain.SessionTypeDirectory, domain.SessionTypeNewWorktree, domain.SessionTypeExistingWorktree, domain.SessionTypeNewProject)
 	}
 
-	instance := &Instance{
-		Title:            opts.Title,
-		UUID:             uuid.New().String(),
-		Status:           domain.Creating,
-		Path:             absPath,
-		Branch:           opts.Branch,
-		CreationWarning:  opts.CreationWarning,
-		Program:          opts.Program,
-		Height:           0,
-		Width:            0,
-		CreatedAt:        t,
-		UpdatedAt:        t,
-		AutoYes:          opts.AutoYes,
-		AutoApprove:      opts.AutoApprove,
-		Prompt:           opts.Prompt,
-		InitialPrompt:    opts.InitialPrompt,
-		ExistingWorktree: opts.ExistingWorktree,
-		Category:         opts.Category,
-		Note:             opts.Note,
-		Tags:             opts.Tags, // Set tags from options
-		SessionType:      sessionType,
-		TmuxPrefix:       opts.TmuxPrefix,
-		TmuxServerSocket: opts.TmuxServerSocket,
-		Backend:          opts.Backend,
-		IsExpanded:       true, // Default to expanded for newly created instances
-		InstanceType:     domain.InstanceTypeManaged,
-		IsManaged:        true,
-		ExternalMetadata: nil,                            // Only set for external instances
-		Permissions:      domain.GetManagedPermissions(), // Full permissions for managed instances
-		ReviewState: domain.ReviewState{
-			LastTerminalUpdate:   t, // Initialize to creation time
-			LastMeaningfulOutput: t, // Initialize to creation time
-		},
-		// GitHub integration fields
-		GitHubOwner:     opts.GitHubOwner,
-		GitHubRepo:      opts.GitHubRepo,
-		GitHubHost:      opts.GitHubHost,
-		GitHubSourceRef: opts.GitHubSourceRef,
-		ClonedRepoPath:  opts.ClonedRepoPath,
-		// One-shot mode, hidden flag, project, and workflow linkage
-		OneShot:            opts.OneShot,
-		Hidden:             opts.Hidden,
-		ProjectID:          opts.ProjectID,
-		WorkflowID:         opts.WorkflowID,
-		MCPServerURL:       opts.MCPServerURL,
-		AppendSystemPrompt: opts.AppendSystemPrompt,
-		AllowedTools:       opts.AllowedTools,
-		PermissionMode:     opts.PermissionMode,
-		AutonomousMode:     opts.AutonomousMode,
-		// Directory creation on missing path (R2 confirmation flow)
-		CreateIfMissing:      opts.CreateIfMissing,
-		RequestedNewWorktree: opts.RequestedNewWorktree,
-		EnvVars:              opts.EnvVars,
-		CLIFlags:             opts.CLIFlags,
-		ExtraArgs:            opts.ExtraArgs,
-		ExecutionTarget:      opts.ExecutionTarget,
-		GitBackend:           opts.GitBackend,
-		// Restart-from-session lineage (Story 2.3.1)
-		RestartedFromSessionID: opts.RestartedFromSessionID,
-	}
+	instance := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:            opts.Title,
+			UUID:             uuid.New().String(),
+			Status:           domain.Creating,
+			Path:             absPath,
+			Branch:           opts.Branch,
+			CreationWarning:  opts.CreationWarning,
+			Program:          opts.Program,
+			Height:           0,
+			Width:            0,
+			CreatedAt:        t,
+			UpdatedAt:        t,
+			AutoYes:          opts.AutoYes,
+			AutoApprove:      opts.AutoApprove,
+			Prompt:           opts.Prompt,
+			InitialPrompt:    opts.InitialPrompt,
+			ExistingWorktree: opts.ExistingWorktree,
+			Category:         opts.Category,
+			Note:             opts.Note,
+			Tags:             opts.Tags,
+			SessionType:      sessionType,
+			TmuxPrefix:       opts.TmuxPrefix,
+			TmuxServerSocket: opts.TmuxServerSocket,
+			Backend:          opts.Backend,
+			IsExpanded:       true, // expanded by default for newly created instances
+			InstanceType:     domain.InstanceTypeManaged,
+			IsManaged:        true,
+			ExternalMetadata: nil,                            // only set for external instances
+			Permissions:      domain.GetManagedPermissions(), // full permissions for managed instances
+			ReviewState: domain.ReviewState{
+				LastTerminalUpdate:   t, // Initialize to creation time
+				LastMeaningfulOutput: t, // Initialize to creation time
+			},
+			GitHubOwner:        opts.GitHubOwner,
+			GitHubRepo:         opts.GitHubRepo,
+			GitHubHost:         opts.GitHubHost,
+			GitHubSourceRef:    opts.GitHubSourceRef,
+			ClonedRepoPath:     opts.ClonedRepoPath,
+			OneShot:            opts.OneShot,
+			Hidden:             opts.Hidden,
+			ProjectID:          opts.ProjectID,
+			WorkflowID:         opts.WorkflowID,
+			MCPServerURL:       opts.MCPServerURL,
+			AppendSystemPrompt: opts.AppendSystemPrompt,
+			AllowedTools:       opts.AllowedTools,
+			PermissionMode:     opts.PermissionMode,
+			AutonomousMode:     opts.AutonomousMode,
+			// Directory creation on a missing path.
+			CreateIfMissing:      opts.CreateIfMissing,
+			RequestedNewWorktree: opts.RequestedNewWorktree,
+			EnvVars:              opts.EnvVars,
+			CLIFlags:             opts.CLIFlags,
+			ExtraArgs:            opts.ExtraArgs,
+			// Restart-from-session lineage.
+			RestartedFromSessionID: opts.RestartedFromSessionID,
+		})
+		built.ExecutionTarget = opts.ExecutionTarget
+		built.GitBackend = opts.GitBackend
+		return built
+	}()
 	if instance.ExecutionTarget == nil {
-		instance.ExecutionTarget = LocalTarget{}
+		instance.ExecutionTarget = proccontract.LocalTarget{}
 	}
 
-	// Initialize TagManager backed by the Instance.Tags slice
-	instance.tagManager = NewTagManager(&instance.Tags)
+	// Initialize tagManager backed by the Instance.Tags slice
+	instance.tagManager = tagging.NewManager(&instance.Tags)
 
 	// Sync atomic shadow fields from the just-set ReviewState time.Time values.
 	instance.SyncAtomicTimestamps()
 
 	// Initialize the process manager via the factory so selectedBackend is honored.
 	// The session itself is wired later by initTmuxSession() at Start() time.
-	pm, err := newProcessManager(context.Background(), domain.BackendTmux, ProcessManagerOptions{Backend: instance.Backend, SessionName: instance.Title})
+	pm, err := proccontract.NewFromFactory(context.Background(), domain.BackendTmux, proccontract.ProcessManagerOptions{Backend: instance.Backend, SessionName: instance.Title})
 	if err != nil {
 		return nil, fmt.Errorf("session: construct process manager for instance %q: %w", instance.Title, err)
 	}
@@ -1151,7 +708,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 	instance.pinResolvedBackend()
 
 	// Initialize shell registry maps.
-	instance.initShellRegistry()
+	instance.shellState.Init()
 
 	// Auto-detect worktree info if GitHub owner/repo not explicitly set
 	// This extracts repository information from the git remote URL
@@ -1178,9 +735,9 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 
 	// Initialize the VNC manager (noop when deps are absent or platform is not Linux).
 	cfg := config.LoadConfig()
-	instance.initVNCManager(cfg)
+	instance.Display().InitVNC(cfg)
 	// Initialize the CDP manager (noop when Chrome is absent on any platform).
-	instance.initCDPManager(cfg)
+	instance.Display().InitCDP(cfg)
 
 	FinishInstanceConstruction(instance)
 	if opts.GitHubPRNumber > 0 {
@@ -1198,17 +755,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 // On the first call for an Instance that bypassed FinishInstanceConstruction
 // (e.g. struct literals in tests), the snapshot is built lazily under stateMutex
 // and stored via CAS so concurrent first-callers converge on one value.
-func (i *Instance) Snapshot() *domain.InstanceSnapshot {
-	if snap := i.snapshot.Load(); snap != nil {
-		return snap
-	}
-	// Rare slow path: publish an initial snapshot.
-	i.mu.RLock()
-	snap := BuildSnapshot(i)
-	i.mu.RUnlock()
-	i.snapshot.CompareAndSwap(nil, snap)
-	return i.snapshot.Load()
-}
+func (i *Instance) Snapshot() *domain.InstanceSnapshot { return record.Snapshot(&i.rec) }
 
 // FinishInstanceConstruction publishes the initial snapshot so that Load() is
 // guaranteed non-nil by the time the *Instance is visible to any other goroutine.
@@ -1217,14 +764,13 @@ func (i *Instance) Snapshot() *domain.InstanceSnapshot {
 // where scrollForwardVersionMismatchCheck kicks off (Story 1.5.3), so it runs
 // at construction time rather than being deferred until a user scrolls.
 func FinishInstanceConstruction(i *Instance) {
-	i.snapshot.Store(BuildSnapshot(i))
-	i.kickOffClaudeVersionMismatchCheck()
-}
-
-// SetShellRepository injects the shell persistence backend. Called by Storage after
-// loading or creating an instance. Pass nil to disable persistence (e.g., in tests).
-func (i *Instance) SetShellRepository(repo ShellRepository) {
-	i.shellRepo = repo
+	// Only if nothing wrote Status yet: a concurrent transition's value must not be overwritten.
+	i.statusMirror().CompareAndSwap(0, int32(i.Status)+1)
+	// Locked: a restore may already have started goroutines that publish.
+	i.mu().RLock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().RUnlock()
+	i.Scroll().KickOffVersionCheck()
 }
 
 // SetInitialPromptRepository injects the InitialPromptSentAt persistence backend.
@@ -1243,7 +789,7 @@ func (i *Instance) SetTagFireRecorder(recorder TagFireRecorder) {
 // SetTaggingEngine injects the sync tagging engine that reclassifyTagsLocked evaluates on
 // every tag-relevant mutation (session-classifier-pipeline Epic 3.3). Pass nil to disable
 // automatic tagging for this Instance (the default) — see the taggingEngine field's doc
-// comment. Not actor-routed: like SetTagFireRecorder/SetShellRepository, this is
+// comment. Not actor-routed: like SetTagFireRecorder/SetInitialPromptRepository, this is
 // construction-time wiring, not a runtime mutation that needs mailbox serialization.
 func (i *Instance) SetTaggingEngine(engine *classifier.TaggingEngine) {
 	i.taggingEngine = engine
@@ -1284,28 +830,21 @@ func (i *Instance) SetConversationOwnershipGuard(guard func(candidateUUID, path 
 // Acquires its own, fresh i.mu.Lock() — it must NEVER be called from anywhere that already
 // holds i.mu (that would deadlock), which is exactly why this is a distinct, non-"*Locked"
 // wrapper rather than reusing reclassifyTagsLocked's convention of assuming the lock is
-// already held by the caller. Callers rely on setupFirstTimeWorktree() having already fully
-// released Instance.startMu on the same call stack before this runs — see the call site in
-// Start() for the lock-order invariant this depends on (pre-mortem.md Failure #5, P3).
+// already held by the caller.
 func (i *Instance) ReclassifyTagsAfterCreate() {
-	i.mu.Lock()
+	i.mu().Lock()
 	s := &instanceState{inst: i}
 	reclassifyTagsLocked(s, i.taggingEngine)
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.snapshot.Store(snap)
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 }
 
 // finishFirstTimeSetup creates the first-time worktree and reclassifies tags against the
-// now-known Path/Branch, shared by both of Start()'s firstTimeSetup branches (cold-start and
-// hot-restore-into-first-time-setup) so this pairing — and the lock-ordering invariant it
-// depends on — lives in exactly one place.
+// now-known Path/Branch.
 //
-// setupFirstTimeWorktree() runs under Instance.startMu, never i.mu (see its own doc comment /
-// gitwt/manager.go:22-26) — by the time it returns here, startMu is fully released on
-// this call stack, so ReclassifyTagsAfterCreate's own i.mu.Lock() below never nests under
-// startMu. No lock-ordering cycle is possible between the two on this or any other path
-// (pre-mortem.md Failure #5, P3).
+// setupFirstTimeWorktree() takes i.mu only around its input read and result write and returns
+// with it released, so ReclassifyTagsAfterCreate's own i.mu.Lock() cannot self-deadlock.
 func (i *Instance) finishFirstTimeSetup() error {
 	if err := i.setupFirstTimeWorktree(); err != nil {
 		return err
@@ -1314,29 +853,13 @@ func (i *Instance) finishFirstTimeSetup() error {
 	return nil
 }
 
-// GetSessionGoal returns a thread-safe shallow copy of the current SessionGoalData (nil if not set).
-// A copy is returned so callers cannot mutate the shared struct.
-func (i *Instance) GetSessionGoal() *SessionGoalData {
-	var result *SessionGoalData
-	i.sessionGoal.Read(func(g *SessionGoalData) {
-		if g != nil {
-			copy := *g // shallow copy — Tasks slice is immutable after set
-			result = &copy
-		}
-	})
-	return result
-}
-
-// HasGitHubPR reports whether a GitHub PR has been associated with this session.
-// Safe for use from any goroutine.
-func (i *Instance) HasGitHubPR() bool {
-	return i.Snapshot().GitHub.GitHubPRNumber > 0
-}
-
 // SetArtifacts atomically updates the in-memory Artifacts cache.
 func (i *Instance) SetArtifacts(blob *domain.SessionArtifactsBlob) {
 	_ = i.sendSyncErr(func(s *instanceState) error {
+		s.inst.mu().Lock()
+		defer s.inst.mu().Unlock()
 		s.inst.Artifacts = blob
+		s.inst.snapshot().Store(BuildSnapshot(s.inst))
 		return nil
 	})
 }
@@ -1347,31 +870,6 @@ func (i *Instance) SetContextHealth(v domain.ContextHealthVerdict) {
 		setContextHealthLocked(s, v)
 		return nil
 	})
-}
-
-// SetSessionGoalCached atomically updates the in-memory sessionGoal cache.
-func (i *Instance) SetSessionGoalCached(g *SessionGoalData) {
-	i.sessionGoal.Write(func(sg **SessionGoalData) {
-		*sg = g
-	})
-}
-
-// NewInstanceWithCleanup creates a new Instance and returns it along with a cleanup function.
-// Usage: instance, cleanup, err := NewInstanceWithCleanup(opts); if err == nil { defer cleanup() }
-func NewInstanceWithCleanup(opts InstanceOptions) (*Instance, tmux.CleanupFunc, error) {
-	instance, err := NewInstance(opts)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	cleanup := tmux.CleanupFunc(func() error {
-		if instance.started.Load() {
-			return instance.Destroy()
-		}
-		return nil
-	})
-
-	return instance, cleanup, nil
 }
 
 // ==== Lifecycle Methods ====
@@ -1391,7 +889,7 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		// under us. Without this, "the process exited" was previously a dead end --
 		// remain-on-exit keeps tmux showing "[exited]" in the pane, but nothing ever
 		// read *why*.
-		if r, ok := capabilityOf[ExitStatusReporter](i.pm()); ok {
+		if r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](i.pm()); ok {
 			if code, signal, exited := r.PaneExitStatus(); exited {
 				log.Warn("session exited", "session", i.Title, "reason", reason, "exitCode", code, "signal", signal)
 			}
@@ -1406,7 +904,7 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		// could publish the SessionUpdated event while the transition is still
 		// in-flight, racing GetStatus()/Snapshot() reads on the delivery path.
 		if err := i.sendSyncErr(func(s *instanceState) error {
-			if s.inst.Status == domain.Active {
+			if s.inst.liveStatus() == domain.Active {
 				if err := transitionToLocked(s, context.Background(), domain.Stopped); err != nil {
 					log.Warn("exit callback transition failed", "session", i.Title, "err", err)
 				}
@@ -1419,7 +917,7 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		// sessionSummaryListener) can read a fresh i.GetDiffStats() synchronously
 		// from the callback — see ADR-002 / plan.md's "Diff-stat capture timing"
 		// row. Best-effort: error intentionally discarded, matching
-		// computeDirDiffStats's existing "returns nil on any error" convention.
+		// gitwt's computeDirDiffStats (session/gitwt/diffstats.go) existing "returns nil on any error" convention.
 		// Skipped entirely when no listener is registered (e.g.
 		// SessionSummaryGenerator not wired) — UpdateDiffStats shells out to git
 		// diff and paying that cost on every exit for nobody is wasteful.
@@ -1440,8 +938,7 @@ func (i *Instance) Start(firstTimeSetup bool) error {
 
 // recoverConversationBeforeLaunch tries to recover a persisted conversation UUID
 // from disk BEFORE initTmuxSession() reads it to decide whether to embed --resume.
-// Shared by startLocked() and legacy start() so the two call sites can't drift
-// (pre-mortem failure mode #4). Falls through to TryExtractConversationUUID's
+// Falls through to TryExtractConversationUUID's
 // DetectByPath fallback, guarded by conversationClearedAt.
 //
 // No-op whenever the underlying tmux session is still alive (i.pm().IsAlive()):
@@ -1461,22 +958,21 @@ func (i *Instance) recoverConversationBeforeLaunch(firstTimeSetup bool) {
 // actor-only ownership visually distinct and prevent future edits from treating
 // nested closures as safe call sites for other Locked twins.
 //
-// Differences from start():
-//   - No startMu.Lock() — the actor goroutine serializes concurrent calls.
-//     startMu and restartMu are retained; Epic 7 makes the final decision.
-//   - No setupCleanup / cleanup params — callers that need cleanup use StartWithCleanup.
-//   - Final Active transition uses transitionToLocked (no stateMutex needed).
-//   - Exit callback uses instanceOnExitCallback (actorState not in closure scope).
+// Concurrent Start calls are serialized only by the actor mailbox (LiveInstance); on a bare
+// *Instance this runs inline with no serialization.
 func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	i := actorState.inst
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 
 	log.Info("starting instance", "session", i.Title, "path", i.Path, "program", i.Program, "first_time_setup", firstTimeSetup)
 
 	if !firstTimeSetup {
-		if err := i.checkRestartStorm(); err != nil {
+		if err := i.restartGuard.Check(func() string { return i.Title }); err != nil {
 			return err
 		}
-		i.trackRestartRate()
+		i.restartGuard.Track(func() string { return i.Title })
 	}
 
 	if i.Title == "" {
@@ -1540,7 +1036,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			startPath := i.resolveStartPath(i.GetEffectiveRootDir())
 			hasClaudeSession := i.HasClaudeSession()
 			if hasClaudeSession {
-				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.claudeSession.ConversationUUID, "path", startPath)
+				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.GetConversationUUID(), "path", startPath)
 			} else {
 				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
 			}
@@ -1548,8 +1044,8 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			everHadHistory := i.EverHadConversationHistory
 			i.claudeSessionMu.RUnlock()
 			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, everHadHistory)
-			i.startVNCDisplay(context.Background())
-			i.allocateCDPPort()
+			i.Display().StartVNCDisplay(context.Background())
+			i.Display().AllocateCDPPort()
 			i.applyLaunchEnv()
 			if err := i.pm().Start(startPath); err != nil {
 				setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
@@ -1559,10 +1055,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
 				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
 			}
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
+			i.forgetResumeConversation()
 			// Re-detect immediately from the freshly-started process's open files rather
 			// than leaving these blank until some unrelated caller happens to trigger
 			// detection later (ClaudeAdapter.Import, SwitchWorkspace, ...). Left blank, a
@@ -1574,9 +1067,9 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 		} else {
 			// HotRestore: tmux never died, so nothing was ever at risk of loss.
 			reviveOutcome = domain.ReviveOutcomeResumeLive
-			i.startVNCDisplay(context.Background())
-			i.allocateCDPPort()
-			workDir := i.Path
+			i.Display().StartVNCDisplay(context.Background())
+			i.Display().AllocateCDPPort()
+			workDir := i.GetPath()
 			if i.gitManager.HasWorktree() {
 				workDir = i.gitManager.GetWorktreePath()
 			}
@@ -1590,7 +1083,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	} else {
 		// firstTimeSetup: a brand new instance can never have prior history to lose.
 		reviveOutcome = domain.ReviveOutcomeFreshExpected
-		basePath := i.Path
+		basePath := i.GetPath()
 		if i.gitManager.HasWorktree() {
 			// ExistingWorktree sessions have a pre-created worktree; Setup() would tear it down.
 			if i.SessionType != domain.SessionTypeExistingWorktree {
@@ -1664,7 +1157,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			// i.pm().Start(startPath) would in any case fail: it validates startPath
 			// via a local os.Stat, and startPath here is a path on the remote host.
 			// Re-confirm the remote session is still up (idempotent) instead.
-			ensurer, ok := capabilityOf[RemoteSessionEnsurer](i.processManager)
+			ensurer, ok := proccontract.CapabilityOf[proccontract.RemoteSessionEnsurer](i.wiredManager())
 			if !ok {
 				setupErr = fmt.Errorf("remote execution target requires a tmux-backed process manager")
 				return setupErr
@@ -1674,8 +1167,8 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 				return setupErr
 			}
 		} else {
-			i.startVNCDisplay(context.Background())
-			i.allocateCDPPort()
+			i.Display().StartVNCDisplay(context.Background())
+			i.Display().AllocateCDPPort()
 			i.applyLaunchEnv()
 			if err := i.pm().Start(startPath); err != nil {
 				if i.gitManager.HasWorktree() {
@@ -1694,292 +1187,30 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	}
 
 	// Transition to Active — no stateMutex needed inside actor command.
-	if i.Status != domain.Active {
-		if err := transitionToLocked(actorState, context.Background(), domain.Active); err != nil {
-			setupErr = fmt.Errorf("failed to transition to Active: %w", err)
-			return setupErr
-		}
+	if err := ensureActiveLocked(actorState, context.Background()); err != nil {
+		setupErr = fmt.Errorf("failed to transition to Active: %w", err)
+		return setupErr
 	}
-	i.started.Store(true)
+	i.started().Store(true)
 	// buildSnapshot reads every mutable field; take i.mu here (even though this
 	// runs inside an actor command with no OTHER actor writers to worry about)
 	// because legacy setters (MarkViewed & co.) mutate fields directly under
-	// i.mu.Lock() from outside the actor — see runActor's doc comment in
+	// i.mu.Lock() from outside the actor — see record.Attach's doc comment in
 	// actor.go for the full explanation. claudeSessionMu nests outside i.mu
 	// around the LastReviveOutcome write too, matching SetHistoryInfo/
 	// ClearConversationState/TryExtractConversationUUID's lock order.
 	i.claudeSessionMu.Lock()
-	i.mu.Lock()
+	i.mu().Lock()
 	i.LastReviveOutcome = reviveOutcome
 	snap := BuildSnapshot(i)
-	i.mu.Unlock()
-	i.claudeSessionMu.Unlock()
-	i.snapshot.Store(snap)
-	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
-
-	i.startVNCServer(context.Background())
-	i.startCDP(context.Background())
-	log.ForSession(i.Title).Info("session started", "first_time_setup", firstTimeSetup)
-	log.Debug("skipping controller startup, will be started after wiring", "session", i.Title, "firstTimeSetup", firstTimeSetup)
-
-	return nil
-}
-
-// StartWithCleanup starts the instance and returns a cleanup function.
-// Usage: cleanup, err := instance.StartWithCleanup(firstTimeSetup); if err == nil { defer cleanup() }
-func (i *Instance) StartWithCleanup(firstTimeSetup bool) (tmux.CleanupFunc, error) {
-	cleanup := tmux.CleanupFunc(func() error {
-		return i.Destroy()
-	})
-	err := i.start(firstTimeSetup, true, &cleanup)
-	if err != nil {
-		return nil, err
-	}
-	return cleanup, nil
-}
-
-// start is the internal implementation for Start and StartWithCleanup.
-func (i *Instance) start(firstTimeSetup bool, setupCleanup bool, cleanup *tmux.CleanupFunc) error {
-	// Serialize concurrent start() calls for the same instance. A concurrent call
-	// (e.g. from onExit callback triggering a restart while another goroutine is
-	// already in start()) will block here until the first call finishes.
-	i.startMu.Lock()
-	defer i.startMu.Unlock()
-
-	log.Info("starting instance", "session", i.Title, "path", i.Path, "program", i.Program, "first_time_setup", firstTimeSetup)
-
-	if !firstTimeSetup {
-		if err := i.checkRestartStorm(); err != nil {
-			return err
-		}
-		i.trackRestartRate()
-	}
-
-	if i.Title == "" {
-		return fmt.Errorf("instance title cannot be empty")
-	}
-
-	// Captured before recoverConversationBeforeLaunch so the cold-restore decision
-	// below can distinguish "already had a UUID, no recovery needed" (ResumeLive)
-	// from "recovery just found one" (ResumeRecovered) — session-revive-uuid-loss AC3.
-	hadUUIDBeforeRecovery := i.HasClaudeSession()
-	i.recoverConversationBeforeLaunch(firstTimeSetup)
-
-	// Set in every branch below (ColdRestore, HotRestore, firstTimeSetup) so
-	// LastReviveOutcome never goes stale across a later cycle that doesn't
-	// enter the ColdRestore branch — session-revive-uuid-loss AC3. Written
-	// once, under lock, at this function's existing final buildSnapshot call.
-	var reviveOutcome domain.ReviveOutcome
-
-	// Wire the exit callback so control-mode %exit / PTY EOF fires our handler.
-	// ResetExitOnce is called first so repeated start() calls (restarts) allow
-	// the callback to fire again after the sync.Once was exhausted in the prior run.
-	// instanceOnExitCallback routes through the actor when available (Story 4.3c).
-	i.pm().ResetExitOnce()
-	i.pm().SetOnExitCallback(instanceOnExitCallback(i))
-
-	if firstTimeSetup {
-		if err := i.finishFirstTimeSetup(); err != nil {
-			return err
-		}
-	} else {
-		// No unbounded-duration setup (git worktree creation) happens between here
-		// and pm().Start() below for a restart/resume of an already-existing
-		// worktree, so it's safe to build the launch command now. See the
-		// firstTimeSetup branch below, where this call is deliberately deferred
-		// until after setupFirstTimeWorktree()/gitManager.Setup() complete.
-		i.initTmuxSession()
-	}
-
-	// Cleanup on error: kill session and invalidate the caller's cleanup handle.
-	var setupErr error
-	defer func() {
-		if setupErr != nil {
-			if cleanupErr := i.cleanupAfterFailedStart(firstTimeSetup); cleanupErr != nil {
-				setupErr = fmt.Errorf("%v (cleanup error: %v)", setupErr, cleanupErr)
-			}
-			if setupCleanup && cleanup != nil {
-				*cleanup = func() error { return nil }
-			}
-		}
-	}()
-
-	if !firstTimeSetup {
-		if !i.pm().IsAlive() {
-			// tmux session is dead (machine reboot, tmux kill-server, etc.)
-			startPath := i.resolveStartPath(i.GetEffectiveRootDir())
-			hasClaudeSession := i.HasClaudeSession()
-			if hasClaudeSession {
-				// Cold restore: we have a conversation UUID — relaunch with --resume.
-				// initTmuxSession() (called above) already built the program command
-				// with --resume via ClaudeCommandBuilder, so Start() uses it directly.
-				log.Info("cold restoring with --resume", "session", i.Title, "uuid", i.claudeSession.ConversationUUID, "path", startPath)
-			} else {
-				// Dead tmux, no UUID — start a fresh session without --resume.
-				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
-			}
-			i.claudeSessionMu.RLock()
-			everHadHistory := i.EverHadConversationHistory
-			i.claudeSessionMu.RUnlock()
-			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, everHadHistory)
-			// Phase 1: Allocate X display before creating the tmux session so DISPLAY
-			// can be injected via ExtraEnv at new-session time.
-			// context.Background() is safe here: the VNC manager creates its own internal
-			// cancellable context; goroutines are stopped via vncManager.Stop() in Destroy().
-			i.startVNCDisplay(context.Background())
-			// Allocate CDP port before creating the tmux session so CDP_PORT and the
-			// updated PATH (wrapper dir) can be injected via ExtraEnv at new-session time.
-			i.allocateCDPPort()
-			i.applyLaunchEnv()
-			if err := i.pm().Start(startPath); err != nil {
-				setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
-				return setupErr
-			}
-			// Attach PTY — same pattern as firstTimeSetup path (lines 867-870).
-			_ = i.pm().RestoreWithWorkDir(startPath)
-			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
-				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
-			}
-			// Clear the stored session ID so HistoryLinker re-detects the actual
-			// UUID from the running process's open files. The --resume flag was
-			// already embedded in the program command by initTmuxSession() above;
-			// Claude may resume the same session or create a new one if the old
-			// UUID is no longer valid. Either way, proc inspection is the source
-			// of truth.
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
-			// Re-detect immediately (see the identical comment in startLocked's cold
-			// restore path) instead of leaving these blank until some unrelated lazy
-			// caller triggers detection — otherwise a second crash before that happens
-			// loses conversation resumability entirely, even though the resumed
-			// process/jsonl file is right there to detect from right now.
-			i.TryExtractConversationUUID()
-		} else {
-			// Hot restore: tmux session is alive — attach to it. Never died, so
-			// nothing was ever at risk of loss.
-			reviveOutcome = domain.ReviveOutcomeResumeLive
-			// Phase 1 (display) runs here too so VNC is available for the browser tab.
-			// DISPLAY injection via ExtraEnv is not possible for an already-running
-			// session, but x11vnc still needs to start so the browser passthrough works.
-			// context.Background() is safe: VNC goroutines are cancelled via vncManager.Stop().
-			i.startVNCDisplay(context.Background())
-			// Allocate CDP port for hot-restore too. ExtraEnv injection is not possible
-			// for an already-running session, but we still allocate so the screencast
-			// goroutine can connect to Chrome if it is already running.
-			i.allocateCDPPort()
-			workDir := i.Path
-			if i.gitManager.HasWorktree() {
-				workDir = i.gitManager.GetWorktreePath()
-			}
-			log.Info("restoring existing tmux session", "session", i.Title, "path", workDir)
-			if err := i.pm().RestoreWithWorkDir(workDir); err != nil {
-				setupErr = fmt.Errorf("failed to restore existing session: %w", err)
-				return setupErr
-			}
-			log.Info("successfully restored tmux session", "session", i.Title)
-		}
-	} else {
-		// firstTimeSetup: a brand new instance can never have prior history to lose.
-		reviveOutcome = domain.ReviveOutcomeFreshExpected
-		// KNOWN GAP: this legacy path skips the worktree-resolution, collision, and
-		// spawn-reservation guards startLocked's firstTimeSetup branch runs. Currently
-		// inert in production — every StartWithCleanup caller is in a _test.go file
-		// (repo-wide grep) — but a future production caller would bypass isolation
-		// safety entirely. Track consolidation under Epic 7.
-		basePath := i.Path
-		if i.gitManager.HasWorktree() {
-			// ExistingWorktree sessions have a pre-created worktree; Setup() would tear it down.
-			if i.SessionType != domain.SessionTypeExistingWorktree {
-				log.Info("setting up git worktree", "session", i.Title)
-				if err := i.gitManager.Setup(); err != nil {
-					log.ForSession(i.Title).Error("failed to setup git worktree", "err", err)
-					setupErr = fmt.Errorf("failed to setup git worktree: %w", err)
-					return setupErr
-				}
-			}
-			basePath = i.gitManager.GetWorktreePath()
-		}
-		// Build the launch command (and, for large prompts, write the temp file
-		// promptArg() arms a cleanup timer on) only now that worktree setup — an
-		// unbounded-duration git operation — has completed. Building it earlier,
-		// before setupFirstTimeWorktree()/gitManager.Setup(), let the timer expire
-		// and delete the prompt file before pm().Start() below ever spawned the
-		// shell that reads it back via `$(cat ...)`.
-		i.initTmuxSession()
-		startPath := i.resolveStartPath(basePath)
-		// Phase 1: Allocate X display before creating the tmux session so DISPLAY
-		// can be injected via ExtraEnv at new-session time. This ensures the agent
-		// process inherits the correct DISPLAY from the start rather than relying on
-		// a post-hoc `tmux setenv` call that would miss the already-running process.
-		// context.Background() is safe: VNC goroutines are cancelled via vncManager.Stop().
-		i.startVNCDisplay(context.Background())
-		// Allocate CDP port before creating the tmux session so CDP_PORT and the
-		// updated PATH (wrapper dir) can be injected via ExtraEnv at new-session time.
-		i.allocateCDPPort()
-		i.applyLaunchEnv()
-		if err := i.pm().Start(startPath); err != nil {
-			if i.gitManager.HasWorktree() {
-				if cleanupErr := i.gitManager.Cleanup(); cleanupErr != nil {
-					err = fmt.Errorf("%v (cleanup error: %v)", err, cleanupErr)
-				}
-			}
-			setupErr = fmt.Errorf("failed to start new session: %w", err)
-			return setupErr
-		}
-		// Establish PTY connection after creating the tmux session.
-		// processManager.Start() creates the detached session but does not attach a PTY.
-		// RestoreWithWorkDir finds the existing session and attaches via attach-session,
-		// setting t.ptmx so StartController() can call GetPTYReader() successfully.
-		// Note: RestoreWithWorkDir always returns nil even on PTY failure; check GetPTY() to confirm.
-		_ = i.pm().RestoreWithWorkDir(startPath)
-		if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
-			logPTYUnavailableIfUnexpected("new session: pty attach failed after retries, controller and sendkeys unavailable", i.Title, ptyErr)
-		}
-	}
-
-	// claudeSessionMu nests outside i.mu around the LastReviveOutcome write too,
-	// matching SetHistoryInfo/ClearConversationState/TryExtractConversationUUID's
-	// lock order.
-	i.claudeSessionMu.Lock()
-	i.mu.Lock()
-	// Only transition if not already Active (e.g., recovery/restart after KillSession
-	// preserves the Active status).
-	if i.Status != domain.Active {
-		if err := i.transitionTo(context.Background(), domain.Active); err != nil {
-			i.mu.Unlock()
-			i.claudeSessionMu.Unlock()
-			setupErr = fmt.Errorf("failed to transition to Active: %w", err)
-			return setupErr
-		}
-	}
-	// started must be set while still holding mu so readers via Snapshot() observe
-	// a consistent Started+Status pair. started itself is atomic.Bool (BUG-025
-	// follow-up) so Started() stays race-free even for callers that don't go
-	// through Snapshot().
-	i.started.Store(true)
-	i.LastReviveOutcome = reviveOutcome
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(snap)
+	i.mu().Unlock()
 	i.claudeSessionMu.Unlock()
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
 
-	// Phase 2: Start x11vnc and window tracker now that the tmux session is live.
-	// Run unconditionally (not gated on firstTimeSetup) so hot-restores also get VNC.
-	// context.Background() is safe: VNC goroutines are cancelled via vncManager.Stop().
-	i.startVNCServer(context.Background())
-	// Phase 2b: Start CDP screencast goroutine now that the tmux session is live.
-	// context.Background() is safe: CDP goroutines are cancelled via cdpManager.Stop().
-	i.startCDP(context.Background())
+	i.Display().StartVNCServer(context.Background())
+	i.Display().StartCDP(context.Background())
 	log.ForSession(i.Title).Info("session started", "first_time_setup", firstTimeSetup)
-
-	// Controller startup is always deferred to the caller after wiring (SetStatusManager).
-	// For new sessions (firstTimeSetup=true), the caller (session_service.go async goroutine)
-	// calls SetStatusManager + StartController after Start() returns.
-	// For loaded sessions (firstTimeSetup=false), loadInstancesWithWiring does the same.
-	// Starting the controller inside Start() causes immediate PTY EIO because tmux
-	// attach-session hasn't fully initialized by the time the response stream reads.
 	log.Debug("skipping controller startup, will be started after wiring", "session", i.Title, "firstTimeSetup", firstTimeSetup)
 
 	return nil
@@ -1993,10 +1224,10 @@ func (i *Instance) cleanupAfterFailedStart(firstTimeSetup bool) error {
 	if firstTimeSetup {
 		return i.Kill()
 	}
-	i.stopVNC()
-	i.stopCDP()
+	i.Display().StopVNC()
+	i.Display().StopCDP()
 	// A session that ran before this attempt is released, not killed.
-	if r, ok := capabilityOf[AdoptedSessionReleaser](i.pm()); ok && r.ReleaseAdoptedSession() {
+	if r, ok := proccontract.CapabilityOf[proccontract.AdoptedSessionReleaser](i.pm()); ok && r.ReleaseAdoptedSession() {
 		return nil
 	}
 	// A hot attach only ever adopts a live process (tmux included, which has no
@@ -2032,7 +1263,7 @@ func (i *Instance) CheckWorktreeRemovable() error {
 	return nil
 }
 
-// destroyChainTimeout bounds Destroy()'s stopVNC/stopCDP/KillSession/
+// destroyChainTimeout bounds Destroy()'s StopVNC/StopCDP/KillSession/
 // CleanupWorktree chain so a hung subsystem (e.g. a wedged x11vnc/CDP
 // process, or a git worktree removal stuck on a locked index) can't block
 // Destroy() indefinitely. KillSession's own tmux subprocess is already
@@ -2055,6 +1286,86 @@ func (i *Instance) Destroy() error {
 	return i.destroy(false)
 }
 
+// ReopenAfterKill undoes Destroy's refusals (controller, pi status source, new shells) for a
+// record that was killed but kept, just before the user restarts or resumes it on purpose. It
+// returns a function that puts the refusals back, for the caller to run if the restart or
+// resume then fails. Nothing is reopened for an archived session (deliberately retired), one
+// marked deleted, or while a Destroy is still running; the returned function is then a no-op.
+func (i *Instance) ReopenAfterKill() (undo func()) {
+	reopened := i.Shells().ReopenIf(func() bool {
+		i.lifecycleMu.Lock()
+		defer i.lifecycleMu.Unlock()
+		if !i.destroyed.Load() || i.destroying || i.deleted || i.IsArchived() {
+			return false
+		}
+		i.destroyed.Store(false)
+		i.piSaves.reopen()
+		return true
+	})
+	if !reopened {
+		return func() {}
+	}
+	return func() {
+		// Probed before the locks (a tmux subprocess); a pane that comes up between the probe and
+		// the commit is left to the next Destroy, which stops everything anyway.
+		paneAlive := i.Terminal().TmuxAlive()
+		retired := i.Shells().CloseIf(func() bool {
+			i.lifecycleMu.Lock()
+			defer i.lifecycleMu.Unlock()
+			// Nothing to put back after a Destroy or delete that ran since, and a pane that came up
+			// before the failure is a usable session whose shells and pi status must keep working.
+			if i.destroyed.Load() || i.deleted || paneAlive {
+				return false
+			}
+			i.destroyed.Store(true)
+			i.piSaves.closeAndWait(0)
+			return true
+		})
+		if retired {
+			i.Shells().StopAll(context.Background()) // shells a skipped earlier StopAll left running
+		}
+	}
+}
+
+// MarkDeleted marks the record as being deleted, for the caller about to Destroy it and then
+// remove its row. Unlike a kill that keeps the record, nothing may reopen or revive it
+// afterwards: a stale revival between Destroy and the row delete would leave a live session that
+// nothing destroys again. The lifecycle (live, destroyed, reopened or deleted) changes only under
+// lifecycleMu, and the shells' side of it under spawnMu (see Shells.ReopenIf).
+func (i *Instance) MarkDeleted() {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	i.deleted = true
+}
+
+// ClearDeleted undoes MarkDeleted when the delete failed and the row stays.
+func (i *Instance) ClearDeleted() {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	i.deleted = false
+}
+
+// IsDeleted reports whether the record is being deleted; revival paths check it where they check
+// IsArchived.
+func (i *Instance) IsDeleted() bool {
+	i.lifecycleMu.Lock()
+	defer i.lifecycleMu.Unlock()
+	return i.deleted
+}
+
+// ErrSessionDeleted is returned by a revival of a record that is being deleted.
+var ErrSessionDeleted = errors.New("session is being deleted")
+
+// reopenForRevival is ReopenAfterKill for the revival entry points (RecoverFromStopped, the
+// resume paths, Restart, RetryNow): a record Kill kept must not come back refusing its controller,
+// pi status source and shells. An archived or deleted record stays refused. There is no undo: a
+// revival that then fails leaves the record not started, where the open flags change nothing.
+// The health checker and the MCP stop hydration start sessions without it: the first only
+// recovers a pane that is still alive, the second is followed by Destroy.
+func (i *Instance) reopenForRevival() {
+	_ = i.ReopenAfterKill()
+}
+
 // ForceDestroy is Destroy that removes the worktree even if it holds uncommitted changes.
 // Only an explicit user request to discard the session's work should reach it.
 func (i *Instance) ForceDestroy() error {
@@ -2065,21 +1376,29 @@ func (i *Instance) destroy(force bool) error {
 	// Set first, before anything else: a leftover SessionDriver goroutine
 	// (session_driver.go) polls this every driverPollInterval and exits on
 	// seeing it, rather than continuing until its own 25-minute deadline.
+	i.lifecycleMu.Lock()
 	i.destroyed.Store(true)
+	i.destroying = true
+	i.lifecycleMu.Unlock()
+	defer func() {
+		i.lifecycleMu.Lock()
+		i.destroying = false
+		i.lifecycleMu.Unlock()
+	}()
 
 	// Evict this session's entry from PiExtensionHealthTracker (pi-support
 	// Epic 4.2 MAJOR 1 fix) so the tracker's map doesn't grow unboundedly for
 	// the life of the process. Gated on IsPi to avoid a no-op resolver call on
 	// every single non-pi session's destroy; nil-checked since not every
 	// deployment wires SetPiExtensionHealthForgetter (e.g. tests).
-	if IsPi(i.Program) {
-		if forgetter := getPiExtensionHealthForgetter(); forgetter != nil {
+	if programkind.IsPi(i.Program) {
+		if forgetter := pisession.PiExtensionHealthForgetter(); forgetter != nil {
 			forgetter(i.GetStableID())
 		}
 	}
 
 	defer i.FireLifecycleEvent(domain.EventStopped, "operator-destroy")
-	defer i.cleanupPromptFile()
+	defer i.launchState.CleanupPromptFile()
 
 	// Stop any running (or not-yet-started) SessionDriver goroutine and mark
 	// this instance destroyed *before* checking i.started: CreateSession's
@@ -2087,21 +1406,23 @@ func (i *Instance) destroy(force bool) error {
 	// instance.Start(true) and StartSessionDriver after this Destroy() call
 	// begins (the instance is discoverable via FindLiveInstance well before
 	// that goroutine finishes — see server/services/session_service.go's
-	// CreateSession trackCleanup goroutine). Calling StopSessionDriver here
+	// CreateSession trackCleanup goroutine). Calling Driver().Stop here
 	// unconditionally — even while started is still false — sets
-	// driverDestroyed so a StartSessionDriver call arriving later for this
+	// the destroyed mark so a StartSessionDriver call arriving later for this
 	// instance refuses to start a driver goroutine that nothing would ever
 	// be able to stop, so it cannot keep polling Preview() (and thus
 	// re-resolving config via the tmux exec gate) after Destroy() returns.
-	StopSessionDriver(i)
+	i.Driver().Stop()
 
-	if !i.started.Load() {
-		// If instance was never started, just return success
+	// Stop the controller first, started or not: a status source can outlive a start.
+	i.StopController()
+	i.joinPiSaves()
+
+	if !i.started().Load() {
+		// If instance was never started, only shells can be left to stop
+		i.StopShells()
 		return nil
 	}
-
-	// Stop the controller first
-	i.StopController()
 
 	done := make(chan error, 1)
 	go func() {
@@ -2115,7 +1436,7 @@ func (i *Instance) destroy(force bool) error {
 	}
 }
 
-// destroyChain runs the actual stopVNC/stopCDP/KillSession/CleanupWorktree
+// destroyChain runs the actual StopVNC/StopCDP/KillSession/CleanupWorktree
 // teardown sequence. Split out of Destroy() so it can be bounded by
 // destroyChainTimeout without losing track of the goroutine it runs in.
 func (i *Instance) destroyChain(force bool) error {
@@ -2123,9 +1444,9 @@ func (i *Instance) destroyChain(force bool) error {
 	// doc comment. No-op for local sessions (always nil there).
 	i.stopRemoteApprovalRelay()
 	// Stop VNC before killing tmux (x11vnc must stop before Xvfb).
-	i.stopVNC()
+	i.Display().StopVNC()
 	// Stop CDP screencast goroutines and clean up wrapper scripts.
-	i.stopCDP()
+	i.Display().StopCDP()
 
 	var errs []error
 
@@ -2139,7 +1460,7 @@ func (i *Instance) destroyChain(force bool) error {
 	// directory, so sessionSummaryListener's synchronous i.GetDiffStats() read
 	// (dispatched off the EventStopped fire below) never sees an empty/errored
 	// diff due to the teardown race — see ADR-002. Best-effort: error
-	// intentionally discarded, matching computeDirDiffStats's existing
+	// intentionally discarded, matching gitwt's computeDirDiffStats (session/gitwt/diffstats.go) existing
 	// "returns nil on any error" convention. Skipped entirely when no listener
 	// is registered — see instanceOnExitCallback's matching guard.
 	if i.hasLifecycleListeners() {
@@ -2154,6 +1475,9 @@ func (i *Instance) destroyChain(force bool) error {
 			return errors.Join(i.combineErrors(errs), err)
 		}
 	}
+	// Shells run in sibling tmux sessions that may sit in the worktree removed here. They stop
+	// after the agent's kill and the dirty check, so a kept record keeps its shells.
+	i.StopShells()
 	if err := i.CleanupWorktree(); err != nil {
 		errs = append(errs, err)
 	}
@@ -2224,10 +1548,10 @@ func pauseLocked(s *instanceState) error {
 	if !i.Permissions.CanPause {
 		return ErrPauseNotPermitted
 	}
-	if i.Status == domain.Paused {
+	if i.liveStatus() == domain.Paused {
 		return fmt.Errorf("instance is already paused")
 	}
-	if !i.started.Load() {
+	if !i.started().Load() {
 		// Never actually started (e.g. an async CreateSession failure before
 		// Start() completed). There's no real tmux session or git worktree to
 		// tear down, so just perform the state transition — transitionToLocked
@@ -2236,7 +1560,7 @@ func pauseLocked(s *instanceState) error {
 		if err := transitionToLocked(s, context.Background(), domain.Paused); err != nil {
 			return fmt.Errorf("failed to transition to Paused: %w", err)
 		}
-		i.started.Store(true)
+		i.started().Store(true)
 		return nil
 	}
 
@@ -2313,6 +1637,9 @@ func (i *Instance) Resume() error {
 	if !i.Permissions.CanResume {
 		return ErrResumeNotPermitted
 	}
+	if i.IsDeleted() {
+		return ErrSessionDeleted // a paused record on its way out gets no pane
+	}
 	// Status is actor-managed; use Snapshot() to avoid racing with concurrent actor writes.
 	if i.Snapshot().Status != domain.Paused {
 		return fmt.Errorf("can only resume paused instances")
@@ -2348,6 +1675,9 @@ func (i *Instance) Resume() error {
 		// Continue with resume - Claude session attachment is not critical for basic functionality
 	}
 
+	// Resume starts a pane without going through initTmuxSession, in worktreePath.
+	i.markLaunchDirTrusted(worktreePath)
+
 	// Check if tmux session still exists from pause, otherwise create new one
 	if i.pm().IsAlive() {
 		// Session exists, just restore PTY connection to it (retains stdout from before pause)
@@ -2371,12 +1701,9 @@ func (i *Instance) Resume() error {
 		// Tmux session is dead (killed on pause to free memory).
 		// Rebuild the TmuxSession object with the current Claude UUID so the program
 		// is launched with the correct --resume flag, then start a fresh tmux session.
-		var claudeSessionID string
-		if i.claudeSession != nil {
-			claudeSessionID = i.claudeSession.ConversationUUID
-		}
+		claudeSessionID := i.GetConversationUUID()
 		command := i.launchCommand(claudeSessionID)
-		i.LaunchCommand = command.ShellString()
+		i.recordLaunchCommand(command.ShellString())
 		i.wireTmuxSession(command)
 		if claudeSessionID != "" {
 			log.Info("resume: reinitializing session with --resume", "session", i.Title, "uuid", claudeSessionID)
@@ -2395,13 +1722,13 @@ func (i *Instance) Resume() error {
 		i.attachPTYAfterStart(worktreePath)
 	}
 
-	i.mu.Lock()
+	i.mu().Lock()
 	if err := i.transitionTo(context.Background(), domain.Active); err != nil {
-		i.mu.Unlock()
+		i.mu().Unlock()
 		return fmt.Errorf("failed to transition to Active on resume: %w", err)
 	}
-	i.mu.Unlock()
-	i.started.Store(true)
+	i.mu().Unlock()
+	i.started().Store(true)
 	i.gitManager.InvalidateDirtyCache()
 	log.ForSession(i.Title).Info("session resumed")
 
@@ -2449,14 +1776,14 @@ func stopByUserLocked(s *instanceState, force bool) error {
 	if !i.Permissions.CanPause {
 		return ErrPauseNotPermitted
 	}
-	if i.Status == domain.Stopped {
+	if i.liveStatus() == domain.Stopped {
 		return fmt.Errorf("instance is already stopped")
 	}
 	// Validate the transition before any destructive side effect (kill tmux, remove
 	// worktree) — canTransitionLocked is side-effect-free, so a rejected call leaves
 	// the tmux session and worktree untouched.
-	if !canTransitionLocked(s, domain.Stopped) {
-		return domain.ErrInvalidTransition{From: i.Status, To: domain.Stopped}
+	if from, ok := canTransitionLocked(s, domain.Stopped); !ok {
+		return domain.ErrInvalidTransition{From: from, To: domain.Stopped}
 	}
 
 	// Fail closed before any side effect — see pauseLocked.
@@ -2529,10 +1856,8 @@ func (i *Instance) resolveRestartWorktreePath(waspaused bool, claudeSessionID *s
 				return "", fmt.Errorf("failed to recreate worktree for paused session: %w", err)
 			}
 			*claudeSessionID = ""
-			if i.claudeSession != nil {
-				i.claudeSession.ConversationUUID = ""
-				i.HistoryFilePath = ""
-			}
+			i.forgetResumeConversation()
+			i.piState.Forget() // pi's history is keyed to the old worktree too
 		}
 		worktreePath = i.gitManager.GetWorktreePath()
 	} else if i.SessionType == domain.SessionTypeExistingWorktree && i.ExistingWorktree != "" {
@@ -2558,13 +1883,16 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	if err := validateBackendOverride(backendOverride); err != nil {
 		return err
 	}
+	if i.IsDeleted() {
+		return ErrSessionDeleted
+	}
 
 	// A PermanentlyFailed/Failed session that never started this process (boot Start
 	// rejected the transition) is still an explicit-user restart target; reset it the
 	// way RetryNow does. Stopped (deliberate) and Active/Paused with started=false
 	// stay rejected.
 	recovered := false
-	if !i.started.Load() {
+	if !i.started().Load() {
 		prev := i.GetLifecycleStatus()
 		if prev != domain.PermanentlyFailed && prev != domain.Failed {
 			return ErrCannotRestart
@@ -2581,9 +1909,10 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		}
 	}
 
+	i.reopenForRevival() // after the guard above: a rejected restart reopens nothing
 	migrating := backendOverride != "" && backendOverride != i.Backend
 	if migrating {
-		if old, ok := capabilityOf[DaemonReadiness](i.pm()); ok && i.tymuxSessionID() != "" {
+		if old, ok := proccontract.CapabilityOf[proccontract.DaemonReadiness](i.pm()); ok && i.tymuxSessionID() != "" {
 			// Confirm the old daemon is reachable before Close tears down its stream or ownership.
 			if err := old.EnsureDaemonReady(); err != nil {
 				return fmt.Errorf("cannot migrate until the old tymux daemon can confirm session termination; retry after daemon recovery: %w", err)
@@ -2591,7 +1920,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		}
 	}
 
-	waspaused := i.Status == domain.Paused
+	waspaused := i.liveStatus() == domain.Paused
 
 	// Capture terminal output if requested
 	var savedOutput string
@@ -2605,10 +1934,7 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	}
 
 	// Capture Claude session ID if available for resuming
-	var claudeSessionID string
-	if i.claudeSession != nil && i.claudeSession.ConversationUUID != "" {
-		claudeSessionID = i.claudeSession.ConversationUUID
-	}
+	claudeSessionID := i.GetConversationUUID()
 
 	// Stop the controller
 	i.StopController()
@@ -2624,31 +1950,12 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		return err
 	}
 
-	// Suppress pi's --session resume injection (buildLaunchCommand reads
-	// i.piSession directly for piProgram, unlike claude's explicit
-	// claudeSessionID param) unless both IsPi(i.Program) and the pi-support
-	// feature flag are true — mirroring the claudeSessionID capture above's
-	// gating intent. The field itself is restored afterward rather than
-	// cleared outright, so a stale piSession isn't lost if the flag is later
-	// re-enabled.
-	//
-	// Guarded by piSessionMu (not i.mu), mirroring claudeSessionMu's usage:
-	// this used to rely on Stop() always having joined SetPiSessionID's only
-	// writer goroutine before Restart reached this code, an argument Bug 2
-	// broke (a disabled flag could skip stopPiStatusSource entirely, leaving
-	// that goroutine alive). The lock makes this safe structurally instead.
-	i.piSessionMu.Lock()
-	restorePiSession := i.piSession
-	if !IsPi(i.Program) || !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) {
-		i.piSession = nil
-	}
-	i.piSessionMu.Unlock()
 	command := i.launchCommand(claudeSessionID)
-	i.piSessionMu.Lock()
-	i.piSession = restorePiSession
-	i.piSessionMu.Unlock()
 
-	i.LaunchCommand = command.ShellString()
+	i.recordLaunchCommand(command.ShellString())
+
+	// Restart relaunches without going through initTmuxSession, in the resolved directory.
+	i.markLaunchDirTrusted(worktreePath)
 
 	if err := i.updateProcessManagerForRestart(migrating, backendOverride, command); err != nil {
 		return err
@@ -2676,6 +1983,11 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 		}
 	}
 
+	// The new process is live; a controller refuses to start for an unstarted instance.
+	if recovered {
+		i.started().Store(true)
+	}
+
 	// Restart the controller
 	if err := i.StartController(); err != nil {
 		log.Warn("failed to restart controller", "session", i.Title, "err", err)
@@ -2684,17 +1996,17 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 
 	// For paused sessions, transition to Active now that the new tmux session is live.
 	// For already-active sessions, preserve the existing status.
-	i.mu.Lock()
+	i.mu().Lock()
 	if waspaused || recovered {
 		if err := i.transitionTo(context.Background(), domain.Active); err != nil {
 			log.Warn("restart: failed to transition to active", "session", i.Title, "err", err)
 			i.setStatus(domain.Active)
 		}
-		i.started.Store(true)
+		i.started().Store(true)
 	}
 	i.UpdatedAt = time.Now()
-	i.snapshot.Store(BuildSnapshot(i))
-	i.mu.Unlock()
+	i.snapshot().Store(BuildSnapshot(i))
+	i.mu().Unlock()
 
 	log.Info("successfully restarted session", "session", i.Title)
 	return nil
@@ -2703,13 +2015,13 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 // restoreTerminalStatus undoes RecoverFromStopped after a failed restart so the
 // session stays a restart/retry candidate instead of stranding in Creating.
 func (i *Instance) restoreTerminalStatus(prev domain.Status) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.Status != domain.Creating || i.started.Load() {
+	i.mu().Lock()
+	defer i.mu().Unlock()
+	if i.Status != domain.Creating || i.started().Load() {
 		return // a concurrent restart/retry already moved it on; don't clobber
 	}
 	i.loadStatus(prev)
-	i.snapshot.Store(BuildSnapshot(i))
+	i.snapshot().Store(BuildSnapshot(i))
 }
 
 // RecreateWorktreeIfMissing re-creates the session's worktree when its directory

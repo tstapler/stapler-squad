@@ -20,6 +20,7 @@ go_library(
         "//session",
         "//session/domain",
         "//session/instance",
+        "//session/repopath",
         "//session/stagecfg",
         "//tools/bzl/ent",
         "//tools/bzl/ent:session",

@@ -5,8 +5,31 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/ent/session"
 )
+
+// UpdatePiSession sets the pi session columns of the session with this UUID. It is keyed by
+// UUID and updates an existing row only: a save that races a rename (the row's title is still
+// the old one) or a delete finds nothing to change, instead of creating a duplicate or
+// resurrecting the row, as the full save's create fallback would. Like the full save it never
+// clears: data without an ID is ignored.
+func (i *Instances) UpdatePiSession(ctx context.Context, sessionUUID string, data domain.PiSessionData) error {
+	if sessionUUID == "" || data.SessionID == "" {
+		return nil
+	}
+	update := i.client.Session.Update().
+		Where(session.UUID(sessionUUID)).
+		SetPiSessionID(data.SessionID).
+		SetUpdatedAt(time.Now())
+	if !data.LastAttached.IsZero() {
+		update.SetPiLastAttached(data.LastAttached)
+	}
+	if _, err := update.Save(ctx); err != nil {
+		return fmt.Errorf("failed to update pi session: %w", err)
+	}
+	return nil
+}
 
 // UpdateGitHubPRNumber persists a discovered PR number for a session.
 // Called by PRStatusPoller when it auto-discovers a PR for a branch-based session.
@@ -225,6 +248,16 @@ func (i *Instances) UpdateLastViewed(ctx context.Context, title string, t time.T
 // Note is set whenever non-nil (including ""), since an empty note is a meaningful cleared
 // state, not "unset" — same asymmetry as Update's unconditional SetNote(data.Note).
 func (i *Instances) UpdateSessionMetadata(ctx context.Context, currentTitle string, newTitle, category, note, workingDir *string) error {
+	if newTitle != nil && *newTitle != "" && *newTitle != currentTitle {
+		// The running tmux session keeps the name it was created with.
+		if err := i.client.Session.Update().
+			Where(session.Title(currentTitle), session.Or(session.TmuxTitleIsNil(), session.TmuxTitle(""))).
+			SetTmuxTitle(currentTitle).
+			Exec(ctx); err != nil {
+			return fmt.Errorf("failed to pin tmux title: %w", err)
+		}
+	}
+
 	update := i.client.Session.Update().
 		Where(session.Title(currentTitle)).
 		SetUpdatedAt(time.Now())

@@ -6,6 +6,7 @@ import (
 
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	mcpserver "github.com/mark3labs/mcp-go/server"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // diagnoseCallerCheck resolves whether a caller session UUID is a dispatched
@@ -23,7 +24,7 @@ const diagnoseRestrictedRemediation = declineToDiagnoseRemediation
 
 // denyIfDiagnoseCaller is the real, server-side enforcement behind AllowedTools'
 // best-effort client-side restriction on a dispatched Diagnose & Nudge
-// session (see server/services/session_service.go's diagnosticSessionAllowedTools
+// session (see server/services/sessioncreate/spawn.go's DiagnosticSessionAllowedTools
 // doc comment for why AllowedTools alone isn't sufficient). It rejects
 // toolName for any caller positively identified as a diagnose-role session —
 // diagnose_nudge_session is that role's one legitimate write path and is
@@ -39,14 +40,14 @@ func denyIfDiagnoseCaller(ctx context.Context, check diagnoseCallerCheck, toolNa
 	if check == nil {
 		return nil
 	}
-	callerUUID, ok := sessionUUIDFromContext(ctx)
+	callerUUID, ok := mcpkit.SessionUUIDFromContext(ctx)
 	if !ok {
 		return nil
 	}
 	if !check(ctx, callerUUID) {
 		return nil
 	}
-	return errResult(ErrPermissionDenied,
+	return mcpkit.ErrResult(mcpkit.ErrPermissionDenied,
 		fmt.Sprintf("%s is not available to a Diagnose & Nudge session", toolName),
 		diagnoseRestrictedRemediation)
 }

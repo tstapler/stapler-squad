@@ -4,6 +4,8 @@ package ignorewalk
 
 import (
 	"bufio"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/go-git/go-billy/v5"
@@ -24,16 +26,22 @@ const (
 // stops the walk and every node_modules directory is listed. Here the check uses
 // every pattern collected so far, as git itself does.
 func ReadPatterns(fs billy.Filesystem) ([]gitignore.Pattern, error) {
-	ps := readFile(fs, nil, infoExclude)
+	var ps []gitignore.Pattern
+	// git follows a linked info/exclude, hence Stat here.
+	if fi, err := fs.Stat(infoExclude); err == nil && fi.Mode().IsRegular() {
+		ps = readFile(fs, nil, infoExclude)
+	}
 	return walk(fs, nil, ps)
 }
 
 func walk(fs billy.Filesystem, dir []string, ps []gitignore.Pattern) ([]gitignore.Pattern, error) {
-	ps = append(ps, readFile(fs, dir, ignoreFile)...)
-
 	infos, err := fs.ReadDir(fs.Join(dir...))
 	if err != nil {
 		return ps, err
+	}
+	// As git does, read .gitignore only when the entry itself is a regular file.
+	if slices.ContainsFunc(infos, func(fi os.FileInfo) bool { return fi.Name() == ignoreFile && fi.Mode().IsRegular() }) {
+		ps = append(ps, readFile(fs, dir, ignoreFile)...)
 	}
 	for _, fi := range infos {
 		if !fi.IsDir() || fi.Name() == gitDir {

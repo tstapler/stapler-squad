@@ -108,6 +108,32 @@ func TestWorkspaceModeEnabled_ExactStringMatch(t *testing.T) {
 	}
 }
 
+func TestIsTestMode_ShouldOnlyMatchTheGoTestBinary(t *testing.T) {
+	saved := os.Args
+	t.Cleanup(func() { os.Args = saved })
+	t.Setenv("TEST_TMPDIR", "")
+	t.Setenv("TEST_SRCDIR", "")
+
+	cases := []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"/tmp/go-build1/b001/config.test", "-test.v"}, true},
+		{[]string{"/tmp/x/config.test"}, true},
+		{[]string{`C:\x\config.test.exe`}, true},
+		{[]string{"/usr/bin/stapler-squad", "-test.timeout=10m"}, true},
+		{[]string{"/usr/bin/stapler-squad", "serve", "--profile", "--bench-mode"}, false},
+		{[]string{"/usr/bin/stapler-squad", "--dir", "/srv/app.testing/data"}, false},
+		{[]string{"/usr/bin/stapler-squad", "--name", "my.test-session"}, false},
+	}
+	for _, tc := range cases {
+		os.Args = tc.args
+		if got := IsTestMode(); got != tc.want {
+			t.Errorf("IsTestMode() with argv %q = %v, want %v", tc.args, got, tc.want)
+		}
+	}
+}
+
 func TestIsTestMode_ShouldDetectBazelTest_WhenArgvHasNoDotTest(t *testing.T) {
 	saved := os.Args
 	t.Cleanup(func() { os.Args = saved })
@@ -122,5 +148,33 @@ func TestIsTestMode_ShouldDetectBazelTest_WhenArgvHasNoDotTest(t *testing.T) {
 	t.Setenv("TEST_SRCDIR", "/tmp/y")
 	if !IsTestMode() {
 		t.Fatal("IsTestMode() = false under Bazel's TEST_TMPDIR/TEST_SRCDIR")
+	}
+}
+
+// A preference is judged by where it really leads, so a link swapped in under the
+// state directory after a switch does not redirect the next boot.
+func TestPreferredWorkspaceDir_ShouldRefuseALinkLeadingOutOfTheStateDir(t *testing.T) {
+	baseDir := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(baseDir, "workspaces-link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PreferredWorkspaceFile(baseDir), []byte(link), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := PreferredWorkspaceDir(baseDir); ok {
+		t.Errorf("PreferredWorkspaceDir = %q, want it refused", got)
+	}
+
+	inside := filepath.Join(baseDir, "ws")
+	if err := os.Mkdir(inside, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(PreferredWorkspaceFile(baseDir), []byte(inside), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := PreferredWorkspaceDir(baseDir); !ok || got != inside {
+		t.Errorf("PreferredWorkspaceDir = %q, %v; want %q", got, ok, inside)
 	}
 }

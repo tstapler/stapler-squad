@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/config"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -100,12 +102,12 @@ type toolRig struct {
 	storage  *session.Storage
 	backend  *fakeWakeBackend
 	owners   fakeOwnerLookup
-	svc      *services.GuidanceRequestService
+	svc      *guidance.GuidanceRequestService
 	metrics  *wakes.Metrics
 	server   *mcpserver.MCPServer
 	cfg      *config.Config
 	deps     *WakeToolDeps
-	roles    map[string]callerRole
+	roles    map[string]mcpkit.CallerRole
 	mu       sync.Mutex
 	answered []string
 }
@@ -114,34 +116,34 @@ func newToolRig(t *testing.T) *toolRig { return newToolRigWithGuidance(t, nil) }
 
 // newToolRigWithGuidance builds the rig with the peer-help and owner-action handlers reading
 // the GuidanceStore that wrap returns for the real storage (nil wrap: the real storage).
-func newToolRigWithGuidance(t *testing.T, wrap func(*session.Storage) GuidanceStore) *toolRig {
+func newToolRigWithGuidance(t *testing.T, wrap func(*session.Storage) mcpkit.GuidanceStore) *toolRig {
 	t.Helper()
 	repo := session.NewTestEntRepository(t)
 	storage, err := session.NewStorageWithRepository(repo)
 	require.NoError(t, err)
 	r := &toolRig{
 		t: t, storage: storage, backend: newFakeWakeBackend(), metrics: wakes.NewMetrics(),
-		owners: fakeOwnerLookup{facts: map[string]wakes.OwnerFacts{}}, roles: map[string]callerRole{},
+		owners: fakeOwnerLookup{facts: map[string]wakes.OwnerFacts{}}, roles: map[string]mcpkit.CallerRole{},
 		cfg: &config.Config{FeatureFlags: map[string]bool{config.WakeTriggersFlag: true}},
 	}
-	r.svc = services.NewGuidanceRequestService(storage, nil, nil)
+	r.svc = guidance.NewGuidanceRequestService(storage, nil, nil)
 	r.svc.SetAnswerListener(func(_ context.Context, id string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.answered = append(r.answered, id)
 	})
 	r.deps = &WakeToolDeps{Backend: r.backend, Owners: r.owners, Answerer: r.svc}
-	gate := &callerIdentityGate{metrics: r.metrics, roleOf: func(_ context.Context, id string) callerRole {
+	gate := &mcpkit.CallerIdentityGate{Metrics: r.metrics, RoleOf: func(_ context.Context, id string) mcpkit.CallerRole {
 		if role, ok := r.roles[id]; ok {
 			return role
 		}
-		return roleWork
+		return mcpkit.RoleWork
 	}}
 	flags := wakeFlags{cfg: func() *config.Config { return r.cfg }}
 	deps := func() *WakeToolDeps { return r.deps }
 	r.server = mcpserver.NewMCPServer("test", "0.0.0")
 	registerWakeTools(r.server, &wakeHandlers{gate: gate, flags: flags, deps: deps, now: func() time.Time { return wakeToolsNow }})
-	var gs GuidanceStore = storage
+	var gs mcpkit.GuidanceStore = storage
 	if wrap != nil {
 		gs = wrap(storage)
 	}
@@ -159,26 +161,14 @@ func (r *toolRig) answeredIDs() []string {
 
 // as is the context of a request whose proof verified for id.
 func as(id string) context.Context {
-	return WithVerifiedSessionUUID(WithSessionUUID(context.Background(), id), id)
+	return mcpkit.WithVerifiedSessionUUID(mcpkit.WithSessionUUID(context.Background(), id), id)
 }
 
 func (r *toolRig) call(ctx context.Context, tool string, args map[string]any) map[string]any {
 	r.t.Helper()
 	registered := r.server.GetTool(tool)
 	require.NotNil(r.t, registered, "tool %s must be registered", tool)
-	res, err := registered.Handler(ctx, makeToolReq(args))
+	res, err := registered.Handler(ctx, mcptest.MakeToolReq(args))
 	require.NoError(r.t, err)
-	return parseResult(r.t, res)
-}
-
-func resultCode(m map[string]any) string {
-	e, _ := m["error"].(map[string]any)
-	code, _ := e["code"].(string)
-	return code
-}
-
-func resultErrField(m map[string]any, key string) string {
-	e, _ := m["error"].(map[string]any)
-	v, _ := e[key].(string)
-	return v
+	return mcptest.ParseResult(r.t, res)
 }

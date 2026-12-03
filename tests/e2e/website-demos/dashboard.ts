@@ -18,15 +18,31 @@ export async function groupBy(page: Page, value: 'tag' | 'branch'): Promise<void
   await page.locator(GROUP_BY).selectOption(value);
 }
 
-/** On a phone the window shows one pane at a time; the session list is the "Sessions" pane tab. */
-export const SESSIONS_PANE_TAB = 'role=tab[name="Sessions"]';
+/** On a phone the window shows one pane at a time; panes are picked from the "Switch pane" sheet. */
+export const PANE_SWITCHER = 'role=button[name=/^Switch pane/]';
+
+export async function showPane(page: Page, title: string): Promise<void> {
+  await page.locator(PANE_SWITCHER).tap();
+  // An option's name also carries branch and program, so match on the title it contains.
+  await page.getByRole('dialog', { name: 'Switch pane' }).getByRole('option').filter({ hasText: title }).first().tap();
+}
 
 export async function showSessionList(page: Page): Promise<void> {
-  await page.locator(SESSIONS_PANE_TAB).tap();
+  await showPane(page, 'Sessions');
   await page.locator(ROW).first().waitFor();
 }
 
-/** The terminal tab paints "Initializing..." until its stream connects; capture only the live view. */
+/** The terminal tab shows a loading overlay until its stream connects and paints; capture only the live view. */
 export async function terminalConnected(page: Page): Promise<void> {
   await page.getByText('Connected', { exact: true }).first().waitFor({ timeout: 30_000 });
+  await page
+    .getByText(/^(Initializing terminal|Starting session|Loading terminal content)\.\.\.$/)
+    .first()
+    .waitFor({ state: 'hidden', timeout: 30_000 });
+  // "Connected" can show for an instant before a drop; capture only a view that is still connected and clear of failure text.
+  await page
+    .getByText(/Reconnecting \(attempt|Terminal unavailable|^Disconnected$/)
+    .first()
+    .waitFor({ state: 'hidden', timeout: 10_000 });
+  await page.getByText('Connected', { exact: true }).first().waitFor({ timeout: 10_000 });
 }

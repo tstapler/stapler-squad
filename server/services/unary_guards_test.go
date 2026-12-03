@@ -10,9 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // Story 5.2 unary guards: a hidden (background) session is read-only for the UI
@@ -30,27 +33,26 @@ func TestWriteToSession_ShouldReturnFailedPreconditionWhenHiddenAndSucceedWhenVi
 	e := newSteerEnv(t)
 	hidden := e.addSession("wts-hidden", true, "")
 	visible := e.addSession("wts-visible", false, "")
-	ts := newLeaseTerminalService(t, hidden.inst)
-	ts.poller.SetInstances([]*instance.Instance{hidden.inst, visible.inst})
+	ts := newLeaseTerminalService(t, hidden.inst, visible.inst)
 	ts.SetGuardsFlag(e.fix.svc.guards)
 
 	_, err := ts.WriteToSession(context.Background(), writeToSessionReq("wts-hidden"))
 	requireReadOnlyRefusal(t, err, "hidden")
 	assert.Empty(t, hidden.pm.writes())
-	instance.AssertLeaseFree(t, hidden.inst)
+	writelease.AssertLeaseFree(t, hidden.inst)
 
 	_, err = ts.WriteToSession(context.Background(), writeToSessionReq("wts-visible"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"ls", instance.EnterKeySequence}, visible.pm.writes())
+	assert.Equal(t, []string{"ls", writelease.EnterKeySequence}, visible.pm.writes())
 }
 
 // T-RO-13
 func TestRestartSessionAndShell_ShouldReturnFailedPrecondition_WhenHiddenAndInternalCallersUnaffected(t *testing.T) {
 	fix := setupShellsFixture(t)
-	hidden := &instance.Instance{
+	hidden := instance.NewWithData(fields.Data{
 		Title: "restart-hidden", Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		Hidden: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(hidden))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
@@ -86,14 +88,14 @@ func TestSwitchWorkspace_ShouldReturnFailedPreconditionWithZeroWritesZeroCheckpo
 	for name, st := range types {
 		// A pre-existing in-flight entry would answer Unavailable if the guard ran
 		// after the in-flight store; the guard must come first.
-		e.fix.svc.workspaceSvc.inFlightSwitches.Store("switch-hidden", true)
+		e.fix.svc.workspaceSvc.InFlightSwitchesForTest().Store("switch-hidden", true)
 		_, err := e.fix.svc.SwitchWorkspace(context.Background(), connect.NewRequest(&sessionv1.SwitchWorkspaceRequest{
 			Id: "switch-hidden", Target: "/elsewhere", SwitchType: st,
 		}))
 		requireReadOnlyRefusal(t, err, name)
-		_, stillThere := e.fix.svc.workspaceSvc.inFlightSwitches.Load("switch-hidden")
+		_, stillThere := e.fix.svc.workspaceSvc.InFlightSwitchesForTest().Load("switch-hidden")
 		assert.True(t, stillThere, "%s: the guard must not touch the in-flight map", name)
-		e.fix.svc.workspaceSvc.inFlightSwitches.Delete("switch-hidden")
+		e.fix.svc.workspaceSvc.InFlightSwitchesForTest().Delete("switch-hidden")
 	}
 	assert.Empty(t, hidden.pm.writes(), "no cd marker typed into the pane")
 	assert.Empty(t, hidden.inst.Checkpoints, "no pre-switch checkpoint")
@@ -146,19 +148,19 @@ func TestGuardsFlag_ShouldBeAnInjectedInterfaceNotABoolAndFailClosed_WhenConfigU
 	hidden.Hidden = true
 	visible := instance.NewStartedInstanceForTest(t, "flag-visible", &steerRecordingPM{})
 
-	assert.Equal(t, TerminalReadOnly, AccessForUnary(nil, nil))
-	assert.Equal(t, TerminalReadOnly, AccessForUnary(hidden, nil), "no flag injected: guards on")
-	var typedNil *UnaryGuardsFlag
-	assert.Equal(t, TerminalReadOnly, AccessForUnary(hidden, typedNil), "a nil flag value is on")
-	assert.Equal(t, TerminalReadWrite, AccessForUnary(visible, nil))
+	assert.Equal(t, access.TerminalReadOnly, access.AccessForUnary(nil, nil))
+	assert.Equal(t, access.TerminalReadOnly, access.AccessForUnary(hidden, nil), "no flag injected: guards on")
+	var typedNil *access.UnaryGuardsFlag
+	assert.Equal(t, access.TerminalReadOnly, access.AccessForUnary(hidden, typedNil), "a nil flag value is on")
+	assert.Equal(t, access.TerminalReadWrite, access.AccessForUnary(visible, nil))
 
-	flag := &UnaryGuardsFlag{}
+	flag := &access.UnaryGuardsFlag{}
 	assert.True(t, flag.GuardsEnabled(), "the zero value is on")
-	assert.Equal(t, TerminalReadOnly, AccessForUnary(hidden, flag))
+	assert.Equal(t, access.TerminalReadOnly, access.AccessForUnary(hidden, flag))
 	flag.SetEnabled(false)
-	assert.Equal(t, TerminalReadWrite, AccessForUnary(hidden, flag), "off lets a hidden target through")
+	assert.Equal(t, access.TerminalReadWrite, access.AccessForUnary(hidden, flag), "off lets a hidden target through")
 	flag.SetEnabled(true)
-	assert.Equal(t, TerminalReadOnly, AccessForUnary(hidden, flag))
+	assert.Equal(t, access.TerminalReadOnly, access.AccessForUnary(hidden, flag))
 }
 
 // ClearTerminalStatusIfLive guard row (same guard as RestartSession, T-RO-13).

@@ -181,6 +181,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"DeletePipelineMode":          "backlog:delete-pipeline-mode",
 	"GetPipelineMode":             "backlog:get-pipeline-mode",
 	"ListPipelineModes":           "backlog:list-pipeline-modes",
+	"CreateEpicIntegrationChild":  "backlog:create-epic-integration-child",
 	"AddBacklogItemDependency":    "backlog:add-item-dependency",
 	"RemoveBacklogItemDependency": "backlog:remove-item-dependency",
 	"ListBacklogItemDependencies": "backlog:list-item-dependencies",
@@ -354,7 +355,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// remote.proto was omitted from registry-generate-backend's explicit proto
 	// enumeration until this mapping was added (ssh-remote-workspaces Phase 6
 	// Epic 6.3, Story 6.3.1) -- these RPCs' // +api: markers in
-	// remote_service.go already used these exact kebab-case ids, so the ids
+	// remote/remote_service.go already used these exact kebab-case ids, so the ids
 	// here must match verbatim or ScanProto's method-name fallback would
 	// produce a second, non-marker-matching id and file.
 	"TestRemoteConnection":   "remote:test-connection",
@@ -379,7 +380,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// remote.proto/headless.proto above, caught by TestMethodToIDCompleteness's
 	// glob. Wired fully (map entry + Makefile enumeration) like remote.proto,
 	// not left as a followup like headless.proto, since it was cheap here.
-	// Tagging-classifier RPCs (tagging_classifier_service.go).
+	// Tagging-classifier RPCs (session_service_escape_tagging.go delegates to taggingrules).
 	"GetTaggingClassifierConfig":    "tagging-classifier:get-config",
 	"UpdateTaggingClassifierConfig": "tagging-classifier:update-config",
 	"GetBackgroundModels":           "background-models:get",
@@ -393,7 +394,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	// LivenessDefinition CRUD RPCs (Epic 1.3 of backlog-custom-workflow-stages)
 	// -- pre-existing collateral debt found by TestMethodToIDCompleteness
 	// while wiring Epic 2.7's own methodToID entries below: these markers
-	// (server/services/backlog_service_liveness.go) existed since Epic 1.3
+	// (now server/services/backlogsvc/workflowcfg/liveness.go) existed since Epic 1.3
 	// but were never added here, so ScanProto's method-name fallback had
 	// been producing flat, non-marker-matching files (CreateLivenessDefinition.json
 	// etc.) instead of docs/registry/features/backend/backlog/*.json --
@@ -405,8 +406,8 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListLivenessDefinitions":  "backlog:list-liveness-definitions",
 	// Stage/StageTransition/TransitionGate CRUD RPCs (Epic 2.7 of
 	// backlog-custom-workflow-stages) -- must match the "// +api:
-	// backlog:*" markers in server/services/backlog_service_stages.go and
-	// backlog_service_transitions.go verbatim, or ScanProto's method-name
+	// backlog:*" markers in server/services/backlogsvc/workflowcfg/stages.go and
+	// transitions.go verbatim, or ScanProto's method-name
 	// fallback produces a second, non-marker-matching id and file (see the
 	// SearchGitHubRepos comment above for the failure mode).
 	"CreateStage":            "backlog:create-stage",
@@ -434,13 +435,13 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"GetPendingGates":        "backlog:get-pending-gates",
 	// Tmux client/server version mismatch RPCs (session.proto) -- pre-existing
 	// collateral debt found by TestMethodToIDCompleteness: must match the
-	// "// +api: tmux:*" markers in server/services/tmux_version_status_service.go
+	// "// +api: tmux:*" markers in server/services/tmuxadmin/service.go
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"GetTmuxVersionStatus": "tmux:version-status",
 	"RestartTmuxServer":    "tmux:restart-server",
 	// Durable guidance-request RPCs (GuidanceRequestService in
 	// guidance_request.proto, #809) -- must match the "// +api:
-	// guidance-request:*" markers in server/services/guidance_request_service.go
+	// guidance-request:*" markers in server/services/guidance/guidance_request_service.go
 	// verbatim, same failure mode as the SearchGitHubRepos comment above.
 	"CreateGuidanceRequest":          "guidance-request:create",
 	"AnswerGuidanceRequest":          "guidance-request:answer",
@@ -448,7 +449,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"ListGuidanceRequests":           "guidance-request:list",
 	"ListAllPendingGuidanceRequests": "guidance-request:list-all-pending",
 	// WakeTriggerService (wake_trigger.proto): must match the "// +api:
-	// wake-trigger:*" markers in server/services/wake_trigger_service.go.
+	// wake-trigger:*" markers in server/services/wakerpc/wake_trigger_service.go.
 	"ListWakeTriggers":       "wake-trigger:list",
 	"CancelWakeTrigger":      "wake-trigger:cancel",
 	"CreateOperatorReminder": "wake-trigger:remind",
@@ -460,7 +461,7 @@ var methodToID = map[string]string{ //nolint:gochecknoglobals
 	"DismissFinding": "DismissFinding",
 	// Diagnose & Nudge RPCs (DiagnosticService in diagnose.proto, backlog item
 	// 68964304) -- must match the "// +api: session:diagnose-*" markers in
-	// server/services/diagnostic_service.go verbatim, same failure mode as
+	// server/services/diagnosesvc/diagnostic_service.go verbatim, same failure mode as
 	// the SearchGitHubRepos comment above.
 	"AssembleDiagnosticBundle": "session:diagnose-assemble-bundle",
 	"DispatchDiagnose":         "session:diagnose-dispatch",

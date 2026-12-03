@@ -41,6 +41,16 @@ type SessionManager struct {
 	sessionsPath string                  // file path for persistence; empty = in-memory only
 	stopCleanup  chan struct{}           // closed by Close to stop the cleanup goroutine
 	closeOnce    sync.Once
+	now          func() time.Time // injected clock; defaults to the wall clock
+	metrics      *authMetrics     // nil = no counters
+}
+
+// SessionManagerOption customizes NewSessionManager.
+type SessionManagerOption func(*SessionManager)
+
+// WithClock replaces the wall clock, so expiry is deterministic in tests.
+func WithClock(now func() time.Time) SessionManagerOption {
+	return func(sm *SessionManager) { sm.now = now }
 }
 
 type ceremony struct {
@@ -56,21 +66,88 @@ const (
 	ceremonyLogin
 )
 
+// SessionMethod is how a stored session was created. The zero value marks a
+// legacy row written before the field existed.
+type SessionMethod string
+
+const (
+	// SessionMethodLegacy is the zero value: a row with no or an unrecognised method.
+	SessionMethodLegacy SessionMethod = ""
+	// SessionMethodLocalCode is a session minted by the one-time-code exchange.
+	SessionMethodLocalCode SessionMethod = "local_code"
+	// SessionMethodPasskey is a session minted by a WebAuthn ceremony.
+	SessionMethodPasskey SessionMethod = "passkey"
+)
+
+// UnmarshalJSON maps any unrecognised string to the legacy zero value so a
+// hand-edited or future-version file still loads.
+func (m *SessionMethod) UnmarshalJSON(b []byte) error {
+	var raw string
+	if err := json.Unmarshal(b, &raw); err != nil {
+		*m = SessionMethodLegacy
+		return nil //nolint:nilerr // a malformed method must not discard the session
+	}
+	switch SessionMethod(raw) {
+	case SessionMethodLocalCode, SessionMethodPasskey:
+		*m = SessionMethod(raw)
+	default:
+		*m = SessionMethodLegacy
+	}
+	return nil
+}
+
+// AuthMethod is the status-level, derived view of how a caller authenticated.
+// It is a superset of SessionMethod and is never stored.
+type AuthMethod string
+
+const (
+	AuthMethodLocalCode AuthMethod = "local_code"
+	AuthMethodPasskey   AuthMethod = "passkey"
+	// AuthMethodToken is the raw local API token presented as a cookie (no expiry).
+	AuthMethodToken AuthMethod = "token"
+	// AuthMethodUnknown is a legacy session row with no recorded method.
+	AuthMethodUnknown AuthMethod = "unknown"
+)
+
+// AuthMethod converts a stored method to its derived form; legacy becomes unknown.
+func (m SessionMethod) AuthMethod() AuthMethod {
+	switch m {
+	case SessionMethodLocalCode:
+		return AuthMethodLocalCode
+	case SessionMethodPasskey:
+		return AuthMethodPasskey
+	default:
+		return AuthMethodUnknown
+	}
+}
+
+// SessionInfo describes a live session for status reporting.
+type SessionInfo struct {
+	Method    SessionMethod
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
 type authSession struct {
-	Token     string    `json:"token"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Token     string        `json:"token"`
+	Method    SessionMethod `json:"method,omitempty"`
+	CreatedAt time.Time     `json:"created_at"`
+	ExpiresAt time.Time     `json:"expires_at"`
 }
 
 // NewSessionManager creates a SessionManager. If sessionsPath is non-empty,
 // auth sessions are loaded from and persisted to that file so they survive
 // server restarts (user stays logged in across rebuilds).
-func NewSessionManager(sessionsPath string) *SessionManager {
+func NewSessionManager(sessionsPath string, opts ...SessionManagerOption) *SessionManager {
 	sm := &SessionManager{
 		ceremonies:   make(map[string]*ceremony),
 		authSessions: make(map[string]*authSession),
 		sessionsPath: sessionsPath,
 		stopCleanup:  make(chan struct{}),
+		now:          time.Now,
+	}
+	for _, o := range opts {
+		o(sm)
 	}
 	if sessionsPath != "" {
 		sm.loadFromDisk()
@@ -98,7 +175,7 @@ func (sm *SessionManager) loadFromDisk() {
 		log.Warn("auth: failed to parse sessions file", "err", err)
 		return
 	}
-	now := time.Now()
+	now := sm.now()
 	loaded := 0
 	for _, s := range p.Sessions {
 		if now.Before(s.ExpiresAt) {
@@ -115,7 +192,7 @@ func (sm *SessionManager) saveToDisk() {
 	if sm.sessionsPath == "" {
 		return
 	}
-	now := time.Now()
+	now := sm.now()
 	var sessions []*authSession
 	for _, s := range sm.authSessions {
 		if now.Before(s.ExpiresAt) {
@@ -145,7 +222,7 @@ func (sm *SessionManager) StoreCeremony(kind ceremonyKind, data webauthn.Session
 
 	sm.ceremonies[key] = &ceremony{
 		data:      data,
-		expiresAt: time.Now().Add(ceremonySessionTTL),
+		expiresAt: sm.now().Add(ceremonySessionTTL),
 		kind:      kind,
 	}
 	return key, nil
@@ -158,7 +235,7 @@ func (sm *SessionManager) GetCeremony(key string) (webauthn.SessionData, bool) {
 	defer sm.mu.Unlock()
 
 	c, ok := sm.ceremonies[key]
-	if !ok || time.Now().After(c.expiresAt) {
+	if !ok || sm.now().After(c.expiresAt) {
 		delete(sm.ceremonies, key)
 		return webauthn.SessionData{}, false
 	}
@@ -166,24 +243,27 @@ func (sm *SessionManager) GetCeremony(key string) (webauthn.SessionData, bool) {
 	return c.data, true
 }
 
-// CreateAuthSession issues a new authenticated session token.
-func (sm *SessionManager) CreateAuthSession() (string, error) {
-	return sm.CreateAuthSessionTTL(authTokenTTL)
+// CreateAuthSession issues a new authenticated session token with the default TTL.
+func (sm *SessionManager) CreateAuthSession(method SessionMethod) (string, error) {
+	return sm.CreateAuthSessionTTL(authTokenTTL, method)
 }
 
-// CreateAuthSessionTTL issues a session token that expires after ttl.
-func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration) (string, error) {
+// CreateAuthSessionTTL issues a session token that expires after ttl and records
+// how it was created. method is a SessionMethod, not an AuthMethod, so the
+// derived-only values (token, unknown) cannot be stored without an explicit conversion.
+func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration, method SessionMethod) (string, error) {
 	token, err := randomHex(sessionTokenLength)
 	if err != nil {
 		return "", err
 	}
 
-	now := time.Now()
+	now := sm.now()
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
 	sm.authSessions[token] = &authSession{
 		Token:     token,
+		Method:    method,
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
 	}
@@ -200,11 +280,36 @@ func (sm *SessionManager) ValidateAuthSession(token string) bool {
 	if !ok {
 		return false
 	}
-	if time.Now().After(s.ExpiresAt) {
-		delete(sm.authSessions, token)
+	if sm.now().After(s.ExpiresAt) {
+		sm.expireLocked(token, s)
 		return false
 	}
 	return true
+}
+
+// SessionInfo returns the method and lifetime of a live session. Expired or
+// revoked tokens return false.
+func (sm *SessionManager) SessionInfo(token string) (SessionInfo, bool) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+
+	s, ok := sm.authSessions[token]
+	if !ok {
+		return SessionInfo{}, false
+	}
+	if sm.now().After(s.ExpiresAt) {
+		sm.expireLocked(token, s)
+		return SessionInfo{}, false
+	}
+	return SessionInfo{Method: s.Method, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt}, true
+}
+
+// expireLocked removes an expired session and counts it; the caller holds sm.mu. It is the only
+// expiry removal point, so each session is counted once however it is found.
+func (sm *SessionManager) expireLocked(token string, s *authSession) {
+	delete(sm.authSessions, token)
+	sm.metrics.recordExpired(s.Method)
+	log.Info("auth_session_expired", "method", methodLabel(s.Method))
 }
 
 // RevokeAuthSession invalidates a specific session token (logout).
@@ -244,7 +349,7 @@ func (sm *SessionManager) cleanup() {
 
 // removeExpired deletes expired ceremonies/auth sessions and persists the result.
 func (sm *SessionManager) removeExpired() {
-	now := time.Now()
+	now := sm.now()
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	for k, c := range sm.ceremonies {
@@ -254,7 +359,7 @@ func (sm *SessionManager) removeExpired() {
 	}
 	for k, s := range sm.authSessions {
 		if now.After(s.ExpiresAt) {
-			delete(sm.authSessions, k)
+			sm.expireLocked(k, s)
 		}
 	}
 	sm.saveToDisk()

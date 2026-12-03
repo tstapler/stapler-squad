@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	sessionjules "github.com/tstapler/stapler-squad/session/jules"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 
 	"github.com/tstapler/stapler-squad/config"
@@ -14,13 +15,16 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/triggerlimit"
+	"github.com/tstapler/stapler-squad/server/services/workflowrpc"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/chains"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/cdp"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tcc"
 	"github.com/tstapler/stapler-squad/session/vnc"
 	"github.com/tstapler/stapler-squad/session/wtconsistency"
@@ -45,7 +49,7 @@ func wireTCCEnrichment(cfg *config.Config, sessionService *services.SessionServi
 			return nil
 		})
 	})
-	enricherConfig := instance.WorktreeEnricherConfig{}
+	enricherConfig := repopath.WorktreeEnricherConfig{}
 	// Isolated test/e2e instances never hit real protected roots: gate is not_needed.
 	tccGateEnabled := cfg.TCCEnrichmentConsentEnabled() && !config.IsIsolatedInstance()
 	if cfg.TCCEnrichmentConsentEnabled() && !tccGateEnabled {
@@ -80,7 +84,7 @@ func startHousekeeping(storage *session.Storage, eventBus *events.EventBus) {
 	// against live `git worktree` state, gated by FeatureFlagWorktreeConsistencySweep
 	// (default off). config.LoadConfig is passed directly, not a closure over cfg, so
 	// the flag can be flipped live with no restart (matches quotaGate/julesDispatchSvc).
-	go wtconsistency.StartWorktreeConsistencySweeper(context.Background(), storage, &services.EventBusNotifier{Bus: eventBus}, config.LoadConfig)
+	go wtconsistency.StartWorktreeConsistencySweeper(context.Background(), storage, &notify.EventBusNotifier{Bus: eventBus}, config.LoadConfig)
 
 	// Per-item /backlog/* commands live in session worktrees only; a user-scope copy is stale
 	// scaffolding from an old build and shadows the real ones with a wrong item ID.
@@ -160,7 +164,7 @@ func buildWorkflows(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc
 		} else {
 			log.Warn("failed to resolve config dir, skipping model family override, using defaults", "err", cfgErr)
 		}
-		workflowSvc := services.NewWorkflowService(workflowRepo, workflowScheduler, storage)
+		workflowSvc := workflowrpc.NewWorkflowService(workflowRepo, workflowScheduler, storage)
 		workflowSvc.SetEventBus(eventBus)
 		if attDir, attErr := cfg.WorkflowAttachmentDirOrDefault(); attErr != nil {
 			log.Warn("cannot resolve workflow attachment dir; workflow run attachments disabled", "err", attErr)
@@ -178,7 +182,7 @@ func buildWorkflows(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc
 		// manual fires (FireNow) and the inbound webhook handlers (github_push/generic),
 		// both of which route through the shared Scheduler.FireTrigger (FireNow is a
 		// thin wrapper around it — see server/workflows/scheduler.go).
-		workflowScheduler.SetRateLimiter(services.NewTriggerRateLimiter())
+		workflowScheduler.SetRateLimiter(triggerlimit.NewTriggerRateLimiter())
 		if entClient := storage.GetEntClient(); entClient != nil {
 			fireEventRepo := session.NewEntTriggerFireEventRepository(entClient)
 			workflowScheduler.SetTriggerFireEventRepo(fireEventRepo)
@@ -225,7 +229,7 @@ func buildJules(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc.Bac
 	// julesUsage (JulesUsageCounter, Task 4.1.1a) is constructed unconditionally
 	// — cheap, no I/O — so GetJulesConfig always has a live (all-zero until
 	// something happens) usage snapshot to report, matching julesKeys above.
-	julesUsage := services.NewJulesUsageCounter()
+	julesUsage := julesrpc.NewJulesUsageCounter()
 	sessionService.SetJulesUsageCounter(julesUsage)
 
 	julesKeys := jules.NewKeyringTokenSource()
@@ -235,7 +239,7 @@ func buildJules(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc.Bac
 	// second, independent *jules.KeyringTokenSource over the same OS keychain
 	// entry, undermining the single-cache/circuit-breaker/singleflight-group
 	// invariant documented on jules.KeyringTokenSource. See
-	// server/services/credentials.go's SetJulesTokenSource.
+	// server/services/credkit/credentials.go's SetJulesTokenSource.
 	sessionService.SetJulesKeyringTokenSource(julesKeys)
 	var julesSourceRegistry *jules.JulesSourceRegistry
 	var julesPoller *sessionjules.JulesSessionPoller
@@ -256,7 +260,7 @@ func buildJules(svc *ServiceDeps, cfg *config.Config, backlogSvc *backlogsvc.Bac
 			// ConfirmEgressConsent/UpdateJulesConfig/RevokeEgressConsent's writes
 			// (jules_config_service.go) would never be observed without a
 			// restart.
-			julesDispatchSvc := services.NewJulesDispatchService(storage, backlogSvc, julesClient, julesSourceRegistry, config.LoadConfig)
+			julesDispatchSvc := julesrpc.NewJulesDispatchService(storage, backlogSvc, julesClient, julesSourceRegistry, config.LoadConfig)
 			julesDispatchSvc.SetUsageCounter(julesUsage)
 			backlogSvc.SetJulesDispatcher(julesDispatchSvc)
 			julesPoller = sessionjules.NewJulesSessionPoller(julesClient, storage, sessionjules.DefaultJulesSessionPollerConfig())

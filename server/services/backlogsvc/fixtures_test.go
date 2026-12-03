@@ -11,13 +11,24 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/quota"
+	"github.com/tstapler/stapler-squad/server/services/sessiondefaults"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
+)
+
+// Values the triage leaf writes that tests here observe on disk or in the log.
+const (
+	sddPlanSnapshotDirName     = "sdd-plan"
+	reasonNoAcceptanceCriteria = "no_acceptance_criteria"
 )
 
 // The fixtures below are the backlogsvc copies of server/services' in-package test helpers of the same names: those
@@ -27,7 +38,7 @@ import (
 func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 	t.Helper()
 	svctest.WithIsolatedStateDir(t)
-	svc := services.NewFeatureFlagService()
+	svc := flagsvc.NewFeatureFlagService()
 	return func(name string, on bool) {
 		t.Helper()
 		_, err := svc.UpdateFeatureFlag(context.Background(),
@@ -37,20 +48,30 @@ func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 }
 
 // newIsolatedDefaultsService creates a DefaultsService backed by a fresh temporary state dir.
-func newIsolatedDefaultsService(t *testing.T) *services.DefaultsService {
+func newIsolatedDefaultsService(t *testing.T) *sessiondefaults.DefaultsService {
 	t.Helper()
 	svctest.WithIsolatedStateDir(t)
-	return services.NewDefaultsService()
+	return sessiondefaults.NewDefaultsService()
 }
 
 func updateQuota(t testing.TB, s *sessionv1.QuotaSettings) (*sessionv1.UpdateQuotaConfigResponse, error) {
 	t.Helper()
-	resp, err := services.NewQuotaSettingsService().UpdateQuotaConfig(context.Background(),
+	resp, err := quota.NewQuotaSettingsService().UpdateQuotaConfig(context.Background(),
 		connect.NewRequest(&sessionv1.UpdateQuotaConfigRequest{Settings: s}))
 	if err != nil {
 		return nil, err
 	}
 	return resp.Msg, nil
+}
+
+// newTestBacklogServiceWithBus is a service over a real SQLite storage and event bus.
+func newTestBacklogServiceWithBus(t *testing.T) (*BacklogService, *session.Storage, *events.EventBus) {
+	t.Helper()
+	storage := svctest.CreateTestStorage(t)
+	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
+	bus := events.NewEventBus(100)
+	svc.SetEventBus(bus)
+	return svc, storage, bus
 }
 
 type forkTestFixture struct {
@@ -73,7 +94,7 @@ func setupForkTestFixture(t testing.TB) *forkTestFixture {
 	t.Cleanup(func() { bus.Close() })
 	t.Cleanup(func() { svc.Shutdown() })
 
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	svc.SetReviewQueuePoller(poller)
 	// Registered after Shutdown's cleanup so it runs first: no created session may leave its SessionDriver polling.
 	t.Cleanup(func() { svctest.StopPollerSessionDrivers(poller) })
@@ -101,11 +122,11 @@ func newCharFixture(t *testing.T, title string, role string, itemStatus domain.B
 	t.Cleanup(func() { svc.Shutdown() })
 	svc.SetLifecycleContext(ctx)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test",
 		Status: domain.Paused, Program: "claude", AutonomousMode: true,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	svc.AutonomousSvc.SetInstanceFinder(func(_ string) *instance.Instance { return inst })
 	ch, _ := bus.Subscribe(ctx)

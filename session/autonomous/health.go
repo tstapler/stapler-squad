@@ -231,7 +231,7 @@ func paneDeadStatus(instance *instance.Instance, batch map[string]tmux.PaneDeadS
 			return status.Dead, status.Code, status.Signal
 		}
 	}
-	dead, code, signal = instance.PaneExitInfo()
+	dead, code, signal = instance.Terminal().PaneExitInfo()
 	return dead, code, signal
 }
 
@@ -329,7 +329,7 @@ func (h *SessionHealthChecker) checkSingleSession(instance *instance.Instance, p
 // checkTmuxHealth classifies instance's tmux backend as missing, dead-paned, or
 // healthy, and drives the matching recovery. Only called for started sessions.
 func (h *SessionHealthChecker) checkTmuxHealth(instance *instance.Instance, paneStatus map[string]tmux.PaneDeadStatus, result *HealthCheckResult) {
-	if !instance.TmuxAlive() {
+	if !instance.Terminal().TmuxAlive() {
 		h.recoverMissingSession(instance, result)
 		return
 	}
@@ -386,7 +386,7 @@ func (h *SessionHealthChecker) recoverMissingSession(instance *instance.Instance
 	result.Actions = append(result.Actions, "Successfully recreated tmux session")
 	instance.SetCreationProgress("") // clear any stale "Session failed: ..." message
 	// Re-check health after recovery
-	if instance.TmuxAlive() {
+	if instance.Terminal().TmuxAlive() {
 		result.IsHealthy = true
 	} else {
 		result.Issues = append(result.Issues, "Session still unhealthy after recovery attempt")
@@ -401,7 +401,7 @@ func (h *SessionHealthChecker) recoverMissingSession(instance *instance.Instance
 // real cause required manually attaching to a dead pane to read this same
 // text) -- whatever the program itself printed usually does.
 func lastPaneOutputSnippet(instance *instance.Instance) string {
-	ts := instance.GetTmuxSession()
+	ts := instance.Terminal().GetTmuxSession()
 	if ts == nil {
 		return ""
 	}
@@ -522,9 +522,9 @@ func observeDeadPane(title string, src stopSource, exitCode int, exitSignal stri
 // exited abnormally outside the startup grace window. Auto-refresh: attempt
 // the same kill+cold-restore respawn used inside the grace window for every
 // crash, not just ones right after a restart. This is safe unconditionally
-// because Start(false) already runs through checkRestartStorm/trackRestartRate
-// (session/instance_tmux.go) -- a genuine crash loop trips that breaker and
-// refuses to restart, so this can't spin forever forking tmux subprocesses.
+// because Start(false) runs the breaker's Check/Track (startLocked in
+// session/instance/instance.go, breaker in session/restartguard/guard.go) -- a
+// genuine crash loop trips it, so this can't spin forever forking tmux subprocesses.
 // Only give up and surface a user-visible Crashed banner once the respawn
 // attempt itself fails.
 func handleCrashedPane(instance *instance.Instance, exitCode int, exitSignal string, result *HealthCheckResult) {
@@ -557,7 +557,7 @@ func markRespawned(instance *instance.Instance, result *HealthCheckResult, actio
 	result.RecoverySuccess = true
 	result.Actions = append(result.Actions, action)
 	instance.SetCreationProgress("")
-	if instance.TmuxAlive() && !instance.PaneProcessDead() {
+	if instance.Terminal().TmuxAlive() && !instance.Terminal().PaneProcessDead() {
 		result.IsHealthy = true
 	} else {
 		result.Issues = append(result.Issues, "Session still unhealthy after recovery attempt")

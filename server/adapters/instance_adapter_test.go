@@ -7,7 +7,11 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/sshtransport"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/ssh"
@@ -16,7 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/detection/ratelimit"
 	"github.com/tstapler/stapler-squad/session/git"
-	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 func TestRateLimitStateToProto_AllStates(t *testing.T) {
@@ -72,7 +76,7 @@ func TestReviveOutcomeToProto_AllOutcomes(t *testing.T) {
 // wire-format boundary a swapped reviveOutcomeToProto case would silently
 // corrupt without failing any other test.
 func TestInstanceToProto_ReviveOutcome(t *testing.T) {
-	inst := &instance.Instance{LastReviveOutcome: domain.ReviveOutcomeFreshLostHistory}
+	inst := instance.NewWithData(fields.Data{LastReviveOutcome: domain.ReviveOutcomeFreshLostHistory})
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
 		t.Fatal("expected non-nil proto for non-nil instance")
@@ -104,9 +108,7 @@ func TestInstanceToProto_RateLimitEnabled_DefaultTrue(t *testing.T) {
 
 func TestInstanceToProto_RateLimitEnabled_ExplicitFalse(t *testing.T) {
 	disabled := false
-	inst := &instance.Instance{
-		RateLimitAutoResume: &disabled,
-	}
+	inst := instance.NewWithData(fields.Data{RateLimitAutoResume: &disabled})
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
 		t.Fatal("expected non-nil proto for non-nil instance")
@@ -151,9 +153,13 @@ func TestInstanceToProto_RemoteName_EmptyForLocal(t *testing.T) {
 // name on the proto Session -- the data source for the SessionCard host
 // badge (ssh-remote-workspaces Epic 6.2).
 func TestInstanceToProto_RemoteName_SetForRemote(t *testing.T) {
-	runner := tmux.NewSSHRunner(tmux.SSHTarget{Name: "prod-box", Addr: "prod-box.example.com:22"}, ssh.ClientConfig{})
-	target := instance.NewRemoteExecutionTarget(instance.RemoteTarget{Name: "prod-box"}, runner)
-	inst := &instance.Instance{ExecutionTarget: target}
+	runner := sshtransport.NewSSHRunner(sshtransport.SSHTarget{Name: "prod-box", Addr: "prod-box.example.com:22"}, ssh.ClientConfig{})
+	target := proccontract.NewRemoteExecutionTarget(proccontract.RemoteTarget{Name: "prod-box"}, runner)
+	inst := func() *instance.Instance {
+		built := instance.NewWithData(fields.Data{})
+		built.ExecutionTarget = target
+		return built
+	}()
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
 		t.Fatal("expected non-nil proto for non-nil instance")
@@ -181,16 +187,16 @@ func TestInstanceToProto_RateLimitState_DefaultNone(t *testing.T) {
 
 func TestInstanceToProto_includesGoalSummaryWhenSet(t *testing.T) {
 	inst := &instance.Instance{}
-	goal := &instance.SessionGoalData{
+	goal := &sessiongoal.SessionGoalData{
 		UUID:        "goal-uuid",
 		SessionUUID: "session-uuid",
 		Goal:        "test goal",
-		Status:      instance.GoalStatusWorking,
-		Tasks: []instance.TaskNode{
-			{ID: "t1", Title: "Task 1", Status: instance.TaskStatusDone},
+		Status:      sessiongoal.GoalStatusWorking,
+		Tasks: []sessiongoal.TaskNode{
+			{ID: "t1", Title: "Task 1", Status: sessiongoal.TaskStatusDone},
 		},
 	}
-	inst.SetSessionGoalCached(goal)
+	inst.Goal().SetCached(goal)
 
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
@@ -202,8 +208,8 @@ func TestInstanceToProto_includesGoalSummaryWhenSet(t *testing.T) {
 	if proto.Goal.GoalText != "test goal" {
 		t.Errorf("GoalText = %q, want %q", proto.Goal.GoalText, "test goal")
 	}
-	if proto.Goal.Status != instance.GoalStatusWorking {
-		t.Errorf("Status = %q, want %q", proto.Goal.Status, instance.GoalStatusWorking)
+	if proto.Goal.Status != sessiongoal.GoalStatusWorking {
+		t.Errorf("Status = %q, want %q", proto.Goal.Status, sessiongoal.GoalStatusWorking)
 	}
 	if proto.Goal.TasksTotal != 1 {
 		t.Errorf("TasksTotal = %d, want 1", proto.Goal.TasksTotal)
@@ -220,7 +226,7 @@ func TestInstanceToProto_includesGoalSummaryWhenSet(t *testing.T) {
 // maps to SUB_STATUS_WAITING_FOR_AGENT in the toProtoSubStatusFromInfo switch.
 func TestToProtoSubStatus_WaitingForAgent(t *testing.T) {
 	// Verify the non-Active short-circuit: a non-Active instance always returns UNSPECIFIED.
-	got := toProtoSubStatusFromInfo(domain.Paused, 0, instance.InstanceStatusInfo{})
+	got := toProtoSubStatusFromInfo(domain.Paused, 0, statusmgr.InstanceStatusInfo{})
 	if got != sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED {
 		t.Errorf("toProtoSubStatusFromInfo(Paused) = %v, want SUB_STATUS_UNSPECIFIED", got)
 	}
@@ -233,7 +239,7 @@ func TestToProtoSubStatus_WaitingForAgent(t *testing.T) {
 	}
 
 	// An Active instance with no controller (IsControllerActive=false) returns UNSPECIFIED.
-	gotActive := toProtoSubStatusFromInfo(domain.Active, 0, instance.InstanceStatusInfo{IsControllerActive: false})
+	gotActive := toProtoSubStatusFromInfo(domain.Active, 0, statusmgr.InstanceStatusInfo{IsControllerActive: false})
 	if gotActive != sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED {
 		t.Logf("toProtoSubStatusFromInfo(Active/no-controller) = %v (expected UNSPECIFIED)", gotActive)
 	}
@@ -265,7 +271,7 @@ func TestToProtoSubStatus_CoversAllDetectedStatusValues(t *testing.T) {
 
 	for _, status := range statuses {
 		t.Run(status.String(), func(t *testing.T) {
-			info := instance.InstanceStatusInfo{IsControllerActive: true, ClaudeStatus: status}
+			info := statusmgr.InstanceStatusInfo{IsControllerActive: true, ClaudeStatus: status}
 			gotInstance := toProtoSubStatusFromInfo(domain.Active, 0, info)
 			if gotInstance == sessionv1.SubStatus_SUB_STATUS_UNSPECIFIED {
 				t.Errorf("toProtoSubStatusFromInfo(%s) = SUB_STATUS_UNSPECIFIED, want a defined mapping", status)
@@ -387,7 +393,7 @@ func TestInstanceToProto_should_SetPinned_FromInstance(t *testing.T) {
 	if InstanceToProto(&instance.Instance{}, nil).Pinned {
 		t.Error("zero-value instance must not be pinned")
 	}
-	if !InstanceToProto(&instance.Instance{Pinned: true}, nil).Pinned {
+	if !InstanceToProto(instance.NewWithData(fields.Data{Pinned: true}), nil).Pinned {
 		t.Error("expected Pinned=true to propagate")
 	}
 }
@@ -397,7 +403,7 @@ func TestInstanceToProto_should_SetPinned_FromInstance(t *testing.T) {
 // Instance.GitHubChecks/GitHubReviewFeedback/GitHubMergeable, matching the existing
 // sibling GitHub-status field GithubCheckConclusion.
 func TestInstanceToProto_should_MapChecksAndReviewFeedback_When_Populated(t *testing.T) {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		GitHubCheckConclusion: "success",
 		GitHubChecks: []domain.GitHubCheckItem{
 			{Name: "build", Context: "ci/build", State: "SUCCESS", Status: "COMPLETED", Conclusion: "SUCCESS"},
@@ -408,7 +414,7 @@ func TestInstanceToProto_should_MapChecksAndReviewFeedback_When_Populated(t *tes
 			{Author: "bob", State: "CHANGES_REQUESTED", Body: "please fix X"},
 		},
 		GitHubMergeable: "mergeable",
-	}
+	})
 
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
@@ -476,10 +482,10 @@ func TestInstanceToProto_should_ProduceEmptySlices_When_ChecksAndReviewFeedbackN
 // so the frontend provenance tooltip had no data to read. See ADR-002 tag-provenance data
 // model.
 func TestInstanceToProto_should_PopulateRuleTagProvenance_When_TagsHaveRuleProvenance(t *testing.T) {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Tags:              []string{"Bugfix", "Feature"},
 		RuleTagProvenance: map[string]string{"Bugfix": "seed-bugfix", "Feature": "llm"},
-	}
+	})
 
 	proto := InstanceToProto(inst, nil)
 	if proto == nil {
@@ -502,7 +508,7 @@ func TestInstanceToProto_should_PopulateRuleTagProvenance_When_TagsHaveRuleProve
 // removed while keeping the branch.
 func newWorktreeInstance(repoPath, worktreePath string) *instance.Instance {
 	const title = "worktree-session"
-	inst := &instance.Instance{Title: title, Path: repoPath, Status: domain.Active}
+	inst := instance.NewWithData(fields.Data{Title: title, Path: repoPath, Status: domain.Active})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(repoPath, worktreePath, title, "test-branch", "abc123"))
 	return inst
 }
@@ -574,7 +580,7 @@ func TestInstanceToProto_LeavesContextHealthUnspecifiedWhenNeverComputed(t *test
 
 func TestAdapter_ShouldMapScanStateAndTranscriptSupported_WhenNonClaudeProgram(t *testing.T) {
 	linkedInst := func(program string) *instance.Instance {
-		inst := &instance.Instance{Title: "t", Program: program}
+		inst := instance.NewWithData(fields.Data{Title: "t", Program: program})
 		inst.SetHistoryInfo("uuid-1", "/projects/p/uuid-1.jsonl")
 		return inst
 	}
@@ -585,8 +591,8 @@ func TestAdapter_ShouldMapScanStateAndTranscriptSupported_WhenNonClaudeProgram(t
 		wantState     string
 		wantSupported bool
 	}{
-		{"non-claude program has no transcript", &instance.Instance{Title: "t", Program: "aider"}, nil, "not_linked", false},
-		{"claude not yet linked", &instance.Instance{Title: "t", Program: "claude"}, nil, "not_linked", true},
+		{"non-claude program has no transcript", instance.NewWithData(fields.Data{Title: "t", Program: "aider"}), nil, "not_linked", false},
+		{"claude not yet linked", instance.NewWithData(fields.Data{Title: "t", Program: "claude"}), nil, "not_linked", true},
 		{"linked awaiting first scan", linkedInst("claude"), nil, "scanning", true},
 		{"scanned with nothing", linkedInst("claude"), &domain.SessionArtifactsBlob{ScanState: domain.ScanStateNoneFound}, "none_found", true},
 		{"scanned with data", linkedInst("claude"), &domain.SessionArtifactsBlob{PRURLs: []string{"https://github.com/o/r/pull/1"}, ScanState: domain.ScanStateHasData}, "has_data", true},

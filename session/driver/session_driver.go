@@ -27,11 +27,18 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/claudehistory"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/driverrun"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
+	"github.com/tstapler/stapler-squad/session/repopath"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
+	"github.com/tstapler/stapler-squad/session/tagging"
 	"github.com/tstapler/stapler-squad/session/tmux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // spinnerTimeRe matches the time/token suffix of an active Claude Code spinner,
@@ -162,7 +169,7 @@ const (
 // dialogAnswerState holds the per-call-site DialogAnswerLatch state for one
 // SendKeys call site within a single runSessionDriverWithPrompt invocation.
 // It is a plain local variable, not an Instance field: StartSessionDriver's
-// driverRunning.CompareAndSwap already guarantees a single sequential
+// Driver().Begin already guarantees a single sequential
 // goroutine owns this state for the life of one driver run — the same
 // reasoning sentInitial/initialPromptSentAt (already local vars in this
 // function) rely on. The zero value (hash 0, status dialogUnanswered,
@@ -191,7 +198,7 @@ func SetSessionDriverStartHookForTest(fn func(*instance.Instance)) {
 
 // SessionDriverRunningForTest reports whether inst still has a live driver goroutine.
 func SessionDriverRunningForTest(inst *instance.Instance) bool {
-	return inst.DriverRunning()
+	return inst.Driver().Running()
 }
 
 // StartSessionDriverForTest starts inst's driver and registers its stop+join on
@@ -200,8 +207,8 @@ func SessionDriverRunningForTest(inst *instance.Instance) bool {
 // nosessiondrivertest analyzer). t is satisfied by testing.TB.
 func StartSessionDriverForTest(t interface{ Cleanup(func()) }, inst *instance.Instance, allowedPath string) {
 	t.Cleanup(func() {
-		instance.StopSessionDriver(inst)
-		instance.JoinSessionDriver(inst)
+		inst.Driver().Stop()
+		inst.Driver().Join()
 	})
 	StartSessionDriver(inst, allowedPath)
 }
@@ -216,13 +223,13 @@ func StartSessionDriverForTest(t interface{ Cleanup(func()) }, inst *instance.In
 // Calling StartSessionDriver twice on the same instance is safe: the second call
 // is a no-op (the idempotency guard uses atomic.Bool.CompareAndSwap). Calling it
 // on an instance whose Destroy() has already run (or is running concurrently)
-// is also a no-op — see Instance.driverMu's doc comment — so a delayed caller
+// is also a no-op — see driverrun.State's doc comment — so a delayed caller
 // (e.g. CreateSession's async init goroutine racing a fast DeleteSession) can
 // never spawn a driver goroutine that nothing will ever be told to stop.
 func StartSessionDriver(inst *instance.Instance, allowedPath string) {
-	stop, err := inst.BeginDriverRun()
+	stop, err := inst.Driver().Begin()
 	switch {
-	case errors.Is(err, instance.ErrDriverDestroyed):
+	case errors.Is(err, driverrun.ErrDestroyed):
 		log.Debug("SessionDriver: instance already destroyed, refusing to start driver",
 			"session", inst.Title,
 		)
@@ -237,7 +244,7 @@ func StartSessionDriver(inst *instance.Instance, allowedPath string) {
 		(*hook)(inst)
 	}
 	go func() {
-		defer inst.FinishDriverGoroutine()
+		defer inst.Driver().Finish()
 		runSessionDriver(inst, allowedPath, stop)
 	}()
 }
@@ -245,12 +252,12 @@ func StartSessionDriver(inst *instance.Instance, allowedPath string) {
 // runSessionDriver is the thin wrapper that resolves the effective retry
 // policy once and delegates to runSessionDriverWithPrompt.
 func runSessionDriver(inst *instance.Instance, allowedPath string, stop <-chan struct{}) {
-	policy := instance.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, inst.RetryPolicyOverride())
+	policy := retrypolicy.ResolveRetryPolicy(config.LoadConfig().RetryPolicy, inst.RetryPolicyOverride())
 	inst.SetRetryProgress(func(rs *domain.RetryState) { rs.RetryMaxAttempts = policy.MaxAttempts })
 
 	var initialPrompt string
 	if inst.InitialPrompt != "" {
-		sanitized := instance.CleanDriverPromptText(inst.InitialPrompt)
+		sanitized := retrypolicy.CleanDriverPromptText(inst.InitialPrompt)
 		if sanitized != "" {
 			initialPrompt = sanitized
 		}
@@ -263,9 +270,9 @@ func runSessionDriver(inst *instance.Instance, allowedPath string, stop <-chan s
 // continuation), the resolved RetryPolicy for this run (resolved once at
 // driver start — never re-read from config mid-cycle, so a live config edit
 // doesn't change the cap/delay a session is already partway through), and
-// the stop channel from this run's sessionDriverStopper so StopSessionDriver
+// the stop channel from this run's driverrun stopper so Driver().Stop
 // (called by Instance.Destroy()) can end the loop early.
-func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, initialPrompt string, policy instance.RetryPolicy, stop <-chan struct{}) {
+func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, initialPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) {
 	// CONCERN-3 fix: panic recovery inside this function so the retry goroutine is
 	// also protected (the retry goroutine does NOT go through the StartSessionDriver wrapper).
 	defer func() {
@@ -279,8 +286,8 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 
 	// ctx is cancelled the moment stop closes, so a Preview poll blocked inside
 	// an in-flight capture-pane subprocess is interrupted directly instead of
-	// StopSessionDriver only waiting out driverStopTimeout for it to finish on
-	// its own — see PreviewContext's doc comment (instance_terminal.go).
+	// Driver().Stop only waiting out driverrun.StopTimeout for it to finish on
+	// its own — see PreviewContext's doc comment (session/pane).
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -371,7 +378,7 @@ func runSessionDriverWithPrompt(inst *instance.Instance, allowedPath string, ini
 
 		// Auto-answering dialogs is scoped to the first driverTotalTimeout for
 		// interactive sessions: later on an operator may be at the keyboard.
-		dialogsOpen := isAutonomousSession(inst) || time.Now().Before(dialogDeadline)
+		dialogsOpen := mayAnswerDialogs(inst, dialogDeadline, time.Now())
 		if dialogsOpen && hasOutput && isStartupDialog(tailed) {
 			if handleStartupDialogTick(inst, tailed, &startupLatch, sendAnswerKey) {
 				continue
@@ -418,7 +425,7 @@ func markInitialPromptIfAlreadySent(ctx context.Context, inst *instance.Instance
 	if attempt.sentInitial {
 		return
 	}
-	if startOutput, err := inst.PreviewContext(ctx); err == nil && outputShowsConversationStarted(startOutput) {
+	if startOutput, err := inst.Terminal().PreviewContext(ctx); err == nil && outputShowsConversationStarted(startOutput) {
 		attempt.sentInitial = true
 		attempt.initialPromptSentAt = time.Now()
 		inst.SetInitialPromptSentAt(attempt.initialPromptSentAt)
@@ -483,7 +490,7 @@ func driverTickGate(inst *instance.Instance, stop <-chan struct{}, ticker *time.
 // next tick unchanged; shouldReturn means this goroutine's job is done
 // (either restartForRetry succeeded and spawned a fresh continuation, or it
 // failed with a non-racing error).
-func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
+func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
 	pending, elapsed := inst.RetryPendingElapsed(time.Now())
 	if !pending {
 		return false, false
@@ -534,7 +541,7 @@ func handleRetryPendingTick(inst *instance.Instance, allowedPath string, policy 
 // loop keep ticking so its own NextRetryAt gate can fire the actual restart
 // once the backoff delay elapses, rather than this function always being
 // terminal.
-func handleStoppedStatus(ctx context.Context, inst *instance.Instance, st domain.Status, allowedPath string, initialPrompt string, policy instance.RetryPolicy, stop <-chan struct{}, sentInitial bool, initialPromptSentAt time.Time) (shouldContinue, shouldReturn bool) {
+func handleStoppedStatus(ctx context.Context, inst *instance.Instance, st domain.Status, allowedPath string, initialPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, sentInitial bool, initialPromptSentAt time.Time) (shouldContinue, shouldReturn bool) {
 	if st != domain.Stopped {
 		return false, false
 	}
@@ -677,7 +684,7 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 	// The lease is taken BEFORE the attempt counter: a busy lease must not burn
 	// one of the three attempts after which the prompt is dropped for good.
-	lease, leaseOK := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	lease, leaseOK := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	if !leaseOK {
 		log.Debug("SessionDriver: write lease busy, deferring initial prompt", "session", inst.Title)
 		return
@@ -701,10 +708,10 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 	// Snapshot terminal content immediately before sending so we can verify
 	// that the keystrokes were actually received (read-back confirmation).
-	contentBefore, _ := inst.PreviewContext(ctx)
+	contentBefore, _ := inst.Terminal().PreviewContext(ctx)
 
 	if err := submitInitialPrompt(ctx, inst, lease, initialPrompt); err != nil {
-		if errors.Is(err, instance.ErrNoLease) || errors.Is(err, instance.ErrLeaseMismatch) {
+		if errors.Is(err, writelease.ErrNoLease) || errors.Is(err, writelease.ErrLeaseMismatch) {
 			// A programming error (the lease was acquired just above), not a
 			// failed delivery: it must neither count toward the attempt limit
 			// nor drop the prompt.
@@ -762,8 +769,8 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 	// "same message delivered repeatedly" bug this replaces the sleep to fix).
 	// Only fall back to the exact-content comparison (the real swallow case)
 	// if the pane never reported any change at all within the wait window.
-	if !instance.WaitForPaneUpdate(ctx, inst, instance.DefaultPaneSettlePollInterval, 1500*time.Millisecond) {
-		contentAfter, verifyErr := inst.PreviewContext(ctx)
+	if !writelease.WaitForPaneUpdate(ctx, inst, writelease.DefaultPaneSettlePollInterval, 1500*time.Millisecond) {
+		contentAfter, verifyErr := inst.Terminal().PreviewContext(ctx)
 		if verifyErr == nil && contentBefore != "" && contentAfter == contentBefore {
 			// Terminal content identical to before the send — the
 			// keystrokes were likely swallowed before readline consumed
@@ -786,10 +793,10 @@ func sendInitialPromptTick(ctx context.Context, inst *instance.Instance, initial
 
 func driverWaitingForOperator(inst *instance.Instance) bool {
 	status := inst.GetDetectedStatus()
-	if (instance.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
+	if (statusmgr.InstanceStatusInfo{ClaudeStatus: status}).IsWaitingForUser() {
 		return true
 	}
-	if inst.HasTag(instance.TagBacklogWork) {
+	if inst.HasTag(tagging.TagBacklogWork) {
 		return false
 	}
 	switch status {
@@ -800,7 +807,7 @@ func driverWaitingForOperator(inst *instance.Instance) bool {
 	}
 }
 
-func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, now time.Time) (shouldContinue, shouldReturn bool) {
+func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, now time.Time) (shouldContinue, shouldReturn bool) {
 	if driverWaitingForOperator(inst) {
 		// Human response time is not agent inactivity; resumed work gets a fresh budget.
 		attempt.startedAt = now
@@ -816,13 +823,13 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 	// For backlog work sessions: send a task-reminder nudge before restarting.
 	// This preserves conversational context when Claude finishes but forgets to
 	// call /backlog/review or report_progress.
-	if inst.HasTag(instance.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
+	if inst.HasTag(tagging.TagBacklogWork) && nudgeSentAt.IsZero() && idle > driverBacklogNudgeDelay {
 		*nudgeSentAt = attemptBacklogNudge(ctx, inst, idle)
 		return true, false
 	}
 
 	graceTimeout := driverInactivityTimeout
-	if inst.HasTag(instance.TagBacklogWork) && !nudgeSentAt.IsZero() {
+	if inst.HasTag(tagging.TagBacklogWork) && !nudgeSentAt.IsZero() {
 		graceTimeout = driverBacklogNudgeGrace
 	}
 	if idle > graceTimeout {
@@ -841,7 +848,7 @@ func handleInactivityTick(ctx context.Context, inst *instance.Instance, allowedP
 // PermanentlyFailed for quiet alone (2026-11-05: nine live sessions were
 // killed and failed this way). A dead pane still takes the failure path; a
 // live one is flagged once per quiet episode.
-func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, idle time.Duration, now time.Time) (shouldContinue, shouldReturn bool) {
+func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, stop <-chan struct{}, attempt *driverAttempt, idle time.Duration, now time.Time) (shouldContinue, shouldReturn bool) {
 	out := inst.LastMeaningfulOutputTime()
 	if out.After(attempt.flaggedOutputAt) {
 		attempt.flaggedOutputAt = time.Time{}
@@ -878,7 +885,9 @@ func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, po
 }
 
 // handleApprovalDialogTick watches for NeedsApproval to handle
-// directory-access dialogs that AutoYes (-y) doesn't cover.
+// directory-access dialogs that AutoYes (-y) does not cover. It answers only
+// for sessions that run unattended (autonomous mode, workflow runs, backlog and
+// one-shot sessions); an ordinary interactive session's prompt waits for the operator.
 //
 // Same DialogAnswerLatch defect class as handleStartupDialogTick (ADR-001),
 // applied via an independently-scoped approvalLatch. Asymmetry note: unlike
@@ -889,12 +898,15 @@ func handleInteractiveInactivity(inst *instance.Instance, allowedPath string, po
 // not for branching.
 func handleApprovalDialogTick(inst *instance.Instance, hasOutput bool, tailed string, allowedPath string, approvalLatch *dialogAnswerState, sendAnswerKey func() error) {
 	mgr := inst.GetStatusManager()
-	if mgr == nil {
+	if mgr == nil || !inst.RunsUnattended() {
 		return
 	}
 	si := mgr.GetStatus(inst)
 	if si.ClaudeStatus != detection.StatusNeedsApproval {
 		return
+	}
+	if allowedPath == "" {
+		allowedPath = inst.Workspace().ActiveDir
 	}
 	if hasOutput && shouldApprovePrompt(tailed, allowedPath) {
 		answerDialogOnce(approvalLatch, tailed, sendAnswerKey, inst.Title, "approval prompt")
@@ -927,7 +939,7 @@ func scanAndLinkPRURL(inst *instance.Instance, sentInitial bool, seen scannedPRU
 // attachScannedPRURL attaches prURL only when its host, owner and repo equal the
 // session's resolved ones; a session without a resolved repo attaches nothing.
 func attachScannedPRURL(inst *instance.Instance, prURL string) {
-	parsed, err := instance.ParseGitHubURL(prURL)
+	parsed, err := repopath.ParseGitHubURL(prURL)
 	if err != nil {
 		return
 	}
@@ -946,22 +958,22 @@ func attachScannedPRURL(inst *instance.Instance, prURL string) {
 
 // submitInitialPrompt is a variable only so a test can force a lease-API error
 // out of the otherwise unreachable ErrNoLease/ErrLeaseMismatch branch.
-var submitInitialPrompt = func(ctx context.Context, inst *instance.Instance, lease *instance.HeldLease, prompt string) error {
+var submitInitialPrompt = func(ctx context.Context, inst *instance.Instance, lease *writelease.HeldLease, prompt string) error {
 	typed, err := ParseDriverPrompt(prompt)
 	if err != nil {
 		lease.Release()
 		return err
 	}
-	return instance.SubmitDriverContent(ctx, inst, lease, typed.Keys(), instance.DefaultPaneSettlePollInterval, instance.DefaultPaneSettleMaxWait)
+	return writelease.SubmitDriverContent(ctx, inst, lease, typed.Keys(), writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait)
 }
 
 // sendAnswerKeyUnderLease types the affirmative key for a dialog. It is the
 // chain's acquirer; a busy lease returns ErrLeaseBusy, which answerDialogOnce
 // does not count as an attempt.
 func sendAnswerKeyUnderLease(inst *instance.Instance) error {
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterDriver)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterDriver)
 	if !ok {
-		return instance.ErrLeaseBusy
+		return writelease.ErrLeaseBusy
 	}
 	defer lease.Release()
 	return inst.SendKeys("1\n")
@@ -985,14 +997,14 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 	nudge := "You appear to have paused. Run `/backlog/status` to see remaining " +
 		"acceptance criteria. Mark each complete criterion with `/backlog/done-N`, " +
 		"then submit with `/backlog/review` once all are done."
-	lease, ok := inst.TryTerminalWriteLease(instance.LeaseWriterNudge)
+	lease, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterNudge)
 	if !ok {
 		// Another writer holds the pane: skip this tick and nudge on the next
 		// (a zero time leaves the caller's nudgeSentAt unset).
 		log.Debug("SessionDriver: write lease busy, skipping backlog nudge", "session", inst.Title)
 		return time.Time{}
 	}
-	if sendErr := instance.SubmitDriverContent(ctx, inst, lease, nudge, instance.DefaultPaneSettlePollInterval, instance.DefaultPaneSettleMaxWait); sendErr != nil {
+	if sendErr := writelease.SubmitDriverContent(ctx, inst, lease, nudge, writelease.DefaultPaneSettlePollInterval, writelease.DefaultPaneSettleMaxWait); sendErr != nil {
 		log.Warn("SessionDriver: failed to send backlog nudge, will not retry — falling through to inactivity timeout",
 			"session", inst.Title, "err", sendErr)
 	} else {
@@ -1020,7 +1032,7 @@ func attemptBacklogNudge(ctx context.Context, inst *instance.Instance, idle time
 //
 // The caller must apply the returned signal immediately (continue/return),
 // mirroring handleInactivityTick's existing pattern.
-func handleDriverFailure(inst *instance.Instance, allowedPath string, policy instance.RetryPolicy, reason string, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
+func handleDriverFailure(inst *instance.Instance, allowedPath string, policy retrypolicy.RetryPolicy, reason string, stop <-chan struct{}) (shouldContinue, shouldReturn bool) {
 	// An archived session is deliberately retired — archiveItemWorkSessions
 	// kills its pane without stopping this driver, so the kill arrives here
 	// looking like a crash. Never answer that with a restart (ADR-001).
@@ -1035,10 +1047,10 @@ func handleDriverFailure(inst *instance.Instance, allowedPath string, policy ins
 	now := time.Now()
 	rs := inst.Snapshot().Retry
 
-	switch instance.EvaluateSessionRetry(rs, policy, reason, now, session.ServerStartTime) {
-	case instance.RetryDecisionScheduled:
+	switch retrypolicy.EvaluateSessionRetry(rs, policy, reason, now, session.ServerStartTime) {
+	case retrypolicy.RetryDecisionScheduled:
 		nextAttempt := rs.RetryAttempt + 1
-		delay := instance.BackoffDelay(rs.RetryAttempt, policy.InitialDelay, policy.MaxDelay, instance.DefaultJitterFraction)
+		delay := retrypolicy.BackoffDelay(rs.RetryAttempt, policy.InitialDelay, policy.MaxDelay, retrypolicy.DefaultJitterFraction)
 		inst.SetRetryProgress(func(st *domain.RetryState) {
 			st.RetryAttempt = nextAttempt
 			st.LastFailureReason = reason
@@ -1051,7 +1063,7 @@ func handleDriverFailure(inst *instance.Instance, allowedPath string, policy ins
 		)
 		return true, false
 
-	case instance.RetryDecisionRestartGrace:
+	case retrypolicy.RetryDecisionRestartGrace:
 		log.Info("SessionDriver: restart-grace — server booted recently, restarting without consuming a retry attempt",
 			"session", inst.Title, "reason", reason,
 		)
@@ -1116,7 +1128,7 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 	}
 
 	if err := send(); err != nil {
-		if errors.Is(err, instance.ErrLeaseBusy) {
+		if errors.Is(err, writelease.ErrLeaseBusy) {
 			// Another writer holds the pane: not a failed attempt, or three
 			// busy ticks would abandon the dialog for good (sticky gave-up).
 			log.Debug("SessionDriver: write lease busy, will retry "+logContext, "session", sessionTitle)
@@ -1145,18 +1157,54 @@ func answerDialogOnce(state *dialogAnswerState, output string, send func() error
 	return state.status
 }
 
-// isStartupDialog returns true when output contains a Claude Code startup
-// interactive prompt that requires a numbered-menu response (e.g. the
-// "Do you trust this folder?" safety check shown on first launch in a new
-// working directory).
+var (
+	trustOption = regexp.MustCompile(`1\.\s+Yes, I trust this folder`)
+	trustFooter = regexp.MustCompile(`(?i)^(?:(?:❯\s*)?2\.\s+No, exit|Enter to confirm\b.*)$`)
+	// ansiSequence matches CSI and OSC sequences and two-byte escapes.
+	ansiSequence = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[@-Z\\\\-_]")
+)
+
+// trustDialogTailLines is how much of the screen's bottom the dialog must fit in.
+const trustDialogTailLines = 14
+
+// isStartupDialog reports whether the screen shows Claude Code's numbered startup
+// trust dialog: its header, its "1. Yes, I trust this folder" option, and its own
+// last line at the bottom of the screen. Text anywhere else on screen, a tool
+// permission prompt, or a dialog without option numbers is not matched. (Claude Code
+// 2.1.333 draws no numbers and selects "No, exit" first, so answering "1" there would
+// decline; the launch path pre-trusts the folder instead, see session/launch/trust.go.)
 func isStartupDialog(output string) bool {
+	output = ansiSequence.ReplaceAllString(output, "")
 	lower := strings.ToLower(output)
-	return (strings.Contains(lower, "trust this folder") ||
-		strings.Contains(lower, "is this a project you created") ||
-		strings.Contains(lower, "quick safety check")) &&
-		// Must have a numbered option to select — avoids false positives on
-		// non-interactive output that merely mentions trust.
-		(strings.Contains(output, "1.") || strings.Contains(output, "❯ 1"))
+	for _, marker := range []string{"do you want to ", "don't ask again", "allow reading", "allow writing", "allow executing"} {
+		if strings.Contains(lower, marker) {
+			return false
+		}
+	}
+	var lines []string
+	for _, line := range strings.Split(output, "\n") {
+		if text := strings.Join(strings.Fields(line), " "); text != "" {
+			lines = append(lines, text)
+		}
+	}
+	if len(lines) == 0 || !endsWithTrustFooter(lines) {
+		return false
+	}
+	// Lines are joined, so a dialog wrapped by a narrow terminal reads as it does wide.
+	tail := strings.Join(lines[max(0, len(lines)-trustDialogTailLines):], " ")
+	lowerTail := strings.ToLower(tail)
+	return trustOption.MatchString(tail) &&
+		(strings.Contains(lowerTail, "quick safety check") || strings.Contains(lowerTail, "is this a project you created"))
+}
+
+// endsWithTrustFooter reports whether the screen's last line, or its last two where the
+// terminal wrapped it, is the dialog's own bottom line.
+func endsWithTrustFooter(lines []string) bool {
+	last := lines[len(lines)-1]
+	if trustFooter.MatchString(last) {
+		return true
+	}
+	return len(lines) > 1 && trustFooter.MatchString(lines[len(lines)-2]+" "+last)
 }
 
 // outputShowsConversationStarted returns true when live terminal content
@@ -1207,7 +1255,7 @@ func scanTerminalForPushedPRURLs(output string) []string {
 		if strings.ContainsAny(word, " \t") || !strings.Contains(word, "github.com/") || !strings.Contains(word, "/pull/") {
 			continue
 		}
-		if ref, err := instance.ParseGitHubURL(word); err == nil && ref.PRNumber > 0 {
+		if ref, err := repopath.ParseGitHubURL(word); err == nil && ref.PRNumber > 0 {
 			urls = append(urls, word)
 		}
 	}
@@ -1220,43 +1268,23 @@ func scanTerminalForPushedPRURLs(output string) []string {
 //
 // Takes the driver loop's ctx (not inst.Preview()'s implicit
 // context.Background()) so this capture-pane subprocess is cancelled the
-// moment StopSessionDriver/Destroy() fires, instead of blocking the driver
+// moment Driver().Stop/Destroy() fires, instead of blocking the driver
 // goroutine's defer cancel() from ever running — see PreviewContext's doc
-// comment (instance_terminal.go).
+// comment (session/pane).
 func tryExtractClaudeSessionID(ctx context.Context, inst *instance.Instance) {
 	if !inst.OneShot {
 		return
 	}
-	output, err := inst.PreviewContext(ctx)
+	output, err := inst.Terminal().PreviewContext(ctx)
 	if err != nil || output == "" {
 		return
 	}
-	uuid := instance.ParseClaudeSessionID(output)
+	uuid := claudeproc.ParseClaudeSessionID(output)
 	if uuid == "" {
 		return
 	}
 	inst.SetClaudeConversationUUID(uuid)
 	log.Info("SessionDriver: captured claude session_id", "session", inst.Title, "session_id", uuid)
-}
-
-// shouldApprovePrompt returns true when the terminal output looks like a
-// directory-access dialog for a path under allowedPath.
-func shouldApprovePrompt(output, allowedPath string) bool {
-	lower := strings.ToLower(output)
-	hasAccess := strings.Contains(lower, "allow reading") ||
-		strings.Contains(lower, "allow writing") ||
-		strings.Contains(lower, "allow executing") ||
-		strings.Contains(lower, "do you want to proceed")
-
-	if !hasAccess {
-		return false
-	}
-
-	// Only approve if the dialog is about a path the session is authorised for.
-	if allowedPath == "" {
-		return true
-	}
-	return strings.Contains(output, allowedPath)
 }
 
 // restartForRetry is the single choke point every restart path (automated
@@ -1271,7 +1299,10 @@ func shouldApprovePrompt(output, allowedPath string) bool {
 // pattern); pass nil when calling from outside any driver loop (RetryNow) —
 // restartForRetry then reuses the instance's existing stopper, or creates one
 // if none exists yet.
-func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy instance.RetryPolicy, stop <-chan struct{}) error {
+func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt string, policy retrypolicy.RetryPolicy, stop <-chan struct{}) error {
+	if inst.IsDeleted() {
+		return instance.ErrSessionDeleted
+	}
 	releaseRetry, claimed := inst.TryBeginRetry()
 	if !claimed {
 		return instance.ErrRetryInFlight
@@ -1311,17 +1342,17 @@ func restartForRetry(inst *instance.Instance, allowedPath, continuationPrompt st
 	}
 
 	// Register before spawning to close the race window between an exiting
-	// goroutine's driverRunning bookkeeping and the new one starting
+	// goroutine's running-flag bookkeeping and the new one starting
 	// (mirrors handleDriverFailure's existing D3 mitigation).
-	driverStop, ok := inst.RegisterDriverContinuation(stop)
+	driverStop, ok := inst.Driver().RegisterContinuation(stop)
 	if !ok {
 		// Destroy already ran. The restart above has already happened; it is cleaned up only when
-		// this ran on a driver goroutine that StopSessionDriver waited for (within driverStopTimeout).
+		// this ran on a driver goroutine that Driver().Stop waited for (within driverrun.StopTimeout).
 		log.Info("SessionDriver: instance destroyed, not spawning retry continuation", "session", inst.Title)
 		return nil
 	}
 	go func() {
-		defer inst.FinishDriverGoroutine()
+		defer inst.Driver().Finish()
 		runSessionDriverWithPrompt(inst, allowedPath, continuationPrompt, policy, driverStop)
 	}()
 	return nil

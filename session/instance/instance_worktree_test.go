@@ -9,12 +9,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
-
-	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/git"
 )
@@ -28,82 +30,6 @@ func runGitOutput(t *testing.T, dir string, args ...string) string {
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "git %v failed: %s", args, out)
 	return string(out)
-}
-
-// TestEnsureDirectorySessionPath_CreatesAndGitInitsMissingDirectory verifies that
-// a not-yet-existing path is created and git-initialized, matching the same
-// behavior the inline SessionTypeDirectory/CreateIfMissing branch had before this
-// logic was extracted into an exported, reusable function.
-func TestEnsureDirectorySessionPath_CreatesAndGitInitsMissingDirectory(t *testing.T) {
-	t.Parallel()
-	base := t.TempDir()
-	target := filepath.Join(base, "new-repo")
-
-	err := EnsureDirectorySessionPath(target)
-	require.NoError(t, err)
-
-	info, statErr := os.Stat(target)
-	require.NoError(t, statErr)
-	require.True(t, info.IsDir())
-
-	_, gitErr := os.Stat(filepath.Join(target, ".git"))
-	require.NoError(t, gitErr, "expected target to be git-initialized")
-}
-
-// TestEnsureDirectorySessionPath_NoopWhenAlreadyExists verifies calling it on an
-// already-existing directory (already a git repo, from a prior call) is a no-op
-// that doesn't error — this is what makes it safe to call once before spawning a
-// session and rely on the spawn's own CreateIfMissing check finding the directory
-// already present.
-func TestEnsureDirectorySessionPath_NoopWhenAlreadyExists(t *testing.T) {
-	t.Parallel()
-	base := t.TempDir()
-	target := filepath.Join(base, "existing-repo")
-
-	require.NoError(t, EnsureDirectorySessionPath(target))
-	// Second call on the same, now-existing (and git-initialized) path must also succeed.
-	require.NoError(t, EnsureDirectorySessionPath(target))
-
-	_, gitErr := os.Stat(filepath.Join(target, ".git"))
-	require.NoError(t, gitErr)
-}
-
-// TestEnsureDirectorySessionPath_ReturnsErrorOnNonNotExistStatFailure verifies that
-// a stat failure other than "does not exist" (e.g. a path component that isn't a
-// directory, producing ENOTDIR) surfaces as an error instead of being silently
-// treated as "already exists, no-op" — a real path a plain os.IsNotExist check
-// would otherwise mask.
-func TestEnsureDirectorySessionPath_ReturnsErrorOnNonNotExistStatFailure(t *testing.T) {
-	t.Parallel()
-	base := t.TempDir()
-	fileAsParent := filepath.Join(base, "not-a-dir")
-	require.NoError(t, os.WriteFile(fileAsParent, []byte("x"), 0o644))
-
-	// fileAsParent is a file, so treating it as a directory component (target
-	// "underneath" it) fails stat with ENOTDIR, not IsNotExist.
-	target := filepath.Join(fileAsParent, "child")
-
-	err := EnsureDirectorySessionPath(target)
-	require.Error(t, err)
-}
-
-// TestEnsureDirectorySessionPath_NoopWhenPathIsAnExistingFile documents the actual
-// (pre-existing, unchanged-by-extraction) behavior: the function only acts when
-// os.Stat reports the path does not exist at all — an existing plain file is left
-// untouched rather than triggering git.InitializeProjectDirectory's own
-// file-collision error, because the exists-check short-circuits first. This
-// matches the original inline SessionTypeDirectory/CreateIfMissing logic exactly.
-func TestEnsureDirectorySessionPath_NoopWhenPathIsAnExistingFile(t *testing.T) {
-	t.Parallel()
-	base := t.TempDir()
-	target := filepath.Join(base, "not-a-dir")
-	require.NoError(t, os.WriteFile(target, []byte("x"), 0o644))
-
-	require.NoError(t, EnsureDirectorySessionPath(target))
-
-	info, statErr := os.Stat(target)
-	require.NoError(t, statErr)
-	require.False(t, info.IsDir(), "the existing file must be left untouched, not replaced with a directory")
 }
 
 // TestSetupFirstTimeWorktree_NewWorktree_AlwaysFailsOnMissingPath documents
@@ -276,11 +202,11 @@ func TestSetupFirstTimeWorktree_NewProject_NoWorktree_When_BranchEmpty(t *testin
 // this test exercises setupFirstTimeWorktree's own default: arm directly.
 func TestSetupFirstTimeWorktree_should_ReturnError_When_SessionTypeUnrecognized(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "bogus-session-type",
 		Path:        t.TempDir(),
 		SessionType: domain.SessionType("bogus"),
-	}
+	})
 
 	err := inst.setupFirstTimeWorktree()
 
@@ -309,11 +235,11 @@ func TestSetupFirstTimeWorktree_should_PublishUpdatedSnapshot_When_SessionTypeDi
 	// baseline snapshot carries it -- lets the assertion below distinguish a
 	// stale, pre-call snapshot from the SessionTypeDirectory case's own
 	// clear-Branch-to-empty write, correctly republished.
-	inst.mu.Lock()
+	inst.mu().Lock()
 	inst.Branch = "stale-pre-call-branch"
 	staleSnap := BuildSnapshot(inst)
-	inst.mu.Unlock()
-	inst.snapshot.Store(staleSnap)
+	inst.mu().Unlock()
+	inst.snapshot().Store(staleSnap)
 	require.Equal(t, "stale-pre-call-branch", inst.Snapshot().Branch)
 
 	require.NoError(t, inst.setupFirstTimeWorktree())
@@ -340,7 +266,7 @@ func TestGetEffectiveRootDir_ReturnsWorktreePath_EvenWhenMissingFromDisk(t *test
 	repoPath := t.TempDir()
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	require.Equal(t, worktreePath, inst.GetEffectiveRootDir())
@@ -359,7 +285,7 @@ func TestWorkspace_FallsBackToRepoRoot_WhenWorktreePathMissingFromDisk(t *testin
 	repoPath := t.TempDir()
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	ws := inst.Workspace()
@@ -380,7 +306,7 @@ func TestWorkspace_UsesWorktreePath_WhenPresentOnDisk(t *testing.T) {
 	// to /private/var (see #558).
 	worktreePath := git.CanonicalizeWorktreePath(t.TempDir())
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	// NewGitWorktreeFromStorage canonicalizes worktreePath via
@@ -407,7 +333,7 @@ func TestWorkspace_ActiveDirAndExistingDir_Diverge_WhenWorktreeMissing(t *testin
 	goneWorktrees := t.TempDir()
 
 	newSession := func(name string) domain.Workspace {
-		inst := &Instance{Title: name, Path: repoPath, Status: domain.Active}
+		inst := NewWithData(fields.Data{Title: name, Path: repoPath, Status: domain.Active})
 		inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, filepath.Join(goneWorktrees, name)))
 		return inst.Workspace()
 	}
@@ -427,7 +353,7 @@ func TestWorkspace_ActiveDir_KeepsWorktreeDir_WhenMissingFromDisk(t *testing.T) 
 	repoPath := t.TempDir()
 	worktreePath := filepath.Join(t.TempDir(), "nonexistent-worktree")
 
-	inst := &Instance{Title: "worktree-session", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "worktree-session", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, worktreePath))
 
 	ws := inst.Workspace()
@@ -443,7 +369,7 @@ func TestWorkspace_NoWorktree_CollapsesToRepoRoot(t *testing.T) {
 	t.Parallel()
 	repoPath := t.TempDir()
 
-	ws := (&Instance{Title: "directory-session", Path: repoPath, Status: domain.Active}).Workspace()
+	ws := (NewWithData(fields.Data{Title: "directory-session", Path: repoPath, Status: domain.Active})).Workspace()
 
 	require.Equal(t, repoPath, ws.RepoRoot)
 	require.Equal(t, repoPath, ws.ActiveDir)
@@ -460,7 +386,7 @@ func TestGetWorkingDirectory_MatchesGetEffectiveRootDir_WhenWorktreePathEmpty(t 
 	t.Parallel()
 	repoPath := t.TempDir()
 
-	inst := &Instance{Title: "empty-worktree-path", Path: repoPath, Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "empty-worktree-path", Path: repoPath, Status: domain.Active})
 	inst.gitManager.SetWorktree(fixturetest.NewTestGitWorktree(repoPath, ""))
 
 	require.Equal(t, repoPath, inst.GetWorkingDirectory())
@@ -486,7 +412,7 @@ func TestGetWorkingDirectory_MatchesGetEffectiveRootDir_WhenWorktreePathEmpty(t 
 // times to make detection deterministic rather than probabilistic.
 func TestGetEffectiveRootDir_ConcurrentWithSetGitHubResolution_NoRace(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "race-regression", Path: "/tmp/initial-path", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "race-regression", Path: "/tmp/initial-path", Status: domain.Creating})
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 
@@ -529,11 +455,11 @@ func TestGetEffectiveRootDir_ConcurrentWithSetGitHubResolution_NoRace(t *testing
 // method's separate, still-unfixed i.Path read (see its doc comment).
 func TestApplyWorktreeDetectionLocked_ConcurrentWithSetGitHubResolution_NoRace(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "worktree-detect-write-race", Status: domain.Creating}
+	inst := NewWithData(fields.Data{Title: "worktree-detect-write-race", Status: domain.Creating})
 	li := NewLiveInstance(inst)
 	defer li.Stop()
 
-	info := &WorktreeInfo{IsWorktree: true, MainRepoRoot: "/tmp/main-repo", GitHubOwner: "detected-owner", GitHubRepo: "detected-repo"}
+	info := &repopath.WorktreeInfo{IsWorktree: true, MainRepoRoot: "/tmp/main-repo", GitHubOwner: "detected-owner", GitHubRepo: "detected-repo"}
 
 	const iterations = 200
 	start := make(chan struct{})

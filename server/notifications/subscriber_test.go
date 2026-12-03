@@ -2,6 +2,8 @@ package notifications
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -206,10 +208,10 @@ func TestCoalescing_LatestEventWins(t *testing.T) {
 // TestCoalescing_DifferentBacklogItemsSurviveWithinWindow reproduces the bug reported
 // 2026-07-19/20 ("I keep getting a PR Creation failed notification, it doesn't show up
 // on the notification page"): every backlog-item notification call site
-// (server/services/backlog_notifier.go's EventBusNotifier.Notify and the three
+// (server/services/notify/backlog_notifier.go's EventBusNotifier.Notify and the three
 // notify* helpers in backlog_service_triage.go) used to publish with an EMPTY
 // sessionID, even though the real backlog item ID was available and only went into
-// metadata["item_id"]. Since coalesceKey is "sessionID:notificationType", two
+// metadata["item_id"]. Since coalesceKey starts with "sessionID:notificationType", two
 // DIFFERENT items' same-type notifications landing in the same coalescing window
 // collapsed to the same key and only the last one survived to the persisted store —
 // even though the live toast for the dropped one still fired.
@@ -414,5 +416,70 @@ func TestCoalescing_NonNotificationEventsIgnored(t *testing.T) {
 	records := appender.getRecords()
 	if len(records) != 0 {
 		t.Errorf("expected 0 records for non-notification events, got %d", len(records))
+	}
+}
+
+// The store lists newest-first by append order, so a flush must append in publish
+// order. A replaced key takes the position of its latest event. Enough keys that
+// map iteration cannot match by chance.
+func TestCoalescing_FlushKeepsPublishOrder(t *testing.T) {
+	t.Parallel()
+	bus := events.NewEventBus(100)
+	defer bus.Close()
+	appender := &mockAppender{}
+
+	stop := flushOnCancel(bus, appender)
+	var want []string
+	for i := range 50 {
+		session := fmt.Sprintf("session-%d", i)
+		publishNotification(bus, session, 1, "first-"+session)
+		if i > 0 {
+			want = append(want, "first-"+session)
+		}
+	}
+	publishNotification(bus, "session-0", 1, "replacement")
+	want = append(want, "replacement")
+	stop()
+
+	records := appender.getRecords()
+	got := make([]string, 0, len(records))
+	for _, r := range records {
+		got = append(got, r.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("append order differs from publish order:\n got %v\nwant %v", got, want)
+	}
+}
+
+// A generic alert for the same session and type in the same window must not
+// replace a question before it is stored.
+func TestCoalescing_QuestionSurvivesLaterAlertInSameWindow(t *testing.T) {
+	t.Parallel()
+	bus := events.NewEventBus(100)
+	defer bus.Close()
+	appender := &mockAppender{}
+	publish := func(id string, metadata map[string]string) {
+		bus.Publish(&events.Event{
+			Type:                 events.EventNotification,
+			Timestamp:            time.Now(),
+			SessionID:            "session-A",
+			NotificationID:       id,
+			NotificationType:     1,
+			NotificationMessage:  id,
+			NotificationMetadata: metadata,
+		})
+	}
+
+	stop := flushOnCancel(bus, appender)
+	publish("question", map[string]string{metaQuestionShape: "single"})
+	publish("alert", nil)
+	stop()
+
+	got := map[string]bool{}
+	for _, r := range appender.getRecords() {
+		got[r.ID] = true
+	}
+	if !got["question"] || !got["alert"] || len(got) != 2 {
+		t.Errorf("expected the question and the alert to both be stored, got %v", got)
 	}
 }

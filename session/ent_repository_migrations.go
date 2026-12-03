@@ -42,8 +42,8 @@ import (
 	"context"
 
 	"github.com/tstapler/stapler-squad/github"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/migrations"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 type Migration interface {
@@ -90,7 +90,7 @@ func WithMigrations(ms ...Migration) RepositoryOption {
 func DefaultStartupMigrations() []Migration {
 	hooks := migrations.Hooks{
 		PRURL:               sessionPRURL,
-		ResolveMainRepoRoot: instance.ResolveMainRepoRoot,
+		ResolveMainRepoRoot: repopath.ResolveMainRepoRoot,
 	}
 	defaults := migrations.Default(hooks)
 	out := make([]Migration, 0, len(defaults))
@@ -117,9 +117,9 @@ func sessionPRURL(path, owner, repo string, prNumber int) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	host := instance.HostFromClonedPath(path, ref)
+	host := repopath.HostFromClonedPath(path, ref)
 	if host == "" {
 		return "", false
 	}
-	return (&instance.GitHubRef{Host: host, Owner: ref.Owner(), Repo: ref.Repo(), PRNumber: prNumber}).PRURL(), true
+	return (&repopath.GitHubRef{Host: host, Owner: ref.Owner(), Repo: ref.Repo(), PRNumber: prNumber}).PRURL(), true
 }

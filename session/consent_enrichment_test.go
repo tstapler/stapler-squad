@@ -8,7 +8,7 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/stretchr/testify/require"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
 
@@ -35,13 +35,13 @@ func TestConsentEnrichmentProbe_ResumesOriginalKeyForEachRoot(t *testing.T) {
 	}, nil, nil)
 	probe := ConsentEnrichmentProbe(gate)
 	_, err = probe(work)
-	require.True(t, errors.Is(err, instance.ErrEnrichmentParked))
+	require.True(t, errors.Is(err, repopath.ErrEnrichmentParked))
 	require.Len(t, gate.Roots(), 1)
 	paths, err := gate.Continue(gate.Roots()[0].ID)
 	require.NoError(t, err)
 	require.Equal(t, []string{work}, paths)
 	_, err = probe(work)
-	require.ErrorIs(t, err, instance.ErrEnrichmentParked)
+	require.ErrorIs(t, err, repopath.ErrEnrichmentParked)
 	require.Len(t, gate.Roots(), 2)
 	for _, r := range gate.Roots() {
 		if !r.Consented {
@@ -55,4 +55,17 @@ func TestConsentEnrichmentProbe_ResumesOriginalKeyForEachRoot(t *testing.T) {
 	require.Equal(t, "guarded", info.GitHubRepo)
 	require.Equal(t, common, info.MainRepoRoot)
 	require.Equal(t, common, info.MainRepoPath)
+}
+
+// A session path with no .git is not a repository, not a failed probe: the
+// consent banner must not report "Enrichment: error" for it.
+func TestConsentEnrichmentProbe_NonRepoPathIsNotAnError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	gate := tcc.NewConsentGate(func(string) tcc.Result { return tcc.Result{} }, nil, nil)
+	info, err := ConsentEnrichmentProbe(gate)(dir)
+	require.NoError(t, err)
+	require.NotNil(t, info)
+	require.False(t, info.IsWorktree)
+	require.Empty(t, info.GitHubOwner)
 }

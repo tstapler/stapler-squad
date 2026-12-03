@@ -12,8 +12,10 @@ import (
 	"github.com/linkdata/deadlock"
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 const (
@@ -43,7 +45,7 @@ type sessionBackoff struct {
 // Sessions that repeatedly yield no JSONL file are throttled via exponential
 // backoff to reduce subprocess spawn rate on idle worktrees.
 type HistoryLinker struct {
-	detector *instance.HistoryFileDetector
+	detector *claudeproc.HistoryFileDetector
 	watcher  *HistoryFileWatcher
 
 	mu             deadlock.RWMutex
@@ -69,7 +71,7 @@ type HistoryLinker struct {
 // (redirected into the isolated config dir under test isolation).
 // This is the production constructor; use NewHistoryLinker in tests.
 func NewHistoryLinkerFromRealInspector() *HistoryLinker {
-	detector := instance.NewHistoryFileDetectorWithRealInspector()
+	detector := claudeproc.NewHistoryFileDetectorWithRealInspector()
 
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
@@ -152,7 +154,7 @@ func (hl *HistoryLinker) rescanNeeded(filePath string) bool {
 			// isClaude reads config from disk, so only evaluate it for the
 			// few live unlinked sessions. A parked session still counts: the
 			// rescan is its only wake-up besides the poll's backoff expiry.
-			awaitingLink = awaitingLink || (live && instance.IsClaude(snap.Program))
+			awaitingLink = awaitingLink || (live && programkind.IsClaude(snap.Program))
 			continue
 		}
 		if live && inst.GetClaudeConversationUUID() == uuid {
@@ -183,7 +185,7 @@ func (hl *HistoryLinker) Instances() []*instance.Instance {
 
 // NewHistoryLinker creates a HistoryLinker backed by the given detector and watcher.
 // Call SetInstances (or AddInstance) to register sessions before starting.
-func NewHistoryLinker(detector *instance.HistoryFileDetector, watcher *HistoryFileWatcher) *HistoryLinker {
+func NewHistoryLinker(detector *claudeproc.HistoryFileDetector, watcher *HistoryFileWatcher) *HistoryLinker {
 	return &HistoryLinker{
 		detector:  detector,
 		watcher:   watcher,
@@ -369,11 +371,11 @@ func (hl *HistoryLinker) correlateSession(inst *instance.Instance, force bool) {
 // detectLink runs the slow detection (tmux pane PID, open files, directory
 // scans) without holding any HistoryLinker lock. viaPath reports that the result
 // came from the claim-sensitive path fallback and must be re-validated at commit.
-func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool) (info *instance.HistoryFileInfo, viaPath bool) {
+func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool) (info *claudeproc.HistoryFileInfo, viaPath bool) {
 	var err error
 
 	// Fast path: inspect open files of the live tmux pane process.
-	pid, pidErr := inst.GetPanePID()
+	pid, pidErr := inst.Terminal().GetPanePID()
 	if pidErr == nil {
 		info, err = hl.detector.Detect(pid)
 		if err != nil {
@@ -414,7 +416,7 @@ func (hl *HistoryLinker) detectLink(inst *instance.Instance, alreadyLinked bool)
 // correlation just made (the old global lock made the later one overwrite it).
 // A path-derived guess for a never-linked session that was linked meanwhile is
 // dropped, so a stale guess cannot overwrite the newer link.
-func (hl *HistoryLinker) commitLink(inst *instance.Instance, info *instance.HistoryFileInfo, viaPath, alreadyLinked bool) *instance.HistoryFileInfo {
+func (hl *HistoryLinker) commitLink(inst *instance.Instance, info *claudeproc.HistoryFileInfo, viaPath, alreadyLinked bool) *claudeproc.HistoryFileInfo {
 	prevPath := inst.Snapshot().HistoryFilePath
 	committed := hl.commitLinkLocked(inst, info, viaPath, alreadyLinked)
 	// A file written before the link existed produces no later event, so hand
@@ -425,7 +427,7 @@ func (hl *HistoryLinker) commitLink(inst *instance.Instance, info *instance.Hist
 	return committed
 }
 
-func (hl *HistoryLinker) commitLinkLocked(inst *instance.Instance, info *instance.HistoryFileInfo, viaPath, alreadyLinked bool) *instance.HistoryFileInfo {
+func (hl *HistoryLinker) commitLinkLocked(inst *instance.Instance, info *claudeproc.HistoryFileInfo, viaPath, alreadyLinked bool) *claudeproc.HistoryFileInfo {
 	hl.claimMu.Lock()
 	defer hl.claimMu.Unlock()
 	if viaPath && !alreadyLinked && inst.HasClaudeSession() {
@@ -449,7 +451,7 @@ func (hl *HistoryLinker) commitLinkLocked(inst *instance.Instance, info *instanc
 // logLinkChange logs only when a link is new or its UUID changes (e.g. after
 // /clear): correlateSession runs on every poll/force-rescan, so an unconditional
 // log would re-announce the same unchanged link on every tick.
-func logLinkChange(inst *instance.Instance, info *instance.HistoryFileInfo, alreadyLinked bool) {
+func logLinkChange(inst *instance.Instance, info *claudeproc.HistoryFileInfo, alreadyLinked bool) {
 	if alreadyLinked {
 		cs := inst.GetClaudeSession()
 		if cs != nil && cs.ConversationUUID != info.ConversationUUID {
@@ -478,7 +480,7 @@ func (hl *HistoryLinker) claimedByOther(inst *instance.Instance, uuid string) bo
 // detectUnclaimedByPath is DetectByPath minus conversations linked to another
 // monitored instance and, for a never-linked session, ones that began before it
 // existed. Returns nil, nil when no candidate qualifies.
-func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path string, neverLinked bool) (*instance.HistoryFileInfo, error) {
+func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path string, neverLinked bool) (*claudeproc.HistoryFileInfo, error) {
 	candidates, err := hl.detector.DetectAllByPath(path)
 	if err != nil || len(candidates) == 0 {
 		return nil, err
@@ -511,7 +513,7 @@ func (hl *HistoryLinker) detectUnclaimedByPath(inst *instance.Instance, path str
 		if notBefore.IsZero() {
 			return &candidates[i], nil
 		}
-		if started, ok := instance.JsonlStartTime(candidates[i].HistoryFilePath); ok && started.Before(notBefore) {
+		if started, ok := claudeproc.JsonlStartTime(candidates[i].HistoryFilePath); ok && started.Before(notBefore) {
 			log.Debug("HistoryLinker: skipping conversation that predates session",
 				"session", inst.Title, "conv_uuid", candidates[i].ConversationUUID)
 			continue

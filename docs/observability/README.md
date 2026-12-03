@@ -15,7 +15,7 @@ living in an unrelated repo.
 | `tmux-spawns.json` | `ssq-tmux-spawns` | tmux client-process spawns by subcommand, caller and spawning function; exec-gate wait/run latency, in-flight and timeouts |
 | `tymux-backend.json` | `ssq-tymux-backend` | tymux vs tmux operation latency (RED), attach stream health, backend mix, tymuxd supervision |
 | `client-network.json` | `ssq-client-network` | Browser RPC rate/latency/errors by method and transport, duplicates and coalescing, batch effectiveness, WebSocket lifecycle/RTT (client and `ws_unary_*` server side), web vitals, long tasks, phone terminal input (client `cm.input`/`cm.ime_anomaly` next to server `terminal_input_*`); see `docs/reference/client-network-telemetry.md` |
-| `vcs-status-stages.json` | `ssq-vcs-status-stages` | `GetVCSStatus` per-stage latency (`git_status`, `shipped_commits`, `diff_stat`), SHA-range cache hit ratio, budget overruns; metrics in `server/services/vcs_range_cache.go` |
+| `vcs-status-stages.json` | `ssq-vcs-status-stages` | `GetVCSStatus` per-stage latency (`git_status`, `shipped_commits`, `diff_stat`), SHA-range cache hit ratio, budget overruns; metrics in `server/services/vcsstatus/vcs_range_cache.go` |
 | `terminal-experience.json` | `ssq-terminal-experience` | Where terminal input lag sits: keystroke-to-echo split into send queue, server, network and render; `capture_pane` decomposition (tymux and tmux); head-of-line waits on every hop; queues, drops, resyncs; scheduler/GC/DB pool wait; an alerts row; see `docs/how-to/find-terminal-input-lag.md` |
 | `terminal-streams.json` | `ssq-terminal-streams` | StreamTerminal creation latency by stage (`terminal_stream.stage_duration`: upgrade, handshake, hub_attach, initial_snapshot, total), creations in flight, close causes (`terminal_stream.closes`: clean, server_closed, error), hub create/teardown by reason and subscriber attach/detach/evict (`streamhub_hub_events_total`, `streamhub_subscriber_events_total`); `terminal_stream.create` spans carry a per-stage event |
 | `database.json` | `ssq-database` | SQLite pool saturation vs execution time per pool and per query call site (`db_*`); see `docs/reference/database-observability.md` |
@@ -42,8 +42,8 @@ session or pane id as a label.
 
 | Metric | Type | Labels | Source |
 |---|---|---|---|
-| `session_backend_operation_duration_ms` | histogram | `backend`, `operation` | `session/backend_observability.go`; lifecycle ops (`start`, `restore`, `attach`) plus per-call `send_keys`, `write_stdin`, `capture_pane`, `resize` on both backends. The hot-path four are metric-only (no span of their own); the unary `capture_pane` RPC still gets an otelconnect client span, subject to the trace sampler. |
-| `session_backend_info` | gauge (always 1) | `backend`, `source` (`global`/`session_override`) | `session/backend_info_metric.go`; refreshed on backend resolution and the rollout status RPC |
+| `session_backend_operation_duration_ms` | histogram | `backend`, `operation` | `session/procbackend/backend_observability.go`; lifecycle ops (`start`, `restore`, `attach`) plus per-call `send_keys`, `write_stdin`, `capture_pane`, `resize` on both backends. The hot-path four are metric-only (no span of their own); the unary `capture_pane` RPC still gets an otelconnect client span, subject to the trace sampler. |
+| `session_backend_info` | gauge (always 1) | `backend`, `source` (`global`/`session_override`) | `session/proccontract/backend_info_metric.go`; refreshed on backend resolution and the rollout status RPC |
 | `tymux_attach_stream_reconnects_total` | counter | `cause` (`error`, `output_gap`) | `session/tymux/stream.go` |
 | `tymux_attach_events_total` | counter | `kind` (`output_gap`, `gap_exceeded`, `snapshot_redraw`) | `session/tymux/stream.go`, `resync.go` |
 | `tymux_attach_heartbeat_age_seconds` | gauge | none | max seconds since any event on a live stream; 0 when none are live |

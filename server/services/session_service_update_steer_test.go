@@ -11,16 +11,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/auditkit"
+	"github.com/tstapler/stapler-squad/server/services/fsops/memfs"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // steerRecordingPM captures SendKeys traffic and reports one pane change after
-// each write so session.SubmitDriverContent's settle/confirm polls succeed.
+// each write so writelease.SubmitDriverContent's settle/confirm polls succeed.
 type steerRecordingPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	mu      sync.Mutex
 	sent    []string
 	pending bool
@@ -70,7 +75,7 @@ func (r *steerRecordingPM) writes() []string {
 func TestUpdateSessionSteer_ShouldSucceedOnMain_WhenHiddenLinkedReviewSession(t *testing.T) {
 	fix := setupForkTestFixture(t)
 	ctx := context.Background()
-	sink := NewAuditSink(func() (string, error) { return "/cfg", nil }, WithAuditFS(newMemFS()))
+	sink := auditkit.NewAuditSink(func() (string, error) { return "/cfg", nil }, auditkit.WithAuditFS(memfs.New()))
 	t.Cleanup(sink.Close)
 	fix.svc.featureFlagSvc.SetAudit(sink, nil)
 
@@ -109,15 +114,15 @@ func TestUpdateSessionSteer_ShouldSucceedOnMain_WhenHiddenLinkedReviewSession(t 
 	msg := "re-check the acceptance criteria"
 	// The hidden-steer path evaluates the rebinding verdict from the stamped
 	// request record, as the production chain provides it.
-	cfg := verdictServiceConfig("localhost:8543", nil)
-	reqCtx := stampedContext(t, &cfg, ListenerLocal, false, "localhost:8543", nil)
+	cfg := VerdictServiceConfig("localhost:8543", nil)
+	reqCtx := StampedContext(t, &cfg, access.ListenerLocal, false, "localhost:8543", nil)
 	resp, err := fix.svc.UpdateSession(reqCtx, connect.NewRequest(&sessionv1.UpdateSessionRequest{
 		Id:           inst.Title,
 		SteerMessage: &msg,
 	}))
 	require.NoError(t, err)
 	require.NotNil(t, resp.Msg.Session)
-	assert.Equal(t, []string{msg, instance.EnterKeySequence}, pm.writes())
+	assert.Equal(t, []string{msg, writelease.EnterKeySequence}, pm.writes())
 }
 
 // CapturePaneContent reports no capture so submit confirmation falls back to HasUpdated.

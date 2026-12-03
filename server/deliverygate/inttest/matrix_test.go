@@ -8,15 +8,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/pkg/classifier"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/deliverygate"
 	"github.com/tstapler/stapler-squad/server/notifications"
 	"github.com/tstapler/stapler-squad/server/push"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 const (
@@ -158,7 +161,7 @@ func (e *matrixEnv) publishEveryType(t *testing.T) {
 	e.bus.Publish(&events.Event{
 		Type: events.EventSessionUpdated,
 		// The instance is Hidden: the gate (not a check in the push builder) drops it.
-		Session:       &instance.Instance{ID: "id-h", UUID: "u-h", Title: hiddenTitle, Status: domain.Stopped, Hidden: true},
+		Session:       instance.NewWithData(fields.Data{ID: "id-h", UUID: "u-h", Title: hiddenTitle, Status: domain.Stopped, Hidden: true}),
 		UpdatedFields: []string{events.FieldStatus},
 	})
 	e.bus.Publish(notifEvent(visibleTitle, sessionv1.NotificationType_NOTIFICATION_TYPE_INFO, sentinelID))
@@ -234,7 +237,7 @@ func TestMatrix_ShouldYieldZeroRoutineOnAutoApprovedSink_WhenHiddenReviewSession
 	gate.Flags().Reload()
 	gate.Index().Replace([]deliverygate.Entry{{UUID: "u-h", Title: hiddenTitle, Hidden: true, Kind: deliverygate.KindReview}})
 
-	h := services.NewApprovalHandler(services.NewApprovalStore(""), nil, events.NewEventBus(8))
+	h := approvals.NewApprovalHandler(approvalkit.NewApprovalStore(""), nil, events.NewEventBus(8))
 	h.SetClassifier(classifier.NewRuleBasedClassifier())
 	h.SetAutoApprovalLogger(store)
 	h.SetAutoApprovedGate(gate)

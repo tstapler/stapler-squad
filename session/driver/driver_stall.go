@@ -8,6 +8,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/retrypolicy"
+	"github.com/tstapler/stapler-squad/session/tagging"
 )
 
 // workingStallMultiplier stretches the interactive stall budget while the
@@ -94,12 +96,12 @@ func decideStall(e stallEvidence) stallVerdict {
 // isAutonomousSession reports whether the backlog pipeline owns inst, so the
 // automated stall -> retry policy (not operator attention) applies to it.
 func isAutonomousSession(inst *instance.Instance) bool {
-	return inst.IsBacklogOriginatedSession() || inst.HasTag(instance.TagBacklogRevision) || instance.IsOneShot(inst)
+	return inst.IsBacklogOriginatedSession() || inst.HasTag(tagging.TagBacklogRevision) || instance.IsOneShot(inst)
 }
 
 // interactiveStallBudget is policy's attention budget, defaulting when unset
 // (a zero RetryPolicy, as in tests and one-off callers).
-func interactiveStallBudget(policy instance.RetryPolicy) time.Duration {
+func interactiveStallBudget(policy retrypolicy.RetryPolicy) time.Duration {
 	if policy.InteractiveStallTimeout > 0 {
 		return policy.InteractiveStallTimeout
 	}
@@ -114,7 +116,7 @@ func gatherStallEvidence(inst *instance.Instance, idle, budget time.Duration) st
 		Autonomous:       isAutonomousSession(inst),
 		Status:           status,
 		ControllerActive: controllerActive,
-		PaneAlive:        inst.HasLivePaneNoCache(),
+		PaneAlive:        inst.Terminal().HasLivePaneNoCache(),
 		Idle:             idle,
 		Budget:           budget,
 	}
@@ -122,7 +124,7 @@ func gatherStallEvidence(inst *instance.Instance, idle, budget time.Duration) st
 
 // logStallDecision records every input to a non-trivial stall verdict so the
 // next occurrence is explainable from the log alone.
-func logStallDecision(inst *instance.Instance, e stallEvidence, v stallVerdict, policy instance.RetryPolicy, now time.Time) {
+func logStallDecision(inst *instance.Instance, e stallEvidence, v stallVerdict, policy retrypolicy.RetryPolicy, now time.Time) {
 	rs := inst.RetrySnapshot()
 	log.Warn("SessionDriver: stall decision",
 		"session", inst.Title,
@@ -144,7 +146,7 @@ func logStallDecision(inst *instance.Instance, e stallEvidence, v stallVerdict, 
 // queue's ReasonStale badge (acknowledgement-aware) and StaleSessionNotifier
 // already surface quiet active sessions and clear when output resumes, so a
 // third path here would duplicate them and ignore acknowledgement.
-func noteInteractiveStall(inst *instance.Instance, e stallEvidence, policy instance.RetryPolicy, now time.Time) {
+func noteInteractiveStall(inst *instance.Instance, e stallEvidence, policy retrypolicy.RetryPolicy, now time.Time) {
 	logStallDecision(inst, e, stallNeedsAttention, policy, now)
 }
 

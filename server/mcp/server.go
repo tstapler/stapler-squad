@@ -10,6 +10,8 @@ import (
 	mcpserver "github.com/mark3labs/mcp-go/server"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/wakes"
 	"github.com/tstapler/stapler-squad/session"
 )
@@ -18,16 +20,18 @@ import (
 // adding one never grows the positional parameter lists below.
 type coreConfig struct {
 	// userPRs backs the GitHub PR tools; nil leaves them unregistered.
-	userPRs   UserPRSource
-	flowSvc   FlowService
+	userPRs UserPRSource
+	flowSvc FlowService
+	// peers backs list_workspace_peers; nil makes the tool answer ErrUnavailable.
+	peers     PeerLister
 	plugins   *session.PluginRegistry
-	refParser TrackerRefParser
+	refParser backlogtools.TrackerRefParser
 	// wakeMetrics is the process-wide wake counter mirror; nil drops counts (a nil *wakes.Metrics is a no-op).
 	wakeMetrics *wakes.Metrics
 	// openWorktree builds worktrees for the VCS and stuck-report tools; nil reports them unavailable.
 	openWorktree WorktreeOpener
 	// github is the GitHub client for the issue/PR/commit tools; nil reports GitHub unavailable.
-	github GitHub
+	github mcpkit.GitHub
 	// nudgeGate guards diagnose_nudge_session's write; nil makes the nudge refuse (fail closed).
 	nudgeGate NudgeGate
 	// extraModules register after the built-in set (see WithToolModules).
@@ -43,6 +47,17 @@ type CoreOption func(*coreConfig)
 // nil or a non-nil value: a typed-nil pointer defeats the absent-service guard.
 func WithFlowService(svc FlowService) CoreOption {
 	return func(c *coreConfig) { c.flowSvc = svc }
+}
+
+// WithWorkspacePeers supplies the query behind list_workspace_peers. Without it the tool
+// answers ErrUnavailable. Pass an untyped nil or a non-nil value.
+func WithWorkspacePeers(p PeerLister) CoreOption {
+	return func(c *coreConfig) { c.peers = p }
+}
+
+// WorkspacePeersFromOptions returns the peer lister the options carry, or nil.
+func WorkspacePeersFromOptions(opts ...CoreOption) PeerLister {
+	return newCoreConfig(opts).peers
 }
 
 // WithUserPRCache enables the GitHub PR tools. Without it they are not
@@ -72,7 +87,7 @@ func WithPluginRegistry(r *session.PluginRegistry) CoreOption {
 
 // WithTrackerRefParser supplies the issue-reference parser behind
 // import_linear_issue / import_jira_issue. Without it those tools return a fetch error.
-func WithTrackerRefParser(p TrackerRefParser) CoreOption {
+func WithTrackerRefParser(p backlogtools.TrackerRefParser) CoreOption {
 	return func(c *coreConfig) { c.refParser = p }
 }
 
@@ -107,7 +122,7 @@ func PluginRegistryFromOptions(opts ...CoreOption) *session.PluginRegistry {
 }
 
 // TrackerRefParserFromOptions returns the tracker ref parser the options carry, or nil.
-func TrackerRefParserFromOptions(opts ...CoreOption) TrackerRefParser {
+func TrackerRefParserFromOptions(opts ...CoreOption) backlogtools.TrackerRefParser {
 	return newCoreConfig(opts).refParser
 }
 
@@ -141,8 +156,8 @@ func NewCore(
 	storage *session.Storage,
 	eventBus *events.EventBus,
 	backlogEnabled func() bool,
-	autoReopener AutoReopener,
-	backlogSvc BacklogRPC,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
 	opts ...CoreOption,
 ) *mcpserver.MCPServer {
@@ -175,8 +190,8 @@ func NewHTTPHandler(
 	storage *session.Storage,
 	eventBus *events.EventBus,
 	backlogEnabled func() bool,
-	autoReopener AutoReopener,
-	backlogSvc BacklogRPC,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
 	opts ...CoreOption,
 ) *mcpserver.StreamableHTTPServer {
@@ -206,8 +221,8 @@ func RunServer(
 	storage *session.Storage,
 	eventBus *events.EventBus,
 	backlogEnabled func() bool,
-	autoReopener AutoReopener,
-	backlogSvc BacklogRPC,
+	autoReopener backlogtools.AutoReopener,
+	backlogSvc backlogtools.BacklogRPC,
 	liveCheck func(sessionUUID string) bool,
 	opts ...CoreOption,
 ) error {
@@ -216,7 +231,7 @@ func RunServer(
 	// Inject session UUID from environment into the root context so that
 	// backlog tools can identify the calling session.
 	if uuid := os.Getenv("STAPLER_SESSION_UUID"); uuid != "" {
-		ctx = WithSessionUUID(ctx, uuid)
+		ctx = mcpkit.WithSessionUUID(ctx, uuid)
 		log.InfoLog().Printf("[mcp] session UUID injected from environment: %s", uuid)
 	}
 
@@ -275,4 +290,18 @@ func registerDiscoveryTools(s *mcpserver.MCPServer, d *discoveryHandlers) {
 		),
 		d.searchSessions,
 	)
+}
+
+// WithGitHub supplies the GitHub client behind import_github_issue,
+// report_duplicate, report_pr_created and its PR cross-check. Without it those
+// calls fail with ErrGitHubUnavailable. Pass an untyped nil or a non-nil value:
+// a typed-nil pointer defeats the absent-port guard.
+func WithGitHub(g mcpkit.GitHub) CoreOption {
+	return func(c *coreConfig) { c.github = g }
+}
+
+// GitHubFromOptions returns the GitHub port the options carry, or nil.
+// It lets wiring tests prove each transport injects one.
+func GitHubFromOptions(opts ...CoreOption) mcpkit.GitHub {
+	return newCoreConfig(opts).github
 }

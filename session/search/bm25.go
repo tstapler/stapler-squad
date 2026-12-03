@@ -132,9 +132,12 @@ func (s *BM25Scorer) ScoreAll(queryTerms []string) []ScoredDocument {
 		}
 	}
 
-	// Sort by score descending
+	// Score descending; DocID breaks ties because candidates came from a map.
 	sort.Slice(results, func(i, j int) bool {
-		return results[i].Score > results[j].Score
+		if results[i].Score != results[j].Score {
+			return results[i].Score > results[j].Score
+		}
+		return results[i].DocID < results[j].DocID
 	})
 
 	return results

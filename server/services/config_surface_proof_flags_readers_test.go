@@ -19,10 +19,14 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/updatecheck"
+	"github.com/tstapler/stapler-squad/session/display"
 	"github.com/tstapler/stapler-squad/session/gitwt"
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/paneactivity"
 	"github.com/tstapler/stapler-squad/session/unfinished"
 )
@@ -45,15 +49,15 @@ func TestConfigSurfaceProof_TCCEnrichmentConsent_ChangesStartupGate(t *testing.T
 
 func TestConfigSurfaceProof_ChangelogFlags_ChangeReaders(t *testing.T) {
 	set := bkfFlagWriter(t)
-	set(ChangelogFlagName, true)
+	set(featureflags.ChangelogFlagName, true)
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		set(ChangelogFlagName, setting.(bool))
-		return ChangelogEnabled(config.LoadConfig(), testFlagRegistry())
+		set(featureflags.ChangelogFlagName, setting.(bool))
+		return updatecheck.ChangelogEnabled(config.LoadConfig(), testFlagRegistry())
 	}, false, true)
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		set(UpdateCheckFlagName, setting.(bool))
-		return UpdateCheckFlagEnabled(config.LoadConfig(), testFlagRegistry())
+		set(featureflags.UpdateCheckFlagName, setting.(bool))
+		return updatecheck.UpdateCheckFlagEnabled(config.LoadConfig(), testFlagRegistry())
 	}, false, true)
 }
 
@@ -61,13 +65,13 @@ func TestConfigSurfaceProof_BrowserPassthrough_ChangesInstanceManagerGate(t *tes
 	set := bkfFlagWriter(t)
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set("browser-passthrough", setting.(bool))
-		return instance.BrowserPassthroughEnabled(config.LoadConfig())
+		return display.BrowserPassthroughEnabled(config.LoadConfig())
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_PiSupport_ChangesPiExtensionHook(t *testing.T) {
 	set := bkfFlagWriter(t)
-	h := &ApprovalHandler{}
+	h := &approvals.ApprovalHandler{}
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(config.FeaturePiSupport, setting.(bool))
 		rec := httptest.NewRecorder()
@@ -80,9 +84,9 @@ func TestConfigSurfaceProof_BlockApprovalOnCIFailure_ChangesResolveApproval(t *t
 	set := bkfFlagWriter(t)
 	attempts := 0
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		set(blockApprovalOnCIFailureFlagName, setting.(bool))
-		store := NewApprovalStore("")
-		svc := NewApprovalService(store)
+		set(flagsvc.BlockApprovalOnCIFailureFlagName, setting.(bool))
+		store := approvalkit.NewApprovalStore("")
+		svc := approvals.NewApprovalService(store)
 		svc.SetLiveInstanceFinder(&fakeApprovalLiveInstanceFinder{inst: failingCIInstance("bkf-session")})
 		attempts++
 		id := "bkf-approval-" + strings.Repeat("x", attempts)
@@ -101,14 +105,14 @@ func TestConfigSurfaceProof_WorkspacePeersNudge_ChangesPromptBlock(t *testing.T)
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		set(featureflags.WorkspacePeersNudgeFlagName, setting.(bool))
-		return WorkspacePeersBlockFor(t.Context(), storage, repoPath) != ""
+		return flagsvc.WorkspacePeersBlockFor(t.Context(), storage, repoPath) != ""
 	}, false, true)
 }
 
 func TestConfigSurfaceProof_GitHubGraphQLPRInfo_ChangesPRInfoDispatch(t *testing.T) {
 	set := bkfFlagWriter(t)
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		set(githubGraphQLMigrationFlagName, setting.(bool))
+		set(flagsvc.GithubGraphQLMigrationFlagName, setting.(bool))
 		return github.GraphQLPRInfoEnabled()
 	}, false, true)
 }
@@ -136,7 +140,7 @@ func TestConfigSurfaceProof_GitHubPriorityAdmission_ChangesBackgroundAdmission(t
 
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
 		github.ResetRateLimiterForTest(t)
-		set(githubPriorityAdmissionFlagName, setting.(bool))
+		set(flagsvc.GithubPriorityAdmissionFlagName, setting.(bool))
 		github.ResetPriorityAdmissionFlagCacheForTest()
 		require.NoError(t, do(github.OriginInteractive), "primes the limiter below headroom")
 		return do(github.OriginPRStatusPoller) == nil
@@ -154,7 +158,7 @@ func TestConfigSurfaceProof_UnfinishedMmapIndex_ChangesLoaderChoice(t *testing.T
 func TestConfigSurfaceProof_WorktreeChangeDetection_ChangesWorktreeSetup(t *testing.T) {
 	set := bkfFlagWriter(t)
 	svctest.AssertConfigChangesBehavior(t, func(setting any) any {
-		set(worktreeChangeDetectionFlagName, setting.(bool))
+		set(flagsvc.WorktreeChangeDetectionFlagName, setting.(bool))
 		return gitwt.WorktreeChangeDetectionEnabled()
 	}, false, true)
 }

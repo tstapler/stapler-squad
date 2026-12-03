@@ -5,8 +5,11 @@ import (
 
 	githubpkg "github.com/tstapler/stapler-squad/github"
 	servermcp "github.com/tstapler/stapler-squad/server/mcp"
+	"github.com/tstapler/stapler-squad/server/mcp/backlogtools"
 	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
+	"github.com/tstapler/stapler-squad/server/services/guidance"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/scrollback"
 )
@@ -15,17 +18,17 @@ import (
 // satisfying the consumer-side ports server/mcp defines for them.
 var (
 	_ servermcp.TerminalScrollback = (*scrollback.ScrollbackManager)(nil)
-	_ servermcp.AutoReopener       = (*backlogsvc.BacklogService)(nil)
+	_ backlogtools.AutoReopener    = (*backlogsvc.BacklogService)(nil)
 	_ servermcp.UserPRSource       = (*githubpkg.UserPRCache)(nil)
-	_ servermcp.BacklogRPC         = (*backlogsvc.BacklogService)(nil)
+	_ backlogtools.BacklogRPC      = (*backlogsvc.BacklogService)(nil)
 	_ servermcp.SessionRPC         = mcpSessionAdapter{}
-	_ servermcp.HelpAnswerer       = (*services.GuidanceRequestService)(nil)
+	_ servermcp.HelpAnswerer       = (*guidance.GuidanceRequestService)(nil)
 	_ servermcp.NudgeGate          = nudgeGateFunc(nil)
 )
 
 // mcpAutoReopener returns a nil interface for a nil service: boxing the nil
 // pointer would make the handler's `autoReopener != nil` guard true and panic.
-func mcpAutoReopener(svc *backlogsvc.BacklogService) servermcp.AutoReopener {
+func mcpAutoReopener(svc *backlogsvc.BacklogService) backlogtools.AutoReopener {
 	if svc == nil {
 		return nil
 	}
@@ -43,7 +46,7 @@ func mcpUserPRSource(cache *githubpkg.UserPRCache) servermcp.UserPRSource {
 
 // mcpBacklogRPC returns a nil interface for a nil service: boxing the nil
 // pointer would defeat the handlers' `backlogSvc == nil` guards and panic.
-func mcpBacklogRPC(svc *backlogsvc.BacklogService) servermcp.BacklogRPC {
+func mcpBacklogRPC(svc *backlogsvc.BacklogService) backlogtools.BacklogRPC {
 	if svc == nil {
 		return nil
 	}
@@ -56,15 +59,15 @@ func mcpBacklogRPC(svc *backlogsvc.BacklogService) servermcp.BacklogRPC {
 type mcpSessionAdapter struct{ *services.SessionService }
 
 func (mcpSessionAdapter) InjectHooksConfig(rootDir, sessionTitle string, hooks []string) error {
-	names := make([]services.HookName, len(hooks))
+	names := make([]approvals.HookName, len(hooks))
 	for i, h := range hooks {
-		names[i] = services.HookName(h)
+		names[i] = approvals.HookName(h)
 	}
-	return services.InjectHooksConfig(rootDir, sessionTitle, names)
+	return approvals.InjectHooksConfig(rootDir, sessionTitle, names)
 }
 
 func (mcpSessionAdapter) RefreshInstanceHookProof(inst *instance.Instance) {
-	services.RefreshInstanceHookProof(inst)
+	approvals.RefreshInstanceHookProof(inst)
 }
 
 // mcpSessionRPC returns a nil interface for a nil service: boxing the nil

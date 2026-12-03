@@ -8,13 +8,16 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/testutil"
 )
 
@@ -95,7 +98,7 @@ func TestArchiveSession_PublishesSessionArchivedEvent(t *testing.T) {
 // below, which all need a live, storage-backed instance to archive.
 func addLivePausedInstance(t *testing.T, fix *forkTestFixture, uuid, title string) *instance.Instance {
 	t.Helper()
-	require.NoError(t, fix.storage.AddInstance(&instance.Instance{
+	require.NoError(t, fix.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:     title,
 		UUID:      uuid,
 		Path:      "/tmp/test",
@@ -103,7 +106,7 @@ func addLivePausedInstance(t *testing.T, fix *forkTestFixture, uuid, title strin
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 	loaded, err := fix.storage.LoadInstances()
 	require.NoError(t, err)
 	var liveInst *instance.Instance
@@ -169,7 +172,7 @@ func TestArchiveSessionByUUID_should_useStorageFallback_When_SessionNotInLivePol
 	fix := setupForkTestFixture(t)
 	defer fix.cleanup()
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "not-in-poller",
 		UUID:      "test-uuid-not-in-poller",
 		Path:      "/tmp/test",
@@ -177,7 +180,7 @@ func TestArchiveSessionByUUID_should_useStorageFallback_When_SessionNotInLivePol
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, fix.storage.AddInstance(inst))
 	require.Nil(t, fix.poller.FindInstance("test-uuid-not-in-poller"), "precondition: session must not be in the live poller")
 
@@ -208,7 +211,7 @@ func TestArchiveSessionByUUID_should_returnNilWithoutPanicking_When_ConcStorageI
 	t.Parallel()
 
 	queue := queue.NewReviewQueue()
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	poller := session.NewReviewQueuePoller(queue, statusMgr, nil)
 
 	// Construct SessionService directly (not via NewSessionService) so this test only

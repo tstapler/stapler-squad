@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -15,6 +14,9 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/adapters"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git/backend"
@@ -22,6 +24,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/markerstore"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 func (s *SessionService) findLifecycleInstance(instances []*instancepkg.Instance, id string) *instancepkg.Instance {
@@ -64,7 +68,7 @@ func (s *SessionService) HibernateSession(
 
 	// Stop any running autonomous driver so it does not continue injecting prompts
 	// into a session whose process is about to be killed.
-	s.AutonomousSvc.stopAndDeregisterDriver(instance.Title)
+	s.AutonomousSvc.StopDriverForSession(instance.Title)
 
 	// Set reason before transitioning so the After hook can read it
 	reason := req.Msg.Reason
@@ -177,135 +181,6 @@ func (s *SessionService) ResumeCrashedSession(
 
 // DeleteSession stops and removes a session, cleaning up resources.
 // +api: session:delete
-// cleanupPartialCreation idempotently tears down whatever subset of
-// {tmux session, git worktree/clone directory} an instance has actually
-// acquired, and is a no-op (returns nil) for any resource that never came
-// into existence. It generalizes DeleteSession's original live-instance
-// cleanup (previously a direct instance.Destroy() call) so Cancel (Epic 3.2)
-// and Retry (Epic 3.3) can reuse the same already-solved edge cases instead
-// of re-deriving them.
-//
-// instance.Destroy() alone is insufficient here: Destroy() short-circuits
-// via its `!i.started.Load()` guard and returns nil without touching either
-// resource whenever the instance never reached a fully-started Active state
-// (session/instance.go's Destroy) — exactly the state a creation pipeline
-// leaves an instance in when it fails or is cancelled after acquiring a
-// worktree but before tmux startup completes. For a fully-started instance,
-// this defers to Destroy() so DeleteSession's existing guarantees (VNC/CDP
-// teardown, diff-stats capture, EventStopped, the destroyChainTimeout bound)
-// are preserved unchanged.
-//
-// Both KillSession() and CleanupWorktree() are independently idempotent —
-// they check HasSession()/HasWorktree() before doing anything — so calling
-// this twice, or on an instance with zero, one, or both resources present,
-// is always safe.
-//
-// Known accepted limitation (BUG-072, see plan.md's Domain Glossary): the
-// underlying cleanup work (git worktree remove) is not itself
-// context-bounded, so a hung removal can outlive a caller's timeout as an
-// untracked goroutine. Not fixed here — this helper inherits that property
-// from DeleteSession's existing chain rather than worsening it.
-func cleanupPartialCreation(instance *instancepkg.Instance, force bool) error {
-	if instance.Started() {
-		return destroyInstance(instance, force)
-	}
-
-	// BUG-099: this branch never called Destroy(), so it never called
-	// StopSessionDriver — leaving a SessionDriver goroutine the async
-	// creation pipeline was still racing to start completely unstoppable.
-	// Call it unconditionally, mirroring Destroy()'s own top-of-function
-	// call, so any StartSessionDriver arriving after this point refuses to
-	// start (driverDestroyed). See docs/bugs/fixed/BUG-099-*.md.
-	instancepkg.StopSessionDriver(instance)
-
-	// Re-check Started() immediately after StopSessionDriver: if a
-	// concurrent Instance.Start() completed while we were stopping the
-	// driver, the instance is now fully started and must go through
-	// Destroy()'s full teardown (VNC/CDP, diff-stats, EventStopped) instead
-	// of falling through to the defense-in-depth guard below, which is only
-	// safe for an instance that never finished starting.
-	if instance.Started() {
-		return destroyInstance(instance, force)
-	}
-
-	// Task 3.1.1d: defense-in-depth liveness guard. instance.Started() is
-	// only flipped true at the very end of Instance.Start() (session/instance.go's
-	// startLocked, i.started.Store(true)) -- well after the worktree is set up
-	// and the tmux session is actually launched (i.pm().Start(startPath)). A
-	// crash in that window leaves an instance that reports Started()==false
-	// (and whose persisted Status a caller like Cancel/Retry reads as
-	// Creating/Failed) even though both resources genuinely came up healthy.
-	// Re-check liveness immediately before each destructive step so that
-	// narrow window doesn't cost real, working session state -- see
-	// pre-mortem.md failure #2 (P1). This does not apply to the
-	// instance.Started() branch above (DeleteSession's normal path for a
-	// fully-started session): that branch must still unconditionally destroy
-	// a live session the user explicitly asked to delete.
-	var errs []error
-	if instance.TmuxSessionExists() {
-		log.Warn("cleanupPartialCreation: tmux session is alive despite instance.Started()==false; skipping kill (defense-in-depth guard)",
-			"session", instance.Title)
-	} else if err := instance.KillSession(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to kill tmux session: %w", err))
-	}
-
-	if worktreePath := instance.GetEffectiveRootDir(); instance.HasGitWorktree() && worktreeLooksAlive(worktreePath) {
-		log.Warn("cleanupPartialCreation: worktree looks alive/healthy despite instance.Started()==false; skipping removal (defense-in-depth guard)",
-			"session", instance.Title, "path", worktreePath)
-	} else if err := removeWorktreeUnlessDirty(instance, force); err != nil {
-		errs = append(errs, fmt.Errorf("failed to cleanup git worktree: %w", err))
-	}
-	return errors.Join(errs...)
-}
-
-// destroyInstance is Destroy, or ForceDestroy when the caller explicitly asked to discard
-// uncommitted work in the session's worktree.
-func destroyInstance(instance *instancepkg.Instance, force bool) error {
-	if force {
-		return instance.ForceDestroy()
-	}
-	return instance.Destroy()
-}
-
-// removeWorktreeUnlessDirty removes the worktree, refusing (session.ErrWorktreeDirty) when it
-// holds uncommitted changes unless force is set.
-func removeWorktreeUnlessDirty(instance *instancepkg.Instance, force bool) error {
-	if !force {
-		if err := instance.CheckWorktreeRemovable(); err != nil {
-			return err
-		}
-	}
-	return instance.CleanupWorktree()
-}
-
-// worktreeLooksAlive is the "cheap git-status check" backstop Task 3.1.1d
-// calls for: it confirms the directory exists and is a functioning git
-// checkout, mirroring session/git's own IsDirtyWithHint check
-// (`git status --porcelain`) rather than reinventing a second one.
-//
-// go-git was tried first per .claude/rules/prefer-go-git-over-subshells.md,
-// but PlainOpenWithOptions(path, {DetectDotGit: true}).Head() reliably
-// returns "reference not found" for a real `git worktree add` checkout
-// (verified against a fresh worktree: go-git resolves the linked .git file
-// and commondir correctly enough to open the repo, but not to resolve HEAD
-// through it) -- worktrees are exactly what every resource this guard checks
-// is. That's the specific, documented failure mode the fallback rule asks
-// for, so this shells out instead, scoped to a short timeout like every
-// other git subprocess call in this file (e.g. the origin/HEAD..HEAD count
-// below).
-func worktreeLooksAlive(path string) bool {
-	if path == "" {
-		return false
-	}
-	if info, err := os.Stat(path); err != nil || !info.IsDir() {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_, err := gitprovider.Backend().IsDirty(ctx, backend.Local{Root: backend.RepoRoot(path)}, backend.IntentDestructive)
-	return err == nil
-}
-
 func (s *SessionService) DeleteSession(
 	ctx context.Context,
 	req *connect.Request[sessionv1.DeleteSessionRequest],
@@ -320,11 +195,13 @@ func (s *SessionService) DeleteSession(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list instances: %w", err))
 	}
-	sessionTitle := ""
+	sessionTitle, tmuxTitle := "", ""
+	var storedData domain.InstanceData
 	sessionUUID := req.Msg.Id // fallback: use the supplied ID if UUID not found
 	for _, d := range dataSlice {
 		if d.Title == req.Msg.Id || d.UUID == req.Msg.Id {
-			sessionTitle = d.Title
+			storedData = d
+			sessionTitle, tmuxTitle = d.Title, d.TmuxNameTitle()
 			if d.UUID != "" {
 				sessionUUID = d.UUID
 			}
@@ -338,7 +215,7 @@ func (s *SessionService) DeleteSession(
 	// Stop any running autonomous driver before destroying resources.
 	// This prevents the driver goroutine from calling inst.Preview() or SendCommandImmediate
 	// on a freed/cleaned-up instance after the session is gone (use-after-delete hazard).
-	s.AutonomousSvc.stopAndDeregisterDriver(sessionTitle)
+	s.AutonomousSvc.StopDriverForSession(sessionTitle)
 
 	// Capture the live instance BEFORE removing from pollers. removeFromAllPollers
 	// (below) evicts this session from the ReviewQueuePoller's instance list — the
@@ -382,6 +259,12 @@ func (s *SessionService) DeleteSession(
 		}
 	}
 
+	// Before anything else can race it: a stale revival between Destroy and the row delete would
+	// leave a live session that nothing destroys again.
+	if liveInst != nil {
+		liveInst.MarkDeleted()
+	}
+
 	// Remove from all pollers BEFORE deleting from storage. This is atomic from the
 	// poller's perspective and closes the race window where external discovery could
 	// re-add the session between storage deletion and the old LoadInstances() reload.
@@ -396,7 +279,7 @@ func (s *SessionService) DeleteSession(
 	if liveInst != nil {
 		s.trackCleanup(func() {
 			err := waitForDestroyLoggingSlowCleanup(func() error {
-				return cleanupPartialCreation(liveInst, req.Msg.Force)
+				return sessioncreate.CleanupPartialCreation(liveInst, req.Msg.Force)
 			}, s.deleteSessionCleanupTimeout, func() {
 				log.Warn("session cleanup still running in background after timeout", "session", req.Msg.Id, "timeout", s.deleteSessionCleanupTimeout)
 			})
@@ -408,7 +291,7 @@ func (s *SessionService) DeleteSession(
 			// missing entirely): Registry.Register (called from
 			// CreateManagedInstance for every CreateSession) has no
 			// corresponding release anywhere on the delete path, so every
-			// deleted session otherwise leaked its runActor goroutine for the
+			// deleted session otherwise leaked its record actor goroutine for the
 			// life of the process. ForceRelease is a no-op if the registry
 			// has no entry for this ID (nil s.registry, or a session that
 			// predates registry wiring), and runs after cleanupPartialCreation
@@ -424,7 +307,7 @@ func (s *SessionService) DeleteSession(
 		// its deterministic name so the Claude process inside it doesn't survive as
 		// an orphan after the DB record is gone.
 		s.trackCleanup(func() {
-			if err := killTmuxSessionByTitle(context.Background(), sessionTitle, true, []string{sessionUUID}); err != nil {
+			if err := killTmuxSessionByTitle(context.Background(), tmuxTitle, true, []string{sessionUUID}); err != nil {
 				log.Warn("failed to kill tmux session for non-live instance", "session", req.Msg.Id, "err", err)
 			}
 			// See the liveInst-present branch's comment above: release any
@@ -445,191 +328,27 @@ func (s *SessionService) DeleteSession(
 		log.Warn("cancelled pending approvals for deleted session", "session", req.Msg.Id, "count", len(cancelled))
 	}
 
+	// Stop the shells while the session's row still exists: persisted shells are found through
+	// it, and a session re-created under this title afterwards must not lose its own. The wait is
+	// short so a slow shell cannot hold the RPC; the stop continues in the background.
+	s.stopShellsBeforeDelete(liveInst, storedData)
+
 	// Delete from storage using Title (the storage key), not the client-supplied ID which may be a UUID.
 	if err := s.storage.DeleteInstance(sessionTitle); err != nil {
+		if liveInst != nil {
+			liveInst.ClearDeleted() // the row stays, so the record must stay reopenable
+		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
 	}
 
 	// Publish SessionDeleted event to all watchers. Use UUID so the frontend
 	// entity adapter (keyed by UUID) matches and tombstones the correct entry.
-	s.onSessionDeletedForReply(sessionUUID)
+	s.replyService().SessionDeleted(sessionUUID)
 	s.eventBus.Publish(events.NewSessionDeletedEvent(sessionUUID))
 
 	return connect.NewResponse(&sessionv1.DeleteSessionResponse{
 		Success: true,
 		Message: fmt.Sprintf("Session '%s' deleted successfully", req.Msg.Id),
-	}), nil
-}
-
-// CancelSessionCreation cancels an in-progress (Status == Creating) session
-// creation (Epic 3.2, Story 3.2.1): it interrupts the Background Resolution
-// Pipeline goroutine (if one still exists in this process), cleans up any
-// partially-acquired resources via cleanupPartialCreation, and removes the
-// instance entirely — a cancelled creation is deleted outright, not left as
-// a Failed card (see the async-session-creation plan's Domain Glossary).
-//
-// Unlike DeleteSession, this does not publish a SessionDeletedEvent: per the
-// plan's Epic 3.2 "Known asymmetry" note, that's flagged as adjacent, optional
-// follow-up work (Task 3.2.1g), not a requirement of this RPC.
-//
-// +api: session:cancel-creation
-func (s *SessionService) CancelSessionCreation(
-	ctx context.Context,
-	req *connect.Request[sessionv1.CancelSessionCreationRequest],
-) (*connect.Response[sessionv1.CancelSessionCreationResponse], error) {
-	if req.Msg.Id == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session id is required"))
-	}
-
-	inst := s.FindLiveInstance(req.Msg.Id)
-	if inst == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", req.Msg.Id))
-	}
-
-	if status, _ := inst.StatusAndFailureReason(); status != domain.Creating {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("session %s is not in Creating status (current status=%s)", req.Msg.Id, status))
-	}
-
-	// Bump creationEpoch as its own actor mailbox round-trip BEFORE
-	// re-reading status (Task 3.2.1c): this is what lets the two racing
-	// writers -- this handler and the Background Resolution Pipeline's own
-	// commitTerminalStatus -- resolve deterministically to exactly one
-	// outcome. If the pipeline's TryForceStatusIfEpoch call executed inside
-	// the actor mailbox before this bump, it already won with the pre-bump
-	// epoch and the status read below observes Active; if it executes at or
-	// after this bump, it observes a stale epoch and no-ops, leaving Status
-	// == Creating for this handler to win instead. Skipping the bump (or
-	// combining it with the read into one command) would reopen the race
-	// ADR-002 closes.
-	inst.BumpCreationEpoch()
-	if status, _ := inst.StatusAndFailureReason(); status != domain.Creating {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("session %s is no longer Creating (status=%s); the session finished creating before cancellation could apply", req.Msg.Id, status))
-	}
-
-	// Nil-safe: a post-restart instance's pipeline goroutine (and its
-	// context.CancelFunc) is process-local and never persisted (ADR-002's
-	// Consequences), so a nil CancelFunc here means there is no live
-	// goroutine to interrupt in this process, not an error -- proceed
-	// straight to cleanup/removal exactly as the live-cancel-func case does.
-	if cancelFunc := inst.CreationCancelFunc(); cancelFunc != nil {
-		cancelFunc()
-	}
-
-	if err := cleanupPartialCreation(inst, false); err != nil {
-		log.Warn("CancelSessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
-	}
-
-	s.removeFromAllPollers(inst.Title)
-	if err := s.storage.DeleteInstance(inst.Title); err != nil {
-		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to delete instance from storage: %w", err))
-	}
-
-	// Release this instance's actor from the SessionService-wide
-	// *registry.Registry -- see DeleteSession's identical comment (Epic 6.2's
-	// goleak hammer test) for why this is required: without it, a cancelled
-	// creation leaks its runActor goroutine exactly like a deleted session
-	// did. cleanupPartialCreation above already ran synchronously (unlike
-	// DeleteSession's backgrounded version), so it's safe to release here
-	// immediately. No-op if s.registry has no entry for this ID.
-	if s.registry != nil {
-		s.registry.ForceRelease(inst.GetStableID())
-	}
-
-	RecordSessionCreationMetrics(ctx, "cancelled", time.Since(inst.CreatedAt))
-
-	return connect.NewResponse(&sessionv1.CancelSessionCreationResponse{
-		Success: true,
-		Message: fmt.Sprintf("session creation '%s' cancelled", req.Msg.Id),
-	}), nil
-}
-
-// RetrySessionCreation retries a Failed session creation in place (Epic 3.3,
-// Story 3.3.1): TryStartRetry is the single validate-Failed + bump-epoch +
-// reset-to-Creating operation, atomic inside one actor command (session/
-// instance_actor_setters.go). If it reports started == false, the instance
-// was no longer Failed by the time its command ran in the mailbox (a
-// concurrent retry beat this one, or the instance finished/changed status
-// on its own) -- this handler returns FailedPrecondition immediately,
-// before touching cleanup or spawning anything, exactly as Task 3.3.1's
-// double-click acceptance criterion requires.
-//
-// On started == true, this stops the outgoing attempt's pipeline goroutine
-// (nil-tolerant, same rationale as CancelSessionCreation above), cleans up
-// any partially-acquired resources via cleanupPartialCreation, then
-// re-spawns the Background Resolution Pipeline against the SAME instance
-// ID/storage row using the new epoch TryStartRetry returned. Only a
-// SessionUpdatedEvent is published here (and again from within the
-// pipeline as it progresses) -- never a second SessionCreatedEvent, so a
-// retried instance never produces a duplicate card.
-//
-// +api: session:retry-creation
-func (s *SessionService) RetrySessionCreation(
-	ctx context.Context,
-	req *connect.Request[sessionv1.RetrySessionCreationRequest],
-) (*connect.Response[sessionv1.RetrySessionCreationResponse], error) {
-	if req.Msg.Id == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("session id is required"))
-	}
-
-	inst := s.FindLiveInstance(req.Msg.Id)
-	if inst == nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("session not found: %s", req.Msg.Id))
-	}
-
-	newEpoch, started := inst.TryStartRetry()
-	if !started {
-		status, _ := inst.StatusAndFailureReason()
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("session %s is not in Failed status (current status=%s)", req.Msg.Id, status))
-	}
-
-	// Nil-safe: a post-restart instance's pipeline goroutine (and its
-	// context.CancelFunc) is process-local and never persisted (ADR-002's
-	// Consequences), so a nil CancelFunc here means there is no live
-	// goroutine left to interrupt in this process -- proceed straight to
-	// cleanup exactly as CancelSessionCreation's equivalent guard does.
-	if cancelFunc := inst.CreationCancelFunc(); cancelFunc != nil {
-		cancelFunc()
-	}
-
-	if err := cleanupPartialCreation(inst, false); err != nil {
-		log.Warn("RetrySessionCreation: failed to clean up partial creation resources", "session", req.Msg.Id, "err", err)
-	}
-
-	s.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"status", "creation_progress"}))
-
-	instanceTitle := inst.Title
-	instanceRootDir := inst.GetEffectiveRootDir()
-
-	// Re-spawn the Background Resolution Pipeline against the same instance
-	// ID/storage row with the new fencing epoch, tracked via trackCleanup
-	// exactly like CreateSession's own goroutine dispatch above so Shutdown
-	// (and tests) block until it finishes.
-	//
-	// Known limitation: unlike CreateSession's synchronous prefix, this
-	// handler has no request message to re-derive deferredGitHubURL/
-	// deferredGitHubSourceURL/deferredEnterpriseHosts from -- those are not
-	// persisted on the instance (Story 3.3.1 is scoped to the RPC handler
-	// around TryStartRetry, not the pipeline's deferred-GitHub-URL plumbing).
-	// A retry therefore always re-runs as a non-deferred-GitHub-URL pipeline;
-	// retrying a session that originally failed during GitHub URL resolution
-	// itself (FailureReason == GitHubResolutionError, before any
-	// GitHubResolution was ever recorded on the instance) is a known gap, not
-	// covered by this story's tests.
-	s.trackCleanup(func() {
-		s.runBackgroundResolutionPipeline(ctx, creationPipelineParams{
-			instance:        inst,
-			epoch:           newEpoch,
-			instanceTitle:   instanceTitle,
-			instanceRootDir: instanceRootDir,
-		})
-	})
-
-	return connect.NewResponse(&sessionv1.RetrySessionCreationResponse{
-		Success: true,
-		Message: fmt.Sprintf("session creation '%s' retrying", req.Msg.Id),
 	}), nil
 }
 
@@ -689,7 +408,7 @@ func (s *SessionService) RestartSession(
 	// Restart ends the agent and types a marker into the new pane; a hidden
 	// (background) session is read-only for UI actions. Internal restarts
 	// (retry, program switch) do not come through this handler.
-	if _, err := AccessForUnary(instance, s.guards).Writer(nil); err != nil {
+	if _, err := access.AccessForUnary(instance, s.guards).Writer(nil); err != nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition,
 			fmt.Errorf("session %q is a background session and is read-only: %w", req.Msg.Id, err))
 	}
@@ -697,15 +416,19 @@ func (s *SessionService) RestartSession(
 	// Restart the instance, migrating backends first if BackendOverride names
 	// a different one — see RestartSessionRequest.backend_override's doc
 	// comment and session.Instance.Restart's migrating branch.
+	// An explicit user action, so no archived guard here (none existed before; an archived
+	// session is simply not reopened by ReopenAfterKill below).
+	undoReopen := instance.ReopenAfterKill() // a record an earlier Kill kept
 	if err := instance.Restart(req.Msg.PreserveOutput, domain.ProcessManagerBackend(req.Msg.GetBackendOverride())); err != nil {
+		undoReopen()
 		log.Error("[RestartSession] failed to restart session", "session", instance.Title, "err", err)
-		if errors.Is(err, instancepkg.ErrUnrecognizedBackend) {
+		if errors.Is(err, proccontract.ErrUnrecognizedBackend) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, err)
 		}
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to restart session: %w", err))
 	}
 
-	RefreshInstanceHookProof(instance)
+	approvals.RefreshInstanceHookProof(instance)
 
 	// Persist the updated instance state.
 	if err := s.storage.SaveInstances([]*instancepkg.Instance{instance}); err != nil {
@@ -873,7 +596,7 @@ func (s *SessionService) RunOneShot(
 	// and the PRStatusPoller can use the direct-number path instead of branch-name discovery.
 	if prURL != "" {
 		prNumber := 0
-		if ref, parseErr := instancepkg.ParseGitHubURL(prURL); parseErr == nil && ref.PRNumber > 0 {
+		if ref, parseErr := repopath.ParseGitHubURL(prURL); parseErr == nil && ref.PRNumber > 0 {
 			prNumber = ref.PRNumber
 		}
 		inst.SetGitHubPR(prURL, prNumber)
@@ -1087,6 +810,7 @@ func (s *SessionService) maybeAutoArchive(inst *instancepkg.Instance) {
 		log.Warn("[SessionService] failed to auto-archive workflow session",
 			"session", inst.Title, "workflow_id", inst.WorkflowID, "err", err)
 	}
+	s.releaseArchivedProcesses(context.Background(), inst)
 }
 
 // ReapPausedTmuxSessions kills any tmux session that is still running for a paused

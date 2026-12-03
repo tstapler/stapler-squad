@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 )
 
 // TestNewCreateSessionLimiter_should_AllowThreePerMinute_When_DrawnRepeatedly
@@ -46,12 +48,12 @@ func TestCreateSession_should_ReturnRateLimitExceeded_When_InjectedBucketExhaust
 	tb := newCreateSessionLimiter()
 	for tb.allow("global") {
 	}
-	lh := &lifecycleHandlers{store: &stubStore{}, createLimiter: tb}
+	lh := &lifecycleHandlers{store: &mcptest.StubStore{}, createLimiter: tb}
 	res, err := lh.createSession(context.Background(), mcpgo.CallToolRequest{})
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.Equal(t, false, m["success"])
-	assert.Equal(t, string(ErrRateLimitExceeded), m["error"].(map[string]interface{})["code"])
+	assert.Equal(t, string(mcpkit.ErrRateLimitExceeded), m["error"].(map[string]interface{})["code"])
 }
 
 // TestRegisterLifecycleTools_should_IncludeAllBuiltinsInProgramEnum_When_SvcIsWired
@@ -107,19 +109,19 @@ func destroyMCPCreatedSession(t *testing.T, svc any, id string) {
 }
 
 // TestCreateSession_should_AcceptPreviouslyUnreachableBuiltin_When_ProgramIsBash
-// pins AC1: "bash" was a real, always-supported built-in (services.BuiltInPrograms)
+// pins AC1: "bash" was a real, always-supported built-in (sessiondefaults.BuiltInPrograms)
 // that the old hardcoded Enum("claude", "aider") silently rejected before it ever
 // reached the backend. It must also carry no ProgramWarning, since it is a
 // recognized program (Story 1.2.1's AC).
 func TestCreateSession_should_AcceptPreviouslyUnreachableBuiltin_When_ProgramIsBash(t *testing.T) {
 	lh := newWorktreeGuardHandlers(t)
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "program-test-bash", map[string]interface{}{
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "program-test-bash", map[string]interface{}{
 		"program": "bash",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, m["session"].(map[string]interface{})["id"].(string)) })
 	assert.Empty(t, m["program_warning"], "a recognized built-in must not set program_warning")
@@ -133,12 +135,12 @@ func TestCreateSession_should_AcceptCustomProgram_When_RegisteredViaUpsertProgra
 	lh := newWorktreeGuardHandlers(t)
 	upsertTestCustomProgram(t, lh.svc)
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "program-test-custom", map[string]interface{}{
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "program-test-custom", map[string]interface{}{
 		"program": testCustomProgramID,
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, m["session"].(map[string]interface{})["id"].(string)) })
 	assert.Empty(t, m["program_warning"], "a registered custom program must not set program_warning")
@@ -149,12 +151,12 @@ func TestCreateSession_should_AcceptCustomProgram_When_RegisteredViaUpsertProgra
 func TestCreateSession_should_AcceptAiderUnchanged_When_ProgramIsExplicitlyAider(t *testing.T) {
 	lh := newWorktreeGuardHandlers(t)
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "program-test-aider", map[string]interface{}{
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "program-test-aider", map[string]interface{}{
 		"program": "aider",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, m["session"].(map[string]interface{})["id"].(string)) })
 	assert.Empty(t, m["program_warning"])
@@ -166,10 +168,10 @@ func TestCreateSession_should_AcceptAiderUnchanged_When_ProgramIsExplicitlyAider
 func TestCreateSession_should_DefaultToClaudeProgram_When_ProgramOmitted(t *testing.T) {
 	lh := newWorktreeGuardHandlers(t)
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "program-test-default", nil)))
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "program-test-default", nil)))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, m["session"].(map[string]interface{})["id"].(string)) })
 	assert.Empty(t, m["program_warning"], "the default program must never itself warn")
@@ -182,12 +184,12 @@ func TestCreateSession_should_DefaultToClaudeProgram_When_ProgramOmitted(t *test
 func TestCreateSession_should_SetProgramWarning_When_ProgramNotInKnownList(t *testing.T) {
 	lh := newWorktreeGuardHandlers(t)
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "program-test-typo", map[string]interface{}{
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "program-test-typo", map[string]interface{}{
 		"program": "clade",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "an unrecognized program must warn, not reject, got: %+v", m)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, m["session"].(map[string]interface{})["id"].(string)) })
 	warning, _ := m["program_warning"].(string)
@@ -202,7 +204,7 @@ func TestCreateSession_should_SetProgramWarning_When_ProgramNotInKnownList(t *te
 // does run in practice — unlike lh.createSession itself, which has no
 // nil-svc-safe path and is out of scope here.
 func TestRegisterLifecycleTools_should_OmitEnum_When_SvcIsNil(t *testing.T) {
-	lh := &lifecycleHandlers{store: &stubStore{}, svc: nil}
+	lh := &lifecycleHandlers{store: &mcptest.StubStore{}, svc: nil}
 	s := mcpserver.NewMCPServer("test", "0.0.0")
 	registerLifecycleTools(s, lh)
 
@@ -219,12 +221,12 @@ func TestCreateSession_should_ReturnUIURL_When_PublicURLConfigured(t *testing.T)
 	lh := newWorktreeGuardHandlers(t)
 	lh.publicURL = "https://workspace.example.com"
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "ui-url-test-set", map[string]interface{}{
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "ui-url-test-set", map[string]interface{}{
 		"program": "bash",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	id := m["session"].(map[string]interface{})["id"].(string)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, id) })
@@ -241,12 +243,12 @@ func TestCreateSession_should_ReturnUIURL_When_PublicURLConfigured(t *testing.T)
 func TestCreateSession_should_OmitUIURL_When_PublicURLUnset(t *testing.T) {
 	lh := newWorktreeGuardHandlers(t)
 
-	res, err := lh.createSession(context.Background(), makeToolReq(createSessionArgs(t, "ui-url-test-unset", map[string]interface{}{
+	res, err := lh.createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "ui-url-test-unset", map[string]interface{}{
 		"program": "bash",
 	})))
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.True(t, m["success"].(bool), "expected success, got: %+v", m)
 	t.Cleanup(func() { destroyMCPCreatedSession(t, lh.svc, m["session"].(map[string]interface{})["id"].(string)) })
 	assert.NotContains(t, m, "ui_url")

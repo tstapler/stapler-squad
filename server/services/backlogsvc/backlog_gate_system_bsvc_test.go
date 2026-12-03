@@ -12,7 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/backlogmisc"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/triage"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -154,7 +155,7 @@ func TestMaybeTriggerTriage_should_ReportOnceUnderItsOwnCallerAndStartNoTriage_W
 		assert.False(t, svc.MaybeTriggerTriage(context.Background(), item.ID, false, item.RepoPath))
 	}
 
-	require.NotEmpty(t, newItemTriageSkipReason(item), "the fixture must hit a skip rule")
+	require.NotEmpty(t, triage.NewItemTriageSkipReason(item), "the fixture must hit a skip rule")
 	assert.Equal(t, "idea", itemStatus(t, svc, item.ID))
 	assert.Equal(t, []string{string(domain.CallerMaybeTriggerTriage)}, deniedCallers(t, svc, item.ID), "one row for the repeated denial")
 }
@@ -219,7 +220,7 @@ func TestRollbackFailedPRFixReopen_should_RestorePRPendingAndNotOverwriteAConcur
 func TestDebugMutateHandler_should_WriteAnyStatusAndCountDebug_When_EnforceAndGraphWouldDeny(t *testing.T) {
 	svc := NewBacklogService(svctest.CreateTestStorage(t), &mockSessionCreator{}, nil, nil, nil, nil)
 	wireEnforcedGate(t, svc)
-	handler := services.NewBacklogDebugMutateHandler(svc.storage)
+	handler := backlogmisc.NewBacklogDebugMutateHandler(svc.storage)
 	item := systemItemAt(t, svc, domain.BacklogStatusIdea)
 	before := workflowengine.EngineBypassCount(backlogdto.CallerDebug)
 

@@ -12,15 +12,18 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/sessioncreate"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 // attachDirtyWorktree gives inst a real worktree holding an untracked file and returns that
 // file's path.
 func attachDirtyWorktree(t *testing.T, inst *instance.Instance, name string) string {
 	t.Helper()
-	wt, _, err := git.NewGitWorktree(newDraftPRTestRepo(t), name)
+	wt, _, err := git.NewGitWorktree(svctest.NewDraftPRTestRepo(t), name)
 	require.NoError(t, err)
 	require.NoError(t, wt.Setup())
 	inst.SetGitWorktree(wt)
@@ -30,12 +33,25 @@ func attachDirtyWorktree(t *testing.T, inst *instance.Instance, name string) str
 	return precious
 }
 
+// Destroy() is skipped for an unstarted session, but a shell can already exist; deleting it must stop it.
+func TestCleanupPartialCreation_should_StopShells_When_SessionNeverStarted(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-shells"})
+	inst.Shells().AddShellInMemory(&shells.Shell{ID: "a", Status: shells.ShellStatusRunning})
+
+	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, false))
+
+	got := inst.Shells().ListShellsInMemory()
+	require.Len(t, got, 1)
+	assert.Equal(t, shells.ShellStatusStopped, got[0].Status)
+}
+
 func TestCleanupPartialCreation_should_KeepDirtyWorktree_When_NotForced(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "cleanup-dirty-keep"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-dirty-keep"})
 	precious := attachDirtyWorktree(t, inst, "cleanup-dirty-keep")
 
-	err := cleanupPartialCreation(inst, false)
+	err := sessioncreate.CleanupPartialCreation(inst, false)
 
 	require.ErrorIs(t, err, instance.ErrWorktreeDirty)
 	assert.FileExists(t, precious)
@@ -43,10 +59,10 @@ func TestCleanupPartialCreation_should_KeepDirtyWorktree_When_NotForced(t *testi
 
 func TestCleanupPartialCreation_should_RemoveDirtyWorktree_When_Forced(t *testing.T) {
 	t.Parallel()
-	inst := &instance.Instance{Title: "cleanup-dirty-force"}
+	inst := instance.NewWithData(fields.Data{Title: "cleanup-dirty-force"})
 	precious := attachDirtyWorktree(t, inst, "cleanup-dirty-force")
 
-	require.NoError(t, cleanupPartialCreation(inst, true))
+	require.NoError(t, sessioncreate.CleanupPartialCreation(inst, true))
 
 	assert.NoFileExists(t, precious)
 }

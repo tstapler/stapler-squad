@@ -15,6 +15,8 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	gh "github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogkernel"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
@@ -142,7 +144,7 @@ func (s *BacklogService) AttachSessionToItem(
 				// Capture pre-work HEAD SHA so the review gate can diff base..HEAD
 				// across all commits the agent makes (same as SpawnSessionFromItem step 12b) —
 				// into BaseCommitSha, never LastCommitSha (see SetItemSessionBaseCommit).
-				if baseSHA := s.stampBaseCommit(ctx, baseCommitStamp{
+				if baseSHA := s.stampBaseCommit(ctx, backlogkernel.BaseCommitStamp{
 					Caller: "AttachSessionToItem", Item: item, Session: is, Dir: worktreePath, RaisesNotification: true,
 				}); baseSHA != "" {
 					inst.SetDirBaseSHA(baseSHA)
@@ -174,7 +176,7 @@ func (s *BacklogService) AttachSessionToItem(
 	}
 
 	return connect.NewResponse(&sessionv1.AttachSessionToItemResponse{
-		ItemSession: itemSessionToProto(is, s.buildCostLookup()),
+		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
 	}), nil
 }
 
@@ -225,7 +227,7 @@ func (s *BacklogService) TriggerSync(
 
 // Registry returns the plugin registry backing TriggerSync, or nil if none is
 // wired. Exposed so server.go can wire the GitHub forward-sync EventBus
-// subscriber (server/services/backlog_github_forward_sync.go) with the same
+// subscriber (server/services/forwardsync/backlog_github_forward_sync.go) with the same
 // registry TriggerSync uses, without needing its own copy of the dependency
 // graph that builds it (see server/dependencies.go's syncRegistry).
 func (s *BacklogService) Registry() *session.PluginRegistry {
@@ -292,7 +294,7 @@ func (s *BacklogService) ImportGitHubIssue(ctx context.Context, req *connect.Req
 	// needed since a manual import has no source row to scope by.
 	if existing, lookupErr := s.storage.GetBacklogItemByExternalURL(ctx, issue.URL); lookupErr == nil {
 		return connect.NewResponse(&sessionv1.ImportGitHubIssueResponse{
-			Item:           backlogItemToProto(existing, s.engine, s.buildCostLookup()),
+			Item:           backlogproto.BacklogItemToProto(existing, s.engine, s.buildCostLookup()),
 			AlreadyExisted: true,
 		}), nil
 	} else if !errors.Is(lookupErr, domain.ErrNotFound) {
@@ -339,7 +341,7 @@ func (s *BacklogService) ImportGitHubIssue(ctx context.Context, req *connect.Req
 	triageTriggered := s.MaybeTriggerTriage(ctx, created.ID, req.Msg.SkipPlanning, created.RepoPath)
 
 	return connect.NewResponse(&sessionv1.ImportGitHubIssueResponse{
-		Item:            backlogItemToProto(created, s.engine, s.buildCostLookup()),
+		Item:            backlogproto.BacklogItemToProto(created, s.engine, s.buildCostLookup()),
 		TriageTriggered: triageTriggered,
 	}), nil
 }

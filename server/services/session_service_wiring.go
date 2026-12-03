@@ -12,7 +12,20 @@ import (
 	"github.com/tstapler/stapler-squad/server/analytics/escapedb"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/notifications"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
+	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
+	"github.com/tstapler/stapler-squad/server/services/claudeconfig"
+	"github.com/tstapler/stapler-squad/server/services/claudesettings"
+	"github.com/tstapler/stapler-squad/server/services/credkit"
+	"github.com/tstapler/stapler-squad/server/services/errorregistry"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
+	"github.com/tstapler/stapler-squad/server/services/fsops"
+	"github.com/tstapler/stapler-squad/server/services/julesrpc"
+	"github.com/tstapler/stapler-squad/server/services/notify"
+	"github.com/tstapler/stapler-squad/server/services/reviewqueuerpc"
+	"github.com/tstapler/stapler-squad/server/services/rules"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/autonomous"
 	"github.com/tstapler/stapler-squad/session/backlog"
@@ -24,6 +37,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
@@ -31,7 +45,7 @@ import (
 )
 
 // GetApprovalStore returns the approval store for wiring up the HTTP hook handler.
-func (s *SessionService) GetApprovalStore() *ApprovalStore {
+func (s *SessionService) GetApprovalStore() *approvalkit.ApprovalStore {
 	return s.approvalStore
 }
 
@@ -40,7 +54,7 @@ func (s *SessionService) GetClassifier() *classifier.RuleBasedClassifier {
 	if s.rulesSvc == nil {
 		return nil
 	}
-	return s.rulesSvc.classifier
+	return s.rulesSvc.Classifier()
 }
 
 // GetTaggingEngine returns the live TaggingEngine (the same instance taggingRulesSvc
@@ -52,20 +66,29 @@ func (s *SessionService) GetTaggingEngine() *classifier.TaggingEngine {
 }
 
 // GetAnalyticsStore returns the analytics store for wiring up the ApprovalHandler.
-func (s *SessionService) GetAnalyticsStore() *AnalyticsStore {
+func (s *SessionService) GetAnalyticsStore() *rules.AnalyticsStore {
 	if s.rulesSvc == nil {
 		return nil
 	}
-	return s.rulesSvc.analyticsStore
+	return s.rulesSvc.AnalyticsStore()
+}
+
+// ClassificationRecorder is GetAnalyticsStore as the hook paths consume it: a
+// nil interface, not a typed nil pointer, when there is no store.
+func (s *SessionService) ClassificationRecorder() approvals.ClassificationRecorder {
+	if a := s.GetAnalyticsStore(); a != nil {
+		return a
+	}
+	return nil
 }
 
 // GetClaudeSettingsWatcher returns the claude-settings file watcher for starting/stopping it
 // with the server lifecycle (see wireDepsIntoServer).
-func (s *SessionService) GetClaudeSettingsWatcher() *ClaudeSettingsWatcher {
+func (s *SessionService) GetClaudeSettingsWatcher() *claudesettings.ClaudeSettingsWatcher {
 	if s.rulesSvc == nil {
 		return nil
 	}
-	return s.rulesSvc.claudeSettingsWatcher
+	return s.rulesSvc.ClaudeSettingsWatcher()
 }
 
 // Shutdown stops background goroutines owned by SessionService (currently the
@@ -123,9 +146,15 @@ func (s *SessionService) waitForPendingCleanup() {
 	s.deleteCleanupWG.Wait()
 }
 
+// SetBrowsePolicy bounds the host paths the path pickers reach; call before serving.
+func (s *SessionService) SetBrowsePolicy(policy fsops.BrowsePolicy) {
+	s.pathCompletionSvc.SetBrowsePolicy(policy)
+	s.workspaceSvc.SetBrowsePolicy(policy)
+}
+
 // SetErrorRegistry wires the ErrorRegistry so the service can expose ListErrors and
 // AcknowledgeError RPCs.  Must be called before the first RPC request.
-func (s *SessionService) SetErrorRegistry(r *ErrorRegistry) {
+func (s *SessionService) SetErrorRegistry(r *errorregistry.ErrorRegistry) {
 	s.errorRegistry = r
 }
 
@@ -141,13 +170,6 @@ func (s *SessionService) SetEscapeAggregateReader(r *escapedb.Reader) {
 	s.escapeAggregates = r
 }
 
-func (s *SessionService) escapeAggregateReader() *escapedb.Reader {
-	if s.escapeAggregates != nil {
-		return s.escapeAggregates
-	}
-	return escapedb.NewReader(s.escapeEventsClient, nil, escapedb.RollupTiers{}, nil)
-}
-
 // GetEventBus returns the event bus instance for wiring up reactive components.
 func (s *SessionService) GetEventBus() *events.EventBus {
 	return s.eventBus
@@ -160,7 +182,7 @@ func (s *SessionService) GetReviewQueueInstance() *queue.ReviewQueue {
 
 // SetReactiveQueueManager sets the ReactiveQueueManager (dependency injection).
 // This must be called before WatchReviewQueue is used.
-func (s *SessionService) SetReactiveQueueManager(mgr ReactiveQueueManager) {
+func (s *SessionService) SetReactiveQueueManager(mgr reviewqueuerpc.ReactiveQueueManager) {
 	s.reviewQueueSvc.SetReactiveQueueManager(mgr)
 }
 
@@ -195,7 +217,7 @@ func (s *SessionService) SetRegistry(r *registry.Registry) {
 // never on refcount++ hits, never on Register (CreateSession wires callbacks explicitly).
 func (s *SessionService) WireInstanceCallbacks(inst *instance.LiveInstance) {
 	inst.SetReviewQueue(s.reviewQueueSvc.GetQueue())
-	inst.SetNotifier(&EventBusNotifier{Bus: s.eventBus})
+	inst.SetNotifier(&notify.EventBusNotifier{Bus: s.eventBus})
 	if s.statusManager != nil {
 		inst.SetStatusManager(s.statusManager)
 	}
@@ -237,13 +259,13 @@ func (s *SessionService) SetSessionSummaryGenerator(g *summaries.SessionSummaryG
 
 // SetReviewGateTrigger wires the review gate trigger into the autonomous orchestration
 // service so that completed work sessions immediately kick off headless review.
-func (s *SessionService) SetReviewGateTrigger(t ReviewGateTrigger) {
+func (s *SessionService) SetReviewGateTrigger(t autonomysvc.ReviewGateTrigger) {
 	s.AutonomousSvc.SetReviewGateTrigger(t)
 }
 
 // StaleWorkInspector exposes the autonomous service's inspect-and-nudge step
 // for BacklogService.SetStaleWorkInspector.
-func (s *SessionService) StaleWorkInspector() StaleWorkInspector { return s.AutonomousSvc }
+func (s *SessionService) StaleWorkInspector() autonomysvc.StaleWorkInspector { return s.AutonomousSvc }
 
 // DeadPaneRecorder is the health checker's sink for dead-pane stop snapshots.
 func (s *SessionService) DeadPaneRecorder() autonomous.DeadPaneRecorder {
@@ -253,7 +275,7 @@ func (s *SessionService) DeadPaneRecorder() autonomous.DeadPaneRecorder {
 // SetAutonomousStuckRespawner wires the respawner into the autonomous orchestration
 // service so a turn-cap-stopped work session gets a fresh turn budget instead of
 // being forced into review.
-func (s *SessionService) SetAutonomousStuckRespawner(r AutonomousStuckRespawner) {
+func (s *SessionService) SetAutonomousStuckRespawner(r autonomysvc.AutonomousStuckRespawner) {
 	s.AutonomousSvc.SetAutonomousStuckRespawner(r)
 }
 
@@ -410,6 +432,31 @@ func (s *SessionService) StartAutonomousDriverForInstance(inst *instance.Instanc
 	s.AutonomousSvc.StartAutonomousDriverForInstance(inst)
 }
 
+// SetReadoptionGate wires the quota admission check for boot re-adoption.
+func (s *SessionService) SetReadoptionGate(fn func() (bool, string)) {
+	s.AutonomousSvc.SetReadoptionGate(fn)
+}
+
+// readoptGateWait is how long one wait for the quota gate lasts before it is reported.
+const readoptGateWait = 30 * time.Second
+
+// ReadoptAutonomousDrivers runs the boot re-adoption pass over every poller-tracked
+// instance (see AutonomousOrchestrationService.ReadoptDriversWithRetry). Call once, as the
+// last boot-init step, with the boot-init context: cancelling it ends the wait for the quota
+// gate and the delayed retry. It will not re-adopt without the quota gate, so wiring that
+// runs after the boot goroutine started cannot be bypassed; it keeps waiting and says so
+// every 30s until the gate is wired or ctx ends.
+func (s *SessionService) ReadoptAutonomousDrivers(ctx context.Context) {
+	for !s.AutonomousSvc.WaitReadoptionGate(ctx, readoptGateWait) {
+		if ctx.Err() != nil {
+			return
+		}
+		log.Error("[Readoption] waiting: the quota gate is not wired yet; autonomous sessions keep their mode and are not re-adopted until it is")
+	}
+	res := s.AutonomousSvc.ReadoptDriversWithRetry(ctx, s.allInstances())
+	log.Info("[Readoption] boot pass finished", "adopted", res.Adopted, "cleared", res.Cleared, "skipped", res.Skipped)
+}
+
 // StartAutonomousDriverWithTimeout is like StartAutonomousDriverForInstance but
 // uses a configurable startup timeout. Delegates to the autonomous orchestration service.
 func (s *SessionService) StartAutonomousDriverWithTimeout(inst *instance.Instance, startupTimeout time.Duration) {
@@ -417,7 +464,7 @@ func (s *SessionService) StartAutonomousDriverWithTimeout(inst *instance.Instanc
 }
 
 // Compile-time assertion: SessionService must implement AutonomousDriverStarter.
-var _ AutonomousDriverStarter = (*SessionService)(nil)
+var _ sessionports.AutonomousDriverStarter = (*SessionService)(nil)
 
 // SetReviewQueuePoller wires the ReviewQueuePoller so new/deleted sessions are
 // added/removed from the poller and AcknowledgeSession updates poller references.
@@ -428,7 +475,7 @@ func (s *SessionService) SetReviewQueuePoller(poller *session.ReviewQueuePoller)
 	s.reviewQueueSvc.SetReviewQueuePoller(poller)
 	s.notificationSvc.SetReviewQueuePoller(poller)
 	s.notificationSvc.SetStorage(s.storage)
-	s.utilitySvc.SetReviewQueuePoller(poller)
+	s.debugLogs.SetReviewQueuePoller(poller)
 	s.checkpointSvc.SetPoller(poller)
 	s.terminalSvc.SetPoller(poller)
 	if s.workflowSvc != nil {
@@ -471,7 +518,7 @@ func (s *SessionService) SetMemoryCacheReader(r sweeper.MemoryCacheReader) {
 // SetStatusManager wires the InstanceStatusManager so that instances loaded via
 // loadInstancesWithWiring (e.g., fallback path in ListSessions) receive status tracking.
 // Must be called during server startup.
-func (s *SessionService) SetStatusManager(mgr *instance.InstanceStatusManager) {
+func (s *SessionService) SetStatusManager(mgr *statusmgr.InstanceStatusManager) {
 	s.statusManager = mgr
 }
 
@@ -509,19 +556,19 @@ func (s *SessionService) GetNotificationStore() *notifications.NotificationHisto
 }
 
 // SetConfigService wires the ConfigService for delegating config RPCs.
-func (s *SessionService) SetConfigService(svc *ConfigService) {
+func (s *SessionService) SetConfigService(svc *claudeconfig.ConfigService) {
 	s.configSvc = svc
 }
 
 // SetSlackNotifier rewires slackConfigSvc onto the given SlackNotifier
 // instance — intended for server/dependencies.go to call with the SAME
-// *services.SlackNotifier wired into ReactiveQueueManager/ApprovalHandler,
+// *notify.SlackNotifier wired into ReactiveQueueManager/ApprovalHandler,
 // so GetSlackConfig's last_delivery reflects real production sends from
 // those trigger points, not only sends made via TestSlackWebhook. Optional:
 // if never called, slackConfigSvc keeps the private SlackNotifier instance
 // NewSessionService constructed for it.
-func (s *SessionService) SetSlackNotifier(n *SlackNotifier) {
-	s.slackConfigSvc = NewSlackConfigService(n)
+func (s *SessionService) SetSlackNotifier(n *notify.SlackNotifier) {
+	s.slackConfigSvc = notify.NewSlackConfigService(n)
 }
 
 // SlackNotifierForTest returns the SlackNotifier instance currently wired
@@ -529,19 +576,17 @@ func (s *SessionService) SetSlackNotifier(n *SlackNotifier) {
 // tests (server package) can assert pointer identity against the other
 // consumers (ReactiveQueueManager, ApprovalHandler) without restructuring
 // production code — not intended for any non-test caller.
-func (s *SessionService) SlackNotifierForTest() *SlackNotifier {
-	return s.slackConfigSvc.slackNotifier
+func (s *SessionService) SlackNotifierForTest() *notify.SlackNotifier {
+	return s.slackConfigSvc.SlackNotifier
 }
 
 // SetJulesConfigDependencies rewires julesConfigSvc onto the real Jules
-// keychain/source-registry/poller dependencies once server/dependencies.go
-// has constructed them (Task 2.4.4a). keys and sources are nil when Jules
-// is disabled or its key is unresolvable at startup — julesConfigSvc stays
-// nil-safe for both (UpdateJulesConfig's api_key path and TestJulesConnection
-// then return CodeUnavailable rather than panicking). poller is nil unless
-// the poller was actually started.
-func (s *SessionService) SetJulesConfigDependencies(keys julesKeyManager, sources julesSourceResolver, poller julesAuthReconnectReporter) {
-	s.julesConfigSvc = NewJulesConfigService(keys, sources, poller)
+// dependencies (Task 2.4.4a). keys and sources are nil when Jules is disabled or
+// its key is unresolvable, and poller is nil unless started; UpdateJulesConfig's
+// api_key path and TestJulesConnection then return CodeUnavailable.
+func (s *SessionService) SetJulesConfigDependencies(keys julesrpc.JulesKeyManager, sources julesrpc.JulesSourceResolver, poller julesrpc.JulesAuthReconnectReporter) {
+	s.julesConfigSvc = julesrpc.NewJulesConfigService(keys, sources, poller)
+	s.julesConfigSvc.SetUsageCounter(s.julesUsage)
 }
 
 // SetJulesKeyringTokenSource rewires credChain's JulesCredentialSource onto
@@ -551,18 +596,16 @@ func (s *SessionService) SetJulesConfigDependencies(keys julesKeyManager, source
 // spins up a second, independent cache/circuit-breaker/singleflight-group
 // over the same OS keychain entry. A no-op if credChain is nil (should not
 // happen outside tests that bypass NewSessionServiceWithSearchEngine).
-func (s *SessionService) SetJulesKeyringTokenSource(tokens julesKeyringTokenSource) {
+func (s *SessionService) SetJulesKeyringTokenSource(tokens credkit.JulesKeyringTokenSource) {
 	if s.credChain != nil {
 		s.credChain.SetJulesTokenSource(tokens)
 	}
 }
 
-// SetJulesUsageCounter wires the process-wide *JulesUsageCounter (Task
-// 4.1.1a) onto julesConfigSvc so GetJulesConfig's response carries a live
-// usage snapshot. Constructed unconditionally in server/dependencies.go
-// (cheap, no I/O) regardless of whether Jules itself is enabled, so this
-// should be called once at startup alongside SetJulesConfigDependencies.
-func (s *SessionService) SetJulesUsageCounter(usage julesUsageSnapshotter) {
+// SetJulesUsageCounter wires the process-wide usage counter (Task 4.1.1a) that
+// GetJulesConfig reports; order against SetJulesConfigDependencies is free.
+func (s *SessionService) SetJulesUsageCounter(usage julesrpc.JulesUsageSnapshotter) {
+	s.julesUsage = usage
 	s.julesConfigSvc.SetUsageCounter(usage)
 }
 

@@ -8,6 +8,7 @@ import { CTRL_KEY_MAP, ALT_KEY_MAP, SHIFT_KEY_MAP } from "@/lib/terminal/modifie
 
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
 import { useAnnounce } from "@/lib/hooks/useAnnounce";
+import { useE2eInputDropTrigger } from "@/lib/hooks/useE2eInputDropTrigger";
 import { useFileDrop } from "@/lib/hooks/useFileDrop";
 import { usePublishDeckTopOffset } from "@/lib/hooks/usePublishStackTopOffset";
 import { useVisibilityResync } from "./useVisibilityResync";
@@ -462,6 +463,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // requestScrollback call site funnels through requestScrollbackWithPill
   // below so the pill can't drift out of sync with which trigger fired.
   const { pillState, clearScrollLoadingState, startScrollLoadingTimers } = useScrollLoadingPill();
+  const [tooManyViewers, setTooManyViewers] = useState(false);
 
   // Task 1.4.5b — Cancel resets local fetch-in-flight state and clears the
   // pill without cancelling the in-flight server request (design/ux.md: a
@@ -519,6 +521,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     clearScrollLoadingState();
     setAppScrollbackState({ active: false, program: "" });
     setAtTopVisible(false);
+    setTooManyViewers(false);
     dismissBlockedToast();
     echoGuard.clear();
   }, [clearScrollLoadingState, dismissBlockedToast, echoGuard, scrollbackPager]);
@@ -556,7 +559,10 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // Detect + clear on a full-pane replacement snapshot (ANSI_SNAPSHOT_PREFIX) — the
     // single spot this is handled; every write() call site (live output, the RESIZING
     // queue flush) benefits without needing its own check.
-    manager.setOnFullSnapshot(() => {
+    manager.setOnFullSnapshot((snapshot) => {
+      // The echo of our own scroll-forward can arrive as a snapshot; it replaces nothing.
+      const showingHistory = appScrollbackActiveRef.current || !hasMoreAppScrollbackRef.current;
+      if (showingHistory && echoGuard.isSelfEcho(snapshot)) return;
       resetScrollbackPaging();
       bumpConnectionEpoch();
       if (clearedAtRef.current !== null) {
@@ -609,12 +615,14 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
     streamManagerRef.current = manager;
     return manager;
-  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef]);
+  }, [logTerminalMetrics, sessionId, track, resetScrollbackPaging, bumpConnectionEpoch, xtermRef, warmRef, echoGuard]);
 
   const handleAppScrollbackFrame = useCallback((frame: AppScrollbackFrame) => {
     // Task 1.4.5b — the pill never persists past outcome delivery.
     clearScrollLoadingState();
     scrollbackPager.release();
+    // An app-history answer means the server saw a single viewer again.
+    setTooManyViewers(false);
 
     if (frame.program) {
       lastKnownAppProgramRef.current = frame.program;
@@ -695,7 +703,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // Metadata guard removed (R2.7): all scrollback — both initial and historical —
   // is now allowed to proceed. Initial load calls writeInitialContent(); paged
   // loads (subsequent calls with metadata) call prependScrollbackBatch().
-  const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number }) => {
+  const handleScrollbackReceived = useCallback(async (scrollback: string, metadata?: { hasMore: boolean; oldestSequence: number; newestSequence: number; totalLines: number; tooManyViewers?: boolean }) => {
+    // Inline notice only while the latest scroll response carries the flag.
+    setTooManyViewers(metadata?.tooManyViewers === true);
     // Task 1.4.5b — the pill never persists past outcome delivery, for any
     // outcome including the unchanged tmux-native path.
     clearScrollLoadingState();
@@ -846,26 +856,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   }, []);
   const reportDroppedInput = useDropEpisodeCoalescer(handleDropEpisodeFlush, DROP_EPISODE_COALESCE_WINDOW_MS);
 
-  // Task 2.3.5 — e2e test-only trigger. Reproducing a genuine WebSocket
-  // reconnect race (the real trigger for onInputDropped) inside Playwright
-  // proved impractical for this pass (it would require deterministically
-  // racing a server-side connection teardown against a client keystroke),
-  // so tests/e2e/input-drop-badge.spec.ts exercises the badge's rendering/
-  // announcement/dismiss behavior via this harmless, additive test seam
-  // instead of the full reconnect path (Stories 2.1/2.2 already have direct
-  // Jest coverage of the drop mechanism itself). Gated on NODE_ENV (matching
-  // the existing dev-only-hook convention in WebVitalsReporter.tsx /
-  // rpcTiming.ts) so this unauthenticated, script-callable surface is never
-  // attached in a production bundle — Next.js statically inlines
-  // `process.env.NODE_ENV` at build time, so the production build tree-shakes
-  // this block out entirely rather than merely no-op'ing it at runtime.
-  useEffect(() => {
-    if (typeof window === "undefined" || process.env.NODE_ENV === "production") return;
-    (window as unknown as { __e2eTriggerInputDropped?: (count: number) => void }).__e2eTriggerInputDropped = reportDroppedInput;
-    return () => {
-      delete (window as unknown as { __e2eTriggerInputDropped?: (count: number) => void }).__e2eTriggerInputDropped;
-    };
-  }, [reportDroppedInput]);
+  // Reproducing a real reconnect-race drop in Playwright proved impractical, so
+  // the e2e server alone exposes a trigger that raises this badge.
+  useE2eInputDropTrigger(reportDroppedInput);
 
   const { isConnected, error, sendInput, isInputChunking, resize, connect, disconnect, scrollbackLoaded, requestScrollback, sendFlowControl, startRecording, stopRecording, terminalState, isHardFailed, isServerUnreachable, handleManualReconnect: handleHookReconnect, requestFullResync, markResyncComplete, markPaneResponseReceived, visibilityResyncDecision, connectionCount } = useTerminalStream({
     baseUrl,
@@ -1424,7 +1417,9 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // useTerminalGestures calls this with a line count (Task 1.4.0c); the
   // trigger itself doesn't scale by drag magnitude, matching the wheel
   // trigger's deltaY-direction-only behavior.
-  const onAltScreenScrollUp = useCallback(() => triggerAltScreenScrollUp(), [triggerAltScreenScrollUp]);
+  const onAltScreenScrollUp = useCallback(() => {
+    if (scrollSettings.getOverride() !== "local") triggerAltScreenScrollUp();
+  }, [triggerAltScreenScrollUp]);
 
   // Story 3 (Task 3.4) — part 2 of usePooledTerminal (see that hook's call
   // site near the top of this component and its own doc comment for why
@@ -1503,7 +1498,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     // listener on this element (confirmed by grep across XtermTerminal.tsx).
     const onWheel = (e: Event) => {
       const deltaY = (e as WheelEvent).deltaY;
-      if (altScreenActiveRef.current && deltaY < 0) {
+      if (altScreenActiveRef.current && deltaY < 0 && scrollSettings.getOverride() !== "local") {
         triggerAltScreenScrollUp();
       }
     };
@@ -1620,6 +1615,42 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     }
   };
 
+  const showPasteError = useCallback((msg: string) => {
+    if (pasteErrorTimerRef.current) clearTimeout(pasteErrorTimerRef.current);
+    setPasteError(msg);
+    pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
+  }, []);
+
+  // Upload a pasted image and inject the returned server-side path.
+  const uploadPastedImage = useCallback(async (blob: Blob, contentType: string) => {
+    try {
+      // Strip the "data:image/...;base64," prefix
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve((reader.result as string).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      const resp = await fetch(`${baseUrl}/upload/file`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: base64, contentType }),
+      });
+      if (!isMountedRef.current) return;
+      if (resp.ok) {
+        const { path } = await resp.json();
+        if (isMountedRef.current) handleTerminalData(path);
+      } else {
+        const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
+        console.warn('[TerminalOutput] Image upload failed:', msg);
+        if (isMountedRef.current) showPasteError('Upload failed');
+      }
+    } catch (err) {
+      console.warn('[TerminalOutput] Image upload failed:', err);
+      if (isMountedRef.current) showPasteError('Upload failed');
+    }
+  }, [baseUrl, handleTerminalData, showPasteError]);
+
   // Read from clipboard and inject into the terminal.
   // Text is sent directly; images are uploaded to the server and the resulting
   // file path is inserted so the terminal process (e.g. Claude Code) can read
@@ -1632,30 +1663,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         for (const item of items) {
           const imageType = item.types.find(t => t.startsWith('image/'));
           if (imageType) {
-            const blob = await item.getType(imageType);
-            // Convert to base64 (strip the "data:image/...;base64," prefix)
-            const base64 = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve((reader.result as string).split(',')[1]);
-              reader.onerror = reject;
-              reader.readAsDataURL(blob);
-            });
-            const uploadUrl = `${baseUrl}/upload/file`;
-            const resp = await fetch(uploadUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ data: base64, contentType: imageType }),
-            });
-            if (resp.ok) {
-              const { path } = await resp.json();
-              handleTerminalData(path);
-            } else {
-              const msg = await resp.text().catch(() => `HTTP ${resp.status}`);
-              console.warn('[TerminalOutput] Image upload failed:', msg);
-              if (pasteErrorTimerRef.current) clearTimeout(pasteErrorTimerRef.current);
-              setPasteError('Upload failed');
-              pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
-            }
+            await uploadPastedImage(await item.getType(imageType), imageType);
             return;
           }
           if (item.types.includes('text/plain')) {
@@ -1676,7 +1684,25 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       setPasteError('Clipboard access denied');
       pasteErrorTimerRef.current = setTimeout(() => setPasteError(null), 2500);
     }
-  }, [handleTerminalData, baseUrl]);
+  }, [handleTerminalData, uploadPastedImage]);
+
+  // Keyboard paste (Cmd+V, Ctrl+Shift+V, soft-keyboard paste) fires a DOM paste
+  // event that carries the clipboard synchronously. xterm and the mobile input
+  // textarea drop image-only pastes, so intercept them here, before they reach
+  // xterm. Text pastes fall through untouched.
+  const handleKeyboardPaste = useCallback((e: React.ClipboardEvent) => {
+    if (readOnly) return;
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageItem = Array.from(items).find(
+      (it) => it.kind === 'file' && it.type.startsWith('image/'),
+    );
+    const blob = imageItem?.getAsFile();
+    if (!imageItem || !blob) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void uploadPastedImage(blob, imageItem.type);
+  }, [readOnly, uploadPastedImage]);
 
   const handleScrollToBottom = () => {
     if (xtermRef.current?.terminal) {
@@ -2287,6 +2313,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
         className={styles.terminal}
         ref={terminalContainerRef}
         {...dropHandlers}
+        onPasteCapture={handleKeyboardPaste}
         data-testid="terminal-drop-zone"
       >
         {isDragOver && (
@@ -2361,6 +2388,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
           program={pillState.program}
           onCancel={handleCancelScrollLoading}
         />
+        {tooManyViewers && (
+          <div className={styles.noMoreHistoryLine} role="status" aria-live="polite" data-testid="scroll-too-many-viewers">
+            Showing terminal history: this session is open in more than one tab.
+          </div>
+        )}
         {/* Story 1.4.2 */}
         <ScrollSourceIndicator program={appScrollbackState.program} visible={appScrollbackState.active} />
         {/* Story 1.4.4 (Task 1.4.4b) — scoped to the AT_TOP outcome only; the

@@ -8,8 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tymux"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // neverWait fails the test if a driver waits on a timer: a dead pane must end
@@ -32,7 +32,7 @@ func TestSubmitReplyOnce_ShouldFailFastWithIndeterminateStage_WhenPaneExitsAfter
 
 	require.ErrorIs(t, err, tymux.ErrPaneExited)
 	assert.Equal(t, StageWriteEntered, stage)
-	instance.AssertLeaseFree(t, inst)
+	writelease.AssertLeaseFree(t, inst)
 }
 
 // exitingSim is the tabbed simulator whose process exits once deadAfter keys

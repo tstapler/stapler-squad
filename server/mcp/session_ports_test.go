@@ -12,8 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	githubpkg "github.com/tstapler/stapler-squad/github"
+	"github.com/tstapler/stapler-squad/server/mcp/internal/mcptest"
+	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // recordingSessionRPC is the second SessionRPC implementation (the first is the composition
@@ -157,18 +162,18 @@ func (f *recordingSessionRPC) SearchClaudeHistory(_ context.Context, r *connect.
 
 func resultErrCode(t *testing.T, res *mcpgo.CallToolResult) string {
 	t.Helper()
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	require.False(t, m["success"].(bool), "expected an error result, got %+v", m)
 	return m["error"].(map[string]interface{})["code"].(string)
 }
 
 func liveCreated(t *testing.T) *instance.Instance {
 	t.Helper()
-	return &instance.Instance{Title: "created-title", UUID: "created-id", Path: t.TempDir(), Status: domain.Active}
+	return instance.NewWithData(fields.Data{Title: "created-title", UUID: "created-id", Path: t.TempDir(), Status: domain.Active})
 }
 
 func lifecycleOver(f *recordingSessionRPC) *lifecycleHandlers {
-	return &lifecycleHandlers{store: &stubStore{}, svc: f}
+	return &lifecycleHandlers{store: &mcptest.StubStore{}, svc: f}
 }
 
 func TestCreateSession_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut(t *testing.T) {
@@ -176,10 +181,10 @@ func TestCreateSession_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut
 	f := newRecordingSessionRPC()
 	f.awaitErr = domain.ErrCreationAwaitTimeout
 
-	res, err := lifecycleOver(f).createSessionWithAwaitTimeout(context.Background(), makeToolReq(createSessionArgs(t, "t-timeout", nil)), 7*time.Second)
+	res, err := lifecycleOver(f).createSessionWithAwaitTimeout(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-timeout", nil)), 7*time.Second)
 	require.NoError(t, err)
 
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.True(t, m["success"].(bool))
 	assert.True(t, m["still_creating"].(bool))
 	assert.Equal(t, "created-id", f.awaitID, "awaits the id CreateSession returned")
@@ -195,9 +200,9 @@ func TestCreateSession_should_MapCreationOutcomeToErrorCodes_When_AwaitDoesNotSu
 		awaitErr error
 		wantCode string
 	}{
-		{"failed status", domain.CreationOutcome{Status: domain.Failed, FailureReason: "worktree boom"}, nil, ErrSessionCreationFailed},
-		{"vanished", domain.CreationOutcome{}, domain.ErrCreationVanished, ErrSessionCreationCancelled},
-		{"caller context ended", domain.CreationOutcome{}, context.Canceled, ErrSessionCreationAwaitCanceled},
+		{"failed status", domain.CreationOutcome{Status: domain.Failed, FailureReason: "worktree boom"}, nil, mcpkit.ErrSessionCreationFailed},
+		{"vanished", domain.CreationOutcome{}, domain.ErrCreationVanished, mcpkit.ErrSessionCreationCancelled},
+		{"caller context ended", domain.CreationOutcome{}, context.Canceled, mcpkit.ErrSessionCreationAwaitCanceled},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -205,7 +210,7 @@ func TestCreateSession_should_MapCreationOutcomeToErrorCodes_When_AwaitDoesNotSu
 			f := newRecordingSessionRPC()
 			f.outcome, f.awaitErr = tc.outcome, tc.awaitErr
 
-			res, err := lifecycleOver(f).createSession(context.Background(), makeToolReq(createSessionArgs(t, "t-"+tc.name, nil)))
+			res, err := lifecycleOver(f).createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-"+tc.name, nil)))
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.wantCode, resultErrCode(t, res))
@@ -221,10 +226,10 @@ func TestCreateSession_should_PassHooksAndRootToTheInjector_When_PipelineReached
 	f.live = liveCreated(t)
 
 	args := createSessionArgs(t, "t-hooks", map[string]interface{}{"hooks": []interface{}{"stop_notification", 7, "pre_tool_logging"}})
-	res, err := lifecycleOver(f).createSession(context.Background(), makeToolReq(args))
+	res, err := lifecycleOver(f).createSession(context.Background(), mcptest.MakeToolReq(args))
 	require.NoError(t, err)
 
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	assert.Equal(t, []string{"created-id"}, f.findIDs)
 	assert.Equal(t, 1, f.injected)
 	assert.Equal(t, f.live.GetEffectiveRootDir(), f.injectRoot)
@@ -242,10 +247,10 @@ func TestCreateSession_should_StillSucceed_When_HookInjectionFails(t *testing.T)
 	f.live = liveCreated(t)
 	f.injectErr = errors.New("disk full")
 
-	res, err := lifecycleOver(f).createSession(context.Background(), makeToolReq(createSessionArgs(t, "t-inject-fail", nil)))
+	res, err := lifecycleOver(f).createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-inject-fail", nil)))
 	require.NoError(t, err)
 
-	assert.True(t, parseResult(t, res)["success"].(bool), "a failed hook write is logged, not fatal")
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool), "a failed hook write is logged, not fatal")
 	assert.Equal(t, 1, f.injected)
 }
 
@@ -254,10 +259,10 @@ func TestCreateSession_should_ReportInternalError_When_ActiveSessionIsNoLongerFi
 	f := newRecordingSessionRPC()
 	f.outcome = domain.CreationOutcome{Status: domain.Active}
 
-	res, err := lifecycleOver(f).createSession(context.Background(), makeToolReq(createSessionArgs(t, "t-gone", nil)))
+	res, err := lifecycleOver(f).createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-gone", nil)))
 	require.NoError(t, err)
 
-	assert.Equal(t, ErrInternalError, resultErrCode(t, res))
+	assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res))
 	assert.Zero(t, f.injected)
 }
 
@@ -266,10 +271,10 @@ func TestCreateSession_should_MapCreateRPCError_When_CreateSessionFails(t *testi
 	f := newRecordingSessionRPC()
 	f.errs["CreateSession"] = connect.NewError(connect.CodeInternal, errors.New("boom"))
 
-	res, err := lifecycleOver(f).createSession(context.Background(), makeToolReq(createSessionArgs(t, "t-create-err", nil)))
+	res, err := lifecycleOver(f).createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-create-err", nil)))
 	require.NoError(t, err)
 
-	assert.Equal(t, ErrInternalError, resultErrCode(t, res))
+	assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res))
 	assert.Empty(t, f.awaitID, "no await after a failed create")
 }
 
@@ -294,10 +299,10 @@ func TestCreateSession_should_WarnOnUnknownProgramOnly_When_ProgramListIsAvailab
 			}
 			f.awaitErr = domain.ErrCreationAwaitTimeout
 
-			res, err := lifecycleOver(f).createSession(context.Background(), makeToolReq(createSessionArgs(t, "t-prog-"+tc.name, map[string]interface{}{"program": "mystery"})))
+			res, err := lifecycleOver(f).createSession(context.Background(), mcptest.MakeToolReq(createSessionArgs(t, "t-prog-"+tc.name, map[string]interface{}{"program": "mystery"})))
 			require.NoError(t, err)
 
-			warning, _ := parseResult(t, res)["program_warning"].(string)
+			warning, _ := mcptest.ParseResult(t, res)["program_warning"].(string)
 			assert.Equal(t, tc.wantWarnings, warning != "", "warning=%q", warning)
 			assert.Equal(t, "mystery", f.reqs["CreateSession"].(*sessionv1.CreateSessionRequest).Program)
 		})
@@ -307,13 +312,13 @@ func TestCreateSession_should_WarnOnUnknownProgramOnly_When_ProgramListIsAvailab
 func TestStopSession_should_RefuseBeforeRemovingFromPollers_When_WorktreeIsShared(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
-	f.live = &instance.Instance{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused}
+	f.live = instance.NewWithData(fields.Data{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused})
 	f.refuseErr = connect.NewError(connect.CodeFailedPrecondition, errors.New("sibling still running"))
 
-	res, err := lifecycleOver(f).stopSession(context.Background(), makeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
+	res, err := lifecycleOver(f).stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
 	require.NoError(t, err)
 
-	assert.Equal(t, ErrConflict, resultErrCode(t, res))
+	assert.Equal(t, mcpkit.ErrConflict, resultErrCode(t, res))
 	assert.Equal(t, []*instance.Instance{f.live}, f.refused)
 	assert.Empty(t, f.removedTitles, "a refused stop must leave the session in its pollers")
 }
@@ -321,25 +326,44 @@ func TestStopSession_should_RefuseBeforeRemovingFromPollers_When_WorktreeIsShare
 func TestStopSession_should_RemoveFromPollersUnderTheCanonicalTitle_When_Allowed(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
-	f.live = &instance.Instance{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused}
+	f.live = instance.NewWithData(fields.Data{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused})
 
-	res, err := lifecycleOver(f).stopSession(context.Background(), makeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
+	res, err := lifecycleOver(f).stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
 	require.NoError(t, err)
 
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	assert.Equal(t, []string{"stop-me"}, f.removedTitles, "pollers are keyed by title, not the UUID the caller passed")
+	assert.True(t, f.live.IsDeleted(), "stop_session must mark the record deleted before Destroy")
+}
+
+// failingDeleteStore fails the row delete, as a locked or broken database does.
+type failingDeleteStore struct{ session.InstanceStore }
+
+func (failingDeleteStore) DeleteInstance(string) error { return errors.New("delete failed") }
+
+func TestStopSession_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	f := newRecordingSessionRPC()
+	f.live = instance.NewWithData(fields.Data{Title: "stop-me", UUID: "stop-uuid", Path: t.TempDir(), Status: domain.Paused})
+	lh := &lifecycleHandlers{store: failingDeleteStore{&mcptest.StubStore{}}, svc: f}
+
+	res, err := lh.stopSession(context.Background(), mcptest.MakeToolReq(map[string]interface{}{"session_id": "stop-uuid", "confirm": true}))
+	require.NoError(t, err)
+
+	assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res))
+	assert.False(t, f.live.IsDeleted(), "the row stays, so the record must stay reopenable")
 }
 
 func TestCreateSessionForPR_should_ReportStillCreatingAndSkipHooks_When_AwaitTimesOut(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
 	f.awaitErr = domain.ErrCreationAwaitTimeout
-	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &stubStore{}, svc: f}
+	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &mcptest.StubStore{}, svc: f}
 
-	res, err := gh.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "pr-timeout", 11, nil)))
+	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-timeout", 11, nil)))
 	require.NoError(t, err)
 
-	assert.True(t, parseResult(t, res)["still_creating"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["still_creating"].(bool))
 	assert.Zero(t, f.injected)
 	req := f.reqs["CreateSession"].(*sessionv1.CreateSessionRequest)
 	assert.Equal(t, sessionv1.SessionType_SESSION_TYPE_NEW_WORKTREE, req.SessionType)
@@ -351,27 +375,79 @@ func TestCreateSessionForPR_should_InjectOnlyTheDefaultHook_When_PipelineReached
 	f := newRecordingSessionRPC()
 	f.outcome = domain.CreationOutcome{Status: domain.Active}
 	f.live = liveCreated(t)
-	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &stubStore{}, svc: f}
+	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &mcptest.StubStore{}, svc: f}
 
-	res, err := gh.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "pr-active", 12, nil)))
+	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-active", 12, nil)))
 	require.NoError(t, err)
 
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	assert.Equal(t, 1, f.injected)
 	assert.Nil(t, f.injectHooks, "the PR path requests no extra hooks")
 	assert.Equal(t, f.live.GetEffectiveRootDir(), f.injectRoot)
+}
+
+func TestCreateSessionForPR_should_ReturnUIURL_When_PublicURLConfigured(t *testing.T) {
+	t.Parallel()
+	const want = "https://workspace.example.com/?session=created-id"
+	tests := []struct {
+		name  string
+		setup func(f *recordingSessionRPC)
+	}{
+		{"still creating", func(f *recordingSessionRPC) { f.awaitErr = domain.ErrCreationAwaitTimeout }},
+		{"active", func(f *recordingSessionRPC) {
+			f.outcome = domain.CreationOutcome{Status: domain.Active}
+			f.live = liveCreated(t)
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRecordingSessionRPC()
+			tc.setup(f)
+			gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &mcptest.StubStore{}, svc: f, publicURL: "https://workspace.example.com"}
+
+			res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-ui-url", 14, nil)))
+			require.NoError(t, err)
+
+			assert.Equal(t, want, mcptest.ParseResult(t, res)["ui_url"])
+		})
+	}
+}
+
+func TestCreateSessionForPR_should_LinkTheExistingSessionByStableID_When_PRAlreadyHasOne(t *testing.T) {
+	t.Parallel()
+	existing := instance.NewWithData(fields.Data{Title: "pr-existing", UUID: "existing-uuid", Path: t.TempDir(), Status: domain.Active})
+	cache := &fakeUserPRSource{prs: []githubpkg.UserPR{{Owner: "tstapler", Repo: "stapler-squad", Number: 16, SessionIDs: []string{"pr-existing"}}}}
+	gh := &githubHandlers{cache: cache, store: &mcptest.StubStore{Instances: []*instance.Instance{existing}}, svc: newRecordingSessionRPC(), publicURL: "https://workspace.example.com"}
+
+	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-existing", 16, nil)))
+	require.NoError(t, err)
+
+	assert.Equal(t, "https://workspace.example.com/?session=existing-uuid", mcptest.ParseResult(t, res)["ui_url"])
+}
+
+func TestCreateSessionForPR_should_OmitUIURL_When_PublicURLUnset(t *testing.T) {
+	t.Parallel()
+	f := newRecordingSessionRPC()
+	f.awaitErr = domain.ErrCreationAwaitTimeout
+	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &mcptest.StubStore{}, svc: f}
+
+	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-no-ui-url", 15, nil)))
+	require.NoError(t, err)
+
+	assert.NotContains(t, mcptest.ParseResult(t, res), "ui_url")
 }
 
 func TestCreateSessionForPR_should_MapOutcomeErrors_When_AwaitDoesNotSucceed(t *testing.T) {
 	t.Parallel()
 	f := newRecordingSessionRPC()
 	f.awaitErr = domain.ErrCreationVanished
-	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &stubStore{}, svc: f}
+	gh := &githubHandlers{cache: &fakeUserPRSource{}, store: &mcptest.StubStore{}, svc: f}
 
-	res, err := gh.createSessionForPR(context.Background(), makeToolReq(createSessionForPRArgs(t, "pr-vanished", 13, nil)))
+	res, err := gh.createSessionForPR(context.Background(), mcptest.MakeToolReq(createSessionForPRArgs(t, "pr-vanished", 13, nil)))
 	require.NoError(t, err)
 
-	assert.Equal(t, ErrSessionCreationCancelled, resultErrCode(t, res))
+	assert.Equal(t, mcpkit.ErrSessionCreationCancelled, resultErrCode(t, res))
 }
 
 func TestWorkflowTools_should_MapRPCErrorsAndPassArguments_When_ServiceReplies(t *testing.T) {
@@ -380,30 +456,30 @@ func TestWorkflowTools_should_MapRPCErrorsAndPassArguments_When_ServiceReplies(t
 	f := newRecordingSessionRPC()
 	h := &workflowHandlers{svc: f}
 
-	res, err := h.createWorkflow(ctx, makeToolReq(map[string]interface{}{"slug": "s", "name": "n", "command": "c"}))
+	res, err := h.createWorkflow(ctx, mcptest.MakeToolReq(map[string]interface{}{"slug": "s", "name": "n", "command": "c"}))
 	require.NoError(t, err)
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	created := f.reqs["CreateWorkflow"].(*sessionv1.CreateWorkflowRequest)
 	assert.Equal(t, []string{"s", "n", "c", "directory"}, []string{created.Slug, created.Name, created.Command, created.SessionType})
 
-	res, err = h.runWorkflow(ctx, makeToolReq(map[string]interface{}{"id": "wf-1", "arg": "x"}))
+	res, err = h.runWorkflow(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "wf-1", "arg": "x"}))
 	require.NoError(t, err)
-	assert.Equal(t, "run-session", parseResult(t, res)["session_id"])
+	assert.Equal(t, "run-session", mcptest.ParseResult(t, res)["session_id"])
 	assert.Equal(t, "x", f.reqs["RunWorkflow"].(*sessionv1.RunWorkflowRequest).Arg)
 
 	calls := map[string]func() (*mcpgo.CallToolResult, error){
 		"CreateWorkflow": func() (*mcpgo.CallToolResult, error) {
-			return h.createWorkflow(ctx, makeToolReq(map[string]interface{}{"slug": "s", "name": "n", "command": "c"}))
+			return h.createWorkflow(ctx, mcptest.MakeToolReq(map[string]interface{}{"slug": "s", "name": "n", "command": "c"}))
 		},
 		"UpdateWorkflow": func() (*mcpgo.CallToolResult, error) {
-			return h.updateWorkflow(ctx, makeToolReq(map[string]interface{}{"id": "wf-1"}))
+			return h.updateWorkflow(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "wf-1"}))
 		},
 		"DeleteWorkflow": func() (*mcpgo.CallToolResult, error) {
-			return h.deleteWorkflow(ctx, makeToolReq(map[string]interface{}{"id": "wf-1"}))
+			return h.deleteWorkflow(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "wf-1"}))
 		},
-		"ListWorkflows": func() (*mcpgo.CallToolResult, error) { return h.listWorkflows(ctx, makeToolReq(nil)) },
+		"ListWorkflows": func() (*mcpgo.CallToolResult, error) { return h.listWorkflows(ctx, mcptest.MakeToolReq(nil)) },
 		"RunWorkflow": func() (*mcpgo.CallToolResult, error) {
-			return h.runWorkflow(ctx, makeToolReq(map[string]interface{}{"id": "wf-1"}))
+			return h.runWorkflow(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "wf-1"}))
 		},
 	}
 	assertRPCErrorMapping(t, f, calls)
@@ -415,26 +491,28 @@ func TestApprovalRuleTools_should_MapRPCErrors_When_ServiceFails(t *testing.T) {
 	f := newRecordingSessionRPC()
 	h := &rulesHandlers{svc: f}
 
-	res, err := h.listApprovalRules(ctx, makeToolReq(map[string]interface{}{"source_filter": "user"}))
+	res, err := h.listApprovalRules(ctx, mcptest.MakeToolReq(map[string]interface{}{"source_filter": "user"}))
 	require.NoError(t, err)
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	assert.Equal(t, "user", *f.reqs["ListApprovalRules"].(*sessionv1.ListApprovalRulesRequest).SourceFilter)
 
-	res, err = h.reloadClaudeSettingsRules(ctx, makeToolReq(nil))
+	res, err = h.reloadClaudeSettingsRules(ctx, mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
-	m := parseResult(t, res)
+	m := mcptest.ParseResult(t, res)
 	assert.Equal(t, float64(7), m["rule_count"])
 	assert.Equal(t, "reloaded", m["message"])
 
 	calls := map[string]func() (*mcpgo.CallToolResult, error){
-		"ListApprovalRules": func() (*mcpgo.CallToolResult, error) { return h.listApprovalRules(ctx, makeToolReq(nil)) },
+		"ListApprovalRules": func() (*mcpgo.CallToolResult, error) { return h.listApprovalRules(ctx, mcptest.MakeToolReq(nil)) },
 		"UpsertApprovalRule": func() (*mcpgo.CallToolResult, error) {
-			return h.upsertApprovalRule(ctx, makeToolReq(map[string]interface{}{"name": "r"}))
+			return h.upsertApprovalRule(ctx, mcptest.MakeToolReq(map[string]interface{}{"name": "r"}))
 		},
 		"DeleteApprovalRule": func() (*mcpgo.CallToolResult, error) {
-			return h.deleteApprovalRule(ctx, makeToolReq(map[string]interface{}{"id": "r1"}))
+			return h.deleteApprovalRule(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "r1"}))
 		},
-		"ReloadClaudeSettingsRules": func() (*mcpgo.CallToolResult, error) { return h.reloadClaudeSettingsRules(ctx, makeToolReq(nil)) },
+		"ReloadClaudeSettingsRules": func() (*mcpgo.CallToolResult, error) {
+			return h.reloadClaudeSettingsRules(ctx, mcptest.MakeToolReq(nil))
+		},
 	}
 	assertRPCErrorMapping(t, f, calls)
 }
@@ -446,12 +524,12 @@ func TestTaggingRuleTools_should_MapRPCErrors_When_ServiceFails(t *testing.T) {
 	h := &taggingRulesHandlers{svc: f}
 
 	calls := map[string]func() (*mcpgo.CallToolResult, error){
-		"ListTaggingRules": func() (*mcpgo.CallToolResult, error) { return h.listTaggingRules(ctx, makeToolReq(nil)) },
+		"ListTaggingRules": func() (*mcpgo.CallToolResult, error) { return h.listTaggingRules(ctx, mcptest.MakeToolReq(nil)) },
 		"UpsertTaggingRule": func() (*mcpgo.CallToolResult, error) {
-			return h.upsertTaggingRule(ctx, makeToolReq(map[string]interface{}{"name": "r", "output_tag": "t", "program_pattern": "claude"}))
+			return h.upsertTaggingRule(ctx, mcptest.MakeToolReq(map[string]interface{}{"name": "r", "output_tag": "t", "program_pattern": "claude"}))
 		},
 		"DeleteTaggingRule": func() (*mcpgo.CallToolResult, error) {
-			return h.deleteTaggingRule(ctx, makeToolReq(map[string]interface{}{"id": "r1"}))
+			return h.deleteTaggingRule(ctx, mcptest.MakeToolReq(map[string]interface{}{"id": "r1"}))
 		},
 	}
 	assertRPCErrorMapping(t, f, calls)
@@ -466,12 +544,12 @@ func assertRPCErrorMapping(t *testing.T, f *recordingSessionRPC, calls map[strin
 			f.errs[rpc] = connect.NewError(connect.CodeNotFound, errors.New("nope"))
 			res, err := call()
 			require.NoError(t, err)
-			assert.Equal(t, ErrItemNotFound, resultErrCode(t, res), "connect NotFound maps to ITEM_NOT_FOUND")
+			assert.Equal(t, mcpkit.ErrItemNotFound, resultErrCode(t, res), "connect NotFound maps to ITEM_NOT_FOUND")
 
 			f.errs[rpc] = errors.New("kaboom")
 			res, err = call()
 			require.NoError(t, err)
-			assert.Equal(t, ErrInternalError, resultErrCode(t, res), "a plain error maps to INTERNAL_ERROR")
+			assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res), "a plain error maps to INTERNAL_ERROR")
 			delete(f.errs, rpc)
 		})
 	}
@@ -483,9 +561,9 @@ func TestNotificationHistoryTool_should_PassFiltersAndMapErrors_When_ServiceRepl
 	f := newRecordingSessionRPC()
 	h := &notificationHandlers{svc: f}
 
-	res, err := h.getNotificationHistory(ctx, makeToolReq(map[string]interface{}{"limit": float64(500), "offset": float64(3), "session_id": "s1", "unread_only": true}))
+	res, err := h.getNotificationHistory(ctx, mcptest.MakeToolReq(map[string]interface{}{"limit": float64(500), "offset": float64(3), "session_id": "s1", "unread_only": true}))
 	require.NoError(t, err)
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	req := f.reqs["GetNotificationHistory"].(*sessionv1.GetNotificationHistoryRequest)
 	assert.Equal(t, int32(50), *req.Limit, "limit is capped at 50")
 	assert.Equal(t, int32(3), *req.Offset)
@@ -493,9 +571,9 @@ func TestNotificationHistoryTool_should_PassFiltersAndMapErrors_When_ServiceRepl
 	assert.True(t, *req.UnreadOnly)
 
 	f.errs["GetNotificationHistory"] = errors.New("store closed")
-	res, err = h.getNotificationHistory(ctx, makeToolReq(nil))
+	res, err = h.getNotificationHistory(ctx, mcptest.MakeToolReq(nil))
 	require.NoError(t, err)
-	assert.Equal(t, ErrInternalError, resultErrCode(t, res))
+	assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res))
 }
 
 func TestClaudeHistoryTool_should_PassQueryAndMapErrors_When_ServiceReplies(t *testing.T) {
@@ -504,16 +582,16 @@ func TestClaudeHistoryTool_should_PassQueryAndMapErrors_When_ServiceReplies(t *t
 	f := newRecordingSessionRPC()
 	h := &historyHandlers{svc: f}
 
-	res, err := h.searchClaudeHistory(ctx, makeToolReq(map[string]interface{}{"query": "needle", "limit": float64(1000), "offset": float64(4)}))
+	res, err := h.searchClaudeHistory(ctx, mcptest.MakeToolReq(map[string]interface{}{"query": "needle", "limit": float64(1000), "offset": float64(4)}))
 	require.NoError(t, err)
-	assert.True(t, parseResult(t, res)["success"].(bool))
+	assert.True(t, mcptest.ParseResult(t, res)["success"].(bool))
 	req := f.reqs["SearchClaudeHistory"].(*sessionv1.SearchClaudeHistoryRequest)
 	assert.Equal(t, []any{"needle", int32(100), int32(4)}, []any{req.Query, req.Limit, req.Offset}, "limit is capped at 100")
 
 	f.errs["SearchClaudeHistory"] = errors.New("index corrupt")
-	res, err = h.searchClaudeHistory(ctx, makeToolReq(map[string]interface{}{"query": "needle"}))
+	res, err = h.searchClaudeHistory(ctx, mcptest.MakeToolReq(map[string]interface{}{"query": "needle"}))
 	require.NoError(t, err)
-	assert.Equal(t, ErrInternalError, resultErrCode(t, res))
+	assert.Equal(t, mcpkit.ErrInternalError, resultErrCode(t, res))
 }
 
 func TestToolModules_should_BeAbsent_When_NoSessionServiceIsWired(t *testing.T) {

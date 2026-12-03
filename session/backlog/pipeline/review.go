@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/gitprovider"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/vc"
 )
@@ -438,7 +439,7 @@ func BuildReviewCallOptions(diff, codebaseWorkDir string) (systemPrompt string, 
 			headless.CallOptions{
 				WorkDir:        codebaseWorkDir,
 				AllowedTools:   headless.CodebaseReadAllowedTools,
-				PermissionMode: instance.PermissionModeBypassPermissions,
+				PermissionMode: launch.PermissionModeBypassPermissions,
 			},
 			headless.CodebaseReadCallTimeout,
 			"codebase-read"
@@ -857,11 +858,11 @@ func isPathUnderAnyRoot(cleanPath string, roots []string) bool {
 
 // readPlanFile reads plan.md from the given artifacts directory.
 // artifactsDir originates from backlogdto.BacklogItemData.PlanArtifactsPath, which can be
-// set directly from untrusted MCP tool input (server/mcp/tools_backlog.go's
+// set directly from untrusted MCP tool input (server/mcp/backlogtools/tools_backlog.go's
 // submit_triage_result "plan_artifact_path" argument) — so this enforces
 // containment under one of planArtifactsAllowedRoots(repoPath) before ever
 // touching disk, the same baseDir-prefix pattern used in
-// server/services/database_service.go and server/services/file_service.go.
+// server/services/workspacedb/database_service.go and server/services/fileops/file_service.go.
 // Returns "" on any error, including a containment rejection (plan is
 // best-effort context, not required).
 func readPlanFile(artifactsDir, repoPath string) string {

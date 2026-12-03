@@ -25,14 +25,14 @@ func TestResolveHistoryAdapter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.program, func(t *testing.T) {
 			t.Parallel()
-			got := DefaultHistoryAdapters().Resolve(tt.program)
+			got, ok := DefaultHistoryAdapters().Resolve(tt.program)
 			if tt.wantName == "" {
-				if got != nil {
-					t.Errorf("resolveHistoryAdapter(%q) = %q, want nil", tt.program, got.Name())
+				if ok {
+					t.Errorf("resolveHistoryAdapter(%q) = %q, want none", tt.program, got.Name())
 				}
 				return
 			}
-			if got == nil || got.Name() != tt.wantName {
+			if !ok || got.Name() != tt.wantName {
 				t.Errorf("resolveHistoryAdapter(%q) = %v, want adapter named %q", tt.program, got, tt.wantName)
 			}
 		})
@@ -59,14 +59,14 @@ func TestResolveHistoryAdapter_PriorityOrder(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.program, func(t *testing.T) {
 			t.Parallel()
-			got := DefaultHistoryAdapters().Resolve(tt.program)
+			got, ok := DefaultHistoryAdapters().Resolve(tt.program)
 			if tt.wantName == "" {
-				if got != nil {
-					t.Fatalf("got %q, want nil", got.Name())
+				if ok {
+					t.Fatalf("got %q, want none", got.Name())
 				}
 				return
 			}
-			if got == nil || got.Name() != tt.wantName {
+			if !ok || got.Name() != tt.wantName {
 				t.Fatalf("got %v, want %q", got, tt.wantName)
 			}
 		})

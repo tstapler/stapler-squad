@@ -21,7 +21,8 @@ import (
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	ssqlog "github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/server/services"
+	"github.com/tstapler/stapler-squad/server/services/access"
+	"github.com/tstapler/stapler-squad/server/services/flagsvc"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/instance"
 )
@@ -111,7 +112,7 @@ func (f *fakeTmuxSender) SendInput(_, _ string, data []byte) error {
 	return nil
 }
 
-func (f *fakeTmuxSender) Resize(_ services.ExternalPaneTarget, cols, rows int) {
+func (f *fakeTmuxSender) Resize(_ access.ExternalPaneTarget, cols, rows int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resizes = append(f.resizes, [2]int{cols, rows})
@@ -139,7 +140,7 @@ func hiddenInstance(t *testing.T, hidden bool) *instance.Instance {
 func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 	t.Helper()
 	svctest.WithIsolatedStateDir(t)
-	svc := services.NewFeatureFlagServiceWithRegistry(services.FlagRegistry())
+	svc := flagsvc.NewFeatureFlagServiceWithRegistry(flagsvc.FlagRegistry())
 	return func(name string, on bool) {
 		t.Helper()
 		_, err := svc.UpdateFeatureFlag(context.Background(),
@@ -147,11 +148,3 @@ func bkfFlagWriter(t *testing.T) func(name string, on bool) {
 		require.NoError(t, err)
 	}
 }
-
-// replyPM is a pane that reports itself alive and records nothing; enough for a started test instance.
-type replyPM struct{ instance.ProcessManager }
-
-func (r *replyPM) GetSessionIdentifier() string     { return "" }
-func (r *replyPM) HasSession() bool                 { return true }
-func (r *replyPM) IsAlive() bool                    { return true }
-func (r *replyPM) HasMeaningfulContent(string) bool { return false }

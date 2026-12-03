@@ -8,8 +8,9 @@ import (
 
 	"connectrpc.com/connect"
 
-	"github.com/tstapler/stapler-squad/server/middleware"
+	"github.com/tstapler/stapler-squad/server/services/access"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // steerAuthKind names which decision produced a steerAuthorization.
@@ -43,16 +44,16 @@ var (
 
 // verify refuses a zero token, a token for another instance and a lease bound
 // to another instance. It has no side effects.
-func (a steerAuthorization) verify(inst *instancepkg.Instance, lease *instancepkg.HeldLease) error {
+func (a steerAuthorization) verify(inst *instancepkg.Instance, lease *writelease.HeldLease) error {
 	switch {
 	case a.kind == steerAuthNone || a.instanceUUID == "":
 		return errSteerNoAuthorization
 	case inst == nil || a.instanceUUID != inst.LeaseOwnerUUID():
 		return errSteerAuthTargetDiffer
 	case lease == nil || lease.OwnerUUID() == "":
-		return instancepkg.ErrNoLease
+		return writelease.ErrNoLease
 	case lease.OwnerUUID() != inst.LeaseOwnerUUID():
-		return instancepkg.ErrLeaseMismatch
+		return writelease.ErrLeaseMismatch
 	}
 	return nil
 }
@@ -72,10 +73,10 @@ func backlogLinkAuthorization(link BacklogReviewLink) steerAuthorization {
 // steerDecision is what the access-decision block hands the steer branch.
 type steerDecision struct {
 	auth   steerAuthorization
-	link   BacklogReviewLink // zero unless the O7 path was chosen
-	typed  bool              // the O7 backlog path: audited, through BacklogSteerWriter
-	bypass bool              // hidden, non-qualifying, guards flag off: audited guard_bypass
-	facts  steerRequestFacts // what the audit lines record about the request
+	link   BacklogReviewLink        // zero unless the O7 path was chosen
+	typed  bool                     // the O7 backlog path: audited, through BacklogSteerWriter
+	bypass bool                     // hidden, non-qualifying, guards flag off: audited guard_bypass
+	facts  access.SteerRequestFacts // what the audit lines record about the request
 }
 
 // Outcome labels of hidden_session_backlog_steer_total and of the steer audit
@@ -89,16 +90,6 @@ const (
 	steerOutcomeGuardBypass = "guard_bypass"
 	steerOutcomeFailed      = "failed"
 )
-
-// requestFactsOf records the request's raw facts without evaluating a verdict.
-func requestFactsOf(ctx context.Context, req connect.AnyRequest) steerRequestFacts {
-	peer := req.Peer().Addr
-	f := LocalWriteRefusal{Peer: peer, PeerLoopback: middleware.PeerIsLoopback(peer)}
-	if rec, ok := RequestRecordFrom(ctx); ok {
-		f.Listener, f.AuthMode, f.Host, f.Origin, f.Proxied = rec.Listener, rec.AuthMode, rec.Host, rec.Origin, rec.Proxied
-	}
-	return steerRequestFacts{refusal: f, userAgent: req.Header().Get("User-Agent")}
-}
 
 // decideSteerAccess is the one constructor of the visible and backlog_link
 // kinds. It runs in the access-decision block of UpdateSession, before any
@@ -114,22 +105,22 @@ func (s *SessionService) decideSteerAccess(ctx context.Context, req connect.AnyR
 		return steerDecision{}, connect.NewError(connect.CodeInternal, fmt.Errorf("resolve review link: %w", err))
 	}
 	if ok {
-		refusal, verr := EvaluateLocalWrite(ctx, req.Peer().Addr, LocalWriteRebinding)
+		refusal, verr := access.EvaluateLocalWrite(ctx, req.Peer().Addr, access.LocalWriteRebinding)
 		if verr != nil {
 			s.countBacklogSteer(steerOutcomeRefused)
 			return steerDecision{}, verr
 		}
 		return steerDecision{
 			auth: backlogLinkAuthorization(link), link: link, typed: true,
-			facts: steerRequestFacts{refusal: refusal, userAgent: req.Header().Get("User-Agent")},
+			facts: access.SteerRequestFacts{Refusal: refusal, UserAgent: req.Header().Get("User-Agent")},
 		}, nil
 	}
-	if AccessForUnary(inst, s.guards) == TerminalReadWrite {
+	if access.AccessForUnary(inst, s.guards) == access.TerminalReadWrite {
 		// Guards off: allowed as on main, but audited (guard_bypass) before the write.
 		return steerDecision{
 			auth:   steerAuthorization{kind: steerAuthVisible, instanceUUID: inst.LeaseOwnerUUID()},
 			bypass: true,
-			facts:  requestFactsOf(ctx, req),
+			facts:  access.RequestFactsOf(ctx, req),
 		}, nil
 	}
 	s.countBacklogSteer(steerOutcomeNoLink)
@@ -141,9 +132,9 @@ func (s *SessionService) decideSteerAccess(ctx context.Context, req connect.AnyR
 // the write lease once and hands it to steerAuthorized with a token that
 // decideSteerAccess built for this instance.
 func (s *SessionService) steerUnderLease(ctx context.Context, auth steerAuthorization, instance *instancepkg.Instance, message string) error {
-	lease, ok := instance.TryTerminalWriteLease(instancepkg.LeaseWriterSteer)
+	lease, ok := instance.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
-		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, instancepkg.ErrLeaseBusy)
+		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
 	return s.steerAuthorized(ctx, auth, lease, instance, message)
 }
@@ -152,9 +143,9 @@ func (s *SessionService) steerUnderLease(ctx context.Context, auth steerAuthoriz
 // the guarded-steer family). Their access is pinned by the guard set instead of
 // decided per request, so it alone builds the internal kind.
 func (s *SessionService) steerInternal(ctx context.Context, instance *instancepkg.Instance, message string) error {
-	lease, ok := instance.TryTerminalWriteLease(instancepkg.LeaseWriterSteer)
+	lease, ok := instance.TryTerminalWriteLease(writelease.LeaseWriterSteer)
 	if !ok {
-		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, instancepkg.ErrLeaseBusy)
+		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, writelease.ErrLeaseBusy)
 	}
 	return s.steerAuthorized(ctx, internalSteerAuthorization(instance), lease, instance, message)
 }
@@ -169,7 +160,7 @@ func (s *SessionService) steerInternal(ctx context.Context, instance *instancepk
 // Returns only plain fmt.Errorf-wrapped errors, never connect.NewError, since
 // SteerActiveSession calls this in-process from BacklogService; UpdateSession is
 // the sole caller that translates the error into a connect.Code.
-func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthorization, lease *instancepkg.HeldLease, instance *instancepkg.Instance, message string) error {
+func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthorization, lease *writelease.HeldLease, instance *instancepkg.Instance, message string) error {
 	if err := auth.verify(instance, lease); err != nil {
 		lease.Release()
 		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, err)
@@ -183,7 +174,7 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 
 		// SendCommandImmediate's own ~5min internal timeout doesn't protect
 		// against the raw PTY write itself hanging, which would leak
-		// steerActiveSessionForPRFix's steerInFlight guard forever.
+		// SteerActiveSessionForPRFix's steerInFlight guard forever.
 		errCh := make(chan error, 1)
 		go func() {
 			defer lease.Release()
@@ -207,12 +198,12 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 	}
 
 	// Non-autonomous sessions get the same PTY send primitive the MCP
-	// steer_session tool falls back to (session.SubmitContentWithEnter,
+	// steer_session tool falls back to (writelease.SubmitContentWithEnter,
 	// bounded with a generous timeout so a browser click against a
 	// wedged/dead session can't hang this goroutine forever) — content and
 	// the submit keystroke travel as two separate SendKeys writes (BUG-031),
 	// never concatenated.
-	if err := instancepkg.SubmitContentWithEnter(ctx, instance, lease, message); err != nil {
+	if err := writelease.SubmitContentWithEnter(ctx, instance, lease, message); err != nil {
 		return fmt.Errorf("steer session %q: %w", instance.Snapshot().Title, err)
 	}
 	s.notifySteerSent(instance, message)
@@ -221,6 +212,6 @@ func (s *SessionService) steerAuthorized(ctx context.Context, auth steerAuthoriz
 
 // steerBacklogLinked is the O7 chain's hand-off to steerAuthorized: the token
 // is built here, in the one file that constructs them, from a resolved link.
-func (s *SessionService) steerBacklogLinked(ctx context.Context, link BacklogReviewLink, lease *instancepkg.HeldLease, message string) error {
+func (s *SessionService) steerBacklogLinked(ctx context.Context, link BacklogReviewLink, lease *writelease.HeldLease, message string) error {
 	return s.steerAuthorized(ctx, backlogLinkAuthorization(link), lease, link.inst, message)
 }

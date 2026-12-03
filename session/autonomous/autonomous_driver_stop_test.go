@@ -13,6 +13,8 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/writelease"
 )
 
 // scriptedPool replays steps in order; the last step repeats. A step with err
@@ -88,7 +90,7 @@ type stopHarness struct {
 
 func newStopHarness(t *testing.T, pool HeadlessPoolClient, maxTurns int, src stopSource) *stopHarness {
 	t.Helper()
-	inst := &instance.Instance{Title: "stop-harness", UUID: "abcdefgh-stop-harness"}
+	inst := instance.NewWithData(fields.Data{Title: "stop-harness", UUID: "abcdefgh-stop-harness"})
 	cc, _ := claudectl.NewClaudeController(inst)
 	inst.SetControllerForTest(cc)
 	pm := &fakeSendKeysProcessManager{}
@@ -218,7 +220,7 @@ func TestAutonomousDriver_StopReasonPerExit(t *testing.T) {
 	t.Run("lease timeout", func(t *testing.T) {
 		h := newStopHarness(t, &scriptedPool{steps: []poolStep{{resp: "NEXT_MESSAGE: hello"}}}, 3, idleSrc)
 		h.driver.turnLeaseWait = 20 * time.Millisecond
-		held, err := h.inst.AcquireTerminalWriteLease(h.ctx, instance.LeaseWriterSteer, time.Second)
+		held, err := h.inst.AcquireTerminalWriteLease(h.ctx, writelease.LeaseWriterSteer, time.Second)
 		if err != nil {
 			t.Fatalf("acquire: %v", err)
 		}

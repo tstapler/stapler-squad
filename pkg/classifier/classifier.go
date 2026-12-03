@@ -17,8 +17,8 @@ import (
 // RiskLevel indicates the severity of a tool use request.
 //
 // WARNING: RiskLevel is persisted as an int column by ApprovalRule.risk_level
-// (session/ent/schema/approvalrule.go) and converted to/from persisted strings elsewhere by
-// riskLevelString/parseRiskLevel (server/services) for ClassificationAnalytics.RiskLevel,
+// (session/ent/schema/approvalrule.go) and converted to/from persisted strings by Label (below)
+// and parseRiskLevel (server/services) for ClassificationAnalytics.RiskLevel,
 // PendingApproval.RiskLevel, and PersistedApproval.RiskLevel. New values MUST be appended to
 // the end of this iota block — inserting or reordering values would silently corrupt the
 // int-column data and desync the int↔string mapping for the string-typed surfaces.
@@ -30,6 +30,22 @@ const (
 	RiskHigh
 	RiskCritical
 )
+
+// Label is the persisted string of a risk level; a value outside the block is "medium".
+func (r RiskLevel) Label() string {
+	switch r {
+	case RiskLow:
+		return "low"
+	case RiskMedium:
+		return "medium"
+	case RiskHigh:
+		return "high"
+	case RiskCritical:
+		return "critical"
+	default:
+		return "medium"
+	}
+}
 
 // ClassificationDecision is the action taken by the classifier.
 type ClassificationDecision int
@@ -393,6 +409,8 @@ type Rule struct {
 	CommandPattern *regexp.Regexp
 	// FilePattern matches against tool_input["file_path"]. nil means any file path matches.
 	FilePattern *regexp.Regexp
+	// Path, when set, must also match the call's target path.
+	Path *PathRule
 	// RequireCIPassing, when true, only matches if ClassificationContext.CIStatus == "success".
 	// ANDed with all other conditions on this rule.
 	RequireCIPassing bool
@@ -762,7 +780,7 @@ const ciConclusionSuccess = "success"
 func (c *RuleBasedClassifier) matchesRule(rule Rule, payload PermissionRequestPayload, ctx ClassificationContext) bool {
 	// A rule with no target fields or criteria at all is empty and matches nothing.
 	if rule.ToolName == "" && rule.ToolPattern == nil && rule.ToolCategory == "" &&
-		rule.CommandPattern == nil && rule.Criteria == nil && rule.FilePattern == nil &&
+		rule.CommandPattern == nil && rule.Criteria == nil && rule.FilePattern == nil && rule.Path == nil &&
 		!rule.RequireCIPassing && rule.MinSessionIdleMinutes == 0 {
 		return false
 	}
@@ -810,6 +828,10 @@ func (c *RuleBasedClassifier) matchesRule(rule Rule, payload PermissionRequestPa
 		if !rule.FilePattern.MatchString(filePath) {
 			return false
 		}
+	}
+
+	if rule.Path != nil && !rule.matchesPath(payload, ctx) {
+		return false
 	}
 
 	if rule.RequireCIPassing && ctx.CIStatus != ciConclusionSuccess {

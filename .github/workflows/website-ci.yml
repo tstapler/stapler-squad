@@ -28,6 +28,7 @@ on:
       - 'tests/e2e/playwright.website-demos.config.ts'
       - 'scripts/record-website-demos.sh'
       - 'scripts/demo-post-process.sh'
+      - 'scripts/ocr-scan-media.sh'
       - '.github/workflows/deploy-website.yml'
       - '.github/workflows/website-ci.yml'
       - '.github/actions/setup-bun/**'
@@ -106,10 +107,19 @@ jobs:
           npx playwright install chromium --with-deps
           sudo apt-get install -y ffmpeg librsvg2-bin jq tmux webp
 
+      # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
+      # replaces a committed image or video is scanned before it can merge.
+      - name: "Smoke: OCR the committed website media"
+        run: |
+          sudo apt-get install -y tesseract-ocr ffmpeg
+          go build -o "$RUNNER_TEMP/termcheck" ./tools/promo/cmd/termcheck
+          scripts/ocr-scan-media.sh "$RUNNER_TEMP/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
+
+      # `--scenario all` runs the whole seeder against this server, as deploy does.
       - name: "Smoke: record the dashboard-lifecycle clip"
         env:
           SSQ_BIN: ${{ github.workspace }}/stapler-squad
-        run: scripts/record-website-demos.sh --out "$RUNNER_TEMP/smoke-out" --only dashboard-lifecycle --smoke --scenario default,dashboard,approvals
+        run: scripts/record-website-demos.sh --out "$RUNNER_TEMP/smoke-out" --only dashboard-lifecycle --smoke --scenario all
 
       - name: "Smoke: stage media for the site build"
         run: |

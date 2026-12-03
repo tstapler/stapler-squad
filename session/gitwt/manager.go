@@ -22,7 +22,7 @@ import (
 // and diff operations.
 //
 // worktree/diffStats are guarded by mu, not by Instance.stateMutex: setup
-// (setupFirstTimeWorktree, called under Instance.startMu) and read-side
+// (Provision's result, applied by Instance.setupFirstTimeWorktree from startLocked) and read-side
 // callers (e.g. GetEffectiveRootDir) don't consistently hold stateMutex, so
 // Manager protects its own fields directly.
 type Manager struct {
@@ -32,6 +32,9 @@ type Manager struct {
 	diffStatsAt     time.Time // last UpdateDiffStats completion; see DiffStatsFresh
 	dirBaseSHA      string
 	hasCommitsAhead bool
+
+	// computeDiff replaces ComputeDiffIfReady in tests so a failing git diff can be simulated.
+	computeDiff func() (*git.DiffStats, bool)
 
 	// lastRequestedAt is the last time either GetSessionDiff or GetVCSStatus
 	// actually asked for this worktree's state (hit or miss) -- see
@@ -46,7 +49,7 @@ type Manager struct {
 
 // diffStatsCacheTTL bounds how often GetSessionDiff's RPC-triggered refresh
 // (Instance.RefreshDiffStatsIfStale) recomputes the diff — matching
-// server/services/workspace_service.go's vcsStatusCacheTTL, the same pattern
+// server/services/vcsstatus's vcsStatusCacheTTL, the same pattern
 // already proven there for GetVCSStatus. Lifecycle-triggered callers
 // (daemon.go's AutoYes loop, instance.go's exit/destroy paths) call
 // UpdateDiffStats directly and are unaffected — they need a guaranteed-fresh
@@ -54,7 +57,7 @@ type Manager struct {
 const diffStatsCacheTTL = 15 * time.Second
 
 // worktreeChangeDetectionFlagName must stay byte-identical to
-// server/services/feature_flag_service.go's constant of the same name --
+// server/services/flagsvc/feature_flag_service.go's constant of the same name --
 // session cannot import server/services (see session/instance_tmux.go:892-894
 // for the established reason), so this is a deliberate duplication, not a typo.
 const worktreeChangeDetectionFlagName = "vcs:worktree-change-detection"

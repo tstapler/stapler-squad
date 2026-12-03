@@ -6,12 +6,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/server/services/featureflags"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
+	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
 // TestInitialPromptFor_should_IncludeWorkspacePeersNudge_When_FlagEnabledAndPeerExists
@@ -29,18 +33,18 @@ func TestInitialPromptFor_should_IncludeWorkspacePeersNudge_When_FlagEnabledAndP
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 
 	// A peer session already working in the same repo (path-based key: no GitHub remote).
-	peer := &instance.Instance{
+	peer := instance.NewWithData(fields.Data{
 		Title:   "peer-session",
 		UUID:    "peer-uuid",
 		Path:    repoPath,
 		Branch:  "main",
 		Status:  domain.Active,
 		Program: "claude",
-	}
+	})
 	require.NoError(t, storage.AddInstance(peer))
-	_, err := storage.SetSessionGoal(t.Context(), "peer-uuid", "refactor the widget loader", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(t.Context(), "peer-uuid", "refactor the widget loader", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
-	require.NoError(t, storage.SetSessionGoalWorkspaceKey(t.Context(), "peer-uuid", peer.WorkspaceKey()))
+	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(t.Context(), "peer-uuid", peer.WorkspaceKey()))
 
 	item := &backlogdto.BacklogItemData{
 		ID:                 "item-1",
@@ -69,14 +73,14 @@ func TestInitialPromptFor_should_OmitWorkspacePeersNudge_When_FlagDisabledByDefa
 	storage := svctest.CreateTestStorage(t)
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 
-	peer := &instance.Instance{
+	peer := instance.NewWithData(fields.Data{
 		Title:   "peer-session",
 		UUID:    "peer-uuid",
 		Path:    repoPath,
 		Branch:  "main",
 		Status:  domain.Active,
 		Program: "claude",
-	}
+	})
 	require.NoError(t, storage.AddInstance(peer))
 
 	item := &backlogdto.BacklogItemData{
@@ -150,10 +154,10 @@ func TestWorkspacePeersBlockFor_should_ExcludeSessionsOnDifferentRepos(t *testin
 	storage := svctest.CreateTestStorage(t)
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 
-	peerOnRepoB := &instance.Instance{
+	peerOnRepoB := instance.NewWithData(fields.Data{
 		Title: "unrelated-repo-session", UUID: "b-uuid", Path: repoB, Status: domain.Active, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(peerOnRepoB))
 
 	block := svc.workspacePeersBlockFor(t.Context(), repoA)
