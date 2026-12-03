@@ -22,6 +22,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
@@ -484,16 +485,17 @@ func assertOutputPRShipsOnce(t *testing.T, findErr error) {
 	assert.Len(t, runner.calls, 1)
 }
 
-// sameRepoShip is a same-repo PASS item whose one-shot ship always fails and
+// sameRepoShip is a same-repo PASS item whose one-shot ship fails by default and
 // whose mechanical push fails until failPushes is used up.
 type sameRepoShip struct {
-	storage    *session.Storage
-	listener   *BacklogLifecycleListener
-	runner     *fakeOneShotShipRunner
-	notifier   *sessiontest.FakeNotifier
-	itemID     string
-	pushes     atomic.Int32
-	failPushes atomic.Int32
+	storage       *session.Storage
+	listener      *BacklogLifecycleListener
+	runner        *fakeOneShotShipRunner
+	notifier      *sessiontest.FakeNotifier
+	itemID        string
+	pushes        atomic.Int32
+	failPushes    atomic.Int32
+	nothingToShip bool
 }
 
 func newSameRepoShip(t *testing.T, failPushes int32) *sameRepoShip {
@@ -514,7 +516,7 @@ func newSameRepoShip(t *testing.T, failPushes int32) *sameRepoShip {
 		return &git.MergeMainResult{UpToDate: true}, nil
 	})
 	s.listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator {
-		creator := &fakePRCreator{createURL: "https://github.com/tstapler/stapler-squad/pull/7", createNumber: 7}
+		creator := &fakePRCreator{createURL: sameRepoPRURL, createNumber: 7, noCommitsAheadOfMain: s.nothingToShip}
 		if s.pushes.Add(1) <= s.failPushes.Load() {
 			creator.pushErr = errors.New("connection reset")
 		}
@@ -569,22 +571,142 @@ func (s *sameRepoShip) count(title string) int {
 	return n
 }
 
-// failFirstShip runs the sweep's own ship and the immediate first retry.
-func (s *sameRepoShip) failFirstShip(t *testing.T) {
+// tenTicks runs the sweep's own ship, the immediate first retry and nine more
+// ticks, then checks the totals once that retry has recorded its failure.
+func (s *sameRepoShip) tenTicks(t *testing.T, oneShots int, pushes int32) {
 	t.Helper()
 	ctx := context.Background()
 	s.listener.reconcileUnprocessedReviewVerdicts(ctx, s.storage.Repo)
 	since := time.Now() // after the sweep's own failure, so only the retry satisfies the wait
 	s.listener.reconcilePushFailedItems(ctx, s.storage.Repo)
-	s.awaitRetry(t, 2, since)
+	s.tick(9)
+	require.Len(t, s.runner.calls, oneShots)
+	s.awaitRetry(t, pushes, since)
+}
+
+// failStatusWrites makes every write of status to fail, as a broken store would.
+func (s *sameRepoShip) failStatusWrites(to domain.BacklogStatus) {
+	s.storage.Repo.Client.BacklogItem.Use(func(next ent.Mutator) ent.Mutator {
+		return ent.MutateFunc(func(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+			im, ok := m.(*ent.BacklogItemMutation)
+			if !ok {
+				return next.Mutate(ctx, m)
+			}
+			if status, set := im.Status(); set && status == string(to) {
+				return nil, errors.New("disk I/O error")
+			}
+			return next.Mutate(ctx, m)
+		})
+	})
+}
+
+func (s *sameRepoShip) openPushFailedRow(t *testing.T) {
+	t.Helper()
+	applied, err := s.storage.MarkStuck(context.Background(), s.itemID, domain.StuckReasonPushFailed, domain.BacklogStatusReview, "push failed: connection reset")
+	require.NoError(t, err)
+	require.True(t, applied)
+}
+
+func (s *sameRepoShip) parkRow(t *testing.T) {
+	t.Helper()
+	later := time.Now().Add(time.Hour)
+	applied, err := s.storage.RecordRemediationAttempt(context.Background(), s.itemID, domain.StuckReasonPushFailed, session.MaxRemediationAttempts, &later)
+	require.NoError(t, err)
+	require.True(t, applied)
+}
+
+const sameRepoPRURL = "https://github.com/tstapler/stapler-squad/pull/7"
+
+// A ship whose final status write keeps failing is not repeated every tick.
+func TestReconcileUnprocessedReviewVerdicts_FailedStatusWriteShipsOnce(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fails         domain.BacklogStatus
+		agentShips    bool
+		olderRow      bool
+		nothingToShip bool
+		pushes        int32
+	}{
+		"agent PR, pr_pending fails":                 {fails: domain.BacklogStatusPRPending, agentShips: true, pushes: 1},
+		"mechanical PR, pr_pending fails":            {fails: domain.BacklogStatusPRPending, pushes: 2},
+		"older row, newer verdict, pr_pending fails": {fails: domain.BacklogStatusPRPending, agentShips: true, olderRow: true, pushes: 1},
+		"nothing to ship, done fails":                {fails: domain.BacklogStatusDone, nothingToShip: true, pushes: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSameRepoShip(t, 0)
+			s.nothingToShip = tc.nothingToShip
+			if tc.agentShips {
+				s.runner.prURL, s.runner.err = sameRepoPRURL, nil
+			}
+			if tc.olderRow {
+				s.openPushFailedRow(t)
+				s.parkRow(t)
+				saveEndedPassVerdict(t, s.storage, s.itemID)
+			}
+			s.failStatusWrites(tc.fails)
+
+			s.tenTicks(t, 1, tc.pushes)
+
+			assert.EqualValues(t, tc.pushes, s.pushes.Load())
+			assert.EqualValues(t, 1, s.row(t).RemediationAttempts)
+			got, err := s.storage.GetBacklogItem(context.Background(), s.itemID)
+			require.NoError(t, err)
+			assert.Equal(t, string(domain.BacklogStatusReview), got.Status)
+		})
+	}
+}
+
+func TestReconcileUnprocessedReviewVerdicts_ResolvedRowDoesNotHold(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, math.MaxInt32)
+	s.openPushFailedRow(t)
+	_, err := s.storage.ResolveStuck(context.Background(), s.itemID, domain.StuckReasonPushFailed)
+	require.NoError(t, err)
+
+	s.listener.reconcileUnprocessedReviewVerdicts(context.Background(), s.storage.Repo)
+
+	assert.Len(t, s.runner.calls, 1)
+}
+
+func TestMarkStuck_ReopenedPushFailedRowStartsAFreshBudget(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, 0)
+	ctx := context.Background()
+	s.openPushFailedRow(t)
+	s.parkRow(t)
+	_, err := s.storage.ResolveStuck(ctx, s.itemID, domain.StuckReasonPushFailed)
+	require.NoError(t, err)
+
+	s.openPushFailedRow(t)
+
+	assert.Zero(t, s.row(t).RemediationAttempts)
+	due, _, err := s.storage.RemediationDue(ctx, s.itemID, domain.StuckReasonPushFailed)
+	require.NoError(t, err)
+	assert.True(t, due)
+}
+
+func TestRecoverDriftedPRItem_ResolvesPushFailed(t *testing.T) {
+	t.Parallel()
+	s := newSameRepoShip(t, 0)
+	ctx := context.Background()
+	s.openPushFailedRow(t)
+	require.NoError(t, s.storage.SetItemPRFieldsWithLink(ctx, s.itemID, sameRepoPRURL, 7, domain.AttachSourcePRCreationService))
+	item, err := s.storage.GetBacklogItem(ctx, s.itemID)
+	require.NoError(t, err)
+
+	require.True(t, s.listener.recoverDriftedPRItem(ctx, item, "test"))
+
+	assert.NotNil(t, s.row(t).ResolvedAt)
 }
 
 // Repeated ticks do not repeat a failed ship: retries follow the push_failed
-// backoff, park with one notice, and a newer verdict (Re-review) ships once.
+// backoff, park with one notice, and a newer verdict (Re-review) ships once with
+// a fresh retry budget.
 func TestReconcileUnprocessedReviewVerdicts_FailedShipRetriesAreBounded(t *testing.T) {
 	t.Parallel()
 	s := newSameRepoShip(t, math.MaxInt32)
-	s.failFirstShip(t)
+	s.tenTicks(t, 1, 2)
 	s.tick(20)
 	require.Len(t, s.runner.calls, 1)
 	require.EqualValues(t, 2, s.pushes.Load())
@@ -602,15 +724,15 @@ func TestReconcileUnprocessedReviewVerdicts_FailedShipRetriesAreBounded(t *testi
 	assert.Equal(t, 1, s.count("PR creation failed"))
 
 	saveEndedPassVerdict(t, s.storage, s.itemID)
-	s.tick(20)
-	assert.Len(t, s.runner.calls, 2)
-	assert.EqualValues(t, session.MaxRemediationAttempts+2, s.pushes.Load())
+	s.tenTicks(t, 2, session.MaxRemediationAttempts+3)
+	assert.EqualValues(t, session.MaxRemediationAttempts+3, s.pushes.Load())
+	assert.EqualValues(t, 1, s.row(t).RemediationAttempts)
 }
 
 func TestReconcileUnprocessedReviewVerdicts_SnoozeStopsFailedShip(t *testing.T) {
 	t.Parallel()
 	s := newSameRepoShip(t, math.MaxInt32)
-	s.failFirstShip(t)
+	s.tenTicks(t, 1, 2)
 	s.makeRetryDue(t)
 	snoozed, err := s.storage.SnoozeStuckState(context.Background(), s.itemID, domain.StuckReasonPushFailed, time.Now().Add(time.Hour))
 	require.NoError(t, err)
@@ -625,7 +747,7 @@ func TestReconcileUnprocessedReviewVerdicts_SnoozeStopsFailedShip(t *testing.T) 
 func TestReconcileUnprocessedReviewVerdicts_TransientShipFailureRecovers(t *testing.T) {
 	t.Parallel()
 	s := newSameRepoShip(t, 2)
-	s.failFirstShip(t)
+	s.tenTicks(t, 1, 2)
 	s.makeRetryDue(t)
 
 	s.tick(1)

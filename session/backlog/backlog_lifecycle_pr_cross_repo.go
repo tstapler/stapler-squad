@@ -54,6 +54,14 @@ func (l *BacklogLifecycleListener) shipHeld(ctx context.Context, er *session.Ent
 	})
 }
 
+// freshShipBudget gives an open push_failed row a new retry budget when a verdict
+// ships: shipHeld lets only a verdict newer than the row's failure reach here.
+func (l *BacklogLifecycleListener) freshShipBudget(ctx context.Context, itemID string) {
+	if _, err := l.storage.ResetStuckRemediation(ctx, itemID, domain.StuckReasonPushFailed); err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] freshShipBudget ResetStuckRemediation item=%s: %v", itemID, err)
+	}
+}
+
 // keptCrossRepoPR ships rework for an item whose tracked PR is in another repo:
 // it commits and pushes the workspace branch, but never creates or replaces the
 // PR, enables auto-merge or requests review, which would all act on this repo.
