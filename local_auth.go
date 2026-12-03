@@ -45,9 +45,10 @@ type authHost interface {
 	IsAllowedOrigin(origin string) bool
 }
 
-// passkeyProxyOn caches the passkey_proxy_enabled decision setupLocalAuth read,
-// so remoteRouteOptions (called later from initRemoteAuth) needs no config
-// plumbing through main.go.
+// passkeyProxyOn is the one passkey_proxy_enabled decision of this process,
+// read once by setupLocalAuth. Every later consumer (route options, proxy RP ID
+// registration) reads this, never the live config, so a flag flip during the
+// long startup cannot register proxy RP IDs the SessionOnlyOnProxy gate skipped.
 //
 //nolint:gochecknoglobals // set once at startup by setupLocalAuth, before any route is mounted
 var passkeyProxyOn atomic.Bool
@@ -95,7 +96,8 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 	if err != nil {
 		return fmt.Errorf("local auth: %w", err)
 	}
-	passkeyProxyOn.Store(passkeyProxyEnabled(cfg))
+	proxyOn := passkeyProxyEnabled(cfg)
+	passkeyProxyOn.Store(proxyOn)
 	if !cfg.RequireLocalAuth {
 		if withStatusRoute {
 			// The UI treats a failed status fetch as unknown, not as "auth off", so say it explicitly.
@@ -112,7 +114,7 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 		serverauth.WithLoginAllowedOrigin(srv.IsAllowedOrigin),
 		serverauth.WithLoginMetrics(telemetry.GetMeter()),
 	)
-	proxyPasskeys := withStatusRoute && passkeyProxyOn.Load()
+	proxyPasskeys := withStatusRoute && proxyOn
 	serverauth.RegisterLocalLoginRoutes(srv.Mux(), login, withStatusRoute && !proxyPasskeys)
 	if proxyPasskeys {
 		store, err := serverauth.NewCredentialStore()
@@ -134,6 +136,9 @@ func setupLocalAuth(srv authHost, cfg *config.Config, withStatusRoute bool) erro
 // and one RegisterRoutes call that owns /auth/status and /auth/logout. Without
 // any trusted host there is nothing to register passkeys for, so it mounts nothing.
 func setupProxyPasskeys(srv authHost, sessions *serverauth.SessionManager, store *serverauth.CredentialStore, hosts []string) error {
+	if !passkeyProxyOn.Load() {
+		return nil
+	}
 	if len(hosts) == 0 {
 		log.Warn("passkey_proxy_enabled is on but " + server.TrustedProxyHostsEnv + " lists no valid host; no proxy passkeys")
 		return nil
@@ -149,16 +154,22 @@ func setupProxyPasskeys(srv authHost, sessions *serverauth.SessionManager, store
 
 // registerProxyPasskeyOrigins adds the trusted proxy hosts as RP IDs on the
 // remote-access Handler (which already owns the /auth/* routes). It does
-// nothing when the flag is off or remote access is not running. A host that
-// cannot be registered (for example one under a LAN RP ID) is logged and skipped.
-func registerProxyPasskeyOrigins(cfg *config.Config, remote *remoteAccessResult) {
-	if !passkeyProxyEnabled(cfg) || remote == nil || remote.Handler == nil {
+// nothing when the cached flag decision is off or remote access is not running.
+// A host that cannot be registered (for example one under a LAN RP ID) is
+// logged and skipped.
+func registerProxyPasskeyOrigins(remote *remoteAccessResult) {
+	if remote == nil || remote.Handler == nil {
 		return
 	}
 	registerProxyOrigins(remote.Handler, trustedProxyHostsFromEnv())
 }
 
+// registerProxyOrigins is the only place that calls RegisterOrigin, and it
+// refuses unless the cached flag decision is on.
 func registerProxyOrigins(wa *serverauth.Handler, hosts []string) {
+	if !passkeyProxyOn.Load() {
+		return
+	}
 	for _, host := range hosts {
 		if err := wa.RegisterOrigin(host, "https://"+host); err != nil {
 			log.Warn("proxy passkey origin not registered", "host", host, "err", err)

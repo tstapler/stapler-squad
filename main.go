@@ -549,7 +549,7 @@ var (
 						return fmt.Errorf("start remote access: %w", raErr)
 					}
 				}
-				registerProxyPasskeyOrigins(cfg, remoteAccess)
+				registerProxyPasskeyOrigins(remoteAccess)
 
 				// The hostname detector always starts, regardless of the
 				// remote-access/passkey setting -- periodic redetection of
