@@ -330,6 +330,9 @@ func (s *BacklogService) remediationActionByReason(reason domain.StuckReason) fu
 // SetPRVerifier wires the PR ownership check retryPRFix uses.
 func (s *BacklogService) SetPRVerifier(l *backlog.BacklogLifecycleListener) { s.prVerifier = l }
 
+// PRVerifier is the wired verifier, for wiring assertions.
+func (s *BacklogService) PRVerifier() *backlog.BacklogLifecycleListener { return s.prVerifier }
+
 // retryPRFix is the operator's "Retry now" for pr_needs_fix.
 func (s *BacklogService) retryPRFix(ctx context.Context, itemID string) error {
 	item, err := s.storage.GetBacklogItem(ctx, itemID)

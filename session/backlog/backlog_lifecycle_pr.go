@@ -587,7 +587,7 @@ func (l *BacklogLifecycleListener) shipViaAgentOrFallback(ctx context.Context, i
 		return
 	}
 
-	prURL, err := runner.RunOneShotForSession(ctx, is.SessionUUID, agentShipPrompt, oneShotShipTimeoutSeconds)
+	prURL, err := runner.RunOneShotForSession(context.WithValue(ctx, shipReportsRejection{}, true), is.SessionUUID, agentShipPrompt, oneShotShipTimeoutSeconds)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] shipViaAgentOrFallback item=%s session=%s: agent-driven ship failed (%v), falling back to mechanical push", item.ID, is.SessionUUID, err)
 		l.pushAndCreatePR(ctx, item, is)
@@ -1352,6 +1352,10 @@ func (l *BacklogLifecycleListener) attemptPushRemediation(ctx context.Context, i
 	}
 
 	result, mergeErr := l.getBranchReconciler()(wt.WorktreePath, wt.BranchName)
+	if mergeErr != nil && strings.Contains(mergeErr.Error(), "couldn't find remote ref") {
+		// The first push never reached origin: nothing to merge, just push.
+		result, mergeErr = &git.MergeMainResult{}, nil
+	}
 	if mergeErr != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] attemptPushRemediation item=%s: fetch/merge of origin/%s failed: %v — will retry on next backoff window", itemID, wt.BranchName, mergeErr)
 		return
@@ -1435,6 +1439,9 @@ func (l *BacklogLifecycleListener) RecordPRCreatedOutOfBand(ctx context.Context,
 		return
 	}
 	if accepted, checkErr := l.acceptsItemOutputPR(ctx, item, prURL, prNumber); !accepted {
+		if ctx.Value(shipReportsRejection{}) != nil {
+			return
+		}
 		rejection := outputPRRejection(checkErr)
 		log.WarningLog().Printf("[BacklogLifecycle] RecordPRCreatedOutOfBand item=%s %q: %v", item.ID, prURL, rejection)
 		l.notify(item.ID,

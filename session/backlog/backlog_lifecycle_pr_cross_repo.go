@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
@@ -22,6 +23,10 @@ import (
 // verify as the item's.
 const outputPRRejected = "nothing ties it to this item's work; to attach it, call report_pr_created with override_reason from the item's work session"
 
+// shipReportsRejection marks the context of shipViaAgentOrFallback's own
+// one-shot, so the out-of-band side effect leaves a rejected PR for it to report.
+type shipReportsRejection struct{}
+
 // outputPRRejection explains why a PR from agent output was not recorded;
 // checkErr is set when the check itself failed.
 func outputPRRejection(checkErr error) error {
@@ -29,6 +34,40 @@ func outputPRRejection(checkErr error) error {
 		return fmt.Errorf("it could not be checked (%w); retry, or attach it with report_pr_created from the item's work session", checkErr)
 	}
 	return errors.New(outputPRRejected)
+}
+
+// pushFailures reports when each open push_failed row last failed, and which
+// items have that row snoozed. A query failure is logged and reports none.
+func (l *BacklogLifecycleListener) pushFailures(ctx context.Context, er *session.EntRepository) (map[string]time.Time, map[string]bool) {
+	failedAt, snoozed := map[string]time.Time{}, map[string]bool{}
+	rows, err := er.FindOpenStuckStates(ctx)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] pushFailures FindOpenStuckStates: %v", err)
+	}
+	for _, row := range rows {
+		if row.Reason == domain.StuckReasonPushFailed {
+			failedAt[row.ItemID] = row.LastCheckedAt
+		}
+	}
+	ids, err := er.FindSnoozedStuckItemIDs(ctx, domain.StuckReasonPushFailed)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] pushFailures FindSnoozedStuckItemIDs: %v", err)
+	}
+	for _, id := range ids {
+		snoozed[id] = true
+	}
+	return failedAt, snoozed
+}
+
+// crossRepoShipHeld reports a cross-repo PASS whose ship failed since the
+// verdict, or whose failure is snoozed: reapplying it would commit and push
+// every tick.
+func crossRepoShipHeld(item *backlogdto.BacklogItemData, verdictAt time.Time, failedAt map[string]time.Time, snoozed map[string]bool) bool {
+	if !failedAt[item.ID].After(verdictAt) && !snoozed[item.ID] {
+		return false
+	}
+	_, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath)
+	return cross
 }
 
 // keptCrossRepoPR ships rework for an item whose tracked PR is in another repo:

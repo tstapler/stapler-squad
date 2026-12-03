@@ -1,10 +1,13 @@
 package repopath
 
 import (
+	"errors"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kevinburke/ssh_config"
@@ -89,8 +92,8 @@ func splitRemoteURL(raw string) remoteURL {
 
 // hostIs reports whether the remote's host stands for prHost. Over SSH it may be
 // an alias: sshHostName's answer decides, and an alias with none counts only
-// when it is named after prHost.
-func (r remoteURL) hostIs(prHost string, sshHostName func(alias string) string) bool {
+// when it is named after prHost. An alias it can't answer for never matches.
+func (r remoteURL) hostIs(prHost string, sshHostName func(alias string) (string, bool)) bool {
 	if r.host == "" {
 		return false
 	}
@@ -101,7 +104,11 @@ func (r remoteURL) hostIs(prHost string, sshHostName func(alias string) string) 
 	if !r.overSSH {
 		return false
 	}
-	if real := sshHostName(r.host); real != "" {
+	real, known := sshHostName(r.host)
+	switch {
+	case !known:
+		return false
+	case real != "":
 		return isHost(domain.NormalizeHost(real), want)
 	}
 	return aliasNamedAfter(host, want)
@@ -118,36 +125,59 @@ func aliasNamedAfter(alias, want string) bool {
 	return want == domain.GitHubComHost && strings.HasPrefix(alias, "github") && !strings.Contains(alias, ".")
 }
 
+// systemSSHConfig is a variable so tests can point it at a fixture.
+var systemSSHConfig = "/etc/ssh/ssh_config"
+
 // userSSHHostName is the HostName ssh_config gives alias, from the user's file
-// then the system's; "" when neither does or can be parsed.
-func userSSHHostName(alias string) string {
-	paths := []string{"/etc/ssh/ssh_config"}
+// then the system's; "" when neither does. ok is false when a file consulted
+// exists but can't be read in full.
+func userSSHHostName(alias string) (name string, ok bool) {
+	paths := []string{systemSSHConfig}
 	if home, err := os.UserHomeDir(); err == nil {
 		paths = append([]string{filepath.Join(home, ".ssh", "config")}, paths...)
 	}
 	for _, path := range paths {
-		if name := sshConfigHostName(path, alias); name != "" {
-			return name
+		if name, ok = sshConfigHostName(path, alias); !ok || name != "" {
+			return name, ok
 		}
 	}
-	return ""
+	return "", true
 }
 
-func sshConfigHostName(path, alias string) string {
+func sshConfigHostName(path, alias string) (string, bool) {
 	f, err := os.Open(path) //nolint:gosec // the two standard ssh_config locations
 	if err != nil {
-		return ""
+		return "", errors.Is(err, fs.ErrNotExist)
 	}
 	defer func() { _ = f.Close() }()
 	cfg, err := ssh_config.Decode(f)
-	if err != nil {
-		return ""
+	if err != nil || includesHomePath(cfg) {
+		return "", false
 	}
 	name, err := cfg.Get(alias, "HostName")
 	if err != nil {
-		return ""
+		return "", false
 	}
-	return strings.ReplaceAll(name, "%h", alias)
+	return strings.ReplaceAll(name, "%h", alias), true
+}
+
+// includesHomePath reports an Include of a "~" path, which ssh_config does not
+// expand. Only cfg's own lines are seen, not those of the files it includes.
+func includesHomePath(cfg *ssh_config.Config) bool {
+	return slices.ContainsFunc(cfg.Hosts, func(host *ssh_config.Host) bool {
+		return slices.ContainsFunc(host.Nodes, isHomeInclude)
+	})
+}
+
+func isHomeInclude(node ssh_config.Node) bool {
+	inc, ok := node.(*ssh_config.Include)
+	if !ok {
+		return false
+	}
+	directive, _, _ := strings.Cut(inc.String(), " #")
+	return slices.ContainsFunc(strings.Fields(directive), func(field string) bool {
+		return strings.HasPrefix(strings.Trim(field, `"`), "~")
+	})
 }
 
 // CrossRepoPR returns the PR's repo when it cannot be shown to be repoPath's

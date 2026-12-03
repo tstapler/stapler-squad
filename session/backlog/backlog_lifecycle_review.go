@@ -508,7 +508,7 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 		return
 	}
 	checker := l.getSessionLivenessChecker()
-	shipFailed := l.itemsWithOpenPushFailed(ctx, er)
+	failedAt, snoozed := l.pushFailures(ctx, er)
 	for _, item := range items {
 		if len(item.Edges.ItemSessions) == 0 {
 			continue
@@ -571,9 +571,8 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 			}
 		}
 
-		// A PASS whose ship already failed is retried by reconcilePushFailedItems,
-		// with backoff; reapplying it here would commit and push every tick.
-		if v := latest.Edges.ReviewVerdict; v != nil && domain.ReviewOutcome(v.OverallOutcome) == domain.ReviewVerdictPass && shipFailed[item.ID.String()] {
+		if v := latest.Edges.ReviewVerdict; v != nil && domain.ReviewOutcome(v.OverallOutcome) == domain.ReviewVerdictPass &&
+			crossRepoShipHeld(&itemData, v.CreatedAt, failedAt, snoozed) {
 			continue
 		}
 
@@ -613,23 +612,6 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 			Role:          string(instance.SessionRoleReview),
 		}, true)
 	}
-}
-
-// itemsWithOpenPushFailed is the set of items with an open push_failed row. A
-// query failure is logged and reports none.
-func (l *BacklogLifecycleListener) itemsWithOpenPushFailed(ctx context.Context, er *session.EntRepository) map[string]bool {
-	rows, err := er.FindOpenStuckStates(ctx)
-	if err != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] itemsWithOpenPushFailed: %v", err)
-		return nil
-	}
-	failed := make(map[string]bool)
-	for _, row := range rows {
-		if row.Reason == domain.StuckReasonPushFailed {
-			failed[row.ItemID] = true
-		}
-	}
-	return failed
 }
 
 // markAbandonedReview writes/refreshes the durable abandoned_review row for

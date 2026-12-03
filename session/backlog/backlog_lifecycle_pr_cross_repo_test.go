@@ -386,18 +386,25 @@ func TestShipViaAgentOrFallback_CrossRepoPushesAndKeepsPR(t *testing.T) {
 	}
 }
 
+func saveEndedPassVerdict(t *testing.T, storage *session.Storage, itemID string) {
+	t.Helper()
+	ctx := context.Background()
+	review, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: itemID, SessionUUID: uuid.NewString(), SessionRole: instance.SessionRoleReview})
+	require.NoError(t, err)
+	require.NoError(t, storage.SaveReviewVerdict(ctx, review.ID, backlogdto.ReviewVerdictData{OverallOutcome: domain.ReviewVerdictPass, PerCriterion: `[]`, Summary: "ok"}))
+	require.NoError(t, storage.UpdateItemSessionEnded(ctx, review.ID, time.Now()))
+}
+
 // A held cross-repo item is not committed or pushed again by the unprocessed
-// verdict sweep, and its recorded failure is not one a merge retry repeats.
+// verdict sweep, snoozed or not, until a newer verdict arrives; its recorded
+// failure is not one a merge retry repeats.
 func TestReconcileUnprocessedReviewVerdicts_CrossRepoHeldOnce(t *testing.T) {
 	t.Parallel()
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 	ctx := context.Background()
 	item, _, _ := newCrossRepoReviewItem(t, storage, workAhead)
-	review, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: uuid.NewString(), SessionRole: instance.SessionRoleReview})
-	require.NoError(t, err)
-	require.NoError(t, storage.SaveReviewVerdict(ctx, review.ID, backlogdto.ReviewVerdictData{OverallOutcome: domain.ReviewVerdictPass, PerCriterion: `[]`, Summary: "ok"}))
-	require.NoError(t, storage.UpdateItemSessionEnded(ctx, review.ID, time.Now()))
+	saveEndedPassVerdict(t, storage, item.ID)
 
 	listener := NewBacklogLifecycleListener(storage)
 	stubPR(listener, github.PRInfo{State: "merged", HeadRef: "feat/gutter", HeadSHA: "old", Author: "me"})
@@ -406,17 +413,94 @@ func TestReconcileUnprocessedReviewVerdicts_CrossRepoHeldOnce(t *testing.T) {
 		pushes++
 		return &fakePRCreator{}
 	})
-
-	for range 5 {
-		listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+	sweep := func() {
+		for range 3 {
+			listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+		}
 	}
 
+	sweep()
 	assert.Equal(t, 1, pushes)
 	rows, err := storage.Repo.FindOpenStuckStates(ctx)
 	require.NoError(t, err)
 	row, found := backlogdto.FindOpenStuckStateFor(rows, item.ID, domain.StuckReasonPushFailed)
 	require.True(t, found)
 	assert.False(t, isNonFastForwardRecoverable(row.Context), row.Context)
+
+	saveEndedPassVerdict(t, storage, item.ID)
+	sweep()
+	assert.Equal(t, 2, pushes, "a verdict newer than the failure is applied once")
+
+	snoozed, err := storage.SnoozeStuckState(ctx, item.ID, domain.StuckReasonPushFailed, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.True(t, snoozed)
+	sweep()
+	assert.Equal(t, 2, pushes, "snoozing must not restart the commit and push")
+}
+
+// A same-repo ship that failed is reapplied by the sweep.
+func TestReconcileUnprocessedReviewVerdicts_SameRepoPushRetried(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	item, _ := newPushAndCreatePRTestFixture(t, storage)
+	saveEndedPassVerdict(t, storage, item.ID)
+
+	listener := NewBacklogLifecycleListener(storage)
+	creator := &fakePRCreator{pushErr: errors.New("connection reset")}
+	pushes := 0
+	listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator {
+		pushes++
+		return creator
+	})
+
+	listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+	listener.reconcileUnprocessedReviewVerdicts(ctx, storage.Repo)
+
+	assert.Equal(t, 2, pushes)
+}
+
+// A branch whose first push never reached origin has nothing to merge and is
+// pushed; any other fetch or merge failure still waits for the next window.
+func TestAttemptPushRemediation_BranchMissingOnOrigin(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reconciler func(string, string) (*git.MergeMainResult, error)
+		pushes     bool
+	}{
+		"never pushed": {reconciler: git.MergeMainIntoWorktree, pushes: true},
+		"other failure": {reconciler: func(string, string) (*git.MergeMainResult, error) {
+			return nil, errors.New("could not resolve host")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			origin, repoPath := t.TempDir(), t.TempDir()
+			runGitTestCmd(t, origin, "init", "-q", "--bare")
+			runGitTestCmd(t, repoPath, "init", "-q", "-b", "feat/gutter")
+			runGitTestCmd(t, repoPath, "-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "work")
+			runGitTestCmd(t, repoPath, "remote", "add", "origin", origin)
+			item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
+				Title: "never pushed", AcceptanceCriteria: `[]`, Priority: 1, Status: string(domain.BacklogStatusReview), RepoPath: repoPath,
+			})
+			require.NoError(t, err)
+			head := strings.TrimSpace(runGitTestCmd(t, repoPath, "rev-parse", "HEAD"))
+			newTrackedWorkSessionOn(t, storage, item.ID, git.NewGitWorktreeFromStorage(repoPath, repoPath, "tracked-work-session", "feat/gutter", head), "")
+
+			listener := NewBacklogLifecycleListener(storage)
+			listener.SetBranchReconciler(tc.reconciler)
+			creator := &fakePRCreator{pushErr: errors.New("still down")}
+			listener.SetPRCreatorFactory(func(_, _, _, _, _ string) prCreator { return creator })
+
+			listener.attemptPushRemediation(ctx, item.ID, item.Title, "push failed: connection reset")
+
+			assert.Equal(t, tc.pushes, creator.pushCalled)
+		})
+	}
 }
 
 func TestPushCrossRepoRework_ReportsWorktreeReadFailure(t *testing.T) {
@@ -591,6 +675,11 @@ func TestScrapedPRURL_CrossRepoNeedsOwnership(t *testing.T) {
 			l.SetEnabled(true)
 			l.RecordPRCreatedOutOfBand(context.Background(), is.SessionUUID, crossRepoPRURL, 1785)
 		},
+		"agent ship with RunOneShot side effect": func(l *BacklogLifecycleListener, item *backlogdto.BacklogItemData, is backlogdto.ItemSessionSummary) {
+			l.SetEnabled(true)
+			l.SetOneShotShipRunner(sideEffectShipRunner{l})
+			l.shipViaAgentOrFallback(context.Background(), item, is)
+		},
 	}
 	for writer, write := range writers {
 		for name, tc := range map[string]struct {
@@ -629,9 +718,23 @@ func TestScrapedPRURL_CrossRepoNeedsOwnership(t *testing.T) {
 				}
 				require.Equal(t, []string{"PR not recorded"}, notifier.Titles())
 				assert.Contains(t, notifier.Calls[0].Message, tc.notice)
+				rows, err := storage.Repo.FindOpenStuckStates(ctx)
+				require.NoError(t, err)
+				if row, held := backlogdto.FindOpenStuckStateFor(rows, item.ID, domain.StuckReasonPushFailed); held && tc.findErr == nil {
+					assert.False(t, isNonFastForwardRecoverable(row.Context), row.Context)
+				}
 			})
 		}
 	}
+}
+
+// sideEffectShipRunner records the PR out of band before returning it, as
+// SessionService.RunOneShot does.
+type sideEffectShipRunner struct{ l *BacklogLifecycleListener }
+
+func (r sideEffectShipRunner) RunOneShotForSession(ctx context.Context, sessionID, _ string, _ int32) (string, error) {
+	r.l.RecordPRCreatedOutOfBand(ctx, sessionID, crossRepoPRURL, 1785)
+	return crossRepoPRURL, nil
 }
 
 func TestAcceptsOutputPR_NilListener(t *testing.T) {
@@ -648,9 +751,11 @@ func TestAcceptsOutputPR_NilListener(t *testing.T) {
 	}
 }
 
+// Not parallel: points HOME away from the developer's ssh config.
 func TestCrossRepoPR_Origins(t *testing.T) {
-	t.Parallel()
+	t.Setenv("HOME", t.TempDir())
 	for origin, want := range map[string]bool{
+		"https://github-work/tstapler/stapler-squad":          true, // aliases are SSH only
 		"https://github.com/tstapler/stapler-squad.git":       false,
 		"git@github-work:tstapler/stelekit.git":               true,
 		"git@github-work:tstapler/stapler-squad.git":          false,
