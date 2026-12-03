@@ -59,8 +59,11 @@ func parseUserSettings(data []byte) (userSettings, error) {
 		if !ok {
 			continue
 		}
+		had := len(groups)
 		kept := slices.DeleteFunc(groups, s.stripGroup)
-		if len(kept) == 0 && s.injected {
+		// A group is deleted only when removing injected hooks emptied it, so an event
+		// that was already empty is the user's and stays.
+		if len(kept) == 0 && had > 0 {
 			delete(hooks, event)
 		} else {
 			hooks[event] = kept

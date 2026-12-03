@@ -91,3 +91,16 @@ func TestCommitChanges_should_CommitSettingsVerbatim_When_NoHooksWereInjected(t 
 
 	assert.Equal(t, `{"permissions":{"allow":["Write"]}}`, runGit(t, repoDir, "show", "HEAD:"+injectedSettings))
 }
+
+// Which events survive must not depend on map iteration order.
+func TestParseUserSettings_should_KeepUsersEmptyEvents_When_StrippingHooks(t *testing.T) {
+	t.Parallel()
+	data := []byte(`{"hooks":{"PermissionRequest":[` + injectedHookGroup + `],"A":[],"B":[],"C":[],"D":[],"E":[],"F":[],"G":[],"H":[]}}`)
+
+	for range 50 {
+		got, err := parseUserSettings(data)
+		require.NoError(t, err)
+		require.Len(t, got.value["hooks"], 8)
+		require.NotContains(t, got.value["hooks"], "PermissionRequest")
+	}
+}
