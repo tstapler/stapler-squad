@@ -549,6 +549,43 @@ func TestReactiveQueueManager_should_PublishItemUpdated_When_ApprovalChangesOnQu
 	}
 }
 
+// A client filtering by reason must be told when an item stops matching, or it keeps the
+// old buttons until its fallback poll.
+func TestReactiveQueueManager_should_PublishRemoval_When_ItemLeavesClientsFilter(t *testing.T) {
+	t.Parallel()
+	mgr, _, _ := newReactiveQueueTestSetupWithStorage(t)
+	mgr.queue.Subscribe(mgr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	filter := &WatchReviewQueueFilters{ReasonFilter: []queuepkg.AttentionReason{queuepkg.ReasonApprovalPending}}
+	events, clientID := mgr.AddStreamClient(ctx, filter)
+	defer mgr.RemoveStreamClient(clientID)
+	nextRemoval := func() string {
+		for {
+			select {
+			case event := <-events:
+				require.Nil(t, event.GetItemUpdated(), "a filtered-out item must not be sent")
+				if r := event.GetItemRemoved(); r != nil {
+					return r.GetSessionId()
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no ItemRemoved event")
+			}
+		}
+	}
+	add := func(id string, reason queuepkg.AttentionReason) {
+		mgr.queue.Add(&queuepkg.ReviewItem{SessionID: id, Reason: reason, Priority: queuepkg.PriorityHigh})
+	}
+
+	add("moves", queuepkg.ReasonApprovalPending)
+	add("moves", queuepkg.ReasonErrorState)
+	require.Equal(t, "moves", nextRemoval())
+
+	add("goes", queuepkg.ReasonApprovalPending)
+	mgr.queue.Remove("goes")
+	require.Equal(t, "goes", nextRemoval())
+}
+
 // TestReactiveQueueManagerEventTypes tests all event types
 func TestReactiveQueueManagerEventTypes(t *testing.T) {
 	// Setup
