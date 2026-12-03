@@ -3,7 +3,15 @@
  */
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { PasskeyHttpError, listCredentials, registerPasskey, revokeCredential, type CredentialInfo } from "@/lib/auth/passkey";
+import {
+  PasskeyHttpError,
+  generateInvite,
+  listCredentials,
+  registerPasskey,
+  revokeCredential,
+  type CredentialInfo,
+  type InviteResponse,
+} from "@/lib/auth/passkey";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import { makeAuthContextValue } from "@/test-utils/authContextMock";
 import AccountPage from "../page";
@@ -23,6 +31,7 @@ jest.mock("@/lib/auth/passkey", () => ({
 }));
 jest.mock("../account.css", () => new Proxy({}, { get: (_t, p) => (typeof p === "string" ? p : "") }));
 
+const invite = generateInvite as jest.MockedFunction<typeof generateInvite>;
 const list = listCredentials as jest.MockedFunction<typeof listCredentials>;
 const revoke = revokeCredential as jest.MockedFunction<typeof revokeCredential>;
 const register = registerPasskey as jest.MockedFunction<typeof registerPasskey>;
@@ -36,8 +45,8 @@ const cred = (id: string, rp_id?: string): CredentialInfo => ({
   rp_id,
 });
 
-function signedIn(loginMethods: AuthContextValue["loginMethods"]) {
-  mockAuth = makeAuthContextValue({ authEnabled: true, authenticated: true, method: "local_code", loginMethods });
+function signedIn(loginMethods: AuthContextValue["loginMethods"], passkeyRpId: string | null = "app.example.test") {
+  mockAuth = makeAuthContextValue({ authEnabled: true, authenticated: true, method: "local_code", loginMethods, passkeyRpId: passkeyRpId ?? undefined });
 }
 
 beforeEach(() => {
@@ -58,8 +67,21 @@ describe("account page, add a passkey for this address", () => {
     expect(await addButton()).toBeInTheDocument();
   });
 
+  it("AccountPage_should_HideAddButton_When_NoProxyAddressInStatus", async () => {
+    signedIn(["local_code", "passkey"], null);
+    render(<AccountPage />);
+    await screen.findByText("No passkeys registered.");
+    expect(screen.queryByRole("button", { name: /Add a passkey for/ })).toBeNull();
+  });
+
+  it("AccountPage_should_NameTheStatusAddress_When_AddressBarDiffers", async () => {
+    signedIn(["local_code", "passkey"], "other.example.test");
+    render(<AccountPage />);
+    expect(await screen.findByRole("button", { name: "Add a passkey for other.example.test" })).toBeInTheDocument();
+  });
+
   it("AccountPage_should_HideAddButton_When_PasskeyNotOffered", async () => {
-    signedIn(["local_code"]);
+    signedIn(["local_code"], null);
     render(<AccountPage />);
     await screen.findByText("No passkeys registered.");
     expect(screen.queryByRole("button", { name: /Add a passkey for/ })).toBeNull();
@@ -125,18 +147,18 @@ describe("account page, add a passkey for this address", () => {
 
 describe("account page, per-origin credential list", () => {
   it("AccountPage_should_LabelAddressAndKeepOthers_When_OneCredentialRemoved", async () => {
-    list.mockResolvedValueOnce([cred("c1", "app.example.test"), cred("c2")]).mockResolvedValue([cred("c2")]);
+    list.mockResolvedValueOnce([cred("c1", "app.example.test"), cred("c2", "app.example.test")]).mockResolvedValue([cred("c2", "app.example.test")]);
     revoke.mockResolvedValue({ ok: true, last_credential: false });
     render(<AccountPage />);
 
     const labels = await screen.findAllByTestId("credential-address");
-    expect(labels.map((l) => l.textContent)).toEqual(["app.example.test", "Older passkey (address not recorded)"]);
+    expect(labels.map((l) => l.textContent)).toEqual(["app.example.test", "app.example.test"]);
 
     await userEvent.click(screen.getAllByRole("button", { name: "Revoke" })[0]);
     await userEvent.click(within_dialog("Revoke"));
 
     await waitFor(() => expect(screen.getAllByTestId("credential-address")).toHaveLength(1));
-    expect(screen.getByTestId("credential-address")).toHaveTextContent("Older passkey");
+    expect(screen.getByTestId("credential-address")).toHaveTextContent("app.example.test");
     expect(screen.getByText("Passkey removed.")).toBeInTheDocument();
     expect(mockReplace).not.toHaveBeenCalled();
   });
@@ -149,7 +171,7 @@ describe("account page, per-origin credential list", () => {
   });
 
   it("AccountPage_should_ShowRemovingAndSendOneRequest_When_ConfirmActivatedTwice", async () => {
-    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2")]);
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "app.example.test")]);
     let finish: (v: { ok: boolean; last_credential: boolean }) => void = () => {};
     revoke.mockReturnValue(new Promise((resolve) => (finish = resolve)));
     render(<AccountPage />);
@@ -167,7 +189,7 @@ describe("account page, per-origin credential list", () => {
   });
 
   it("AccountPage_should_KeepRowAndAlert_When_RemoveFails", async () => {
-    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2")]);
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "app.example.test")]);
     revoke.mockRejectedValue(new Error("boom"));
     render(<AccountPage />);
 
@@ -186,7 +208,9 @@ describe("account page, per-origin credential list", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
 
     const dialog = await screen.findByRole("heading", { name: "Revoke passkey?" });
-    expect(dialog.parentElement).toHaveTextContent("Removing it ends all sessions. You can sign in again with the sign-in command.");
+    expect(dialog.parentElement).toHaveTextContent(
+      "This is your last passkey for app.example.test. Removing it ends your sessions at this address only. You can sign in again with the sign-in command.",
+    );
   });
 });
 
@@ -242,14 +266,67 @@ describe("account page, dialog accessibility and revoke feedback", () => {
     expect(screen.queryByText("Passkey removed.")).toBeNull();
   });
 
-  it("AccountPage_should_DisableRevoke_When_PasskeyBelongsToAnotherAddress", async () => {
-    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "other.example.test")]);
+  it("AccountPage_should_EnableEveryRevoke_When_ServerListsOnlyThisAddress", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "app.example.test")]);
     render(<AccountPage />);
 
-    const buttons = await screen.findAllByRole("button", { name: "Revoke" });
-    expect(buttons[0]).toBeEnabled();
-    expect(buttons[1]).toBeDisabled();
-    expect(buttons[1]).toHaveAttribute("title", "Remove it while signed in at other.example.test");
+    for (const button of await screen.findAllByRole("button", { name: "Revoke" })) expect(button).toBeEnabled();
+  });
+
+  it("AccountPage_should_MoveFocusToStatus_When_RevokedRowOpenerIsGone", async () => {
+    list.mockResolvedValueOnce([cred("c1", "app.example.test"), cred("c2", "app.example.test")]).mockResolvedValue([cred("c2", "app.example.test")]);
+    revoke.mockResolvedValue({ ok: true, last_credential: false });
+    render(<AccountPage />);
+
+    await userEvent.click((await screen.findAllByRole("button", { name: "Revoke" }))[0]);
+    await userEvent.click(within_dialog("Revoke"));
+
+    const status = await screen.findByText("Passkey removed.");
+    await waitFor(() => expect(status).toHaveFocus());
+  });
+
+  it("AccountPage_should_GoToLogin_When_LastPasskeyRemovedAndSessionEnded", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test")]);
+    revoke.mockResolvedValue({ ok: true, last_credential: true });
+    (mockAuth.refresh as jest.Mock).mockResolvedValue(false);
+    render(<AccountPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    await userEvent.click(within_dialog("Revoke"));
+
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/login"));
+  });
+
+  it("AccountPage_should_StayAndAnnounce_When_LastPasskeyRemovedButSessionSurvives", async () => {
+    list.mockResolvedValueOnce([cred("c1", "app.example.test")]).mockResolvedValue([]);
+    revoke.mockResolvedValue({ ok: true, last_credential: true });
+    (mockAuth.refresh as jest.Mock).mockResolvedValue(true);
+    render(<AccountPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    await userEvent.click(within_dialog("Revoke"));
+
+    expect(await screen.findByText("Passkey removed.")).toBeInTheDocument();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it("AccountPage_should_ReturnFocusToAddNewDevice_And_ReFocusDialog_When_InviteViewReplacesForm", async () => {
+    invite.mockResolvedValue({
+      token: "t",
+      registration_url: "https://x/login",
+      ca_url: "",
+      reg_qr_data_url: "data:,",
+      ca_qr_data_url: "data:,",
+      expires_at: "",
+      ttl_seconds: 60,
+    } satisfies InviteResponse);
+    render(<AccountPage />);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Add New Device" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Generate Invite" }));
+
+    await screen.findByText("Install the CA certificate on the new device");
+    expect(screen.getByRole("dialog")).toHaveFocus();
   });
 
   it("AccountPage_should_LabelConfirmRevoke_When_LastPasskeyAndCommandAvailable", async () => {
@@ -259,6 +336,44 @@ describe("account page, dialog accessibility and revoke feedback", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Revoke" }));
 
     expect(within_dialog("Revoke")).toHaveTextContent(/^Revoke$/);
+  });
+});
+
+describe("account page, session ended during registration", () => {
+  it("AccountPage_should_SaySessionEnded_When_RegistrationAnswers401", async () => {
+    register.mockRejectedValue(new PasskeyHttpError(401, "begin registration failed: unauthorized", "unauthorized"));
+    render(<AccountPage />);
+    await userEvent.click(await addButton());
+    await userEvent.click(await screen.findByRole("button", { name: "Add passkey" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your session ended, sign in again");
+  });
+});
+
+describe("account page, modal keyboard handling", () => {
+  it("AccountPage_should_FocusLastElement_When_ShiftTabPressedWithFocusOutsideDialog", async () => {
+    render(<AccountPage />);
+    await userEvent.click(await addButton());
+    const dialog = await screen.findByRole("dialog");
+    (document.activeElement as HTMLElement).blur();
+    document.body.focus();
+
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+
+    expect(screen.getByRole("button", { name: "Add passkey" })).toHaveFocus();
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("AccountPage_should_PreventDefaultOnEscape_When_DialogCloses", async () => {
+    render(<AccountPage />);
+    await userEvent.click(await addButton());
+    await screen.findByRole("dialog");
+
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    document.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 

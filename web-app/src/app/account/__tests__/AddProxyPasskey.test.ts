@@ -34,6 +34,13 @@ describe("describeRegistrationError", () => {
     });
   });
 
+  it("should_SaySessionEnded_When_StatusIs401", () => {
+    expect(describeRegistrationError(new PasskeyHttpError(401, "begin registration failed: unauthorized", "unauthorized"))).toEqual({
+      kind: "failed",
+      message: "Your session ended, sign in again",
+    });
+  });
+
   it.each([
     new Error("boom"),
     new PasskeyHttpError(500, "begin registration failed: internal error", "internal error"),

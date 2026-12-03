@@ -83,7 +83,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
 
   if (!invite) {
     return (
-      <ModalDialog titleId={ADD_DEVICE_TITLE_ID} onClose={onClose} canClose={!loading}>
+      <ModalDialog key="form" titleId={ADD_DEVICE_TITLE_ID} onClose={onClose} canClose={!loading}>
           <h2 id={ADD_DEVICE_TITLE_ID} className={s.modalTitle}>Add New Device</h2>
           <p className={s.stepDesc}>
             Give this device a name so you can identify it later (e.g. &ldquo;iPhone 15&rdquo;).
@@ -118,7 +118,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
   }
 
   return (
-    <ModalDialog titleId={ADD_DEVICE_TITLE_ID} onClose={onClose}>
+    <ModalDialog key="invite" titleId={ADD_DEVICE_TITLE_ID} onClose={onClose}>
         <h2 id={ADD_DEVICE_TITLE_ID} className={s.modalTitle}>Add New Device</h2>
 
         <ol className={s.stepList}>
@@ -205,6 +205,7 @@ function RevokeConfirmDialog({
   credential,
   isLast,
   commandSignIn,
+  rpId,
   busy,
   error,
   onConfirm,
@@ -214,6 +215,8 @@ function RevokeConfirmDialog({
   isLast: boolean;
   /** The server also offers the sign-in command, so removing the last passkey is recoverable. */
   commandSignIn: boolean;
+  /** The proxy address when signed in on one: removing its last passkey ends only that address's sessions. */
+  rpId?: string;
   busy: boolean;
   error: string;
   onConfirm: () => void;
@@ -227,8 +230,10 @@ function RevokeConfirmDialog({
         </p>
         {isLast && (
           <p className={s.warningText}>
-            {commandSignIn
-              ? "This is your last passkey. Removing it ends all sessions. You can sign in again with the sign-in command."
+            {rpId
+              ? `This is your last passkey for ${rpId}. Removing it ends your sessions at this address only. You can sign in again with the sign-in command.`
+              : commandSignIn
+              ? "This is your last passkey. If no other address has one, removing it ends all sessions. You can sign in again with the sign-in command."
               : "This is your last passkey. Revoking it will sign out all active sessions and lock you out of remote access until you use the CLI to register a new passkey."}
           </p>
         )}
@@ -247,15 +252,9 @@ function RevokeConfirmDialog({
 
 function CredentialRow({
   cred,
-  showAddress,
-  foreignAddress,
   onRevoke,
 }: {
   cred: CredentialInfo;
-  /** Label the address the passkey belongs to (servers that offer passkeys with the sign-in command). */
-  showAddress: boolean;
-  /** Registered on another address: a session here cannot revoke it (the server answers 404). */
-  foreignAddress: boolean;
   onRevoke: (cred: CredentialInfo) => void;
 }) {
   const createdAt = cred.created_at
@@ -269,10 +268,8 @@ function CredentialRow({
     <div className={s.credentialRow}>
       <div className={s.credentialInfo}>
         <span className={s.credentialName}>{cred.display_name || "Passkey"}</span>
-        {(showAddress || cred.rp_id) && (
-          <span className={s.credentialMeta} data-testid="credential-address">
-            {cred.rp_id || "Older passkey (address not recorded)"}
-          </span>
+        {cred.rp_id && (
+          <span className={s.credentialMeta} data-testid="credential-address">{cred.rp_id}</span>
         )}
         <span className={s.credentialMeta}>
           Registered {createdAt} · Last used {lastUsed}
@@ -281,8 +278,7 @@ function CredentialRow({
       <button
         className={s.dangerButton}
         onClick={() => onRevoke(cred)}
-        disabled={foreignAddress}
-        title={foreignAddress ? `Remove it while signed in at ${cred.rp_id}` : "Revoke this passkey"}
+        title="Revoke this passkey"
       >{/* analytics-exempt */}
         Revoke
       </button>
@@ -293,9 +289,8 @@ function CredentialRow({
 /** The passkey list, add-device and revoke flows. */
 export function AccountPasskeys() {
   const router = useRouter();
-  const { authEnabled, authenticated, loading: authLoading, loginMethods } = useAuth();
+  const { authEnabled, authenticated, loading: authLoading, loginMethods, passkeyRpId, refresh } = useAuth();
   const commandSignIn = loginMethods?.includes("local_code") ?? false;
-  const proxyPasskeys = commandSignIn && (loginMethods?.includes("passkey") ?? false);
 
   const [credentials, setCredentials] = useState<CredentialInfo[]>([]);
   const [credsLoading, setCredsLoading] = useState(true);
@@ -306,6 +301,12 @@ export function AccountPasskeys() {
   const [removeError, setRemoveError] = useState("");
   const [removedNotice, setRemovedNotice] = useState("");
   const removeInFlight = useRef(false);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+
+  // The revoked row's button (the dialog opener) is gone, so focus would drop to <body>.
+  useEffect(() => {
+    if (removedNotice) noticeRef.current?.focus();
+  }, [removedNotice]);
 
   const loadCredentials = useCallback(async () => {
     setRemovedNotice("");
@@ -335,8 +336,8 @@ export function AccountPasskeys() {
     try {
       const result = await revokeCredential(cred.id);
       setRevoking(null);
-      if (result.last_credential) {
-        // Session cookie was invalidated server-side; redirect to login.
+      // On a proxy address last_credential ends only that address's sessions, so confirm ours is among them.
+      if (result.last_credential && !(await refresh({ fresh: true }))) {
         router.replace(routes.login);
         return;
       }
@@ -355,8 +356,8 @@ export function AccountPasskeys() {
       <section className={s.section}>
         <h2 className={s.sectionTitle}>Your Passkeys</h2>
 
-        {proxyPasskeys && <AddProxyPasskey onAdded={loadCredentials} />}
-        {removedNotice && <p role="status" className={s.credentialMeta}>{removedNotice}</p>}
+        {passkeyRpId && <AddProxyPasskey host={passkeyRpId} onAdded={loadCredentials} />}
+        {removedNotice && <p ref={noticeRef} tabIndex={-1} role="status" className={s.credentialMeta}>{removedNotice}</p>}
 
         {credsLoading ? (
           <p className={s.emptyState}>Loading passkeys…</p>
@@ -364,7 +365,7 @@ export function AccountPasskeys() {
           <p className={s.errorText}>{credsError}</p>
         ) : credentials.length === 0 ? (
           <p className={s.emptyState}>
-            {proxyPasskeys ? "No passkeys yet. Add one for this address above." : "No passkeys registered."}
+            {passkeyRpId ? "No passkeys yet. Add one for this address above." : "No passkeys registered."}
           </p>
         ) : (
           <div className={s.credentialList}>
@@ -372,8 +373,6 @@ export function AccountPasskeys() {
               <CredentialRow
                 key={cred.id}
                 cred={cred}
-                showAddress={proxyPasskeys}
-                foreignAddress={proxyPasskeys && !!cred.rp_id && cred.rp_id !== window.location.hostname}
                 onRevoke={(c) => {
                   setRemoveError("");
                   setRemovedNotice("");
@@ -403,6 +402,7 @@ export function AccountPasskeys() {
           credential={revoking}
           isLast={credentials.length === 1}
           commandSignIn={commandSignIn}
+          rpId={passkeyRpId}
           busy={removing}
           error={removeError}
           onConfirm={() => void handleRevoke(revoking)}

@@ -44,6 +44,8 @@ export interface AuthStatus {
   expires_in_seconds?: number;
   login_methods?: LoginMethod[];
   local_token_header_hint?: string;
+  /** The proxy address passkeys are registered under; only present when authenticated on a proxy host. */
+  passkey_rp_id?: string;
 }
 
 /** Why the status fetch failed: a proxy sign-in page (`html`), no response (`network`) or a non-2xx (`non-ok`). */

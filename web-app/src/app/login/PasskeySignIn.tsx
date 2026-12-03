@@ -6,7 +6,7 @@ import { PASSKEY_UNSUPPORTED, loginWithPasskey, passkeyCapable } from "@/lib/aut
 import { useAuth } from "@/lib/contexts/AuthContext";
 import { actionButton, hintText } from "@/components/auth/authSurface.css";
 
-const FALLBACK_NOTE = "Passkey did not work. Use the command instead.";
+const FALLBACK_NOTE = "Passkey did not work. Use the command below, then add a passkey for this address in Account.";
 
 /** One-tap passkey sign-in. The sign-in steps stay on the page whatever happens here. */
 export function PasskeySignIn() {

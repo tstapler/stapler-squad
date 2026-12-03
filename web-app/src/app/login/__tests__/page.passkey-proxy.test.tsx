@@ -64,7 +64,7 @@ describe("login page with passkey offered", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Sign in with passkey" }));
 
-    await waitFor(() => expect(screen.getByText("Passkey did not work. Use the command instead.")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Passkey did not work. Use the command below, then add a passkey for this address in Account.")).toBeInTheDocument());
     expect(screen.getByTestId("signin-command")).toBeInTheDocument();
     expect(mockAuth.refresh).not.toHaveBeenCalled();
   });

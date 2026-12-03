@@ -29,19 +29,20 @@ export function ModalDialog({ titleId, onClose, canClose = true, children }: Mod
     dialog?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && latest.current.canClose) {
+        e.preventDefault();
         latest.current.onClose();
       } else if (e.key === "Tab" && dialog) {
         const items = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
         const first = items[0] ?? dialog;
         const last = items[items.length - 1] ?? dialog;
         const active = document.activeElement;
-        if (e.shiftKey && (active === first || active === dialog)) {
+        if (!dialog.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && (active === first || active === dialog)) {
           e.preventDefault();
           last.focus();
         } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        } else if (!dialog.contains(active)) {
           e.preventDefault();
           first.focus();
         }

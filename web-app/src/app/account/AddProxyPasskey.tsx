@@ -23,19 +23,23 @@ export function describeRegistrationError(error: unknown): RegistrationFailure {
   if (name === "SecurityError") {
     return { kind: "failed", message: "This address cannot use passkeys (the browser rejected the site name)" };
   }
+  if (error instanceof PasskeyHttpError && error.status === 401) {
+    return { kind: "failed", message: "Your session ended, sign in again" };
+  }
   const rejected = error instanceof PasskeyHttpError ? error.status === 403 : ORIGIN_REJECTED.test(message);
   if (rejected || ORIGIN_REJECTED.test(message)) return { kind: "failed", message: "This origin is not enabled for passkeys" };
   return { kind: "failed", message: "Couldn't add the passkey. Try again." };
 }
 
 interface AddProxyPasskeyProps {
+  /** The proxy address the passkey is stored under (`passkey_rp_id`), not the address bar. */
+  host: string;
   /** Called after the server stored the passkey, so the list can reload. */
   onAdded: () => void;
 }
 
-/** Adds a passkey for the address in the address bar. Needs an existing signed-in session; no setup token. */
-export function AddProxyPasskey({ onAdded }: AddProxyPasskeyProps) {
-  const host = window.location.hostname;
+/** Adds a passkey for the proxy address `host`. Needs an existing signed-in session; no setup token. */
+export function AddProxyPasskey({ host, onAdded }: AddProxyPasskeyProps) {
   const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [failure, setFailure] = useState<RegistrationFailure | null>(null);
