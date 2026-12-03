@@ -20,6 +20,7 @@ go_binary(
 go_test(
     name = "testshards_test",
     srcs = [
+        "affected_base_test.go",
         "checkout_test.go",
         "testshards_test.go",
         "workflow_test.go",

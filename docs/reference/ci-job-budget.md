@@ -55,6 +55,10 @@ Within a shard, spec files are assigned by recorded duration (`tests/e2e/shard-t
 
 On a PR, `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's changed files and picks `all`, `subset` or `none`. The reasons per file are in the `e2e environment` job summary. `none` skips `e2e binary`, every shard and the `e2e (Bun build)` gate (a skipped check, same as an irrelevant PR today); `subset` shrinks the shard matrix and passes the spec list to `run-ci-shard.sh` via `E2E_SPEC_SELECTION`. A file no rule recognizes, or any shared surface (terminal/streamhub/proto/e2e harness/CI/build inputs), selects `all`. Main pushes and `workflow_dispatch` always run the full suite. The rules and their unit tests are in `select-specs.ts` and `tests/e2e/baseline/select-specs.test.ts`; replay them against recent PRs with `cd tests/e2e && bun scripts/replay-selection.ts --prs 60`. The check count is unchanged (no job added).
 
+## Checkout
+
+A checkout with `fetch-depth: 0` must also set `filter: blob:none`: historical blobs are about 16 GB, commits and trees about 35 MB, and missing blobs are fetched on demand. `tools/ci/testshards` fails a workflow that omits it; the release workflows are exempt.
+
 ## Full-suite shards (main only)
 
 `tools/ci/testshards` assigns every package under `./server/...`, `./session/...` and `./config/...` to one of three shards; the last, `rest`, is a catch-all, so a new package cannot be skipped. `test-tmux` runs `tmux` then `session-slice` (`session/unfinished`, `session/backlog`, `session/artifacts`) as two `go test` invocations; `test-rest` runs `rest`. No third job: a push to main can already exceed the 20-job rule below (peaks of 23, 15 and 22 on 316bafd80, 97e9483cd and 551f2bc91).
