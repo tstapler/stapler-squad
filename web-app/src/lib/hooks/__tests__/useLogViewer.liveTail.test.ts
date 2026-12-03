@@ -162,6 +162,25 @@ describe("useLogViewer live tail", () => {
     expect(result.current.logs.at(-1)?.message).toBe("b 1499");
   });
 
+  it("counts only the queued lines that pass the current filters", async () => {
+    const { result } = open();
+    await tick();
+    act(() => result.current.onAtBottomStateChange(false));
+    file.push(line("quiet", 5000), line("boom", 5001, "ERROR"), line("also quiet", 5002));
+    await tick();
+    expect(result.current.queuedNewLineCount).toBe(3);
+
+    act(() => result.current.setLevelFilters(["ERROR"]));
+    expect(result.current.queuedNewLineCount).toBe(1);
+    act(() => {
+      result.current.setLevelFilters([]);
+      result.current.setSearchQuery("quiet");
+    });
+    expect(result.current.queuedNewLineCount).toBe(2);
+    act(() => result.current.onAtBottomStateChange(true));
+    expect(result.current.queuedNewLineCount).toBe(0);
+  });
+
   it("asks only for lines since the newest one held", async () => {
     open();
     await tick();

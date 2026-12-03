@@ -149,7 +149,8 @@ export function useLogViewer(
 
   // --- Live-tail pause state machine ---
   const [isFollowing, setIsFollowing] = useState(true);
-  const [queuedNewLineCount, setQueuedNewLineCount] = useState(0);
+  /** How many lines were held when the reader paused; null while following. */
+  const pauseMarkRef = useRef<number | null>(null);
 
   // --- Live-tail toggle ---
   const [liveTailEnabled, setLiveTailEnabled] = useState(true);
@@ -205,6 +206,7 @@ export function useLogViewer(
       seededRef.current = generation;
       floorRef.current = response.hasMore ? oldestMillis(protoEntries) : undefined;
       entriesRef.current = protoEntries.map(toDisplayEntry);
+      if (pauseMarkRef.current !== null) pauseMarkRef.current = protoEntries.length;
       setServerTotalCount(response.totalCount ?? protoEntries.length);
       setLastRefresh(new Date());
       setError(null);
@@ -274,9 +276,6 @@ export function useLogViewer(
       startTransition(() => {
         setVersion((v) => v + 1);
         setServerTotalCount((total) => total + fresh.length);
-        if (!isFollowingRef.current) {
-          setQueuedNewLineCount((prev) => prev + fresh.length);
-        }
       });
       return true;
     } catch (err) {
@@ -294,17 +293,17 @@ export function useLogViewer(
   // --- At-bottom state change: drive follow/pause state machine ---
   const onAtBottomStateChange = useCallback((atBottom: boolean) => {
     if (atBottom) {
-      setIsFollowing(true);
-      setQueuedNewLineCount(0);
+      pauseMarkRef.current = null;
     } else {
-      setIsFollowing(false);
+      pauseMarkRef.current ??= entriesRef.current.length;
     }
+    setIsFollowing(atBottom);
   }, []);
 
   // --- Jump to latest ---
   const jumpToLatest = useCallback(() => {
+    pauseMarkRef.current = null;
     setIsFollowing(true);
-    setQueuedNewLineCount(0);
     virtuosoRef.current?.scrollToIndex({ index: "LAST", behavior: "smooth" });
   }, []);
 
@@ -325,6 +324,15 @@ export function useLogViewer(
 
   const filteredLogs = useMemo(() => filteredEntries.map((e) => e.display), [filteredEntries]);
   const filteredRawEntries = useMemo(() => filteredEntries.map((e) => e.raw), [filteredEntries]);
+
+  // Lines that arrived since the reader paused and pass the current filters.
+  const queuedNewLineCount = useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+    version;
+    const mark = pauseMarkRef.current;
+    if (isFollowing || mark === null) return 0;
+    return entriesRef.current.slice(mark).filter((e) => matchesFilter(e.display)).length;
+  }, [version, matchesFilter, isFollowing]);
 
   const refresh = useCallback(() => {
     void fetchInitialLogs();
