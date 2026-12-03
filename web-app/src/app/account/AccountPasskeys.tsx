@@ -248,11 +248,14 @@ function RevokeConfirmDialog({
 function CredentialRow({
   cred,
   showAddress,
+  foreignAddress,
   onRevoke,
 }: {
   cred: CredentialInfo;
   /** Label the address the passkey belongs to (servers that offer passkeys with the sign-in command). */
   showAddress: boolean;
+  /** Registered on another address: a session here cannot revoke it (the server answers 404). */
+  foreignAddress: boolean;
   onRevoke: (cred: CredentialInfo) => void;
 }) {
   const createdAt = cred.created_at
@@ -275,7 +278,12 @@ function CredentialRow({
           Registered {createdAt} · Last used {lastUsed}
         </span>
       </div>
-      <button className={s.dangerButton} onClick={() => onRevoke(cred)} title="Revoke this passkey">{/* analytics-exempt */}
+      <button
+        className={s.dangerButton}
+        onClick={() => onRevoke(cred)}
+        disabled={foreignAddress}
+        title={foreignAddress ? `Remove it while signed in at ${cred.rp_id}` : "Revoke this passkey"}
+      >{/* analytics-exempt */}
         Revoke
       </button>
     </div>
@@ -365,6 +373,7 @@ export function AccountPasskeys() {
                 key={cred.id}
                 cred={cred}
                 showAddress={proxyPasskeys}
+                foreignAddress={proxyPasskeys && !!cred.rp_id && cred.rp_id !== window.location.hostname}
                 onRevoke={(c) => {
                   setRemoveError("");
                   setRemovedNotice("");

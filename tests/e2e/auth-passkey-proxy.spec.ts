@@ -85,8 +85,9 @@ test.describe('passkeys on the proxy origin (passkey_proxy_enabled)', () => {
       await page.setViewportSize({ width: 1280, height: 800 });
 
       await page.goto(`${PROXY_ORIGIN}/login`);
-      await expect(page.getByRole('button', { name: 'Sign in with passkey' })).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
-      await expect(page.getByTestId('signin-command')).toBeVisible();
+      // No passkey is stored yet, so only the command is offered (has_credentials is false).
+      await expect(page.getByTestId('signin-command')).toBeVisible({ timeout: FIRST_PAINT_TIMEOUT_MS });
+      await expect(page.getByRole('button', { name: 'Sign in with passkey' })).toHaveCount(0);
 
       await page.goto(`${PROXY_ORIGIN}/auth/local-login?code=${await mintSignInCode(server)}`);
       await expect(page).not.toHaveURL(/\/login/, { timeout: FIRST_PAINT_TIMEOUT_MS });

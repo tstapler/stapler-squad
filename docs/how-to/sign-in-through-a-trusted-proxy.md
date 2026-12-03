@@ -87,6 +87,8 @@ Set the flag in that workspace's `~/.stapler-squad/config.json`, then restart st
 3. Approve the browser prompt. The list shows the passkey with its address. A passkey added before this feature shows "Older passkey (address not recorded)".
 4. Next time, choose "Sign in with passkey" on the login page. A passkey session lasts 12 hours, the same as a command session, and the chip reads "Passkey".
 
+Your device asks for a fingerprint, face or PIN when you add and when you use a passkey. A session on a proxy address can remove only passkeys registered on that address; the list still shows the others, with their Revoke button disabled.
+
 If the browser prompt is cancelled the dialog says "Cancelled, try again". If the passkey does not work at sign-in, the page says "Passkey did not work. Use the command instead." and the steps stay on screen.
 
 ### Owner checklist
@@ -98,7 +100,7 @@ Run these through the real proxy and record pass or fail for each. Never paste a
 | 1 | Register | **Account** > "Add a passkey for `<proxy-host>`" succeeds and the list shows `<proxy-host>`. | |
 | 2 | Sign out | Sign out from the account chip; a reload stays on `/login`. | |
 | 3 | Passkey sign-in | "Sign in with passkey" signs you in and the chip shows "Passkey". | |
-| 4 | Revoke | Remove one of two passkeys from **Account**; your session stays signed in. Then remove the last one: the server ends all sessions, the page returns to `/login`, and the command still signs you in. The login page keeps showing the passkey button (`login_methods` follows the flag, not the stored passkeys); using it says "Passkey did not work. Use the command instead." | |
+| 4 | Revoke | Remove one of two passkeys from **Account**; your session stays signed in. Then remove the last one: when no passkey of any address remains, the server ends all sessions, the page returns to `/login`, and the command still signs you in. The login page shows only the command: `/auth/status` reports `has_credentials: false`, so the passkey button is hidden even though `login_methods` still lists `passkey`. | |
 | 5 | Safari and iOS | Try "Sign in with passkey" in Safari on iOS. The browser may refuse the prompt if the tap lapses while the page fetches the sign-in challenge; note the outcome. | |
 
 ### Roll back

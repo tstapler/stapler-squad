@@ -242,6 +242,16 @@ describe("account page, dialog accessibility and revoke feedback", () => {
     expect(screen.queryByText("Passkey removed.")).toBeNull();
   });
 
+  it("AccountPage_should_DisableRevoke_When_PasskeyBelongsToAnotherAddress", async () => {
+    list.mockResolvedValue([cred("c1", "app.example.test"), cred("c2", "other.example.test")]);
+    render(<AccountPage />);
+
+    const buttons = await screen.findAllByRole("button", { name: "Revoke" });
+    expect(buttons[0]).toBeEnabled();
+    expect(buttons[1]).toBeDisabled();
+    expect(buttons[1]).toHaveAttribute("title", "Remove it while signed in at other.example.test");
+  });
+
   it("AccountPage_should_LabelConfirmRevoke_When_LastPasskeyAndCommandAvailable", async () => {
     list.mockResolvedValue([cred("c1", "app.example.test")]);
     render(<AccountPage />);
