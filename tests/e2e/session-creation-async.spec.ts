@@ -191,11 +191,11 @@ test.describe('async session creation (Epic 5.1: omnibar early-close)', () => {
     // Two rapid, independent clicks (not Playwright's dblclick, which fires a
     // single 'dblclick' DOM event) — this is what a real fast double-click
     // produces: two separate 'click' events in quick succession.
-    // The second click can lose its target when the first one closes the omnibar;
-    // the URL and card-count assertions below are what verify the outcome.
+    // Either click can lose its target when the other closes the omnibar; the URL,
+    // card-count and request-count assertions below are what verify the outcome.
     await Promise.all([
-      createButton.click(),
-      createButton.click({ timeout: 2000 }).catch(() => {}),
+      createButton.click({ timeout: 5000 }).catch(() => {}),
+      createButton.click({ timeout: 5000 }).catch(() => {}),
     ]);
 
     await page.waitForURL(/[?&]session=/, { timeout: 15000 });
@@ -380,7 +380,7 @@ test.describe('async session creation (Epic 5.3: failure toast)', () => {
     const normalize = (text: string | null) => (text ?? '').replace(/⏱\d+s/, '⏱_s');
     const cardTextBefore = normalize(await card.textContent());
 
-    await toast.getByRole('button', { name: 'Close notification' }).click();
+    await toast.getByRole('button', { name: /Dismiss notification|Move to tray/ }).click();
     await expect(toast).toHaveCount(0);
 
     const cardTextAfter = normalize(await card.textContent());
@@ -777,9 +777,11 @@ test.describe('async session creation (Epic 5.4: retry/cancel buttons)', () => {
     // finishes -- that race is itself evidence only one retry got through,
     // so it's tolerated here rather than treated as a test failure; the
     // real assertion is the network request count below.
+    // The click timeout stays under the test-mode resolver floor (3s): a click
+    // still waiting after it would land on the button of the next failure.
     await Promise.all([
-      retryButton.click().catch(() => {}),
-      retryButton.click().catch(() => {}),
+      retryButton.click({ timeout: 1500 }).catch(() => {}),
+      retryButton.click({ timeout: 1500 }).catch(() => {}),
     ]);
 
     // Give any in-flight request a moment to land -- the disable must
@@ -794,5 +796,6 @@ test.describe('async session creation (Epic 5.4: retry/cancel buttons)', () => {
     // does not cover the next test's controls.
     await expect(card.getByTestId('failure-message')).toHaveCount(0, { timeout: 10000 });
     await expect(card.getByTestId('failure-message')).toBeVisible({ timeout: 30000 });
+    expect(retryRequestCount).toBe(1);
   });
 });
