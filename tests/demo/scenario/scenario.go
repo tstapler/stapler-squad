@@ -42,10 +42,17 @@ type SessionWriter func(dir string, recs []SessionRecord) error
 // DefaultWriter seeds the legacy mock sessions (tests/demo SeedDirectory).
 type DefaultWriter func(dir string, count int) error
 
+// BacklogBackdater rewrites the status history of seeded backlog items; the
+// server has no API for the past, so the seed CLI edits its database.
+type BacklogBackdater func(ctx context.Context, items []BacklogHistory) error
+
 // Deps are the injected side-effect seams.
 type Deps struct {
 	WriteSessions SessionWriter
 	WriteDefault  DefaultWriter
+	Backdate      BacklogBackdater
+	// OwnHome is the seeding user's home; its ~/.claude is never written.
+	OwnHome string
 	// DefaultCount is the number of legacy mock sessions (default 6).
 	DefaultCount int
 	// WorkDir holds the fixture repo and canned-terminal scripts for RPC seeding.

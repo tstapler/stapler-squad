@@ -12,7 +12,35 @@ import (
 // Insights are computed server-side from the Claude JSONL transcripts the token
 // store walks (session/tokens), so this scenario seeds transcript files rather
 // than RPC state or a route fixture.
-func insightsBundle(ref time.Time) Bundle { return Bundle{Transcripts: insightsTranscripts(ref)} }
+func insightsBundle(ref time.Time) Bundle {
+	return Bundle{Transcripts: insightsTranscripts(ref), Sessions: insightsOnlySessions(ref)}
+}
+
+func insightsConversation(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n+1) }
+
+// conversationFor is the transcript id of the session with this title, or "".
+func conversationFor(title string) string {
+	for n, s := range insightsSessions() {
+		if s.title == title {
+			return insightsConversation(n)
+		}
+	}
+	return ""
+}
+
+// insightsOnlySessions are the transcript owners no other scenario defines;
+// without a session record Insights calls a transcript orphaned.
+func insightsOnlySessions(ref time.Time) []SessionRecord {
+	var out []SessionRecord
+	for _, title := range []string{"orders-pagination", "payments-retries", "inventory-sync-api"} {
+		out = append(out, SessionRecord{
+			ID: "ins-" + title, Title: title, Path: "/demo/shop/" + title, Branch: "feature/" + title,
+			Status: "paused", Program: "claude", Category: "Backend", ConversationID: conversationFor(title),
+			CreatedAt: ago(ref, 7*24*time.Hour), UpdatedAt: ago(ref, 48*time.Hour),
+		})
+	}
+	return out
+}
 
 type insightsSession struct {
 	title    string
@@ -29,11 +57,11 @@ type insightsSession struct {
 func insightsSessions() []insightsSession {
 	return []insightsSession{
 		{"storefront-dark-mode", "claude-sonnet-4-6", 0, 3, 42, 20_000, 600, 0.985, []string{"Read", "Edit", "Edit", "Write", "Bash"}},
-		{"checkout-flaky-test", "claude-sonnet-4-6", 1, 5, 30, 22_000, 500, 0.80, []string{"Read", "Grep", "Bash", "Edit", "Bash"}},
+		{"checkout-retry-logic", "claude-sonnet-4-6", 1, 5, 30, 22_000, 500, 0.80, []string{"Read", "Grep", "Bash", "Edit", "Bash"}},
 		{"orders-pagination", "claude-opus-4-7", 2, 8, 26, 25_000, 800, 0.97, []string{"Read", "Edit", "Write", "Edit", "Bash"}},
-		{"autoscale-tuning", "claude-sonnet-4-6", 3, 6, 22, 20_000, 500, 0.90, []string{"Read", "Grep", "Read", "Edit", "Bash"}},
+		{"autoscaling-tuning", "claude-sonnet-4-6", 3, 6, 22, 20_000, 500, 0.90, []string{"Read", "Grep", "Read", "Edit", "Bash"}},
 		{"docs-site-cleanup", "claude-haiku-5-5", 4, 9, 14, 15_000, 400, 0.98, []string{"Read", "Write", "Edit", "Edit"}},
-		{"search-index-refactor", "claude-opus-4-7", 5, 7, 34, 40_000, 2_500, 0.975, []string{"Read", "Edit", "Edit", "Grep", "Bash"}},
+		{"search-index-rebuild", "claude-opus-4-7", 5, 7, 34, 40_000, 2_500, 0.975, []string{"Read", "Edit", "Edit", "Grep", "Bash"}},
 		{"payments-retries", "claude-sonnet-4-6", 5, 14, 24, 22_000, 600, 0.96, []string{"Read", "Edit", "Bash", "Edit"}},
 		{"inventory-sync-api", "claude-sonnet-4-6", 6, 11, 36, 20_000, 700, 0.98, []string{"Read", "Write", "Edit", "Bash", "Edit"}},
 	}
@@ -42,7 +70,7 @@ func insightsSessions() []insightsSession {
 func (s insightsSession) transcript(n int, ref time.Time) TranscriptFile {
 	const turnGap = 25 * time.Second
 	start := ago(ref, time.Duration(s.daysAgo*24+s.hoursAgo)*time.Hour)
-	convID := fmt.Sprintf("00000000-0000-4000-8000-%012d", n+1)
+	convID := insightsConversation(n)
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	parent := any(nil)
