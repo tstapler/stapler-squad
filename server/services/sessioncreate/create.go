@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -98,15 +97,15 @@ func sanitizeGitHubSource(input string, enterpriseHosts []string) string {
 var errUnusableWebAddress = errors.New("path is a web address that cannot be used: give a repository URL without sign-in details, or a local path")
 
 // checkWebAddressPath accepts an http(s) path only when it is a recognized
-// repository URL without userinfo. The error never repeats the input.
+// repository URL; the patterns require the host right after the scheme, so one
+// with userinfo never is. The error never repeats the input.
 func (h *Handler) checkWebAddressPath(path string) error {
 	trimmed := strings.TrimSpace(path)
 	lower := strings.ToLower(trimmed)
 	if !strings.HasPrefix(lower, "http:") && !strings.HasPrefix(lower, "https:") {
 		return nil
 	}
-	u, err := url.Parse(trimmed)
-	if err == nil && u.User == nil && repopath.IsGitHubURLWithHosts(trimmed, h.EnterpriseHosts(config.LoadConfig())) {
+	if repopath.IsGitHubURLWithHosts(trimmed, h.EnterpriseHosts(config.LoadConfig())) {
 		return nil
 	}
 	return connect.NewError(connect.CodeInvalidArgument, errUnusableWebAddress)

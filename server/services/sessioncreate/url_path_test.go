@@ -2,6 +2,7 @@ package sessioncreate
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -36,17 +37,49 @@ func TestSanitizeGitHubSource(t *testing.T) {
 	}
 }
 
+// Not parallel: it captures the default logger.
+func TestCreateSession_should_ResolveTheRepositoryURL_When_ItHasAPercentOrASuffix(t *testing.T) {
+	for name, tc := range map[string]struct{ path, source string }{
+		"percent in a branch": {"https://github.com/o/r/tree/100%-done", "https://github.com/o/r/tree/100%-done"},
+		"PR comment anchor":   {"https://github.com/o/r/pull/5#issuecomment-123", "https://github.com/o/r/pull/5"},
+		"PR review anchor":    {"https://github.com/o/r/pull/5#discussion_r1", "https://github.com/o/r/pull/5"},
+		"PR query":            {"https://github.com/o/r/pull/5?w=1", "https://github.com/o/r/pull/5"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			resolver := &fakeResolver{}
+			resolver.install(f)
+			logs := svctest.CaptureLogs(t)
+
+			inst := createFromURL(t, f, "recognized-url", tc.path)
+
+			require.Len(t, resolver.calls, 1)
+			assert.Equal(t, tc.source, resolver.calls[0].url)
+			data, err := f.storage.FindInstanceDataByID(inst.Title)
+			require.NoError(t, err)
+			assert.Equal(t, tc.source, data.GitHubSourceRef)
+			assert.Contains(t, logs.String(), tc.source)
+			if suffix := strings.TrimPrefix(tc.path, tc.source); suffix != "" {
+				assert.NotContains(t, data.Path, suffix)
+				assert.NotContains(t, logs.String(), suffix)
+			}
+		})
+	}
+}
+
 // Not parallel: it changes the working directory, so a path taken as local
 // cannot write into the source tree, and it captures the default logger.
 func TestCreateSession_should_RefuseAWebAddressThatIsNotARepositoryURL(t *testing.T) {
 	const secret = "ghp_FAKEtoken0000"
 	for name, path := range map[string]string{
-		"userinfo":            "https://x-access-token:" + secret + "@github.com/o/r",
-		"userinfo user only":  "https://" + secret + "@github.com/o/r",
-		"userinfo upper case": "HTTPS://user:" + secret + "@github.com/o/r",
-		"unparseable":         "https://user:%zz" + secret + "@github.com/o/r",
-		"other site":          "https://example.com/a/b/c?token=" + secret,
-		"file URL":            " http://github.com/o/r/blob/main/f.go?token=" + secret,
+		"userinfo":             "https://x-access-token:" + secret + "@github.com/o/r",
+		"userinfo user only":   "https://" + secret + "@github.com/o/r",
+		"userinfo upper case":  "HTTPS://user:" + secret + "@github.com/o/r",
+		"unparseable":          "https://user:%zz" + secret + "@github.com/o/r",
+		"other site":           "https://example.com/a/b/c?token=" + secret,
+		"file URL":             " http://github.com/o/r/blob/main/f.go?token=" + secret,
+		"userinfo on a PR":     "https://" + secret + "@github.com/o/r/pull/5#x",
+		"userinfo on a branch": "https://u:" + secret + "@github.com/o/r/tree/100%-done",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
