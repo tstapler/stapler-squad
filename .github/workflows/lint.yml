@@ -22,6 +22,7 @@ on:
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
+      - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
       - '.github/workflows/lint.yml'
       - '.github/workflows/bazel.yml'  # for the services-cap pin step
   workflow_dispatch:
@@ -46,6 +47,7 @@ on:
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
+      - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
       - '.github/workflows/lint.yml'
       - '.github/workflows/main-ci.yml'  # for the full-suite shard guard step
       - '.github/workflows/bazel.yml'  # for the services-cap pin step

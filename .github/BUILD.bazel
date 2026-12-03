@@ -19,3 +19,9 @@ exports_files(
     ["workflows/main-ci.yml"],
     visibility = ["//tools/ci/testshards:__pkg__"],
 )
+
+filegroup(
+    name = "workflows",
+    srcs = glob(["workflows/*.yml"]),
+    visibility = ["//tools/ci/testshards:__pkg__"],
+)

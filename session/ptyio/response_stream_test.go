@@ -692,8 +692,13 @@ func Benchmark_ResponseStream_Broadcast(b *testing.B) {
 	rs := NewResponseStream("test-session", ptyAccess)
 
 	// Add multiple subscribers
-	for i := 0; i < 10; i++ {
-		rs.Subscribe(string(rune('a' + i)))
+	subscribers := make([]<-chan ResponseChunk, 10)
+	for i := range subscribers {
+		ch, err := rs.Subscribe(string(rune('a' + i)))
+		if err != nil {
+			b.Fatal(err)
+		}
+		subscribers[i] = ch
 	}
 
 	data := []byte("benchmark data")
@@ -701,6 +706,11 @@ func Benchmark_ResponseStream_Broadcast(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		rs.broadcast(data)
+		// A full channel drops the chunk and logs a warning, which at benchmark rates writes
+		// gigabytes of CI log and times the drop path instead of delivery.
+		for _, ch := range subscribers {
+			<-ch
+		}
 	}
 }
 
