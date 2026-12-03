@@ -58,3 +58,22 @@ func TestSeedFilesWritesAgentsWithAClaudeStandInThatRefusesPrintMode(t *testing.
 		t.Fatal("claude -p succeeded")
 	}
 }
+
+func TestSeedFilesAlwaysWritesClaudeAndFailingGHStandIns(t *testing.T) {
+	t.Parallel()
+	c, err := Compose([]string{DefaultName}, Deps{WriteDefault: func(string, int) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := c.SeedFiles(dir, refA()); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, agentBinDir)
+	if err := exec.Command(filepath.Join(bin, "claude"), "-p", "hi").Run(); err == nil {
+		t.Error("claude -p succeeded")
+	}
+	if err := exec.Command(filepath.Join(bin, "gh"), "auth", "token").Run(); err == nil {
+		t.Error("gh succeeded")
+	}
+}

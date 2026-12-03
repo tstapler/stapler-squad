@@ -161,6 +161,13 @@ func WriteClaudeStandIn(dir, agent string) error {
 	return os.WriteFile(filepath.Join(dir, "claude"), []byte(body), 0o700)
 }
 
+// WriteFailingGH writes dir/gh, which always fails, so a recording never uses the GitHub CLI.
+func WriteFailingGH(dir string) error {
+	body := "#!/bin/sh\necho 'gh is disabled in demo recordings' >&2\nexit 1\n"
+	// #nosec G306 -- the script must be executable to stand in for the CLI.
+	return os.WriteFile(filepath.Join(dir, "gh"), []byte(body), 0o700)
+}
+
 // WriteBrowserProgram is WriteTerminalProgram for a session that also shows page
 // in a headless browser. The server puts a wrapper for these binary names on the
 // session's PATH, which is how its Browser tab finds the page.
