@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,9 +21,22 @@ import (
 
 // backlogOnly sends BacklogService calls to the server and drops the rest, which
 // need a whole running server (website-ci's smoke recording covers those).
-type backlogOnly struct{ scenario.HTTPClient }
+type backlogOnly struct {
+	scenario.HTTPClient
+	// home stands in for the server's scratch HOME.
+	home string
+}
 
 func (c backlogOnly) Call(ctx context.Context, service, method string, req, resp any) error {
+	if method == "ListPathCompletions" {
+		prefix, _ := req.(map[string]any)["pathPrefix"].(string)
+		_, statErr := os.Stat(prefix)
+		data, err := json.Marshal(map[string]any{"baseDir": c.home, "pathExists": statErr == nil})
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(data, resp)
+	}
 	if service != "BacklogService" {
 		return nil
 	}
@@ -42,12 +58,12 @@ func TestBacklogSeedingPassesTheRealWorkflowRules(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
-	c, err := scenario.Compose([]string{"backlog"}, scenario.Deps{})
+	c, err := scenario.Compose([]string{"backlog"}, scenario.Deps{OwnHome: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ref := time.Now()
-	client := backlogOnly{scenario.HTTPClient{BaseURL: srv.URL}}
+	client := backlogOnly{HTTPClient: scenario.HTTPClient{BaseURL: srv.URL}, home: t.TempDir()}
 	if err := c.SeedRPC(t.Context(), client, ref); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +84,16 @@ func TestBacklogSeedingPassesTheRealWorkflowRules(t *testing.T) {
 	for _, want := range bundle.Backlog {
 		if got[want.Title] != want.Status {
 			t.Errorf("%q: status %q, want %q", want.Title, got[want.Title], want.Status)
+		}
+	}
+}
+
+func TestRPCStageRefusesTheLiveServicePorts(t *testing.T) {
+	t.Parallel()
+	for _, url := range []string{"http://localhost:8543", "https://box:8444/"} {
+		err := run([]string{"rpc", "--scenario", "approvals", "--url", url, "--workdir", t.TempDir()})
+		if err == nil || !strings.Contains(err.Error(), "live service") {
+			t.Errorf("%s: want a refusal, got %v", url, err)
 		}
 	}
 }

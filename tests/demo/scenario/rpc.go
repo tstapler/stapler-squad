@@ -92,17 +92,22 @@ func (h HTTPClient) Hook(ctx context.Context, session string, payload any) error
 }
 
 // SeedRPC runs the post-boot stage: flags, approval rules, ~/.claude files,
-// backlog items, sessions, hook traffic and notifications. Route fixtures are
-// the recorder's job.
+// backlog items, sessions, hook traffic and notifications, then the marker the
+// recorder requires. Route fixtures are the recorder's job.
 func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error {
 	b, err := c.Bundle(ref)
 	if err != nil {
 		return err
 	}
-	// Refuse the seeding user's own home before changing any server setting.
-	if len(b.HomeFiles)+len(b.HomeRepos) > 0 {
-		if _, err := c.serverClaudeDir(ctx, cl); err != nil {
-			return fmt.Errorf("check server home: %w", err)
+	// Every refusal happens here, before the first call that changes the server.
+	home, err := c.scratchServerHome(ctx, cl)
+	if err != nil {
+		return fmt.Errorf("check server home: %w", err)
+	}
+	claudeDir := filepath.Join(home, ".claude")
+	if len(b.HomeFiles) > 0 {
+		if _, err := os.Stat(filepath.Join(claudeDir, "history.jsonl")); err == nil {
+			return fmt.Errorf("refusing to seed %s: it already has a history.jsonl", claudeDir)
 		}
 	}
 	for _, f := range b.Flags {
@@ -120,13 +125,9 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 			return err
 		}
 	}
-	var home string
 	steps := []func() error{
-		func() error { return c.seedHome(ctx, cl, b.HomeFiles) },
-		func() (err error) {
-			home, err = c.seedHomeRepos(ctx, cl, b.HomeRepos)
-			return err
-		},
+		func() error { return seedHome(claudeDir, b.HomeFiles) },
+		func() error { return seedHomeRepos(home, b.HomeRepos) },
 		func() error { return seedAliases(ctx, cl, b.Programs, b.Aliases) },
 		func() error { return c.seedBacklog(ctx, cl, b.Backlog) },
 		func() error { return c.seedAutomation(ctx, cl, b, home) },
@@ -134,6 +135,7 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 		// Hooks and notifications name sessions, so they follow them.
 		func() error { return seedHooks(ctx, cl, b.HookRequests) },
 		func() error { return seedNotifications(ctx, cl, b.Notifications) },
+		func() error { return markDemoServer(home) },
 	}
 	for _, step := range steps {
 		if err := step(); err != nil {
@@ -143,52 +145,70 @@ func (c *Composite) SeedRPC(ctx context.Context, cl Client, ref time.Time) error
 	return nil
 }
 
-// homeProbe is written through the server to learn where its ~/.claude is.
-const homeProbe = "demo-probe.md"
+// DemoMarker is the directory below the server's HOME that says this seeder filled
+// it. tests/e2e/website-demos/guard.ts reads it back before the recorder changes anything.
+const DemoMarker = ".ssq-website-demo-server"
 
-// serverClaudeDir asks the server where its ~/.claude is and refuses the seeding user's own.
-func (c *Composite) serverClaudeDir(ctx context.Context, cl Client) (string, error) {
-	if c.deps.OwnHome == "" {
-		return "", fmt.Errorf("seeding ~/.claude needs Deps.OwnHome to protect it")
-	}
-	var out struct {
-		Config struct {
-			Path string `json:"path"`
-		} `json:"config"`
-	}
-	req := map[string]any{"filename": homeProbe, "content": "demo seed probe\n"}
-	if err := cl.Call(ctx, "SessionService", "UpdateClaudeConfig", req, &out); err != nil {
-		return "", err
-	}
-	if filepath.Base(out.Config.Path) != homeProbe {
-		return "", fmt.Errorf("unexpected probe path %q", out.Config.Path)
-	}
-	claudeDir := filepath.Dir(out.Config.Path)
-	if err := os.Remove(out.Config.Path); err != nil {
-		return "", fmt.Errorf("the server must run on this host: %w", err)
-	}
-	if sameDir(claudeDir, filepath.Join(c.deps.OwnHome, ".claude")) {
-		return "", fmt.Errorf("refusing to seed %s: it is your own ~/.claude; start the server with a scratch HOME", claudeDir)
-	}
-	return claudeDir, nil
+// completion is the part of ListPathCompletions the seeder reads.
+type completion struct {
+	BaseDir    string `json:"baseDir"`
+	PathExists bool   `json:"pathExists"`
 }
 
-// seedHomeRepos builds fixture repos below the server's HOME and returns that directory.
-func (c *Composite) seedHomeRepos(ctx context.Context, cl Client, repos []HomeRepo) (string, error) {
-	if len(repos) == 0 {
-		return "", nil
+func completePath(ctx context.Context, cl Client, prefix string) (completion, error) {
+	var out completion
+	err := cl.Call(ctx, "SessionService", "ListPathCompletions", map[string]any{"pathPrefix": prefix, "maxResults": 1}, &out)
+	return out, err
+}
+
+// scratchServerHome returns the server's HOME using only read-only calls. It refuses
+// the seeding user's own home or ~/.claude, and a server on another host.
+func (c *Composite) scratchServerHome(ctx context.Context, cl Client) (string, error) {
+	if c.deps.OwnHome == "" {
+		return "", fmt.Errorf("seeding a server needs Deps.OwnHome to protect it")
 	}
-	claudeDir, err := c.serverClaudeDir(ctx, cl)
+	got, err := completePath(ctx, cl, "~")
 	if err != nil {
 		return "", err
 	}
-	home := filepath.Dir(claudeDir)
-	for _, r := range repos {
-		if err := initFixtureRepo(filepath.Join(home, filepath.FromSlash(r.Dir)), r.Repo); err != nil {
-			return "", fmt.Errorf("home repo %s: %w", r.Dir, err)
-		}
+	home := got.BaseDir
+	if !filepath.IsAbs(home) {
+		return "", fmt.Errorf("unexpected server home %q", home)
+	}
+	if sameDir(home, c.deps.OwnHome) || sameDir(filepath.Join(home, ".claude"), filepath.Join(c.deps.OwnHome, ".claude")) {
+		return "", fmt.Errorf("refusing to seed %s: it is your own home or ~/.claude; start the server with a scratch HOME", home)
+	}
+	// A randomly named directory this process creates and the server can see proves a shared filesystem.
+	probe, err := os.MkdirTemp(home, ".ssq-seed-probe-*")
+	if err != nil {
+		return "", fmt.Errorf("the server must run on this host: %w", err)
+	}
+	defer func() { _ = os.Remove(probe) }()
+	seen, err := completePath(ctx, cl, probe)
+	if err != nil {
+		return "", err
+	}
+	if !seen.PathExists {
+		return "", fmt.Errorf("the server must run on this host: it does not see %s", probe)
 	}
 	return home, nil
+}
+
+func markDemoServer(home string) error {
+	if err := os.Mkdir(filepath.Join(home, DemoMarker), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("mark demo server: %w", err)
+	}
+	return nil
+}
+
+// seedHomeRepos builds fixture repos below the server's HOME.
+func seedHomeRepos(home string, repos []HomeRepo) error {
+	for _, r := range repos {
+		if err := initFixtureRepo(filepath.Join(home, filepath.FromSlash(r.Dir)), r.Repo); err != nil {
+			return fmt.Errorf("home repo %s: %w", r.Dir, err)
+		}
+	}
+	return nil
 }
 
 // seedAliases saves the custom programs, then the aliases that may name them.
@@ -210,19 +230,8 @@ func seedAliases(ctx context.Context, cl Client, programs []Program, aliases []A
 	return nil
 }
 
-// seedHome writes files into the server's ~/.claude. It refuses to touch the
-// seeding user's own directory or one that already has a history.
-func (c *Composite) seedHome(ctx context.Context, cl Client, files []HomeFile) error {
-	if len(files) == 0 {
-		return nil
-	}
-	claudeDir, err := c.serverClaudeDir(ctx, cl)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(claudeDir, "history.jsonl")); err == nil {
-		return fmt.Errorf("refusing to seed %s: it already has a history.jsonl", claudeDir)
-	}
+// seedHome writes files into the scratch server's ~/.claude.
+func seedHome(claudeDir string, files []HomeFile) error {
 	for _, f := range files {
 		full := filepath.Join(claudeDir, filepath.FromSlash(f.Path))
 		if err := fixtures.WriteFiles(claudeDir, []fixtures.File{{Path: filepath.FromSlash(f.Path), Content: f.Body}}); err != nil {
@@ -317,7 +326,7 @@ func (c *Composite) seedAutomation(ctx context.Context, cl Client, b Bundle, hom
 	for _, w := range b.Workflows {
 		target := dir
 		if w.HomeDir != "" {
-			if home == "" {
+			if len(b.HomeRepos) == 0 {
 				return fmt.Errorf("workflow %s: HomeDir needs a HomeRepo", w.Slug)
 			}
 			target = filepath.Join(home, filepath.FromSlash(w.HomeDir))

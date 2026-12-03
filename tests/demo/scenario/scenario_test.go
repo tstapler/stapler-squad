@@ -22,7 +22,9 @@ type fakeClient struct {
 	hooks []string
 	// home is the fake server's ~/.claude; worktree answers new sessions.
 	home, worktree string
-	workflowDirs   []string
+	// remote makes the server blind to files this process creates.
+	remote       bool
+	workflowDirs []string
 }
 
 func newFakeClient(t *testing.T) *fakeClient {
@@ -31,7 +33,11 @@ func newFakeClient(t *testing.T) *fakeClient {
 	if err := os.Mkdir(filepath.Join(worktree, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return &fakeClient{home: t.TempDir(), worktree: worktree}
+	claude := filepath.Join(t.TempDir(), ".claude")
+	if err := os.Mkdir(claude, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &fakeClient{home: claude, worktree: worktree}
 }
 
 func (f *fakeClient) Call(_ context.Context, service, method string, req, resp any) error {
@@ -45,16 +51,16 @@ func (f *fakeClient) Call(_ context.Context, service, method string, req, resp a
 	if resp == nil {
 		return nil
 	}
-	probe := filepath.Join(f.home, homeProbe)
-	if method == "UpdateClaudeConfig" {
-		if err := os.WriteFile(probe, []byte("probe"), 0o600); err != nil {
-			return err
-		}
+	prefix := ""
+	if method == "ListPathCompletions" {
+		prefix, _ = req.(map[string]any)["pathPrefix"].(string)
 	}
+	info, statErr := os.Stat(prefix)
 	canned, err := json.Marshal(map[string]any{
-		"item":    map[string]any{"id": "item-x"},
-		"session": map[string]any{"id": "session-x", "worktreeDir": f.worktree},
-		"config":  map[string]any{"path": probe},
+		"item":       map[string]any{"id": "item-x"},
+		"session":    map[string]any{"id": "session-x", "worktreeDir": f.worktree},
+		"baseDir":    filepath.Dir(f.home),
+		"pathExists": !f.remote && statErr == nil && info.IsDir(),
 	})
 	if err != nil {
 		return err
@@ -158,7 +164,7 @@ func TestSeedRPCCallsExpectedEndpoints(t *testing.T) {
 	t.Parallel()
 	var backdated []BacklogHistory
 	backdate := func(_ context.Context, items []BacklogHistory) error { backdated = items; return nil }
-	c, err := Compose([]string{"backlog", "approvals"}, Deps{WorkDir: t.TempDir(), Backdate: backdate})
+	c, err := Compose([]string{"backlog", "approvals"}, Deps{WorkDir: t.TempDir(), Backdate: backdate, OwnHome: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,6 +173,7 @@ func TestSeedRPCCallsExpectedEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[call]int{
+		{"SessionService", "ListPathCompletions"}:         2,
 		{"SessionService", "UpdateFeatureFlag"}:           2,
 		{"SessionService", "UpsertApprovalRule"}:          5,
 		{"BacklogService", "CreateBacklogItem"}:           8,
@@ -189,7 +196,7 @@ func TestSeedRPCCallsExpectedEndpoints(t *testing.T) {
 
 func TestSeedRPCSeedsNotificationsTaggingRulesAndWorkflows(t *testing.T) {
 	t.Parallel()
-	c, err := Compose([]string{"notifications", "automation"}, Deps{WorkDir: t.TempDir()})
+	c, err := Compose([]string{"notifications", "automation"}, Deps{WorkDir: t.TempDir(), OwnHome: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +205,10 @@ func TestSeedRPCSeedsNotificationsTaggingRulesAndWorkflows(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[call]int{
-		{"SessionService", "SendNotification"}:  4,
-		{"SessionService", "UpsertTaggingRule"}: 2,
-		{"SessionService", "CreateWorkflow"}:    2,
+		{"SessionService", "ListPathCompletions"}: 2,
+		{"SessionService", "SendNotification"}:    4,
+		{"SessionService", "UpsertTaggingRule"}:   2,
+		{"SessionService", "CreateWorkflow"}:      2,
 	}
 	if got := fc.count(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("calls = %v, want %v", got, want)
@@ -212,58 +220,102 @@ func TestSeedRPCSeedsNotificationsTaggingRulesAndWorkflows(t *testing.T) {
 	}
 }
 
+func seedFake(t *testing.T, fc *fakeClient, ownHome string, scenarios ...string) error {
+	t.Helper()
+	c, err := Compose(scenarios, Deps{OwnHome: ownHome, WorkDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.SeedRPC(context.Background(), fc, refA())
+}
+
+// ownHomeServer is a fake server running with the seeding user's HOME.
+func ownHomeServer(t *testing.T) (*fakeClient, string) {
+	t.Helper()
+	fc := newFakeClient(t)
+	return fc, filepath.Dir(fc.home)
+}
+
+func assertOnlyReadCalls(t *testing.T, fc *fakeClient) {
+	t.Helper()
+	for c := range fc.count() {
+		if c.method != "ListPathCompletions" {
+			t.Errorf("%s ran before the refusal", c.method)
+		}
+	}
+}
+
 func TestSeedHomeWritesIntoTheServersClaudeDirOnly(t *testing.T) {
 	t.Parallel()
-	seed := func(fc *fakeClient, ownHome string) error {
-		c, err := Compose([]string{"history"}, Deps{OwnHome: ownHome})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c.SeedRPC(context.Background(), fc, refA())
-	}
-
 	fc := newFakeClient(t)
-	if err := seed(fc, t.TempDir()); err != nil {
+	if err := seedFake(t, fc, t.TempDir(), "history"); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(filepath.Join(fc.home, "history.jsonl"))
 	if err != nil || !info.ModTime().Equal(refA().Add(-time.Hour)) {
 		t.Fatalf("history.jsonl: %v, %v", info, err)
 	}
-	if _, err := os.Stat(filepath.Join(fc.home, homeProbe)); !os.IsNotExist(err) {
-		t.Errorf("probe must be removed: %v", err)
+	server := filepath.Dir(fc.home)
+	if left, err := filepath.Glob(filepath.Join(server, ".ssq-seed-probe-*")); err != nil || len(left) != 0 {
+		t.Errorf("probe left behind: %v %v", left, err)
 	}
-	if err := seed(fc, t.TempDir()); err == nil || !strings.Contains(err.Error(), "already has a history") {
+	if info, err := os.Stat(filepath.Join(server, DemoMarker)); err != nil || !info.IsDir() {
+		t.Errorf("the recorder's marker must exist: %v", err)
+	}
+	if err := seedFake(t, fc, t.TempDir(), "history"); err == nil || !strings.Contains(err.Error(), "already has a history") {
 		t.Errorf("a populated ~/.claude must be refused, got %v", err)
 	}
-
-	own := newFakeClient(t)
-	ownHome := t.TempDir()
-	own.home = filepath.Join(ownHome, ".claude")
-	if err := os.Mkdir(own.home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := seed(own, ownHome); err == nil || !strings.Contains(err.Error(), "your own") {
-		t.Errorf("the seeding user's ~/.claude must be refused, got %v", err)
-	}
-	if err := seed(newFakeClient(t), ""); err == nil {
+	if err := seedFake(t, newFakeClient(t), "", "history"); err == nil {
 		t.Error("seeding without OwnHome must fail")
 	}
+}
 
-	mixed, err := Compose([]string{"approvals", "history"}, Deps{OwnHome: ownHome})
-	if err != nil {
-		t.Fatal(err)
-	}
-	refused := newFakeClient(t)
-	refused.home = own.home
-	if err := mixed.SeedRPC(context.Background(), refused, refA()); err == nil {
-		t.Fatal("the seeding user's ~/.claude must be refused")
-	}
-	for c := range refused.count() {
-		if c.method != "UpdateClaudeConfig" {
-			t.Errorf("%s ran before the refusal", c.method)
+// Every scenario list, with or without ~/.claude files, is refused before it changes anything.
+func TestSeedRPCRefusesTheOwnHomeBeforeAnyMutation(t *testing.T) {
+	t.Parallel()
+	for _, names := range [][]string{{DefaultName}, {"approvals"}, {"notifications"}, {"approvals", "history"}} {
+		fc, own := ownHomeServer(t)
+		existing := filepath.Join(fc.home, "demo-probe.md")
+		if err := os.WriteFile(existing, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := seedFake(t, fc, own, names...); err == nil || !strings.Contains(err.Error(), "your own") {
+			t.Fatalf("%v: the seeding user's home must be refused, got %v", names, err)
+		}
+		assertOnlyReadCalls(t, fc)
+		if data, err := os.ReadFile(existing); err != nil || string(data) != "mine" {
+			t.Errorf("%v: an existing file was touched: %q %v", names, data, err)
+		}
+		if _, err := os.Stat(filepath.Join(own, DemoMarker)); !os.IsNotExist(err) {
+			t.Errorf("%v: the own home was marked: %v", names, err)
 		}
 	}
+}
+
+func TestSeedRPCRefusesASymlinkedClaudeDirAndARemoteServer(t *testing.T) {
+	t.Parallel()
+	own := t.TempDir()
+	if err := os.Mkdir(filepath.Join(own, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linked := newFakeClient(t)
+	if err := os.Remove(linked.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(own, ".claude"), linked.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedFake(t, linked, own, "approvals"); err == nil || !strings.Contains(err.Error(), "your own") {
+		t.Errorf("a ~/.claude linked to the own one must be refused, got %v", err)
+	}
+	assertOnlyReadCalls(t, linked)
+
+	remote := newFakeClient(t)
+	remote.remote = true
+	if err := seedFake(t, remote, own, "approvals"); err == nil || !strings.Contains(err.Error(), "this host") {
+		t.Errorf("a server on another filesystem must be refused, got %v", err)
+	}
+	assertOnlyReadCalls(t, remote)
 }
 
 func TestTimestampsAreFixedOffsetsFromRef(t *testing.T) {

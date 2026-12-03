@@ -12,6 +12,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -133,6 +134,9 @@ func runRPC(args []string) error {
 	if o.workdir == "" {
 		return fmt.Errorf("--workdir is required")
 	}
+	if err := refuseLiveServer(o.url); err != nil {
+		return err
+	}
 	c, ref, err := o.compose()
 	if err != nil {
 		return err
@@ -143,5 +147,17 @@ func runRPC(args []string) error {
 		return err
 	}
 	fmt.Printf("rpc-seeded scenarios %s into %s\n", c.Name(), o.url)
+	return nil
+}
+
+// refuseLiveServer rejects the ports of the installed service (main and remote access).
+func refuseLiveServer(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid --url: %w", err)
+	}
+	if p := u.Port(); p == "8543" || p == "8444" {
+		return fmt.Errorf("refusing to seed %s: port %s belongs to the live service", raw, p)
+	}
 	return nil
 }
