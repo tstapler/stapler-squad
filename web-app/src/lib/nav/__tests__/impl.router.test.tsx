@@ -4,6 +4,7 @@ import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import * as routerModule from "../impl.router";
+import { browserNavigation } from "../history";
 import { routerImpl } from "../impl.router";
 import { navContract } from "./nav-contract";
 
@@ -38,6 +39,10 @@ navContract({
   name: "impl.router",
   impl: routerImpl,
   mount,
+  watchAssign() {
+    const spy = jest.spyOn(browserNavigation, "assign").mockImplementation(() => undefined);
+    return { paths: () => spy.mock.calls.map(([path]) => path), stop: () => spy.mockRestore() };
+  },
   keptScroll: () => current.state.preventScrollReset === true,
   redirectedTo: (to) => `${window.location.pathname}${window.location.search}` === to,
   observes: { linkClick: true, replaceSearchHooks: true, scrollOption: true },

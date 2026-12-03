@@ -445,3 +445,4 @@ doesn't apply since it isn't always-loaded. See `instance-lock-free-reads.md` an
 | Session multi-PR model: SessionPR/PullRequestState/tombstone, ActivePR, legacy mirror, flags and scopes, RPCs, metrics | `docs/reference/session-pull-requests.md` |
 | Roll out session multi-PR tracking: backup, first deploy with scopes off, enabling order, rollback | `docs/how-to/roll-out-session-multi-pr.md` |
 | Dispatch sessions over MCP from an agent on the same machine and return a UI link (`STAPLER_SQUAD_PUBLIC_URL`, `ui_url`) | `docs/how-to/dispatch-sessions-over-mcp-and-return-ui-links.md` |
+| Sign in to the UI through a trusted proxy with a one-time link (token mode, `require_local_auth`), sign-out scope, phone sign-in, `/auth/status` fields, real-proxy owner checklist | `docs/how-to/sign-in-through-a-trusted-proxy.md` |

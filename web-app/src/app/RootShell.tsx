@@ -1,6 +1,8 @@
 import { useEffect, type ReactNode, type RefObject } from "react";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { AuthProvider } from "@/lib/contexts/AuthContext";
+import { ExpiryBanner } from "@/components/auth/LazyExpiryBanner";
+import { SessionExpiredOverlay } from "@/components/auth/SessionExpiredOverlay";
 import { Providers } from "./Providers";
 import { NotificationPanel } from "@/components/ui/NotificationPanel";
 import { TrayErrorBoundary } from "@/components/ui/TrayErrorBoundary";
@@ -29,11 +31,13 @@ export function RootShell({ children, mainRef }: { children: ReactNode; mainRef?
               <WindowsProvider>
                 <a href="#main-content" className="skip-link">Skip to main content</a>
                 <main id="main-content" ref={mainRef} tabIndex={-1} className={mainContent}>
+                  <ExpiryBanner />
                   <TCCEnrichmentBanner />
                   <TmuxVersionMismatchBanner />
                   <ForkPressureStatusBanner />
                   {children}
                 </main>
+                <SessionExpiredOverlay />
                 <TrayErrorBoundary>
                   <NotificationPanel />
                 </TrayErrorBoundary>
