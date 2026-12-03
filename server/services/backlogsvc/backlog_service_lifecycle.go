@@ -1006,6 +1006,11 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 
 	from := domain.BacklogStatus(item.Status)
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
+	if to == domain.BacklogStatusInProgress && triggeredBy == instance.TriggeredByAgent {
+		if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("epic child cannot start: %s", hold.message))
+		}
+	}
 	// Gather the guard inputs (review verdict, unshipped code, unresolved
 	// blockers) so TransitionGuard can evaluate its business rules. A PrURL alone
 	// is not proof the code shipped, so BuildGuardInput verifies the most recent

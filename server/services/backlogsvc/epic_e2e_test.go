@@ -663,6 +663,14 @@ func TestEpicE2E_should_RefuseAgents_And_EpicLinking(t *testing.T) {
 	assert.Contains(t, out, "is an epic")
 	out = h.tool(caller, "remove_backlog_item_dependency", map[string]any{"blocker_item_id": h.child("slice").ID, "blocked_item_id": h.integration().ID})
 	assert.Contains(t, out, "cannot unblock an integration check")
+
+	// The plan is not approved, so an agent cannot start a child by attaching or transitioning.
+	contract := h.child("contract").ID
+	out = h.tool(caller, "link_session_to_item", map[string]any{"item_id": contract})
+	assert.Contains(t, out, "epic child cannot start")
+	out = h.tool(caller, "transition_backlog_item_status", map[string]any{"item_id": contract, "target_status": "in_progress", "expected_status": "ready"})
+	assert.Contains(t, out, "epic child cannot start")
+	assert.Equal(t, "ready", h.item(contract).Status)
 }
 
 func TestEpicE2E_should_DispatchNothingMore_When_FlagTurnedOffAfterApproval(t *testing.T) {
