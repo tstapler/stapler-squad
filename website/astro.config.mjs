@@ -20,6 +20,7 @@ export default defineConfig({
 				MarkdownContent: './src/components/overrides/TourMarkdownContent.astro',
 			},
 			favicon: '/favicon.svg',
+			routeMiddleware: './src/route-middleware.ts',
 			// One dark code theme: with Expressive Code's default light+dark pair the
 			// light tokens (e.g. #3b61b0, 3.22:1) render on this dark-only theme and
 			// fail axe's contrast check.

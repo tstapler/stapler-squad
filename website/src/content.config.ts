@@ -6,6 +6,7 @@ import { i18nLoader } from '@astrojs/starlight/loaders';
 import { z } from 'astro/zod';
 import { listDocIds, readTourSources } from './lib/tours/catalog.ts';
 import { mediaMode, requireManifest, unrecordedTourIds } from './lib/tours/manifest.ts';
+import { orderSidebarByTour } from './lib/tours/nav.ts';
 import { makeTourSchema } from './lib/tours/schema.ts';
 import { assertDeployMedia, validateTourSources } from './lib/tours/validate.ts';
 
@@ -37,7 +38,7 @@ export const collections = {
 	docs: defineCollection({
 		// Starlight's docsLoader() takes no pattern, so this is its glob made explicit.
 		loader: glob({ base: DOCS_DIR, pattern: [DOCS_PATTERN, ...smokeExclusions] }),
-		schema: docsSchema({ extend: z.object({ tour: makeTourSchema(docIds).optional() }) }),
+		schema: (context) => docsSchema({ extend: z.object({ tour: makeTourSchema(docIds).optional() }) })(context).transform(orderSidebarByTour),
 	}),
 	// Task 4.4.1a: overrides Pagefind's default zero-results string (plain
 	// "No results for [SEARCH_TERM]") with one that names an exit path, since

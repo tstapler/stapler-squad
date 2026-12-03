@@ -68,9 +68,11 @@ describe('TOURS_MEDIA_MODE=smoke', () => {
 			expect(html).not.toContain(UNREC);
 			expect(html).not.toMatch(/coming soon/i);
 		}
-		// Only tour: no prev, next becomes "Back to all tours".
+		// Only tour: no prev or next, and one link back to the index.
 		expect(page).not.toContain('Previous tour:');
-		expect(page).toContain('Back to all tours');
+		expect(page).not.toContain('Next tour:');
+		expect(page.match(/>All tours</g)).toHaveLength(1);
+		expect(page).not.toContain('Back to all tours');
 		// Built tour: the unrecorded step shot renders no figure, text stays.
 		expect(page.match(/data-testid="tour-shot"/g)).toHaveLength(2);
 		expect(page).toContain('Do thing 3');
