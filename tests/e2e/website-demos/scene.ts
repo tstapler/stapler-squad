@@ -34,6 +34,8 @@ export interface ShotSpec {
   /** Landmark that proves the real page rendered (not a redirect target). */
   landmark: string;
   formFactor?: FormFactor;
+  /** Overrides the list's or scene's value; 'route' marks a still served from a route fixture. */
+  seeded?: Seeded;
   /** Extra selectors to mask (version and build stamps are always masked). */
   mask?: string[];
   annotations?: Annotation[];

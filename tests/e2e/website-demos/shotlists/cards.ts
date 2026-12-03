@@ -7,6 +7,7 @@ import { expect, type Page } from '@playwright/test';
 import { GATE_APPROVE, GATE_DENY, raiseApproval, showApproval } from '../approval';
 import { ROW as CARD, SEARCH, closeFilters, groupBy, openFilters, openSession, searchedFor, showDiffColumn, terminalConnected, widenList } from '../dashboard';
 import { HISTORY_TITLE, openEntry, openResume, waitForHistory } from '../history';
+import { provesDemoLogs, showDemoLogs } from '../logs';
 import { all, atLeast, inDialog, onScreen, seen, visible } from '../proofs';
 import { fillDemoRule, provesDemoRule, showCustomRules } from '../rules';
 import type { ShotListSpec, ShotSpec } from '../scene';
@@ -250,7 +251,7 @@ export const CARD_SHOTS: readonly CardShot[] = [
   { heading: 'Saved Workflows', spec: { name: 'saved-workflows', route: '/workflows', landmark: 'h1:has-text("Workflows")', prepare: showWorkflows, proves: seen('@topic-synthesis', '@nightly-worktree-cleanup') } },
   { heading: 'Insights', spec: { name: 'insights', route: '/insights', landmark: '[data-testid="findings-panel"]', proves: seen('Waste Findings', 'Total Cost') } },
   { heading: 'Files Tab', spec: { name: 'files-tab', route: '/', landmark: CARD, prepare: searchFiles, proves: provesFileSearch } },
-  { heading: 'Logs Viewer', spec: { name: 'logs-viewer', route: '/logs', landmark: 'h1:has-text("Application Logs")', proves: seen(/Showing [1-9]\d* of/) } },
+  { heading: 'Logs Viewer', spec: { name: 'logs-viewer', route: '/logs', landmark: 'h1:has-text("Application Logs")', seeded: 'route', prepare: showDemoLogs, proves: provesDemoLogs } },
   {
     heading: 'Config Viewer',
     spec: {
