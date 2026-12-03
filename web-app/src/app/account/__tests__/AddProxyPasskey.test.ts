@@ -1,3 +1,4 @@
+import { PasskeyHttpError } from "@/lib/auth/passkey";
 import { describeRegistrationError } from "../AddProxyPasskey";
 
 function namedError(name: string, message = "x"): Error {
@@ -26,7 +27,18 @@ describe("describeRegistrationError", () => {
     expect(describeRegistrationError(new Error(message))).toEqual({ kind: "failed", message: "This origin is not enabled for passkeys" });
   });
 
-  it("should_PassThroughTheMessage_When_Unrecognised", () => {
-    expect(describeRegistrationError(new Error("boom"))).toEqual({ kind: "failed", message: "boom" });
+  it("should_SayOriginNotEnabled_When_StatusIs403_WhateverTheText", () => {
+    expect(describeRegistrationError(new PasskeyHttpError(403, "begin registration failed: forbidden", "forbidden"))).toEqual({
+      kind: "failed",
+      message: "This origin is not enabled for passkeys",
+    });
+  });
+
+  it.each([
+    new Error("boom"),
+    new PasskeyHttpError(500, "begin registration failed: internal error", "internal error"),
+    "not an error",
+  ])("should_ShowFriendlyDefaultNotTheRawText_When_Unmapped (%s)", (error) => {
+    expect(describeRegistrationError(error)).toEqual({ kind: "failed", message: "Couldn't add the passkey. Try again." });
   });
 });

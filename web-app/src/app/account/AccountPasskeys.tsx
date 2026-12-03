@@ -8,10 +8,12 @@ import {
   generateInvite,
   listCredentials,
   revokeCredential,
+  PasskeyHttpError,
   type InviteResponse,
   type CredentialInfo,
 } from "@/lib/auth/passkey";
 import { AddProxyPasskey } from "./AddProxyPasskey";
+import { ModalDialog } from "./ModalDialog";
 import * as s from "./account.css";
 
 // ─── Countdown ────────────────────────────────────────────────────────────────
@@ -48,6 +50,9 @@ function Countdown({ ttlSeconds }: { ttlSeconds: number }) {
 
 // ─── Add Device Modal ─────────────────────────────────────────────────────────
 
+const ADD_DEVICE_TITLE_ID = "add-device-title";
+const REVOKE_TITLE_ID = "revoke-passkey-title";
+
 function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
   const [label, setLabel] = useState("");
   const [invite, setInvite] = useState<InviteResponse | null>(null);
@@ -78,9 +83,8 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
 
   if (!invite) {
     return (
-      <div className={s.modalOverlay} onClick={(e) => e.target === e.currentTarget && onClose()}>
-        <div className={s.modal}>
-          <h2 className={s.modalTitle}>Add New Device</h2>
+      <ModalDialog titleId={ADD_DEVICE_TITLE_ID} onClose={onClose} canClose={!loading}>
+          <h2 id={ADD_DEVICE_TITLE_ID} className={s.modalTitle}>Add New Device</h2>
           <p className={s.stepDesc}>
             Give this device a name so you can identify it later (e.g. &ldquo;iPhone 15&rdquo;).
           </p>
@@ -109,15 +113,13 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
               {loading ? "Generating…" : "Generate Invite"}
             </button>
           </div>
-        </div>
-      </div>
+      </ModalDialog>
     );
   }
 
   return (
-    <div className={s.modalOverlay} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={s.modal}>
-        <h2 className={s.modalTitle}>Add New Device</h2>
+    <ModalDialog titleId={ADD_DEVICE_TITLE_ID} onClose={onClose}>
+        <h2 id={ADD_DEVICE_TITLE_ID} className={s.modalTitle}>Add New Device</h2>
 
         <ol className={s.stepList}>
           {/* Step 1: Install CA cert */}
@@ -193,8 +195,7 @@ function AddDeviceModal({ onClose, onSuccess }: { onClose: () => void; onSuccess
             Done
           </button>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -219,9 +220,8 @@ function RevokeConfirmDialog({
   onCancel: () => void;
 }) {
   return (
-    <div className={s.modalOverlay} onClick={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className={s.modal}>
-        <h2 className={s.modalTitle}>Revoke passkey?</h2>
+    <ModalDialog titleId={REVOKE_TITLE_ID} onClose={onCancel} canClose={!busy}>
+        <h2 id={REVOKE_TITLE_ID} className={s.modalTitle}>Revoke passkey?</h2>
         <p className={s.stepDesc}>
           Remove <strong>{credential.display_name || "this passkey"}</strong>? The device will no longer be able to sign in.
         </p>
@@ -236,11 +236,10 @@ function RevokeConfirmDialog({
         <div className={s.modalActions}>
           <button className={s.ghostButton} onClick={onCancel} disabled={busy}>{/* analytics-exempt */}Cancel</button>
           <button className={s.dangerButton} onClick={onConfirm} aria-disabled={busy}>{/* analytics-exempt */}
-            {busy ? "Removing..." : isLast ? "Revoke and lock out" : "Revoke"}
+            {busy ? "Removing..." : isLast && !commandSignIn ? "Revoke and lock out" : "Revoke"}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -283,7 +282,7 @@ function CredentialRow({
   );
 }
 
-/** The passkey list, add-device and revoke flows. Lazy: it is not needed for the account page's first paint. */
+/** The passkey list, add-device and revoke flows. */
 export function AccountPasskeys() {
   const router = useRouter();
   const { authEnabled, authenticated, loading: authLoading, loginMethods } = useAuth();
@@ -301,6 +300,7 @@ export function AccountPasskeys() {
   const removeInFlight = useRef(false);
 
   const loadCredentials = useCallback(async () => {
+    setRemovedNotice("");
     setCredsLoading(true);
     setCredsError("");
     try {
@@ -332,10 +332,10 @@ export function AccountPasskeys() {
         router.replace(routes.login);
         return;
       }
-      setRemovedNotice("Passkey removed.");
       await loadCredentials();
-    } catch {
-      setRemoveError("Couldn't remove the passkey. Try again.");
+      setRemovedNotice("Passkey removed.");
+    } catch (e) {
+      setRemoveError((e instanceof PasskeyHttpError && e.detail) || "Couldn't remove the passkey. Try again.");
     } finally {
       removeInFlight.current = false;
       setRemoving(false);
@@ -348,7 +348,7 @@ export function AccountPasskeys() {
         <h2 className={s.sectionTitle}>Your Passkeys</h2>
 
         {proxyPasskeys && <AddProxyPasskey onAdded={loadCredentials} />}
-        <p role="status" className={s.credentialMeta}>{removedNotice}</p>
+        {removedNotice && <p role="status" className={s.credentialMeta}>{removedNotice}</p>}
 
         {credsLoading ? (
           <p className={s.emptyState}>Loading passkeys…</p>

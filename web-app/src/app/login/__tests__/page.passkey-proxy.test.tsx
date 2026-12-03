@@ -16,7 +16,7 @@ jest.mock("@/lib/nav", () => ({
 }));
 jest.mock("@/lib/analytics/usePageView", () => ({ usePageView: () => undefined }));
 jest.mock("@/lib/contexts/AuthContext", () => ({ useAuth: () => mockAuth }));
-jest.mock("@/lib/auth/passkey", () => ({ loginWithPasskey: jest.fn(), registerPasskey: jest.fn() }));
+jest.mock("@/lib/auth/passkey", () => ({ ...jest.requireActual("@/lib/auth/passkey"), loginWithPasskey: jest.fn(), registerPasskey: jest.fn() }));
 
 const loginMock = loginWithPasskey as jest.MockedFunction<typeof loginWithPasskey>;
 
