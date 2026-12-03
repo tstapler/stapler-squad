@@ -221,8 +221,9 @@ func TestFinishLogin_ShouldPickTTLAndPolicyFromRPID_When_ProxyOrLAN(t *testing.T
 
 func allowedCredentialIDs(t *testing.T, assertion interface{}) [][]byte {
 	t.Helper()
-	var ids [][]byte
-	for _, d := range assertion.(*protocol.CredentialAssertion).Response.AllowedCredentials {
+	allowed := assertion.(*protocol.CredentialAssertion).Response.AllowedCredentials
+	ids := make([][]byte, 0, len(allowed))
+	for _, d := range allowed {
 		ids = append(ids, d.CredentialID)
 	}
 	return ids

@@ -55,8 +55,11 @@ func clientData(t *testing.T, typ, challenge, origin string) []byte {
 
 func (a *softAuthenticator) registrationBody(t *testing.T, rpID, challenge, origin string) *bytes.Reader {
 	t.Helper()
-	x := a.key.PublicKey.X.FillBytes(make([]byte, 32))
-	y := a.key.PublicKey.Y.FillBytes(make([]byte, 32))
+	pub, err := a.key.PublicKey.Bytes() // 0x04 || X || Y
+	if err != nil {
+		t.Fatalf("encode public key: %v", err)
+	}
+	x, y := pub[1:33], pub[33:65]
 	cose, err := webauthncbor.Marshal(map[int]any{1: 2, 3: -7, -1: 1, -2: x, -3: y})
 	if err != nil {
 		t.Fatalf("marshal COSE key: %v", err)

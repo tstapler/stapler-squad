@@ -38,11 +38,12 @@ func newGateRig(t *testing.T, opts ...RouteOption) *gateRig {
 		}
 		return ListenerUnknown
 	}
-	base := []RouteOption{
+	base := make([]RouteOption, 0, 3+len(opts))
+	base = append(base,
 		WithListener(resolver),
 		WithTrustedProxyHost(func(host string) bool { return strings.HasPrefix(host, proxyTestHost) }),
 		WithRouteAllowedOrigin(func(o string) bool { return o == "https://"+proxyTestHost || o == "http://localhost:8543" }),
-	}
+	)
 	mux := http.NewServeMux()
 	RegisterRoutes(mux, h, h.session, h.store, setup, nil, "", "", 0, append(base, opts...)...)
 	return &gateRig{mux: mux, h: h, sessions: h.session, setup: setup, setupTok: tok}
