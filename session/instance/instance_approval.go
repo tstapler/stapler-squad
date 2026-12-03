@@ -4,8 +4,6 @@ package instance
 // and terminal timestamp coordination for Instance.
 
 import (
-	"time"
-
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
@@ -117,7 +115,7 @@ func (i *Instance) terminalTimestampUpdate(content string, forceUpdate bool) fun
 
 	return func(s *instanceState) {
 		// send() only auto-republishes the snapshot when a live actor is running
-		// (runActor's loop, after every command); in the actor-less fallback path
+		// (the record actor loop, after every command); in the actor-less fallback path
 		// (li == nil — e.g. plain-struct-literal tests) nothing else does this, so
 		// the mutation above would never become visible via Snapshot(). Publish
 		// explicitly here, matching transitionToLocked's own discipline — but only
@@ -127,7 +125,7 @@ func (i *Instance) terminalTimestampUpdate(content string, forceUpdate bool) fun
 		// UpdateTimestamps and the buildSnapshot read are done under i.mu so this
 		// is ordered against legacy direct-lock setters (MarkViewed & co.) that
 		// read these same fields via buildSnapshot under i.mu.Lock() from outside
-		// the actor. See runActor's doc comment in actor.go.
+		// the actor. See record.Attach's doc comment.
 		s.inst.mu().Lock()
 		prevMeaningful := s.inst.LastMeaningfulOutput
 		changed := updateReviewTimestamps(&s.inst.ReviewState, content, filteredContent, shouldUpdateMeaningful, s.inst.Title)
@@ -139,27 +137,4 @@ func (i *Instance) terminalTimestampUpdate(content string, forceUpdate bool) fun
 		}
 		s.inst.mu().Unlock()
 	}
-}
-
-// GetTimeSinceLastMeaningfulOutput returns how long ago meaningful output was recorded.
-// Fast path: reads the atomic shadow (no lock) once initialised via SyncAtomicTimestamps
-// or UpdateTimestamps. Fallback: Snapshot() when the atomic is zero (before first
-// write, or in tests that set LastMeaningfulOutput directly) — not a fresh
-// i.mu-guarded read, since i.mu doesn't synchronize with actor commands' direct
-// field writes (see GetStatus's doc comment).
-func (i *Instance) GetTimeSinceLastMeaningfulOutput() time.Duration {
-	ns := i.LoadLastMeaningfulOutputNs()
-	if ns != 0 {
-		return time.Since(time.Unix(0, ns))
-	}
-	snap := i.Snapshot()
-	return snap.TimeSinceLastMeaningfulOutput(snap.CreatedAt)
-}
-
-// GetTimeSinceLastTerminalUpdate delegates to ReviewState.TimeSinceLastTerminalUpdate.
-// Falls back to time since creation if no terminal output has been recorded.
-// Reads via Snapshot(), not i.mu.RLock() — see GetTimeSinceLastMeaningfulOutput.
-func (i *Instance) GetTimeSinceLastTerminalUpdate() time.Duration {
-	snap := i.Snapshot()
-	return snap.TimeSinceLastTerminalUpdate(snap.CreatedAt)
 }

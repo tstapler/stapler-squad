@@ -164,7 +164,7 @@ func (i *Instance) WithReviewQueueForTest(q *queue.ReviewQueue) *Instance {
 
 // WithWorktreeForTest sets the git worktree (nil for a directory session) and returns i, for seeding a struct literal inline.
 func (i *Instance) WithWorktreeForTest(w *git.GitWorktree) *Instance {
-	i.gitManager.Worktree = w
+	i.gitManager.SetWorktree(w)
 	return i
 }
 
@@ -247,7 +247,7 @@ func (i *Instance) InstanceLockFreeForTest() bool {
 }
 
 // ContextErrForTest returns the actor context's error, non-nil once the actor was stopped.
-func (l *LiveInstance) ContextErrForTest() error { return l.ctx.Err() }
+func (l *LiveInstance) ContextErrForTest() error { return l.mb.Err() }
 
 // PublishSnapshotForTest republishes the snapshot without taking i.mu, for a test that edits fields
 // before the instance is shared.
@@ -277,4 +277,4 @@ func (i *Instance) ResolvePRForTest(ref *domain.PRRef) (domain.PRRef, error) {
 }
 
 // CancelForTest cancels the actor context without stopping the actor, to model a dead actor.
-func (l *LiveInstance) CancelForTest() { l.cancel() }
+func (l *LiveInstance) CancelForTest() { l.mb.Cancel() }

@@ -91,7 +91,7 @@ func (i *Instance) ToInstanceData() domain.InstanceData {
 	snap, err := sendSyncValue(i, func(s *instanceState) (*domain.InstanceSnapshot, error) {
 		// i.mu guards buildSnapshot here too: legacy setters (MarkViewed & co.)
 		// mutate fields directly under i.mu.Lock() from outside the actor — see
-		// runActor's doc comment in actor.go.
+		// record.Attach's doc comment.
 		s.inst.mu().Lock()
 		snap := BuildSnapshot(s.inst)
 		s.inst.mu().Unlock()
@@ -512,7 +512,7 @@ func instanceFromData(data domain.InstanceData, deferStart bool) (*Instance, err
 			ArchivedAt:                 data.ArchivedAt,
 		})
 		// No exported setter for the timestamp; ToInstanceData mirrors the write.
-		built.creationProgressUpdatedAt = data.CreationProgressUpdatedAt
+		*built.creationProgressUpdatedAt() = data.CreationProgressUpdatedAt
 		// Restored so terminal writes after a restart still match the row's fence.
 		built.creationEpoch = data.CreationEpoch
 		return built

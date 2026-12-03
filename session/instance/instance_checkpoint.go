@@ -147,7 +147,7 @@ func createCheckpointLocked(s *instanceState, label string, scrollbackSeq uint64
 
 	// i.mu guards the write + buildSnapshot together: legacy setters (MarkViewed
 	// & co.) mutate other fields directly under i.mu.Lock() from outside the
-	// actor — see runActor's doc comment in actor.go for the full explanation.
+	// actor — see record.Attach's doc comment for the full explanation.
 	i.mu().Lock()
 	i.Checkpoints = append(i.Checkpoints, cp)
 	i.ActiveCheckpoint = cp.ID
@@ -290,14 +290,4 @@ func isPathUnderDir(path, dir string) bool {
 		return false
 	}
 	return true
-}
-
-// GetCheckpoints returns a snapshot copy of the checkpoint list, safe for
-// concurrent reads from outside the instance's lock domain.
-func (i *Instance) GetCheckpoints() domain.CheckpointList {
-	i.mu().RLock()
-	defer i.mu().RUnlock()
-	cp := make(domain.CheckpointList, len(i.Checkpoints))
-	copy(cp, i.Checkpoints)
-	return cp
 }

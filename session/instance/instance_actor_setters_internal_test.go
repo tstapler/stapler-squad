@@ -100,7 +100,7 @@ func TestSetArchivedAtIfNilCtx_should_ReturnCtxError_When_ActorIsBusy(t *testing
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "archive-ctx-busy", Status: domain.Stopped})
 	li := NewLiveInstance(inst)
-	t.Cleanup(li.cancel)
+	t.Cleanup(li.mb.Cancel)
 
 	// Occupy the actor goroutine so no further command can be executed.
 	occupied := make(chan struct{})
@@ -134,7 +134,7 @@ func TestSetArchivedAtIfNilCtx_should_ApplyCASOnce_When_ActorIsIdle(t *testing.T
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "archive-ctx-idle", Status: domain.Stopped})
 	li := NewLiveInstance(inst)
-	t.Cleanup(li.cancel)
+	t.Cleanup(li.mb.Cancel)
 
 	ctx := context.Background()
 	set, err := inst.SetArchivedAtIfNilCtx(ctx, time.Now())
@@ -162,7 +162,7 @@ func TestSetArchivedAtIfNilWhenCtx_should_ReCheckInsideTheActor_When_InstanceIsR
 	run := func(archive func(*Instance)) *Instance {
 		inst := NewWithData(fields.Data{Title: "revived", Status: domain.Stopped})
 		li := NewLiveInstance(inst)
-		t.Cleanup(li.cancel)
+		t.Cleanup(li.mb.Cancel)
 		require.True(t, notActive(inst), "the caller's check passes while Stopped")
 		release := make(chan struct{})
 		occupied := make(chan struct{})

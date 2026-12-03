@@ -25,6 +25,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/launch"
 	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/proccontract"
@@ -113,15 +114,6 @@ type Instance struct {
 	// runs inside the actor's own goroutine, so an actor-routed setter would
 	// deadlock on the mailbox (sendSyncErr) when called from there.
 	mcpServerURLProvider atomic.Pointer[func() string]
-
-	// creationProgressUpdatedAt records when CreationProgress was last set, so the
-	// Stale-Creation Sweeper (Epic 4.1) can judge how far a killed process actually
-	// got instead of only how long ago it entered Creating. Bumped by
-	// setCreationProgressLocked on every SetCreationProgress call, in the same
-	// actor command as the progress-text write. Unlike CreationProgress itself,
-	// this IS persisted (see session/ent/schema's creation_progress_updated_at)
-	// so it survives a process restart.
-	creationProgressUpdatedAt time.Time
 
 	// failureReason holds the human-readable reason the async creation pipeline
 	// failed. Meaningful only when Status == Failed; empty otherwise. Terminal-write
@@ -763,17 +755,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 // On the first call for an Instance that bypassed FinishInstanceConstruction
 // (e.g. struct literals in tests), the snapshot is built lazily under stateMutex
 // and stored via CAS so concurrent first-callers converge on one value.
-func (i *Instance) Snapshot() *domain.InstanceSnapshot {
-	if snap := i.snapshot().Load(); snap != nil {
-		return snap
-	}
-	// Rare slow path: publish an initial snapshot.
-	i.mu().RLock()
-	snap := BuildSnapshot(i)
-	i.mu().RUnlock()
-	i.snapshot().CompareAndSwap(nil, snap)
-	return i.snapshot().Load()
-}
+func (i *Instance) Snapshot() *domain.InstanceSnapshot { return record.Snapshot(&i.rec) }
 
 // FinishInstanceConstruction publishes the initial snapshot so that Load() is
 // guaranteed non-nil by the time the *Instance is visible to any other goroutine.
@@ -869,12 +851,6 @@ func (i *Instance) finishFirstTimeSetup() error {
 	}
 	i.ReclassifyTagsAfterCreate()
 	return nil
-}
-
-// HasGitHubPR reports whether a GitHub PR has been associated with this session.
-// Safe for use from any goroutine.
-func (i *Instance) HasGitHubPR() bool {
-	return i.Snapshot().GitHub.GitHubPRNumber > 0
 }
 
 // SetArtifacts atomically updates the in-memory Artifacts cache.
@@ -1219,7 +1195,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	// buildSnapshot reads every mutable field; take i.mu here (even though this
 	// runs inside an actor command with no OTHER actor writers to worry about)
 	// because legacy setters (MarkViewed & co.) mutate fields directly under
-	// i.mu.Lock() from outside the actor — see runActor's doc comment in
+	// i.mu.Lock() from outside the actor — see record.Attach's doc comment in
 	// actor.go for the full explanation. claudeSessionMu nests outside i.mu
 	// around the LastReviveOutcome write too, matching SetHistoryInfo/
 	// ClearConversationState/TryExtractConversationUUID's lock order.

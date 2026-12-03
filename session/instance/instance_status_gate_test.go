@@ -151,13 +151,17 @@ func TestGateStatus_should_MatchStatus_When_BuiltByEachConstructionPath(t *testi
 }
 
 // Status writes outside loadStatus would leave the mirror the I/O gates read behind. The check
-// is syntactic: it covers this package only, so a write to an *Instance's Status from another
+// is syntactic: it covers this package and internal/record only, so a write to an *Instance's Status from another
 // package is not caught.
 func TestStatusWrites_should_GoThroughLoadStatus(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
+	recordFiles, err := filepath.Glob("internal/record/*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, recordFiles, "the record sources must be visible to this scan (Bazel data), or it passes vacuously")
+	files = append(files, recordFiles...)
 	var writes []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {

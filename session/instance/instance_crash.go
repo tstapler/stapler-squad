@@ -104,7 +104,7 @@ func resumeFromCrashLocked(s *instanceState, _ context.Context) {
 		if err := i.Start(false); err != nil {
 			log.Error("crash resume: failed to start session", "session", i.Title, "err", err.Error())
 			i.send(func(s *instanceState) {
-				// Hold i.mu across the write and buildSnapshot — see runActor's doc
+				// Hold i.mu across the write and buildSnapshot — see record.Attach's doc
 				// comment in actor.go for why this must not be a bare unlocked write.
 				s.inst.mu().Lock()
 				s.inst.loadStatus(domain.Crashed)

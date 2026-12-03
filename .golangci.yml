@@ -560,7 +560,8 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/session/domain$
         # session/instance/internal/record is a session's private core (lock, snapshot, status mirror,
-        # started flag) next to its exported data block; it never imports session, session/instance or server.
+        # started flag), the actor mailbox and BuildSnapshot next to its exported data block; it imports only
+        # domain and fields, never session, session/instance, github or server.
         isolate_record:
           list-mode: strict
           files:
@@ -581,6 +582,17 @@ linters:
             - $gostd
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/pkg/classifier$
+        # session/workspacequery answers read-only VCS and path questions about a repository path it is
+        # handed; it never imports session, session/instance or server.
+        isolate_workspacequery:
+          list-mode: strict
+          files:
+            - "**/session/workspacequery/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session/vcs$
         # session/historyregistry resolves a program to its history adapter; stdlib only, below session/instance.
         isolate_historyregistry:
           list-mode: strict

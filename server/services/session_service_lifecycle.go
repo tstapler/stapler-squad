@@ -291,7 +291,7 @@ func (s *SessionService) DeleteSession(
 			// missing entirely): Registry.Register (called from
 			// CreateManagedInstance for every CreateSession) has no
 			// corresponding release anywhere on the delete path, so every
-			// deleted session otherwise leaked its runActor goroutine for the
+			// deleted session otherwise leaked its record actor goroutine for the
 			// life of the process. ForceRelease is a no-op if the registry
 			// has no entry for this ID (nil s.registry, or a session that
 			// predates registry wiring), and runs after cleanupPartialCreation
