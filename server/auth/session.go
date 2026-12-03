@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"time"
@@ -250,22 +251,53 @@ func (sm *SessionManager) StoreCeremonyForRP(kind ceremonyKind, data webauthn.Se
 // GetCeremony retrieves and removes the ceremony session data for the given key.
 // Returns false if not found or expired.
 func (sm *SessionManager) GetCeremony(key string) (webauthn.SessionData, bool) {
-	data, _, ok := sm.GetCeremonyForRP(key)
-	return data, ok
+	c, err := sm.takeCeremony(key, func(*ceremony) error { return nil })
+	if err != nil {
+		return webauthn.SessionData{}, false
+	}
+	return c.data, true
 }
 
-// GetCeremonyForRP is GetCeremony also returning the RP ID the ceremony began on.
-func (sm *SessionManager) GetCeremonyForRP(key string) (data webauthn.SessionData, rpID string, ok bool) {
+var (
+	errCeremonyNotFound     = errors.New("ceremony session not found or expired")
+	errCeremonyKindMismatch = errors.New("ceremony is not of the expected kind")
+)
+
+// TakeCeremony retrieves and removes the ceremony for key when it is of the given
+// kind and began on rpID. A ceremony of another kind or RP ID is left in place, so
+// a misdirected request cannot burn the legitimate client's ceremony.
+func (sm *SessionManager) TakeCeremony(key string, kind ceremonyKind, rpID string) (webauthn.SessionData, error) {
+	c, err := sm.takeCeremony(key, func(c *ceremony) error {
+		if c.kind != kind {
+			return errCeremonyKindMismatch
+		}
+		if c.rpID != rpID {
+			return errCeremonyRPMismatch
+		}
+		return nil
+	})
+	if err != nil {
+		return webauthn.SessionData{}, err
+	}
+	return c.data, nil
+}
+
+// takeCeremony removes and returns the live ceremony for key if accept allows it;
+// a refused ceremony stays stored.
+func (sm *SessionManager) takeCeremony(key string, accept func(*ceremony) error) (*ceremony, error) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
 	c, found := sm.ceremonies[key]
 	if !found || sm.now().After(c.expiresAt) {
 		delete(sm.ceremonies, key)
-		return webauthn.SessionData{}, "", false
+		return nil, errCeremonyNotFound
+	}
+	if err := accept(c); err != nil {
+		return nil, err
 	}
 	delete(sm.ceremonies, key)
-	return c.data, c.rpID, true
+	return c, nil
 }
 
 // CreateAuthSession issues a new authenticated session token with the default TTL.
@@ -361,12 +393,26 @@ func (sm *SessionManager) RevokeAllSessions() {
 }
 
 // RevokeSessionsForRP invalidates every session confined to the proxy origin
-// rpID, leaving every other origin's sessions alone.
+// rpID, leaving every other origin's sessions alone. An empty rpID does nothing:
+// the LAN class has its own, explicit RevokeLANSessions.
 func (sm *SessionManager) RevokeSessionsForRP(rpID string) {
+	if rpID == "" {
+		return
+	}
+	sm.revokeWhere(func(s *authSession) bool { return s.RPID == rpID })
+}
+
+// RevokeLANSessions invalidates every LAN-class session (no RP ID, including
+// legacy ones), leaving the sessions confined to a proxy origin alone.
+func (sm *SessionManager) RevokeLANSessions() {
+	sm.revokeWhere(func(s *authSession) bool { return s.RPID == "" })
+}
+
+func (sm *SessionManager) revokeWhere(match func(*authSession) bool) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	for tok, s := range sm.authSessions {
-		if s.RPID == rpID {
+		if match(s) {
 			delete(sm.authSessions, tok)
 		}
 	}

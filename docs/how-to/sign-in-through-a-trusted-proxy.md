@@ -107,7 +107,7 @@ Run these through the real proxy and record pass or fail for each. Never paste a
 
 Set `passkey_proxy_enabled` to false and restart. The proxy address stops accepting passkeys, `login_methods` goes back to `["local_code"]`, and the command keeps working. Stored passkeys stay in `passkeys.json` and work again if you turn the flag back on.
 
-If you also roll back to a binary from before this feature, be aware that it does not know the `rp_id` field. Any write it makes to `passkeys.json` (a new passkey, or a sign-in updating the last-used time) drops `rp_id` from every stored passkey. Proxy passkeys then look like LAN passkeys until you register them again on the proxy address.
+If you also roll back to a binary from before this feature, be aware that it does not know the `rp_id` field. Any write it makes to `passkeys.json` (a new passkey, or a sign-in updating the last-used time) drops `rp_id` from every stored passkey. Proxy passkeys then look like LAN passkeys until you register them again on the proxy address. Rolling back to a binary that ignores `rp_id` likewise turns proxy-stamped sessions into LAN-class sessions.
 
 ## `/auth/status` reference
 
@@ -121,7 +121,7 @@ If you also roll back to a binary from before this feature, be aware that it doe
 | `expires_at`, `expires_in_seconds` | absent | present (RFC 3339, whole seconds) | absent |
 | `login_methods` | `["local_code"]`, or `["local_code","passkey"]` with `passkey_proxy_enabled` on | same as anonymous | same as anonymous |
 | `local_token_header_hint` | home-relative path of the token header file | same | same |
-| `has_credentials` | with `passkey_proxy_enabled` on, a proxy host: whether a passkey exists for that exact host; otherwise whether any passkey exists | same | same |
+| `has_credentials` | with `passkey_proxy_enabled` on, a proxy host: whether a passkey exists for that exact host, and any other address (including `:8444`): whether a LAN passkey exists; otherwise whether any passkey exists | same | same |
 | `passkey_rp_id` | absent | the proxy host, only on a trusted proxy address with `passkey_proxy_enabled` on | absent |
 
 `local_token_header_hint` is returned to anonymous callers on purpose: the login page needs it to print the sign-in command. It is a path to the header file, never the token.

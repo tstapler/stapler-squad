@@ -134,7 +134,7 @@ func (h *Handler) webauthnForHost(r *http.Request) (*webauthn.WebAuthn, error) {
 		h.mu.RUnlock()
 		return wa, nil
 	}
-	if h.isTrustedProxyHost != nil && h.isTrustedProxyHost(hostname) {
+	if h.isTrustedProxyHost != nil && h.isTrustedProxyHost(key) {
 		h.mu.RUnlock()
 		return nil, fmt.Errorf("no proxy rpID registered for trusted host %s", hostname)
 	}
@@ -255,7 +255,11 @@ func requestHostname(r *http.Request) string {
 	return r.Host
 }
 
-func proxyLookupKey(r *http.Request) string { return strings.ToLower(requestHostname(r)) }
+// proxyLookupKey is the lower-case host name without port or trailing root dot,
+// so "proxy.example." and "proxy.example" are the same proxy host.
+func proxyLookupKey(r *http.Request) string {
+	return strings.TrimSuffix(strings.ToLower(requestHostname(r)), ".")
+}
 
 // registerRPIDLocked adds hostname to h.webauthn/h.rpIDs/h.origins. Callers
 // must already hold h.mu.Lock().
@@ -413,14 +417,10 @@ func (h *Handler) FinishRegistration(ceremonyKey string, r *http.Request, displa
 		return "", false, err
 	}
 
-	sessionData, beganOn, ok := h.session.GetCeremonyForRP(ceremonyKey)
-	if !ok {
-		return "", false, fmt.Errorf("ceremony session not found or expired")
-	}
-
 	rpID := h.servingRPID(r)
-	if beganOn != rpID {
-		return "", false, errCeremonyRPMismatch
+	sessionData, err := h.session.TakeCeremony(ceremonyKey, ceremonyRegister, rpID)
+	if err != nil {
+		return "", false, err
 	}
 	cred, err := wa.FinishRegistration(newLocalUserForRP(h.store, rpID), sessionData, r)
 	if err != nil {
@@ -484,12 +484,9 @@ func (h *Handler) FinishLogin(ceremonyKey string, r *http.Request) (string, erro
 	if err != nil {
 		return "", err
 	}
-	sessionData, beganOn, ok := h.session.GetCeremonyForRP(ceremonyKey)
-	if !ok {
-		return "", fmt.Errorf("ceremony session not found or expired")
-	}
-	if beganOn != h.servingRPID(r) {
-		return "", errCeremonyRPMismatch
+	sessionData, err := h.session.TakeCeremony(ceremonyKey, ceremonyLogin, h.servingRPID(r))
+	if err != nil {
+		return "", err
 	}
 
 	user := newLocalUser(h.store)

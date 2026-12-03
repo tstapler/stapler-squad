@@ -163,14 +163,18 @@ func (h *httpHandlers) status(w http.ResponseWriter, r *http.Request) {
 }
 
 // hasCredentials reports whether passkeys exist for the address r was served
-// on. Under the proxy gate that is the serving RP ID's credentials only, so a
-// proxy host does not advertise (or hide) passkeys registered elsewhere; every
-// other request sees the store as a whole, as before.
+// on. With the proxy gate configured that is the serving RP ID's credentials
+// only: a proxy host does not advertise (or hide) passkeys registered elsewhere,
+// and :8444 sees just the LAN ones, so a server holding only proxy passkeys still
+// bootstraps there. Without the gate the store is read as a whole, as before.
 func (h *httpHandlers) hasCredentials(r *http.Request) bool {
-	if h.wa != nil && h.proxyGateApplies(r) {
-		return h.store.HasCredentialsForRP(h.wa.servingRPID(r))
+	if !h.rpScoped() {
+		return h.store.HasCredentials()
 	}
-	return h.store.HasCredentials()
+	if h.isRemote(r) {
+		return h.store.HasCredentialsForRP("")
+	}
+	return h.store.HasCredentialsForRP(h.wa.servingRPID(r))
 }
 
 // loginMethods lists what is mounted on the shared mux, not per listener.
@@ -468,7 +472,7 @@ func (h *httpHandlers) beginLogin(w http.ResponseWriter, r *http.Request) {
 	if h.refuseProxyCeremonyOnRemote(w, r) {
 		return
 	}
-	if !h.store.HasCredentials() {
+	if !h.hasCredentials(r) {
 		http.Error(w, "no passkeys registered", http.StatusPreconditionFailed)
 		return
 	}
@@ -607,20 +611,32 @@ func (h *httpHandlers) isRemote(r *http.Request) bool {
 }
 
 // liveSession returns the first presented session token that is live and may be
-// used on r's listener. A session confined to a proxy origin (RPID set) is not
-// usable on the remote listener: it was minted under the proxy origin's limits
-// and must not carry them over to :8444's invite, revoke and registration.
+// used on r. A session confined to a proxy origin (RPID set) is not usable on the
+// remote listener, and under the proxy gate only at the address it was minted for.
+// LAN-class sessions (no RPID) stay usable everywhere.
 func (h *httpHandlers) liveSession(r *http.Request) (string, bool) {
-	remote := h.isRemote(r)
 	usable := func(t string) bool {
 		info, live := h.sessions.SessionInfo(t)
-		return live && (info.RPID == "" || !remote)
+		return live && h.sessionMayServe(info.RPID, r)
 	}
 	token, err := getAuthToken(r, usable)
 	if err != nil || !usable(token) {
 		return "", false
 	}
 	return token, true
+}
+
+// sessionMayServe reports whether a session stamped sessionRP may act on r.
+func (h *httpHandlers) sessionMayServe(sessionRP string, r *http.Request) bool {
+	switch {
+	case sessionRP == "":
+		return true
+	case h.isRemote(r):
+		return false
+	case h.rpScoped() && h.proxyGateApplies(r):
+		return sessionRP == h.wa.servingRPID(r)
+	}
+	return true
 }
 
 // maxPresentedSessionTokens caps the distinct cs_auth values tried per request; the rest are
@@ -838,7 +854,8 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := h.removeCredential(r, credID); err != nil {
+	removedRP, err := h.removeCredential(r, credID)
+	if err != nil {
 		if strings.Contains(err.Error(), "not found") {
 			http.Error(w, "credential not found", http.StatusNotFound)
 			return
@@ -848,7 +865,7 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	lastCredential := h.revokeSessionsIfLastCredential(r)
+	lastCredential := h.revokeSessionsIfLastCredential(removedRP)
 
 	jsonResponse(w, map[string]interface{}{
 		"ok":              true,
@@ -856,42 +873,55 @@ func (h *httpHandlers) revokeCredential(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+// rpScoped reports whether credentials and sessions are tracked per RP ID: the
+// proxy gate is configured, on every listener. Flag off, the store is one pool.
+func (h *httpHandlers) rpScoped() bool {
+	return h.sessionOnlyOnProxy && h.wa != nil
+}
+
 // revokeSessionsIfLastCredential ends the sessions that depended on the
-// credential just removed and reports whether none remain. Under the proxy gate
-// on a proxy RP ID it is scoped to that RP ID's credentials and sessions, so
-// removing the last proxy passkey leaves LAN sessions alone; every other request
-// keeps the store-wide rule.
-func (h *httpHandlers) revokeSessionsIfLastCredential(r *http.Request) bool {
-	if h.wa != nil && h.proxyGateApplies(r) {
-		if rpID := h.wa.servingRPID(r); rpID != "" {
-			if h.store.HasCredentialsForRP(rpID) {
-				return false
-			}
-			h.sessions.RevokeSessionsForRP(rpID)
-			log.Info("auth: last proxy credential revoked — that address's sessions invalidated", "rp_id", rpID)
-			return true
+// credential just removed (registered under removedRP) and reports whether none
+// remain for that RP ID. With the proxy gate configured the scope is that RP ID,
+// whatever listener served the request, so removing the last LAN passkey on :8444
+// still ends the LAN sessions and removing the last proxy passkey leaves them
+// alone; without it the store-wide rule applies.
+func (h *httpHandlers) revokeSessionsIfLastCredential(removedRP string) bool {
+	if !h.rpScoped() {
+		if h.store.HasCredentials() {
+			return false
 		}
+		h.sessions.RevokeAllSessions()
+		log.Info("auth: last credential revoked — all sessions invalidated")
+		return true
 	}
-	if h.store.HasCredentials() {
+	if h.store.HasCredentialsForRP(removedRP) {
 		return false
 	}
-	h.sessions.RevokeAllSessions()
-	log.Info("auth: last credential revoked — all sessions invalidated")
+	if removedRP == "" {
+		h.sessions.RevokeLANSessions()
+	} else {
+		h.sessions.RevokeSessionsForRP(removedRP)
+	}
+	if !h.store.HasCredentials() {
+		h.sessions.RevokeAllSessions()
+	}
+	log.Info("auth: last credential of an address revoked — its sessions invalidated", "rp_id", removedRP)
 	return true
 }
 
-// removeCredential deletes credID. Where the proxy gate applies it may only
-// delete credentials of the RP ID serving r, so a session on one origin cannot
-// remove another origin's passkeys (legacy and LAN ones have no RP ID).
-func (h *httpHandlers) removeCredential(r *http.Request, credID []byte) error {
+// removeCredential deletes credID and returns the RP ID it was registered under.
+// Where the proxy gate applies it may only delete credentials of the RP ID
+// serving r, so a session on one origin cannot remove another origin's passkeys
+// (legacy and LAN ones have no RP ID).
+func (h *httpHandlers) removeCredential(r *http.Request, credID []byte) (string, error) {
 	if !h.proxyGateApplies(r) {
-		return h.store.RemoveCredential(credID)
+		return h.store.RemoveCredentialReportingRP(credID)
 	}
 	rpID := ""
 	if h.wa != nil {
 		rpID = h.wa.servingRPID(r)
 	}
-	return h.store.RemoveCredentialForRP(credID, rpID)
+	return rpID, h.store.RemoveCredentialForRP(credID, rpID)
 }
 
 func jsonResponse(w http.ResponseWriter, v interface{}) {
