@@ -71,6 +71,25 @@ func TestSessionStartedPublisher_should_PublishNothing_When_TransitionFailedOrAr
 	require.Zero(t, drainEvents(ch))
 }
 
+var _ domain.HibernateListener = (*sessionExitedPublisher)(nil)
+
+// Hibernation fires no exit, so the status push comes from OnHibernated.
+func TestSessionExitedPublisher_should_PublishStatus_When_Hibernated(t *testing.T) {
+	t.Parallel()
+	svc := newPublisherServiceWithBus(t)
+	inst := newStartedInstanceWithStatus(t, domain.Hibernated)
+	ch, _ := svc.GetEventBus().Subscribe(context.Background())
+
+	(&sessionExitedPublisher{svc: svc, inst: inst}).OnHibernated()
+
+	select {
+	case ev := <-ch:
+		require.Equal(t, events.EventSessionUpdated, ev.Type)
+	case <-time.After(10 * time.Second):
+		t.Fatal("no session-updated event published for hibernation")
+	}
+}
+
 func TestSessionStartedPublisher_should_PublishViaLifecycleListener_When_InstanceStarts(t *testing.T) {
 	t.Parallel()
 	svc := newPublisherServiceWithBus(t)
