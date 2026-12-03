@@ -15,10 +15,10 @@ Open **Workflows** and press **New Workflow**.
 |---|---|
 | Slug | What you type after `@` in the omnibar. Lowercase letters, digits and hyphens |
 | Name, Description | Shown in the list |
-| Command / Prompt | The first prompt. Type `/` to complete slash commands |
-| Target Directory | Where the session runs. The directory must already exist |
+| Command / Prompt | The first prompt. Type `/` at the start of a word to complete slash commands |
+| Target Directory | Where the session runs: an absolute path to an existing directory. `~` is not expanded |
 | Input Template | Optional extra text appended to the prompt |
-| Model, Program | Optional. Both suggest values as you type |
+| Model, Program | Optional. Both suggest values as you type. The form does not suggest command-line flags; for those, use **Settings > General > Program Configurations** |
 | Cron Expression, Enable scheduled runs | Run on a schedule |
 | Keep Sessions, Archive After Hours | Tidy up the sessions the workflow creates |
 
@@ -26,15 +26,15 @@ Write `{{input}}` where the text you supply at run time should go.
 
 ## Run it
 
-- On the **Workflows** page, press **Run**. If the prompt contains `{{input}}`, a dialog asks for it and lets you [attach images](/stapler-squad/help/attach-images-to-workflow-runs/).
+- On the **Workflows** page, press **Run**. If the prompt or the Input Template contains `{{input}}`, a dialog asks for it and lets you [attach images](/stapler-squad/help/attach-images-to-workflow-runs/).
 - In the omnibar, type `@slug your input` and press **Enter**.
 
 ## Schedule it
 
-Enter a five-field cron expression and tick **Enable scheduled runs**. Times are in the server's local time zone.
+Tick **Enable scheduled runs**, then set the schedule with **Simple** (for example daily at 03:00) or **Advanced** (a five-field cron expression). Times are in the server's local time zone.
 
 - **Do not use `{{input}}` in a scheduled workflow.** A scheduled run has no input, so the placeholder reaches the agent as literal text.
-- **A workflow cannot turn on auto-approval.** The workflow form has no such setting and the scheduler never sets it. Permission requests go through your approval rules, and anything the rules do not decide waits for you in the Review Queue. Your global or directory session defaults still apply to workflow sessions, so check that they do not turn on auto-accept.
+- **Check what can skip permission prompts.** The workflow form has no auto-approval setting, but the program you choose and your global or directory session defaults can still skip prompts. Otherwise permission requests go through your approval rules, and anything the rules do not decide waits for you in the Review Queue.
 - A run missed while the server was stopped is logged and not replayed.
 - A run can be refused when the concurrent work limit or the per-workflow rate limit is reached.
 
@@ -45,7 +45,7 @@ Research a topic and write it into a folder of linked notes. Create the folder f
 | Field | Value |
 |---|---|
 | Slug | `topic-synthesis` |
-| Target Directory | `~/wiki` |
+| Target Directory | `/home/you/wiki` (use your own absolute path) |
 
 Command / Prompt:
 
@@ -72,8 +72,8 @@ Reclaim disk space from finished git worktrees every night.
 | Field | Value |
 |---|---|
 | Slug | `nightly-worktree-cleanup` |
-| Target Directory | your repository, for example `~/code/my-project` |
-| Cron Expression | `0 3 * * *` (03:00 every day) |
+| Target Directory | your repository, for example `/home/you/code/my-project` |
+| Cron Expression | **Simple**: daily at 03:00 (in **Advanced**: `0 3 * * *`) |
 | Enable scheduled runs | on |
 | Keep Sessions | `7` |
 

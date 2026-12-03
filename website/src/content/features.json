@@ -21,7 +21,7 @@
 	},
 	{
 		"heading": "Browser Element Inspector",
-		"description": "Click an element in an agent's live browser view to inspect it. Off by default: needs the browser-passthrough flag, Chrome, Xvfb, x11vnc and xdotool.",
+		"description": "Click an element in an agent's live browser view to inspect it. Linux only, and off by default: needs the browser-passthrough flag, Chrome, Xvfb, x11vnc and xdotool.",
 		"category": "Visibility",
 		"screenshot": "/shots/browser-inspector.webp",
 		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent once browser passthrough is enabled"
@@ -150,7 +150,7 @@
 	},
 	{
 		"heading": "History Search",
-		"description": "Search your past Claude conversations by title or full text, and narrow the list by date.",
+		"description": "Search your past Claude conversations by title or full text. Date, model and branch filters narrow the metadata list only; the branch shown is the project directory's current branch.",
 		"category": "History & Debugging",
 		"screenshot": "/shots/history-search.webp",
 		"alt": "The history browser listing past Claude conversations with the details of one entry open",

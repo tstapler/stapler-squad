@@ -88,7 +88,7 @@ export const scene: Scene = {
     await closeOmnibar(page);
 
     await showSchedule(page);
-    await caption(page, 'This one runs every day at 03:00, with no auto-approve');
+    await caption(page, 'This one is scheduled to run every day at 03:00');
     await page.getByRole('button', { name: /^cancel$/i }).click();
 
     await agentAnswered(page, id, ANSWER);

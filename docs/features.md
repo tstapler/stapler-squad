@@ -18,7 +18,7 @@ Full xterm.js terminal per session with real-time output streaming. Attach and r
 
 ## Browser Element Inspector
 
-Click an element in an agent's live browser view to inspect it. Off by default: needs the `browser-passthrough` flag, Chrome, Xvfb, x11vnc and xdotool.
+Click an element in an agent's live browser view to inspect it. Linux only, and off by default: needs the `browser-passthrough` flag, Chrome, Xvfb, x11vnc and xdotool.
 
 In the **Browser** tab, click **Inspect**, then click any element. Stapler Squad queries Chrome over CDP and shows the element's cropped screenshot, `outerHTML` (truncated to 8 KB) and key computed CSS (display, position, width, height, color, background-color, font-size, font-family, border, margin, padding). **Send to Agent** types a `[Browser Inspector] Element at (x, y): HTML: … CSS: …` block into the session's terminal input without pressing Enter, so you can add a note before submitting. The screenshot stays in the panel; only text is sent.
 
@@ -133,7 +133,7 @@ See how approval requests were decided over time: auto-allow and manual-review r
 
 ## History Search
 
-Search your past Claude conversations by title or full text, and narrow the list by date.
+Search your past Claude conversations by title or full text. Date, model and branch filters narrow the metadata list only; the branch shown is the project directory's current branch.
 
 ---
 
@@ -145,7 +145,7 @@ Open a past conversation, read its recent messages, and resume it in a new sessi
 
 ## Logs Viewer
 
-Live-tail the Stapler Squad application logs in the browser, with a time range picker, level filters, search, a patterns view and export.
+Live-tail the Stapler Squad application logs in the browser, with a time range picker, level filters, search, a patterns view and export. A paused view does not move: new lines that match your filters are counted and load when you resume.
 
 ---
 

@@ -34,10 +34,10 @@ tour:
       alt: The omnibar resolving the topic-synthesis workflow and showing the topic as its argument.
       caption: Marker 1 shows the resolved workflow and the argument it will receive.
       narration: The omnibar recognises the workflow name and treats the rest of the line as its input.
-    - text: Edit Nightly Worktree Disk Cleanup to see its schedule. Its prompt removes only clean worktrees whose pull request is merged or closed, and asks for a summary of the rest.
+    - text: Edit Nightly Worktree Disk Cleanup to see its schedule. Its prompt removes only clean worktrees whose pull request is merged or closed, and asks for what was removed, what was kept and why, and the space freed.
       shot: reusable-workflows-5
       alt: The edit form of the nightly cleanup workflow, scheduled daily at 03:00 with scheduled runs enabled and seven sessions kept.
       caption: Marker 1 shows the daily schedule at 03:00, in the server's time zone.
       narration: The workflow runs daily at three in the morning and keeps its seven most recent sessions.
-      why: A scheduled run never turns on auto-approval. The workflow form has no such setting; your global or directory session defaults still apply.
+      why: The workflow form has no auto-approval setting, but the chosen program and your session defaults can still skip permission prompts, so check them before scheduling.
 ---

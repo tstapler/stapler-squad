@@ -33,7 +33,7 @@ Short guided walkthroughs, each a brief clip with every step written out:
 - **Approval analytics** — see how requests were decided over time and which rules fire most
 
 **History & Debugging**
-- **History search** — search past Claude conversations by text, date, model and branch
+- **History search** — search past Claude conversations by title or full text; date, model and branch filters apply to the metadata list only (branch is the project directory's current branch)
 - **Logs viewer** — live-tail application logs with time range, level filters and export
 - **Config viewer** — view and edit your Claude configuration files (`~/.claude`) from the UI
 

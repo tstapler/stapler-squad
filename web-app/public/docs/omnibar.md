@@ -21,7 +21,7 @@ As you type, the omnibar detects the type of input. A GitHub URL, path or alias 
 | GitHub shorthand | `acme/api` or `acme/api:fix-login` |
 | Local path | `~/code/api`, `/srv/api`, `./api` |
 | Path with branch | `~/code/api@fix-login` (the separator is `@`) |
-| New session shortcut | `new/api` |
+| New session shortcut (session name and branch `api`; no repository search) | `new/api` |
 | Session type command | `/worktree`, `/dir`, `/existing`, `/oneoff`, `/project` |
 | Launcher preset | `preset:<id>` (from `launcher-presets.json`) |
 | Fan-out | `fanout 3: add retry logic` |
@@ -29,6 +29,8 @@ As you type, the omnibar detects the type of input. A GitHub URL, path or alias 
 | App command | `>theme dark`, `>go history`, `>shell ~/code/api` |
 
 Anything else searches your sessions.
+
+A branch in a path, URL or shorthand is replaced by the session name unless you untick **Use session name as branch name**.
 
 ## Aliases and Workflows
 
@@ -39,12 +41,12 @@ Type `@` to list saved aliases and workflows.
 
 ## Completion
 
-As you type, the omnibar completes directories, aliases and workflows, and slash commands in the **First Prompt** field. To reuse a worktree, pick **Existing branch** and choose from the list. You select the agent program under **Advanced Options**.
+As you type, the omnibar completes directories, aliases and workflows, and slash commands in the **First Prompt** field (type `/` at the start of a word). Project commands are offered only when the repository comes from an alias or a picked result, not from a typed path. To reuse a worktree, pick **Existing branch** and choose from the list. You select the agent program under **Advanced Options**.
 
 ## Keyboard Navigation
 
-- **↑ / ↓**: move between suggestions
+- **↑ / ↓**: move between suggestions; in the `@` list, through aliases and then workflows
 - **Tab**: accept a suggestion; in the creation form with no list open, switch to the next session type
-- **Enter**: choose the highlighted result, or submit a complete form
+- **Enter**: accept the highlighted or top suggestion in an `@` or slash command list (press it again to submit after typing a whole command); otherwise choose the highlighted result, or submit a complete form
 - **⌘↵** / **Ctrl+Enter**: submit the creation form
-- **Escape**: close the list, then return to search, then close the omnibar
+- **Escape**: close the list, then return to search, then close the omnibar. In the `@` list, `@par` goes back to `@`, then the input clears, then the omnibar closes
