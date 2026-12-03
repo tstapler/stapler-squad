@@ -532,6 +532,7 @@ go_test(
         "//session/workflowengine:go_sources",
         "//session/workspace:go_sources",
         "//session/workspacepeers:go_sources",
+        "//session/workspacequery:go_sources",
         "//session/writelease:go_sources",
         "//session/wtconsistency:go_sources",
         "//tools/bzl/scandata:module_go_sources",
