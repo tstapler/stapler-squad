@@ -669,7 +669,7 @@ func (s *Scanner) scanRepo(ctx context.Context, repoPath string, force bool) []S
 		s.listFailed.Store(repoPath, struct{}{})
 		return nil
 	}
-	s.listFailed.Delete(repoPath)
+	s.clearListFailure(repoPath)
 	if len(worktrees) == 0 {
 		return nil
 	}

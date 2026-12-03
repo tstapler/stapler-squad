@@ -372,6 +372,25 @@ func TestScanner_AddRepo_should_AnswerAtOnce_When_RestoredCacheIsFresh(t *testin
 	assert.Zero(t, reader.hasUncommittedCalls, "the restored cache should still serve the scan")
 }
 
+// A repo that lists again after failing has no results stored until it publishes, so the snapshot
+// must not turn final (and failure-free) in between.
+func TestSnapshotCompletion_should_Wait_When_AFailedRepoListsAgainButHasNotPublished(t *testing.T) {
+	t.Parallel()
+	s := NewScannerWithReader(nil, nil, &fakeVCSReaderForCacheTest{})
+	s.repoSet.Store("/repo-v", true)
+	s.listFailed.Store("/repo-v", struct{}{})
+	s.publishResults("/repo-v", nil)
+
+	results := s.scanRepo(context.Background(), "/repo-v", false)
+	_, _, final := s.SnapshotCompletion()
+	assert.False(t, final)
+
+	s.publishResults("/repo-v", results)
+	_, failed, final := s.SnapshotCompletion()
+	assert.True(t, final)
+	assert.Empty(t, failed)
+}
+
 // TestScanner_persistCacheToDisk_should_roundTrip_When_ScanCompletes verifies a live
 // worktreeCache entry is snapshotted to the state store and comes back out via
 // LoadScanCache with the same result and scan time. Uses a real temp dir as the

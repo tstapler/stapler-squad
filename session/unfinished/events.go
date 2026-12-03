@@ -40,6 +40,14 @@ func (s *Scanner) markAnswered(repoPath string) {
 	}
 }
 
+// clearListFailure makes a repo that lists again unanswered until its results are published.
+func (s *Scanner) clearListFailure(repoPath string) {
+	if _, failed := s.listFailed.Load(repoPath); failed {
+		s.answered.Delete(repoPath) // before the failure: SnapshotCompletion reads them in the other order
+		s.listFailed.Delete(repoPath)
+	}
+}
+
 // SnapshotCompletion reports whether GetAllResults is an answer rather than a pending one: every
 // tracked repo has published, or none is tracked. completedAt is zero when nothing has been scanned;
 // failedRepos lists, sorted, the repos whose worktrees could not be listed.
@@ -47,9 +55,10 @@ func (s *Scanner) SnapshotCompletion() (completedAt time.Time, failedRepos []str
 	final = true
 	s.repoSet.Range(func(key, _ any) bool {
 		repoPath, _ := key.(string)
+		_, failed := s.listFailed.Load(repoPath)
 		if _, ok := s.answered.Load(repoPath); !ok {
 			final = false
-		} else if _, failed := s.listFailed.Load(repoPath); failed {
+		} else if failed {
 			failedRepos = append(failedRepos, repoPath)
 		}
 		return final
