@@ -2303,16 +2303,8 @@ func publishForkPressureNotification(publish func(*events.Event), e2e bool, even
 	}
 }
 
-// buildForkPressureNotification builds the event and body text for a fork-pressure
-// alert, including the clear signal (level == tmux.ForkPressureOK) that
-// checkPressure now emits once an episode ends. Extracted from
-// RegisterForkPressureAlert's closure so it's unit-testable without spinning up
-// the whole server. Always urgent-but-not-important: fork pressure (dead
-// sessions flooding the poller with fork() calls) is transient self-monitoring
-// telemetry that resolves on its own once ForceReconcile marks the dead
-// sessions Stopped, cutting spawn rate — not a real, lasting outcome problem
-// (see the classification table in the notification push-gate redesign PR), so
-// it must never push regardless of warning/critical/cleared level.
+// buildForkPressureNotification builds the event and body for a fork-pressure alert or its clear. It is always
+// urgent-but-not-important, so it never pushes: the pressure resolves once ForceReconcile stops dead sessions.
 //
 // NotificationType is intentionally held constant (WARNING) across every level,
 // including the clear -- not swapped to ERROR at Critical as before -- so the
