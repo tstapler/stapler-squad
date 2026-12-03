@@ -145,8 +145,115 @@ func TestEpicDoneGate_should_FailClosed_When_PlanUnvalidatedOrChildUncovered(t *
 	require.NoError(t, err)
 	require.True(t, ok)
 
-	f.child(t, "added later", epicplan.SubtypeSlice, nil, contract.ID)
-	require.ErrorIs(t, gate(), backlogdto.ErrIntegrationCheckPending, "a child the check never covered holds the epic")
+	late := f.child(t, "added later", epicplan.SubtypeSlice, nil, contract.ID)
+	_, err = f.svc.storage.DebugForce(ctx, late.ID, domain.BacklogStatusDone, instance.TriggeredByUser)
+	require.NoError(t, err)
+	require.ErrorContains(t, gate(), "was added after the integration check", "a finished child the check never covered holds the epic")
+}
+
+func TestEpicClose_should_WaitForTheOwnersApproval(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ctx := context.Background()
+	contract, tracer, slice := f.validPlan(t)
+	out, err := f.svc.CompleteEpicPlanning(ctx, f.epic.ID)
+	require.NoError(t, err)
+	require.NoError(t, f.svc.epicFlow.Promote(ctx, out.IntegrationChildID))
+	for _, id := range []string{contract.ID, tracer.ID, slice.ID, out.IntegrationChildID} {
+		_, err := f.svc.storage.DebugForce(ctx, id, domain.BacklogStatusDone, instance.TriggeredByUser)
+		require.NoError(t, err)
+	}
+	// Already in review, so no start guard stands between an unapproved plan and done.
+	_, err = f.svc.storage.DebugForce(ctx, f.epic.ID, domain.BacklogStatusReview, instance.TriggeredByUser)
+	require.NoError(t, err)
+	approve := func(v bool) {
+		_, err := f.svc.storage.UpdateBacklogItem(ctx, f.epic.ID, backlogdto.BacklogItemUpdate{PlanApproved: &v}, nil)
+		require.NoError(t, err)
+	}
+
+	approve(false)
+	f.svc.epicFlow.Close(ctx, f.epic.ID)
+	require.Equal(t, "review", f.status(t, f.epic.ID), "an unapproved plan never closes the epic")
+
+	approve(true)
+	f.svc.epicFlow.Close(ctx, f.epic.ID)
+	assert.Equal(t, "done", f.status(t, f.epic.ID))
+}
+
+func TestDequeue_should_HoldChild_When_ApprovedPlanVersionIsNotValidated(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ctx := context.Background()
+	child := f.child(t, "contract", epicplan.SubtypeContract, []string{"api"})
+	require.NoError(t, f.svc.storage.Repo.InvalidateEpicPlan(ctx, f.epic.ID))
+	approved := true
+	_, err := f.svc.storage.UpdateBacklogItem(ctx, f.epic.ID, backlogdto.BacklogItemUpdate{PlanApproved: &approved}, nil)
+	require.NoError(t, err)
+
+	require.NoError(t, f.svc.DequeueNextQueuedItems(ctx))
+
+	assert.Equal(t, "ready", f.status(t, child.ID))
+	assert.Empty(t, f.creator.calls)
+	assert.Contains(t, f.stuckReasons(t, child.ID), sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION)
+}
+
+func (f *epicDecompFixture) epicSpawnLockHeld() bool {
+	mu, ok := f.svc.epicSpawnLocks.Load(f.epic.ID)
+	if !ok {
+		return false
+	}
+	lock := mu.(*sync.Mutex)
+	if !lock.TryLock() {
+		return true
+	}
+	lock.Unlock()
+	return false
+}
+
+// spawnLockProbe records, at each work-session creation, whether the epic's spawn lock was held.
+type spawnLockProbe struct {
+	*mockSessionCreator
+	held  func() bool
+	seen  []bool
+	probe sync.Mutex
+}
+
+func (p *spawnLockProbe) record() {
+	p.probe.Lock()
+	defer p.probe.Unlock()
+	p.seen = append(p.seen, p.held())
+}
+
+func (p *spawnLockProbe) CreateDirectorySession(ctx context.Context, path string, opts domain.SessionSpawnOptions) (*instance.Instance, error) {
+	p.record()
+	return p.mockSessionCreator.CreateDirectorySession(ctx, path, opts)
+}
+
+func (p *spawnLockProbe) CreateWorktreeSession(ctx context.Context, repoPath, worktreePath string, opts domain.SessionSpawnOptions) (*instance.Instance, error) {
+	p.record()
+	return p.mockSessionCreator.CreateWorktreeSession(ctx, repoPath, worktreePath, opts)
+}
+
+func TestEpicSpawn_should_HoldTheEpicSpawnLock_From_CheckToSessionCreation(t *testing.T) {
+	t.Parallel()
+	for name, start := range map[string]func(f *epicDecompFixture, id string) error{
+		"manual spawn": func(f *epicDecompFixture, id string) error { return f.spawn(id) },
+		"dequeue": func(f *epicDecompFixture, _ string) error {
+			return f.svc.DequeueNextQueuedItems(context.Background())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newEpicDecompFixture(t)
+			child := f.child(t, "contract", epicplan.SubtypeContract, []string{"api"})
+			probe := &spawnLockProbe{mockSessionCreator: f.creator, held: f.epicSpawnLockHeld}
+			f.svc.sessionCreator = probe
+
+			require.NoError(t, start(f, child.ID))
+
+			assert.Equal(t, []bool{true}, probe.seen)
+		})
+	}
 }
 
 func TestAfterEpicPlannerRan_should_Finalize_When_CallersDeadlineHasPassed(t *testing.T) {

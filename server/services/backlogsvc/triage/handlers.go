@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/scrollback"
@@ -316,6 +317,9 @@ func (h *TriageHandlers) callTriageCompleteHook(itemID string) {
 // NOT routed through PipelineEngine — "refine the existing plan" is mode-independent
 // (research/architecture.md §3).
 func (h *TriageHandlers) triagePromptFor(item *backlogdto.BacklogItemData, artifactAbsPath string) string {
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return pipeline.BuildEpicPlannerPrompt(item) + h.epicPromptSuffix(item)
+	}
 	engine := h.pipelineEngine()
 	if engine == nil {
 		return pipeline.BuildHeadlessTriagePrompt(item, artifactAbsPath) + h.epicPromptSuffix(item)

@@ -7,6 +7,10 @@
 
 Implement epic item decomposition in four sequential phases. Each phase is independently shippable behind a feature flag (`epic_items_enabled`). Phases 1-2 are prerequisite schema + planner; phases 3-4 add the smart dispatch and re-plan loop.
 
+## Rollout
+
+`epic_items_enabled` is off by default. Keep it off until the owner enables it.
+
 ---
 
 ## Phase 1 — Schema and proto
@@ -40,6 +44,8 @@ Run `make registry-generate` and commit changed feature JSON.
 ---
 
 ## Phase 2 — Planner pipeline stage
+
+As built, 2.1 and 2.2 differ: there is no seeded pipeline mode. Triage of an `item_type=epic` item uses the planner prompt in code (`pipeline.BuildEpicPlannerPrompt`).
 
 ### 2.1 Epic planner pipeline mode
 New function `EnsureEpicPlannerPipelineMode` in `session/pipelinemode/pipeline_mode_seed.go`.

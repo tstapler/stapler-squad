@@ -137,25 +137,16 @@ func (h *epicE2E) epicID() string {
 
 // openSessionCtx is the MCP context of the item's open session of role, with a verified identity.
 func (h *epicE2E) openSessionCtx(itemID, role string) (context.Context, error) {
-	var found string
-	for i := 0; i < 500 && found == ""; i++ {
-		sessions, err := h.svc.storage.ListItemSessions(context.Background(), itemID)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range sessions {
-			if s.Role == role && s.EndedAt == nil {
-				found = s.SessionUUID
-			}
-		}
-		if found == "" {
-			time.Sleep(e2eTick)
+	sessions, err := h.svc.storage.ListItemSessions(context.Background(), itemID)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range sessions {
+		if s.Role == role && s.EndedAt == nil {
+			return mcpkit.WithVerifiedSessionUUID(mcpkit.WithSessionUUID(context.Background(), s.SessionUUID), s.SessionUUID), nil
 		}
 	}
-	if found == "" {
-		return nil, errors.New("no open " + role + " session on " + itemID)
-	}
-	return mcpkit.WithVerifiedSessionUUID(mcpkit.WithSessionUUID(context.Background(), found), found), nil
+	return nil, errors.New("no open " + role + " session on " + itemID)
 }
 
 func (h *epicE2E) tool(ctx context.Context, name string, args map[string]any) string {
@@ -438,8 +429,12 @@ func TestEpicE2E_should_ReplanOnceForAmbiguity_And_RetryAFailedReplan(t *testing
 	}
 	h.plannedAndApproved()
 	contract, slice := h.child("contract").ID, h.child("slice").ID
-	worker, err := h.openSessionCtx(contract, instance.SessionRoleWork)
-	require.NoError(t, err)
+	var worker context.Context
+	require.Eventually(t, func() bool {
+		ctx, err := h.openSessionCtx(contract, instance.SessionRoleWork)
+		worker = ctx
+		return err == nil
+	}, e2eWait, e2eTick, "the dispatched child has a work session")
 	ask := func(text string, ambiguous bool) {
 		out := h.tool(worker, "create_guidance_request", map[string]any{
 			"scope": "backlog-item", "item_id": contract, "question_type": "short-answer",

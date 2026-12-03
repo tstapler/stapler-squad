@@ -114,33 +114,60 @@ func (h *backlogHandlers) storeCreatedItem(ctx context.Context, data backlogdto.
 	return created, true, nil
 }
 
-// requireEpicPlannerIfEpic guards finalizing a plan; a non-epic parent keeps the older behavior.
-func (h *backlogHandlers) requireEpicPlannerIfEpic(ctx context.Context, itemID string) *mcpgo.CallToolResult {
+// loadForEpicGuard loads the item a guard judges. Both results are nil for a missing item, which
+// the guarded call reports itself.
+func (h *backlogHandlers) loadForEpicGuard(ctx context.Context, itemID string) (*backlogdto.BacklogItemData, *mcpgo.CallToolResult) {
 	item, err := h.storage.GetBacklogItem(ctx, itemID)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
-		return nil // the service reports a missing item
+		return nil, nil
 	case err != nil:
-		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item %s: %v", itemID, err), "Retry the call.")
-	case item.ItemType != epicplan.ItemTypeEpic:
-		return nil
+		return nil, mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item %s: %v", itemID, err), "Retry the call.")
+	}
+	return item, nil
+}
+
+// requireEpicPlannerIfEpic guards finalizing a plan; a non-epic parent keeps the older behavior.
+func (h *backlogHandlers) requireEpicPlannerIfEpic(ctx context.Context, itemID string) *mcpgo.CallToolResult {
+	item, errRes := h.loadForEpicGuard(ctx, itemID)
+	if item == nil || item.ItemType != epicplan.ItemTypeEpic {
+		return errRes
 	}
 	return h.requireEpicPlanner(ctx, itemID)
 }
 
-// refuseUnblocking stops an agent from removing an edge that orders an epic's work: any edge into
-// an integration check, and, for anyone but the planner, any edge into an epic child.
-func (h *backlogHandlers) refuseUnblocking(ctx context.Context, blockedID string) *mcpgo.CallToolResult {
-	item, err := h.storage.GetBacklogItem(ctx, blockedID)
-	switch {
-	case errors.Is(err, domain.ErrNotFound):
-		return nil // the service reports a missing item
-	case err != nil:
-		return mcpkit.ErrResult(mcpkit.ErrInternalError, fmt.Sprintf("load item %s: %v", blockedID, err), "Retry the call.")
-	case item.IsIntegrationChild:
-		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "an agent cannot unblock an integration check", "The owner can remove the dependency in the web UI.")
-	case item.ParentID != "":
-		return h.requireEpicPlanner(ctx, item.ParentID)
+// refuseOnEpic returns refusal when itemID is an epic.
+func (h *backlogHandlers) refuseOnEpic(ctx context.Context, itemID string, refusal *mcpgo.CallToolResult) *mcpgo.CallToolResult {
+	item, errRes := h.loadForEpicGuard(ctx, itemID)
+	if item == nil || item.ItemType != epicplan.ItemTypeEpic {
+		return errRes
+	}
+	return refusal
+}
+
+// checkEpicHoldBeforeStart applies an epic child's holds before a tool starts it.
+func (h *backlogHandlers) checkEpicHoldBeforeStart(ctx context.Context, item *backlogdto.BacklogItemData) *mcpgo.CallToolResult {
+	if item.ParentID == "" {
+		return nil
+	}
+	if h.backlogSvc == nil {
+		return mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, "")
+	}
+	if err := h.backlogSvc.CheckEpicChildMayStart(ctx, item); err != nil {
+		return mcpkit.ErrResult(mcpkit.ErrFailedPrecondition, err.Error(), "Wait for the epic to allow it.")
 	}
 	return nil
+}
+
+// refuseUnblocking stops an agent from removing an edge that orders an epic's work: any edge into
+// an epic's integration check, and, for anyone but the planner, any edge into an epic child.
+func (h *backlogHandlers) refuseUnblocking(ctx context.Context, blockedID string) *mcpgo.CallToolResult {
+	item, errRes := h.loadForEpicGuard(ctx, blockedID)
+	switch {
+	case item == nil || item.ParentID == "":
+		return errRes
+	case item.IsIntegrationChild:
+		return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "an agent cannot unblock an integration check", "The owner can remove the dependency in the web UI.")
+	}
+	return h.requireEpicPlanner(ctx, item.ParentID)
 }

@@ -1006,9 +1006,9 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 
 	from := domain.BacklogStatus(item.Status)
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
-	if to == domain.BacklogStatusInProgress && triggeredBy == instance.TriggeredByAgent {
-		if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("epic child cannot start: %s", hold.message))
+	if triggeredBy == instance.TriggeredByAgent {
+		if err := s.checkAgentEpicMove(ctx, item, to); err != nil {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
 	}
 	// Gather the guard inputs (review verdict, unshipped code, unresolved

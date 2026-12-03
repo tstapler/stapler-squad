@@ -164,28 +164,44 @@ func (f *Flow) fixedSinceLastReview(ctx context.Context, checkID string) bool {
 	return fixes > 0
 }
 
-// SupersedeStaleIntegration unlinks an integration check that already started before the epic's
-// latest re-plan, so a new one verifies the revised plan.
+// SupersedeStaleIntegration unlinks an integration check that already started without waiting on
+// every child of the plan, so a new one verifies the whole plan.
 func (f *Flow) SupersedeStaleIntegration(ctx context.Context, epic *backlogdto.BacklogItemData) error {
-	replans := epicplan.ParseLog(epic.PlanLog)
-	if epic.IntegrationChildID == "" || len(replans) == 0 {
+	if epic.IntegrationChildID == "" {
 		return nil
 	}
 	check, err := f.storage.GetBacklogItem(ctx, epic.IntegrationChildID)
 	if err != nil {
 		return fmt.Errorf("load integration child: %w", err)
 	}
-	if check.CreatedAt.After(replans[len(replans)-1].Timestamp) {
-		return nil
-	}
 	switch domain.BacklogStatus(check.Status) {
 	case domain.BacklogStatusIdea, domain.BacklogStatusReady, domain.BacklogStatusQueued:
 		return nil // not started: it simply gains the new children as blockers
+	}
+	if covered, err := f.waitsOnWholePlan(ctx, epic.ID, check.ID); err != nil || covered {
+		return err
 	}
 	if ok, err := f.storage.Repo.DetachIntegrationChild(ctx, epic.ID, check.ID); err != nil || !ok {
 		return err
 	}
 	return f.retireIntegration(ctx, check)
+}
+
+// waitsOnWholePlan reports whether every child of the epic's plan blocks the check.
+func (f *Flow) waitsOnWholePlan(ctx context.Context, epicID, checkID string) (bool, error) {
+	children, err := f.storage.Repo.ListEpicPlanChildren(ctx, epicID)
+	if err != nil {
+		return false, fmt.Errorf("list plan children: %w", err)
+	}
+	blockedBy, _, err := f.storage.ListBacklogItemDependencies(ctx, checkID)
+	if err != nil {
+		return false, fmt.Errorf("list integration child dependencies: %w", err)
+	}
+	blockers := make(map[string]bool, len(blockedBy))
+	for _, ref := range blockedBy {
+		blockers[ref.ItemID] = true
+	}
+	return !slices.ContainsFunc(children, func(c backlogdto.BacklogItemData) bool { return !blockers[c.ID] }), nil
 }
 
 // retireIntegration stops and archives a superseded check that had not finished.

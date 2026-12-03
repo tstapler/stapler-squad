@@ -25,7 +25,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/epicplan"
-	"github.com/tstapler/stapler-squad/session/pipelinemode"
 	"github.com/tstapler/stapler-squad/session/tokens"
 )
 
@@ -49,8 +48,8 @@ type EpicPlanOutcome struct {
 	ChildCount         int
 }
 
-// NormalizeEpicItem applies the epic rules to an item about to be created: an epic is routed to
-// the epic_planner pipeline stage; a child (parent_id, or discovered_from a child) is validated
+// NormalizeEpicItem applies the epic rules to an item about to be created: an epic takes no
+// pipeline mode (its triage prompt is the planner's, chosen by item type); a child (parent_id, or discovered_from a child) is validated
 // against its epic and made auto-dispatchable. Plain items pass through unchanged.
 func (s *BacklogService) NormalizeEpicItem(ctx context.Context, data *backlogdto.BacklogItemData) error {
 	if data.ItemType != "" && data.ItemType != epicplan.ItemTypeEpic {
@@ -69,7 +68,7 @@ func (s *BacklogService) NormalizeEpicItem(ctx context.Context, data *backlogdto
 		if data.ParentID != "" {
 			return errors.New("an epic cannot be a child of another epic")
 		}
-		data.PipelineMode = pipelinemode.EpicPlannerPipelineModeSlug
+		data.PipelineMode = ""
 		data.PlanVersion = 1
 		data.ItemSubtype = ""
 		data.EpicConcurrencyCap = clampEpicCap(data.EpicConcurrencyCap)
@@ -327,6 +326,15 @@ func (s *BacklogService) holdIfEpicChildMustWait(ctx context.Context, item *back
 	return hold
 }
 
+// CheckEpicChildMayStart records and returns why an epic child may not start now, for a caller
+// outside this package that moves it to in_progress. It is nil for any other item.
+func (s *BacklogService) CheckEpicChildMayStart(ctx context.Context, item *backlogdto.BacklogItemData) error {
+	if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
+		return fmt.Errorf("epic child cannot start: %s", hold.message)
+	}
+	return nil
+}
+
 // lockEpicSpawn serializes check-then-spawn across one epic's children; plain items need none.
 func (s *BacklogService) lockEpicSpawn(parentID string) (unlock func()) {
 	if parentID == "" {
@@ -420,8 +428,8 @@ func (s *BacklogService) planChildren(ctx context.Context, children []backlogdto
 	return out, ids, nil
 }
 
-// ensureEpicIntegrationChild creates the integration child once and, on a re-plan, makes it wait
-// on children added since. A check that already started before the re-plan is replaced.
+// ensureEpicIntegrationChild creates the integration child once and makes it wait on children
+// added since. A check that already started without them is replaced.
 func (s *BacklogService) ensureEpicIntegrationChild(ctx context.Context, epic *backlogdto.BacklogItemData, siblingIDs []string) (*backlogdto.BacklogItemData, error) {
 	if err := s.epicFlow.SupersedeStaleIntegration(ctx, epic); err != nil {
 		return nil, err

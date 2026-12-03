@@ -90,6 +90,9 @@ func (f *recordingBacklogRPC) ProposeDiscoveredWork(_ context.Context, d backlog
 func (f *recordingBacklogRPC) OnChildCriteriaAmbiguous(_ context.Context, c *backlogdto.BacklogItemData, _, _ string) {
 	f.ambiguous = append(f.ambiguous, c.ID)
 }
+func (f *recordingBacklogRPC) CheckEpicChildMayStart(context.Context, *backlogdto.BacklogItemData) error {
+	return nil
+}
 func (f *recordingBacklogRPC) TriggerTriage(_ context.Context, r *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error) {
 	f.triggerReqs = append(f.triggerReqs, r.Msg)
 	return connect.NewResponse(&sessionv1.TriggerTriageResponse{}), nil
@@ -166,7 +169,9 @@ func TestBacklogHandlers_should_UseBacklogRPCPort_When_FakeInjected(t *testing.T
 	t.Run("trigger_triage passes item and feedback", func(t *testing.T) {
 		t.Parallel()
 		fake := &recordingBacklogRPC{}
-		callTool(t, (&backlogHandlers{backlogSvc: fake}).triggerTriage, map[string]any{"item_id": blocker, "feedback": "look again"})
+		h, _ := newDepHandlers(t)
+		h.backlogSvc = fake
+		callTool(t, h.triggerTriage, map[string]any{"item_id": blocker, "feedback": "look again"})
 		require.Len(t, fake.triggerReqs, 1)
 		assert.Equal(t, blocker, fake.triggerReqs[0].ItemId)
 		assert.Equal(t, "look again", fake.triggerReqs[0].Feedback)

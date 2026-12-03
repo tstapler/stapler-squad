@@ -1,6 +1,6 @@
 // @feature backlog:create-item, backlog:create-epic-integration-child, backlog:transition-status, backlog:epic-children-tab, backlog:epic-badge
 /**
- * Epic decomposition: epic created (routed to the epic_planner stage) -> planner's children exist
+ * Epic decomposition: epic created (triaged by the planner) -> planner's children exist
  * (contract + tracer_bullet first, slice depending on the contract) -> plan validated and the
  * integration child created -> children finish in dependency order -> epic closes via the
  * integration child.
@@ -114,10 +114,10 @@ test.describe("epic decomposition", () => {
     const epicTitle = `${PREFIX} ${stamp}`;
     const epicId = await createEpic(request, epicTitle);
 
-    // The epic goes through the epic_planner stage, not normal triage.
+    // The planner is chosen by item type, so an epic carries no pipeline mode.
     const epic = await getItem(request, epicId);
     expect(epic.itemType).toBe("epic");
-    expect(epic.pipelineMode).toBe("epic_planner");
+    expect(epic.pipelineMode ?? "").toBe("");
     expect(epic.planVersion).toBe(1);
 
     // The planner has not produced a valid plan yet: an empty decomposition is rejected.

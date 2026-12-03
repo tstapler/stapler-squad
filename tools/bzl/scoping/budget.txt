@@ -3,7 +3,7 @@
 # (lowering needs no raise line, and neither does a new row); raising one needs a `scoping-budget-raise: <reason>` line in a commit message (`scoping budget --base origin/main`). A row set to the exact measured value has no slack, so unrelated work that lands in the package will need a raise line.
 session files=47 loc=9512 imports=57
 # INTERIM (owner-approved cap exception, W3): the Instance family moved here whole; it is decomposed under 10k LOC in a later track, then this row drops to the standard cap.
-session/instance files=49 loc=10583 imports=53
+session/instance files=49 loc=10613 imports=53
 session/instance/internal/record files=4 loc=816 imports=2
 session/instance/fields files=1 loc=409 imports=1
 session/sshtransport files=3 loc=1369 imports=2
@@ -68,7 +68,7 @@ session/itemsources files=8 loc=1731 imports=7
 session/backlog files=13 loc=8148 imports=25
 session/backlog/chains files=3 loc=733 imports=9
 session/backlog/reviewgate files=3 loc=990 imports=10
-session/backlog/pipeline files=7 loc=2526 imports=18
+session/backlog/pipeline files=7 loc=2532 imports=18
 session/backlog/liveness files=7 loc=912 imports=8
 session/backlog/stuck files=2 loc=478 imports=4
 session/backlog/shadowledger files=2 loc=621 imports=5
@@ -80,13 +80,13 @@ server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9811 imports=33
-server/services/backlogsvc files=20 loc=9738 imports=53
+server/services/backlogsvc files=20 loc=9760 imports=53
 server/services/backlogsvc/epicflow files=4 loc=531 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1036 imports=11
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
 server/services/backlogsvc/steer files=8 loc=1425 imports=18
-server/services/backlogsvc/triage files=10 loc=2652 imports=27
+server/services/backlogsvc/triage files=10 loc=2656 imports=27
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
 server/services/sessionbundle files=4 loc=862 imports=9
@@ -112,7 +112,7 @@ session/diagnose files=2 loc=327 imports=2
 session/tagpoller files=1 loc=416 imports=6
 session/paneactivity files=1 loc=222 imports=3
 session/registry files=1 loc=346 imports=5
-session/pipelinemode files=4 loc=887 imports=4
+session/pipelinemode files=4 loc=815 imports=4
 session/claudehistory files=2 loc=533 imports=1
 session/steertext files=1 loc=146 imports=0
 session/conflictretry files=1 loc=171 imports=0
@@ -193,11 +193,11 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=56 loc=9165 imports=154
+server files=56 loc=9162 imports=154
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=382 imports=2
 server/mcp files=37 loc=7653 imports=23
 server/mcp/mcpkit files=9 loc=813 imports=10
-server/mcp/backlogtools files=11 loc=5631 imports=17
+server/mcp/backlogtools files=11 loc=5670 imports=17
 server/mcp/internal/mcptest files=2 loc=548 imports=7

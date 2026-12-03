@@ -1891,6 +1891,9 @@ func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequ
 	if domain.BacklogStatus(item.Status) != domain.BacklogStatusReady {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("item is at status %q — resume_work only allowed from ready", item.Status), ""), nil
 	}
+	if errRes := h.checkEpicHoldBeforeStart(ctx, item); errRes != nil {
+		return errRes, nil
+	}
 
 	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady), Note: "resume_work"}
 	if _, transErr := h.storage.GatedTransition(ctx, backlogdto.TransitionRequest{

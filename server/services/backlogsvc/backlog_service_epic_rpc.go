@@ -92,6 +92,20 @@ func refuseAgentSession(ctx context.Context, h http.Header, peerAddr, action str
 	return nil
 }
 
+// checkAgentEpicMove limits what an agent may move: it cannot archive an epic or its children,
+// and an epic child starts only when its epic lets it.
+func (s *BacklogService) checkAgentEpicMove(ctx context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus) error {
+	switch to {
+	case domain.BacklogStatusArchived:
+		if item.ItemType == epicplan.ItemTypeEpic || item.ParentID != "" {
+			return errors.New("an agent cannot archive an epic or an epic child; the owner can in the web UI")
+		}
+	case domain.BacklogStatusInProgress:
+		return s.CheckEpicChildMayStart(ctx, item)
+	}
+	return nil
+}
+
 // checkEpicApproval limits approving an epic's plan to its owner, on a validated plan.
 func (s *BacklogService) checkEpicApproval(ctx context.Context, req *connect.Request[sessionv1.ApprovePlanRequest], epic *backlogdto.BacklogItemData) error {
 	if epic.ItemType != epicplan.ItemTypeEpic {

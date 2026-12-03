@@ -186,6 +186,10 @@ func (h *backlogHandlers) triggerTriage(ctx context.Context, req mcpgo.CallToolR
 	if bad != nil {
 		return bad, nil
 	}
+	// The platform re-plans an epic on its own triggers; asking for one is the owner's call.
+	if errRes := h.refuseOnEpic(ctx, itemID, mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "agents cannot re-plan an epic", "The owner can run its triage in the web UI.")); errRes != nil {
+		return errRes, nil
+	}
 	feedback, _ := args["feedback"].(string)
 	if _, err := h.backlogSvc.TriggerTriage(ctx, connect.NewRequest(&sessionv1.TriggerTriageRequest{
 		ItemId:   itemID,

@@ -156,9 +156,6 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	if questionText == "" && payload.IsZero() {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, "question_text is required (or pass questions)", ""), nil
 	}
-	if isEscalationText(questionText, payload) {
-		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question_text must not start with %q", epicplan.EscalationPrefix), "That prefix is reserved for the platform's own escalations."), nil
-	}
 	questionType := domain.QuestionType(fmt.Sprint(args["question_type"]))
 	if _, given := args["question_type"]; !given && !payload.IsZero() {
 		questionType = domain.QuestionTypeMultipleChoice
@@ -177,6 +174,12 @@ func (h *backlogHandlers) createGuidanceRequest(ctx context.Context, req mcpgo.C
 	}
 	if errRes := h.applyGuidanceRequestScopeFields(ctx, args, callerUUID, &in); errRes != nil {
 		return errRes, nil
+	}
+	if in.ItemID != nil && isEscalationText(questionText, payload) {
+		reserved := mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("question_text must not start with %q", epicplan.EscalationPrefix), "That prefix is reserved for the platform's own escalations on an epic.")
+		if errRes := h.refuseOnEpic(ctx, in.ItemID.String(), reserved); errRes != nil {
+			return errRes, nil
+		}
 	}
 
 	var data *domain.GuidanceRequestData

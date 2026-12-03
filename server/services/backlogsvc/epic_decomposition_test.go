@@ -15,7 +15,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/epicplan"
-	"github.com/tstapler/stapler-squad/session/pipelinemode"
 )
 
 type epicDecompFixture struct {
@@ -135,7 +134,7 @@ func TestCreateBacklogItem_should_RouteEpicToPlannerStage_When_ItemTypeEpic(t *t
 	t.Parallel()
 	f := newEpicDecompFixture(t)
 	assert.Equal(t, epicplan.ItemTypeEpic, f.epic.ItemType)
-	assert.Equal(t, pipelinemode.EpicPlannerPipelineModeSlug, f.epic.PipelineMode, "an epic must use the epic_planner pipeline stage, not normal triage")
+	assert.Empty(t, f.epic.PipelineMode, "the planner prompt is chosen by item type, not a stored mode")
 	assert.Equal(t, 1, f.epic.PlanVersion)
 	assert.Equal(t, epicplan.MaxConcurrencyCap, f.epic.EpicConcurrencyCap, "an oversized cap is clamped")
 }
@@ -629,16 +628,6 @@ func TestEscalateEpicDependencyCycle_should_StayQuiet_When_NotSiblings(t *testin
 }
 
 // --- planner seed ---
-
-func TestEpicPlannerPipelineMode_should_PassContentValidation(t *testing.T) {
-	t.Parallel()
-	in := pipelinemode.EpicPlannerPipelineModeInput()
-	assert.Equal(t, "epic_planner", in.Slug)
-	assert.Contains(t, in.TriagePromptTemplate, "create_backlog_item")
-	assert.Contains(t, in.TriagePromptTemplate, "tracer_bullet")
-	assert.Contains(t, in.DoneCommandTemplate, "contract")
-	assert.Contains(t, in.TriagePromptTemplate, "{{item_id}}")
-}
 
 func TestAfterEpicPlannerRan_should_StartFirstWave_When_PlanAccepted(t *testing.T) {
 	t.Parallel()
