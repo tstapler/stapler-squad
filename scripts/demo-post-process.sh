@@ -255,6 +255,12 @@ if [[ "$TITLE_CARD_REQUESTED" -eq 1 ]]; then
   rasterize_svg "$LOGO_SVG" "$LOGO_PNG" "$LOGO_H"
 
   FONT_SIZE=$((NEW_H * 10 / 100))
+  # SVG text neither wraps nor shrinks: cap the size so a long title fits 90% of the
+  # width, assuming an average semibold glyph of 0.62 em.
+  FIT_SIZE=$((WIDTH * 90 / (${#TITLE_CARD_TEXT} * 62 + 1)))
+  if [[ "$FIT_SIZE" -lt "$FONT_SIZE" ]]; then
+    FONT_SIZE="$FIT_SIZE"
+  fi
   TEXT_H=$((FONT_SIZE * 2))
   LOGO_Y=$((NEW_H * 12 / 100))
   TEXT_Y=$((LOGO_Y + LOGO_H + FONT_SIZE / 2))
