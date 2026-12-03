@@ -355,9 +355,7 @@ func (i *Instance) HibernationEligible(threshold time.Duration) bool {
 		return false
 	}
 	if content, err := i.Preview(); err == nil && content != "" {
-		i.UpdateTerminalTimestamps(content, false)
-		// A no-op sync command queued behind the fire-and-forget update guarantees it has applied.
-		_ = i.sendSyncErr(func(*instanceState) error { return nil })
+		i.UpdateTerminalTimestampsSync(content)
 	}
 	return i.HibernationIdleDuration() >= threshold
 }

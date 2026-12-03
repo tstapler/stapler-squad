@@ -525,26 +525,29 @@ func (f fixedPiSource) StatusContext() string                   { return "" }
 
 func TestSweeper_should_notHibernate_When_DetectorReportsWorking(t *testing.T) {
 	t.Parallel()
-	for _, pressure := range []bool{false, true} {
-		t.Run(fmt.Sprintf("pressure=%t", pressure), func(t *testing.T) {
-			t.Parallel()
-			reader := &memorytest.FakeReader{SystemPct: 95}
-			sweeper, _, cleanup := makeTestSweeper(t, reader, 85)
-			defer cleanup()
-			inst := makeIdleInstance(t, "working", "working", time.Hour)
-			mgr := statusmgr.NewInstanceStatusManager()
-			mgr.RegisterPiStatusSource(inst.Title, fixedPiSource{status: detection.StatusProcessing})
-			inst.SetStatusManager(mgr)
-			if pressure {
-				sweeper.sweepResourcePressure(context.Background(), []*instance.Instance{inst})
-			} else {
-				sweeper.cfg.Hibernation.IdleTimeoutMinutes = 20
-				sweeper.liveProvider = terminalViewLiveProvider{instances: []*instance.Instance{inst}}
-				sweeper.sweep(context.Background())
-			}
-			assert.Equal(t, domain.Active, inst.GetLifecycleStatus())
-			assert.Empty(t, inst.HibernateReasonForTest())
-		})
+	statuses := []detection.DetectedStatus{detection.StatusExecuting, detection.StatusProcessing, detection.StatusCompacting}
+	for _, status := range statuses {
+		for _, pressure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("status=%v/pressure=%t", status, pressure), func(t *testing.T) {
+				t.Parallel()
+				reader := &memorytest.FakeReader{SystemPct: 95}
+				sweeper, _, cleanup := makeTestSweeper(t, reader, 85)
+				defer cleanup()
+				inst := makeIdleInstance(t, "working", "working", time.Hour)
+				mgr := statusmgr.NewInstanceStatusManager()
+				mgr.RegisterPiStatusSource(inst.Title, fixedPiSource{status: status})
+				inst.SetStatusManager(mgr)
+				if pressure {
+					sweeper.sweepResourcePressure(context.Background(), []*instance.Instance{inst})
+				} else {
+					sweeper.cfg.Hibernation.IdleTimeoutMinutes = 20
+					sweeper.liveProvider = terminalViewLiveProvider{instances: []*instance.Instance{inst}}
+					sweeper.sweep(context.Background())
+				}
+				assert.Equal(t, domain.Active, inst.GetLifecycleStatus())
+				assert.Empty(t, inst.HibernateReasonForTest())
+			})
+		}
 	}
 }
 
