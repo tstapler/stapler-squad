@@ -31,7 +31,7 @@ These shortcuts are active when the omnibar is open:
 |---|---|
 | ↑ / ↓ | Navigate suggestions |
 | Enter | Confirm selected action |
-| Tab | Switch to creation form |
+| Tab | Accept a suggestion; in the creation form, switch session type |
 | Escape | Close omnibar |
 
 ## Re-Triggering the Shortcut Overlay

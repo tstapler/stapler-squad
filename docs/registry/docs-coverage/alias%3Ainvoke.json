@@ -1,4 +1,5 @@
 {
   "id": "alias:invoke",
-  "status": "grandfathered"
+  "help": "omnibar#aliases-and-workflows",
+  "website": "help/use-aliases"
 }

@@ -44,13 +44,22 @@ export default defineConfig({
 					label: 'Features',
 					items: [{ slug: 'help/features' }],
 				},
+				{
+					label: 'Guides',
+					items: [
+						{ slug: 'help/use-the-omnibar' },
+						{ slug: 'help/use-aliases' },
+						{ slug: 'help/use-saved-workflows' },
+						{ slug: 'help/attach-images-to-workflow-runs' },
+					],
+				},
 				// Smoke-mode unrecorded tours are excluded at the docs loader
 				// (content.config.ts), so they never reach this group.
 				{ label: 'Tours', collapsed: true, items: [{ autogenerate: { directory: 'tours' } }] },
 				{
 					// Explicit slug list (not `autogenerate: { directory: 'help' }`)
-					// because help/ also holds getting-started.md and features.mdx,
-					// which belong in the groups above, not here.
+					// because help/ also holds getting-started.md, features.mdx and the
+					// guides, which belong in the groups above, not here.
 					label: 'Troubleshooting',
 					items: [
 						{ slug: 'help/add-user-themes' },

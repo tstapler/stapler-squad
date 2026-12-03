@@ -1,6 +1,6 @@
-// Story 4.3.1: all 11 `include: true` CuratedDocs from Story 2.1.2 must be
-// listed under the sidebar's "Troubleshooting" group, and every listed slug
-// must have a matching file on disk (no drift between config and content).
+// Story 4.3.1: every `include: true` CuratedDoc must be listed under the
+// sidebar's "Guides" or "Troubleshooting" group, and every listed slug must
+// have a matching file on disk (no drift between config and content).
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,25 +12,27 @@ const ASTRO_CONFIG_PATH = join(WEBSITE_ROOT, 'astro.config.mjs');
 const HELP_DOCS_DIR = join(WEBSITE_ROOT, 'src', 'content', 'docs', 'help');
 const DOCS_ROOT_DIR = join(WEBSITE_ROOT, 'src', 'content', 'docs');
 
-// Pages that belong to the "Getting Started"/"Features" sidebar groups, not
-// "Troubleshooting" -- excluded from the on-disk CuratedDoc count below.
-const NON_TROUBLESHOOTING_HELP_PAGES = new Set(['getting-started.md', 'features.mdx']);
+// Pages that belong to the "Getting Started"/"Features" sidebar groups and are
+// not CuratedDocs.
+const NON_CURATED_HELP_PAGES = new Set(['getting-started.md', 'features.mdx']);
 
 async function realCuratedDocSlugs(): Promise<string[]> {
 	const entries = await readdir(HELP_DOCS_DIR);
 	return entries
-		.filter((entry) => !NON_TROUBLESHOOTING_HELP_PAGES.has(entry))
+		.filter((entry) => !NON_CURATED_HELP_PAGES.has(entry))
 		.map((entry) => `help/${entry.replace(/\.mdx?$/, '')}`)
 		.sort();
 }
 
 describe('astro.config.mjs sidebar', () => {
-	it('sidebarConfig_should_List11TroubleshootingEntries_When_AstroConfigLoaded', async () => {
+	it('sidebarConfig_should_ListEveryCuratedDocOnce_When_AstroConfigLoaded', async () => {
 		const configSource = await readFile(ASTRO_CONFIG_PATH, ENCODING);
+		const guideSlugs = extractSidebarGroupSlugs(configSource, 'Guides');
 		const troubleshootingSlugs = extractSidebarGroupSlugs(configSource, 'Troubleshooting');
 
+		expect(guideSlugs).toHaveLength(4);
 		expect(troubleshootingSlugs).toHaveLength(11);
-		expect([...troubleshootingSlugs].sort()).toEqual(await realCuratedDocSlugs());
+		expect([...guideSlugs, ...troubleshootingSlugs].sort()).toEqual(await realCuratedDocSlugs());
 	});
 
 	it('sidebarConfig_should_FailValidation_When_SlugHasNoMatchingCuratedDoc', async () => {

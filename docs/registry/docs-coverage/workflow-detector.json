@@ -1,4 +1,5 @@
 {
   "id": "workflow-detector",
-  "status": "grandfathered"
+  "help": "workflows#create-and-run",
+  "website": "help/use-saved-workflows#run-it"
 }
