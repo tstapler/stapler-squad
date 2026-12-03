@@ -660,6 +660,21 @@ func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.Remo
 	rqm.publishToClients(event)
 }
 
+// OnItemUpdated pushes a queued item whose reason or pending approval changed, so browsers
+// do not keep stale Approve/Deny buttons until their fallback poll.
+func (rqm *ReactiveQueueManager) OnItemUpdated(item *queue.ReviewItem) {
+	rqm.publishToClients(&sessionv1.ReviewQueueEvent{
+		Timestamp: timestamppb.Now(),
+		Event: &sessionv1.ReviewQueueEvent_ItemUpdated{
+			ItemUpdated: &sessionv1.ReviewQueueItemUpdatedEvent{
+				SessionId:     item.SessionID,
+				Item:          rqm.reviewItemToProto(item),
+				UpdatedFields: []string{"reason", "metadata"},
+			},
+		},
+	})
+}
+
 // OnQueueUpdated is called when the queue is updated.
 func (rqm *ReactiveQueueManager) OnQueueUpdated(items []*queue.ReviewItem) {
 	// AutoCreatePR: catch the transition-while-queued case OnItemAdded misses

@@ -229,6 +229,12 @@ type ReviewQueueObserver interface {
 	OnQueueUpdated(items []*ReviewItem)
 }
 
+// ReviewQueueItemObserver is implemented by observers that need a queued item whose reason or
+// pending approval changed, since what a person can do with it changed.
+type ReviewQueueItemObserver interface {
+	OnItemUpdated(item *ReviewItem)
+}
+
 // ReviewQueue manages sessions that need user attention.
 type ReviewQueue struct {
 	items     map[string]*ReviewItem
@@ -265,7 +271,7 @@ func (rq *ReviewQueue) Add(item *ReviewItem) bool {
 
 	// Determine what notifications to send
 	var notifyAdded bool
-	var notifyUpdated bool
+	var notifyUpdated, actionsChanged bool
 	var sortedItems []*ReviewItem
 	var observersCopy []ReviewQueueObserver
 
@@ -276,11 +282,12 @@ func (rq *ReviewQueue) Add(item *ReviewItem) bool {
 	} else {
 		// Only fire OnQueueUpdated if something meaningful changed
 		// This prevents spurious notifications when the poller preserves DetectedAt
-		hasSignificantChange := existingItem.Reason != item.Reason ||
+		actionsChanged = existingItem.Reason != item.Reason ||
+			existingItem.Metadata["pending_approval_id"] != item.Metadata["pending_approval_id"]
+		hasSignificantChange := actionsChanged ||
 			existingItem.Priority != item.Priority ||
 			existingItem.Context != item.Context ||
-			!existingItem.LastActivity.Equal(item.LastActivity) ||
-			existingItem.Metadata["pending_approval_id"] != item.Metadata["pending_approval_id"]
+			!existingItem.LastActivity.Equal(item.LastActivity)
 
 		if hasSignificantChange {
 			notifyUpdated = true
@@ -301,6 +308,9 @@ func (rq *ReviewQueue) Add(item *ReviewItem) bool {
 	if notifyUpdated {
 		for _, observer := range observersCopy {
 			observer.OnQueueUpdated(sortedItems)
+			if o, ok := observer.(ReviewQueueItemObserver); ok && actionsChanged {
+				o.OnItemUpdated(item)
+			}
 		}
 	}
 
