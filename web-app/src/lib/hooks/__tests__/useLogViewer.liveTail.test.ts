@@ -139,6 +139,17 @@ describe("useLogViewer live tail", () => {
     expect(result.current.logs).toHaveLength(452);
   });
 
+  it("keeps every line of a burst whose last write carries an early timestamp", async () => {
+    const { result } = open();
+    await tick();
+    for (let i = 0; i < 450; i++) file.push(line(`burst ${i}`, 2000 + i));
+    file.push(line("late writer", 2100));
+    await tick();
+    await tick();
+
+    expect(result.current.logs).toHaveLength(453);
+  });
+
   it("bounds the lines held in the browser, dropping the oldest", async () => {
     const { result } = open();
     await tick();
@@ -149,6 +160,61 @@ describe("useLogViewer live tail", () => {
 
     expect(result.current.logs).toHaveLength(2000);
     expect(result.current.logs.at(-1)?.message).toBe("b 1499");
+  });
+
+  it("counts only the queued lines that pass the current filters", async () => {
+    const { result } = open();
+    await tick();
+    act(() => result.current.onAtBottomStateChange(false));
+    file.push(line("quiet", 5000), line("boom", 5001, "ERROR"), line("also quiet", 5002));
+    await tick();
+    expect(result.current.queuedNewLineCount).toBe(3);
+
+    act(() => result.current.setLevelFilters(["ERROR"]));
+    expect(result.current.queuedNewLineCount).toBe(1);
+    act(() => {
+      result.current.setLevelFilters([]);
+      result.current.setSearchQuery("quiet");
+    });
+    expect(result.current.queuedNewLineCount).toBe(2);
+    act(() => result.current.onAtBottomStateChange(true));
+    expect(result.current.queuedNewLineCount).toBe(0);
+  });
+
+  it("never trims a paused reader's view, and catches up once they resume", async () => {
+    const { result } = open();
+    await tick();
+    act(() => result.current.onAtBottomStateChange(false));
+    for (let batch = 0; batch < 6; batch++) {
+      for (let i = 0; i < 1900; i++) file.push(line(`b${batch} ${i}`, 10_000 * (batch + 1) + i));
+      await tick();
+    }
+
+    expect(result.current.logs[0].message).toBe("one");
+    expect(result.current.logs).toHaveLength(2 + 5 * 1900);
+    expect(result.current.queuedNewLineCount).toBe(6 * 1900);
+
+    act(() => result.current.onAtBottomStateChange(true));
+    await tick();
+    expect(result.current.logs).toHaveLength(2000);
+    expect(result.current.logs.at(-1)?.message).toBe("b5 1899");
+  });
+
+  it("never leaves a hole when one poll finds more lines than it can fetch", async () => {
+    const { result } = open();
+    await tick();
+    act(() => result.current.onAtBottomStateChange(false));
+    for (let i = 0; i < 2500; i++) file.push(line(`n ${i}`, 10_000 + i));
+    await tick();
+
+    expect(messages(result)).toEqual(["one", "two"]);
+    expect(result.current.queuedNewLineCount).toBe(2000);
+
+    act(() => result.current.onAtBottomStateChange(true));
+    await tick();
+    expect(result.current.logs).toHaveLength(2000);
+    expect(result.current.logs[0].message).toBe("n 500");
+    expect(result.current.serverTotalCount).toBe(2502);
   });
 
   it("asks only for lines since the newest one held", async () => {

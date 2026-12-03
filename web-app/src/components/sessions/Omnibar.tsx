@@ -427,11 +427,6 @@ export function Omnibar({
     [],
   );
 
-  const [activeDropdown, setActiveDropdown] = useState<
-    "alias" | "workflow" | "search" | null
-  >(null);
-  const [aliasSuggestIndex, setAliasSuggestIndex] = useState(-1);
-
   // Submission state
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1074,16 +1069,6 @@ export function Omnibar({
     }
   }, [isAtCommand, setUIField]);
 
-  useEffect(() => {
-    if (isAliasPaletteVisible) {
-      setActiveDropdown("alias");
-    } else if (isAtDropdownVisible) {
-      setActiveDropdown("workflow");
-    } else {
-      setActiveDropdown(null);
-    }
-  }, [isAliasPaletteVisible, isAtDropdownVisible]);
-
   // On open: apply initialMode if provided
   useEffect(() => {
     if (isOpen && initialMode === "creation") {
@@ -1190,71 +1175,39 @@ export function Omnibar({
         findPrRef.current?.focus();
         return;
       }
-      // Alias palette keyboard navigation
-      if (activeDropdown === "alias" && filteredAliases.length > 0) {
+      // "@" list: aliases then workflows, under one cursor (atSuggestIndex).
+      if (isAliasPaletteVisible || isAtDropdownVisible) {
+        const total = filteredAliases.length + atSuggestions.length;
+        const cursor = atSuggestIndex < total ? atSuggestIndex : -1;
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          setAliasSuggestIndex((i) =>
-            Math.min(i + 1, filteredAliases.length - 1),
-          );
+          setUIField("atSuggestIndex", Math.min(cursor + 1, total - 1));
           return;
         }
         if (e.key === "ArrowUp") {
           e.preventDefault();
-          setAliasSuggestIndex((i) => Math.max(i - 1, -1));
+          setUIField("atSuggestIndex", Math.max(cursor - 1, -1));
           return;
         }
         if (e.key === "Tab" || e.key === "Enter") {
-          e.preventDefault();
-          // Default to the top suggestion when nothing has been arrow-key-highlighted,
-          // matching Tab's fallback so a bare Enter accepts the best match.
-          const idx = aliasSuggestIndex >= 0 ? aliasSuggestIndex : 0;
-          if (filteredAliases[idx]) {
-            setInput(completeAlias(filteredAliases[idx]));
-            setAliasSuggestIndex(-1);
-          }
-          return;
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          if (input.length > 1) {
-            setInput("@");
-          } else {
-            setInput("");
-          }
-          setAliasSuggestIndex(-1);
-          return;
-        }
-      }
-
-      // @command autocomplete (highest priority when visible)
-      if (isAtDropdownVisible) {
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          setUIField(
-            "atSuggestIndex",
-            Math.min(atSuggestIndex + 1, atSuggestions.length - 1),
-          );
-          return;
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          setUIField("atSuggestIndex", Math.max(atSuggestIndex - 1, -1));
-          return;
-        }
-        if (e.key === "Tab" || e.key === "Enter") {
-          // Default to the top suggestion when nothing has been arrow-key-highlighted,
-          // matching Tab's existing fallback so a bare Enter accepts the best match.
-          const idx = atSuggestIndex >= 0 ? atSuggestIndex : 0;
-          if (atSuggestions[idx]) {
+          // With nothing highlighted, Tab and Enter both accept the top suggestion.
+          const idx = Math.max(cursor, 0);
+          if (idx < total) {
             e.preventDefault();
-            setInput(completeAtCommand(atSuggestions[idx]));
+            setInput(
+              idx < filteredAliases.length
+                ? completeAlias(filteredAliases[idx])
+                : completeAtCommand(atSuggestions[idx - filteredAliases.length]),
+            );
             setUIField("atSuggestIndex", -1);
           }
           return;
         }
         if (e.key === "Escape") {
+          // Stop the native event so the global document listener doesn't also close the omnibar.
+          e.preventDefault();
           e.nativeEvent.stopImmediatePropagation();
+          setInput(input.length > 1 ? "@" : "");
           setUIField("atSuggestIndex", -1);
           return;
         }
@@ -1398,8 +1351,7 @@ export function Omnibar({
       atSuggestions,
       completeAtCommand,
       setUIField,
-      activeDropdown,
-      aliasSuggestIndex,
+      isAliasPaletteVisible,
       filteredAliases,
       completeAlias,
       input,
@@ -2047,10 +1999,10 @@ export function Omnibar({
           <AliasPalette
             aliases={filteredAliases}
             input={input}
-            selectedIndex={aliasSuggestIndex}
+            selectedIndex={atSuggestIndex < filteredAliases.length ? atSuggestIndex : -1}
             onSelect={(alias) => {
               setInput(completeAlias(alias));
-              setAliasSuggestIndex(-1);
+              setUIField("atSuggestIndex", -1);
             }}
             error={aliasError}
           />
@@ -2061,7 +2013,7 @@ export function Omnibar({
           <AtCommandDropdown
             id="at-command-listbox"
             suggestions={atSuggestions}
-            selectedIndex={atSuggestIndex}
+            selectedIndex={atSuggestIndex < filteredAliases.length ? -1 : atSuggestIndex - filteredAliases.length}
             onSelect={(wf) => {
               setInput(completeAtCommand(wf));
               setUIField("atSuggestIndex", -1);

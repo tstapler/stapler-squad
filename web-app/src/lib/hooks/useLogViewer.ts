@@ -15,7 +15,7 @@ import { SessionService } from "@/gen/session/v1/session_pb";
 import type { LogEntry as ProtoLogEntry } from "@/gen/session/v1/session_pb";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { useLiveTail } from "./useLiveTail";
-import { oldestMillis, pollStart, unseenLines } from "@/lib/logs/tailCursor";
+import { countSince, oldestMillis, pollStart, unseenLines } from "@/lib/logs/tailCursor";
 import { detectLevel } from "@/lib/logs/logParser";
 import type { LogLevel } from "@/lib/logs/logParser";
 
@@ -108,29 +108,11 @@ function toDisplayEntry(e: ProtoLogEntry): DisplayLogEntry {
   };
 }
 
-const POLL_PAGE_SIZE = 200;
-/** A poll that finds more than this many pages keeps only the newest. */
-const POLL_MAX_PAGES = 10;
+/** One request per poll: paging by offset skips lines when writes land out of timestamp order. */
+const POLL_LIMIT = 2000;
 /** Lines kept in the browser while following; a paused reader gets PAUSED_HELD_FACTOR times more. */
 const MAX_HELD_LINES = 2000;
 const PAUSED_HELD_FACTOR = 5;
-
-type LogsClient = ReturnType<typeof createClient<typeof SessionService>>;
-type LogsQuery = Parameters<LogsClient["getLogs"]>[0];
-
-/** Every line matching `query`, oldest first, across as many pages as POLL_MAX_PAGES allows. */
-async function fetchPages(client: LogsClient, query: LogsQuery): Promise<ProtoLogEntry[]> {
-  const newestFirst: ProtoLogEntry[] = [];
-  let endTime: ProtoLogEntry["timestamp"];
-  for (let page = 0; page < POLL_MAX_PAGES; page++) {
-    const response = await client.getLogs({ ...query, limit: POLL_PAGE_SIZE, offset: page * POLL_PAGE_SIZE, endTime });
-    newestFirst.push(...(response.entries ?? []));
-    if (!response.hasMore) break;
-    // Pin the window so lines written between pages do not shift the offsets.
-    endTime ??= response.entries[0]?.timestamp;
-  }
-  return newestFirst.reverse();
-}
 
 export function useLogViewer(
   source: "app" | "session",
@@ -167,7 +149,10 @@ export function useLogViewer(
 
   // --- Live-tail pause state machine ---
   const [isFollowing, setIsFollowing] = useState(true);
-  const [queuedNewLineCount, setQueuedNewLineCount] = useState(0);
+  /** How many lines were held when the reader paused; null while following. */
+  const pauseMarkRef = useRef<number | null>(null);
+  /** Lines fetched but not appended because appending would disturb a paused reader's view. */
+  const [pending, setPending] = useState<DisplayLogEntry[]>([]);
 
   // --- Live-tail toggle ---
   const [liveTailEnabled, setLiveTailEnabled] = useState(true);
@@ -223,6 +208,8 @@ export function useLogViewer(
       seededRef.current = generation;
       floorRef.current = response.hasMore ? oldestMillis(protoEntries) : undefined;
       entriesRef.current = protoEntries.map(toDisplayEntry);
+      if (pauseMarkRef.current !== null) pauseMarkRef.current = protoEntries.length;
+      setPending([]);
       setServerTotalCount(response.totalCount ?? protoEntries.length);
       setLastRefresh(new Date());
       setError(null);
@@ -245,10 +232,12 @@ export function useLogViewer(
     isFollowingRef.current = isFollowing;
   }, [isFollowing]);
 
+  const followCap = Math.max(fetchLimit, MAX_HELD_LINES);
+
   // Appends lines, dropping the oldest beyond the cap and keeping row indices on the same lines.
   const appendLines = useCallback((lines: ProtoLogEntry[]) => {
     const held = [...entriesRef.current, ...lines.map(toDisplayEntry)];
-    const cap = Math.max(fetchLimit, MAX_HELD_LINES) * (isFollowingRef.current ? 1 : PAUSED_HELD_FACTOR);
+    const cap = followCap * (isFollowingRef.current ? 1 : PAUSED_HELD_FACTOR);
     const dropped = held.splice(0, Math.max(held.length - cap, 0));
     entriesRef.current = held;
     if (dropped.length === 0) return;
@@ -257,7 +246,7 @@ export function useLogViewer(
     const shift = (i: number | null) => (i === null || i < rows ? null : i - rows);
     setExpandedRowIndex(shift);
     setSelectedRowIndex(shift);
-  }, [fetchLimit]);
+  }, [followCap]);
 
   // Resolves false when nothing arrived; useLiveTail backs off while it does.
   const fetchNewLogs = useCallback(async (): Promise<boolean> => {
@@ -275,23 +264,40 @@ export function useLogViewer(
     try {
       const held = entriesRef.current.map((e) => e.raw);
       const startTime = pollStart(held, timeRangeStartMs, floorRef.current);
-      const polled = await fetchPages(client, {
+      const response = await client.getLogs({
         sessionId: source === "session" ? sessionId : undefined,
         startTime,
+        limit: POLL_LIMIT,
+        offset: 0,
       });
       if (generation !== generationRef.current) return false;
+      const polled = [...(response.entries ?? [])].reverse();
       setLastRefresh(new Date());
       setError(null);
       const fresh = unseenLines(held, polled, startTime);
       if (fresh.length === 0) return false;
 
+      // More matched than one poll returns and none overlap the buffer: lines are missing between.
+      const gap = response.hasMore && held.length > 0 && fresh.length === polled.length;
+      // A paused reader's view is neither trimmed nor given a hole: wait for them to resume. The
+      // cursor stays put, so the same lines are fetched again.
+      if (!isFollowingRef.current && (gap || held.length + fresh.length > followCap * PAUSED_HELD_FACTOR)) {
+        setPending(fresh.map(toDisplayEntry));
+        return true;
+      }
+      // Following across a gap re-seeds the buffer with the newest lines.
+      if (gap) {
+        entriesRef.current = [];
+        floorRef.current = oldestMillis(fresh);
+        setExpandedRowIndex(null);
+        setSelectedRowIndex(null);
+      }
       appendLines(fresh);
       startTransition(() => {
+        setPending([]);
         setVersion((v) => v + 1);
-        setServerTotalCount((total) => total + fresh.length);
-        if (!isFollowingRef.current) {
-          setQueuedNewLineCount((prev) => prev + fresh.length);
-        }
+        const added = gap ? response.totalCount - countSince(held, startTime) : fresh.length;
+        setServerTotalCount((total) => total + added);
       });
       return true;
     } catch (err) {
@@ -299,7 +305,7 @@ export function useLogViewer(
       setError(err instanceof Error ? err.message : "Failed to refresh logs");
       return false;
     }
-  }, [source, sessionId, timeRangeStartMs, timeRangeEndMs, fetchInitialLogs, appendLines]);
+  }, [source, sessionId, timeRangeStartMs, timeRangeEndMs, fetchInitialLogs, appendLines, followCap]);
 
   const [_liveTailState, _liveTailControls] = useLiveTail(fetchNewLogs, {
     enabled: liveTailEnabled,
@@ -309,17 +315,19 @@ export function useLogViewer(
   // --- At-bottom state change: drive follow/pause state machine ---
   const onAtBottomStateChange = useCallback((atBottom: boolean) => {
     if (atBottom) {
-      setIsFollowing(true);
-      setQueuedNewLineCount(0);
+      pauseMarkRef.current = null;
+      setPending([]);
     } else {
-      setIsFollowing(false);
+      pauseMarkRef.current ??= entriesRef.current.length;
     }
+    setIsFollowing(atBottom);
   }, []);
 
   // --- Jump to latest ---
   const jumpToLatest = useCallback(() => {
+    pauseMarkRef.current = null;
+    setPending([]);
     setIsFollowing(true);
-    setQueuedNewLineCount(0);
     virtuosoRef.current?.scrollToIndex({ index: "LAST", behavior: "smooth" });
   }, []);
 
@@ -340,6 +348,15 @@ export function useLogViewer(
 
   const filteredLogs = useMemo(() => filteredEntries.map((e) => e.display), [filteredEntries]);
   const filteredRawEntries = useMemo(() => filteredEntries.map((e) => e.raw), [filteredEntries]);
+
+  // Lines that arrived since the reader paused and pass the current filters.
+  const queuedNewLineCount = useMemo(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unused-expressions
+    version;
+    const mark = pauseMarkRef.current;
+    if (isFollowing || mark === null) return 0;
+    return [...entriesRef.current.slice(mark), ...pending].filter((e) => matchesFilter(e.display)).length;
+  }, [version, pending, matchesFilter, isFollowing]);
 
   const refresh = useCallback(() => {
     void fetchInitialLogs();

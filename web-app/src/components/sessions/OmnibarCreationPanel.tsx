@@ -298,15 +298,10 @@ export function OmnibarCreationPanel({
     } else if (e.key === "ArrowUp") {
       consume();
       setSlashSuggestIndex((i) => Math.max(i - 1, -1));
-    } else if (e.key === "Tab") {
+    } else if (e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey)) {
       consume();
-      const idx = slashSuggestIndex >= 0 ? slashSuggestIndex : 0;
-      if (slashState.suggestions[idx]) handleSlashSelect(slashState.suggestions[idx]);
-    } else if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) {
-      if (slashState.suggestions[slashSuggestIndex]) {
-        consume();
-        handleSlashSelect(slashState.suggestions[slashSuggestIndex]);
-      }
+      // With nothing highlighted, accept the top suggestion, as the "@" list does.
+      handleSlashSelect(slashState.suggestions[slashSuggestIndex] ?? slashState.suggestions[0]);
     } else if (e.key === "Escape") {
       consume();
       setSlashSuggestIndex(-1);

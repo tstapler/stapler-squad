@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { create } from "@bufbuild/protobuf";
 import { WorkflowProtoSchema } from "@/gen/session/v1/session_pb";
 import { WorkflowsPanel } from "./WorkflowsPanel";
@@ -90,5 +90,39 @@ describe("WorkflowsPanel run", () => {
     const alert = await screen.findByTestId("workflow-run-error");
     expect(alert).toHaveTextContent("target directory does not exist");
     expect(alert).toHaveAttribute("role", "alert");
+  });
+
+  it("keeps one workflow's run error out of another's dialog", async () => {
+    let fail = () => {};
+    runWorkflow.mockImplementation(
+      (_req, options) =>
+        new Promise((resolve) => {
+          fail = () => {
+            options?.onFailure?.(new Error("boom"));
+            resolve(null);
+          };
+        }),
+    );
+    render(<WorkflowsPanel />);
+    fireEvent.click(runButtonFor("Plain"));
+    fireEvent.click(runButtonFor("With Input"));
+    await act(async () => fail());
+    expect(screen.queryByTestId("workflow-run-error")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("workflow-run-overlay"));
+    expect(screen.getByTestId("workflow-run-error")).toHaveTextContent("Could not run Plain: boom");
+  });
+
+  it("drops an earlier run error when a Run dialog opens", async () => {
+    runWorkflow.mockImplementation(async (_req, options) => {
+      options?.onFailure?.(new Error("boom"));
+      return null;
+    });
+    render(<WorkflowsPanel />);
+    fireEvent.click(runButtonFor("Plain"));
+    await screen.findByTestId("workflow-run-error");
+
+    fireEvent.click(runButtonFor("With Input"));
+    expect(screen.queryByTestId("workflow-run-error")).not.toBeInTheDocument();
   });
 });
