@@ -178,3 +178,23 @@ func TestIsDirty_should_ReportDirty_When_UserOnlyReformattedSettings(t *testing.
 	writeInjectedSettings(t, repoDir, "{\n  \"permissions\": {\"allow\": [\"Read\"]}\n}\n")
 	assertDirty(t, wt, true)
 }
+
+// With injected hooks present, the verdict must follow other files as they come and go. A
+// full status walk through the cached gitignore filesystem kept answering from old listings.
+func TestIsDirtyUncached_should_ReportClean_When_OtherFileWasRemovedAgain(t *testing.T) {
+	t.Parallel()
+	repoDir, wt := repoTrackingSettings(t)
+	writeInjectedSettings(t, repoDir, hooksOnlyAdded)
+	other := filepath.Join(repoDir, "scratch.txt")
+
+	for _, present := range []bool{true, false} {
+		if present {
+			require.NoError(t, os.WriteFile(other, []byte("x"), 0o600))
+		} else {
+			require.NoError(t, os.Remove(other))
+		}
+		dirty, err := wt.IsDirtyUncached()
+		require.NoError(t, err)
+		assert.Equal(t, present, dirty)
+	}
+}

@@ -269,3 +269,31 @@ func BenchmarkWorktreeIsDirty_FastVsGoGit(b *testing.B) {
 		}
 	})
 }
+
+// excused is the seam that lets callers discount a path without a second, full status walk:
+// it must see only differing paths and must not hide any other change.
+func TestIsDirtyFastExcept_should_DiscountOnlyExcusedPaths_When_TheyDiffer(t *testing.T) {
+	t.Parallel()
+	repoDir := setupTestRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "excused.txt"), []byte("new"), 0o600))
+	var asked []string
+	excuse := func(rel string) bool {
+		asked = append(asked, rel)
+		return rel == "excused.txt" || rel == "README.md"
+	}
+
+	dirty, err := IsDirtyFastExcept(repoDir, nil, nil, excuse)
+	require.NoError(t, err)
+	assert.False(t, dirty)
+	assert.Equal(t, []string{"excused.txt"}, asked, "clean paths are never asked about")
+
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "README.md"), []byte("changed"), 0o600))
+	dirty, err = IsDirtyFastExcept(repoDir, nil, nil, excuse)
+	require.NoError(t, err)
+	assert.False(t, dirty)
+
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "other.txt"), []byte("new"), 0o600))
+	dirty, err = IsDirtyFastExcept(repoDir, nil, nil, excuse)
+	require.NoError(t, err)
+	assert.True(t, dirty)
+}

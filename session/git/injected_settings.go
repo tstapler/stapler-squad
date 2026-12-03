@@ -297,27 +297,17 @@ func headTreeOf(repo *git.Repository) (*object.Tree, error) {
 	return tree, nil
 }
 
-// onlyInjectedSettingsDirty reports whether everything dirty in the worktree is injected
-// hooks: nothing a commit would carry. Any doubt answers false.
-func onlyInjectedSettingsDirty(worktreePath string, cache *gitignoreFSCache) bool {
-	// Cheap precondition, so ordinary dirty worktrees skip the full status walk.
-	data, err := os.ReadFile(filepath.Join(worktreePath, injectedSettingsFile))
-	if err != nil {
+// differsOnlyByInjectedHooks reports whether an unstaged or untracked path holds nothing a
+// commit would carry but injected hooks. Any doubt answers false.
+func differsOnlyByInjectedHooks(worktreePath, rel string) bool {
+	if !isInjectedSettingsPath(rel) {
 		return false
 	}
-	if s, err := parseUserSettings(data); err != nil || !s.injected {
+	data, err := os.ReadFile(filepath.Join(worktreePath, filepath.FromSlash(rel)))
+	if err != nil {
 		return false
 	}
 	repo, err := OpenRepo(worktreePath)
-	if err != nil {
-		return false
-	}
-	worktree, err := repo.Worktree()
-	if err != nil {
-		return false
-	}
-	worktree.Filesystem = newCachedFilesystem(worktree.Filesystem, cache)
-	status, err := worktree.Status()
 	if err != nil {
 		return false
 	}
@@ -325,30 +315,11 @@ func onlyInjectedSettingsDirty(worktreePath string, cache *gitignoreFSCache) boo
 	if err != nil {
 		return false
 	}
-	for path, st := range status {
-		if st.Staging == git.Unmodified && st.Worktree == git.Unmodified {
-			continue
-		}
-		if !isInjectedSettingsPath(path) || !injectedOnly(repo, idx, worktreePath, path, st) {
-			return false
-		}
+	entry, err := idx.Entry(rel)
+	if errors.Is(err, index.ErrEntryNotFound) {
+		user, err := parseUserSettings(data)
+		return err == nil && user.injected && len(user.value) == 0
 	}
-	return true
-}
-
-func injectedOnly(repo *git.Repository, idx *index.Index, worktreePath, path string, st *git.FileStatus) bool {
-	data, err := os.ReadFile(filepath.Join(worktreePath, filepath.FromSlash(path)))
-	if err != nil {
-		return false
-	}
-	if st.Worktree == git.Untracked {
-		s, err := parseUserSettings(data)
-		return err == nil && s.injected && len(s.value) == 0
-	}
-	if st.Staging != git.Unmodified && st.Staging != git.Untracked {
-		return false
-	}
-	entry, err := idx.Entry(path)
 	if err != nil {
 		return false
 	}
@@ -356,7 +327,10 @@ func injectedOnly(repo *git.Repository, idx *index.Index, worktreePath, path str
 	if err != nil {
 		return false
 	}
+	if bytes.Equal(indexed, data) {
+		return true // only the stat data moved
+	}
 	// A difference with no injected hooks in the file is the user's, even if only layout.
 	user, err := parseUserSettings(data)
-	return err == nil && (bytes.Equal(indexed, data) || (user.injected && sameUserSettings(indexed, data)))
+	return err == nil && user.injected && sameUserSettings(indexed, data)
 }
