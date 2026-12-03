@@ -95,7 +95,7 @@
 	},
 	{
 		"heading": "Custom Rules",
-		"description": "Add your own rules on top of the built-ins. Match a tool, program or command pattern such as ^make lint, and choose to allow, block or escalate it.",
+		"description": "Add your own rules on top of the built-ins. Match a tool, program or command pattern such as ^chmod \\+x scripts/, and choose to allow, block or escalate it.",
 		"category": "Review & Approval",
 		"screenshot": "/shots/07-add-rule.webp",
 		"alt": "The custom approval rule form filled in with the details of a new rule",

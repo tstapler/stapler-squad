@@ -89,7 +89,7 @@ One list of the sessions waiting on you. Approve or deny a pending tool request,
 
 ## Custom Rules
 
-Add your own rules on top of the built-ins. Match a tool, program or command pattern such as `^make lint`, and choose to allow, block or escalate it.
+Add your own rules on top of the built-ins. Match a tool, program or command pattern such as `^chmod \+x scripts/`, and choose to allow, block or escalate it.
 
 ![Custom Rule](../assets/demo-recording/07-add-rule.png)
 
