@@ -159,15 +159,20 @@ func (rqs *ReviewQueueService) pendingApprovalID(item *queuepkg.ReviewItem) stri
 	if len(pending) == 0 {
 		pending = rqs.approvalStore.GetBySession(item.SessionID)
 	}
-	if len(pending) == 0 {
-		return ""
-	}
+	best, bestScore := "", -1
 	for _, a := range pending {
+		score := 0
+		if !a.Orphaned {
+			score += 2 // a live approval beats any restored one
+		}
 		if a.ID == item.Metadata["pending_approval_id"] {
-			return a.ID
+			score++
+		}
+		if score > bestScore {
+			best, bestScore = a.ID, score
 		}
 	}
-	return pending[0].ID
+	return best
 }
 
 // AcknowledgeSession marks a session as acknowledged in the review queue.

@@ -48,6 +48,75 @@ func TestReviewQueuePoller_should_QueueApprovalPending_When_OnlyTheHookReportsIt
 	assert.Equal(t, "approval-1", item.Metadata["pending_approval_id"])
 }
 
+// A controller-less session keeps prompt items on a Remove verdict, which must not keep a
+// finished approval's buttons alive.
+func TestApplyHookApproval_should_DropItem_When_ApprovalFinishedAndAgentIsActive(t *testing.T) {
+	t.Parallel()
+	poller, inst, _ := hookApprovalFixture(t)
+	queueApprovalItem(poller, inst.Title, "finished")
+	result := DetectionResult{Action: DetectionActionRemove}
+
+	keepGoing := poller.applyHookApproval(inst.Snapshot(), &result)
+
+	assert.False(t, keepGoing)
+	assert.False(t, poller.queue.Has(inst.Title))
+}
+
+func queueApprovalItem(p *ReviewQueuePoller, title, approvalID string) {
+	p.queue.Add(&queue.ReviewItem{
+		SessionID: title, Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh,
+		Metadata: map[string]string{"pending_approval_id": approvalID},
+	})
+}
+
+func orphanedBash(id string) []domain.ApprovalMetadata {
+	return []domain.ApprovalMetadata{{ApprovalID: id, ToolName: "Bash", Orphaned: true, CreatedAt: time.Now().Add(-time.Minute)}}
+}
+
+func TestApplyHookApproval_should_LetTerminalVerdictWin_When_ApprovalIsOrphaned(t *testing.T) {
+	t.Parallel()
+	poller, inst, provider := hookApprovalFixture(t)
+	provider.bySessionID[inst.UUID] = orphanedBash("orphan")
+
+	failed := DetectionResult{Action: DetectionActionAdd, Reason: queue.ReasonErrorState, Priority: queue.PriorityUrgent}
+	require.True(t, poller.applyHookApproval(inst.Snapshot(), &failed))
+	assert.Equal(t, queue.ReasonErrorState, failed.Reason)
+
+	idle := DetectionResult{Action: DetectionActionSkip}
+	require.True(t, poller.applyHookApproval(inst.Snapshot(), &idle))
+	assert.Equal(t, queue.ReasonApprovalPending, idle.Reason, "an idle session still shows the orphan")
+
+	queueApprovalItem(poller, inst.Title, "orphan")
+	active := DetectionResult{Action: DetectionActionRemove}
+	assert.False(t, poller.applyHookApproval(inst.Snapshot(), &active))
+	assert.False(t, poller.queue.Has(inst.Title))
+
+	later := DetectionResult{Action: DetectionActionSkip}
+	require.True(t, poller.applyHookApproval(inst.Snapshot(), &later))
+	assert.Equal(t, DetectionActionSkip, later.Action, "an orphan the agent moved past stays dismissed")
+}
+
+func TestApplyHookApproval_should_StaySkipped_When_UserAcknowledgedTheOrphan(t *testing.T) {
+	t.Parallel()
+	poller, inst, provider := hookApprovalFixture(t)
+	provider.bySessionID[inst.UUID] = orphanedBash("orphan")
+	inst.MarkAcknowledged()
+	result := DetectionResult{Action: DetectionActionSkip}
+
+	require.True(t, poller.applyHookApproval(inst.Snapshot(), &result))
+
+	assert.Equal(t, DetectionActionSkip, result.Action)
+}
+
+func TestHighestRiskApproval_should_PreferALiveApproval_When_AnOrphanIsRiskier(t *testing.T) {
+	t.Parallel()
+	got := highestRiskApproval([]domain.ApprovalMetadata{
+		{ApprovalID: "orphan", RiskLevel: "critical", Orphaned: true},
+		{ApprovalID: "live", RiskLevel: "low"},
+	})
+	assert.Equal(t, "live", got.ApprovalID)
+}
+
 // An item queued moments earlier (stale here, or a terminal-detected prompt) must pick the
 // approval up at once instead of waiting out the re-add limit.
 func TestReviewQueuePoller_should_AttachApproval_When_ItemWasJustQueued(t *testing.T) {

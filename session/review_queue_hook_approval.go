@@ -1,6 +1,8 @@
 package session
 
 import (
+	"slices"
+
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
@@ -21,7 +23,37 @@ func (rqp *ReviewQueuePoller) pendingHookApprovals(snap *domain.InstanceSnapshot
 	if len(approvals) == 0 && snap.UUID != snap.Title {
 		approvals = provider.GetApprovalMetadataBySession(snap.Title)
 	}
-	return approvals
+	return slices.DeleteFunc(approvals, func(a domain.ApprovalMetadata) bool {
+		_, dismissed := rqp.dismissedOrphans.Load(a.ApprovalID)
+		return a.Orphaned && dismissed
+	})
+}
+
+// decidingApproval picks the approval that may override the terminal verdict. A live one
+// always may. An orphan (restored after a restart, possibly long answered) yields to an
+// acknowledgment and to a Remove verdict, which also dismisses it for good.
+func (rqp *ReviewQueuePoller) decidingApproval(snap *domain.InstanceSnapshot, action DetectionAction) (domain.ApprovalMetadata, bool) {
+	approvals := rqp.pendingHookApprovals(snap)
+	if len(approvals) == 0 {
+		return domain.ApprovalMetadata{}, false
+	}
+	best := highestRiskApproval(approvals)
+	if !best.Orphaned {
+		return best, true
+	}
+	if action == DetectionActionRemove {
+		for _, a := range approvals {
+			rqp.dismissedOrphans.Store(a.ApprovalID, struct{}{})
+		}
+		return domain.ApprovalMetadata{}, false
+	}
+	approvals = slices.DeleteFunc(approvals, func(a domain.ApprovalMetadata) bool {
+		return snap.LastAcknowledged.After(a.CreatedAt)
+	})
+	if len(approvals) == 0 {
+		return domain.ApprovalMetadata{}, false
+	}
+	return highestRiskApproval(approvals), true
 }
 
 // applyHookApproval lets a pending hook approval decide the verdict: the agent is blocked on
@@ -29,24 +61,28 @@ func (rqp *ReviewQueuePoller) pendingHookApprovals(snap *domain.InstanceSnapshot
 // the re-add limits cannot keep a queued item that lacks it or still names a finished one.
 // It reports false when it removed a finished approval's item and nothing replaces it.
 func (rqp *ReviewQueuePoller) applyHookApproval(snap *domain.InstanceSnapshot, result *DetectionResult) bool {
-	approvals := rqp.pendingHookApprovals(snap)
+	a, blocked := rqp.decidingApproval(snap, result.Action)
 	existing, queued := rqp.queue.Get(snap.Title)
 	queuedID := ""
 	if queued {
 		queuedID = existing.Metadata[pendingApprovalIDKey]
 	}
-	if len(approvals) == 0 {
+	// A prompt the terminal shows right now outranks an orphan.
+	if blocked && a.Orphaned && result.Action == DetectionActionAdd && isNeedsHumanReason(result.Reason) && result.Reason != queue.ReasonApprovalPending {
+		blocked = false
+	}
+	if !blocked {
 		if queuedID == "" {
 			return true
 		}
 		result.NewEpisode = true
-		if result.Action != DetectionActionSkip {
+		if result.Action == DetectionActionAdd {
 			return true
 		}
+		// Remove directly: handleDetectedRemove would keep a controller-less prompt item.
 		rqp.removeFromQueue(snap.Title)
 		return false
 	}
-	a := highestRiskApproval(approvals)
 	if result.Action != DetectionActionAdd || result.Reason != queue.ReasonApprovalPending {
 		result.Context = "Permission required: " + a.ToolName
 	}

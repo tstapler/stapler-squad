@@ -119,6 +119,20 @@ func TestGetReviewQueue_should_AttachApprovalID_When_ApprovalIsStoredByUUID(t *t
 	require.Equal(t, "approval-1", resp.Msg.ReviewQueue.Items[0].Metadata["pending_approval_id"])
 }
 
+func TestPendingApprovalID_should_PreferALiveApproval_When_ItemNamesAnOrphan(t *testing.T) {
+	t.Parallel()
+	rqs, _, _, cleanup := setupRQSFixture(t)
+	t.Cleanup(cleanup)
+	store := approvalkit.NewApprovalStore("")
+	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "orphan", SessionID: "s", Orphaned: true}))
+	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "live", SessionID: "s"}))
+	rqs.SetApprovalStore(store)
+
+	got := rqs.pendingApprovalID(&queue.ReviewItem{SessionID: "s", Metadata: map[string]string{"pending_approval_id": "orphan"}})
+
+	require.Equal(t, "live", got)
+}
+
 // TestAcknowledgeSession_EmptyID verifies that a missing session ID returns InvalidArgument.
 func TestAcknowledgeSession_EmptyID(t *testing.T) {
 	t.Parallel()

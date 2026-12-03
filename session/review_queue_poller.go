@@ -110,6 +110,13 @@ func riskLevelRank(level string) int {
 func highestRiskApproval(approvals []domain.ApprovalMetadata) domain.ApprovalMetadata {
 	best := approvals[0]
 	for _, a := range approvals[1:] {
+		// A live approval beats any orphan, whatever its risk.
+		if a.Orphaned != best.Orphaned {
+			if best.Orphaned {
+				best = a
+			}
+			continue
+		}
 		if riskLevelRank(a.RiskLevel) > riskLevelRank(best.RiskLevel) {
 			best = a
 		}
@@ -127,6 +134,7 @@ type ReviewQueuePoller struct {
 	config           ReviewQueuePollerConfig
 	statusDetector   detection.TerminalDetector         // For detecting status in sessions without claudectl.ClaudeController
 	approvalProvider domain.ApprovalMetadataProvider    // Optional: enriches approval items with hook metadata
+	dismissedOrphans sync.Map                           // approval IDs of orphans the agent has moved past
 	contentProvider  ContentProvider                    // Fetches and caches terminal content
 	statusDeterminer StatusDeterminer                   // Evaluates whether session should be in queue
 	tmuxSocket       tmux.SocketQuerier                 // Tmux server-socket queries for reconcileSessions; fakeable in tests
