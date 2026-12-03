@@ -1,5 +1,5 @@
 // @feature website-demos
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 /** The dashboard's session list is pane/window based; its rows carry this test id (there are no cards). */
 export const ROW = '[data-testid="session-row"]';
@@ -16,6 +16,47 @@ export async function openFilters(page: Page): Promise<void> {
 export async function groupBy(page: Page, value: 'tag' | 'branch'): Promise<void> {
   await openFilters(page);
   await page.locator(GROUP_BY).selectOption(value);
+}
+
+export async function closeFilters(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /^Filters/ }).click();
+  await expect(page.locator(GROUP_BY)).toBeHidden();
+}
+
+/** A session no search term used in captures matches, so its absence proves the list narrowed. */
+export const UNRELATED_ROW = 'feature/repository-interface';
+
+// A row can match on its title or tags, which it does not print, so rows are not checked for the term.
+export const searchedFor = (query: string) => async (page: Page) => {
+  await expect(page.locator(SEARCH).first()).toHaveValue(query);
+  await expect(page.locator(ROW).filter({ hasText: UNRELATED_ROW })).toHaveCount(0);
+  await expect(page.locator(ROW).filter({ hasText: query }).nth(1)).toBeVisible();
+};
+
+const EMPTY_PANE = '[data-testid^="pane-choose-session"]';
+
+/** The home layout opens an empty second pane; closing it gives the list the whole window. */
+export async function widenList(page: Page): Promise<void> {
+  await page.locator(ROW).first().waitFor();
+  if ((await page.locator(EMPTY_PANE).count()) === 0) return;
+  await page.getByRole('button', { name: 'Close pane' }).nth(1).click();
+  await expect(page.locator(EMPTY_PANE)).toHaveCount(0);
+}
+
+export async function showDiffColumn(page: Page): Promise<void> {
+  const columns = page.getByRole('button', { name: /Columns/ }).first();
+  await columns.click();
+  await page.getByRole('checkbox', { name: 'Diff', exact: true }).check();
+  await columns.click();
+}
+
+/** Opens a session's tab and gives its pane the whole window. */
+export async function openSession(page: Page, text: string, tab: RegExp): Promise<void> {
+  await page.locator(ROW).filter({ hasText: text }).first().click();
+  await page.getByRole('tab', { name: tab }).first().click();
+  await page.getByRole('button', { name: 'Close pane' }).first().click();
+  await expect(page.locator(ROW)).toHaveCount(0);
+  await page.locator('button[role="tab"][aria-selected="true"]').first().waitFor();
 }
 
 /** On a phone the window shows one pane at a time; panes are picked from the "Switch pane" sheet. */

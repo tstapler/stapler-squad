@@ -13,6 +13,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -69,7 +70,15 @@ func (o options) compose() (*scenario.Composite, time.Time, error) {
 	if err != nil {
 		return nil, ref, fmt.Errorf("invalid --ref: %w", err)
 	}
-	deps := scenario.Deps{WriteSessions: writeRecords, WriteDefault: demo.SeedDirectory, WorkDir: o.workdir}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, ref, fmt.Errorf("resolve home: %w", err)
+	}
+	deps := scenario.Deps{WriteSessions: writeRecords, WriteDefault: demo.SeedDirectory, WorkDir: o.workdir, OwnHome: home}
+	if o.workdir != "" {
+		// record-website-demos.sh puts the work dir inside the server's data dir.
+		deps.Backdate = backdater(filepath.Dir(filepath.Clean(o.workdir)))
+	}
 	c, err := scenario.Compose(strings.Split(o.scenarios, ","), deps)
 	return c, ref, err
 }
