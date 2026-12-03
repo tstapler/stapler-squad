@@ -155,7 +155,7 @@ func TestApprove_FromHibernated_Succeeds(t *testing.T) {
 	// write and resumeFromHibernationLocked's async write-back-on-failure both
 	// publish through i.snapshot (an atomic.Pointer), so this is the only read
 	// that's ordered against both without racing under -race. See the doc
-	// comment on (*Instance).GetStatus in instance_state.go.
+	// comment on (*record.Record).GetStatus in internal/record/state.go.
 	if status := inst.Snapshot().Status; status != domain.Active {
 		t.Errorf("expected status Active after Approve from Hibernated, got %s", status)
 	}
@@ -242,7 +242,7 @@ func TestApprove_AllSourceStatuses(t *testing.T) {
 			// has already returned. Both that write-back and transitionToLocked's own
 			// synchronous write publish through i.snapshot (an atomic.Pointer), so
 			// this is the only read ordered against both without racing under -race.
-			// See the doc comment on (*Instance).GetStatus in instance_state.go.
+			// See the doc comment on (*record.Record).GetStatus in internal/record/state.go.
 			if status := inst.Snapshot().Status; tt.expectPass && status != domain.Active {
 				t.Errorf("expected status Active after Approve from %s, got %s", tt.from, status)
 			}

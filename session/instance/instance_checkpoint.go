@@ -291,13 +291,3 @@ func isPathUnderDir(path, dir string) bool {
 	}
 	return true
 }
-
-// GetCheckpoints returns a snapshot copy of the checkpoint list, safe for
-// concurrent reads from outside the instance's lock domain.
-func (i *Instance) GetCheckpoints() domain.CheckpointList {
-	i.mu().RLock()
-	defer i.mu().RUnlock()
-	cp := make(domain.CheckpointList, len(i.Checkpoints))
-	copy(cp, i.Checkpoints)
-	return cp
-}

@@ -299,21 +299,6 @@ func (i *Instance) ActiveDir() string {
 	return i.GetPath()
 }
 
-// GetPath returns the instance's repository root path. Written under
-// i.mu by setGitHubResolutionLocked once deferred GitHub URL resolution
-// completes in the background, so reads must go through this lock-free
-// accessor (the published atomic Snapshot) rather than the bare i.Path field.
-func (i *Instance) GetPath() string {
-	return i.Snapshot().Path
-}
-
-// GetCreationWarning returns the one-time base-branch-divergence warning set
-// by gitwt.Provision, if any, via the lock-free published
-// Snapshot() rather than the bare i.CreationWarning field.
-func (i *Instance) GetCreationWarning() string {
-	return i.Snapshot().CreationWarning
-}
-
 // Workspace returns every path concept this session has, named. See the
 // Workspace type for which field answers which question — in particular
 // ActiveDir to compare sessions, ExistingDir to open files. Prefer it to
@@ -585,10 +570,4 @@ func (i *Instance) populateWorktreeInfoOnLoad() {
 // (not a snapshot field) because the manager is a behaviour object.
 func (i *Instance) GitManager() *gitwt.Manager {
 	return &i.gitManager
-}
-
-// WorkspaceKey returns this instance's workspace identity. See domain.WorkspaceKey
-// for the derivation rules.
-func (i *Instance) WorkspaceKey() string {
-	return domain.WorkspaceKey(i.GitHubOwner, i.GitHubRepo, i.MainRepoPath, i.Path)
 }

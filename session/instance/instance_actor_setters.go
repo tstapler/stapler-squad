@@ -556,12 +556,6 @@ func (i *Instance) SetInitialPromptSentAt(t time.Time) {
 	}
 }
 
-// GetInitialPromptSentAt reads InitialPromptSentAt via the lock-free published
-// Snapshot() rather than the bare field -- see instance-lock-free-reads.md.
-func (i *Instance) GetInitialPromptSentAt() time.Time {
-	return i.Snapshot().InitialPromptSentAt
-}
-
 // ---- AutoYes --------------------------------------------------------------------
 
 func setAutoYesLocked(s *instanceState, v bool) {
