@@ -38,7 +38,6 @@ var legacyPRReaders = map[string]string{
 	"server/reviewqueue/review_queue_manager.go":                readsSnapshot,
 	"server/services/approvals/approval_service.go":             readsSnapshot,
 	"server/services/debuglogs/debug_snapshot.go":               readsInstanceData,
-	"server/services/sessioncreate/create.go":                   readsSnapshot, // writes InstanceOptions only; the instance attaches it
 	"server/services/unfinishedwork/unfinished_work_service.go": readsInstanceData,
 	"session/instance/instance.go":                              readsSnapshot,
 	"session/instance/internal/record/state.go":                 readsSnapshot, // HasGitHubPR reads the published PR number
