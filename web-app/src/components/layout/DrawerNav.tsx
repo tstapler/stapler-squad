@@ -12,6 +12,8 @@ import { ReviewQueueNavBadge } from "@/components/sessions/ReviewQueueNavBadge";
 import { UnfinishedNavBadge } from "@/components/unfinished/UnfinishedNavBadge";
 import { StuckNavBadge } from "@/components/backlog-stuck/StuckNavBadge";
 import { NotificationsNavBadge } from "@/components/ui/NotificationsNavBadge";
+import { AuthIndicator } from "./LazyAuthIndicator";
+import { drawerFooter } from "./AuthIndicator.css";
 import { Tooltip } from "@/components/ui/Tooltip";
 import {
   drawer,
@@ -101,6 +103,10 @@ export function DrawerNav() {
 
       <div className={drawerDivider} />
 
+      <div className={drawerFooter} data-testid="auth-chip-slot">
+        <AuthIndicator variant="drawer" compact={!isDrawerOpen} />
+      </div>
+
       <button
         className={toggleButton}
         onClick={toggleDrawer}
@@ -108,6 +114,7 @@ export function DrawerNav() {
         aria-expanded={isDrawerOpen}
         title={isDrawerOpen ? "Collapse navigation" : "Expand navigation"}
       >
+        {/* analytics-exempt */}
         <span aria-hidden="true">
           {isDrawerOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
         </span>
