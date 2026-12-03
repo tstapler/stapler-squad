@@ -139,6 +139,17 @@ describe("useLogViewer live tail", () => {
     expect(result.current.logs).toHaveLength(452);
   });
 
+  it("keeps every line of a burst whose last write carries an early timestamp", async () => {
+    const { result } = open();
+    await tick();
+    for (let i = 0; i < 450; i++) file.push(line(`burst ${i}`, 2000 + i));
+    file.push(line("late writer", 2100));
+    await tick();
+    await tick();
+
+    expect(result.current.logs).toHaveLength(453);
+  });
+
   it("bounds the lines held in the browser, dropping the oldest", async () => {
     const { result } = open();
     await tick();

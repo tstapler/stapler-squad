@@ -108,29 +108,11 @@ function toDisplayEntry(e: ProtoLogEntry): DisplayLogEntry {
   };
 }
 
-const POLL_PAGE_SIZE = 200;
-/** A poll that finds more than this many pages keeps only the newest. */
-const POLL_MAX_PAGES = 10;
+/** One request per poll: paging by offset skips lines when writes land out of timestamp order. */
+const POLL_LIMIT = 2000;
 /** Lines kept in the browser while following; a paused reader gets PAUSED_HELD_FACTOR times more. */
 const MAX_HELD_LINES = 2000;
 const PAUSED_HELD_FACTOR = 5;
-
-type LogsClient = ReturnType<typeof createClient<typeof SessionService>>;
-type LogsQuery = Parameters<LogsClient["getLogs"]>[0];
-
-/** Every line matching `query`, oldest first, across as many pages as POLL_MAX_PAGES allows. */
-async function fetchPages(client: LogsClient, query: LogsQuery): Promise<ProtoLogEntry[]> {
-  const newestFirst: ProtoLogEntry[] = [];
-  let endTime: ProtoLogEntry["timestamp"];
-  for (let page = 0; page < POLL_MAX_PAGES; page++) {
-    const response = await client.getLogs({ ...query, limit: POLL_PAGE_SIZE, offset: page * POLL_PAGE_SIZE, endTime });
-    newestFirst.push(...(response.entries ?? []));
-    if (!response.hasMore) break;
-    // Pin the window so lines written between pages do not shift the offsets.
-    endTime ??= response.entries[0]?.timestamp;
-  }
-  return newestFirst.reverse();
-}
 
 export function useLogViewer(
   source: "app" | "session",
@@ -275,11 +257,14 @@ export function useLogViewer(
     try {
       const held = entriesRef.current.map((e) => e.raw);
       const startTime = pollStart(held, timeRangeStartMs, floorRef.current);
-      const polled = await fetchPages(client, {
+      const response = await client.getLogs({
         sessionId: source === "session" ? sessionId : undefined,
         startTime,
+        limit: POLL_LIMIT,
+        offset: 0,
       });
       if (generation !== generationRef.current) return false;
+      const polled = [...(response.entries ?? [])].reverse();
       setLastRefresh(new Date());
       setError(null);
       const fresh = unseenLines(held, polled, startTime);
