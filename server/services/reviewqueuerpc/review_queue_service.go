@@ -127,11 +127,11 @@ func (rqs *ReviewQueueService) GetReviewQueue(
 	if rqs.approvalStore != nil {
 		for _, item := range filteredItems {
 			if item.Reason == queuepkg.ReasonApprovalPending {
-				if pending := rqs.approvalStore.GetBySession(item.SessionID); len(pending) > 0 {
+				if id := rqs.pendingApprovalID(item); id != "" {
 					if approvalIDs == nil {
 						approvalIDs = make(map[string]string)
 					}
-					approvalIDs[item.SessionID] = pending[0].ID
+					approvalIDs[item.SessionID] = id
 				}
 			}
 		}
@@ -142,6 +142,32 @@ func (rqs *ReviewQueueService) GetReviewQueue(
 	return connect.NewResponse(&sessionv1.GetReviewQueueResponse{
 		ReviewQueue: protoQueue,
 	}), nil
+}
+
+// pendingApprovalID returns the approval the item's buttons should resolve, keeping the one
+// the item already names while it is still pending. Items are keyed by Title but approvals
+// by the session's UUID (Title only for sessions without one).
+func (rqs *ReviewQueueService) pendingApprovalID(item *queuepkg.ReviewItem) string {
+	var pending []*approvalkit.PendingApproval
+	if rqs.reviewQueuePoller != nil {
+		if inst := rqs.reviewQueuePoller.FindInstance(item.SessionID); inst != nil {
+			if uuid := inst.Snapshot().UUID; uuid != "" {
+				pending = rqs.approvalStore.GetBySession(uuid)
+			}
+		}
+	}
+	if len(pending) == 0 {
+		pending = rqs.approvalStore.GetBySession(item.SessionID)
+	}
+	if len(pending) == 0 {
+		return ""
+	}
+	for _, a := range pending {
+		if a.ID == item.Metadata["pending_approval_id"] {
+			return a.ID
+		}
+	}
+	return pending[0].ID
 }
 
 // AcknowledgeSession marks a session as acknowledged in the review queue.

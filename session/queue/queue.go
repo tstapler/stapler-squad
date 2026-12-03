@@ -279,7 +279,8 @@ func (rq *ReviewQueue) Add(item *ReviewItem) bool {
 		hasSignificantChange := existingItem.Reason != item.Reason ||
 			existingItem.Priority != item.Priority ||
 			existingItem.Context != item.Context ||
-			!existingItem.LastActivity.Equal(item.LastActivity)
+			!existingItem.LastActivity.Equal(item.LastActivity) ||
+			existingItem.Metadata["pending_approval_id"] != item.Metadata["pending_approval_id"]
 
 		if hasSignificantChange {
 			notifyUpdated = true

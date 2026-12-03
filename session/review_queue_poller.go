@@ -912,6 +912,9 @@ func (rqp *ReviewQueuePoller) evaluateSession(inst *instance.Instance, paneActiv
 	// Status determination: pure evaluation, no side effects.
 	// Handles controller-based and terminal-content detection, idle/staleness checks.
 	result := rqp.statusDeterminer.Determine(inst, content, statusInfo, rqp.statusDetector, opts)
+	if !rqp.applyHookApproval(snap, &result) {
+		return
+	}
 
 	if result.Action == DetectionActionRemove {
 		rqp.handleDetectedRemove(snap.Title, statusInfo)
@@ -1034,21 +1037,11 @@ func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *dom
 }
 
 // enrichApprovalMetadata adds hook metadata from ApprovalStore (Story 3, Task 3.2).
-//
-// ApprovalHandler.resolveSessionID stores PendingApproval.SessionID as the session's stable
-// ID (UUID when present, Title only as a fallback), but ReviewItem is keyed by Title, so
-// look up by UUID first and fall back to Title for sessions without a UUID.
 func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, snap *domain.InstanceSnapshot) {
-	rqp.mu.RLock()
-	provider := rqp.approvalProvider
-	rqp.mu.RUnlock()
-	if item.Reason != queue.ReasonApprovalPending || provider == nil {
+	if item.Reason != queue.ReasonApprovalPending {
 		return
 	}
-	approvals := provider.GetApprovalMetadataBySession(snap.UUID)
-	if len(approvals) == 0 && snap.UUID != snap.Title {
-		approvals = provider.GetApprovalMetadataBySession(snap.Title)
-	}
+	approvals := rqp.pendingHookApprovals(snap)
 	if len(approvals) == 0 {
 		return
 	}
@@ -1056,7 +1049,7 @@ func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, sna
 	if item.Metadata == nil {
 		item.Metadata = make(map[string]string)
 	}
-	item.Metadata["pending_approval_id"] = a.ApprovalID
+	item.Metadata[pendingApprovalIDKey] = a.ApprovalID
 	item.Metadata["tool_name"] = a.ToolName
 	setIfNonEmpty(item.Metadata, "tool_input_command", toolInputString(a.ToolInput, "command"))
 	setIfNonEmpty(item.Metadata, "tool_input_file", toolInputString(a.ToolInput, "file_path"))

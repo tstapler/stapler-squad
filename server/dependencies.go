@@ -348,10 +348,14 @@ func syncOrphanedApprovalsToQueue(
 		return
 	}
 
-	// Build a lookup map for instances by title
-	instMap := make(map[string]*instance.Instance, len(instances))
+	// Approvals are stored by session UUID (Title only as a fallback).
+	instMap := make(map[string]*instance.Instance, 2*len(instances))
 	for _, inst := range instances {
-		instMap[inst.Title] = inst
+		snap := inst.Snapshot()
+		instMap[snap.Title] = inst
+		if snap.UUID != "" {
+			instMap[snap.UUID] = inst
+		}
 	}
 
 	added := 0
@@ -388,6 +392,7 @@ func syncOrphanedApprovalsToQueue(
 		// Enrich with instance data if available
 		if inst, ok := instMap[approval.SessionID]; ok {
 			snap := inst.Snapshot()
+			item.SessionID, item.SessionName = snap.Title, snap.Title // the queue is keyed by Title
 			item.Program = inst.Program
 			item.Branch = inst.Branch
 			item.Path = snap.Path

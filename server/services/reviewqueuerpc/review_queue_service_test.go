@@ -9,6 +9,7 @@ import (
 
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -96,6 +97,26 @@ func TestAcknowledgeSession_UnknownSession(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	require.True(t, resp.Msg.Success)
+}
+
+// Queue items are keyed by Title but hook approvals by session UUID.
+func TestGetReviewQueue_should_AttachApprovalID_When_ApprovalIsStoredByUUID(t *testing.T) {
+	t.Parallel()
+	rqs, poller, _, cleanup := setupRQSFixture(t)
+	t.Cleanup(cleanup)
+
+	inst := instance.NewWithData(fields.Data{Title: "by-title", UUID: "by-uuid", Status: domain.Active})
+	poller.SetInstances([]*instance.Instance{inst})
+	store := approvalkit.NewApprovalStore("")
+	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "approval-1", SessionID: "by-uuid", ToolName: "Bash"}))
+	rqs.SetApprovalStore(store)
+	rqs.GetQueue().Add(&queue.ReviewItem{SessionID: "by-title", SessionName: "by-title", Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh})
+
+	resp, err := rqs.GetReviewQueue(context.Background(), connect.NewRequest(&sessionv1.GetReviewQueueRequest{}))
+
+	require.NoError(t, err)
+	require.Len(t, resp.Msg.ReviewQueue.Items, 1)
+	require.Equal(t, "approval-1", resp.Msg.ReviewQueue.Items[0].Metadata["pending_approval_id"])
 }
 
 // TestAcknowledgeSession_EmptyID verifies that a missing session ID returns InvalidArgument.

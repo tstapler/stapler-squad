@@ -1,5 +1,7 @@
 package domain
 
+import "time"
+
 // ApprovalMetadata holds metadata about a pending approval for enriching review queue items.
 type ApprovalMetadata struct {
 	ApprovalID string
@@ -7,6 +9,7 @@ type ApprovalMetadata struct {
 	ToolInput  map[string]interface{}
 	Cwd        string
 	Orphaned   bool
+	CreatedAt  time.Time
 
 	// EscalationReason and EscalationCategory explain why this request was
 	// escalated for manual review (no-match/explicit-rule/domain-age/
