@@ -94,6 +94,16 @@ func RegisterLocalLoginRoutes(mux *http.ServeMux, l *LocalLogin, withStatus bool
 	}
 }
 
+// RegisterAuthDisabledStatusRoute registers GET /auth/status for a server with no auth at all
+// (no remote access, passkeys or local auth), so the UI gets JSON instead of the SPA fallback page.
+func RegisterAuthDisabledStatusRoute(mux *http.ServeMux) {
+	mux.HandleFunc("GET /auth/status", func(w http.ResponseWriter, _ *http.Request) {
+		st := SessionStatus{Authenticated: true}
+		st.setLoginMethods(nil, "")
+		writeStatus(w, st)
+	})
+}
+
 // status reports auth state to the UI when no passkey subsystem is running.
 func (l *LocalLogin) status(w http.ResponseWriter, r *http.Request) {
 	st := SessionStatus{AuthEnabled: true}
