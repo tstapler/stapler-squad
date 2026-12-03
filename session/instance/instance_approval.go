@@ -104,7 +104,7 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 
 	i.send(func(s *instanceState) {
 		// send() only auto-republishes the snapshot when a live actor is running
-		// (runActor's loop, after every command); in the actor-less fallback path
+		// (the record actor loop, after every command); in the actor-less fallback path
 		// (li == nil — e.g. plain-struct-literal tests) nothing else does this, so
 		// the mutation above would never become visible via Snapshot(). Publish
 		// explicitly here, matching transitionToLocked's own discipline — but only
@@ -114,7 +114,7 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		// UpdateTimestamps and the buildSnapshot read are done under i.mu so this
 		// is ordered against legacy direct-lock setters (MarkViewed & co.) that
 		// read these same fields via buildSnapshot under i.mu.Lock() from outside
-		// the actor. See runActor's doc comment in actor.go.
+		// the actor. See record.Attach's doc comment.
 		s.inst.mu().Lock()
 		prevMeaningful := s.inst.LastMeaningfulOutput
 		changed := updateReviewTimestamps(&s.inst.ReviewState, content, filteredContent, shouldUpdateMeaningful, s.inst.Title)

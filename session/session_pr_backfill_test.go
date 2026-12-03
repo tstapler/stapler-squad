@@ -10,7 +10,6 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/prmirror"
-	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 
 	"github.com/stretchr/testify/assert"
@@ -614,7 +613,7 @@ func TestRollbackRedeploy_ShouldImportBeforeProjection_WhenOldBinaryWroteLegacyO
 
 	snap := inst.Snapshot().GitHub
 	require.Len(t, snap.PRs, 2)
-	want, ok := prset.ProjectLegacyPRMirror(snap.PRs, inst.Snapshot().Branch)
+	want, ok := domain.ProjectLegacyPRMirror(snap.PRs, inst.Snapshot().Branch)
 	require.True(t, ok)
 	row := sessionMirror(t, storage, "rolled-back")
 	assert.Equal(t, want.Number, row.GitHubPRNumber, "the stored columns read ActivePR of {11,12}")

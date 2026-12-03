@@ -27,7 +27,7 @@ func TestRecoverFromStopped_should_ResetCreationProgressClock(t *testing.T) {
 					Title:  "retry-clock",
 					Status: from,
 				})
-				built.creationProgressUpdatedAt = old
+				*built.creationProgressUpdatedAt() = old
 				return built
 			}()
 
@@ -47,7 +47,7 @@ func TestTransitionTo_should_ResetCreationProgressClock_When_EnteringCreating(t 
 			Title:  "retry-clock",
 			Status: domain.Failed,
 		})
-		built.creationProgressUpdatedAt = old
+		*built.creationProgressUpdatedAt() = old
 		return built
 	}()
 

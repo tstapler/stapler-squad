@@ -34,6 +34,7 @@ go_library(
         "instance_values.go",
         "integration_credential.go",
         "load_options.go",
+        "pr_legacy_mirror.go",
         "pr_link.go",
         "pr_set.go",
         "pr_values.go",

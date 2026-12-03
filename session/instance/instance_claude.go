@@ -313,7 +313,7 @@ func (i *Instance) ClearConversationState() {
 	// that mutate fields directly under i.mu.Lock() from outside the actor.
 	// Take i.mu too (nested inside claudeSessionMu, the only lock order used
 	// anywhere for these two locks) around the writes AND the buildSnapshot
-	// call, not just the read — see runActor's doc comment in actor.go.
+	// call, not just the read — see record.Attach's doc comment.
 	i.mu().Lock()
 	if i.claudeSession != nil {
 		i.claudeSession.ConversationUUID = ""
