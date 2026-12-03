@@ -128,6 +128,31 @@ describe("usePaneReducer persistence", () => {
     expect(result.current[0].focusedPaneId).toBe("list-pane");
   });
 
+  it("usePaneReducer_should_keepBothPanesAndRatio_When_focusedSessionDeleted", async () => {
+    // Desktop shows every pane at once: deleting the focused session must only
+    // clear its sessionId and move focus, never remove a pane or change the split.
+    savePaneLayout(makeSavedLayout("session-abc"));
+    const { result, rerender } = renderHook(
+      ({ sessions }: { sessions: { id: string }[] }) => usePaneReducer(sessions),
+      { initialProps: { sessions: [] as { id: string }[] } }
+    );
+    await act(async () => {
+      rerender({ sessions: [{ id: "session-abc" }] });
+    });
+    await act(async () => {
+      rerender({ sessions: [] });
+    });
+
+    const root = result.current[0].root as SplitPane;
+    expect(root.type).toBe("split");
+    expect(root.direction).toBe("vertical");
+    expect(root.ratio).toBe(0.4);
+    expect((root.first as LeafPane).id).toBe("list-pane");
+    expect((root.second as LeafPane).id).toBe("detail-pane");
+    expect((root.second as LeafPane).sessionId).toBeNull();
+    expect(result.current[0].zoomedPaneId).toBeNull();
+  });
+
   it("usePaneReducer_should_keepFocus_When_nonFocusedSessionDeleted", async () => {
     const base = makeSavedLayout("session-a");
     const split = base.root as SplitPane;
