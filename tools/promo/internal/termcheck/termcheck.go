@@ -45,13 +45,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	ocrAllow := fs.String("ocr-allowlist", OCRAllowlistPath, "OCR false-positive allow-list, shot-name:reason (media-text mode; absent means empty)")
 	minWords := fs.Int("min-words", 0, "media-text mode: fail unless OCR recognised at least this many words in total")
 	leakIgnore := fs.String("leak-ignore", "", "leak mode: comma-separated documented fake path prefixes removed before matching (tests/demo/scenario/leak_test.go)")
+	hosts := fs.String("capture-hosts", "", "leak mode: comma-separated host names that must not appear; this host's name is always added")
 	redact := fs.Bool("redact", false, "name only the file and line of a finding, never the term (CI logs are public)")
 	patterns := fs.String("patterns", "banned", "banned (trademark terms) or leak (paths, tokens, emails; needs -dir)")
 	if err := fs.Parse(args); err != nil {
 		return ExitError
 	}
 	if *patterns == "leak" {
-		return runLeak(*dir, *redact, splitList(*leakIgnore), stdout, stderr)
+		return runLeak(*dir, *redact, splitList(*leakIgnore), splitList(*hosts), stdout, stderr)
 	}
 	if *patterns != "banned" {
 		fmt.Fprintf(stderr, "termcheck: unknown -patterns %q (want banned or leak)\n", *patterns)
@@ -149,12 +150,18 @@ func splitList(s string) []string {
 	return out
 }
 
-func runLeak(dir string, redact bool, ignore []string, stdout, stderr io.Writer) int {
+func runLeak(dir string, redact bool, ignore, hosts []string, stdout, stderr io.Writer) int {
 	if dir == "" {
 		fmt.Fprintln(stderr, "termcheck: -dir is required for -patterns=leak")
 		return ExitError
 	}
-	found, err := termscan.ScanLeaks(termscan.DirSource{Dir: dir}, ignore)
+	// The media is scanned on the machine that captured it, so its name must not be in it.
+	own, err := os.Hostname()
+	if err != nil {
+		fmt.Fprintln(stderr, "termcheck:", err)
+		return ExitError
+	}
+	found, err := termscan.ScanLeaks(termscan.DirSource{Dir: dir}, ignore, termscan.HostPatterns(append(hosts, own))...)
 	if err != nil {
 		fmt.Fprintln(stderr, "termcheck:", err)
 		return ExitError

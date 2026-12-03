@@ -17,6 +17,27 @@ type Pattern struct {
 // Find returns the first match in text, or "" if none.
 func (p Pattern) Find(text string) string { return p.re.FindString(text) }
 
+// HostPatterns returns patterns for the given host names (the machines that captured or
+// scan the media), each in full and by its first label. Short and generic names are skipped.
+func HostPatterns(hosts []string) []Pattern {
+	generic := map[string]bool{"localhost": true, "runner": true, "ubuntu": true, "debian": true, "fedora": true, "archlinux": true}
+	seen := map[string]bool{}
+	var out []Pattern
+	for _, host := range hosts {
+		host = strings.ToLower(strings.TrimSpace(host))
+		first, _, _ := strings.Cut(host, ".")
+		for _, name := range []string{host, first} {
+			if len(name) < 4 || generic[name] || seen[name] {
+				continue
+			}
+			seen[name] = true
+			expr := `(?i)(?:^|[^a-z0-9])` + regexp.QuoteMeta(name) + `(?:$|[^a-z0-9])`
+			out = append(out, Pattern{Name: "capture host name", re: regexp.MustCompile(expr)})
+		}
+	}
+	return out
+}
+
 // LeakPatterns returns freshly compiled leak patterns (R14): developer and CI
 // paths, hostnames, tokens and email addresses. It is a function, not a package
 // variable, because gochecknoglobals covers this package; callers that loop
@@ -28,6 +49,9 @@ func LeakPatterns() []Pattern {
 		{"mktemp directory", `/tmp/tmp\.`},
 		{"GitHub token", `ghp_[A-Za-z0-9]`},
 		{"internal hostname", `\.internal\b`},
+		{"Tailscale hostname", `(?i)\.ts\.net\b`},
+		// A name before ".local" keeps "~/.local/bin" and "settings.local.json" out.
+		{"mDNS hostname", `(?i)\b[a-z0-9][a-z0-9-]*\.local(?:$|[^.\w-]|\.(?:$|\s))`},
 		{"CI runner user", `\brunneradmin\b`},
 		{"email address", `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`},
 	}
@@ -50,15 +74,15 @@ func (f LeakFinding) String() string {
 	return fmt.Sprintf("%s:%d: leak (%s): %q", f.Path, f.Line, f.Pattern, f.Match)
 }
 
-// ScanLeaks checks every readable text file of src against LeakPatterns.
+// ScanLeaks checks every readable text file of src against LeakPatterns and extra.
 // Lines containing an entry of ignore (for example a documented fake path
 // prefix) have that entry removed before matching.
-func ScanLeaks(src Source, ignore []string) ([]LeakFinding, error) {
+func ScanLeaks(src Source, ignore []string, extra ...Pattern) ([]LeakFinding, error) {
 	files, err := src.Files()
 	if err != nil {
 		return nil, err
 	}
-	pats := LeakPatterns()
+	pats := append(LeakPatterns(), extra...)
 	var out []LeakFinding
 	for _, p := range files {
 		data, err := src.Read(p)

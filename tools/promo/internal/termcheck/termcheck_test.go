@@ -208,6 +208,23 @@ func TestRun_LeakIgnoreRemovesOnlyTheNamedFakePrefix(t *testing.T) {
 	assert.Equal(t, termcheck.ExitFindings, code, "another user's home is still a leak")
 }
 
+func TestRun_LeakScanReadsHostNamesInOCRRows(t *testing.T) {
+	t.Parallel()
+	own, err := os.Hostname()
+	require.NoError(t, err)
+	row := func(word string) string { return ocrHeader + "5\t1\t1\t1\t1\t1\t0\t0\t9\t9\t12\t" + word + "\n" }
+	for _, word := range []string{"box.tail0000.ts.net", "dev@quartzbox:", "/home/someone/x"} {
+		code, out, _ := run("-redact", "-patterns", "leak", "-capture-hosts", "quartzbox", "-leak-ignore", "/Users/dev/", "-dir", mediaDir(t, map[string]string{"a.tsv": row(word)}))
+		assert.Equal(t, termcheck.ExitFindings, code, word)
+		assert.NotContains(t, out, word)
+	}
+	// This machine's own name is added without a flag (generic CI names are skipped).
+	if len(termscan.HostPatterns([]string{own})) > 0 {
+		code, _, _ := run("-patterns", "leak", "-dir", mediaDir(t, map[string]string{"a.txt": "on " + own + " now"}))
+		assert.Equal(t, termcheck.ExitFindings, code)
+	}
+}
+
 func TestRun_MinWordsFailsWhenOCRRecognisedTooLittle(t *testing.T) {
 	t.Parallel()
 	missing := filepath.Join(t.TempDir(), "nope")

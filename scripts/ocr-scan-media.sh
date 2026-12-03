@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # OCR every image and every video frame under the given paths, then scan the recognised text for
-# banned terms. Shared by the record job (shots and clips) and the build job (committed website media).
+# banned terms and for leaks (paths, host names, tokens, emails; terminals are canvases, so only
+# OCR reads them). /Users/dev/ is the documented fictional home. Shared by the record job (shots and clips) and the build job (committed website media).
 #
 # usage: ocr-scan-media.sh <termcheck> <out-dir> <min-words> <path>...
 #   <out-dir>    receives one Tesseract TSV per image or frame; also the directory termcheck scans
@@ -72,3 +73,4 @@ if ! compgen -G "$out/*.tsv" >/dev/null; then
   exit 1
 fi
 "$termcheck" -redact -mode=media-text -min-words "$min_words" -dir "$out"
+"$termcheck" -redact -patterns=leak -leak-ignore /Users/dev/ -dir "$out"

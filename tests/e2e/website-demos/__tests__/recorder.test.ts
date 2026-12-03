@@ -32,6 +32,26 @@ describe('recordClip', () => {
     expect(rows[0]).toMatchObject({ attempts: 1, themeId: 'grimdark', src: 'clips/demo.webm' });
   });
 
+  test('the DOM text dump keeps what was on screen at each caption, not only at the end', async () => {
+    const out = tmpDir();
+    const { browser, page } = fakeBrowser();
+    let screen = '';
+    const evaluate = page.evaluate;
+    page.evaluate = async (fn: (...a: unknown[]) => unknown, arg?: unknown) => (String(fn).includes('innerText') ? screen : evaluate(fn, arg));
+    const clip = okClip({
+      scenes: async (p, c) => {
+        await c.ready();
+        screen = 'first screen /home/someone';
+        await caption(p, 'One', 1);
+        screen = 'second screen';
+        await caption(p, 'Two', 1);
+        screen = 'final screen';
+      },
+    });
+    await recordClip(browser, 'http://localhost:1', clip, env(out));
+    expect(fs.readFileSync(path.join(out, 'dom-text', 'demo.txt'), 'utf8')).toBe('first screen /home/someone\nsecond screen\nfinal screen');
+  });
+
   test('a wrong theme throws the documented message, is not retried and leaves a fatal marker and a failed row', async () => {
     const out = tmpDir();
     const { browser, calls } = fakeBrowser({ background: 'rgb(15, 17, 23)' });
