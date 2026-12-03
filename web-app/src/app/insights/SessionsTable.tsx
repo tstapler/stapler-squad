@@ -324,6 +324,7 @@ export function SessionsTable({
           }
         }}
       >
+        {/* analytics-exempt */}
         {label}
         {sortIndicator(col)}
       </span>
@@ -374,6 +375,7 @@ export function SessionsTable({
               title={`${backlogEntry.sessionRole || s.sessionRole}: ${backlogEntry.itemTitle}`}
               onClick={(e) => e.stopPropagation()}
             >
+              {/* analytics-exempt */}
               {backlogEntry.sessionRole || s.sessionRole}: {backlogEntry.itemTitle}
             </a>
           )}
@@ -462,6 +464,7 @@ export function SessionsTable({
                 onClick={onClearRoleFilter}
                 aria-label={`Clear filter: ${roleDisplayLabel(roleFilter)}`}
               >
+                {/* analytics-exempt */}
                 ×
               </button>
             </span>
@@ -505,6 +508,7 @@ export function SessionsTable({
               className={clearButton}
               onClick={clearFilters}
             >
+              {/* analytics-exempt */}
               Clear filters
             </button>
           )}
@@ -514,6 +518,7 @@ export function SessionsTable({
               className={orphanToggle}
               onClick={() => setShowOrphans((v) => !v)}
             >
+              {/* analytics-exempt */}
               {showOrphans ? "Hide" : "Show"} orphans ({orphanCount})
             </button>
           )}
