@@ -1823,7 +1823,6 @@ export function Omnibar({
       setIsSubmitting(false);
       isSubmittingRef.current = false;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- pre-existing; adding formState.fanoutCount/setFormField would change re-render/callback-identity behavior, unverified here
   }, [
     canSubmit,
     isSubmitting,
@@ -1852,6 +1851,8 @@ export function Omnibar({
     formState.autonomousMode,
     formState.extraArgs,
     formState.remoteName,
+    formState.fanoutCount,
+    setFormField,
     router,
     setTheme,
   ]);
