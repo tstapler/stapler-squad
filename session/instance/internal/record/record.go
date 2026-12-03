@@ -1,15 +1,18 @@
-// Package record holds the part of a session's state that must stay private to the compiler:
-// the instance lock, the lock-free snapshot, the status mirror and the started flag, next to the
-// exported data block.
+// Package record holds the part of a session's state that must stay private to the compiler: the
+// instance lock, the lock-free snapshot pointer, the status mirror, the started flag and the
+// creation-progress timestamp, next to the exported data block, plus the code that works only on
+// them: the actor Mailbox (queue, goroutine and transport) and BuildSnapshot.
 //
 // It is internal to session/instance. Instance embeds Record under the unexported alias rec, and
-// the fields below are reachable only through the package functions (MuRef and friends), so code
-// outside session/instance can neither name the lock nor replace the embedded record wholesale.
+// the core is reachable only through the package functions (MuRef and friends), so code outside
+// session/instance can neither name the lock nor replace the embedded record wholesale. It imports
+// only session/domain and the fields package.
 package record
 
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
@@ -39,6 +42,9 @@ type core struct {
 	// started is read and written from many call sites (tmux lifecycle, hibernation, teardown,
 	// serialization restore) that do not all hold mu; the atomic makes every access race-free.
 	started atomic.Bool
+	// creationProgressUpdatedAt records when CreationProgress was last set, so the stale-creation
+	// sweeper can judge how far a killed process got. Persisted, unlike CreationProgress itself.
+	creationProgressUpdatedAt time.Time
 }
 
 // WithData sets r's data block. Like a struct literal it publishes no snapshot.
@@ -55,3 +61,6 @@ func StatusMirrorRef(r *Record) *atomic.Int32 { return &r.core.statusMirror }
 
 // StartedRef returns r's started flag.
 func StartedRef(r *Record) *atomic.Bool { return &r.core.started }
+
+// CreationProgressUpdatedAtRef returns r's creation-progress timestamp.
+func CreationProgressUpdatedAtRef(r *Record) *time.Time { return &r.core.creationProgressUpdatedAt }

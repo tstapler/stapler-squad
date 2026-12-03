@@ -277,6 +277,27 @@ describe("scripts/e2e-baseline-compare.ts", () => {
     });
   });
 
+  describe("serial-group reruns for specs absent from the baseline", () => {
+    const rep = (results: { retry: number; status: string }[]): PwReport => ({
+      suites: [{ specs: [{ file: "a.spec.ts", title: "t", tests: [{ projectName: "chromium", expectedStatus: "passed", annotations: [], results }] }] }],
+    });
+    const gate = (bun: PwReport) => compare({ baseline: { specs: [] }, expectedDiff: { entries: [] }, nextReport: null, bunReports: [bun] });
+
+    test("SR1: passing twice is not a failure (a `mode: serial` retry of a sibling reruns the whole group)", () => {
+      const r = gate(rep([{ retry: 0, status: "passed" }, { retry: 1, status: "passed" }]));
+      expect(r.exitCode).toBe(0);
+      expect(r.findings).toEqual([]);
+    });
+
+    test("SR2: a retry that followed a failure still fails a spec absent from the baseline", () => {
+      expect(gate(rep([{ retry: 0, status: "failed" }, { retry: 1, status: "passed" }])).exitCode).toBe(1);
+    });
+
+    test("SR3: a pass followed by a failed rerun still fails", () => {
+      expect(gate(rep([{ retry: 0, status: "passed" }, { retry: 1, status: "failed" }])).exitCode).toBe(1);
+    });
+  });
+
   test("a comparator stub that always exits 0 would fail F1-F7 (adversarial framing, documented not executed)", () => {
     // This test exists to make the claim checkable without actually swapping the script: each
     // F-case above independently asserts a non-zero exit, which is exactly what an always-0 stub

@@ -100,7 +100,7 @@ func TestMarkStartedIfTmuxAlive_should_NotOverride_When_StatusIsPausedStoppedOrP
 
 // TestMarkStartedIfTmuxAlive_should_SerializeWithConcurrentStart_When_BothCalledTogether
 // covers BLOCKER finding #2: MarkStartedIfTmuxAlive routes through the same
-// actor mailbox as Start()/startLocked (runActor drains one command at a
+// actor mailbox as Start()/startLocked (the record actor loop drains one command at a
 // time), so the two can never interleave — this call either runs entirely
 // before or entirely after a concurrent Start() on the same instance, never
 // stomping on a Start() left mid-flight. Exercised through a real

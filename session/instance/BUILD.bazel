@@ -186,6 +186,7 @@ go_test(
         "instance_workspace_test.go",
         "instance_worktree_test.go",
         "instance_worktree_warning_race_test.go",
+        "live_instance_attach_test.go",
         "main_test.go",
         "pause_resume_test.go",
         "pause_stop_fail_closed_test.go",
@@ -209,7 +210,7 @@ go_test(
         "wire_callbacks_concurrency_test.go",
         "worktree_type_mismatch_metrics_test.go",
     ],
-    data = glob(["*.go"]),
+    data = glob(["*.go"]) + ["//session/instance/internal/record:go_sources"],
     embed = [":instance"],
     deps = [
         "//config",

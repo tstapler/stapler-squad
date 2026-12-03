@@ -310,7 +310,7 @@ func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
 		inst := s.inst
 		// i.mu guards the writes + buildSnapshot together: legacy setters
 		// (MarkViewed & co.) mutate other fields directly under i.mu.Lock() from
-		// outside the actor — see runActor's doc comment in actor.go.
+		// outside the actor — see record.Attach's doc comment.
 		inst.mu().Lock()
 		result.PriorityChanged = update.Priority != inst.GitHubPRPriority
 		result.CheckConclusionChanged = update.CheckConclusion != inst.GitHubCheckConclusion

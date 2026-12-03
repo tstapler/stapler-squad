@@ -188,7 +188,7 @@ func TestStart_should_SpawnOnce_When_CalledConcurrentlyOnLiveInstance(t *testing
 	go func() { results <- li.Start(false) }()
 	wait.RequireEventually(t, func() bool { return pm.starts.Load() == 1 }, 5*time.Second, time.Millisecond, "first Start never spawned")
 	go func() { results <- li.Start(false) }()
-	wait.RequireEventually(t, func() bool { return len(li.mailbox) == 1 }, 5*time.Second, time.Millisecond, "second Start was not queued behind the first")
+	wait.RequireEventually(t, func() bool { return li.mb.Pending() == 1 }, 5*time.Second, time.Millisecond, "second Start was not queued behind the first")
 	release()
 
 	for range 2 {

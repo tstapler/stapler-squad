@@ -4759,9 +4759,9 @@ func wireRegistryForActorSerialization(fix *forkTestFixture) {
 // CancelSessionCreation never released the creating instance's entry from
 // the SessionService-wide *registry.Registry (Registry.ForceRelease was only
 // ever called from CreateManagedInstance's own register-then-fail-to-persist
-// rollback path), so every deleted/cancelled session leaked its runActor
-// goroutine (session/actor.go) for the life of the process. Confirmed via
-// `goleak.VerifyNone` reporting exactly one leaked `session.runActor` per
+// rollback path), so every deleted/cancelled session leaked its actor
+// goroutine (record.run in session/instance/internal/record) for the life of the process. Confirmed via
+// `goleak.VerifyNone` reporting exactly one leaked actor goroutine per
 // hammer iteration before the fix (server/services/session_service.go's
 // DeleteSession and CancelSessionCreation now call
 // `s.registry.ForceRelease(...)` once their synchronous/tracked cleanup for

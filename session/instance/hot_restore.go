@@ -51,11 +51,11 @@ func HotRestoreIfLive(inst *Instance, isLive func() bool) (HotRestoreOutcome, er
 	prev := inst.GetLifecycleStatus()
 	wasStarted := inst.Started()
 	inst.mu().RLock()
-	progressAt := inst.creationProgressUpdatedAt
+	progressAt := *inst.creationProgressUpdatedAt()
 	inst.mu().RUnlock()
 	rollback := func() {
 		inst.mu().Lock()
-		inst.creationProgressUpdatedAt = progressAt
+		*inst.creationProgressUpdatedAt() = progressAt
 		inst.mu().Unlock()
 		inst.started().Store(wasStarted)
 		inst.ForceStatus(prev) // rebuilds the snapshot after started/progress are restored
