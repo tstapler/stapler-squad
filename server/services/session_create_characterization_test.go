@@ -350,7 +350,7 @@ func (c *createChar) resolutionFailure() {
 	var phases []string
 	wait.RequireEventually(c.t, func() bool {
 		phases = append(phases, c.takePhases()...)
-		return slices.ContainsFunc(phases, func(p string) bool { return strings.HasPrefix(p, "Startup failed:") })
+		return slices.ContainsFunc(phases, func(p string) bool { return strings.HasPrefix(p, "Failed to resolve GitHub URL") })
 	}, pipelineEventuallyTimeout, 10*time.Millisecond)
 	c.svc.waitForPendingCleanup()
 	status, reason = c.svc.FindLiveInstance("ghfail").StatusAndFailureReason()
