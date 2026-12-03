@@ -14,6 +14,9 @@ import (
 
 var quietPRHooks = PRHooks{LinkAdded: func(int) {}, ActiveChanged: func(string, int, int) {}}
 
+// inMemoryDrift is ReconcilePRMirror's verdict when the stored columns are unknown.
+func inMemoryDrift(_ domain.LegacyPRMirror, differed bool) bool { return differed }
+
 func testRef(t testing.TB, number int) domain.PRRef {
 	t.Helper()
 	ref, err := domain.NewPRRef("github.com", "acme", "app", number)
@@ -207,7 +210,7 @@ func writerCases() []writerCase {
 		// changed behind the snapshot's back.
 		{name: "ReconcilePRMirror", arrange: attached(1),
 			unpublished: func(r *Record) { r.GitHubPRNumber, r.Note = 99, "behind" },
-			write:       func(_ *testing.T, r *Record) { ReconcilePRMirror(r, nil, quietPRHooks) },
+			write:       func(_ *testing.T, r *Record) { ReconcilePRMirror(r, quietPRHooks, inMemoryDrift) },
 			published:   func(s *domain.InstanceSnapshot) bool { return s.Note == "behind" }},
 		{name: "UpdatePRStatus", arrange: attached(1),
 			write: func(_ *testing.T, r *Record) {
@@ -264,13 +267,15 @@ func TestRecordWriters_should_QueueOnTheMailbox_When_OneIsBound(t *testing.T) {
 	t.Parallel()
 	r := &Record{}
 	m := NewMailbox()
-	Bind(r, m)
 	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		r.SetNote("queued")
-	}()
-	require.Eventually(t, func() bool { return m.Pending() == 1 }, 5*time.Second, time.Millisecond)
+	// Sent from the announcement: a sender that has seen it must already find the mailbox.
+	Bind(r, m, func() {
+		go func() {
+			defer close(done)
+			r.SetNote("queued")
+		}()
+		require.Eventually(t, func() bool { return m.Pending() == 1 }, 5*time.Second, time.Millisecond)
+	})
 
 	Attach(r, m)
 	t.Cleanup(m.Stop)
@@ -287,7 +292,7 @@ func TestRecordWriters_should_WriteNothingAndReportIt_When_TheActorIsStopped(t *
 	r := &Record{}
 	r.Status = domain.Failed
 	m := NewMailbox()
-	Bind(r, m)
+	Bind(r, m, func() {})
 	Attach(r, m)
 	m.Stop()
 

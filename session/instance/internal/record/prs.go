@@ -1,9 +1,10 @@
 package record
 
 // prs.go holds the in-memory writers of a session's linked pull requests and their legacy scalar
-// projection. Each one locks, mutates, builds and stores the snapshot, then unlocks. Storage is a
-// separate step in Instance. State columns are never written from here (invariant I1);
-// UpdatePRStatus and the view mutators only mirror an observation the poller already made.
+// projection. Every write is published before the lock is released: lock, mutate, build and store
+// the snapshot, unlock. Storage is a separate step in Instance. State columns are never written
+// from here (invariant I1); UpdatePRStatus and the view mutators only mirror an observation the
+// poller already made.
 
 import (
 	"time"
@@ -154,9 +155,9 @@ func StoreScannedPR(r *Record, prURL string, number int) bool {
 
 // ReconcilePRMirror makes the legacy scalars equal the ActivePR projection, silently, through the
 // actor. A session whose legacy number is unrepresented and untombstoned is left alone (skipped).
-// drift reports whether storedDiffers rejects the projection or, with a nil storedDiffers (stored
-// value unknown), whether the in-memory fields differed. storedDiffers runs under the lock.
-func ReconcilePRMirror(r *Record, storedDiffers func(want domain.LegacyPRMirror) bool, h PRHooks) (skipped, drift bool) {
+// drift is isDrift's verdict on the projection, told whether the in-memory fields differed from
+// it. isDrift runs on the actor under the lock.
+func ReconcilePRMirror(r *Record, h PRHooks, isDrift func(want domain.LegacyPRMirror, inMemoryDiffered bool) bool) (skipped, drift bool) {
 	type outcome struct{ skipped, drift bool }
 	out := ask(r, func(r *Record) outcome {
 		r.core.mu.Lock()
@@ -170,10 +171,7 @@ func ReconcilePRMirror(r *Record, storedDiffers func(want domain.LegacyPRMirror)
 			return outcome{}
 		}
 		rawDrift := (domain.LegacyPRMirror{Number: r.GitHubPRNumber, URL: r.GitHubPRURL, Terminal: r.GitHubPRStatusTerminal}) != want
-		drift := rawDrift
-		if storedDiffers != nil {
-			drift = storedDiffers(want)
-		}
+		drift := isDrift(want, rawDrift)
 		if rawDrift {
 			r.publishPRSetAndUnlock(r.GitHubPRNumber, h)
 		} else {
@@ -207,9 +205,8 @@ func (r *Record) UpdatePRStatus(update domain.PRStatusUpdate) domain.PRUpdateRes
 		r.GitHubMergeable = update.Mergeable
 		r.LastPRStatusCheck = time.Now()
 		update.ApplyToActive(r.PRs, r.Branch)
-		snap := BuildSnapshot(r)
+		r.core.snapshot.Store(BuildSnapshot(r))
 		r.core.mu.Unlock()
-		r.core.snapshot.Store(snap)
 		return result
 	})
 }

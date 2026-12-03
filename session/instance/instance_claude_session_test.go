@@ -18,7 +18,7 @@ import (
 )
 
 // readersWhile runs readers of the Claude session data and the snapshot until stop is closed, so
-// a write that skips claudeSessionMu or i.mu is flagged by -race.
+// a write that skips the conversation lock or i.mu is flagged by -race.
 func readersWhile(inst *Instance, stop <-chan struct{}) *sync.WaitGroup {
 	var wg sync.WaitGroup
 	for range 3 {

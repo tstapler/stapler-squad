@@ -211,30 +211,30 @@ func TestReconcilePRMirror_should_ReportSkippedAndDrift(t *testing.T) {
 	t.Parallel()
 	r := &Record{}
 	r.UUID = "u"
-	skipped, drift := ReconcilePRMirror(r, nil, quietPRHooks)
+	skipped, drift := ReconcilePRMirror(r, quietPRHooks, inMemoryDrift)
 	assert.False(t, skipped || drift, "no links")
 
 	attached(1)(t, r)
-	skipped, drift = ReconcilePRMirror(r, nil, quietPRHooks)
+	skipped, drift = ReconcilePRMirror(r, quietPRHooks, inMemoryDrift)
 	assert.False(t, skipped || drift, "already projected")
 
 	r.GitHubPRNumber = 99
-	_, drift = ReconcilePRMirror(r, nil, quietPRHooks)
+	_, drift = ReconcilePRMirror(r, quietPRHooks, inMemoryDrift)
 	assert.True(t, drift, "the in-memory fields differed")
 	assert.Equal(t, 1, r.GitHubPRNumber)
 
 	var asked domain.LegacyPRMirror
-	_, drift = ReconcilePRMirror(r, func(want domain.LegacyPRMirror) bool { asked = want; return true }, quietPRHooks)
+	_, drift = ReconcilePRMirror(r, quietPRHooks, func(want domain.LegacyPRMirror, _ bool) bool { asked = want; return true })
 	assert.True(t, drift, "the stored columns differ")
 	assert.Equal(t, 1, asked.Number)
 
 	r.GitHubPRNumber = 99
-	_, drift = ReconcilePRMirror(r, func(domain.LegacyPRMirror) bool { return false }, quietPRHooks)
+	_, drift = ReconcilePRMirror(r, quietPRHooks, func(domain.LegacyPRMirror, bool) bool { return false })
 	assert.False(t, drift, "the stored columns already match")
 	assert.Equal(t, 1, r.GitHubPRNumber, "the fields are fixed either way")
 
 	r.LegacyPRUnrepresented = true
-	skipped, drift = ReconcilePRMirror(r, nil, quietPRHooks)
+	skipped, drift = ReconcilePRMirror(r, quietPRHooks, inMemoryDrift)
 	assert.True(t, skipped)
 	assert.False(t, drift)
 }

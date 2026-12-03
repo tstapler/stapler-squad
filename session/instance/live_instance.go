@@ -25,16 +25,15 @@ type LiveInstance struct {
 // and then passes it to Registry.Register).
 func NewLiveInstance(inst *Instance) *LiveInstance { return newLiveInstance(inst, nil) }
 
-// newLiveInstance builds the handle in the order that keeps every sender safe: the mailbox is bound
-// to the record before the back-pointer is published, and the goroutine starts only after the
-// back-pointer, so a sender that sees the LiveInstance always queues on a real mailbox and a
-// command on the actor always sees LiveInstance(). between runs after the back-pointer store and
-// before the goroutine starts (nil in production; tests use it to observe that window).
+// newLiveInstance builds the handle in the order that keeps every sender safe: record.Bind
+// publishes the mailbox before the back-pointer, and the goroutine starts only after both, so a
+// sender that sees the LiveInstance always queues on a real mailbox and a command on the actor
+// always sees LiveInstance(). between runs after the back-pointer store and before the goroutine
+// starts (nil in production; tests use it to observe that window).
 func newLiveInstance(inst *Instance, between func(*LiveInstance)) *LiveInstance {
 	mb := record.NewMailbox()
 	li := &LiveInstance{Instance: inst, mb: mb}
-	record.Bind(&inst.rec, mb)
-	inst.liveInstance.Store(li)
+	record.Bind(&inst.rec, mb, func() { inst.liveInstance.Store(li) })
 	if between != nil {
 		between(li)
 	}

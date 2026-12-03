@@ -4,26 +4,43 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 )
 
 // A publisher that stores after unlocking can overwrite a newer setter's snapshot.
 func TestSnapshotPublish_should_NeverGoBackwards_When_PublishersRace(t *testing.T) {
 	t.Parallel()
+	ref, err := domain.NewPRRef("github.com", "acme", "app", 1)
+	require.NoError(t, err)
+	// A writer that publishes only on a change resets its precondition first.
 	for name, publish := range map[string]func(*Instance){
 		"ReclassifyTagsAfterCreate": (*Instance).ReclassifyTagsAfterCreate,
 		"SetMCPServerURL":           func(i *Instance) { i.SetMCPServerURL("http://mcp") },
 		"SetHistoryInfo":            func(i *Instance) { i.SetHistoryInfo("conv", "/history") },
 		"ClearConversationState":    (*Instance).ClearConversationState,
+		"UpdatePRStatus":            func(i *Instance) { i.UpdatePRStatus(domain.PRStatusUpdate{Priority: "p"}) },
+		"publishPRSetAndUnlock":     func(i *Instance) { i.ApplyPRUpdate(ref, domain.PRStatusUpdate{State: "open"}) },
+		"TryForceStatusIfEpoch":     func(i *Instance) { i.TryForceStatusIfEpoch(0, domain.Failed, "x") },
+		"SetPinned":                 func(i *Instance) { _ = i.SetPinned(true) },
+		"ArchiveAtIfNilLocked": func(i *Instance) {
+			i.SetArchivedAt(nil)
+			i.SetArchivedAtIfNil(time.Unix(1, 0))
+		},
+		"MarkPermanentlyFailed": func(i *Instance) {
+			i.ForceStatus(domain.Active)
+			record.MarkPermanentlyFailed(&i.rec)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inst := NewWithData(fields.Data{Title: "publish-race", Tags: []string{"a", "b", "c"}})
+			inst := NewWithData(fields.Data{Title: "publish-race", UUID: "u", PRs: []domain.PRView{{Ref: ref}}, Tags: []string{"a", "b", "c"}})
 			FinishInstanceConstruction(inst)
 			stop := make(chan struct{})
 			var wg sync.WaitGroup
@@ -96,7 +113,7 @@ func TestMarkWorkingDirTrusted_should_NotRace_When_TitleAndProgramChange(t *test
 	<-done
 }
 
-// Every runtime reader and writer of the Claude session must hold claudeSessionMu.
+// Every runtime reader and writer of the Claude session must hold record's conversation lock.
 func TestClaudeSessionAccess_should_NotRace_When_ConversationChanges(t *testing.T) {
 	t.Parallel()
 	for name, access := range map[string]func(*Instance){

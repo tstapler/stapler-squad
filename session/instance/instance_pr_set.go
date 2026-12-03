@@ -129,13 +129,13 @@ func (i *Instance) AttachScannedPR(prURL string, number int) {
 // whose legacy number is unrepresented and untombstoned is left alone (counted by
 // the caller). A stored URL that is merely empty is not drift.
 func (i *Instance) ReconcilePRMirror(stored *prset.PRMirror, p prset.PrMirrorPersister) prset.MirrorOutcome {
-	var differs func(domain.LegacyPRMirror) bool
-	if stored != nil {
-		differs = func(want domain.LegacyPRMirror) bool {
-			return prset.MirrorDiffers(*stored, prset.PRMirror{URL: want.URL, Number: want.Number, Terminal: want.Terminal})
+	skipped, drift := record.ReconcilePRMirror(&i.rec, prHooks, func(want domain.LegacyPRMirror, inMemoryDiffered bool) bool {
+		if stored == nil {
+			return inMemoryDiffered
 		}
-	}
-	switch skipped, drift := record.ReconcilePRMirror(&i.rec, differs, prHooks); {
+		return prset.MirrorDiffers(*stored, prset.PRMirror{URL: want.URL, Number: want.Number, Terminal: want.Terminal})
+	})
+	switch {
 	case skipped:
 		return prset.MirrorUnrepresentedSkipped
 	case drift:

@@ -185,25 +185,91 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 		af, err := parser.ParseFile(fset, f, nil, 0) // mode 0 keeps object resolution: scoping comes from ast.Ident.Obj
 		require.NoError(t, err)
 		ast.Inspect(af, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 || isActorHelperDefinitionSite(f) {
-				return true
+			var found []string
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				found = commandOffenses(f, x)
+			case *ast.CompositeLit:
+				found = hookOffenses(x)
+			case *ast.AssignStmt:
+				found = hookReassignments(x)
 			}
-			if !isActorHelper(call.Fun) && (!strings.HasPrefix(f, "internal/record/") || !isRecordHelper(call.Fun)) {
-				return true
-			}
-			lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
-			if !ok {
-				offenders = append(offenders, fset.Position(call.Pos()).String()+" passes a non-literal command (gate cannot inspect it)")
-				return true
-			}
-			for _, name := range outerWrites(lit) {
-				offenders = append(offenders, fset.Position(call.Pos()).String()+" writes "+name)
+			for _, offense := range found {
+				offenders = append(offenders, fset.Position(n.Pos()).String()+" "+offense)
 			}
 			return true
 		})
 	}
 	assert.Empty(t, offenders, "use sendSyncValue/sendCtxValue to return results from an actor command")
+}
+
+// commandOffenses checks the command passed, last, to an actor helper.
+func commandOffenses(file string, call *ast.CallExpr) []string {
+	if len(call.Args) == 0 || isActorHelperDefinitionSite(file) {
+		return nil
+	}
+	if !isActorHelper(call.Fun) && (!strings.HasPrefix(file, "internal/record/") || !isRecordHelper(call.Fun)) {
+		return nil
+	}
+	lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
+	if !ok {
+		return []string{"passes a non-literal command (gate cannot inspect it)"}
+	}
+	return capturedWrites(lit)
+}
+
+// hookOffenses checks the funcs of a record.PRHooks literal, which record calls from inside its
+// actor commands: each is a literal with no captured writes, or a declared function.
+func hookOffenses(lit *ast.CompositeLit) []string {
+	if !isPRHooksType(lit.Type) {
+		return nil
+	}
+	var found []string
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			elt = kv.Value
+		}
+		switch v := elt.(type) {
+		case *ast.FuncLit:
+			found = append(found, capturedWrites(v)...)
+		case *ast.SelectorExpr: // a function of another package, not a method value on a local
+			if id, ok := v.X.(*ast.Ident); !ok || id.Obj != nil {
+				found = append(found, "sets a PR hook the gate cannot inspect")
+			}
+		default:
+			found = append(found, "sets a PR hook the gate cannot inspect")
+		}
+	}
+	return found
+}
+
+func isPRHooksType(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		return t.Sel.Name == "PRHooks"
+	case *ast.Ident:
+		return t.Name == "PRHooks"
+	}
+	return false
+}
+
+// hookReassignments rejects setting a hook outside a literal, where hookOffenses cannot see it.
+func hookReassignments(assign *ast.AssignStmt) []string {
+	var found []string
+	for _, l := range assign.Lhs {
+		if sel, ok := l.(*ast.SelectorExpr); ok && (sel.Sel.Name == "LinkAdded" || sel.Sel.Name == "ActiveChanged") {
+			found = append(found, "assigns a PR hook outside a PRHooks literal")
+		}
+	}
+	return found
+}
+
+func capturedWrites(lit *ast.FuncLit) []string {
+	var found []string
+	for _, name := range outerWrites(lit) {
+		found = append(found, "writes "+name)
+	}
+	return found
 }
 
 // isActorHelperDefinitionSite exempts the two actor.go files, whose wrappers forward a
@@ -237,7 +303,7 @@ func isActorHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
 		if id, ok := f.X.(*ast.Ident); ok && id.Name == "record" {
-			return isTransport(f.Sel.Name) || f.Sel.Name == "MutatePR"
+			return isTransport(f.Sel.Name) || f.Sel.Name == "MutatePR" || f.Sel.Name == "ReconcilePRMirror"
 		}
 		return f.Sel.Name == "sendSyncErr"
 	case *ast.IndexExpr: // explicit instantiation: sendSyncValue[T](...)
