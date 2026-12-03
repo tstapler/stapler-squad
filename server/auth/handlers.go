@@ -69,6 +69,12 @@ type httpHandlers struct {
 	// on requests that are not stamped remote.
 	isTrustedProxyHost func(string) bool
 	metrics            *authMetrics
+	// sessionOnlyOnProxy makes passkey registration require a live session on
+	// every request not stamped remote; see SessionOnlyOnProxy.
+	sessionOnlyOnProxy bool
+	// isAllowedOrigin is the server's allowed-origin set (HostGuard's), used by
+	// the session-only registration gate's Origin check.
+	isAllowedOrigin func(string) bool
 }
 
 // RouteOption customizes RegisterRoutes.
@@ -78,6 +84,22 @@ type RouteOption func(*httpHandlers)
 // listener too, instead of treating every caller it admits as authenticated.
 func RequireLocalAuth(on bool) RouteOption {
 	return func(h *httpHandlers) { h.requireLocalAuth = on }
+}
+
+// SessionOnlyOnProxy makes passkey registration session-only on every request
+// that is not stamped remote: setup and invite tokens are refused and never
+// consumed there, and a request whose Origin is outside the allowed set gets a
+// 403. The decision is per request from the ListenerResolver (WithListener); an
+// unstamped request counts as not remote, so it fails closed. Requests stamped
+// remote (:8444) keep the setup-token bootstrap.
+func SessionOnlyOnProxy() RouteOption {
+	return func(h *httpHandlers) { h.sessionOnlyOnProxy = true }
+}
+
+// WithRouteAllowedOrigin injects the server's allowed-origin predicate (the set
+// HostGuard uses) for the session-only registration gate's Origin check.
+func WithRouteAllowedOrigin(isAllowed func(string) bool) RouteOption {
+	return func(h *httpHandlers) { h.isAllowedOrigin = isAllowed }
 }
 
 // IsLocalhostRequest reports whether the caller is on this machine: a loopback socket
@@ -164,8 +186,7 @@ func (h *httpHandlers) beginRegistration(w http.ResponseWriter, r *http.Request)
 	// This must be checked even when no passkeys exist yet (bootstrap) --
 	// otherwise the first unauthenticated request wins the account with no
 	// proof of possessing the printed/QR setup token.
-	if !h.isAuthorised(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !h.allowRegistration(w, r) {
 		return
 	}
 
@@ -194,8 +215,7 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 	}
 
 	// Gate: same as begin
-	if !h.isAuthorised(r) {
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+	if !h.allowRegistration(w, r) {
 		return
 	}
 
@@ -231,11 +251,44 @@ func (h *httpHandlers) finishRegistration(w http.ResponseWriter, r *http.Request
 	jsonResponse(w, map[string]interface{}{"ok": true})
 }
 
-// consumeSetupToken burns the request's setup or invite token, if it has one.
+// registrationSessionOnly reports whether r may register only with a live
+// session: the gate is on and the listener is not (known to be) remote.
+func (h *httpHandlers) registrationSessionOnly(r *http.Request) bool {
+	if !h.sessionOnlyOnProxy {
+		return false
+	}
+	return h.listener == nil || h.listener(r) != ListenerRemote
+}
+
+// allowRegistration is the begin/finish registration gate; it writes the
+// refusal itself. Session-only requests need an allowed Origin and a live
+// session, never a setup or invite token.
+func (h *httpHandlers) allowRegistration(w http.ResponseWriter, r *http.Request) bool {
+	if !h.registrationSessionOnly(r) {
+		if !h.isAuthorised(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return false
+		}
+		return true
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && (h.isAllowedOrigin == nil || !h.isAllowedOrigin(origin)) {
+		http.Error(w, "forbidden: origin mismatch", http.StatusForbidden)
+		return false
+	}
+	if !h.isAuthorisedBySession(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
+// consumeSetupToken burns the request's setup or invite token, if it has one
+// and the gate lets tokens count. Session-only requests skip it entirely, so
+// a token presented next to a live session is neither used nor burned.
 // ok=false means the response was already written.
 func (h *httpHandlers) consumeSetupToken(w http.ResponseWriter, r *http.Request) (displayName string, ok bool) {
 	setupToken := r.URL.Query().Get("setup_token")
-	if setupToken == "" {
+	if setupToken == "" || h.registrationSessionOnly(r) {
 		return "", true
 	}
 	consumed := h.setup.Consume(setupToken)
