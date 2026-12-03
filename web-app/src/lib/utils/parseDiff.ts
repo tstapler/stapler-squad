@@ -1,5 +1,14 @@
+export type DiffFileStatus = "added" | "modified" | "deleted" | "renamed";
+
 export interface DiffFile {
   filename: string;
+  status: DiffFileStatus;
+  /** Pre-rename path; set only when status is "renamed". */
+  oldFilename?: string;
+  /** Rename similarity percentage from git's `similarity index`. */
+  similarity?: number;
+  /** git reported "Binary files ... differ" / a binary patch; there are no hunks to render. */
+  binary: boolean;
   additions: number;
   deletions: number;
   changes: DiffHunk[];
@@ -20,6 +29,23 @@ export interface DiffLine {
   newLineNumber?: number;
 }
 
+/** Applies one pre-hunk header line to `file`; false if the line is not file metadata. */
+function applyFileHeader(file: DiffFile, l: string): boolean {
+  if (l.startsWith("new file mode")) file.status = "added";
+  else if (l.startsWith("deleted file mode")) file.status = "deleted";
+  else if (l.startsWith("rename from ")) {
+    file.status = "renamed";
+    file.oldFilename = l.slice("rename from ".length);
+  } else if (l.startsWith("rename to ")) file.filename = l.slice("rename to ".length);
+  else if (l.startsWith("similarity index ")) file.similarity = parseInt(l.slice("similarity index ".length));
+  else if (l.startsWith("Binary files ") || l.startsWith("GIT binary patch")) file.binary = true;
+  else if (l.startsWith("+++")) {
+    const match = l.match(/\+\+\+ b\/(.*)/);
+    if (match) file.filename = match[1];
+  } else return l.startsWith("---") || l.startsWith("index ") || /^(old|new) mode /.test(l);
+  return true;
+}
+
 /** Parse unified diff format from git into structured DiffFile objects. */
 export function parseDiff(diffContent: string): DiffFile[] {
   if (!diffContent?.trim()) return [];
@@ -35,20 +61,21 @@ export function parseDiff(diffContent: string): DiffFile[] {
     if (l.startsWith("diff --git")) {
       if (currentFile && currentHunk) currentFile.changes.push(currentHunk);
       if (currentFile) files.push(currentFile);
-      currentFile = { filename: "", additions: 0, deletions: 0, changes: [] };
+      const names = l.match(/^diff --git a\/(.+) b\/(.+)$/);
+      currentFile = { filename: names?.[2] ?? "", status: "modified", binary: false, additions: 0, deletions: 0, changes: [] };
+      if (names && names[1] !== names[2]) currentFile.oldFilename = names[1];
       currentHunk = null;
-    } else if (l.startsWith("+++")) {
-      const match = l.match(/\+\+\+ b\/(.*)/);
-      if (match && currentFile) currentFile.filename = match[1];
+    } else if (!currentHunk && currentFile && applyFileHeader(currentFile, l)) {
+      // consumed as per-file metadata (mode lines, rename, binary, ---/+++ paths)
     } else if (l.startsWith("@@")) {
       if (currentFile && currentHunk) currentFile.changes.push(currentHunk);
-      const match = l.match(/@@ -(\d+),(\d+) \+(\d+),(\d+) @@/);
+      const match = l.match(/@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
       if (match) {
         currentHunk = {
           oldStart: parseInt(match[1]),
-          oldLines: parseInt(match[2]),
+          oldLines: match[2] === undefined ? 1 : parseInt(match[2]),
           newStart: parseInt(match[3]),
-          newLines: parseInt(match[4]),
+          newLines: match[4] === undefined ? 1 : parseInt(match[4]),
           lines: [],
         };
         oldLineNum = parseInt(match[1]);

@@ -4,6 +4,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { parseDiff, type DiffFile, type DiffHunk, type DiffLine } from "@/lib/utils/parseDiff";
 import { buildHunkList, hunkDomId, pairSplitRows } from "@/lib/diff/diffNavigation";
 import type { Highlighter, TokenSpan } from "@/lib/highlight/types";
+import { tokenizeHunk, type HunkTokens } from "@/lib/diff/hunkTokens";
 import { CONTEXT_SERVER_DEFAULT, CONTEXT_WHOLE_FILE, DEFAULT_CONTEXT_LINES } from "@/lib/diff/contextLines";
 import {
   container,
@@ -95,36 +96,6 @@ export interface DiffRendererProps {
   onContextLinesChange?: (contextLines: number) => void;
 }
 
-interface HunkTokens {
-  /** Offset of each line's text (prefix stripped) within the tokenized hunk text. */
-  lineStarts: number[];
-  /** Spans overlapping each line, bucketed once so rendering a line doesn't rescan the hunk's spans. */
-  spansByLine: TokenSpan[][];
-}
-
-/** Index of the last line whose start is <= offset (lineStarts is ascending). */
-function lineIndexAt(lineStarts: number[], offset: number): number {
-  let lo = 0;
-  let hi = lineStarts.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (lineStarts[mid] <= offset) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
-}
-
-function bucketSpansByLine(spans: TokenSpan[], lineStarts: number[]): TokenSpan[][] {
-  const buckets: TokenSpan[][] = lineStarts.map(() => []);
-  for (const span of spans) {
-    if (span.to <= span.from) continue;
-    for (let li = lineIndexAt(lineStarts, span.from); li < lineStarts.length && lineStarts[li] < span.to; li++) {
-      buckets[li].push(span);
-    }
-  }
-  return buckets;
-}
-
 /** Hunks tokenized between re-renders. */
 const TOKEN_BATCH = 8;
 
@@ -171,26 +142,10 @@ function useHunkTokens(files: DiffFile[], highlighter?: Highlighter, languageFor
       for (let fi = 0; fi < files.length && !cancelled; fi++) {
         const languageId = languageForFile(files[fi].filename);
         for (let hi = 0; hi < files[fi].changes.length && !cancelled; hi++) {
-          const hunkLines = files[fi].changes[hi].lines;
-          const lineStarts: number[] = [];
-          let offset = 0;
-          const text = hunkLines
-            .map((l) => {
-              lineStarts.push(offset);
-              const t = l.content.slice(1);
-              offset += t.length + 1;
-              return t;
-            })
-            .join("\n");
-          let spans: TokenSpan[] = [];
-          try {
-            spans = await highlighter.tokenize({ startLine: 1, endLine: hunkLines.length, text }, languageId);
-          } catch {
-            // Highlighting is cosmetic; leave the hunk plain.
-          }
+          const hunkTokens = await tokenizeHunk(files[fi].changes[hi].lines, languageId, highlighter);
           if (cancelled) return;
-          if (spans.length > 0) {
-            acc.set(hunkKey(fi, hi), { lineStarts, spansByLine: bucketSpansByLine(spans, lineStarts) });
+          if (hunkTokens) {
+            acc.set(hunkKey(fi, hi), hunkTokens);
             if (++unpublished >= TOKEN_BATCH) publish();
           }
           await new Promise((resolve) => setTimeout(resolve, 0));

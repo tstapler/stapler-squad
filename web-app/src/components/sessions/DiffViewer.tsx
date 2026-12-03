@@ -21,6 +21,7 @@ export function DiffViewer({ session }: DiffViewerProps) {
   return (
     <DiffPane
       autoFocus
+      sessionKey={session?.id}
       header={
         session?.githubPrNumber ? (
           <div className={diffHeader}>
