@@ -395,3 +395,20 @@ func TestSetupLocalAuth_ShouldMountNoPasskeyRoutes_When_FlagOnWithoutRequireLoca
 	require.NoError(t, setupLocalAuth(remoteOn, &config.Config{RequireLocalAuth: true, FeatureFlags: flag}, false))
 	assert.Equal(t, http.StatusNotFound, muxReq{method: http.MethodPost, path: "/auth/register/begin", host: proxyHost}.serve(remoteOn.mux).Code)
 }
+
+// AC 2.2.3: with the flag off the proxy passkey stack is never built, so no
+// passkeys.json appears in the config dir.
+func TestSetupLocalAuth_ShouldNotCreatePasskeysFile_When_FlagOff(t *testing.T) {
+	dir := envtest.NewIsolatedStateDir(t)
+	t.Setenv(server.TrustedProxyHostsEnv, proxyHost)
+	setPasskeyProxy(t, false)
+	for _, withStatus := range []bool{true, false} {
+		require.NoError(t, setupLocalAuth(newFakeAuthHost(proxyHost), &config.Config{RequireLocalAuth: true}, withStatus))
+	}
+	require.NoError(t, setupLocalAuth(newFakeAuthHost(proxyHost), &config.Config{}, true))
+
+	configDir, err := config.GetConfigDir()
+	require.NoError(t, err)
+	_, statErr := os.Stat(filepath.Join(configDir, "passkeys.json"))
+	assert.True(t, os.IsNotExist(statErr), "passkeys.json must not exist with the flag off (state dir %s)", dir)
+}

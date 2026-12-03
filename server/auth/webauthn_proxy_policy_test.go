@@ -2,10 +2,12 @@ package auth
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -349,4 +351,37 @@ func TestProxyRP_ShouldRejectUserPresenceOnlyCeremonies_And_LANStillAcceptsThem(
 	challenge = assertion.(*protocol.CredentialAssertion).Response.Challenge.String()
 	_, err = h.FinishLogin(key, proxyReq(lanTestHost, lan.loginBodyFlags(t, lanTestHost, challenge, "https://"+lanTestHost, flagsUP)))
 	require.NoError(t, err)
+}
+
+// Run with -race: RegisterOrigin and RegisterHostname write the instance maps
+// while requests read them through webauthnForHost.
+func TestWebauthnForHost_ShouldNotRace_When_RegisteringOriginsAndHostnamesConcurrently(t *testing.T) {
+	t.Parallel()
+	h := newBareProxyHandler(t)
+	const n = 20
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, h.RegisterOrigin(fmt.Sprintf("p%d.example.test", i), fmt.Sprintf("https://p%d.example.test", i)))
+		}()
+		go func() {
+			defer wg.Done()
+			assert.NoError(t, h.RegisterHostname(fmt.Sprintf("l%d.lan.test", i)))
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = h.webauthnForHost(proxyReq(fmt.Sprintf("p%d.example.test", i), nil))
+			_, _ = h.webauthnForHost(proxyReq(lanTestHost, nil))
+			h.isProxyRequest(proxyReq(proxyTestHost, nil))
+		}()
+	}
+	wg.Wait()
+	for i := range n {
+		_, err := h.webauthnForHost(proxyReq(fmt.Sprintf("p%d.example.test", i), nil))
+		assert.NoError(t, err)
+		_, err = h.webauthnForHost(proxyReq(fmt.Sprintf("l%d.lan.test", i), nil))
+		assert.NoError(t, err)
+	}
 }
