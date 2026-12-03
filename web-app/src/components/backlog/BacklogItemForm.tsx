@@ -96,6 +96,7 @@ export function BacklogItemForm({
   const [repoPath, setRepoPath] = useState(initialValues?.repoPath ?? "");
   const [suggestionDismissed, setSuggestionDismissed] = useState(false);
   const [priority, setPriority] = useState<number>(initialValues?.priority ?? 3);
+  const [isEpic, setIsEpic] = useState(false);
   const [skipPlanning, setSkipPlanning] = useState(initialValues?.skipPlanning ?? false);
   const [skipReviewGate, setSkipReviewGate] = useState(initialValues?.skipReviewGate ?? false);
   const [autoSpawnSession, setAutoSpawnSession] = useState(initialValues?.autoSpawnSession ?? false);
@@ -182,6 +183,7 @@ export function BacklogItemForm({
   // pipelineMode again, so it can never fight a manual choice, and it never
   // runs at all for an existing item (pipelineModeTouchedRef starts true
   // whenever initialValues?.id is set).
+  const epicItemsEnabled = useFeatureFlag("epic_items_enabled");
   const sddDefaultFlagEnabled = useFeatureFlag(SDD_DEFAULT_PIPELINE_FLAG);
   useEffect(() => {
     if (pipelineModeTouchedRef.current) return;
@@ -388,8 +390,9 @@ export function BacklogItemForm({
           autoCreatePR,
           autoApprovePlan,
           acCriteria: acCriteria.map((c, i) => ({ ...c, index: i })),
-          skipTriage: isVague,
+          skipTriage: isVague && !isEpic,
           pipelineMode,
+          itemType: isEpic ? "epic" : undefined,
           category: categoryForSubmit,
           costBudgetThresholdUsd: costBudgetThresholdForSubmit,
         });
@@ -409,6 +412,7 @@ export function BacklogItemForm({
       autoApprovePlan,
       acCriteria,
       pipelineMode,
+      isEpic,
       category,
       costBudgetThreshold,
       initialValues?.id,
@@ -697,6 +701,25 @@ export function BacklogItemForm({
       {/* Flags */}
       <fieldset className={styles.fieldGroup} data-testid="backlog-overrides-fieldset">
         <legend className={styles.label}>Overrides (independent of pipeline mode)</legend>
+        {epicItemsEnabled && !initialValues?.id && (
+          <div className={styles.fieldGroup}>
+            <label className={styles.checkboxRow} htmlFor="backlog-is-epic">
+              <input
+                id="backlog-is-epic"
+                type="checkbox"
+                className={styles.checkboxInput}
+                checked={isEpic}
+                onChange={(e) => setIsEpic(e.target.checked)}
+                disabled={busy}
+                data-testid="backlog-epic-checkbox"
+              />
+              <span className={styles.checkboxLabel}>Epic</span>
+            </label>
+            <span className={styles.checkboxHint}>
+              A planner splits this item into child items that dispatch in dependency order and close through an integration check.
+            </span>
+          </div>
+        )}
         <div className={styles.twoColumn}>
           <div className={styles.fieldGroup}>
             <label className={styles.checkboxRow} htmlFor="backlog-skip-planning">

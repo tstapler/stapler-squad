@@ -68,6 +68,12 @@ func ToProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
 		return sessionv1.StuckReason_STUCK_REASON_TRANSITION_DENIED
 	case domain.StuckReasonOversizedScope:
 		return sessionv1.StuckReason_STUCK_REASON_OVERSIZED_SCOPE
+	case domain.StuckReasonBlockedByEpicCap:
+		return sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_EPIC_CAP
+	case domain.StuckReasonBlockedByFileOverlap:
+		return sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_FILE_OVERLAP
+	case domain.StuckReasonBlockedByEpicEscalation:
+		return sessionv1.StuckReason_STUCK_REASON_BLOCKED_BY_EPIC_ESCALATION
 	default:
 		return sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED
 	}

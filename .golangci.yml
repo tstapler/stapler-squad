@@ -817,6 +817,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent/session
             - github.com/tstapler/stapler-squad/session/ent/sourcesyncevent
             - github.com/tstapler/stapler-squad/session/ent/stagetransition
+            - github.com/tstapler/stapler-squad/session/epicplan
             - github.com/tstapler/stapler-squad/session/markerstore
         # session/stagecfg holds the stage, transition, gate, workflow and pipeline-mode repositories: it never
         # imports session, github or server.
@@ -1368,6 +1369,21 @@ linters:
             - github.com/tstapler/stapler-squad/session/ent$
             - github.com/tstapler/stapler-squad/session/instance$
             - github.com/tstapler/stapler-squad/session/tokens$
+        # backlogsvc/epicflow holds the epic lifecycle outside the planner; it never imports backlogsvc.
+        isolate_epicflow:
+          list-mode: strict
+          files:
+            - "**/services/backlogsvc/epicflow/*.go"
+            - "!**/*_test.go"
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/tstapler/stapler-squad/log$
+            - github.com/tstapler/stapler-squad/session$
+            - github.com/tstapler/stapler-squad/session/domain$
+            - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/epicplan$
+            - github.com/tstapler/stapler-squad/session/instance$
         # backlogsvc/steer holds the PR-fix, verdict-steer and ship handlers BacklogService embeds; it never imports backlogsvc.
         isolate_steer:
           list-mode: strict
@@ -1426,6 +1442,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
             - github.com/tstapler/stapler-squad/session/ent$
+            - github.com/tstapler/stapler-squad/session/epicplan$
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/headless$
             - github.com/tstapler/stapler-squad/session/instance$
@@ -2011,6 +2028,7 @@ linters:
             - github.com/tstapler/stapler-squad/session/backlog/pipeline$
             - github.com/tstapler/stapler-squad/session/domain$
             - github.com/tstapler/stapler-squad/session/domain/backlogdto$
+            - github.com/tstapler/stapler-squad/session/epicplan$
             - github.com/tstapler/stapler-squad/session/git$
             - github.com/tstapler/stapler-squad/session/hostclaim$
             - github.com/tstapler/stapler-squad/session/instance$

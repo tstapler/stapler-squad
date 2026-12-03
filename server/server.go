@@ -1294,7 +1294,8 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 	mcpHTTPHandler := servermcp.NewHTTPHandler(deps.Storage, mcpSessionRPC(deps.SessionService), deps.ScrollbackManager, deps.Storage, deps.EventBus, deps.BacklogEnabledCheck, autoReopener, backlogRPC, mcpLiveCheck, mcpCoreOptions(deps)...)
 	// Wrap with middleware that injects session UUID from X-Stapler-Session-UUID header.
-	mcpWithUUID := newMCPIdentityMiddleware(mcpHTTPHandler, deps.SessionService)
+	plannerLive := wireEpicPlannerIdentity(deps.BacklogService, func() string { return "http://" + srv.GetAddr() + "/mcp" })
+	mcpWithUUID := newMCPIdentityMiddleware(mcpHTTPHandler, deps.SessionService, plannerLive)
 	srv.mux.Handle("/mcp", mcpWithUUID)
 	srv.mux.Handle("/mcp/", mcpWithUUID)
 	deps.SessionService.SetMCPServerURL(func() string { return "http://" + srv.GetAddr() + "/mcp" })
@@ -1421,6 +1422,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 
 		progressSyncDone := startProgressSyncSubscriber(serverCtx, deps.EventBus, githubProgressCommentsGate(deps.SessionService), deps.BacklogService.Registry(), deps.BacklogService.SyncLoopForForwardSync(), deps.Storage)
 		srv.backgroundTasksWG.Go(func() { <-progressSyncDone })
+
+		// Epic decomposition: re-evaluate an epic's siblings the moment one child reaches done.
+		epicDone := deps.BacklogService.StartEpicSubscriber(serverCtx, deps.EventBus)
+		srv.backgroundTasksWG.Go(func() { <-epicDone })
 
 		// Completion reviewer (rollout flag backlog:completion-reviewer, default off): reads the
 		// flag per event, so it is live-togglable from Settings > Feature Flags.

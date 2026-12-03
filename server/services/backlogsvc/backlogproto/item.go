@@ -177,6 +177,11 @@ func BacklogItemSummaryToProto(item *backlogdto.BacklogItemSummary, engine domai
 		PublicId:           item.PublicIDRaw,
 		IsIntegrationChild: item.IsIntegrationChild,
 		IntegrationChildId: item.IntegrationChildID,
+		ItemType:           item.ItemType,
+		ItemSubtype:        item.ItemSubtype,
+		ParentId:           item.ParentID,
+		PlanVersion:        int32(item.PlanVersion), // #nosec G115 -- bounded by epicplan.MaxPlanVersion
+		NeedsSplit:         item.NeedsSplit,
 		Title:              item.Title,
 		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
 		Priority:   int32(item.Priority),
@@ -269,12 +274,23 @@ func allowedTransitionStrings(engine domain.WorkflowEngine, from domain.BacklogS
 // engine must be the caller's s.engine — see allowedTransitionStrings.
 func BacklogItemToProto(item *backlogdto.BacklogItemData, engine domain.WorkflowEngine, costFor func(tmuxUUID string) float64) *sessionv1.BacklogItem {
 	p := &sessionv1.BacklogItem{
-		WorkflowSuggestions: workflowSuggestionsToProto(backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions)),
-		Id:                  item.ID,
-		IsIntegrationChild:  item.IsIntegrationChild,
-		IntegrationChildId:  item.IntegrationChildID,
-		Title:               item.Title,
-		Description:         item.Description,
+		WorkflowSuggestions:  workflowSuggestionsToProto(backlogstore.ParseWorkflowSuggestions(item.WorkflowSuggestions)),
+		Id:                   item.ID,
+		IsIntegrationChild:   item.IsIntegrationChild,
+		IntegrationChildId:   item.IntegrationChildID,
+		ItemType:             item.ItemType,
+		ItemSubtype:          item.ItemSubtype,
+		ParentId:             item.ParentID,
+		DiscoveredFromItemId: item.DiscoveredFromItemID,
+		FileBoundaries:       item.FileBoundaries,
+		PlanVersion:          int32(item.PlanVersion), // #nosec G115 -- bounded by epicplan.MaxPlanVersion
+		PlanLog:              item.PlanLog,
+		NeedsSplit:           item.NeedsSplit,
+		EpicConcurrencyCap:   int32(item.EpicConcurrencyCap), // #nosec G115 -- clamped to epicplan.MaxConcurrencyCap
+		EpicBudgetTokens:     item.EpicBudgetTokens,
+		TokenBudgetUsed:      item.TokenBudgetUsed,
+		Title:                item.Title,
+		Description:          item.Description,
 		// #nosec G115 -- ent schema enforces priority in [1,5] (field.Int("priority").Min(1).Max(5))
 		Priority:            int32(item.Priority),
 		Status:              item.Status,
