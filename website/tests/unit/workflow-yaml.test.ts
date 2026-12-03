@@ -835,14 +835,21 @@ test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
   }
 });
 
-test('mediaWorkflows_should_PinOneToolboxCommit_And_NotAptInstallMediaTools_When_YamlParsed', () => {
-  const refs = new Set<string>();
-  for (const name of ['website-ci.yml', 'deploy-website.yml', 'e2e-video.yml']) {
-    const text = readFileSync(path.join(repoRoot, '.github/workflows', name), UTF8);
-    // A PR smoke run must record with the same ffmpeg, tmux and tesseract as the deploy.
-    for (const [, ref] of text.matchAll(/tstapler\/bazel-toolbox\/setup-tools@(\S+)/g)) refs.add(ref);
-    assert.doesNotMatch(text, /apt-get install .*\b(ffmpeg|tesseract-ocr|librsvg2-bin|webp|tmux)\b/, name);
+test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_YamlParsed', () => {
+  const deploy = loadDeploy();
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const toolbox = (steps: Step[]) => steps.filter((step) => step.uses?.startsWith('tstapler/bazel-toolbox/setup-tools@'));
+  const record = toolbox(deploy.jobs.record.steps);
+  const smoke = toolbox(ci.jobs.checks.steps);
+  assert.equal(record.length, 1);
+  assert.equal(smoke.length, 1);
+  // A PR smoke run must record with the same tools as the deploy.
+  assert.deepEqual(smoke[0].with, record[0].with);
+  const all = [...record, ...smoke, ...toolbox(deploy.jobs.build.steps)];
+  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the website workflows');
+  assert.match(all[0].uses ?? '', /@[0-9a-f]{40}$/);
+  for (const step of [...deploy.jobs.record.steps, ...deploy.jobs.build.steps, ...ci.jobs.checks.steps]) {
+    const commands = (step.run ?? '').replace(/\\\n/g, ' ');
+    assert.doesNotMatch(commands, /\bapt(-get)?\b.*\binstall\b.*\b(tesseract-ocr|librsvg2-bin|webp|tmux|jq)\b/, step.name);
   }
-  assert.equal(refs.size, 1, `one toolbox commit across the media workflows, got ${[...refs].join(', ')}`);
-  assert.match([...refs][0], /^[0-9a-f]{40}$/);
 });

@@ -28,6 +28,7 @@ on:
       - 'tests/e2e/playwright.website-demos.config.ts'
       - 'scripts/record-website-demos.sh'
       - 'scripts/demo-post-process.sh'
+      - 'scripts/demo-post-process.test.sh'
       - 'scripts/ocr-scan-media.sh'
       - '.github/workflows/deploy-website.yml'
       - '.github/workflows/website-ci.yml'
@@ -105,12 +106,17 @@ jobs:
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
+          sudo apt-get install -y ffmpeg
 
-      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner. ffmpeg stays
+      # on apt: conda-forge's x86 libvpx has no SIMD, which made VP9 encoding about 4x slower.
       - name: "Smoke: install media tools"
-        uses: tstapler/bazel-toolbox/setup-tools@7f6d25f84a3029eb8efbb61d900d5b6c8e44d4a5 # main
+        uses: tstapler/bazel-toolbox/setup-tools@daeee1abd92a9c584b34cfe68d380307b15898cf # bazel-toolbox#2
         with:
-          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
+          tools: rsvg-convert cwebp jq tmux tesseract
+
+      - name: "Smoke: video post-processing tests"
+        run: scripts/demo-post-process.test.sh
 
       # Same scan as deploy-website.yml's "OCR the committed website media": a PR that adds or
       # replaces a committed image or video is scanned before it can merge.

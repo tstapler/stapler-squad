@@ -230,9 +230,7 @@ jobs:
           echo "Found ${VIDEO_COUNT} video file(s) in shard ${{ matrix.shard }}"
 
       - name: Install ffmpeg
-        uses: tstapler/bazel-toolbox/setup-tools@7f6d25f84a3029eb8efbb61d900d5b6c8e44d4a5 # main
-        with:
-          tools: ffmpeg ffprobe
+        run: sudo apt-get install -y ffmpeg
 
       - name: Convert videos to GIFs
         id: convert-gifs
