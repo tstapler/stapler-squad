@@ -271,7 +271,7 @@ require (
 
 tool go.opentelemetry.io/otelc/tool/cmd/otelc
 
-replace github.com/go-git/go-git/v5 => github.com/tstapler/go-git/v5 v5.19.3-ssq.5
+replace github.com/go-git/go-git/v5 => github.com/tstapler/go-git/v5 v5.19.3-ssq.7
 
 replace go.opentelemetry.io/otelc/instrumentation => ./.otelc-build/instrumentation
 
