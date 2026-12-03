@@ -44,6 +44,8 @@ export const SEEDED_HIDDEN_SESSION = 'e2e-hidden-review';
  */
 export async function isolateFromServerAlerts(page: Page): Promise<void> {
   await page.routeWebSocket(/\/Watch(Sessions|ReviewQueue)$/, () => {});
+  // A polled review queue raises its own toast for any session on the server that is waiting on a question.
+  await page.route('**/session.v1.SessionService/GetReviewQueue', (route) => route.fulfill({ json: { reviewQueue: {} } }));
   await page.route('**/session.v1.SessionService/GetNotificationHistory', (route) =>
     route.fulfill({ json: { notifications: [], totalCount: 0, unreadCount: 0, hasMore: false } }),
   );
