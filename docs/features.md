@@ -2,7 +2,7 @@
 
 ## Dashboard
 
-See all your AI agents at a glance. Status badges, diff stats, tags, and categories give you a complete picture without opening a single terminal.
+See all your AI agents at a glance. Each row shows status and last activity, and you can add diff, branch, agent and memory columns.
 
 ![Dashboard](../assets/demo-recording/01-dashboard.png)
 
@@ -35,13 +35,13 @@ Per-session git diff with VCS context. See exactly what each agent has changed b
 
 ## Notifications
 
-Real-time alerts when agents need attention — approvals pending, sessions paused, or errors detected — without polling.
+Real-time alerts when agents need you: pending approvals, questions waiting for input, finished tasks and errors.
 
 ---
 
 ## Instant Search
 
-Type to filter sessions in real time across titles, paths, branches, and tags. "payment" narrows 6 agents down to 2 immediately.
+Type to filter sessions in real time across titles, paths, branches, and tags.
 
 ![Instant Search](../assets/demo-recording/02-search-payment.png)
 
@@ -57,7 +57,7 @@ Filter by status to surface agents that need your attention — spot every `Need
 
 ## Tag-Based Grouping
 
-Switch between 8 grouping strategies — tag, category, status, branch, path, program, session type, or flat list. A single session can appear under multiple tags simultaneously.
+Switch between 11 grouping strategies: category, tag, branch, path, program, status, session type, project, workflow, stale, or a flat list. A session appears under each of its tags.
 
 ![Group by Tag](../assets/demo-recording/04-group-by-tag.png)
 
@@ -71,7 +71,7 @@ Select multiple sessions and act on them together — pause, resume, delete, or 
 
 ## Review Queue
 
-Structured triage for every pending agent action. Review diffs and approve or reject before anything reaches your codebase.
+One list of the sessions waiting on you. Approve or deny a pending tool request, turn it into a rule, or skip the item.
 
 ![Review Queue](../assets/demo-recording/05-review-queue.png)
 
@@ -79,7 +79,7 @@ Structured triage for every pending agent action. Review diffs and approve or re
 
 ## Auto-Approval Rules
 
-100+ built-in rules block dangerous operations automatically. Read-only commands, safe git operations, and common dev tasks are pre-approved out of the box.
+100+ built-in rules allow, block or escalate tool requests. Read-only commands, safe git operations, and common dev tasks are allowed out of the box.
 
 ![Auto-Approval Rules](../assets/demo-recording/06-rules.png)
 
@@ -87,7 +87,7 @@ Structured triage for every pending agent action. Review diffs and approve or re
 
 ## Custom Rules
 
-Teach Stapler Squad what's always safe for your project. Add a pattern like `^git log` once and never review it again.
+Add your own rules on top of the built-ins. Match a tool, program or command pattern such as `^make lint`, and choose to allow, block or escalate it.
 
 ![Custom Rule](../assets/demo-recording/07-add-rule.png)
 
@@ -95,25 +95,25 @@ Teach Stapler Squad what's always safe for your project. Add a pattern like `^gi
 
 ## Approval Analytics
 
-Visualise decision trends and classifier performance over time. See which rules fire most, how often agents are approved vs. blocked, and where your review time is going.
+See how approval requests were decided over time: auto-allow and manual-review rates, a daily breakdown, and the tools and rules that fire most.
 
 ---
 
 ## History Search
 
-Searchable, filterable record of every agent action across all sessions. Filter by session, time range, action type, or free-text search to find exactly what happened and when.
+Search your past Claude conversations. Filter by date, model and branch, or search the full conversation text.
 
 ---
 
 ## Logs Viewer
 
-Live-tail application logs with time range picker, multi-select filters, export, and density controls. No need to SSH in to debug an agent.
+Live-tail the Stapler Squad application logs in the browser, with a time range picker, level filters, search, a patterns view and export.
 
 ---
 
 ## Config Viewer
 
-Inspect your current Stapler Squad configuration directly from the UI — no hunting for JSON files.
+View and edit your Claude configuration files in `~/.claude` from Settings, under Config Files.
 
 ---
 
@@ -129,6 +129,6 @@ Run one prompt across 2–5 isolated worktree sessions, compare their diffs side
 
 ## Isolated Git Workspaces
 
-Every agent gets its own git worktree. No branch conflicts, no dirty state bleed between sessions. Merge when you're ready.
+Worktree sessions get their own checkout and branch, so parallel agents don't overwrite each other. Directory sessions work in the folder you choose.
 
 ![Final](../assets/demo-recording/08-final.png)

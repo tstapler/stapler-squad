@@ -68,6 +68,6 @@ describe('landing page', () => {
 
 	it('featuresPage_should_StateTheCardCountFromFeaturesJson', async () => {
 		const features19 = (await import('../../src/content/features.json')).default.length;
-		expect(features.querySelector('main')!.textContent).toContain(`All ${features19} features`);
+		expect(features.querySelector('main')!.textContent).toContain(`${features19} feature highlights`);
 	});
 });
