@@ -6,6 +6,7 @@
 import type { Page } from '@playwright/test';
 import { RULE_NAME, openNewRuleBuilder } from '../rules';
 import { ROW as CARD, SEARCH, groupBy, openFilters, terminalConnected } from '../dashboard';
+import { provesDemoLogs, showDemoLogs } from '../logs';
 import type { ShotListSpec, ShotSpec } from '../scene';
 
 const QUEUE = '[data-testid="review-queue"]';
@@ -108,7 +109,19 @@ export const CARD_SHOTS: readonly CardShot[] = [
     },
   },
   { heading: 'History Search', spec: { name: 'history-search', route: '/history', landmark: 'h1:has-text("History")' } },
-  { heading: 'Logs Viewer', spec: { name: 'logs-viewer', route: '/logs', landmark: 'h1:has-text("Application Logs")' } },
+  {
+    heading: 'Logs Viewer',
+    spec: {
+      name: 'logs-viewer',
+      route: '/logs',
+      landmark: 'h1:has-text("Application Logs")',
+      seeded: 'route',
+      prepare: async (page) => {
+        await showDemoLogs(page);
+        await provesDemoLogs(page);
+      },
+    },
+  },
   { heading: 'Config Viewer', spec: { name: 'config-viewer', route: '/settings?tab=config-files', landmark: 'h2:has-text("Config Files")' } },
   { heading: 'Parallel Fan-Out', spec: { name: 'parallel-fan-out', route: '/fanout?groupId=demo-pricing', landmark: FANOUT } },
   {

@@ -177,7 +177,11 @@ interface UseSessionServiceReturn {
   listSessionsByWorkflow: (workflowId: string, includeArchived?: boolean) => Promise<Session[]>;
 
   // Workflow methods
-  runWorkflow: (request: { id: string; arg?: string; attachmentPaths?: string[] }) => Promise<string | null>;
+  /** `options.onFailure` receives the raw error and replaces the shared error banner. */
+  runWorkflow: (
+    request: { id: string; arg?: string; attachmentPaths?: string[] },
+    options?: { onFailure?: (err: unknown) => void },
+  ) => Promise<string | null>;
 
   // Shell methods
   spawnShell: (request: Partial<SpawnShellRequest>) => Promise<Shell | null>;
@@ -984,7 +988,10 @@ export function useSessionService(
   );
 
   const runWorkflow = useCallback(
-    async (request: { id: string; arg?: string; attachmentPaths?: string[] }): Promise<string | null> => {
+    async (
+      request: { id: string; arg?: string; attachmentPaths?: string[] },
+      options?: { onFailure?: (err: unknown) => void },
+    ): Promise<string | null> => {
       if (!clientRef.current) return null;
       try {
         const req = create(RunWorkflowRequestSchema, {
@@ -995,7 +1002,8 @@ export function useSessionService(
         const response = await clientRef.current.runWorkflow(req);
         return response.sessionId ?? null;
       } catch (err) {
-        dispatch(setError(err instanceof Error ? err.message : "Failed to run workflow"));
+        if (options?.onFailure) options.onFailure(err);
+        else dispatch(setError(err instanceof Error ? err.message : "Failed to run workflow"));
         return null;
       }
     },

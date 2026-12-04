@@ -345,6 +345,11 @@ func (g *GitWorktree) StageAllExceptScaffolding() error {
 		return fmt.Errorf("failed to stage changes: %w", err)
 	}
 
+	// Fails closed: committing the injected hooks would merge them into the base branch.
+	if err := unstageInjectedSettings(g.worktreePath); err != nil {
+		return fmt.Errorf("failed to unstage injected settings: %w", err)
+	}
+
 	removed, err := UntrackScaffolding(g.worktreePath, ScaffoldingExcludePatterns)
 	if err != nil {
 		log.Error("failed to untrack scaffolding files before commit", "worktree", g.worktreePath, "err", err)

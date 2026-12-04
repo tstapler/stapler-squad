@@ -128,9 +128,19 @@ func (g *GitWorktree) SetupLocked() error {
 	return g.setupLocked()
 }
 
-// setupLocked creates a new worktree for g.branchName, reusing an existing checkout for
-// that branch if one is already registered.
+// setupLocked creates the worktree (see createLocked) and puts back any settings saved
+// when it was last removed.
 func (g *GitWorktree) setupLocked() error {
+	if err := g.createLocked(); err != nil {
+		return err
+	}
+	g.restoreSettingsAside()
+	return nil
+}
+
+// createLocked creates a new worktree for g.branchName, reusing an existing checkout for
+// that branch if one is already registered.
+func (g *GitWorktree) createLocked() error {
 	// Ensure worktrees directory exists early (can be done in parallel with branch check)
 	worktreesDir, err := getWorktreeDirectory()
 	if err != nil {

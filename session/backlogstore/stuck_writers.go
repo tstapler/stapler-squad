@@ -122,10 +122,10 @@ func markStuckTx(ctx context.Context, tx *ent.Tx, parsedID uuid.UUID, reason dom
 		ClearResolvedAt().
 		ClearNotifiedAt().
 		SetFirstDetectedAt(now)
-	if reason == domain.StuckReasonSpawnFailed {
-		// A reopened spawn_failed row is a new failure episode; the dequeue backoff
-		// must not inherit the previous episode's attempt count (other reasons keep
-		// theirs so a flapping detector still reaches its cap).
+	if reason == domain.StuckReasonSpawnFailed || reason == domain.StuckReasonPushFailed {
+		// A reopened spawn_failed or push_failed row is a new failure episode; its
+		// retry backoff must not inherit the previous episode's attempt count (other
+		// reasons keep theirs so a flapping detector still reaches its cap).
 		reopen = reopen.SetRemediationAttempts(0).ClearNextRemediationAt()
 	}
 	reopened, err := reopen.Save(ctx)
