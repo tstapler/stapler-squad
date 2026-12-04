@@ -86,6 +86,9 @@ type PermissionRequestPayload struct {
 	// "claude" only at the audit/analytics recording boundary, never here.
 	// See pi-support Epic 4.3 / ADR-related plan.md Story 4.3.1.
 	Source string `json:"source,omitempty"`
+	// heredocStdin carries a sub-command's literal heredoc body across the re-parse of
+	// its Raw string, which drops the body. Never serialized.
+	heredocStdin string
 }
 
 // ClassificationContext provides local-environment context to the classifier.
@@ -330,6 +333,11 @@ func (cc *CommandCriteria) Matches(pc ParsedCommand) bool {
 	// curated stdlib safelist AND the code avoids dangerous builtin call patterns.
 	if cc.SafePythonImportsOnly {
 		pyInfo := ParsePythonCommand(pc.Raw)
+		if detectPythonMode(pc.Program, pc.Args) == "stdin" {
+			// The script is the literal heredoc body; no heredoc (or an expanding one)
+			// leaves Stdin empty, so it never matches and escalates as before.
+			pyInfo = pythonInfoFromCode(pc.Stdin)
+		}
 		if !pyInfo.IsInline {
 			return false
 		}
@@ -643,7 +651,9 @@ func (c *RuleBasedClassifier) classifyOneSubCmd(sub ParsedCommand, payload Permi
 			return c.classifyInternal(payloadWithCommand(payload, innerCmd), ctx, depth+1)
 		}
 	}
-	return c.classifySingle(payloadWithCommand(payload, sub.Raw), ctx)
+	subPayload := payloadWithCommand(payload, sub.Raw)
+	subPayload.heredocStdin = sub.Stdin
+	return c.classifySingle(subPayload, ctx)
 }
 
 // classifyCompound evaluates each sub-command extracted from a compound Bash command.
@@ -818,7 +828,11 @@ func (c *RuleBasedClassifier) matchesRule(rule Rule, payload PermissionRequestPa
 		if len(cmds) == 0 {
 			return false
 		}
-		if !rule.Criteria.Matches(cmds[0]) {
+		first := cmds[0]
+		if first.Stdin == "" {
+			first.Stdin = payload.heredocStdin
+		}
+		if !rule.Criteria.Matches(first) {
 			return false
 		}
 	}
@@ -1486,6 +1500,20 @@ func SeedRules() []Rule {
 			RiskLevel: RiskLow,
 			Reason:    "Inline Python using only safe stdlib modules poses no network or execution risk.",
 			RuleMeta:  RuleMeta{ID: "seed-allow-python-inline-stdlib", Name: "Allow python -c with stdlib-only imports", Priority: 100, Enabled: true, Source: "seed"},
+		},
+		{
+			// python - <<'EOF' ... EOF: same stdlib-import and banned-pattern checks as
+			// python -c, applied to the literal heredoc body.
+			ToolName: "Bash",
+			Criteria: &CommandCriteria{
+				Programs:              []string{"python", "python2", "python3", "pypy", "pypy3"},
+				PythonModes:           []string{"stdin"},
+				SafePythonImportsOnly: true,
+			},
+			Decision:  AutoAllow,
+			RiskLevel: RiskLow,
+			Reason:    "Python reading a literal heredoc that only imports safe stdlib modules poses no network or execution risk.",
+			RuleMeta:  RuleMeta{ID: "seed-allow-python-stdin-stdlib", Name: "Allow python - heredoc with stdlib-only imports", Priority: 100, Enabled: true, Source: "seed"},
 		},
 		{
 			ToolName: "Bash",

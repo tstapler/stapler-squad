@@ -34,6 +34,10 @@ type ParsedCommand struct {
 	Raw string
 	// Redirections lists the targets of any shell redirections (e.g., "> file", ">> file").
 	Redirections []string
+	// Stdin is the body of a heredoc (<<, <<-) attached to this command, set only when
+	// the body is fully literal (a quoted delimiter, or no expansions), so it is exactly
+	// what the program will read. Empty when absent or when the body expands anything.
+	Stdin string
 	// FromCmdSubst is true when this command was extracted from inside a $(...) or `...`
 	// substitution. Such commands are evaluated as argument values for the outer command,
 	// not as independent top-level commands.
@@ -112,7 +116,11 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 
 		// Capture redirections from the Stmt node.
 		var redirects []string
+		var stdin string
 		for _, redir := range stmt.Redirs {
+			if redir.Op == syntax.Hdoc || redir.Op == syntax.DashHdoc {
+				stdin = literalHeredocBody(redir.Hdoc)
+			}
 			if redir.Word != nil {
 				var sb strings.Builder
 				if printErr := printer.Print(&sb, redir.Word); printErr == nil {
@@ -163,6 +171,7 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 			Args:                     tokens[startIdx:],
 			Raw:                      raw,
 			Redirections:             redirects,
+			Stdin:                    stdin,
 			FromCmdSubst:             cmdSubstStmts[stmt],
 			HasShellExpansionProgram: hasExpansionProg,
 		})
@@ -677,8 +686,27 @@ func isPythonProgram(prog string) bool {
 	return false
 }
 
+// literalHeredocBody returns a heredoc body only when every part is literal text.
+// A body containing $VAR, $(cmd) or backticks is shell-expanded before the program
+// sees it, so its final content cannot be known statically and "" is returned.
+func literalHeredocBody(body *syntax.Word) string {
+	if body == nil {
+		return ""
+	}
+	var sb strings.Builder
+	for _, part := range body.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if !ok {
+			return ""
+		}
+		sb.WriteString(lit.Value)
+	}
+	return sb.String()
+}
+
 // detectPythonMode classifies how a Python interpreter is being invoked.
 // Returns one of: "inline" (-c), "module" (-m), "version" (-V/--version),
+// "stdin" (a bare "-" argument: the script is read from standard input),
 // "script" (*.py file), or "" (unknown/other).
 func detectPythonMode(prog string, args []string) string {
 	if !isPythonProgram(prog) {
@@ -694,6 +722,8 @@ func detectPythonMode(prog string, args []string) string {
 				return "inline-multiline"
 			}
 			return "inline"
+		case "-":
+			return "stdin"
 		case "-m":
 			return "module"
 		case "-V", "--version":
@@ -777,6 +807,19 @@ func ParsePythonCommand(command string) PythonInfo {
 		}
 	}
 
+	return fillPythonInfo(info, code)
+}
+
+// pythonInfoFromCode analyzes already-extracted source (a heredoc body) like -c code.
+// Empty code yields IsInline=false so no safe-stdlib rule can match it.
+func pythonInfoFromCode(code string) PythonInfo {
+	if strings.TrimSpace(code) == "" {
+		return PythonInfo{}
+	}
+	return fillPythonInfo(PythonInfo{IsInline: true}, code)
+}
+
+func fillPythonInfo(info PythonInfo, code string) PythonInfo {
 	info.Code = code
 	info.CodeWithoutComments = stripPythonCommentLines(code)
 	// Extract imports from comment-stripped code so that commented-out import
