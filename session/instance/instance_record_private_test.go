@@ -25,6 +25,9 @@ func probeBuild(t *testing.T, src string) (string, bool) {
 	}
 	_, thisFile, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", ".."))
+	if _, err := os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Skip("no go.mod beside the sources (Bazel runfiles tree)")
+	}
 	tmp := t.TempDir()
 	probe := filepath.Join(tmp, "probe.go")
 	require.NoError(t, os.WriteFile(probe, []byte(src), 0o644))
@@ -54,7 +57,7 @@ var _ sync.Locker
 // The lock, the snapshot and the embedded record must be unreachable from outside session/instance
 // while the promoted data fields stay usable. Each probe is its own build so one compiler error
 // cannot hide another. The probes need the go tool, so they skip under Bazel's test sandbox (no go
-// on PATH); the native `go test` CI jobs run them for real. The shape test in
+// on PATH, or a runfiles tree without go.mod); the native `go test` CI jobs run them for real. The shape test in
 // instance_record_shape_test.go needs no tool and runs everywhere.
 func TestInstanceRecord_should_KeepTheLockPrivate_When_UsedFromAnotherPackage(t *testing.T) {
 	t.Parallel()
