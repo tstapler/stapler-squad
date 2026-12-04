@@ -47,7 +47,7 @@ func (t Tracker) DetachPersisted(ctx context.Context, ref domain.PRRef) (bool, e
 		return false, err
 	}
 	snap := t.host.Snapshot()
-	if IndexOfPR(snap.GitHub.PRs, ref) < 0 {
+	if domain.IndexOfPR(snap.GitHub.PRs, ref) < 0 {
 		return false, nil
 	}
 	if err := ed.DetachSessionPR(ctx, snap.UUID, ref); err != nil {
@@ -72,7 +72,7 @@ func (t Tracker) PinPersisted(ctx context.Context, ref domain.PRRef, pinned bool
 		return err
 	}
 	snap := t.host.Snapshot()
-	if IndexOfPR(snap.GitHub.PRs, ref) < 0 {
+	if domain.IndexOfPR(snap.GitHub.PRs, ref) < 0 {
 		return ErrPRNotAttached
 	}
 	if err := ed.SetSessionPRPinned(ctx, snap.UUID, ref, pinned); err != nil {

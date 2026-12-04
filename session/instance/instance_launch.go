@@ -75,13 +75,6 @@ func (i *Instance) launchInput(claudeSessionID string) launch.Input {
 	}
 }
 
-// GetMCPServerURL returns the instance's last known-good MCP server URL via
-// the lock-free published Snapshot() rather than the bare MCPServerURL
-// field.
-func (i *Instance) GetMCPServerURL() string {
-	return i.Snapshot().MCPServerURL
-}
-
 // buildExtraEnv returns the KEY=VALUE environment variable pairs to inject via
 // tmux new-session -e flags.
 func (i *Instance) buildExtraEnv() []string {

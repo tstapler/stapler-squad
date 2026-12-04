@@ -2,6 +2,8 @@ package github
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -598,6 +600,34 @@ func TestNewConditionalRequestNoCache_should_NeverSetIfNoneMatch(t *testing.T) {
 	}
 	if got := req.Header.Get("X-GitHub-Api-Version"); got != "2022-11-28" {
 		t.Errorf("X-GitHub-Api-Version = %q, want 2022-11-28", got)
+	}
+}
+
+// A rate-limit refusal from GitHub is retryable, not a negative answer.
+func TestClassifyGHResponse_should_MarkRateLimitRefusalsTransient(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		status        int
+		header, value string
+		limited       bool
+	}{
+		"secondary": {status: http.StatusForbidden, header: "Retry-After", value: "60", limited: true},
+		"primary":   {status: http.StatusForbidden, header: "X-RateLimit-Remaining", value: "0", limited: true},
+		"429":       {status: http.StatusTooManyRequests, limited: true},
+		"forbidden": {status: http.StatusForbidden},
+		"not found": {status: http.StatusNotFound},
+	} {
+		resp := &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: http.NoBody}
+		if tc.header != "" {
+			resp.Header.Set(tc.header, tc.value)
+		}
+		err := classifyGHResponse(resp, "", false)
+		if got := errors.Is(err, ErrRateLimited); got != tc.limited {
+			t.Errorf("%s: errors.Is(ErrRateLimited) = %v, want %v (%v)", name, got, tc.limited, err)
+		}
+		if got := IsTransientRequestError(fmt.Errorf("wrapped: %w", err)); got != tc.limited {
+			t.Errorf("%s: IsTransientRequestError = %v, want %v (%v)", name, got, tc.limited, err)
+		}
 	}
 }
 

@@ -207,11 +207,12 @@ export const chipWorktreeInconsistent = style([
   },
 ]);
 
+// textSecondary, not textMuted: muted text on surfaceMuted is about 3:1 in the dark and clean themes.
 export const chipUnknown = style([
   chip,
   {
     background: vars.color.surfaceMuted,
-    color: vars.color.textMuted,
+    color: vars.color.textSecondary,
     border: `1px solid ${vars.color.borderMuted}`,
   },
 ]);

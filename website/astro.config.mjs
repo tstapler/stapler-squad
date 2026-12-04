@@ -57,6 +57,8 @@ export default defineConfig({
 				// Smoke-mode unrecorded tours are excluded at the docs loader
 				// (content.config.ts), so they never reach this group.
 				{ label: 'Tours', collapsed: true, items: [{ autogenerate: { directory: 'tours' } }] },
+					// Hand-written pages live in guides/; help/ is generated (sidebar-config.test.ts).
+					{ label: 'Guides', items: [{ slug: 'guides/signing-in' }] },
 				{
 					// Explicit slug list (not `autogenerate: { directory: 'help' }`)
 					// because help/ also holds getting-started.md, features.mdx and the

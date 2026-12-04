@@ -4,9 +4,15 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "record",
     srcs = [
+        "actor.go",
+        "claude.go",
         "mailbox.go",
+        "prs.go",
         "record.go",
+        "setters.go",
         "snapshot.go",
+        "state.go",
+        "status.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/instance/internal/record",
     visibility = ["//session/instance:__subpackages__"],
@@ -35,9 +41,15 @@ filegroup(
 
 go_test(
     name = "record_test",
-    srcs = ["mailbox_test.go"],
+    srcs = [
+        "claude_prs_test.go",
+        "mailbox_test.go",
+        "state_test.go",
+        "writers_test.go",
+    ],
     embed = [":record"],
     deps = [
+        "//session/domain",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",
     ],

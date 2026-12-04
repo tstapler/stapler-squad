@@ -55,6 +55,15 @@ describe("solid-fill text tokens meet WCAG AA on their fill", () => {
   }
 });
 
+describe("the bottom-nav attention badge uses the text token checked against its red fill", () => {
+  it("notificationBadgeAttention pairs onErrorFill with error", () => {
+    const src = fs.readFileSync(path.resolve(STYLES, "..", "components/layout/BottomNav.css.ts"), "utf-8");
+    const body = src.slice(src.indexOf("export const notificationBadgeAttention"), src.indexOf("export const moreBackdrop"));
+    expect(body).toContain("background: vars.color.error");
+    expect(body).toContain("color: vars.color.onErrorFill");
+  });
+});
+
 /** Composite an rgba() token over an opaque hex background. */
 function compositeRgba(rgba: string, bgHex: string): string {
   const m = rgba.match(/rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
@@ -81,6 +90,60 @@ describe("primary border on accentBg meets WCAG 1.4.11 non-text contrast", () =>
       const block = themeBlock(theme);
       const surface = compositeRgba(rgbaToken(block, "accentBg"), token(block, "cardBackground"));
       expect(contrast(token(block, "primary"), surface)).toBeGreaterThanOrEqual(NON_TEXT);
+    });
+  }
+});
+
+describe("stuck-item chips meet WCAG AA in every theme", () => {
+  const src = fs.readFileSync(path.resolve(STYLES, "..", "components/backlog-stuck/stuckReason.css.ts"), "utf-8");
+  const variants = [...src.matchAll(/export const (chip\w+) = style\(\[[\s\S]*?background: vars\.color\.(\w+),\s*color: vars\.color\.(\w+)/g)];
+
+  it("finds the chip variants", () => {
+    expect(variants.map((v) => v[1])).toEqual(expect.arrayContaining(["chipPrReady", "chipEscalated", "chipUnknown"]));
+  });
+
+  for (const theme of THEME_NAMES) {
+    for (const [, name, background, text] of variants) {
+      it(`${theme}: ${name}`, () => {
+        const block = themeBlock(theme);
+        const hex = new RegExp(`\\b${background}: "#`).test(block);
+        const fill = hex ? token(block, background) : compositeRgba(rgbaToken(block, background), token(block, "cardBackground"));
+        expect(contrast(token(block, text), fill)).toBeGreaterThanOrEqual(AA_TEXT);
+      });
+    }
+  }
+});
+
+describe("tray Approve and Deny outline text meets WCAG AA on every row surface", () => {
+  const src = fs.readFileSync(path.resolve(STYLES, "..", "components/ui/NotificationPanel.css.ts"), "utf-8");
+  const textToken = (name: string) => {
+    const match = src.match(new RegExp(`export const ${name} = style\\(\\{[\\s\\S]*?\\n  color: vars\\.color\\.(\\w+),`));
+    if (!match) throw new Error(`${name} color not found`);
+    return match[1];
+  };
+  const unreadTint = src.match(/export const unread = style\(\{\s*backgroundColor: "(rgba\([^"]+\))"/)?.[1] ?? "";
+
+  for (const theme of THEME_NAMES) {
+    for (const name of ["approveButton", "denyButton"]) {
+      it(`${theme}: ${name}`, () => {
+        const block = themeBlock(theme);
+        const base = ["background", "cardBackground", "modalBackground"].map((k) => token(block, k));
+        // Hover replaces the unread tint (higher specificity), so the tint only sits on the resting surfaces.
+        const surfaces = [...base, token(block, "hoverBackground"), ...base.map((bg) => compositeRgba(unreadTint, bg))];
+        const text = token(block, textToken(name));
+        expect(Math.min(...surfaces.map((bg) => contrast(text, bg)))).toBeGreaterThanOrEqual(AA_TEXT);
+      });
+    }
+  }
+});
+
+describe("active backlog view tab text meets WCAG AA on the page background", () => {
+  const src = fs.readFileSync(path.resolve(STYLES, "..", "components/backlog/BacklogViewTabs.css.ts"), "utf-8");
+  const text = src.match(/export const tabActive = style\(\{\s*color: vars\.color\.(\w+),/)?.[1] ?? "";
+  for (const theme of THEME_NAMES) {
+    it(`${theme}: tabActive`, () => {
+      const block = themeBlock(theme);
+      expect(contrast(token(block, text), token(block, "background"))).toBeGreaterThanOrEqual(AA_TEXT);
     });
   }
 });

@@ -20,7 +20,7 @@ on:
         description: >-
           Build the real web UI into server/web/dist. When false, only protos and ent are
           generated and dist is a one-file stub (enough for go:embed). build.yml passes false
-          on pull_request: test-affected and go-guards never read the UI bytes, and
+          on pull_request: the Go test and go-guards jobs never read the UI bytes, and
           e2e-binary-bun rebuilds it in Bun mode anyway.
         type: boolean
         default: true

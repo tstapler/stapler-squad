@@ -212,7 +212,7 @@ func TestResume_should_NotFailFatally_When_ClaudeSessionReattachmentFails(t *tes
 		Permissions: domain.GetManagedPermissions(),
 		Path:        t.TempDir(),
 	})
-	inst.claudeSession = &domain.ClaudeSessionData{
+	*inst.claudeSessionRef() = &domain.ClaudeSessionData{
 		ConversationUUID: "does-not-exist",
 		Settings:         domain.ClaudeSettings{AutoReattach: true},
 	}

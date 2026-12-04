@@ -451,7 +451,10 @@ type FakeStuckReportPRChecker struct {
 	Status    *git.PRStatus
 	DiffFiles []string
 	CheckLogs map[git.CheckRunRef]string
+	GHRepo    string
 }
+
+func (f *FakeStuckReportPRChecker) SetGHRepo(repo string) { f.GHRepo = repo }
 
 func (f *FakeStuckReportPRChecker) GetPRStatus(ctx context.Context, prNumber int) (*git.PRStatus, error) {
 	return f.Status, nil

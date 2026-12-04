@@ -2,12 +2,17 @@ package unfinishedwork
 
 import (
 	"context"
+	"errors"
+	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/unfinished"
@@ -34,6 +39,115 @@ func TestWorktreeHeadSHA_EmptyOnError(t *testing.T) {
 	fake.OnResolveRef = func(backend.RepoLocation, backend.RefName) (backend.CommitSHA, error) { return "", backend.ErrUnborn }
 
 	assert.Empty(t, worktreeHeadSHA(context.Background(), "/wt"))
+}
+
+// repoReader lists no worktrees; "/slow" waits for release and "/broken" fails.
+type repoReader struct{ release chan struct{} }
+
+func (r repoReader) ListWorktrees(repoPath string) ([]unfinished.WorktreeInfo, error) {
+	switch repoPath {
+	case "/slow":
+		<-r.release
+	case "/broken":
+		return nil, errors.New("not a repository")
+	}
+	return nil, nil
+}
+func (repoReader) ResolveDefaultBranch(string) string  { return "" }
+func (repoReader) HasUncommitted(string) (bool, error) { return false, nil }
+func (repoReader) AheadBehind(context.Context, string, string) (int, int, error) {
+	return 0, 0, nil
+}
+func (repoReader) CommitMessages(context.Context, string, string, int) ([]string, error) {
+	return nil, nil
+}
+func (repoReader) DiffShortstat(string) (unfinished.DiffStat, error) {
+	return unfinished.DiffStat{}, nil
+}
+
+// startScanning runs a scanner over repoReader and returns it with a source of its scan-completed events.
+func startScanning(t *testing.T, reader unfinished.VCSReader, release chan struct{}) (*UnfinishedWorkService, func() *events.Event) {
+	t.Helper()
+	bus := events.NewEventBus(32)
+	scanner := unfinished.NewScannerWithReader(bus, nil, reader)
+	ctx, cancel := context.WithCancel(context.Background())
+	published, _ := bus.Subscribe(ctx)
+	scanner.Start(ctx)
+	var once sync.Once
+	open := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(func() { open(); cancel(); scanner.Wait(); bus.Close() })
+	next := func() *events.Event {
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case ev := <-published:
+				if ev.Type == unfinished.EventUnfinishedScanCompleted {
+					return ev
+				}
+			case <-deadline:
+				t.Fatal("no scan completed")
+				return nil
+			}
+		}
+	}
+	return NewUnfinishedWorkService(scanner, nil, bus, nil, nil), next
+}
+
+func TestScanCompleted_ShouldBeHeldBack_UntilEveryTrackedRepoHasAnswered(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	svc, next := startScanning(t, repoReader{release: release}, release)
+	svc.scanner.AddRepo("/slow")
+	svc.scanner.AddRepo("/fast")
+
+	assert.Nil(t, svc.convertUnfinishedEvent(next()), "/slow has not answered, so nothing can claim to be clean")
+	release <- struct{}{}
+	assert.NotNil(t, svc.convertUnfinishedEvent(next()).GetScanCompleted())
+}
+
+func TestScanCompleted_ShouldNameARepoThatCouldNotBeListed(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	svc, next := startScanning(t, repoReader{release: release}, release)
+	svc.scanner.AddRepo("/broken")
+
+	done := svc.convertUnfinishedEvent(next()).GetScanCompleted()
+	require.NotNil(t, done)
+	assert.Equal(t, []string{"/broken"}, done.GetFailedRepos(), "an empty list must not read as clean")
+}
+
+func TestScanCompleted_ShouldFollow_WhenTheOnlyUnansweredRepoIsRemoved(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	svc, next := startScanning(t, repoReader{release: release}, release)
+	svc.scanner.AddRepo("/slow")
+	svc.scanner.RemoveRepo("/slow")
+
+	assert.NotNil(t, svc.convertUnfinishedEvent(next()).GetScanCompleted())
+}
+
+// A new watcher must learn that the snapshot is final without waiting for the next scan, which
+// never comes when no repo is tracked.
+func TestWatchUnfinishedWork_ShouldEndAnEmptySnapshotWithScanCompleted(t *testing.T) {
+	t.Parallel()
+	svc, cleanup := setupUWSFixture(t)
+	t.Cleanup(cleanup)
+
+	_, handler := sessionv1connect.NewUnfinishedWorkServiceHandler(svc)
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := sessionv1connect.NewUnfinishedWorkServiceClient(server.Client(), server.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	stream, err := client.WatchUnfinishedWork(ctx, connect.NewRequest(&sessionv1.WatchUnfinishedWorkRequest{}))
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, stream.Close()) }()
+
+	require.True(t, stream.Receive(), "no event: %v", stream.Err())
+	marker := stream.Msg().GetScanCompleted()
+	require.NotNil(t, marker)
+	assert.Nil(t, marker.GetCompletedAt(), "no scan has run, so there is no completion time")
 }
 
 // ---------------------------------------------------------------------------

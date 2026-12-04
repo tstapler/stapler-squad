@@ -22,6 +22,7 @@ on:
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
+      - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
       - '.github/workflows/lint.yml'
       - '.github/workflows/bazel.yml'  # for the services-cap pin step
   workflow_dispatch:
@@ -46,6 +47,7 @@ on:
       - '**.sh'
       - '!third_party/**'
       - 'scripts/ssq-hook-handler'
+      - '.github/workflows/**'  # tools/ci/testshards guards read every workflow
       - '.github/workflows/lint.yml'
       - '.github/workflows/main-ci.yml'  # for the full-suite shard guard step
       - '.github/workflows/bazel.yml'  # for the services-cap pin step
@@ -151,16 +153,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: tools/ci/check-tymux-pin_test.sh
 
-      # main-ci.yml only runs after merge. The second command partitions the real `go list`
-      # output, so a renamed package fails here instead of there.
+      # main-ci.yml only runs after merge. The `go run`s partition the real `go list` output
+      # (main-ci.yml's plan, then build.yml's PR plan), so a renamed package fails here.
       - name: Full-suite shard guard
         if: ${{ !cancelled() }}
         run: |
           go test ./tools/ci/testshards
           go run ./tools/ci/testshards rest > /dev/null
+          go run ./tools/ci/testshards -pr rest > /dev/null
 
       # Here, not in bazel-guards: a `needs` or `if` added to that job would skip a test inside it,
-      # and test-affected narrows on .go files, so a bazel.yml-only PR would not run the test.
+      # and test-shard narrows on .go files, so a bazel.yml-only PR would not run the test.
       - name: services-cap CI wiring pin
         if: ${{ !cancelled() }}
         run: |

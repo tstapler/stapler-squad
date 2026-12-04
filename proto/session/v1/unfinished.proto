@@ -62,7 +62,11 @@ message UnfinishedWorkEvent {
     ScanCompleted      scan_completed   = 3;
   }
 }
-message ScanCompleted { google.protobuf.Timestamp completed_at = 1; }
+// Sent only once every tracked repo has answered. completed_at is unset when no scan has run.
+message ScanCompleted {
+  google.protobuf.Timestamp completed_at = 1;
+  repeated string failed_repos = 2; // repos whose worktrees could not be listed
+}
 
 message ScanUnfinishedWorkRequest {}
 message ScanUnfinishedWorkResponse { google.protobuf.Timestamp scan_started_at = 1; }

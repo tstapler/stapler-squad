@@ -312,6 +312,7 @@ const DEPLOY_ONLY = [
   'Use last-known-good media (scheduled fallback)',
   'Warn when no clips were shipped',
   'Regenerate features.json with the clips',
+  'Install OCR tools',
   'OCR the committed website media',
 ];
 const CI_ONLY_PREFIX = 'Smoke: ';
@@ -832,5 +833,24 @@ test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
   for (const run of runs) {
     const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
     assert.ok(minWords >= 50, `min-words is ${minWords} in: ${run.trim().split('\n').pop()}`);
+  }
+});
+
+test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_YamlParsed', () => {
+  const deploy = loadDeploy();
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const toolbox = (steps: Step[]) => steps.filter((step) => step.uses?.startsWith('tstapler/bazel-toolbox/setup-tools@'));
+  const record = toolbox(deploy.jobs.record.steps);
+  const smoke = toolbox(ci.jobs.checks.steps);
+  assert.equal(record.length, 1);
+  assert.equal(smoke.length, 1);
+  // A PR smoke run must record with the same tools as the deploy.
+  assert.deepEqual(smoke[0].with, record[0].with);
+  const all = [...record, ...smoke, ...toolbox(deploy.jobs.build.steps)];
+  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the website workflows');
+  assert.match(all[0].uses ?? '', /@[0-9a-f]{40}$/);
+  for (const step of [...deploy.jobs.record.steps, ...deploy.jobs.build.steps, ...ci.jobs.checks.steps]) {
+    const commands = (step.run ?? '').replace(/\\\n/g, ' ');
+    assert.doesNotMatch(commands, /\bapt(-get)?\b.*\binstall\b.*\b(tesseract-ocr|librsvg2-bin|webp|tmux|jq)\b/, step.name);
   }
 });

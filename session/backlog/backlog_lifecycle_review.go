@@ -163,6 +163,7 @@ func (l *BacklogLifecycleListener) handleReviewSessionExited(ctx context.Context
 		// distinguish a genuinely-live work session from a zombie). Ship the PR —
 		// see shipViaAgentOrFallback's doc comment for the agent-driven-first,
 		// mechanical-push-as-backstop policy.
+		l.freshShipBudget(ctx, item, verdict.CreatedAt)
 		l.shipViaAgentOrFallback(ctx, item, *workEntry)
 	}
 }
@@ -568,6 +569,11 @@ func (l *BacklogLifecycleListener) reconcileUnprocessedReviewVerdicts(ctx contex
 			if endErr := l.storage.UpdateItemSessionEnded(ctx, latest.ID.String(), time.Now()); endErr != nil { //nolint:silenttransition best-effort bookkeeping; the verdict processing below (handleReviewSessionExited) runs regardless of this write's outcome
 				log.WarningLog().Printf("[BacklogLifecycle] reconcileUnprocessedReviewVerdicts tombstone item=%s session=%s: %v", item.ID, latest.ID, endErr)
 			}
+		}
+
+		if v := latest.Edges.ReviewVerdict; v != nil && domain.ReviewOutcome(v.OverallOutcome) == domain.ReviewVerdictPass &&
+			l.shipHeld(ctx, er, &itemData, v.CreatedAt) {
+			continue
 		}
 
 		if latest.Edges.ReviewVerdict != nil {

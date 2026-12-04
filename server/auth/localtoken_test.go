@@ -431,3 +431,20 @@ func TestLogout_ShouldRevokeEveryPresentedCsAuth_When_TwoLiveCookies(t *testing.
 	require.Len(t, rec.Result().Cookies(), 1, "one host-only clearing cookie")
 	assert.Equal(t, -1, rec.Result().Cookies()[0].MaxAge)
 }
+
+func TestRegisterAuthDisabledStatusRoute_should_ServeJSON_AuthOffAndSignedIn(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	RegisterAuthDisabledStatusRoute(mux)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/auth/status", nil))
+
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Header().Get("Content-Type"), "json")
+	var st SessionStatus
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &st))
+	assert.False(t, st.AuthEnabled)
+	assert.True(t, st.Authenticated)
+	assert.Empty(t, st.LoginMethods)
+}
