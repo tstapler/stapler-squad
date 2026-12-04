@@ -63,8 +63,8 @@ type ruleCtx struct {
 	lastAcknowledged time.Time
 	lastAddedToQueue time.Time
 	now              time.Time
-	// episodeChanged marks an item whose episode differs from the queued one; always
-	// false until episode ids exist.
+	// episodeChanged marks an item whose episode differs from the queued one
+	// (DetectionResult.NewEpisode).
 	episodeChanged bool
 	existing       func() (*queuepkg.ReviewItem, bool)
 	opts           RuleOptions
@@ -96,6 +96,7 @@ func suppressionPolicy(snap *domain.InstanceSnapshot, result DetectionResult, st
 		lastAcknowledged: snap.LastAcknowledged,
 		lastAddedToQueue: snap.LastAddedToQueue,
 		now:              time.Now(),
+		episodeChanged:   result.NewEpisode,
 		existing:         func() (*queuepkg.ReviewItem, bool) { return queue.Get(snap.Title) },
 		opts:             opts,
 	}

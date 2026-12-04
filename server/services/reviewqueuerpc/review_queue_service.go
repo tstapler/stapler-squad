@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/streammetrics"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -42,7 +41,6 @@ type ReviewQueueService struct {
 	storage           *session.Storage
 	reviewQueuePoller *session.ReviewQueuePoller
 	eventBus          *events.EventBus
-	approvalStore     *approvalkit.ApprovalStore
 }
 
 // NewReviewQueueService creates a ReviewQueueService with the required state.
@@ -73,12 +71,6 @@ func (rqs *ReviewQueueService) GetReactiveQueueManager() ReactiveQueueManager {
 // references after acknowledgement.
 func (rqs *ReviewQueueService) SetReviewQueuePoller(poller *session.ReviewQueuePoller) {
 	rqs.reviewQueuePoller = poller
-}
-
-// SetApprovalStore injects the ApprovalStore for enriching APPROVAL_PENDING items
-// with their pending_approval_id metadata.
-func (rqs *ReviewQueueService) SetApprovalStore(store *approvalkit.ApprovalStore) {
-	rqs.approvalStore = store
 }
 
 // GetQueue returns the underlying ReviewQueue for wiring reactive components.
@@ -117,27 +109,14 @@ func (rqs *ReviewQueueService) GetReviewQueue(
 
 	queue := queuepkg.NewReviewQueue()
 	for _, item := range filteredItems {
+		// The approval may have changed since the last poll.
+		if rqs.reviewQueuePoller != nil {
+			item = rqs.reviewQueuePoller.WithCurrentApproval(item)
+		}
 		queue.Add(item)
 	}
 
-	// Build approvalID enrichment map before converting so the adapter can
-	// inject pending_approval_id at construction time — no post-conversion
-	// mutation needed (which would race across concurrent RPC calls).
-	var approvalIDs map[string]string
-	if rqs.approvalStore != nil {
-		for _, item := range filteredItems {
-			if item.Reason == queuepkg.ReasonApprovalPending {
-				if pending := rqs.approvalStore.GetBySession(item.SessionID); len(pending) > 0 {
-					if approvalIDs == nil {
-						approvalIDs = make(map[string]string)
-					}
-					approvalIDs[item.SessionID] = pending[0].ID
-				}
-			}
-		}
-	}
-
-	protoQueue := adapters.ReviewQueueToProto(queue, approvalIDs)
+	protoQueue := adapters.ReviewQueueToProto(queue)
 
 	return connect.NewResponse(&sessionv1.GetReviewQueueResponse{
 		ReviewQueue: protoQueue,

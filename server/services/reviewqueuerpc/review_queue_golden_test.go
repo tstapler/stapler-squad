@@ -20,7 +20,9 @@ import (
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 var updateReviewQueueGolden = flag.Bool("update-review-queue-golden", false, "rewrite testdata/review_queue.golden")
@@ -53,7 +55,9 @@ func TestReviewQueueGolden(t *testing.T) {
 	svc := NewReviewQueueService(q, storage, bus)
 	store := approvalkit.NewApprovalStore("")
 	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "approval-1", SessionID: "needs-approval", CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}))
-	svc.SetApprovalStore(store)
+	poller := session.NewReviewQueuePoller(q, statusmgr.NewInstanceStatusManager(), nil)
+	poller.SetApprovalProvider(store)
+	svc.SetReviewQueuePoller(poller)
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	q.Add(&queue.ReviewItem{SessionID: "needs-approval", SessionName: "a", Reason: queue.ReasonApprovalPending, Priority: queue.PriorityHigh, DetectedAt: at, LastActivity: at})
 	q.Add(&queue.ReviewItem{SessionID: "errored", SessionName: "b", Reason: queue.ReasonErrorState, Priority: queue.PriorityUrgent, DetectedAt: at, LastActivity: at})

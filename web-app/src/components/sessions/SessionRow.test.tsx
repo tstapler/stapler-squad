@@ -460,6 +460,33 @@ describe("SessionRow — chips render outside the path line", () => {
   });
 });
 
+// In select mode a row click picks the row; it must never open the session.
+describe("SessionRow — select mode", () => {
+  const session = minimalSession as unknown as Session;
+
+  it.each([
+    ["click", (row: HTMLElement) => fireEvent.click(row)],
+    ["Enter", (row: HTMLElement) => fireEvent.keyDown(row, { key: "Enter" })],
+    ["Space", (row: HTMLElement) => fireEvent.keyDown(row, { key: " " })],
+  ])("SessionRow_should_ToggleSelectionNotOpen_When_%sInSelectMode", (_name, interact) => {
+    const onClick = jest.fn();
+    const onToggleSelect = jest.fn();
+    render(<SessionRow session={session} selectMode onClick={onClick} onToggleSelect={onToggleSelect} />);
+    interact(screen.getByTestId("session-row"));
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("SessionRow_should_OpenSession_When_ClickedOutsideSelectMode", () => {
+    const onClick = jest.fn();
+    const onToggleSelect = jest.fn();
+    render(<SessionRow session={session} onClick={onClick} onToggleSelect={onToggleSelect} />);
+    fireEvent.click(screen.getByTestId("session-row"));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(onToggleSelect).not.toHaveBeenCalled();
+  });
+});
+
 describe("SessionRow — checkbox cell click delegation", () => {
   it("SessionRow_should_ToggleSelectOnce_When_CheckboxButtonClicked", () => {
     const onToggleSelect = jest.fn();

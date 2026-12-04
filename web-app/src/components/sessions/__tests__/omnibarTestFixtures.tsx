@@ -34,16 +34,20 @@ export const mockUseAliases = jest.fn();
 // jest.mock factory bodies
 // ---------------------------------------------------------------------------
 
+// router and theme keep one identity across renders, like the real hooks: fresh objects
+// rebuild every callback that depends on them and hide stale-closure bugs.
 export function mockNextNavigationModule() {
+  const router = { push: jest.fn(), replace: jest.fn() };
   return {
     ...jest.requireActual("@/lib/nav/impl.memory"),
     usePathname: jest.fn(),
-    useRouter: jest.fn(() => ({ push: jest.fn(), replace: jest.fn() })),
+    useRouter: jest.fn(() => router),
   };
 }
 
 export function mockThemeContextModule() {
-  return { useTheme: jest.fn(() => ({ setTheme: jest.fn(), theme: "dark" })) };
+  const theme = { setTheme: jest.fn(), theme: "dark" };
+  return { useTheme: jest.fn(() => theme) };
 }
 
 export function mockConfigModule() {
