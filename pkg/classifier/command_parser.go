@@ -117,10 +117,14 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 		// Capture redirections from the Stmt node.
 		var redirects []string
 		var stdin string
+		// The heredoc is trusted as the program's stdin only when nothing can displace it:
+		// no other redirect (a later `< file` or `<<< str` wins at runtime) and no
+		// env-var prefix (PYTHONPATH=, LD_PRELOAD= change what the program loads).
+		if len(stmt.Redirs) == 1 && len(call.Assigns) == 0 &&
+			(stmt.Redirs[0].Op == syntax.Hdoc || stmt.Redirs[0].Op == syntax.DashHdoc) {
+			stdin = literalHeredocBody(stmt.Redirs[0].Hdoc)
+		}
 		for _, redir := range stmt.Redirs {
-			if redir.Op == syntax.Hdoc || redir.Op == syntax.DashHdoc {
-				stdin = literalHeredocBody(redir.Hdoc)
-			}
 			if redir.Word != nil {
 				var sb strings.Builder
 				if printErr := printer.Print(&sb, redir.Word); printErr == nil {
@@ -810,6 +814,34 @@ func ParsePythonCommand(command string) PythonInfo {
 	return fillPythonInfo(info, code)
 }
 
+// pythonStdinFlags are interpreter flags that cannot load or run anything but stdin.
+var pythonStdinFlags = map[string]bool{"-I": true, "-u": true, "-B": true, "-s": true, "-S": true, "-E": true}
+
+// pythonStdinArgsSafe reports whether args are exactly safe flags followed by one "-".
+// Extra positional arguments, -c/-m/-W/-X values and shell-substituted tokens fail.
+func pythonStdinArgsSafe(args []string) bool {
+	if len(args) == 0 || args[len(args)-1] != "-" {
+		return false
+	}
+	for _, a := range args[:len(args)-1] {
+		if !pythonStdinFlags[a] {
+			return false
+		}
+	}
+	return true
+}
+
+var (
+	pythonLineContinuation = regexp.MustCompile(`\\\r?\n`)
+	pythonSpaceBeforeParen = regexp.MustCompile(`\s+\(`)
+)
+
+// normalizePythonForBanCheck removes the whitespace and line continuations that let
+// `exec (` or `open\<newline>(` slip past the literal "exec(" / "open(" patterns.
+func normalizePythonForBanCheck(code string) string {
+	return pythonSpaceBeforeParen.ReplaceAllString(pythonLineContinuation.ReplaceAllString(code, ""), "(")
+}
+
 // pythonInfoFromCode analyzes already-extracted source (a heredoc body) like -c code.
 // Empty code yields IsInline=false so no safe-stdlib rule can match it.
 func pythonInfoFromCode(code string) PythonInfo {
@@ -1300,6 +1332,10 @@ var bannedInlinePythonPatterns = []string{
 	`.open("w"`, `.open("a"`, `.open("wb"`, `.open("ab"`,
 	// io write wrappers
 	"io.FileIO(", "io.open(", "io.TextIOWrapper(",
+	// Reaching builtins/os without an import or a banned call name
+	"__builtins__", "__class__", "__subclasses__", "__dict__", "getattr(", "sys.modules",
+	// Safelisted modules that re-export os or can build arbitrary callables / write files
+	".os.", "logging.config", "FileHandler", "basicConfig",
 }
 
 // topLevelPackage returns the top-level package name from a potentially dotted module path.

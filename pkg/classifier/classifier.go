@@ -336,6 +336,9 @@ func (cc *CommandCriteria) Matches(pc ParsedCommand) bool {
 		if detectPythonMode(pc.Program, pc.Args) == "stdin" {
 			// The script is the literal heredoc body; no heredoc (or an expanding one)
 			// leaves Stdin empty, so it never matches and escalates as before.
+			if !pythonStdinArgsSafe(pc.Args) {
+				return false
+			}
 			pyInfo = pythonInfoFromCode(pc.Stdin)
 		}
 		if !pyInfo.IsInline {
@@ -363,6 +366,7 @@ func (cc *CommandCriteria) Matches(pc ParsedCommand) bool {
 		if codeToCheck == "" {
 			codeToCheck = pc.Raw // fallback when ParsePythonCommand couldn't extract code
 		}
+		codeToCheck = normalizePythonForBanCheck(codeToCheck)
 		for _, banned := range bannedInlinePythonPatterns {
 			if strings.Contains(codeToCheck, banned) {
 				return false
