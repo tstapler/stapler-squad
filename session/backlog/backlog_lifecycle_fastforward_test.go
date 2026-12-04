@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
 
 const (
@@ -427,6 +428,82 @@ func masterDefaultRepo(t *testing.T) (repoPath, baseSHA string) {
 	runGitTestCmd(t, repoPath, "update-ref", "refs/remotes/origin/master", baseSHA)
 	runGitTestCmd(t, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
 	return repoPath, baseSHA
+}
+
+// sweepLandedPR runs two sweeps over a pr_pending item whose own commit is on
+// main, with find answering the PR lookup, and returns what they did.
+func sweepLandedPR(t *testing.T, checker *fakePRPendingChecker, find func() (*github.PRInfo, error)) (spawner *fakePRFixSpawner, notifier *sessiontest.FakeNotifier, lookups int) {
+	t.Helper()
+	ctx := context.Background()
+	storage, cleanup := createTestStorage(t)
+	t.Cleanup(cleanup)
+	repoPath, baseSHA := setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+	commitFile(t, repoPath, "fix.txt", "the session's own fix")
+	runGitTestCmd(t, repoPath, "checkout", "main")
+	runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
+	runGitTestCmd(t, repoPath, "checkout", ffBranch)
+	supersededOnFFBranch(t, storage, repoPath, baseSHA)
+
+	listener := NewBacklogLifecycleListener(storage)
+	overridePRPendingChecker(t, listener, checker)
+	spawner, notifier = &fakePRFixSpawner{}, &sessiontest.FakeNotifier{}
+	listener.SetPRFixSpawner(spawner)
+	listener.SetNotifier(notifier)
+	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
+		lookups++
+		return find()
+	})
+	listener.refreshWorkSessionGitActivity(ctx)
+	listener.ReconcilePRPending(ctx, storage.Repo)
+	listener.ReconcilePRPending(ctx, storage.Repo)
+	return spawner, notifier, lookups
+}
+
+func unhealthyCheckers() map[string]func() *fakePRPendingChecker {
+	return map[string]func() *fakePRPendingChecker{
+		"ci_failing": failingCIChecker,
+		"closed":     func() *fakePRPendingChecker { return &fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}} },
+	}
+}
+
+// A fix session would merge main into the PR's branch and push it, so a landed
+// commit on a PR into another branch is held for the owner instead.
+func TestReconcilePRPending_should_HoldAndNotifyOnce_When_PRTargetsAnotherBranch(t *testing.T) {
+	t.Parallel()
+	for name, newChecker := range unhealthyCheckers() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checker := newChecker()
+			spawner, notifier, lookups := sweepLandedPR(t, checker, func() (*github.PRInfo, error) {
+				return &github.PRInfo{HeadRef: ffBranch, BaseRef: "release-1.x"}, nil
+			})
+
+			assert.False(t, checker.closeCalled)
+			assert.False(t, spawner.spawnCalled, "no fix session may be started")
+			assert.Equal(t, []string{"PR targets another branch"}, notifier.Titles())
+			assert.Equal(t, 2, lookups, "one PR lookup per sweep")
+		})
+	}
+}
+
+// A lookup GitHub refused says nothing about the PR, so the sweep does nothing.
+func TestReconcilePRPending_should_SkipTheCycle_When_PRLookupFailsTransiently(t *testing.T) {
+	t.Parallel()
+	for name, newChecker := range unhealthyCheckers() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checker := newChecker()
+			spawner, notifier, lookups := sweepLandedPR(t, checker, func() (*github.PRInfo, error) {
+				return nil, github.ErrRateLimited
+			})
+
+			assert.False(t, checker.closeCalled)
+			assert.False(t, spawner.spawnCalled, "no fix session may be started")
+			assert.Empty(t, notifier.Titles())
+			assert.Equal(t, 2, lookups, "one PR lookup per sweep")
+		})
+	}
 }
 
 // A commit on the default branch supersedes only a PR that targets it; a hotfix

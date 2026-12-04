@@ -2381,21 +2381,29 @@ func (o prOwnership) String() string {
 // is ever read as a verified match. A PR outside repoPath's repo must also be
 // authored by this server's own GitHub login.
 func (l *BacklogLifecycleListener) verifyPRBelongsToItem(ctx context.Context, repoPath, prURL string, own prOwnership, prNumber int) (bool, error) {
+	_, matched, err := l.lookupOwnedPR(ctx, repoPath, prURL, own, prNumber)
+	return matched, err
+}
+
+// lookupOwnedPR is verifyPRBelongsToItem keeping the looked-up PR, so a caller
+// needing more of it does not pay for (or race) a second lookup.
+func (l *BacklogLifecycleListener) lookupOwnedPR(ctx context.Context, repoPath, prURL string, own prOwnership, prNumber int) (*github.PRInfo, bool, error) {
 	if own.empty() {
-		return false, fmt.Errorf("verifyPRBelongsToItem: no branch or tip commit recorded to verify PR #%d against", prNumber)
+		return nil, false, fmt.Errorf("verifyPRBelongsToItem: no branch or tip commit recorded to verify PR #%d against", prNumber)
 	}
 	info, err := l.getPRByNumberFinder()(ctx, repoPath, prURL, prNumber)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	matched := (own.tipSHA != "" && info.HeadSHA == own.tipSHA) || slices.Contains(own.branches, info.HeadRef)
 	if !matched {
-		return false, nil
+		return info, false, nil
 	}
 	if _, cross := repopath.CrossRepoPR(prURL, repoPath); cross {
-		return l.authoredBySelf(ctx, prURL, info.Author)
+		self, selfErr := l.authoredBySelf(ctx, prURL, info.Author)
+		return info, self, selfErr
 	}
-	return true, nil
+	return info, true, nil
 }
 
 // unverifiedPRAssociationDisclaimer is prepended (Task 6.3a) to a spawned
@@ -2448,6 +2456,32 @@ func (l *BacklogLifecycleListener) verifyPRAssociation(ctx context.Context, item
 	return l.verifyPRBelongsToItem(ctx, repoPath, prURL, prOwnershipFor(lastWork, &wt), prNumber)
 }
 
+// holdLandedPRIntoOtherBranch parks an item whose commit is on the default branch
+// while its PR targets another one: a fix session would merge the default branch
+// into that PR and push it. Notifies once per distinct hold, even when an earlier
+// fix cycle already notified on the same pr_needs_fix row.
+func (l *BacklogLifecycleListener) holdLandedPRIntoOtherBranch(ctx context.Context, item *backlogdto.BacklogItemData, sha, defaultBranch, prBase string) {
+	detail := fmt.Sprintf("commit %s is already on %s but PR #%d targets %q, so it was neither closed nor sent to a fix session — merge or close it yourself", sha, defaultBranch, item.PrNumber, prBase)
+	rows, findErr := l.storage.FindOpenStuckStates(ctx)
+	prior, found := backlogdto.FindOpenStuckStateFor(rows, item.ID, domain.StuckReasonPRNeedsFix)
+	told := findErr == nil && found && prior.NotifiedAt != nil && prior.Context == detail
+	applied, err := l.storage.MarkStuck(ctx, item.ID, domain.StuckReasonPRNeedsFix, domain.BacklogStatusPRPending, detail)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] holdLandedPRIntoOtherBranch MarkStuck item=%s: %v", item.ID, err)
+		return
+	}
+	if !applied || told {
+		return
+	}
+	l.notify(item.ID, "PR targets another branch", fmt.Sprintf("%s — %s.", item.Title, detail),
+		8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+		false, true, // urgent, important
+	)
+	if _, notifyErr := l.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonPRNeedsFix); notifyErr != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] holdLandedPRIntoOtherBranch MarkStuckNotified item=%s: %v", item.ID, notifyErr)
+	}
+}
+
 // closeIfSupersededByMain checks whether item's last known work-session commit
 // has already landed on mainBranch through some other path (BUG-032: live
 // incident where a PR kept failing CI/showing conflicts purely because it had
@@ -2459,9 +2493,10 @@ func (l *BacklogLifecycleListener) verifyPRAssociation(ctx context.Context, item
 // this is not a new, less-verified standard, just a new call site for an
 // existing one.
 //
-// Returns true if the item was closed out this way (caller should skip its
-// own CI-fix-spawn handling for this item this tick). Returns false — the
-// caller proceeds with its normal path — whenever this can't be determined:
+// Returns true when the caller must do nothing more with this item this tick:
+// it was closed out this way, it is held because the PR targets another branch,
+// or GitHub refused the PR lookup. Returns false — the caller proceeds with its
+// normal path — whenever this can't be determined:
 // no work session, no recorded commit SHA, an IsCommitOnMain error, or the
 // commit genuinely isn't on main yet.
 //
@@ -2533,9 +2568,6 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		return false
 	}
 
-	log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: last commit %s is already on %s — PR #%d is superseded, closing instead of spawning another fix cycle",
-		item.ID, lastCommitSha, supersedeBranch, item.PrNumber)
-
 	// Story 6 guard (adversarial-review.md's Blocker): re-verify, via a live
 	// GitHub lookup, that PR #item.PrNumber's head branch still matches this
 	// item's currently-tracked branch before auto-closing it. Without this,
@@ -2548,17 +2580,26 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		return false
 	}
 	own := prOwnershipFor(lastWork, &wt)
-	if matches, verifyErr := l.verifyPRBelongsToItem(ctx, item.RepoPath, item.PrURL, own, item.PrNumber); verifyErr != nil || !matches {
+	info, matches, verifyErr := l.lookupOwnedPR(ctx, item.RepoPath, item.PrURL, own, item.PrNumber)
+	if github.IsTransientRequestError(verifyErr) {
+		// Falling through would start a fix session for work that may have shipped.
+		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d lookup deferred (%v) — retrying next tick", item.ID, item.PrNumber, verifyErr)
+		return true
+	}
+	if verifyErr != nil || !matches {
 		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d can't be verified as this item's — skipping auto-close (%s, verifyErr=%v, matched=%t; was it attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber, own, verifyErr, matches)
 		return false
 	}
 
 	// Landing on supersedeBranch says nothing about a PR into another branch (a
 	// hotfix into a release branch, say). An unknown base reads as another branch.
-	if info, infoErr := l.getPRByNumberFinder()(ctx, item.RepoPath, item.PrURL, item.PrNumber); infoErr != nil || info.BaseRef != supersedeBranch {
-		log.InfoLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d is not confirmed to target %s — skipping auto-close (lookupErr=%v)", item.ID, item.PrNumber, supersedeBranch, infoErr)
-		return false
+	if info.BaseRef != supersedeBranch {
+		l.holdLandedPRIntoOtherBranch(ctx, item, lastCommitSha, supersedeBranch, info.BaseRef)
+		return true
 	}
+
+	log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: last commit %s is already on %s — PR #%d is superseded, closing instead of spawning another fix cycle",
+		item.ID, lastCommitSha, supersedeBranch, item.PrNumber)
 
 	closeComment := fmt.Sprintf(
 		"Closing as superseded: this branch's last known commit (%s) is already present on %s, so this item's work has already shipped through another path. No further fix is needed here.",
