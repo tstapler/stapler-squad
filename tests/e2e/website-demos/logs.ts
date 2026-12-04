@@ -25,15 +25,22 @@ export const DEMO_LOGS: readonly { level: 'INFO' | 'DEBUG' | 'WARNING'; message:
   { level: 'INFO', message: 'session paused title=pricing-cache-variant-c worktree=removed branch=kept', source: 'lifecycle.go:171' },
 ];
 
-/** The GetLogs reply: newest first, one row a minute back from `now`. */
-export function logsReply(now: Date) {
-  const entries = DEMO_LOGS.map((row, i) => ({ ...row, timestamp: new Date(now.getTime() - (i + 1) * 60_000).toISOString() }));
+/**
+ * The GetLogs reply: newest first, one row a minute back from `now`. A `startTime` inside the rows'
+ * range is honoured, or the live tail's re-reads repeat them; one outside it is ignored, so a stale
+ * reference time cannot empty the first load.
+ */
+export function logsReply(now: Date, startTime?: string) {
+  const all = DEMO_LOGS.map((row, i) => ({ ...row, timestamp: new Date(now.getTime() - (i + 1) * 60_000).toISOString() }));
+  const since = Date.parse(startTime ?? '');
+  const inRange = since > Date.parse(all[all.length - 1].timestamp) && since <= Date.parse(all[0].timestamp);
+  const entries = inRange ? all.filter((e) => Date.parse(e.timestamp) >= since) : all;
   return { entries, totalCount: entries.length, hasMore: false };
 }
 
 export async function showDemoLogs(page: Page): Promise<void> {
   const now = new Date(process.env.DEMO_REF_TIME ?? Date.now());
-  await page.route(LOG_ROUTE, (route) => route.fulfill({ json: logsReply(now) }));
+  await page.route(LOG_ROUTE, (route) => route.fulfill({ json: logsReply(now, route.request().postDataJSON()?.startTime) }));
   await page.reload();
   // By content, not position: the viewer's row order is its own choice.
   await expect(page.locator(ROWS).filter({ hasText: DEMO_LOGS[0].message })).toBeVisible();

@@ -65,10 +65,12 @@ const diffTreeFile = (file: string) => `[data-testid="diff-tree-file"][title="${
 
 const REFACTOR_FILES = ['store/sessions.go', 'store/sessions_test.go'];
 
-/** The seeded refactor's Diff tab: the totals, the first file's diff open, and both changed files in the tree. */
+/** The seeded refactor's Diff tab: the totals, both changed files in the tree, and the first file's diff lines. */
 export const showsRefactorDiff: Proof = all(
   seen('2 files changed', REFACTOR_FILES[0]),
   ...REFACTOR_FILES.map((file): Proof => (page) => onScreen(page.locator(diffTreeFile(file)), file)),
+  // The row element is display: contents and has no box, so its cells are what can be on screen.
+  (page) => onScreen(page.locator('[data-testid="diff-line"] > *'), 'a diff line'),
 );
 
 /** On a phone the window shows one pane at a time; panes are picked from the "Switch pane" sheet. */
