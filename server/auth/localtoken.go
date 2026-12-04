@@ -69,6 +69,9 @@ type LocalLogin struct {
 
 	isTrustedProxyHost func(string) bool
 	isAllowedOrigin    func(string) bool
+	// sessionRPID names the proxy origin a session minted for r is confined to
+	// ("" = LAN class); nil means every session is LAN class.
+	sessionRPID func(*http.Request) string
 
 	metrics *authMetrics
 }
@@ -168,7 +171,11 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, loginErrorLocation(next), http.StatusFound)
 		return
 	}
-	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL, SessionMethodLocalCode)
+	rpID := ""
+	if l.sessionRPID != nil {
+		rpID = l.sessionRPID(r)
+	}
+	tok, err := l.sessions.CreateAuthSessionRP(localLoginSessionTTL, SessionMethodLocalCode, rpID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

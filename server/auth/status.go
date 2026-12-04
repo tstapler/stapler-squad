@@ -48,6 +48,10 @@ type SessionStatus struct {
 	ExpiresAt        string     `json:"expires_at,omitempty"`
 	ExpiresInSeconds *int64     `json:"expires_in_seconds,omitempty"`
 
+	// PasskeyRPID is the proxy RP ID the authenticated caller is on; omitted for
+	// anonymous callers, LAN addresses and servers without the proxy gate.
+	PasskeyRPID string `json:"passkey_rp_id,omitempty"`
+
 	LoginMethods         []string `json:"login_methods"`
 	LocalTokenHeaderHint string   `json:"local_token_header_hint,omitempty"`
 }
