@@ -174,11 +174,28 @@ jobs:
           set -o pipefail
           go test \
             -bench=. \
+            -skip='^BenchmarkGogitstoreSoakUnderSustainedLoad$' \
             -run='^$' \
             -benchmem \
             -count=3 \
             -timeout=25m \
             ./... | tee tier2-bench.txt
+
+      # The soak is a pass/fail stress test, not a measurement: run it only when what it stresses
+      # changes. The ref read/write race itself is covered by tests in tstapler/go-git.
+      - name: Run gogitstore soak (when gogitstore or go-git changed)
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if git fetch --quiet --depth=1 origin "$BEFORE" &&
+            git diff --quiet "$BEFORE" HEAD -- session/unfinished/gogitstore internal/dirwatch &&
+            ! git diff "$BEFORE" HEAD -- go.mod | grep -q '^[+-][^+-].*go-git'; then
+            echo "gogitstore, dirwatch and go-git unchanged since $BEFORE; skipping the soak"
+            exit 0
+          fi
+          go test -bench='^BenchmarkGogitstoreSoakUnderSustainedLoad$' -benchtime=1x -run='^$' -v -timeout=5m \
+            ./session/unfinished/gogitstore
 
       - name: Save benchmark baseline
         run: |
