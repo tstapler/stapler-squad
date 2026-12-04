@@ -1,4 +1,6 @@
 {
   "id": "alias:invoke",
-  "status": "grandfathered"
+  "help": "omnibar#aliases-and-workflows",
+  "website": "tours/omnibar-start-agent",
+  "tour": "omnibar-start-agent"
 }

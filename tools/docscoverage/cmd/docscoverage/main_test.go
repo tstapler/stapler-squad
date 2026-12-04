@@ -194,7 +194,7 @@ func TestAllTourFeaturesHaveSidecars(t *testing.T) {
 	in, err := loadInput(filepath.Join("..", "..", "..", ".."))
 	require.NoError(t, err)
 	tours := in.Resolver.TourIDs()
-	require.Len(t, tours, 8)
+	require.Len(t, tours, 11)
 	res := check.Assess(in)
 	covered := map[model.FeatureID]bool{}
 	for _, e := range res.Entries {

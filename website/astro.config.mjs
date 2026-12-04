@@ -20,6 +20,7 @@ export default defineConfig({
 				MarkdownContent: './src/components/overrides/TourMarkdownContent.astro',
 			},
 			favicon: '/favicon.svg',
+			routeMiddleware: './src/route-middleware.ts',
 			// One dark code theme: with Expressive Code's default light+dark pair the
 			// light tokens (e.g. #3b61b0, 3.22:1) render on this dark-only theme and
 			// fail axe's contrast check.
@@ -44,6 +45,15 @@ export default defineConfig({
 					label: 'Features',
 					items: [{ slug: 'help/features' }],
 				},
+				{
+					label: 'Guides',
+					items: [
+						{ slug: 'help/use-the-omnibar' },
+						{ slug: 'help/use-aliases' },
+						{ slug: 'help/use-saved-workflows' },
+						{ slug: 'help/attach-images-to-workflow-runs' },
+					],
+				},
 				// Smoke-mode unrecorded tours are excluded at the docs loader
 				// (content.config.ts), so they never reach this group.
 				{ label: 'Tours', collapsed: true, items: [{ autogenerate: { directory: 'tours' } }] },
@@ -51,8 +61,8 @@ export default defineConfig({
 					{ label: 'Guides', items: [{ slug: 'guides/signing-in' }] },
 				{
 					// Explicit slug list (not `autogenerate: { directory: 'help' }`)
-					// because help/ also holds getting-started.md and features.mdx,
-					// which belong in the groups above, not here.
+					// because help/ also holds getting-started.md, features.mdx and the
+					// guides, which belong in the groups above, not here.
 					label: 'Troubleshooting',
 					items: [
 						{ slug: 'help/add-user-themes' },

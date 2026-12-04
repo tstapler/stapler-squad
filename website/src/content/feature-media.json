@@ -2,7 +2,7 @@
 	"Dashboard": {
 		"clip": "session-dashboard",
 		"shot": "01-dashboard",
-		"alt": "Dashboard showing status badges, diff stats, tags, and approvals for all agents at a glance",
+		"alt": "Dashboard session list showing each agent with its status and last activity",
 		"tour": "dashboard-lifecycle"
 	},
 	"Live Terminal Streaming": {
@@ -12,7 +12,7 @@
 	},
 	"Browser Element Inspector": {
 		"shot": "browser-inspector",
-		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent"
+		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent once browser passthrough is enabled"
 	},
 	"Diff Viewer": {
 		"shot": "diff-viewer",
@@ -26,12 +26,12 @@
 	},
 	"Instant Search": {
 		"shot": "02-search-payment",
-		"alt": "Instant search narrowing the session list from 6 agents down to 2 as the query \"payment\" is typed",
+		"alt": "The session list filtered by the search query \"payment\", showing the matching sessions",
 		"tour": "organise-at-scale"
 	},
 	"Status Filtering": {
 		"shot": "03-needs-approval",
-		"alt": "Status filter showing every session with a Needs Approval gate, with other statuses hidden",
+		"alt": "The session list filtered to show only sessions that need approval",
 		"tour": "organise-at-scale"
 	},
 	"Tag-Based Grouping": {
@@ -41,40 +41,70 @@
 	},
 	"Bulk Actions": {
 		"shot": "bulk-actions",
-		"alt": "Select mode on the session list with the bulk action toolbar for pausing, resuming and tagging several sessions at once"
+		"alt": "Select mode with sessions selected and the bulk action bar for pausing, resuming, tagging or deleting them"
 	},
 	"Review Queue": {
 		"shot": "05-review-queue",
-		"alt": "Review Queue listing pending agent actions with diffs ready to approve or reject before they reach the codebase",
+		"alt": "The Review Queue listing sessions waiting for a decision, with actions on each item",
 		"tour": "approval-review"
 	},
 	"Auto-Approval Rules": {
 		"clip": "auto-approval-rules",
 		"shot": "06-rules",
-		"alt": "List of 100+ built-in auto-approval rules covering read-only commands, safe git operations, and common dev tasks",
+		"alt": "The rules page listing built-in rules that allow, block or escalate tool requests",
 		"tour": "approval-review"
 	},
 	"Custom Rules": {
 		"shot": "07-add-rule",
-		"alt": "Adding a custom approval-rule pattern like ^git log so it is never flagged for manual review again",
+		"alt": "The custom approval rule form filled in with the details of a new rule",
 		"tour": "approval-review"
 	},
 	"Approval Analytics": {
 		"shot": "approval-analytics",
-		"alt": "The Approval Analytics section showing how automatic rules decided past approval requests",
+		"alt": "The Approval Analytics section summarising how approval requests were decided over a time window",
 		"tour": "approval-review"
 	},
 	"History Search": {
 		"shot": "history-search",
-		"alt": "The history browser with full-text search across past agent conversations"
+		"alt": "The history browser listing past Claude conversations with the details of one entry open",
+		"tour": "pick-up-where-you-left-off"
+	},
+	"Resume Past Conversations": {
+		"shot": "resume-conversation",
+		"alt": "The Resume Session dialog for a past conversation, showing the new session name and its directory",
+		"tour": "pick-up-where-you-left-off"
+	},
+	"Omnibar": {
+		"shot": "omnibar",
+		"alt": "The omnibar searching for pricing, listing three matching sessions above a New Session entry",
+		"tour": "omnibar-start-agent"
+	},
+	"Aliases": {
+		"shot": "aliases",
+		"alt": "The Aliases section of Settings listing three aliases with their group, path and program",
+		"tour": "omnibar-start-agent"
+	},
+	"Saved Workflows": {
+		"shot": "saved-workflows",
+		"alt": "The Workflows page listing saved workflows with their target directories and schedules",
+		"tour": "reusable-workflows"
+	},
+	"Insights": {
+		"shot": "insights",
+		"alt": "The Insights page showing waste findings and totals for cost and tokens",
+		"tour": "insights-cost"
+	},
+	"Files Tab": {
+		"shot": "files-tab",
+		"alt": "A session's Files tab with a content search listing three matches and the matching file open"
 	},
 	"Logs Viewer": {
 		"shot": "logs-viewer",
-		"alt": "The application logs page with time range, export and density controls"
+		"alt": "The application logs page with a time range picker, level filters and log entries"
 	},
 	"Config Viewer": {
 		"shot": "config-viewer",
-		"alt": "The configuration page showing the current settings sections"
+		"alt": "The Config Files tab showing a Claude configuration file open in the editor"
 	},
 	"Parallel Fan-Out": {
 		"shot": "parallel-fan-out",
@@ -83,6 +113,6 @@
 	},
 	"Isolated Git Workspaces": {
 		"shot": "08-final",
-		"alt": "Each agent session running in its own isolated git worktree with no branch conflicts between sessions"
+		"alt": "Sessions grouped by branch, with worktree sessions each on their own branch"
 	}
 }

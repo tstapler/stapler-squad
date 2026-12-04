@@ -33,13 +33,9 @@ const src = shotUrl(basePath(), shot);
 			data-annotated={annotated}
 			style={`aspect-ratio: ${width} / ${height}; max-width: ${width}px;`}
 		>
-			{phone ? (
-				<a href={src} aria-label={`Open full-size screenshot: ${alt}`} class="tour-shot-link">
-					<img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
-				</a>
-			) : (
+			<a href={src} aria-label={`Open full-size screenshot: ${alt}`} class="tour-shot-link">
 				<img src={src} alt={alt} width={width} height={height} loading="lazy" decoding="async" />
-			)}
+			</a>
 			{caption && <figcaption>{caption}</figcaption>}
 		</figure>
 	)
