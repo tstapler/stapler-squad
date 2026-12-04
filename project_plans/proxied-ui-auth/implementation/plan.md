@@ -1130,7 +1130,7 @@ Sources: `implementation/architecture-review.md` (B1, C1-C9, R1, R2, nitpicks N1
 
 - **B2**: the session-expired overlay is `inert` while open (as `design/ux.md` S8 says; the plan said not inert); sign-out uses B1's `AuthContext.logout` hard navigation, not `router.replace`; the account nav link hides from 1100 px; the mint command assumes `http://localhost:8543`. The auth UI is lazy-loaded (`SessionClockDriver`, `ExpiryWatcher`, `SessionExpiredDialog`) to stay inside the initial-JS gate; the total-JS tolerance in `web-app/build/budgets.json` was raised to 49152 B by owner decision.
 - **B3**: Task 1.4.2a result: `--test-mode` honors `require_local_auth` (`/api/ping` 401; anonymous `/auth/status` reports `login_methods:["local_code"]`), so the ADR-005 fallback was not needed. The six `auth:*` registry features needed docs-coverage sidecars; the hand-written website page lives under `guides/`, not generated `help/`.
-- **Task 1.4.3c (real-proxy checklist) was waived** by the owner for the Phase 1 stack ("merge on green CI"); it was not run. The Phase 2 checklist did run (below), which exercises the same proxy path for sign-in and sign-out.
+- **Task 1.4.3c (real-proxy checklist) was waived** by the owner for the Phase 1 stack ("merge on green CI"); it was not run. The Phase 2 checklist later ran (below) and overlaps it on sign-in and sign-out.
 
 ### Implementation deviations (Phase 2, PR #1971)
 
