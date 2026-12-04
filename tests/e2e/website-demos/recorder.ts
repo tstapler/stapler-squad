@@ -64,8 +64,23 @@ export async function ensureFlags(baseURL: string, flags: readonly string[], fet
   }
 }
 
-/** Keeps tours and toasts out of the footage, selects the theme and freezes time. */
+/** /api/server-info describes the capture host (Settings lists its hostnames and program paths), so none of that reaches a page. */
+async function hideCaptureHost(context: BrowserContext): Promise<void> {
+  await context.route('**/api/server-info', async (route) => {
+    try {
+      const response = await route.fetch();
+      const info = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ response, json: { ...info, hostnames: [], programs: [], https_url: '', ca_pem_path: '', binary_path: '' } });
+    } catch {
+      // Never fall through to the unfiltered response; also covers a context closing mid-request.
+      await route.abort().catch(() => undefined);
+    }
+  });
+}
+
+/** Keeps tours, toasts and the capture host's names out of the footage, selects the theme and freezes time. */
 export async function initContext(context: BrowserContext, theme: string, refTime?: string): Promise<void> {
+  await hideCaptureHost(context);
   // setFixedTime (not install): timers keep running so animations and polling still work.
   // Never before real now: sessions created over RPC after the seed ref would otherwise age negative ("-94s").
   if (refTime) await context.clock.setFixedTime(new Date(Math.max(Date.parse(refTime), Date.now())));

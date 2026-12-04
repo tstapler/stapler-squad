@@ -853,3 +853,19 @@ test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_Ya
     assert.doesNotMatch(commands, /\bapt(-get)?\b.*\binstall\b.*\b(tesseract-ocr|librsvg2-bin|webp|tmux|jq)\b/, step.name);
   }
 });
+
+// A runner image's package index goes stale, and apt then 404s on a superseded .deb.
+test('websiteWorkflows_should_RefreshThePackageIndexBeforeEveryAptInstall_When_YamlParsed', () => {
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  let installs = 0;
+  for (const [id, job] of [...Object.entries(loadDeploy().jobs), ...Object.entries(ci.jobs)]) {
+    for (const step of job.steps) {
+      const run = step.run ?? '';
+      const install = run.search(/\bapt(-get)?\b[^\n]*\binstall\b/);
+      if (install === -1) continue;
+      installs++;
+      assert.match(run.slice(0, install), /\bapt(-get)?\b[^\n]*\bupdate\b/, `${id}: ${step.name}`);
+    }
+  }
+  assert.equal(installs, 3);
+});
