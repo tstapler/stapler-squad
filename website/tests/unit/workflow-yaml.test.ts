@@ -312,6 +312,7 @@ const DEPLOY_ONLY = [
   'Use last-known-good media (scheduled fallback)',
   'Warn when no clips were shipped',
   'Regenerate features.json with the clips',
+  'Install OCR tools',
   'OCR the committed website media',
 ];
 const CI_ONLY_PREFIX = 'Smoke: ';
@@ -776,7 +777,7 @@ function runOcrScript(opts: { files: string[]; tesseract?: string }) {
       'for a; do out=$a; done; case "$out" in *%03d*) : > "$(echo "$out" | sed "s/%03d/001/")"; : > "$(echo "$out" | sed "s/%03d/002/")";; *) : > "$out";; esac',
     );
     stub(path.join(root, 'bin/tesseract'), opts.tesseract ?? `echo "$2" >> "${read}"; : > "$2.tsv"`);
-    stub(path.join(root, 'bin/termcheck'), `echo "$@" > "${termcheckArgs}"`);
+    stub(path.join(root, 'bin/termcheck'), `echo "$@" >> "${termcheckArgs}"`);
     const media = path.join(root, 'media');
     for (const file of opts.files) {
       mkdirSync(path.dirname(path.join(media, file)), { recursive: true });
@@ -802,9 +803,10 @@ test('ocrScript_should_ReadPngAndWebpStillsAndEveryClipFrame', () => {
   assert.equal(run.status, 0, run.stderr);
   // 2 stills, plus 2 stub frames for each of the 2 clips.
   assert.equal(run.reads.length, 6, run.reads.join(','));
-  assert.ok(run.reads.some((name) => name.startsWith('media__shots__b_png')), 'a .png still is read');
-  assert.ok(run.reads.some((name) => name.startsWith('media__clips__c_webm__')), 'clip frames are read');
-  assert.match(run.termcheckArgs, /-redact -mode=media-text -min-words 50 -dir /);
+  assert.ok(run.reads.includes('media__shots__b--png'), 'a .png still is read');
+  assert.ok(run.reads.includes('media__clips__c--webm--frame-001'), 'clip frames are read');
+  assert.match(run.termcheckArgs, /-redact -mode=media-text -min-words 50 -min-words-per-source 5 -dir /);
+  assert.match(run.termcheckArgs, /^-redact -patterns=leak -leak-ignore Users\/dev -dir \S+$/m, 'the leak patterns run over the OCR text');
 });
 
 test('ocrScript_should_FailWhenOcrProducesNoOutputOrThereIsNothingToRead', () => {
@@ -832,4 +834,39 @@ test('ocrScans_should_RequireAtLeastFiftyRecognisedWords_Everywhere', () => {
     const minWords = Number(run.replace(/\\\n/g, ' ').match(/ocr-scan-media\.sh\s+\S+\s+\S+\s+(\d+)\s/)?.[1]);
     assert.ok(minWords >= 50, `min-words is ${minWords} in: ${run.trim().split('\n').pop()}`);
   }
+});
+
+test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_YamlParsed', () => {
+  const deploy = loadDeploy();
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  const toolbox = (steps: Step[]) => steps.filter((step) => step.uses?.startsWith('tstapler/bazel-toolbox/setup-tools@'));
+  const record = toolbox(deploy.jobs.record.steps);
+  const smoke = toolbox(ci.jobs.checks.steps);
+  assert.equal(record.length, 1);
+  assert.equal(smoke.length, 1);
+  // A PR smoke run must record with the same tools as the deploy.
+  assert.deepEqual(smoke[0].with, record[0].with);
+  const all = [...record, ...smoke, ...toolbox(deploy.jobs.build.steps)];
+  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the website workflows');
+  assert.match(all[0].uses ?? '', /@[0-9a-f]{40}$/);
+  for (const step of [...deploy.jobs.record.steps, ...deploy.jobs.build.steps, ...ci.jobs.checks.steps]) {
+    const commands = (step.run ?? '').replace(/\\\n/g, ' ');
+    assert.doesNotMatch(commands, /\bapt(-get)?\b.*\binstall\b.*\b(tesseract-ocr|librsvg2-bin|webp|tmux|jq)\b/, step.name);
+  }
+});
+
+// A runner image's package index goes stale, and apt then 404s on a superseded .deb.
+test('websiteWorkflows_should_RefreshThePackageIndexBeforeEveryAptInstall_When_YamlParsed', () => {
+  const ci = yaml.load(readFileSync(WEBSITE_CI_WORKFLOW_PATH, UTF8)) as Workflow;
+  let installs = 0;
+  for (const [id, job] of [...Object.entries(loadDeploy().jobs), ...Object.entries(ci.jobs)]) {
+    for (const step of job.steps) {
+      const run = step.run ?? '';
+      const install = run.search(/\bapt(-get)?\b[^\n]*\binstall\b/);
+      if (install === -1) continue;
+      installs++;
+      assert.match(run.slice(0, install), /\bapt(-get)?\b[^\n]*\bupdate\b/, `${id}: ${step.name}`);
+    }
+  }
+  assert.equal(installs, 3);
 });

@@ -180,6 +180,7 @@ func (s *ApprovalStore) GetApprovalMetadataBySession(sessionID string) []domain.
 				ToolInput:          a.ToolInput,
 				Cwd:                a.Cwd,
 				Orphaned:           a.Orphaned,
+				CreatedAt:          a.CreatedAt,
 				EscalationReason:   a.EscalationReason,
 				EscalationCategory: a.EscalationCategory,
 				RiskLevel:          a.RiskLevel,

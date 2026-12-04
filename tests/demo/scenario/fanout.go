@@ -3,23 +3,27 @@ package scenario
 import (
 	"fmt"
 	"time"
+
+	"github.com/tstapler/stapler-squad/tests/demo/scenario/fixtures"
 )
 
 // FanoutGroupID is the group the fanout scenario seeds; tour scenes open /fanout?groupId=<it>.
 const FanoutGroupID = "demo-pricing"
 
-func fanoutBundle(ref time.Time) Bundle {
+// The variants are real worktree sessions, not records, so each column shows its own diff.
+func fanoutBundle(_ time.Time) Bundle {
 	// Group membership is carried as tags (web-app useFanoutService.ts), so /fanout?groupId=FanoutGroupID lists these three.
-	rec := func(id, title, branch, program string, variant int, updated time.Duration, add int) SessionRecord {
-		return SessionRecord{
-			ID: id, Title: title, Path: "/demo/shop/pricing-service", Branch: branch, Status: "paused",
-			Program: program, Category: "Backend", Tags: []string{"Fan-out", "Pricing", "fanout:" + FanoutGroupID, fmt.Sprintf("fanout-variant:%d", variant)},
-			CreatedAt: ago(ref, 30*time.Minute), UpdatedAt: ago(ref, updated), Added: add, Removed: add / 5,
+	variant := func(n int, letter, branch string, edits []fixtures.File) Terminal {
+		return Terminal{
+			ID: "fan-" + letter, Title: "pricing-cache-variant-" + letter, Transcript: "variant-" + letter + ".txt",
+			Repo: repoPricing, Worktree: true, Branch: branch, Category: "Backend",
+			Tags:  []string{"Fan-out", "Pricing", "fanout:" + FanoutGroupID, fmt.Sprintf("fanout-variant:%d", n)},
+			Edits: edits,
 		}
 	}
-	return Bundle{Sessions: []SessionRecord{
-		rec("fan-a", "pricing-cache-variant-a", "try/lru-cache", "claude", 1, 4*time.Minute, 120),
-		rec("fan-b", "pricing-cache-variant-b", "try/ttl-cache", "claude", 2, 5*time.Minute, 88),
-		rec("fan-c", "pricing-cache-variant-c", "try/singleflight", "aider", 3, 6*time.Minute, 142),
+	return Bundle{Terminals: []Terminal{
+		variant(1, "a", "try/lru-cache", pricingLRUEdits()),
+		variant(2, "b", "try/ttl-cache", pricingTTLEdits()),
+		variant(3, "c", "try/singleflight", pricingSingleflightEdits()),
 	}}
 }

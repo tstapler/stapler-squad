@@ -97,6 +97,9 @@ type GitWorktree struct {
 	// refBackend overrides the process-wide backend for git operations; nil means gitprovider.Backend().
 	refBackend backend.Backend
 
+	// ghRepo, when set, is the --repo value for `gh pr` and `gh run` calls.
+	ghRepo string
+
 	// retrySleep overrides the backoff sleep in the Ground-Truth Re-Query loops;
 	// nil means time.Sleep. Tests inject it to run the race winner at a loop
 	// boundary instead of on a wall-clock timer.
@@ -109,6 +112,10 @@ type GitWorktree struct {
 	// simulate a racing cache writer or a persistent failure without needing a
 	// real git worktree on disk for every case.
 	dirtyChecker func(worktreePath string) (bool, error)
+
+	// settingsAsideRoot overrides where uncommittable settings are saved; empty means
+	// under the config directory.
+	settingsAsideRoot string
 
 	// worktreePruner drops git worktree admin entries whose directories are gone.
 	// Defaults to nativeWorktreePrune; tests override it to observe calls.
@@ -416,14 +423,10 @@ func (g *GitWorktree) sleepBeforeRetry() {
 	time.Sleep(worktreeAddRetryDelay)
 }
 
-// dirtyCheckerFunc returns g.dirtyChecker, defaulting to worktreeIsDirtyFast (mtime/hash
-// short-circuit, no go-git Worktree.Status() tree-diff — see its doc comment) backed by
-// g.gitignoreFS when unset.
+// dirtyCheckerFunc returns g.dirtyChecker, defaulting to hasCommittableChanges.
 func (g *GitWorktree) dirtyCheckerFunc() func(string) (bool, error) {
 	if g.dirtyChecker == nil {
-		return func(path string) (bool, error) {
-			return worktreeIsDirtyFast(path, &g.gitignoreFS, &g.headTreeCache)
-		}
+		return g.hasCommittableChanges
 	}
 	return g.dirtyChecker
 }

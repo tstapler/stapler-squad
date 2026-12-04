@@ -48,6 +48,7 @@ var legacyItemPRReaders = map[string]itemPRReader{
 	"session/backlog_item_prs.go":                                 {itemPRsSeam, "the seam itself: the scalar is only the unrepresented-legacy fallback input"},
 	"session/backlog/backlog_lifecycle.go":                        {itemScalarOK, "merge check on the item's tracked PR number"},
 	"session/backlog/backlog_lifecycle_pr.go":                     {itemScalarOK, "pr_pending reconciler is keyed on the item's tracked PR"},
+	"session/backlog/backlog_lifecycle_pr_cross_repo.go":          {itemScalarOK, "reconciler paths for a tracked PR in another repo"},
 	"session/domain/backlog.go":                                   {itemScalarOK, "domain field definitions and their doc comments"},
 	"session/domain/backlogdto/backlog_item.go":                   {itemScalarOK, "backlog item DTOs carrying the stored columns"},
 	"session/domain/backlogdto/stuck.go":                          {itemScalarOK, "stuck-state row DTO carrying the stored columns"},

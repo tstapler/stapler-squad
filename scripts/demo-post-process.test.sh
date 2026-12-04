@@ -22,16 +22,23 @@
 
 set -euo pipefail
 
+# CI sets REQUIRE_MEDIA_TOOLS so a missing tool fails there instead of skipping.
+skip() {
+  echo "SKIP: $1"
+  [[ -z "${REQUIRE_MEDIA_TOOLS:-}" ]] || exit 1
+  exit 0
+}
+
 for tool in ffmpeg ffprobe rsvg-convert bc; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "SKIP: $tool not installed; demo-post-process tests need ffmpeg, ffprobe, rsvg-convert and bc"
-    exit 0
+    skip "$tool not installed; demo-post-process tests need ffmpeg, ffprobe, rsvg-convert and bc"
   fi
 done
 
-if ! ffmpeg -hide_banner -encoders 2>/dev/null | grep -q libvpx-vp9; then
-  echo "SKIP: ffmpeg has no libvpx-vp9 encoder"
-  exit 0
+# Captured first: under pipefail, `grep -q` closing the pipe early fails ffmpeg with SIGPIPE.
+encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"
+if [[ "$encoders" != *libvpx-vp9* ]]; then
+  skip "ffmpeg has no libvpx-vp9 encoder"
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -63,6 +70,12 @@ webm_duration() {
 webm_frame_count() {
   ffprobe -v error -count_frames -select_streams v:0 \
     -show_entries stream=nb_read_frames -of csv=p=0 "$1"
+}
+
+# pixels_compare <ae> <">="|"<="> <limit>: ImageMagick may print a fraction or 1.9e+06, which (( )) rejects.
+pixels_compare() {
+  [[ "$1" =~ ^[0-9]+(\.[0-9]+)?(e\+?-?[0-9]+)?$ ]] || return 1
+  awk -v a="$1" -v op="$2" -v t="$3" 'BEGIN{a+=0; exit !(op == ">=" ? a >= t : a <= t)}'
 }
 
 # ── Story 5.2.1: title-card filter stage ───────────────────────────────────
@@ -103,7 +116,7 @@ test_demoPostProcess_should_BuildDrawtextFilterGraph_When_TitleCardFlagProvided(
     ae="${ae%% *}"
     # Title-card frame and captured-footage frame must differ substantially
     # (branded frame is visibly distinct from the testsrc pattern).
-    if [[ -z "$ae" ]] || (( ae < 10000 )); then
+    if ! pixels_compare "$ae" ">=" 10000; then
       fail "$name: title-card frame doesn't look visibly distinct from footage (AE=$ae)"
       return
     fi
@@ -152,7 +165,7 @@ test_demoPostProcess_should_FallBackToCapitalizedSpecName_When_TitleCardTextNotP
     local ae
     ae="$(compare -metric AE "$dir/frame_fallback.png" "$dir_explicit/frame_explicit.png" "$dir/diff.png" 2>&1 || true)"
     ae="${ae%% *}"
-    if [[ -z "$ae" ]] || (( ae > 5000 )); then
+    if ! pixels_compare "$ae" "<=" 5000; then
       fail "$name: fallback-rendered title card isn't pixel-identical to an explicit --title-card \"Review Queue\" frame (AE=$ae)"
       return
     fi
@@ -319,7 +332,7 @@ test_demoPostProcess_should_PrependTitleCardAfterTrim_When_BothFlagsGiven() {
     local ae
     ae="$(compare -metric AE "$dir/frame_titlecard.png" "$dir/frame_footage.png" "$dir/diff.png" 2>&1 || true)"
     ae="${ae%% *}"
-    if [[ -z "$ae" ]] || (( ae < 10000 )); then
+    if ! pixels_compare "$ae" ">=" 10000; then
       fail "$name: title-card frame doesn't look visibly distinct from trimmed footage (AE=$ae)"
       return
     fi
@@ -358,7 +371,7 @@ test_demoPostProcess_should_ProduceValidWebmWithTitleCardFrame_When_RunAgainstSa
     ae="$(compare -metric AE "$dir/early.png" "$dir/late.png" "$dir/diff.png" 2>&1 || true)"
     ae="${ae%% *}"
     # The title card itself must be static across its ~1.5s window.
-    if [[ -z "$ae" ]] || (( ae > 5000 )); then
+    if ! pixels_compare "$ae" "<=" 5000; then
       fail "$name: title-card frame isn't static across its window (AE=$ae)"
       return
     fi

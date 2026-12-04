@@ -3,6 +3,7 @@ package instance
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/tstapler/stapler-squad/session/instance/fields"
@@ -137,4 +138,39 @@ func TestCleanupAfterFailedStart_should_RemoveCleanWorktree_When_FirstTimeSetup(
 	require.NoError(t, inst.cleanupAfterFailedStart(true))
 
 	assert.NoDirExists(t, inst.GitManager().GetWorktreePath())
+}
+
+// unpushedSubmoduleGitDir plants, in inst's worktree admin dir, the git dir a removed
+// submodule leaves behind, holding a commit that is on no remote.
+func unpushedSubmoduleGitDir(t *testing.T, inst *Instance) string {
+	t.Helper()
+	redirect, err := os.ReadFile(filepath.Join(inst.GitManager().GetWorktreePath(), ".git"))
+	require.NoError(t, err)
+	adminDir := strings.TrimSpace(strings.TrimPrefix(string(redirect), "gitdir: "))
+	source := t.TempDir()
+	fixturetest.InitTestRepoForReviewQueue(t, source)
+	module := filepath.Join(adminDir, "modules", "lib")
+	require.NoError(t, os.MkdirAll(filepath.Dir(module), 0o750))
+	require.NoError(t, os.Rename(filepath.Join(source, ".git"), module))
+	return module
+}
+
+func TestRemoval_should_KeepCleanWorktree_When_RemovedSubmoduleHoldsUnpushedCommit(t *testing.T) {
+	t.Parallel()
+	for name, remove := range map[string]func(*Instance) error{
+		"destroy": (*Instance).Destroy,
+		"pause":   (*Instance).Pause,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := startedWorktreeInstance(t, "submodule-"+name)
+			inst.Permissions.CanPause = true
+			module := unpushedSubmoduleGitDir(t, inst)
+
+			err := remove(inst)
+
+			require.ErrorContains(t, err, "submodule git dir lib")
+			assert.DirExists(t, module)
+		})
+	}
 }

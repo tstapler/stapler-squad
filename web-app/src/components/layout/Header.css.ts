@@ -161,6 +161,15 @@ export const hamburgerOnlyNavLink = style({
   },
 });
 
+/** The chip menu carries Account once the inline nav row shows (1100px and up); narrower, the hamburger keeps this link. */
+export const accountNavLink = style({
+  "@media": {
+    "(min-width: 1100px)": {
+      display: "none",
+    },
+  },
+});
+
 export const active = style({
   // Use textPrimary (overridden to #ededed inside the dark header) instead of
   // vars.color.primary (#0070f3) which fails WCAG AA on the dark header backdrop.

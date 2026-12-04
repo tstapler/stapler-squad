@@ -38,6 +38,8 @@ export interface NavImpl {
   useReplaceSearch(): (search: string) => void;
   /** Replaces the URL hash (`#x`, or `""` to clear), keeping foreign `history.state`. */
   replaceHash(hash: string): void;
+  /** Hard navigation (full page load), for when in-memory latches must reset, e.g. after a session ends. */
+  assignLocation(path: string): void;
   /** Pushes (or with `replace`, replaces) the mobile tray history entry marker. */
   pushTrayEntry(replace?: boolean): void;
   /** Pushes (or with `replace`, replaces) an entry whose state adds `[key]: value` to the current state; throws if History does. */

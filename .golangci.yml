@@ -633,6 +633,7 @@ linters:
           allow:
             - $gostd
             - github.com/go-git/go-git/v5/plumbing$
+            - github.com/kevinburke/ssh_config$
             - go.opentelemetry.io/otel/attribute$
             - go.opentelemetry.io/otel/metric$
             - golang.org/x/sync/singleflight$
@@ -1456,7 +1457,6 @@ linters:
             - github.com/tstapler/stapler-squad/log$
             - github.com/tstapler/stapler-squad/server/adapters
             - github.com/tstapler/stapler-squad/server/events
-            - github.com/tstapler/stapler-squad/server/services/approvalkit
             - github.com/tstapler/stapler-squad/server/services/internal/streammetrics
             - github.com/tstapler/stapler-squad/session$
             - github.com/tstapler/stapler-squad/session/detection

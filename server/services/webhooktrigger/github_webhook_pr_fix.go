@@ -274,6 +274,28 @@ func payloadRepoHost(payload map[string]interface{}, enterpriseHosts []string) s
 	return ref.Host
 }
 
+// eventRepoRef is the repo a delivery is about, on the host repository.html_url
+// names (github.com when absent). A malformed full_name yields the zero ref,
+// which matches no tracked PR.
+func eventRepoRef(payload map[string]interface{}, fullName string) github.RepoRef {
+	repoObj, _ := payload["repository"].(map[string]interface{})
+	htmlURL, _ := repoObj["html_url"].(string)
+	host := ""
+	if htmlURL != "" {
+		u, err := url.Parse(htmlURL)
+		if err != nil || u.Host == "" {
+			return github.RepoRef{}
+		}
+		host = u.Host
+	}
+	owner, name, _ := strings.Cut(fullName, "/")
+	ref, err := github.NewRepoRefWithHost(owner, name, host)
+	if err != nil {
+		return github.RepoRef{}
+	}
+	return ref
+}
+
 // payloadPullRequestNumbers reads a check_run/workflow_run object's pull_requests
 // array of PR numbers. GitHub documents this as empty for a fork PR (the check run
 // can't be associated with a PR from a different repo) — an empty result is not an
@@ -680,8 +702,9 @@ func (h *GitHubWebhookHandler) handlePRFixEvent(w http.ResponseWriter, r *http.R
 		return
 	}
 
+	repo := eventRepoRef(payload, fullName)
 	for _, prNumber := range prNumbers {
-		matched, err := h.prFixRouter.TriggerPRFixForEvent(ctx, fullName, prNumber)
+		matched, err := h.prFixRouter.TriggerPRFixForEvent(ctx, repo, prNumber)
 		outcome := "no_match"
 		errMsg := ""
 		switch {

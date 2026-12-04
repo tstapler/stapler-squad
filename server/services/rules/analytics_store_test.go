@@ -468,13 +468,14 @@ func TestAnalyticsStoreFlushesLowTrafficByDeadline(t *testing.T) {
 	t.Parallel()
 	sink := &recordingAnalyticsBatchSink{called: make(chan struct{}, 1)}
 	store := newAnalyticsStore(nil, sink)
+	store.flushDelay = time.Millisecond // the production delay is 250ms; the test needs only that the deadline path fires
 	store.Start(context.Background())
 	defer store.Stop()
 
 	store.Record(AnalyticsEntry{ID: "one", ToolName: "Bash"})
 	select {
 	case <-sink.called:
-	case <-time.After(250 * time.Millisecond):
+	case <-time.After(5 * time.Second):
 		t.Fatal("single analytics event did not flush by deadline")
 	}
 

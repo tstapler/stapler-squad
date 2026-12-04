@@ -14,16 +14,14 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/sessionevents"
 )
 
-// loadStatus is the only writer of Status; it applies no state machine validation, so
-// operational code transitions through transitionTo or transitionToLocked.
-// Must be called with i.mu held (or before the instance is shared).
-func (i *Instance) loadStatus(status domain.Status) {
-	i.Status = status
-	i.statusMirror().Store(int32(status) + 1)
-}
+// loadStatus writes Status through record.LoadStatus, its only writer; operational code
+// transitions through transitionTo or transitionToLocked. Must be called with i.mu held (or
+// before the instance is shared).
+func (i *Instance) loadStatus(status domain.Status) { record.LoadStatus(&i.rec, status) }
 
 // gateStatus is the status the terminal I/O gates read. It never waits on i.mu, and unlike
 // Snapshot() it cannot be rolled back by a publisher that stores an older snapshot late.
@@ -40,13 +38,8 @@ func (i *Instance) setStatus(status domain.Status) {
 	i.loadStatus(status)
 }
 
-// touchUpdatedAt bumps UpdatedAt so an operational status change isn't mistaken
-// for a no-op by the frontend's upsertSession reducer (sessionsSlice.ts), which
-// skips an incoming Session whose UpdatedAt matches the cached copy. Must be
-// called with i.mu held.
-func (i *Instance) touchUpdatedAt() {
-	i.UpdatedAt = time.Now()
-}
+// touchUpdatedAt is record.TouchUpdatedAt. Must be called with i.mu held.
+func (i *Instance) touchUpdatedAt() { record.TouchUpdatedAt(&i.rec) }
 
 // transitionTo validates and executes a state transition using the TransitionDef table.
 // Must be called with i.mu held.
@@ -77,13 +70,8 @@ func (i *Instance) transitionTo(ctx context.Context, to domain.Status) error {
 	return nil
 }
 
-// liveStatus reads Status under i.mu. Actor confinement does not cover it: RecoverFromStopped
-// and friends write from any goroutine, and a plain *Instance has no actor. Caller must not hold i.mu.
-func (i *Instance) liveStatus() domain.Status {
-	i.mu().RLock()
-	defer i.mu().RUnlock()
-	return i.Status
-}
+// liveStatus is record.LiveStatus: Status under i.mu. Caller must not hold i.mu.
+func (i *Instance) liveStatus() domain.Status { return record.LiveStatus(&i.rec) }
 
 // ensureActiveLocked transitions to Active, treating an instance already there as success.
 // Not atomic: transitionToLocked validates under RLock and writes under Lock without rechecking.
@@ -100,15 +88,15 @@ func ensureActiveLocked(s *instanceState, ctx context.Context) error {
 // Does NOT invoke def.After hooks; hibernate/resume side-effects are handled
 // inline by hibernateProcessLocked/resumeFromHibernationLocked so that heavy
 // I/O is dispatched to goroutines without blocking the actor.
-// Must only be called from within sendSyncErr/send/sendCtx closures.
+// Must only be called from within sendSyncErr/send/sendCtxValue closures.
 func transitionToLocked(s *instanceState, ctx context.Context, to domain.Status) error {
 	i := s.inst
 	// i.mu.RLock() around this initial read: RecoverFromStopped bypasses the
 	// actor entirely (a direct i.mu.Lock()-protected write, not routed through
-	// sendCtx/the mailbox), so it can genuinely run concurrently with an
+	// the mailbox), so it can genuinely run concurrently with an
 	// in-flight actor command. Reading i.Status without the lock raced with
 	// RecoverFromStopped's protected write under -race. See record.Attach's doc
-	// comment in actor.go for the full explanation.
+	// comment for the full explanation.
 	i.mu().RLock()
 	status := i.Status
 	i.mu().RUnlock()
@@ -170,53 +158,6 @@ func denyLocked(s *instanceState) error {
 		return fmt.Errorf("deny: %w", err)
 	}
 	return nil
-}
-
-// FailureReason returns the human-readable reason the async creation pipeline
-// failed. Meaningful only when GetLifecycleStatus() == Failed; empty otherwise.
-// Read-only: there is no public setter (see failureReason's doc comment in
-// instance.go for why).
-func (i *Instance) FailureReason() string {
-	reason, _ := sendSyncValue(i, func(s *instanceState) (string, error) {
-		s.inst.mu().Lock()
-		defer s.inst.mu().Unlock()
-		return s.inst.failureReason, nil
-	})
-	return reason
-}
-
-// StatusAndFailureReason returns Status and FailureReason captured together in
-// one actor round-trip. Unlike calling GetLifecycleStatus() (a lock-free read
-// off the published snapshot) followed by a separate FailureReason() call (a
-// second, independent actor round-trip), this guarantees the pair cannot
-// straddle an intervening write (e.g. TryStartRetry resetting Status to
-// Creating between the two reads while leaving the prior attempt's
-// failureReason in place until TryForceStatusIfEpoch's next closure clears
-// it). Used by AwaitCreationTerminal (server/services/sessioncreate/await.go)
-// to build its CreationOutcome snapshot atomically.
-func (i *Instance) StatusAndFailureReason() (status domain.Status, failureReason string) {
-	type statusAndReason struct {
-		status domain.Status
-		reason string
-	}
-	pair, _ := sendSyncValue(i, func(s *instanceState) (statusAndReason, error) {
-		s.inst.mu().Lock()
-		defer s.inst.mu().Unlock()
-		return statusAndReason{s.inst.Status, s.inst.failureReason}, nil
-	})
-	return pair.status, pair.reason
-}
-
-// CreationProgressUpdatedAt returns when CreationProgress was last set. Used by
-// the Stale-Creation Sweeper (Epic 4.1) to judge a Creating instance's actual
-// progress rather than only its Creating-onset time.
-func (i *Instance) CreationProgressUpdatedAt() time.Time {
-	t, _ := sendSyncValue(i, func(s *instanceState) (time.Time, error) {
-		s.inst.mu().Lock()
-		defer s.inst.mu().Unlock()
-		return *s.inst.creationProgressUpdatedAt(), nil
-	})
-	return t
 }
 
 // AcquireTerminalView inhibits automatic hibernation until the returned cleanup runs.
@@ -541,38 +482,4 @@ func (i *Instance) RecoverFromStopped() {
 		i.started().Store(false)
 		i.snapshot().Store(BuildSnapshot(i))
 	}
-}
-
-// ForceStatus sets the instance status directly without state machine validation.
-// Only call from error recovery paths where the normal transition would itself fail
-// (e.g. the async-creation goroutine cannot cleanly call Stop() because the session
-// was never fully started). Callers must hold no locks.
-//
-// Routes through the actor mailbox (sendCtx) rather than taking i.mu directly:
-// ForceStatus is invoked from ad hoc goroutines outside the actor (e.g. the async
-// CreateSession goroutine in SessionService), not from inside an actor command.
-// Funneling through sendCtx serializes this write with the actor's command loop
-// when the instance is actor-owned (LiveInstance), and falls back to running
-// synchronously in-place when it isn't (e.g. tests constructing a bare *Instance).
-//
-// The write (loadStatus) and the buildSnapshot read are done under the SAME
-// i.mu.Lock()/Unlock() critical section (not lock-write-then-unlock-then-read,
-// which is what this used to do). buildSnapshot reads every mutable field,
-// including ones mutated directly under i.mu by legacy setters (MarkViewed,
-// SetLastMeaningfulOutput, MarkUserResponded, MarkAcknowledged,
-// RecoverFromStopped) that bypass the actor entirely and run on arbitrary
-// caller goroutines. Calling buildSnapshot() after releasing the lock left a
-// window where one of those setters could mutate fields concurrently with
-// this unguarded read — caught by -race via a concurrent MarkViewed()/
-// ForceStatus() pairing during CreateSession. See record.Attach's doc comment in
-// actor.go for the matching fix on the read side.
-func (i *Instance) ForceStatus(s domain.Status) {
-	_ = i.sendCtx(context.Background(), func(_ *instanceState) {
-		i.mu().Lock()
-		i.loadStatus(s)
-		i.touchUpdatedAt()
-		snap := BuildSnapshot(i)
-		i.snapshot().Store(snap)
-		i.mu().Unlock()
-	})
 }

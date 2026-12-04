@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/claudeproc"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 )
 
 // detectAdoptableByPath is DetectByPath minus conversations this instance must
@@ -17,9 +18,7 @@ func (i *Instance) detectAdoptableByPath(detector *claudeproc.HistoryFileDetecto
 		return nil, err
 	}
 
-	i.claudeSessionMu.RLock()
-	clearedAt := i.conversationClearedAt
-	i.claudeSessionMu.RUnlock()
+	clearedAt := record.ConversationClearedAt(&i.rec)
 
 	var notBefore time.Time
 	if snap := i.Snapshot(); !snap.EverHadConversationHistory {

@@ -152,7 +152,7 @@ func TestInstance_SetPinned_should_RejectPin_When_SessionIsArchived(t *testing.T
 
 	err := inst.SetPinned(true)
 
-	assert.ErrorIs(t, err, instance.ErrCannotPinArchivedSession)
+	assert.ErrorIs(t, err, domain.ErrCannotPinArchivedSession)
 	assert.False(t, inst.Snapshot().Pinned)
 }
 

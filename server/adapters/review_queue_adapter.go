@@ -91,9 +91,7 @@ func ReviewItemToProto(item *queue.ReviewItem, extraMetadata map[string]string) 
 }
 
 // ReviewQueueToProto converts session.ReviewQueue to proto ReviewQueue.
-// approvalIDs is a map of sessionID → pending approval ID used to enrich
-// APPROVAL_PENDING items inline; pass nil if no enrichment is needed.
-func ReviewQueueToProto(queue *queue.ReviewQueue, approvalIDs map[string]string) *sessionv1.ReviewQueue {
+func ReviewQueueToProto(queue *queue.ReviewQueue) *sessionv1.ReviewQueue {
 	if queue == nil {
 		return &sessionv1.ReviewQueue{
 			TotalItems: 0,
@@ -107,11 +105,7 @@ func ReviewQueueToProto(queue *queue.ReviewQueue, approvalIDs map[string]string)
 	items := queue.List()
 	protoItems := make([]*sessionv1.ReviewItem, 0, len(items))
 	for _, item := range items {
-		var extra map[string]string
-		if id, ok := approvalIDs[item.SessionID]; ok {
-			extra = map[string]string{"pending_approval_id": id}
-		}
-		protoItems = append(protoItems, ReviewItemToProto(item, extra))
+		protoItems = append(protoItems, ReviewItemToProto(item, nil))
 	}
 
 	// Get statistics

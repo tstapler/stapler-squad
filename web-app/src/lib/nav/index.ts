@@ -1,5 +1,6 @@
 // The React Router implementation; everything outside this directory imports from here.
 export {
+  assignLocation,
   Link,
   pushHistoryMarker,
   pushTrayEntry,

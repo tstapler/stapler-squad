@@ -186,7 +186,7 @@ func (p *ParsedGitHubRef) RepoFullName() string {
 // groups shifted by one.
 const (
 	// https://github.com/owner/repo/pull/123
-	prURLTmpl = `^(?:https?://)?(%s)/([^/]+)/([^/]+)/pull/(\d+)(?:/.*)?$`
+	prURLTmpl = `^(?:https?://)?(%s)/([^/]+)/([^/]+)/pull/(\d+)(?:[/?#].*)?$`
 
 	// https://github.com/owner/repo/tree/branch-name
 	branchURLTmpl = `^(?:https?://)?(%s)/([^/]+)/([^/]+)/tree/(.+)$`

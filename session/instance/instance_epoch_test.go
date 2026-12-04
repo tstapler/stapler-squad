@@ -14,17 +14,17 @@ import (
 )
 
 // TestBumpCreationEpoch_should_Increment_When_CalledTwice verifies Story 1.2.1:
-// bumpCreationEpoch increments exactly once per call (simulating cancel-then-retry).
+// BumpCreationEpoch increments exactly once per call (simulating cancel-then-retry).
 func TestBumpCreationEpoch_should_Increment_When_CalledTwice(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-bump-epoch", Status: domain.Creating})
 
 	require.Equal(t, uint64(0), inst.CreationEpoch())
 
-	first := inst.bumpCreationEpoch()
+	first := inst.BumpCreationEpoch()
 	assert.Equal(t, uint64(1), first)
 
-	second := inst.bumpCreationEpoch()
+	second := inst.BumpCreationEpoch()
 	assert.Equal(t, uint64(2), second)
 
 	assert.Equal(t, uint64(2), inst.CreationEpoch())
@@ -35,9 +35,9 @@ func TestBumpCreationEpoch_should_Increment_When_CalledTwice(t *testing.T) {
 func TestTryForceStatusIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-force-status-match", Status: domain.Creating})
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch() // epoch == 3
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch() // epoch == 3
 
 	applied := inst.TryForceStatusIfEpoch(3, domain.Active, "")
 
@@ -51,9 +51,9 @@ func TestTryForceStatusIfEpoch_should_ApplyWrite_When_EpochMatches(t *testing.T)
 func TestTryForceStatusIfEpoch_should_ReturnFalse_When_EpochIsStale(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-force-status-stale", Status: domain.Creating})
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch()
-	inst.bumpCreationEpoch() // epoch == 3
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch()
+	inst.BumpCreationEpoch() // epoch == 3
 
 	applied := inst.TryForceStatusIfEpoch(2, domain.Active, "")
 

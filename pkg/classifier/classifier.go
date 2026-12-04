@@ -1302,7 +1302,7 @@ func SeedRules() []Rule {
 			// because ExtractAllCommands sets Program="env" for wrapped invocations.
 			ToolName: "Bash",
 			Criteria: &CommandCriteria{
-				Programs: []string{"ls", "pwd", "echo", "printenv", "which", "type", "date", "whoami", "id", "hostname", "["},
+				Programs: []string{"ls", "pwd", "echo", "printenv", "which", "type", "date", "whoami", "id", "hostname", "uptime", "["},
 			},
 			Decision:  AutoAllow,
 			RiskLevel: RiskLow,
