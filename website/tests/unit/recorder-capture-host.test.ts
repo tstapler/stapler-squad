@@ -4,10 +4,10 @@ import { initContext } from '../../../tests/e2e/website-demos/recorder.ts';
 
 type Handler = (route: unknown) => Promise<void>;
 
-async function serverInfoRoute(): Promise<{ pattern: string; handler: Handler }> {
-	let registered: { pattern: string; handler: Handler } | undefined;
+async function serverInfoRoute(): Promise<{ pattern: RegExp; handler: Handler }> {
+	let registered: { pattern: RegExp; handler: Handler } | undefined;
 	const context = {
-		route: async (pattern: string, handler: Handler) => {
+		route: async (pattern: RegExp, handler: Handler) => {
 			registered = { pattern, handler };
 		},
 		clock: { setFixedTime: async () => undefined },
@@ -35,8 +35,14 @@ describe('recorder capture-host filter', () => {
 				sent = o.json;
 			},
 		});
-		expect(pattern).toBe('**/api/server-info');
+		expect(pattern.test('http://localhost:1/api/server-info')).toBe(true);
 		expect(sent).toEqual({ hostnames: [], programs: [], https_url: '', ca_pem_path: '', binary_path: '', tls_enabled: false });
+	});
+
+	it('matches the endpoint with a query string or fragment, and nothing else', async () => {
+		const { pattern } = await serverInfoRoute();
+		for (const suffix of ['?t=1', '?', '#x']) expect(pattern.test(`http://localhost:1/api/server-info${suffix}`), suffix).toBe(true);
+		for (const other of ['/api/server-information', '/api/server-info-v2', '/api/other']) expect(pattern.test(`http://localhost:1${other}`), other).toBe(false);
 	});
 
 	it('aborts, rather than passing the response through, when it cannot filter it', async () => {

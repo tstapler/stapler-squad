@@ -64,9 +64,12 @@ export async function ensureFlags(baseURL: string, flags: readonly string[], fet
   }
 }
 
+/** A regex, because a glob ending in the path would let `?query` requests through unfiltered. */
+const SERVER_INFO_URL = /\/api\/server-info(?:[?#]|$)/;
+
 /** /api/server-info describes the capture host (Settings lists its hostnames and program paths), so none of that reaches a page. */
 async function hideCaptureHost(context: BrowserContext): Promise<void> {
-  await context.route('**/api/server-info', async (route) => {
+  await context.route(SERVER_INFO_URL, async (route) => {
     try {
       const response = await route.fetch();
       const info = (await response.json()) as Record<string, unknown>;
