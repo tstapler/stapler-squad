@@ -26,6 +26,7 @@ func TestEnqueueRepo_SkipsWhenIndexedWorktreeIsFresh(t *testing.T) {
 	c.Set(ScanResult{RepoPath: repoPath, WorktreePath: worktreePath})
 	s.cacheStore.Store(worktreePath, c)
 	s.indexRepoWorktree(repoPath, worktreePath)
+	s.answered.Store(repoPath, struct{}{}) // only a published repo may be skipped
 
 	s.enqueueRepo(repoPath, false)
 

@@ -163,6 +163,7 @@ func (l *BacklogLifecycleListener) handleReviewSessionExited(ctx context.Context
 		// distinguish a genuinely-live work session from a zombie). Ship the PR —
 		// see shipViaAgentOrFallback's doc comment for the agent-driven-first,
 		// mechanical-push-as-backstop policy.
+		l.freshShipBudget(ctx, item, verdict.CreatedAt)
 		l.shipViaAgentOrFallback(ctx, item, *workEntry)
 	}
 }
