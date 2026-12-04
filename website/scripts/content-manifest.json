@@ -5,6 +5,11 @@
     "slug": "help/add-user-themes"
   },
   {
+    "source": "docs/how-to/attach-images-to-workflow-runs.md",
+    "include": true,
+    "slug": "help/attach-images-to-workflow-runs"
+  },
+  {
     "source": "docs/how-to/debug-with-logs.md",
     "include": true,
     "slug": "help/debug-with-logs"
@@ -48,6 +53,21 @@
     "source": "docs/how-to/monitor-external-terminal-sessions.md",
     "include": true,
     "slug": "help/monitor-external-terminal-sessions"
+  },
+  {
+    "source": "docs/how-to/use-aliases.md",
+    "include": true,
+    "slug": "help/use-aliases"
+  },
+  {
+    "source": "docs/how-to/use-saved-workflows.md",
+    "include": true,
+    "slug": "help/use-saved-workflows"
+  },
+  {
+    "source": "docs/how-to/use-the-omnibar.md",
+    "include": true,
+    "slug": "help/use-the-omnibar"
   },
   {
     "source": "docs/how-to/use-up-next-pr-tabs-and-ask-to-fix.md",

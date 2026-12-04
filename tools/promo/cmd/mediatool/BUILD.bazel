@@ -32,6 +32,7 @@ go_test(
         "fresh_test.go",
         "hermetic_test.go",
         "lkg_test.go",
+        "record_script_test.go",
         "shardplan_test.go",
     ],
     data = [

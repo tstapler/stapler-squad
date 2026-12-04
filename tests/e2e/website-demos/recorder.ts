@@ -6,7 +6,8 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, assertNoDialog, dumpDomText, missingQuotes } from './assertions';
+import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, assertNoDialog, dumpDomText, missingQuotes, readDomText } from './assertions';
+import { assertDemoServer } from './guard';
 import { hold } from './hold';
 import { type MediaEntry, failedEntry, fileFacts, writePart } from './manifest';
 import { NoRetryError, RetriesExhaustedError, withRetry } from './retry';
@@ -160,10 +161,11 @@ async function recordAttempt(browser: Browser, baseURL: string, spec: ClipSpec, 
     await spec.scenes(page, control);
     if (!readied) throw new SceneAssertionError(`${spec.name}: scene never called clip.ready()`);
     await assertNoDialog(page);
-    domText = await dumpDomText(page, env.outDir, spec.name);
+    domText = await dumpDomText(page, env.outDir, spec.name, log.screenTexts());
     durationMs = log.elapsedMs();
   } finally {
     await context.close(); // finalizes the video file
+    await spec.cleanup?.(baseURL);
   }
 
   const missing = missingQuotes(domText, spec.quotes ?? []);
@@ -240,6 +242,7 @@ export async function recordShotList(browser: Browser, baseURL: string, list: Sh
     return rows;
   };
   try {
+    await assertDemoServer(baseURL, fetchFn);
     const { value } = await withRetry(attempt, { between: () => serverStillUp(baseURL, fetchFn) });
     writePart(env.outDir, list.name, value);
   } catch (error) {
@@ -268,6 +271,7 @@ async function serverStillUp(baseURL: string, fetchFn: typeof fetch): Promise<vo
 export async function recordClip(browser: Browser, baseURL: string, clip: ClipSpec, env: RecordEnv = defaultEnv()): Promise<string> {
   const fetchFn = env.fetchFn ?? fetch;
   try {
+    await assertDemoServer(baseURL, fetchFn);
     const { value } = await withRetry((n) => recordAttempt(browser, baseURL, clip, env, n), {
       between: () => serverStillUp(baseURL, fetchFn),
     });
@@ -286,7 +290,9 @@ export async function recordClip(browser: Browser, baseURL: string, clip: ClipSp
 
 /** Bottom-left caption that slides in, holds, and slides out. Also logged for the transcript. */
 export async function caption(page: Page, text: string, holdMs = 2200): Promise<void> {
-  captionLogOf(page)?.add(text);
+  const log = captionLogOf(page);
+  log?.add(text);
+  const keepScreen = async () => log?.addScreen(await readDomText(page));
   await page.evaluate((label) => {
     document.getElementById('demo-caption')?.remove();
     const el = document.createElement('div');
@@ -303,7 +309,9 @@ export async function caption(page: Page, text: string, holdMs = 2200): Promise<
       el.style.transform = 'translateY(0)';
     });
   }, text);
+  await keepScreen();
   await hold(page, holdMs);
+  await keepScreen();
   await page.evaluate(() => {
     const el = document.getElementById('demo-caption');
     if (el) {

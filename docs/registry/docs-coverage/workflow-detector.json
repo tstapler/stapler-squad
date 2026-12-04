@@ -1,4 +1,6 @@
 {
   "id": "workflow-detector",
-  "status": "grandfathered"
+  "help": "workflows#create-and-run",
+  "website": "tours/reusable-workflows",
+  "tour": "reusable-workflows"
 }

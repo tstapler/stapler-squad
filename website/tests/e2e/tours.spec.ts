@@ -33,8 +33,7 @@ test.describe('Tours', () => {
 			await expect(tours.categories.getByRole('heading', { level: 2, name: category })).toHaveCount(1);
 		}
 		const hrefs = await tours.cards.getByRole('link').evaluateAll((as) => as.map((a) => (a as HTMLAnchorElement).getAttribute('href')));
-		for (const t of exp.built) expect(hrefs.some((h) => h?.endsWith(`/tours/${t.slug}/`))).toBe(true);
-		expect(hrefs.length).toBeGreaterThan(0);
+		for (const t of exp.built) expect(hrefs.filter((h) => h?.endsWith(`/tours/${t.slug}/`))).toHaveLength(1);
 	});
 
 	test('tourPage_should_FollowDocumentedDomOrder_When_Loaded (UX-2)', async ({ page }) => {
