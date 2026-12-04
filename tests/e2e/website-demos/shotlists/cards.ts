@@ -5,7 +5,7 @@
 // every tour scenario seeded (record-website-demos.sh --scenario all). Nothing is persisted.
 import { expect, type Page } from '@playwright/test';
 import { GATE_APPROVE, GATE_DENY, raiseApproval, showApproval } from '../approval';
-import { ROW as CARD, SEARCH, closeFilters, groupBy, openFilters, openSession, searchedFor, showDiffColumn, terminalConnected, widenList } from '../dashboard';
+import { ROW as CARD, SEARCH, closeFilters, groupBy, openFilters, openSession, searchedFor, showDiffColumn, showsRefactorDiff, terminalConnected, widenList } from '../dashboard';
 import { HISTORY_TITLE, openEntry, openResume, waitForHistory } from '../history';
 import { provesDemoLogs, showDemoLogs } from '../logs';
 import { all, atLeast, inDialog, onScreen, seen, visible } from '../proofs';
@@ -129,7 +129,7 @@ export const CARD_SHOTS: readonly CardShot[] = [
   },
   {
     heading: 'Diff Viewer',
-    spec: { name: 'diff-viewer', route: '/', landmark: CARD, prepare: (page) => openSession(page, REFACTOR, /diff/i), proves: seen('2 files changed', 'store/sessions_test.go') },
+    spec: { name: 'diff-viewer', route: '/', landmark: CARD, prepare: (page) => openSession(page, REFACTOR, /diff/i), proves: showsRefactorDiff },
   },
   {
     heading: 'Notifications',

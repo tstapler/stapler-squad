@@ -5,8 +5,8 @@
 import { expect, type Page } from '@playwright/test';
 import { caption } from '../recorder';
 import { hold } from '../hold';
-import { ROW as CARD, SEARCH, openSession, showDiffColumn, terminalConnected, widenList } from '../dashboard';
-import { all, seen, visible } from '../proofs';
+import { ROW as CARD, SEARCH, openSession, showDiffColumn, showsRefactorDiff, terminalConnected, widenList } from '../dashboard';
+import { seen, visible } from '../proofs';
 import type { Scene } from '../scene';
 
 const NEW_SESSION = 'button[aria-label="Create new session"]';
@@ -94,7 +94,7 @@ export const scene: Scene = {
       route: '/',
       landmark: CARD,
       prepare: (page) => openSession(page, REFACTOR, /diff/i),
-      proves: all(seen('2 files changed', 'store/sessions_test.go')),
+      proves: showsRefactorDiff,
       annotations: [{ selector: SELECTED_TAB, n: 1 }],
     },
   ],

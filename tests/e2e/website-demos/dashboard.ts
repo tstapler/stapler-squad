@@ -1,5 +1,6 @@
 // @feature website-demos
 import { expect, type Page } from '@playwright/test';
+import { all, onScreen, seen, type Proof } from './proofs';
 
 /** The dashboard's session list is pane/window based; its rows carry this test id (there are no cards). */
 export const ROW = '[data-testid="session-row"]';
@@ -58,6 +59,17 @@ export async function openSession(page: Page, text: string, tab: RegExp): Promis
   await expect(page.locator(ROW)).toHaveCount(0);
   await page.locator('button[role="tab"][aria-selected="true"]').first().waitFor();
 }
+
+/** A row of the Diff tab's file tree; it prints only the name, so it is found by its full-path title. */
+const diffTreeFile = (file: string) => `[data-testid="diff-tree-file"][title="${file}"]`;
+
+const REFACTOR_FILES = ['store/sessions.go', 'store/sessions_test.go'];
+
+/** The seeded refactor's Diff tab: the totals, the first file's diff open, and both changed files in the tree. */
+export const showsRefactorDiff: Proof = all(
+  seen('2 files changed', REFACTOR_FILES[0]),
+  ...REFACTOR_FILES.map((file): Proof => (page) => onScreen(page.locator(diffTreeFile(file)), file)),
+);
 
 /** On a phone the window shows one pane at a time; panes are picked from the "Switch pane" sheet. */
 export const PANE_SWITCHER = 'role=button[name=/^Switch pane/]';
