@@ -96,7 +96,7 @@ test.describe('deep links and trailing slashes', () => {
     await expect(page).toHaveURL(WINDOW_PARAM);
   });
 
-  test('an Unauthenticated RPC triggers a full-document navigation to /login', async ({ page }) => {
+  test('an Unauthenticated RPC opens the session-ended dialog, whose sign-in button loads /login', async ({ page }) => {
     await page.route('**/session.v1.SessionService/ListSessions', (route) =>
       route.fulfill({
         status: 401,
@@ -104,10 +104,13 @@ test.describe('deep links and trailing slashes', () => {
         body: JSON.stringify({ code: 'unauthenticated', message: 'not signed in' }),
       }),
     );
+    await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toBeVisible();
     const loginDocument = page.waitForRequest(
       (req) => new URL(req.url()).pathname === '/login' && req.resourceType() === 'document',
     );
-    await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
+    await dialog.getByRole('button', { name: 'Go to sign-in page' }).click();
     const request = await loginDocument;
     const response = await request.response();
     expect(response?.status()).toBe(200);

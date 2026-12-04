@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"sync"
 	"time"
@@ -20,6 +21,11 @@ const (
 
 	// authTokenTTL is how long an authenticated session lasts.
 	authTokenTTL = 30 * 24 * time.Hour
+
+	// proxySessionTTL is how long a passkey session minted on a proxy origin
+	// lasts; shorter than authTokenTTL because that origin is reachable by anyone
+	// the proxy admits.
+	proxySessionTTL = 12 * time.Hour
 
 	// ceremonySessionTTL is how long a WebAuthn ceremony (register/login) is
 	// valid. Must be long enough for the user to complete the browser flow.
@@ -57,6 +63,9 @@ type ceremony struct {
 	data      webauthn.SessionData
 	expiresAt time.Time
 	kind      ceremonyKind
+	// rpID is the serving RP ID the ceremony began on ("" for the LAN RP IDs); a
+	// finish on another RP ID is refused, see Handler.FinishLogin.
+	rpID string
 }
 
 type ceremonyKind int
@@ -123,16 +132,21 @@ func (m SessionMethod) AuthMethod() AuthMethod {
 
 // SessionInfo describes a live session for status reporting.
 type SessionInfo struct {
+	// RPID is the proxy RP ID the session was minted on; "" for LAN and legacy sessions.
+	RPID      string
 	Method    SessionMethod
 	CreatedAt time.Time
 	ExpiresAt time.Time
 }
 
 type authSession struct {
-	Token     string        `json:"token"`
-	Method    SessionMethod `json:"method,omitempty"`
-	CreatedAt time.Time     `json:"created_at"`
-	ExpiresAt time.Time     `json:"expires_at"`
+	Token  string        `json:"token"`
+	Method SessionMethod `json:"method,omitempty"`
+	// RPID confines the session to one proxy origin; absent in every record
+	// written before the field existed, which therefore load as LAN class.
+	RPID      string    `json:"rp_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 // NewSessionManager creates a SessionManager. If sessionsPath is non-empty,
@@ -212,6 +226,11 @@ func (sm *SessionManager) saveToDisk() {
 // StoreCeremony stores the WebAuthn session data for an in-progress ceremony
 // and returns a random key the client must echo back.
 func (sm *SessionManager) StoreCeremony(kind ceremonyKind, data webauthn.SessionData) (string, error) {
+	return sm.StoreCeremonyForRP(kind, data, "")
+}
+
+// StoreCeremonyForRP is StoreCeremony recording the RP ID the ceremony began on.
+func (sm *SessionManager) StoreCeremonyForRP(kind ceremonyKind, data webauthn.SessionData, rpID string) (string, error) {
 	key, err := randomHex(sessionTokenLength)
 	if err != nil {
 		return "", err
@@ -224,6 +243,7 @@ func (sm *SessionManager) StoreCeremony(kind ceremonyKind, data webauthn.Session
 		data:      data,
 		expiresAt: sm.now().Add(ceremonySessionTTL),
 		kind:      kind,
+		rpID:      rpID,
 	}
 	return key, nil
 }
@@ -231,16 +251,53 @@ func (sm *SessionManager) StoreCeremony(kind ceremonyKind, data webauthn.Session
 // GetCeremony retrieves and removes the ceremony session data for the given key.
 // Returns false if not found or expired.
 func (sm *SessionManager) GetCeremony(key string) (webauthn.SessionData, bool) {
+	c, err := sm.takeCeremony(key, func(*ceremony) error { return nil })
+	if err != nil {
+		return webauthn.SessionData{}, false
+	}
+	return c.data, true
+}
+
+var (
+	errCeremonyNotFound     = errors.New("ceremony session not found or expired")
+	errCeremonyKindMismatch = errors.New("ceremony is not of the expected kind")
+)
+
+// TakeCeremony retrieves and removes the ceremony for key when it is of the given
+// kind and began on rpID. A ceremony of another kind or RP ID is left in place, so
+// a misdirected request cannot burn the legitimate client's ceremony.
+func (sm *SessionManager) TakeCeremony(key string, kind ceremonyKind, rpID string) (webauthn.SessionData, error) {
+	c, err := sm.takeCeremony(key, func(c *ceremony) error {
+		if c.kind != kind {
+			return errCeremonyKindMismatch
+		}
+		if c.rpID != rpID {
+			return errCeremonyRPMismatch
+		}
+		return nil
+	})
+	if err != nil {
+		return webauthn.SessionData{}, err
+	}
+	return c.data, nil
+}
+
+// takeCeremony removes and returns the live ceremony for key if accept allows it;
+// a refused ceremony stays stored.
+func (sm *SessionManager) takeCeremony(key string, accept func(*ceremony) error) (*ceremony, error) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 
-	c, ok := sm.ceremonies[key]
-	if !ok || sm.now().After(c.expiresAt) {
+	c, found := sm.ceremonies[key]
+	if !found || sm.now().After(c.expiresAt) {
 		delete(sm.ceremonies, key)
-		return webauthn.SessionData{}, false
+		return nil, errCeremonyNotFound
+	}
+	if err := accept(c); err != nil {
+		return nil, err
 	}
 	delete(sm.ceremonies, key)
-	return c.data, true
+	return c, nil
 }
 
 // CreateAuthSession issues a new authenticated session token with the default TTL.
@@ -252,6 +309,12 @@ func (sm *SessionManager) CreateAuthSession(method SessionMethod) (string, error
 // how it was created. method is a SessionMethod, not an AuthMethod, so the
 // derived-only values (token, unknown) cannot be stored without an explicit conversion.
 func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration, method SessionMethod) (string, error) {
+	return sm.CreateAuthSessionRP(ttl, method, "")
+}
+
+// CreateAuthSessionRP is CreateAuthSessionTTL for a session confined to the
+// proxy origin rpID; "" is the LAN class.
+func (sm *SessionManager) CreateAuthSessionRP(ttl time.Duration, method SessionMethod, rpID string) (string, error) {
 	token, err := randomHex(sessionTokenLength)
 	if err != nil {
 		return "", err
@@ -264,6 +327,7 @@ func (sm *SessionManager) CreateAuthSessionTTL(ttl time.Duration, method Session
 	sm.authSessions[token] = &authSession{
 		Token:     token,
 		Method:    method,
+		RPID:      rpID,
 		CreatedAt: now,
 		ExpiresAt: now.Add(ttl),
 	}
@@ -301,7 +365,7 @@ func (sm *SessionManager) SessionInfo(token string) (SessionInfo, bool) {
 		sm.expireLocked(token, s)
 		return SessionInfo{}, false
 	}
-	return SessionInfo{Method: s.Method, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt}, true
+	return SessionInfo{RPID: s.RPID, Method: s.Method, CreatedAt: s.CreatedAt, ExpiresAt: s.ExpiresAt}, true
 }
 
 // expireLocked removes an expired session and counts it; the caller holds sm.mu. It is the only
@@ -325,6 +389,33 @@ func (sm *SessionManager) RevokeAllSessions() {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	sm.authSessions = make(map[string]*authSession)
+	sm.saveToDisk()
+}
+
+// RevokeSessionsForRP invalidates every session confined to the proxy origin
+// rpID, leaving every other origin's sessions alone. An empty rpID does nothing:
+// the LAN class has its own, explicit RevokeLANSessions.
+func (sm *SessionManager) RevokeSessionsForRP(rpID string) {
+	if rpID == "" {
+		return
+	}
+	sm.revokeWhere(func(s *authSession) bool { return s.RPID == rpID })
+}
+
+// RevokeLANSessions invalidates every LAN-class session (no RP ID, including
+// legacy ones), leaving the sessions confined to a proxy origin alone.
+func (sm *SessionManager) RevokeLANSessions() {
+	sm.revokeWhere(func(s *authSession) bool { return s.RPID == "" })
+}
+
+func (sm *SessionManager) revokeWhere(match func(*authSession) bool) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for tok, s := range sm.authSessions {
+		if match(s) {
+			delete(sm.authSessions, tok)
+		}
+	}
 	sm.saveToDisk()
 }
 

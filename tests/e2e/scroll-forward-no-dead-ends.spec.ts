@@ -7,6 +7,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { SessionDetailPage } from './pages/SessionDetailPage';
+import { isolateFromServerAlerts } from './pages/NotificationPanel';
 import { SessionClient } from './helpers/session-client';
 import {
   BASE_URL,
@@ -44,6 +45,7 @@ test.describe('scroll-forward no dead ends (UX-AC-7)', () => {
   });
 
   test('stalled-loading pill exposes a clickable Cancel, no reload required', async ({ page }) => {
+    await isolateFromServerAlerts(page);
     let buffering = false;
     await page.routeWebSocket(/StreamTerminal/, async (ws) => {
       const server = ws.connectToServer();

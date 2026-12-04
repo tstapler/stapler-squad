@@ -148,7 +148,7 @@ export const notificationBadge = style({
 
 export const notificationBadgeAttention = style([
   notificationBadge,
-  { background: vars.color.error, backgroundImage: "none" },
+  { background: vars.color.error, backgroundImage: "none", color: vars.color.onErrorFill },
 ]);
 
 // More menu sheet — slides up from just above the bottom nav

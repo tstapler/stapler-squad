@@ -8,6 +8,7 @@
  */
 import { test, expect, Page } from '@playwright/test';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
+import { isolateFromServerAlerts } from './pages/NotificationPanel';
 
 /**
  * The app always mounts a NotificationPanel (role="dialog", see
@@ -128,6 +129,8 @@ test.describe('multi-window UX acceptance', () => {
   test('renaming to empty reverts silently and renaming to a duplicate name is allowed silently', async ({
     page,
   }) => {
+    // A host-health banner is also role="alert" and would fail the "no alert" checks below.
+    await isolateFromServerAlerts(page);
     await page.goto('/');
     const strip = new WindowTabStripPage(page);
     await strip.waitForLoaded();
