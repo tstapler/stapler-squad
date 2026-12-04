@@ -392,18 +392,18 @@ func (l *BacklogLifecycleListener) mostRecentWorkCommitShippedToMain(ctx context
 		log.WarningLog().Printf("[BacklogLifecycle] mostRecentWorkCommitShippedToMain ListItemSessions item=%s: %v", itemID, err)
 		return "", false
 	}
-	var lastWorkSessionUUID string
-	for _, is := range itemSessions {
+	var lastWork *backlogdto.ItemSessionSummary
+	for i := range itemSessions {
 		// ListItemSessions orders ascending by CreatedAt — keep overwriting so
 		// this ends up holding the *most recent* work session.
-		if is.Role == instance.SessionRoleWork {
-			lastWorkSessionUUID = is.SessionUUID
+		if itemSessions[i].Role == instance.SessionRoleWork {
+			lastWork = &itemSessions[i]
 		}
 	}
-	if lastWorkSessionUUID == "" {
+	if lastWork == nil {
 		return "", false // no work session ever ran — nothing to confirm shipped
 	}
-	sha = l.resolveLatestWorkCommit(ctx, lastWorkSessionUUID, repoPath)
+	sha = l.resolveLatestWorkCommit(ctx, lastWork.SessionUUID, repoPath)
 	if sha == "" {
 		return "", false // nothing resolvable — nothing to confirm shipped
 	}
@@ -423,10 +423,14 @@ func (l *BacklogLifecycleListener) mostRecentWorkCommitShippedToMain(ctx context
 	// (work committed directly to main, no separate feature branch ever used)
 	// legitimately has sha == base == "shipped" by construction; that case
 	// must still fall through to the IsCommitOnMain check below unchanged.
+	//
+	// A tip that moved off the base proves nothing either: `git merge main`
+	// fast-forwards an untouched branch onto main's tip. So the session must
+	// also have authored a commit (CommitCountSinceSpawn).
 	defaultBranch := git.ResolveDefaultBranchName(repoPath)
-	if wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWorkSessionUUID); wtErr == nil &&
-		wt.BranchName != defaultBranch && wt.BaseCommitSHA != "" && sha == wt.BaseCommitSHA {
-		return sha, false // no new commits yet on this branch — nothing to have shipped
+	if wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID); wtErr == nil &&
+		wt.BranchName != defaultBranch && (sha == wt.BaseCommitSHA || lastWork.CommitCountSinceSpawn == 0) {
+		return sha, false // no commits of its own on this branch — nothing to have shipped
 	}
 	onMain, mainErr := git.IsCommitOnMain(repoPath, defaultBranch, sha)
 	if mainErr != nil {
@@ -2505,29 +2509,12 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	if lastCommitSha == "" || lastCommitSha == lastWork.BaseCommitSha {
 		return false
 	}
-	// BUG-065: the guard above only fires when BaseCommitSha is a real,
-	// non-empty value. BaseCommitSha reads "" both for ItemSession rows written
-	// before BaseCommitSha/LastCommitSha were split into separate fields, and
-	// for any session that spawned and died/was retried before its base commit
-	// was ever seeded — GetBaseCommitSHAsForSessions (backlogstore/item_session_queries.go)
-	// already documents and works around this exact legacy-row shape. When
-	// BaseCommitSha is unknown, fall back to this session's own bookkeeping of
-	// whether it ever authored anything: CommitCountSinceSpawn is written
-	// alongside LastCommitSha every reconciliation tick
-	// (refreshWorkSessionGitActivity) and is 0 for a session that has made no
-	// commits since spawn, regardless of what lastCommitSha resolves to. A
-	// resolved commit from a session with zero commits since spawn is, by
-	// construction, that session's own pre-work snapshot — not real authored
-	// work — the same conclusion the BaseCommitSha check above reaches when it
-	// has the data to reach it at all.
-	//
-	// Live incident 2026-08-06: this exact gap closed PR #307 (a real,
-	// reviewed, CI-green "user-extensible agent detection plugins" feature,
-	// commit c64d94cf8) as "superseded" against 32f504c803 — that session's own
-	// spawn-time base, resolved fresh from a worktree that had never advanced —
-	// because BaseCommitSha read empty for that row, letting the base commit
-	// slip straight through the equality guard with no fallback to catch it.
-	if lastWork.BaseCommitSha == "" && lastWork.CommitCountSinceSpawn == 0 {
+	// The tip differing from the base does not show the session authored it: a
+	// `git merge main` fast-forward moves an untouched branch onto main's own
+	// commit, and BaseCommitSha is "" on legacy and never-seeded rows (BUG-065,
+	// which closed PR #307 against its own spawn-time base). CommitCountSinceSpawn
+	// (refreshWorkSessionGitActivity) counts only commits the session produced.
+	if lastWork.CommitCountSinceSpawn == 0 {
 		return false
 	}
 

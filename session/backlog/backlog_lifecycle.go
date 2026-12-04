@@ -1564,10 +1564,14 @@ func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Con
 
 		commitCount := lastWork.CommitCountSinceSpawn
 		if lastWork.BaseCommitSha != "" {
-			if shipped, _, listErr := git.ListShippedCommits(ctx, item.RepoPath, lastWork.BaseCommitSha, head); listErr == nil {
-				commitCount = len(shipped)
-			} else {
-				log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity ListShippedCommits failed", "item", item.ID, "error", listErr)
+			authored, countErr := l.countAuthoredCommits(ctx, item.RepoPath, lastWork, head)
+			switch {
+			case countErr != nil:
+				log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity CountAuthoredCommits failed", "item", item.ID, "error", countErr)
+			case authored == 0:
+				continue // the tip only moved onto other people's commits (e.g. `git merge main` fast-forward)
+			default:
+				commitCount = authored
 			}
 		}
 
@@ -1578,6 +1582,15 @@ func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Con
 		log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity: last commit updated",
 			"item", item.ID, "session", lastWork.SessionUUID, "from_sha", lastWork.LastCommitSha, "to_sha", head, "commit_count", commitCount)
 	}
+}
+
+// countAuthoredCommits is git.CountAuthoredCommits for work's own branch.
+func (l *BacklogLifecycleListener) countAuthoredCommits(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, head string) (int, error) {
+	wt, err := l.storage.GetWorktreeDataBySessionUUID(ctx, work.SessionUUID)
+	if err != nil {
+		return 0, err
+	}
+	return git.CountAuthoredCommits(ctx, repoPath, wt.BranchName, git.ResolveDefaultBranchName(repoPath), work.BaseCommitSha, head)
 }
 
 // planApprovalStaleness is how long a queued item may sit blocked by

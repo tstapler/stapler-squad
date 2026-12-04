@@ -68,6 +68,7 @@ go_test(
         "backlog_lifecycle_bk_test.go",
         "backlog_lifecycle_enabled_test.go",
         "backlog_lifecycle_engine_guard_test.go",
+        "backlog_lifecycle_fastforward_test.go",
         "backlog_lifecycle_gates_test.go",
         "backlog_lifecycle_heartbeat_test.go",
         "backlog_lifecycle_live_work_test.go",
