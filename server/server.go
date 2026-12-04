@@ -1075,9 +1075,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Wire the classifier and analytics store for auto-approve/deny before manual review
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
 	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
-	// The domain-age checker is deliberately not wired: it escalated every command
-	// whose hosts it could not parse (heredocs, gh, pgrep loops). A nil checker
-	// disables both the approval-handler and PreToolUse paths.
+	wireDomainChecker(approvalHandler, srv.hookIPC, deps.SessionService) // off unless STAPLER_SQUAD_DOMAIN_AGE_CHECK is set
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.
