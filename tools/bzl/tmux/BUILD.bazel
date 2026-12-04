@@ -7,19 +7,31 @@ configure_make(
     configure_options = [
         "--disable-utf8proc",
         "--disable-static",
-    ],
+    ] + select({
+        "@platforms//os:macos": ["--enable-jemalloc"],
+        "//conditions:default": [],
+    }),
     env = {
         "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
         "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -levent_core -Wl,-Bdynamic",
         "LIBTINFOW_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
         "LIBTINFOW_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -lncurses -Wl,-Bdynamic",
-    },
+    } | select({
+        "@platforms//os:macos": {
+            "JEMALLOC_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "JEMALLOC_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -ljemalloc",
+        },
+        "//conditions:default": {},
+    }),
     lib_source = "@tmux_src//:all_srcs",
     out_binaries = ["tmux"],
     deps = [
         "@libevent//:event_core",
         "@ncurses",
-    ],
+    ] + select({
+        "@platforms//os:macos": ["@jemalloc"],
+        "//conditions:default": [],
+    }),
 )
 
 filegroup(
