@@ -22,6 +22,7 @@ go_test(
     srcs = [
         "affected_base_test.go",
         "checkout_test.go",
+        "pr_shards_test.go",
         "testshards_test.go",
         "workflow_test.go",
     ],
