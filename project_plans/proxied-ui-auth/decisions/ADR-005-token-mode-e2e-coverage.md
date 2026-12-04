@@ -1,6 +1,6 @@
 # ADR-005: Add one token-mode e2e spec with an opt-in test server variant
 
-**Status**: Proposed (revised after adversarial review; the spike is mostly answered by reading and is confirmed by the first step of Task 1.4.2b)
+**Status**: Accepted (Task 1.4.2a confirmed that `--test-mode` honors `require_local_auth`: `/api/ping` returns 401, anonymous `/auth/status` reports `login_methods:["local_code"]`; the fallback was not needed; specs landed in #1936)
 **Date**: 2026-11-25
 **Feature**: proxied-ui-auth
 

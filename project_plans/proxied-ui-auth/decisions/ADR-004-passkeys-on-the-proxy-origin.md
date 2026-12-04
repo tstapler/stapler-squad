@@ -1,6 +1,6 @@
 # ADR-004: Passkeys registered on the trusted-proxy origin (Phase 2)
 
-**Status**: Proposed (revised after architecture and adversarial review; feasibility confirmed only after Story 2.1.1 and the owner's real-proxy check)
+**Status**: Accepted (implemented in #1971 behind `passkey_proxy_enabled`; the owner's real-proxy checklist passed on 2026-12-04)
 **Date**: 2026-11-25
 **Feature**: proxied-ui-auth
 
