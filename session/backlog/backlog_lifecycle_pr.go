@@ -2057,6 +2057,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// them would re-notify when the same hold comes back.
 		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
 			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
+			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
 		}
 		l.ciReruns.clear(item.ID.String())
 		// Only a known-clean PR resets the conflict throttle: GitHub reports UNKNOWN while
@@ -2479,11 +2480,6 @@ const (
 // into that PR and push it.
 func (l *BacklogLifecycleListener) holdLandedPRIntoOtherBranch(ctx context.Context, item *backlogdto.BacklogItemData, sha, defaultBranch, prBase string) {
 	detail := fmt.Sprintf("commit %s is already on %s but PR #%d targets %q, so the item was not auto-completed and no fix session will be started. Merge the PR (reopening it first if closed), or close it and mark the item done", sha, defaultBranch, item.PrNumber, prBase)
-	if prior, ok, err := l.unresolvedLandedHold(ctx, item.ID); err == nil && ok && strings.Contains(prior.Context, lookupFailedPhrase) {
-		// Reopening clears notified_at (a snooze survives), so an earlier
-		// lookup-failure notice does not swallow this one.
-		l.resolveLandedPRRow(ctx, item.ID, domain.StuckReasonPRLandedHeld)
-	}
 	if l.markLandedPRHeld(ctx, item.ID, detail) {
 		l.notifyLandedPRHeldOnce(ctx, item, "PR targets another branch", detail, 0)
 	}
@@ -2523,8 +2519,10 @@ func (l *BacklogLifecycleListener) markLandedPRHeld(ctx context.Context, itemID,
 	return applied
 }
 
-// notifyLandedPRHeldOnce notifies for a hold row at least minAge old. A row
-// hidden from the open-row query (snoozed, or an unreadable table) stays quiet.
+// notifyLandedPRHeldOnce notifies for a hold row at least minAge old, once per
+// healthy-to-failed transition of the PR: the row can be released and reopened
+// without the PR recovering. A row hidden from the open-row query (snoozed, or
+// an unreadable table) stays quiet.
 func (l *BacklogLifecycleListener) notifyLandedPRHeldOnce(ctx context.Context, item *backlogdto.BacklogItemData, title, detail string, minAge time.Duration) {
 	rows, err := l.storage.FindOpenStuckStates(ctx)
 	if err != nil {
@@ -2535,6 +2533,9 @@ func (l *BacklogLifecycleListener) notifyLandedPRHeldOnce(ctx context.Context, i
 	if !visible || row.NotifiedAt != nil || time.Since(row.FirstDetectedAt) < minAge {
 		return
 	}
+	if _, told := l.landedTold.LoadOrStore(landedToldKey(item.ID, item.PrNumber), true); told {
+		return
+	}
 	l.notify(item.ID, title, fmt.Sprintf("%s — %s.", item.Title, detail),
 		8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
 		false, true, // urgent, important
@@ -2542,6 +2543,10 @@ func (l *BacklogLifecycleListener) notifyLandedPRHeldOnce(ctx context.Context, i
 	if _, notifyErr := l.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonPRLandedHeld); notifyErr != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] notifyLandedPRHeldOnce MarkStuckNotified item=%s: %v", item.ID, notifyErr)
 	}
+}
+
+func landedToldKey(itemID string, prNumber int) string {
+	return fmt.Sprintf("%s#%d", itemID, prNumber)
 }
 
 func (l *BacklogLifecycleListener) unresolvedLandedHold(ctx context.Context, itemID string) (backlogdto.StuckStateHistoryData, bool, error) {
@@ -2697,15 +2702,11 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		// close-comment API call itself succeeded.
 	}
 
-	closedPrNum := item.PrNumber
-	emptyURL, zeroNum := "", 0
-	if _, updateErr := l.storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
-		PrURL:    &emptyURL,
-		PrNumber: &zeroNum,
-	}, nil); updateErr != nil {
-		log.ErrorLog().Printf("[BacklogLifecycle] closeIfSupersededByMain clear PR fields item=%s: %v", item.ID, updateErr)
-	}
+	// Nothing is left to hold or fix once the superseded PR is closed.
+	l.resolveLandedPRRow(ctx, item.ID, domain.StuckReasonPRLandedHeld)
+	l.resolveLandedPRRow(ctx, item.ID, domain.StuckReasonPRNeedsFix)
 
+	closedPrNum := item.PrNumber
 	precondition := &backlogdto.BacklogItemPrecondition{
 		ExpectedStatus: string(domain.BacklogStatusPRPending),
 		Note: fmt.Sprintf("self-heal: PR #%d closed as superseded — commit %s already on %s",
@@ -2715,8 +2716,15 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		Caller: domain.CallerCloseSupersededPR, ItemID: item.ID, To: domain.BacklogStatusDone, Precondition: precondition, TriggeredBy: instance.TriggeredBySystem,
 	}); transErr != nil {
 		logSystemTransitionFailure("closeIfSupersededByMain done", item.ID, domain.BacklogStatusDone, transErr)
-		// The PR is closed and its commit landed: a fix session has nothing to do.
+		// The item keeps its PR so the next sweep retries; a fix session has nothing to do.
 		return true
+	}
+	emptyURL, zeroNum := "", 0
+	if _, updateErr := l.storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
+		PrURL:    &emptyURL,
+		PrNumber: &zeroNum,
+	}, nil); updateErr != nil {
+		log.ErrorLog().Printf("[BacklogLifecycle] closeIfSupersededByMain clear PR fields item=%s: %v", item.ID, updateErr)
 	}
 	l.cleanupTerminalItemSync(ctx, item.ID)
 

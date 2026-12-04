@@ -655,7 +655,8 @@ func TestAutoReopenForPRFix_should_Refuse_When_LandedWorkHoldIsUnresolved(t *tes
 
 			err = svc.AutoReopenForPRFix(ctx, itemID, ciOnlyFixContext)
 
-			require.ErrorContains(t, err, "is held")
+			require.ErrorContains(t, err, "is held, so no fix session starts: held")
+			assert.NotContains(t, err.Error(), "merged or closed by hand")
 			requireItemStatus(t, storage, itemID, string(domain.BacklogStatusPRPending))
 		})
 	}

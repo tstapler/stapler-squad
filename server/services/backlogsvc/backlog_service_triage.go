@@ -2264,10 +2264,10 @@ func (s *BacklogService) autoReopenForPRFix(ctx context.Context, itemID string, 
 	}
 	// Covers every caller, "Retry now" included: a fix session merges main into
 	// the PR's branch, which a landed-work hold exists to prevent.
-	if _, held, holdErr := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonPRLandedHeld); holdErr != nil {
+	if hold, held, holdErr := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonPRLandedHeld); holdErr != nil {
 		return fmt.Errorf("check landed-work hold: %w", holdErr)
 	} else if held {
-		return fmt.Errorf("item %s is held: its work already landed and PR #%d must be merged or closed by hand", itemID, item.PrNumber)
+		return fmt.Errorf("item %s is held, so no fix session starts: %s", itemID, hold.Context)
 	}
 
 	// Reuse the same iteration cap as the review rework cycle.

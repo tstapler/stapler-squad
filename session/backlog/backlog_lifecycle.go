@@ -161,6 +161,7 @@ type BacklogLifecycleListener struct {
 	conflictRetries    conflictretry.ConflictRetryLedger
 	conflictRetryClock func() time.Time // nil: time.Now
 	landedLookupDwell  time.Duration    // 0: defaultLandedLookupDwell
+	landedTold         sync.Map         // landedToldKey -> notified since the PR was last healthy
 
 	// terminalSettled lets the 60s done/archived safety-net sweeps skip items they
 	// already fully handled (see terminalSweepSettleTTL); sweepClock nil: time.Now.

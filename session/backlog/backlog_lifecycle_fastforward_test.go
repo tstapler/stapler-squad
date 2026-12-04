@@ -394,21 +394,10 @@ func reconcileSuperseded(t *testing.T, storage *session.Storage, repoPath, prBas
 	return checker.closeCalled
 }
 
-// addOfflineOrigin gives repoPath a GitHub origin identity without the network:
-// the URL is read once (and cached) for owner/repo, then repointed at nothing so
-// IsCommitOnMain's best-effort fetch fails at once.
-func addOfflineOrigin(t *testing.T, repoPath, ownerRepo string) {
-	t.Helper()
-	addOrigin(t, repoPath, ownerRepo)
-	_, err := github.GetRemoteURL(repoPath)
-	require.NoError(t, err)
-	runGitTestCmd(t, repoPath, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "absent.git"))
-}
-
 // supersededOnFFBranch seeds the pr_pending item and its worktree row on ffBranch.
 func supersededOnFFBranch(t *testing.T, storage *session.Storage, repoPath, baseSHA string) {
 	t.Helper()
-	addOfflineOrigin(t, repoPath, "tstapler/stapler-squad")
+	addOrigin(t, repoPath, "tstapler/stapler-squad")
 	supersededItem(t, storage, repoPath, baseSHA, 342)
 	attachWorktree(t, storage, repoPath, ffBranch, baseSHA)
 }
@@ -596,17 +585,122 @@ func TestReconcilePRPending_should_NotifyOnce_When_LookupKeepsFailingPastTheDwel
 		return intoReleaseBranch()
 	})
 	f.listener.landedLookupDwell = time.Nanosecond
-	f.sweep()
-	f.sweep()
-	assert.Equal(t, []string{"PR lookup keeps failing"}, f.notifier.Titles())
 
-	// The confirmed hold is new information; a later failure is not.
-	for _, fail := range []bool{false, true, false} {
+	for _, fail := range []bool{true, true, false, true, false} {
 		failing = fail
 		f.sweep()
 	}
 
-	assert.Equal(t, []string{"PR lookup keeps failing", "PR targets another branch"}, f.notifier.Titles())
+	assert.Equal(t, []string{"PR lookup keeps failing"}, f.notifier.Titles(), "one notice per failed episode")
+}
+
+// One notice each time the PR goes from healthy to failing, however the hold row
+// comes and goes in between.
+func TestReconcilePRPending_should_NotifyOncePerHealthyToFailedTransition(t *testing.T) {
+	t.Parallel()
+	checker := failingCIChecker()
+	failing := checker.status
+	f := newLandedPR(t, checker, intoReleaseBranch)
+	f.sweep()
+	f.sweep()
+	// Released without a healthy PR: new work that then lands too.
+	commitFile(t, f.repoPath, "more.txt", "further work")
+	f.sweep()
+	require.NotContains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+	runGitTestCmd(t, f.repoPath, "update-ref", "refs/remotes/origin/main", ffBranch)
+	f.listener.refreshWorkSessionGitActivity(context.Background())
+	f.sweep()
+	require.Contains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+	assert.Equal(t, 1, countTitle(f.notifier.Titles(), "PR targets another branch"), "no healthy PR since the last notice")
+
+	for range 2 {
+		checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
+		f.sweep()
+		checker.status = failing
+		f.sweep()
+		f.sweep()
+	}
+
+	assert.Equal(t, 3, countTitle(f.notifier.Titles(), "PR targets another branch"))
+}
+
+func countTitle(titles []string, want string) (n int) {
+	for _, title := range titles {
+		if title == want {
+			n++
+		}
+	}
+	return n
+}
+
+// The head mismatch keeps the merged item in pr_pending, so only the merged path
+// itself can have released the hold.
+func TestReconcilePRPending_should_ReleaseTheHold_When_PRIsMerged(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		headRef    string
+		wantStatus domain.BacklogStatus
+	}{
+		"verified":   {ffBranch, domain.BacklogStatusDone},
+		"unverified": {"someone-elses-branch", domain.BacklogStatusPRPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checker := failingCIChecker()
+			head := ffBranch
+			f := newLandedPR(t, checker, func() (*github.PRInfo, error) {
+				return &github.PRInfo{HeadRef: head, BaseRef: "release-1.x"}, nil
+			})
+			f.sweep()
+			require.Contains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+			checker.merged, head = true, tc.headRef
+
+			f.sweep()
+
+			assert.NotContains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+			item, err := f.storage.GetBacklogItem(context.Background(), f.itemID)
+			require.NoError(t, err)
+			assert.Equal(t, string(tc.wantStatus), item.Status)
+		})
+	}
+}
+
+// If the done write fails after the PR is closed, the item must keep its PR so the
+// next sweep can finish, with no hold left behind.
+func TestReconcilePRPending_should_FinishLater_When_DoneFailsAfterClosingThePR(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	failing := true
+	checker := &fakePRPendingChecker{status: &git.PRStatus{IsClosed: true}}
+	f := newLandedPR(t, checker, func() (*github.PRInfo, error) {
+		if failing {
+			return nil, github.ErrRateLimited
+		}
+		return &github.PRInfo{HeadRef: ffBranch, BaseRef: "main"}, nil
+	})
+	f.sweep()
+	failing = false
+	// Moving the item under the sweep's feet makes the done precondition fail.
+	checker.onClose = func() {
+		_, err := f.storage.RawTransitionBacklogItemStatus(ctx, f.itemID, domain.BacklogStatusInProgress, nil, instance.TriggeredBySystem)
+		require.NoError(t, err)
+	}
+	f.sweep()
+	_, err := f.storage.RawTransitionBacklogItemStatus(ctx, f.itemID, domain.BacklogStatusPRPending, nil, instance.TriggeredBySystem)
+	require.NoError(t, err)
+	item, err := f.storage.GetBacklogItem(ctx, f.itemID)
+	require.NoError(t, err)
+	require.Equal(t, 342, item.PrNumber, "the PR must survive a failed done write")
+	assert.NotContains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+	checker.onClose = nil
+
+	f.sweep()
+
+	item, err = f.storage.GetBacklogItem(ctx, f.itemID)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.BacklogStatusDone), item.Status)
+	assert.Zero(t, item.PrNumber)
+	assert.False(t, f.spawner.spawnCalled)
 }
 
 func TestReconcilePRPending_should_KeepTheHold_When_PRIsOnlyPendingOrUnknown(t *testing.T) {
