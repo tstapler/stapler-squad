@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -376,14 +377,16 @@ func TestRefreshWorkSessionGitActivity_should_NotCreditCommits_When_FastForwarde
 
 // reconcileSuperseded runs one production-ordered sweep over a pr_pending item on
 // ffBranch and reports whether its PR was closed as superseded.
-func reconcileSuperseded(t *testing.T, storage *session.Storage, repoPath string) bool {
+func reconcileSuperseded(t *testing.T, storage *session.Storage, repoPath, prBase string) bool {
 	t.Helper()
 	ctx := context.Background()
 	listener := NewBacklogLifecycleListener(storage)
 	checker := failingCIChecker()
 	overridePRPendingChecker(t, listener, checker)
 	listener.SetPRFixSpawner(&fakePRFixSpawner{})
-	stubMatchingPRByNumberFinder(listener, ffBranch)
+	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
+		return &github.PRInfo{HeadRef: ffBranch, BaseRef: prBase}, nil
+	})
 	listener.refreshWorkSessionGitActivity(ctx)
 	listener.ReconcilePRPending(ctx, storage.Repo)
 	return checker.closeCalled
@@ -413,7 +416,7 @@ func TestReconcilePRPending_should_NotCloseAsSuperseded_When_OwnCommitWasDiscard
 	runGitTestCmd(t, repoPath, "checkout", ffBranch)
 	runGitTestCmd(t, repoPath, "reset", "--hard", "main")
 
-	assert.False(t, reconcileSuperseded(t, storage, repoPath))
+	assert.False(t, reconcileSuperseded(t, storage, repoPath, "main"))
 }
 
 // masterDefaultRepo returns a repo whose origin/HEAD names master.
@@ -426,19 +429,26 @@ func masterDefaultRepo(t *testing.T) (repoPath, baseSHA string) {
 	return repoPath, baseSHA
 }
 
-func TestReconcilePRPending_should_CloseAsSuperseded_When_AuthoredCommitIsOnMasterDefault(t *testing.T) {
+// A commit on the default branch supersedes only a PR that targets it; a hotfix
+// PR into a release branch still has somewhere to merge.
+func TestReconcilePRPending_should_CloseAsSuperseded_OnlyWhen_PRTargetsTheDefaultBranch(t *testing.T) {
 	t.Parallel()
-	storage, cleanup := createTestStorage(t)
-	defer cleanup()
-	repoPath, baseSHA := masterDefaultRepo(t)
-	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
-	commitFile(t, repoPath, "fix.txt", "the session's own fix")
-	runGitTestCmd(t, repoPath, "checkout", "master")
-	runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
-	runGitTestCmd(t, repoPath, "checkout", ffBranch)
-	supersededOnFFBranch(t, storage, repoPath, baseSHA)
+	for prBase, wantClosed := range map[string]bool{"master": true, "release-1.x": false, "": false} {
+		t.Run("base="+prBase, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			repoPath, baseSHA := masterDefaultRepo(t)
+			runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+			commitFile(t, repoPath, "fix.txt", "the session's own fix")
+			runGitTestCmd(t, repoPath, "checkout", "master")
+			runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			supersededOnFFBranch(t, storage, repoPath, baseSHA)
 
-	assert.True(t, reconcileSuperseded(t, storage, repoPath))
+			assert.Equal(t, wantClosed, reconcileSuperseded(t, storage, repoPath, prBase))
+		})
+	}
 }
 
 // A side branch called main is not the default branch: its commits neither count
@@ -454,5 +464,5 @@ func TestReconcilePRPending_should_NotCloseAsSuperseded_When_FastForwardedFromNo
 	runGitTestCmd(t, repoPath, "merge", "main")
 	supersededOnFFBranch(t, storage, repoPath, baseSHA)
 
-	assert.False(t, reconcileSuperseded(t, storage, repoPath))
+	assert.False(t, reconcileSuperseded(t, storage, repoPath, "master"))
 }

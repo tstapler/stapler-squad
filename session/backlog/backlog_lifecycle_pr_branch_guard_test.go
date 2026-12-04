@@ -85,7 +85,7 @@ func newUntrackedWorkSessionWithBranchName(t *testing.T, storage *session.Storag
 // Story 6's new guard confirms the match instead of failing closed.
 func stubMatchingPRByNumberFinder(listener *BacklogLifecycleListener, headBranch string) {
 	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
-		return &github.PRInfo{HeadRef: headBranch}, nil
+		return &github.PRInfo{HeadRef: headBranch, BaseRef: "main"}, nil
 	})
 }
 

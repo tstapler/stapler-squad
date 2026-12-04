@@ -2553,6 +2553,13 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		return false
 	}
 
+	// Landing on supersedeBranch says nothing about a PR into another branch (a
+	// hotfix into a release branch, say). An unknown base reads as another branch.
+	if info, infoErr := l.getPRByNumberFinder()(ctx, item.RepoPath, item.PrURL, item.PrNumber); infoErr != nil || info.BaseRef != supersedeBranch {
+		log.InfoLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d is not confirmed to target %s — skipping auto-close (lookupErr=%v)", item.ID, item.PrNumber, supersedeBranch, infoErr)
+		return false
+	}
+
 	closeComment := fmt.Sprintf(
 		"Closing as superseded: this branch's last known commit (%s) is already present on %s, so this item's work has already shipped through another path. No further fix is needed here.",
 		lastCommitSha, supersedeBranch)
