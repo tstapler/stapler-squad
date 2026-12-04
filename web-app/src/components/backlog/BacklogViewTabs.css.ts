@@ -26,8 +26,9 @@ export const tab = style({
 });
 
 // Underline and bold, so the active tab is not marked by color alone.
+// textPrimary, not primary: primary text is under 4.5:1 on the clean and cyberpunk backgrounds.
 export const tabActive = style({
-  color: vars.color.primary,
+  color: vars.color.textPrimary,
   fontWeight: vars.fontWeight.semibold,
   borderBottom: `2px solid ${vars.color.primary}`,
 });
