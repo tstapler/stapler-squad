@@ -149,6 +149,24 @@ func TestInjectHooksConfigPreservesUserHooks(t *testing.T) {
 	}
 }
 
+// session/git restores a paused worktree's own settings before hooks are injected again.
+func TestInjectHooksConfig_should_KeepUsersOtherSettings_When_FileHasNoHooks(t *testing.T) {
+	t.Parallel()
+	tmpDir := t.TempDir()
+	writeSettings(t, tmpDir, `{"env":{"TOKEN":"s3cret"},"permissions":{"allow":["Read"]}}`)
+
+	if err := InjectHooksConfig(tmpDir, "test-session", nil); err != nil {
+		t.Fatalf("InjectHooksConfig: %v", err)
+	}
+
+	top := readSettings(t, tmpDir)
+	for _, key := range []string{"env", "permissions", "hooks"} {
+		if _, ok := top[key]; !ok {
+			t.Errorf("%q missing after injection", key)
+		}
+	}
+}
+
 // TestPermissionApprovalAlwaysInjected (U-3.9): even when the hooks slice is empty,
 // PermissionRequest is always injected.
 func TestPermissionApprovalAlwaysInjected(t *testing.T) {

@@ -113,6 +113,10 @@ type GitWorktree struct {
 	// real git worktree on disk for every case.
 	dirtyChecker func(worktreePath string) (bool, error)
 
+	// settingsAsideRoot overrides where uncommittable settings are saved; empty means
+	// under the config directory.
+	settingsAsideRoot string
+
 	// worktreePruner drops git worktree admin entries whose directories are gone.
 	// Defaults to nativeWorktreePrune; tests override it to observe calls.
 	worktreePruner func(repoPath string) error
@@ -419,14 +423,10 @@ func (g *GitWorktree) sleepBeforeRetry() {
 	time.Sleep(worktreeAddRetryDelay)
 }
 
-// dirtyCheckerFunc returns g.dirtyChecker, defaulting to worktreeIsDirtyFast (mtime/hash
-// short-circuit, no go-git Worktree.Status() tree-diff — see its doc comment) backed by
-// g.gitignoreFS when unset.
+// dirtyCheckerFunc returns g.dirtyChecker, defaulting to hasCommittableChanges.
 func (g *GitWorktree) dirtyCheckerFunc() func(string) (bool, error) {
 	if g.dirtyChecker == nil {
-		return func(path string) (bool, error) {
-			return worktreeIsDirtyFast(path, &g.gitignoreFS, &g.headTreeCache)
-		}
+		return g.hasCommittableChanges
 	}
 	return g.dirtyChecker
 }
