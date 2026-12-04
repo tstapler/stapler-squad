@@ -2428,6 +2428,7 @@ func TestRemediateStaleWorkSession_should_killTombstoneAndRespawn_When_ActiveWor
 	}
 	assert.True(t, staleEnded, "the stale session must be tombstoned (EndedAt set)")
 	assert.True(t, newOpen, "the newly-spawned work session must be open")
+	assert.Equal(t, []string{domain.EndReasonIdleTimeout}, endReasons(t, storage, itemID, instance.SessionRoleWork))
 }
 
 // TestRemediateStaleWorkSession_should_StillBlockOnUnrelatedConfirmedLiveRound
@@ -3163,6 +3164,7 @@ func TestTriggerReReview_HeadlessPassAutoTransitionsToDone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.BacklogStatusDone), updated.Msg.Item.Status,
 		"PASS verdict from headless re-review should auto-transition item to done")
+	assert.Equal(t, []string{domain.EndReasonClean}, endReasons(t, storage, itemID, instance.SessionRoleReview))
 }
 
 // TestTriggerReReview_HeadlessPassWithUnshippedCode_StaysInReviewForShipPR is the
@@ -3606,6 +3608,7 @@ func TestTriggerReReview_CodebaseReadTimeout_RecordsUnverifiableNotFail(t *testi
 	outcome, err := storage.GetMostRecentReviewVerdictForItem(context.Background(), itemID)
 	require.NoError(t, err)
 	assert.Equal(t, domain.ReviewVerdictUnverifiable, outcome, "a codebase-read timeout must degrade to UNVERIFIABLE, never be recorded as FAIL")
+	assert.Equal(t, []string{domain.EndReasonClean}, endReasons(t, storage, itemID, instance.SessionRoleReview), "the verdict row is closed deliberately")
 }
 
 // TestTriggerReReview_CodebaseReadEmptyToolReads_DowngradesPassToUnverifiable verifies
@@ -3965,6 +3968,7 @@ func TestTriggerTriage_Success(t *testing.T) {
 		sessions, listErr := storage.ListItemSessions(t.Context(), item.ID)
 		return listErr == nil && len(sessions) == 1 && sessions[0].EndedAt != nil
 	}, 5*time.Second, 50*time.Millisecond, "triage item session should be marked ended on success")
+	assert.Equal(t, []string{domain.EndReasonClean}, endReasons(t, storage, item.ID, string(instance.SessionRoleTriage)))
 }
 
 // TestTriggerTriage_Success_PersistsConversationUUID guards the entry point for

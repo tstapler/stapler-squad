@@ -93,7 +93,7 @@ func (i *Instance) StartController() error {
 				}
 			}
 		})
-		i.FireLifecycleEvent(domain.EventExited, "pty-eof")
+		i.announceExit("pty-eof")
 
 		if claudeproc.IsStaleResumeExit(i.Program, exitContent) {
 			go i.recoverFromStaleResume()
@@ -176,14 +176,60 @@ func (i *Instance) LifecycleListenerCount() int {
 
 // fireLifecycleEvent notifies all registered listeners of a lifecycle event.
 func (i *Instance) FireLifecycleEvent(event domain.LifecycleEvent, reason string) {
-	i.lifecycleListenersMu.Lock()
-	listeners := make([]domain.LifecycleListener, len(i.lifecycleListeners))
-	copy(listeners, i.lifecycleListeners)
-	i.lifecycleListenersMu.Unlock()
-
-	for _, l := range listeners {
+	switch event {
+	case domain.EventStarted:
+		i.exitAnnounced.Store(false)
+	case domain.EventExited:
+		i.exitAnnounced.Store(true)
+	}
+	for _, l := range i.listenerSnapshot() {
 		l.OnLifecycleEvent(event, reason)
 	}
+}
+
+// announceExit fires EventExited unless the current process's exit was already
+// announced: a transport that ends leaves its watcher behind to report it again.
+func (i *Instance) announceExit(reason string) {
+	if i.exitAnnounced.CompareAndSwap(false, true) {
+		i.FireLifecycleEvent(domain.EventExited, reason)
+	}
+}
+
+// HasRunningController reports whether a claude controller or a program
+// extension's status source (pi) is watching this instance.
+func (i *Instance) HasRunningController() bool {
+	for _, ext := range i.controllerExtensions() {
+		if ext.Running() {
+			return true
+		}
+	}
+	return i.controllerManager.HasController()
+}
+
+// fireRelaunched tells every domain.RelaunchListener that a new process was
+// launched at at for this previously run instance.
+func (i *Instance) fireRelaunched(at time.Time) {
+	i.exitAnnounced.Store(false)
+	for _, l := range i.listenerSnapshot() {
+		if r, ok := l.(domain.RelaunchListener); ok {
+			r.OnRelaunch(at)
+		}
+	}
+}
+
+// fireHibernated tells every domain.HibernateListener the process was released.
+func (i *Instance) fireHibernated() {
+	for _, l := range i.listenerSnapshot() {
+		if h, ok := l.(domain.HibernateListener); ok {
+			h.OnHibernated()
+		}
+	}
+}
+
+func (i *Instance) listenerSnapshot() []domain.LifecycleListener {
+	i.lifecycleListenersMu.Lock()
+	defer i.lifecycleListenersMu.Unlock()
+	return append([]domain.LifecycleListener(nil), i.lifecycleListeners...)
 }
 
 // FireLifecycleEventForTest is the exported version of fireLifecycleEvent, used

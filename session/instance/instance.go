@@ -287,6 +287,9 @@ type Instance struct {
 	// Active-session-change trigger but was not previously serialized against it.
 	restartTriggerMu deadlock.Mutex
 
+	// exitAnnounced is set once EventExited has fired for the current process; a start
+	// or relaunch clears it.
+	exitAnnounced atomic.Bool
 	// lifecycleListeners receives EventStarted / EventExited notifications.
 	lifecycleListeners   []domain.LifecycleListener
 	lifecycleListenersMu deadlock.Mutex
@@ -825,6 +828,8 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		if r, ok := proccontract.CapabilityOf[proccontract.ExitStatusReporter](i.pm()); ok {
 			if code, signal, exited := r.PaneExitStatus(); exited {
 				log.Warn("session exited", "session", i.Title, "reason", reason, "exitCode", code, "signal", signal)
+				// The pane's own status says how it ended; the transport reason does not.
+				reason = domain.DeadPaneExitReason(code, signal)
 			}
 		}
 		log.Info("unexpected exit detected via control mode", "session", i.Title, "reason", reason)
@@ -857,7 +862,7 @@ func instanceOnExitCallback(i *Instance) func(string) {
 		if i.hasLifecycleListeners() {
 			_ = i.UpdateDiffStats()
 		}
-		i.FireLifecycleEvent(domain.EventExited, reason)
+		i.announceExit(reason)
 	}
 }
 
@@ -933,6 +938,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	// enter the ColdRestore branch — session-revive-uuid-loss AC3. Written
 	// once, under lock, at this function's existing final buildSnapshot call.
 	var reviveOutcome domain.ReviveOutcome
+	var relaunchedAt time.Time // set when a previously run instance gets a new process
 
 	i.pm().ResetExitOnce()
 	i.pm().SetOnExitCallback(instanceOnExitCallback(i))
@@ -977,6 +983,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			i.Display().StartVNCDisplay(context.Background())
 			i.Display().AllocateCDPPort()
 			i.applyLaunchEnv()
+			relaunchedAt = time.Now()
 			if err := i.pm().Start(startPath); err != nil {
 				setupErr = fmt.Errorf("cold restore Start failed for '%s': %w", i.Title, err)
 				return setupErr
@@ -1126,6 +1133,9 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 	// the lifecycle event fires.
 	record.CommitReviveOutcome(&i.rec, reviveOutcome)
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
+	if !relaunchedAt.IsZero() {
+		i.fireRelaunched(relaunchedAt)
+	}
 
 	i.Display().StartVNCServer(context.Background())
 	i.Display().StartCDP(context.Background())
@@ -1884,9 +1894,11 @@ func (i *Instance) Restart(preserveOutput bool, backendOverride domain.ProcessMa
 	}
 
 	// Start the new session
+	relaunchedAt := time.Now()
 	if err := i.pm().Start(worktreePath); err != nil {
 		return fmt.Errorf("failed to start new session: %w", err)
 	}
+	i.fireRelaunched(relaunchedAt)
 
 	// If output was preserved and we have saved output, write it back
 	if preserveOutput && savedOutput != "" {

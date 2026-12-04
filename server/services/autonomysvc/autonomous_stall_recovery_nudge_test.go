@@ -233,6 +233,12 @@ func TestStallRecovery_NudgeNotChosen(t *testing.T) {
 			assert.Zero(t, f.nudger.callCount(), "no pane write when the nudge is not chosen")
 			f.requireRespawn(t)
 			assert.Contains(t, f.rowContext(t), tc.wantOutcom)
+			ended, err := f.storage.GetItemSessionBySessionUUID(t.Context(), f.inst.UUID)
+			require.NoError(t, err)
+			assert.Equal(t, domain.EndReasonForStop(tc.reason, domain.StopSnapshot{}), ended.EndReason)
+			if tc.reason == domain.StopReasonMaxTurns {
+				assert.Equal(t, domain.EndReasonTurnCap, ended.EndReason)
+			}
 		})
 	}
 }

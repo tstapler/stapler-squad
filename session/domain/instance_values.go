@@ -38,6 +38,21 @@ type LifecycleListener interface {
 	OnLifecycleEvent(event LifecycleEvent, reason string)
 }
 
+// RelaunchListener is a LifecycleListener that also hears when Start or Restart
+// launched a new process for an instance that had run before. at precedes any
+// exit of that new process.
+type RelaunchListener interface {
+	LifecycleListener
+	OnRelaunch(at time.Time)
+}
+
+// HibernateListener is a LifecycleListener that also hears when hibernation has
+// released an instance's process, which is not an exit.
+type HibernateListener interface {
+	LifecycleListener
+	OnHibernated()
+}
+
 // reasonForReviveOutcome returns the fireLifecycleEvent(EventStarted, ...)
 // reason for outcome — non-empty only for ReviveOutcomeFreshLostHistory, so
 // the notification listener in server/services/session_service.go can filter
