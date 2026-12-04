@@ -20,12 +20,13 @@ import (
 // branch. Fast-forwards, resets, pulls and merges only move it onto existing work.
 var authoringReflogActions = []string{"commit:", "commit (amend):", "commit (initial):", "cherry-pick:", "revert:", "am:"} //nolint:gochecknoglobals read-only table
 
-// CountAuthoredCommits counts the commits in baseSHA..headSHA that branch itself
-// produced: those not yet on defaultBranch (local or origin), plus those the
-// branch's reflog shows were created on it. A plain base..head count is wrong after
-// `git merge main` fast-forwards the branch, which pulls in only other people's
-// commits. A rebased commit that has already landed is not recognised, and the
-// range is capped like ListShippedCommits; both under-count, never over-count.
+// CountAuthoredCommits counts the commits in baseSHA..headSHA that are not yet on
+// defaultBranch (local or origin), plus those branch's reflog shows were created
+// on it. A plain base..head count is wrong after `git merge main` fast-forwards
+// the branch, which pulls in only other people's commits. Unmerged commits taken
+// from another branch are counted until they land. Once landed, only reflog
+// entries count, so rebased or go-git-made commits (no reflog) are missed, as are
+// commits beyond ListShippedCommits' cap.
 func CountAuthoredCommits(ctx context.Context, repoPath, branch, defaultBranch, baseSHA, headSHA string) (int, error) {
 	commits, _, err := ListShippedCommits(ctx, repoPath, baseSHA, headSHA)
 	if err != nil {

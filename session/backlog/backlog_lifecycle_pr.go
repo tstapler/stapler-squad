@@ -426,15 +426,20 @@ func (l *BacklogLifecycleListener) mostRecentWorkCommitShippedToMain(ctx context
 	//
 	// A tip that moved off the base proves nothing either: `git merge main`
 	// fast-forwards an untouched branch onto main's tip. So the session must
-	// also have authored a commit (CommitCountSinceSpawn).
+	// also have authored a commit leading to it (authoredWorkAt, below).
 	defaultBranch := git.ResolveDefaultBranchName(repoPath)
-	if wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID); wtErr == nil &&
-		wt.BranchName != defaultBranch && (sha == wt.BaseCommitSHA || lastWork.CommitCountSinceSpawn == 0) {
-		return sha, false // no commits of its own on this branch — nothing to have shipped
+	wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID)
+	onBranch := wtErr == nil && wt.BranchName != defaultBranch
+	if onBranch && sha == wt.BaseCommitSHA {
+		return sha, false // no new commits yet on this branch — nothing to have shipped
 	}
 	onMain, mainErr := git.IsCommitOnMain(repoPath, defaultBranch, sha)
 	if mainErr != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] mostRecentWorkCommitShippedToMain IsCommitOnMain item=%s sha=%s: %v", itemID, sha, mainErr)
+		return sha, false
+	}
+	// After IsCommitOnMain, whose fetch brings origin's default branch up to date.
+	if onMain && onBranch && !l.authoredWorkAt(ctx, repoPath, lastWork, sha) {
 		return sha, false
 	}
 	return sha, onMain
@@ -2509,15 +2514,6 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	if lastCommitSha == "" || lastCommitSha == lastWork.BaseCommitSha {
 		return false
 	}
-	// The tip differing from the base does not show the session authored it: a
-	// `git merge main` fast-forward moves an untouched branch onto main's own
-	// commit, and BaseCommitSha is "" on legacy and never-seeded rows (BUG-065,
-	// which closed PR #307 against its own spawn-time base). CommitCountSinceSpawn
-	// (refreshWorkSessionGitActivity) counts only commits the session produced.
-	if lastWork.CommitCountSinceSpawn == 0 {
-		return false
-	}
-
 	// Deliberately still the literal "main" (not ResolveDefaultBranchName): this
 	// closes a live PR as superseded, and on a master-default repo the resolved
 	// branch would newly activate that destructive path. Revisit with its own soak.
@@ -2528,6 +2524,13 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		return false
 	}
 	if !onMain {
+		return false
+	}
+	// The tip differing from the base does not show the session authored it: a
+	// `git merge main` fast-forward moves an untouched branch onto main's own
+	// commit, and BaseCommitSha is "" on legacy and never-seeded rows (BUG-065,
+	// which closed PR #307 against its own spawn-time base).
+	if !l.authoredWorkAt(ctx, item.RepoPath, lastWork, lastCommitSha) {
 		return false
 	}
 

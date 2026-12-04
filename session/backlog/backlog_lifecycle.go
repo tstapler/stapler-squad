@@ -1510,8 +1510,8 @@ func (l *BacklogLifecycleListener) resolveBouncingAndCapExhausted(ctx context.Co
 // Best-effort throughout: an unresolvable HEAD leaves the stored value alone
 // rather than clearing it, because the last known real tip is still the most
 // accurate answer available once a merged branch has been deleted. Writes are
-// skipped entirely when the tip has not moved, so an idle session costs one
-// HEAD read per tick and no DB write or change event.
+// skipped when the tip has not moved (one HEAD read per tick), and when it
+// moved without any commit of the session's own (re-counted every tick).
 func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Context) {
 	items, err := l.storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{
 		Statuses: []string{
@@ -1568,6 +1568,7 @@ func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Con
 			switch {
 			case countErr != nil:
 				log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity CountAuthoredCommits failed", "item", item.ID, "error", countErr)
+				continue // writing the tip now would stop the next tick from retrying
 			case authored == 0:
 				continue // the tip only moved onto other people's commits (e.g. `git merge main` fast-forward)
 			default:
@@ -1591,6 +1592,25 @@ func (l *BacklogLifecycleListener) countAuthoredCommits(ctx context.Context, rep
 		return 0, err
 	}
 	return git.CountAuthoredCommits(ctx, repoPath, wt.BranchName, git.ResolveDefaultBranchName(repoPath), work.BaseCommitSha, head)
+}
+
+// authoredWorkAt reports whether work's session produced a commit leading to
+// sha. The stored count alone can be stale (rows counted as plain base..head, a
+// later `git reset`, another branch's commits that have since landed), so it is
+// re-checked against the branch whenever the base is known. Errors read as no.
+func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) bool {
+	if work.CommitCountSinceSpawn == 0 {
+		return false
+	}
+	if work.BaseCommitSha == "" {
+		return true
+	}
+	n, err := l.countAuthoredCommits(ctx, repoPath, work, sha)
+	if err != nil {
+		log.Warn("[BacklogLifecycle] authoredWorkAt count failed", "session", work.SessionUUID, "sha", sha, "error", err)
+		return false
+	}
+	return n > 0
 }
 
 // planApprovalStaleness is how long a queued item may sit blocked by

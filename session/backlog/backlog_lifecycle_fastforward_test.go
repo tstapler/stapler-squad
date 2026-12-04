@@ -257,3 +257,60 @@ func TestReconcilePRPending_should_NotCloseAsSuperseded_When_BranchFastForwarded
 	require.NoError(t, err)
 	assert.Equal(t, string(domain.BacklogStatusPRPending), fetched.Status)
 }
+
+// The stored count cannot be trusted alone: each of these leaves it above zero
+// while main's tip holds nothing the branch itself produced.
+func TestMostRecentWorkCommitShippedToMain_should_ReturnFalse_When_StoredCountIsStale(t *testing.T) {
+	t.Parallel()
+	for name, arrange := range map[string]func(t *testing.T, storage *session.Storage, repoPath, baseSHA string) string{
+		"row inflated by the old base..head count": func(t *testing.T, storage *session.Storage, repoPath, baseSHA string) string {
+			runGitTestCmd(t, repoPath, "branch", ffBranch)
+			tip := commitFile(t, repoPath, "other.txt", "someone else's commit")
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "merge", "main")
+			itemID, workIS := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+			require.NoError(t, storage.UpdateItemSessionGitActivity(context.Background(), workIS.ID, tip, "", time.Now(), 1))
+			return itemID
+		},
+		"own commit discarded by reset onto main": func(t *testing.T, storage *session.Storage, repoPath, baseSHA string) string {
+			runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+			commitFile(t, repoPath, "attempt.txt", "abandoned attempt")
+			itemID, _ := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+			NewBacklogLifecycleListener(storage).refreshWorkSessionGitActivity(context.Background())
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			commitFile(t, repoPath, "other.txt", "someone else's commit")
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "reset", "--hard", "main")
+			return itemID
+		},
+		"fast-forward onto a sibling branch that later lands": func(t *testing.T, storage *session.Storage, repoPath, baseSHA string) string {
+			runGitTestCmd(t, repoPath, "branch", ffBranch)
+			runGitTestCmd(t, repoPath, "checkout", "-b", "sibling")
+			commitFile(t, repoPath, "sibling.txt", "another branch's commit")
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "merge", "sibling")
+			itemID, _ := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+			NewBacklogLifecycleListener(storage).refreshWorkSessionGitActivity(context.Background())
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			runGitTestCmd(t, repoPath, "merge", "--no-ff", "sibling")
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			return itemID
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			repoPath, baseSHA := setupBounceMainRepo(t)
+			itemID := arrange(t, storage, repoPath, baseSHA)
+			listener := NewBacklogLifecycleListener(storage)
+			listener.refreshWorkSessionGitActivity(ctx)
+			require.Positive(t, lastWorkSummary(t, storage, itemID).CommitCountSinceSpawn, "scenario must leave a stale count")
+
+			_, shipped := listener.mostRecentWorkCommitShippedToMain(ctx, itemID, repoPath)
+
+			assert.False(t, shipped)
+		})
+	}
+}
