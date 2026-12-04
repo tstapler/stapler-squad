@@ -1,4 +1,5 @@
 load("@rules_foreign_cc//foreign_cc:defs.bzl", "configure_make")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # Task 0.7a: tmux 3.8 from the release tarball (ships `configure`), libevent and ncurses from BCR.
@@ -32,6 +33,13 @@ configure_make(
         "@platforms//os:macos": ["@jemalloc"],
         "//conditions:default": [],
     }),
+)
+
+# jemalloc lists its symbols with the C++ toolchain's nm, which the macOS toolchain leaves empty (see .bazelrc).
+sh_binary(
+    name = "macos_nm",
+    srcs = ["macos_nm.sh"],
+    visibility = ["//visibility:public"],
 )
 
 filegroup(

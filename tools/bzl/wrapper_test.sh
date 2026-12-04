@@ -73,6 +73,8 @@ PROBE
   env -u CI -u GITHUB_ACTIONS T="$T" BAZEL_REAL="$T/probe-bazel" BAZEL_WRAPPER_LOCK_DIR="$T/locks" "$wrapper" version >/dev/null 2>&1
   if [ "$(sed -n 1p "$T/probe.out" 2>/dev/null)" = 500 ]; then ok "oom_score_adj=500 inside the scope"; else bad "oom_score_adj: $(sed -n 1p "$T/probe.out" 2>/dev/null)"; fi
   if [ "$(sed -n 2p "$T/probe.out" 2>/dev/null)" = "MemoryMax=15032385536" ]; then ok "scope MemoryMax=14G (15032385536)"; else bad "MemoryMax: $(sed -n 2p "$T/probe.out" 2>/dev/null)"; fi
+elif [ "$(uname -s)" != Linux ]; then
+  echo "skip - systemd scope properties: no systemd on $(uname -s)"
 else
   bad "no systemd user manager: scope properties could not be evaluated (counts as failure, not pass)"
 fi
@@ -102,7 +104,7 @@ wrun() {
   while [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
   mkdir -p "$T/locks-$sfx"
-  env T="$T" BAZEL_REAL="$T/scripted-bazel" BAZEL_WRAPPER_LOCK_DIR="$T/locks-$sfx" BAZEL_WRAPPER_NO_SYSTEMD=1 \
+  ${EXEC:-} env T="$T" BAZEL_REAL="$T/scripted-bazel" BAZEL_WRAPPER_LOCK_DIR="$T/locks-$sfx" BAZEL_WRAPPER_NO_SYSTEMD=1 \
     BAZEL_WRAPPER_NO_STALE_NOTE=1 BAZEL_LOG_DIR="$T/logs-$sfx" BAZEL_SLOT_HISTORY="$T/hist-$sfx" \
     BAZEL_WRAPPER_OUTPUT_BASE="${OB:-$T/ob}" ${envs[@]+"${envs[@]}"} "$wrapper" "$@"
 }
@@ -150,7 +152,8 @@ wait "$holder"
 for lockmode in flock mkdir; do
   for sig in KILL TERM; do
     extra_env=(); [ "$lockmode" = mkdir ] && extra_env=(BAZEL_WRAPPER_NO_FLOCK=1)
-    wrun "k$lockmode$sig" BAZEL_WRAPPER_SLOTS=1 FAKE_MODE=sleep FAKE_SLEEP=20 ${extra_env[@]+"${extra_env[@]}"} -- version >/dev/null 2>&1 &
+    # EXEC: $! must be the wrapper itself; macOS bash 3.2 would otherwise leave a subshell in between.
+    EXEC=exec wrun "k$lockmode$sig" BAZEL_WRAPPER_SLOTS=1 FAKE_MODE=sleep FAKE_SLEEP=20 ${extra_env[@]+"${extra_env[@]}"} -- version >/dev/null 2>&1 &
     wp=$!
     sleep 1
     kill -"$sig" "$wp" 2>/dev/null
@@ -162,10 +165,11 @@ for lockmode in flock mkdir; do
   done
 done
 
-# heartbeats: ticks shrink so 130 "seconds" take ~14 s; 30/60/120 give exactly 3, never more than 10
-wrun h1 BAZEL_WRAPPER_TICK=0.1 FAKE_MODE=sleep FAKE_SLEEP=14 -- build //x > "$T/hb1.out" 2>&1 &
+# heartbeats: shrunken ticks; 30/60/120 give exactly 3 (240 stays out of reach), never more than 10.
+# 20 s leaves room for slow `sleep` forks (macOS runners).
+wrun h1 BAZEL_WRAPPER_TICK=0.1 FAKE_MODE=sleep FAKE_SLEEP=20 -- build //x > "$T/hb1.out" 2>&1 &
 p1=$!
-wrun h2 BAZEL_WRAPPER_TICK=0.01 FAKE_MODE=sleep FAKE_SLEEP=14 -- build //x > "$T/hb2.out" 2>&1 &
+wrun h2 BAZEL_WRAPPER_TICK=0.01 FAKE_MODE=sleep FAKE_SLEEP=20 -- build //x > "$T/hb2.out" 2>&1 &
 p2=$!
 wait "$p1"; wait "$p2"
 c1=$(grep -c 'bazel: still running' "$T/hb1.out"); c2=$(grep -c 'bazel: still running' "$T/hb2.out")
