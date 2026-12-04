@@ -18,6 +18,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
+	"github.com/tstapler/stapler-squad/session/repopath"
 )
 
 // stuckReportPRChecker is the subset of *git.GitWorktree's GitHub behavior
@@ -27,6 +28,7 @@ type StuckReportPRChecker interface {
 	GetPRStatus(ctx context.Context, prNumber int) (*git.PRStatus, error)
 	GetPRDiffFiles(ctx context.Context, prNumber int) ([]string, error)
 	GetCheckRunLog(ctx context.Context, ref git.CheckRunRef) (string, error)
+	SetGHRepo(repo string)
 }
 
 var (
@@ -193,6 +195,10 @@ func (h *backlogHandlers) writeCICrossCheck(ctx context.Context, sb *strings.Bui
 		sb.WriteString("  (unavailable: no worktree for this repo path)\n\n")
 		return
 	}
+	// The PR may live in another repo than this workspace's checkout.
+	if ref, ok := repopath.PRURLRepo(item.PrURL); ok {
+		checker.SetGHRepo(ref.GHArg())
+	}
 	status, err := checker.GetPRStatus(ctx, item.PrNumber)
 	if err != nil {
 		fmt.Fprintf(sb, "  (gh pr view failed: %v)\n\n", err)
@@ -216,12 +222,22 @@ func (h *backlogHandlers) writeCICrossCheck(ctx context.Context, sb *strings.Bui
 		if m == nil {
 			continue
 		}
-		writeFailingTestClasses(ctx, sb, checker, git.CheckRunRef{RunID: m[1], JobID: m[2]}, diffFiles)
+		writeFailingTestClasses(ctx, sb, checker, git.CheckRunRef{RunID: m[1], JobID: m[2]}, diffFiles, rerunAdvice(item))
 	}
 	sb.WriteString("\n")
 }
 
-func writeFailingTestClasses(ctx context.Context, sb *strings.Builder, checker StuckReportPRChecker, ref git.CheckRunRef, diffFiles []string) {
+// rerunSuggestion is the arguments and location of the suggested `gh run rerun`.
+type rerunSuggestion struct{ flags, where string }
+
+func rerunAdvice(item *backlogdto.BacklogItemData) rerunSuggestion {
+	if repo, cross := repopath.CrossRepoPR(item.PrURL, item.RepoPath); cross {
+		return rerunSuggestion{flags: "--failed --repo " + repo.GHArg(), where: "against the PR's repo"}
+	}
+	return rerunSuggestion{flags: "--failed", where: "from the item's repo"}
+}
+
+func writeFailingTestClasses(ctx context.Context, sb *strings.Builder, checker StuckReportPRChecker, ref git.CheckRunRef, diffFiles []string, rerun rerunSuggestion) {
 	logText, err := checker.GetCheckRunLog(ctx, ref)
 	if err != nil {
 		fmt.Fprintf(sb, "    (log fetch failed: %v)\n", err)
@@ -240,7 +256,7 @@ func writeFailingTestClasses(ctx context.Context, sb *strings.Builder, checker S
 		}
 		fmt.Fprintf(sb, "    %s: %s\n", testClass, verdict)
 		if !inDiff {
-			fmt.Fprintf(sb, "    suggestion: `gh run rerun %s --failed` from the item's repo before spawning another fix session\n", ref.RunID)
+			fmt.Fprintf(sb, "    suggestion: `gh run rerun %s %s` %s before spawning another fix session\n", ref.RunID, rerun.flags, rerun.where)
 		}
 	}
 }

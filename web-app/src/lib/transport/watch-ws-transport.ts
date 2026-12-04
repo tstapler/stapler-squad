@@ -22,7 +22,20 @@ import {
 } from "@connectrpc/connect/protocol-connect";
 import { recordReaderQueueDepth } from "@/lib/perf/perfDebug";
 import { recordWsLifecycle } from "@/lib/telemetry/rpcTiming";
+import { registerSocketCloser } from "./socketRegistry";
 import { watchSocketBudget } from "./ws-budget";
+
+// Live watch sockets, so logout can close them; one closer for the whole module, not one per transport.
+const liveWatchSockets = new Set<WebSocket>();
+registerSocketCloser(() => {
+  for (const ws of [...liveWatchSockets]) ws.close();
+});
+
+/** Tracks `ws` until it closes. */
+export function trackWatchSocket(ws: WebSocket): void {
+  liveWatchSockets.add(ws);
+  ws.addEventListener("close", () => liveWatchSockets.delete(ws));
+}
 
 function encodeEnvelope(flags: number, data: Uint8Array): Uint8Array {
   const buf = new Uint8Array(5 + data.length);
@@ -151,6 +164,7 @@ export function createWatchTransport(opt: ConnectTransportOptions): Transport {
           const ws = new WebSocket(wsUrl);
           ws.binaryType = "arraybuffer";
           ws.addEventListener("close", release);
+          trackWatchSocket(ws);
 
           // Until fromWebSocket takes over, an abort or any failure must close the
           // socket itself, or it leaks (e.g. unmount while still CONNECTING).

@@ -99,6 +99,8 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	data.GitHubOwner = sess.GithubOwner
 	data.GitHubRepo = sess.GithubRepo
 	data.GitHubHost = sess.GithubHost
+	data.GitHubSourceRef = sess.GithubSourceRef
+	data.ClonedRepoPath = sess.ClonedRepoPath
 
 	// Set session type
 	if sess.SessionType != "" {

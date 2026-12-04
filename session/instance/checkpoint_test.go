@@ -130,7 +130,7 @@ func TestCreateCheckpoint_StartedInstance_AllFieldsPopulated(t *testing.T) {
 	inst := NewWithData(fields.Data{Title: "test-session"})
 	inst.started().Store(true)
 	// Set conversation UUID so it gets captured.
-	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "conv-uuid-123"}
+	*inst.claudeSessionRef() = &domain.ClaudeSessionData{ConversationUUID: "conv-uuid-123"}
 
 	before := time.Now()
 	cp, err := inst.CreateCheckpoint("before-refactor", 42)
@@ -256,7 +256,7 @@ func TestCreateCheckpoint_TitleEscapingConfigDir_RejectsContainment(t *testing.T
 	const maliciousTitle = "../ssq-checkpoint-escape-poc"
 	inst := NewWithData(fields.Data{Title: maliciousTitle, Program: "claude", Path: workspace})
 	inst.started().Store(true)
-	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: convUUID}
+	*inst.claudeSessionRef() = &domain.ClaudeSessionData{ConversationUUID: convUUID}
 
 	cp, err := inst.CreateCheckpoint("escape-attempt", 0)
 	require.NoError(t, err, "containment rejection is swallowed, not propagated as an error")

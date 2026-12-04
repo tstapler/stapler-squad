@@ -797,12 +797,14 @@ func TestCreatePullRequest_should_CallRecordPRCreatedOutOfBand_When_BacklogListe
 	wt := newFakePRWorktree(t, "sess-backlog-linked", "feature/backlog-linked", mock)
 	inst := instance.NewWithData(fields.Data{Title: "Backlog-linked session", UUID: uuid.New().String()})
 	inst.SetGitWorktree(wt)
+	svctest.RunGit(t, wt.GetRepoPath(), "remote", "add", "origin", "https://github.com/tstapler/stapler-squad.git")
 
 	backlogStorage := svctest.CreateTestStorage(t)
 	ctx := context.Background()
 	item, err := backlogStorage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
-		Title:  "Backlog item behind this session",
-		Status: string(domain.BacklogStatusReview),
+		Title:    "Backlog item behind this session",
+		Status:   string(domain.BacklogStatusReview),
+		RepoPath: wt.GetRepoPath(),
 	})
 	require.NoError(t, err)
 	_, err = backlogStorage.CreateItemSession(ctx, backlogdto.ItemSessionData{

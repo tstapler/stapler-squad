@@ -289,7 +289,7 @@ func TestDetachPinApply_ShouldUpdateSetAndFlags(t *testing.T) {
 	if !inst.PinPR(r11, true) || inst.Snapshot().GitHub.GitHubPRNumber != 11 {
 		t.Errorf("pin did not make #11 active: %d", inst.Snapshot().GitHub.GitHubPRNumber)
 	}
-	if !inst.ApplyPRUpdate(r12, instance.PRStatusUpdate{State: "merged", Terminal: true}) {
+	if !inst.ApplyPRUpdate(r12, domain.PRStatusUpdate{State: "merged", Terminal: true}) {
 		t.Fatal("ApplyPRUpdate did not find #12")
 	}
 	if inst.MarkPRTerminal(r12, domain.PRStateOpen) {

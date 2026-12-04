@@ -15,7 +15,7 @@ import (
 
 // TestInstance_SetHistoryInfo_FiresCallback_When_UUIDChanges guards the fix
 // making SetHistoryInfo (the HistoryLinker's setter) fire the same
-// claudeSessionIDSavedCallback SetClaudeConversationUUID uses. Without it, a
+// saved callback SetClaudeConversationUUID uses. Without it, a
 // HistoryLinker-detected conversation UUID only reached durable storage on
 // the next incidental full SaveInstances sweep — a tmux pane killed before
 // that sweep ran would resume with no conversation UUID to pass to --resume.

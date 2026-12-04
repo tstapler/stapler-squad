@@ -164,6 +164,12 @@ func (Session) Fields() []ent.Field {
 		field.String("github_host").
 			Optional().
 			Comment("GitHub Enterprise host owning github_owner/github_repo, or empty for github.com."),
+		field.String("github_source_ref").
+			Optional().
+			Comment("GitHub URL or shorthand the session was created from, without query or credentials."),
+		field.String("cloned_repo_path").
+			Optional().
+			Comment("Local clone of github_source_ref; empty while that URL has never resolved, so a creation retry resolves it again."),
 		field.String("session_artifacts").
 			Optional().
 			Default("").

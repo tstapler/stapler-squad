@@ -39,6 +39,9 @@ type SessionHealthChecker struct {
 
 	// stopSourceFor builds the pane reader for a snapshot; nil means the live instance (tests inject fakes).
 	stopSourceFor func(*instance.Instance) stopSource
+
+	// beforeStart, when set, runs between the last state check and a recovery's pane start (tests only).
+	beforeStart func()
 }
 
 // DeadPaneRecorder is told, before a dead pane is respawned, what its snapshot held.
@@ -259,7 +262,10 @@ func healthCheckSkipReason(instance *instance.Instance) (string, bool) {
 	if snap.ArchivedAt != nil {
 		return "Skipped (session is archived)", true
 	}
-	status := snap.Status
+	return suspendedSkipReason(snap.Status)
+}
+
+func suspendedSkipReason(status domain.Status) (string, bool) {
 	if !status.IsSuspended() {
 		return "", false
 	}
@@ -277,6 +283,100 @@ func healthCheckSkipReason(instance *instance.Instance) (string, bool) {
 	default:
 		return "Skipped (session is suspended)", true
 	}
+}
+
+// errStateUnconfirmed marks a recovery abandoned because the stored record could not be read.
+var errStateUnconfirmed = errors.New("current session state unconfirmed")
+
+// retirement is why a recovery must not leave a pane running. unreadable is set when the
+// stored record could not be read, so nothing is known either way.
+type retirement struct {
+	reason     string
+	deleted    bool
+	unreadable error
+}
+
+// storedRecord finds inst's row. A row with no UUID gets a random one on every load, so on a
+// miss the title is tried, and accepted only for such a row.
+func (h *SessionHealthChecker) storedRecord(inst *instance.Instance) (*domain.InstanceData, error) {
+	record, err := h.storage.FindInstanceDataByID(inst.UUID)
+	if !errors.Is(err, domain.ErrInstanceDataNotFound) {
+		return record, err
+	}
+	record, err = h.storage.FindInstanceDataByID(inst.Title)
+	if err == nil && record.UUID != "" {
+		return nil, domain.ErrInstanceDataNotFound
+	}
+	return record, err
+}
+
+// titleMayBeReused reports whether another record may now hold title, and so its tmux name.
+func (h *SessionHealthChecker) titleMayBeReused(title string) bool {
+	_, err := h.storage.FindInstanceDataByID(title)
+	return !errors.Is(err, domain.ErrInstanceDataNotFound)
+}
+
+// retiredSinceLoad re-reads the stored record: the copy under recovery was loaded at the start
+// of the tick and cannot show what the user has done since. After this recovery's own kill
+// (ownKill), plain Stopped is ignored because the running instance records that kill as an exit.
+func (h *SessionHealthChecker) retiredSinceLoad(inst *instance.Instance, ownKill bool) (retirement, bool) {
+	if h.storage == nil {
+		return retirement{}, false // unit tests without persistence
+	}
+	record, err := h.storedRecord(inst)
+	switch {
+	case errors.Is(err, domain.ErrInstanceDataNotFound):
+		return retirement{reason: "Skipped (session was deleted)", deleted: true}, true
+	case err != nil:
+		return retirement{unreadable: fmt.Errorf("%w: %w", errStateUnconfirmed, err)}, true
+	case record.ArchivedAt != nil:
+		return retirement{reason: "Skipped (session is archived)"}, true
+	case ownKill && record.Status == domain.Stopped:
+		return retirement{}, false
+	}
+	reason, skip := suspendedSkipReason(record.Status)
+	return retirement{reason: reason}, skip
+}
+
+// startUnlessRetired starts a pane for inst, a throwaway copy, only while the stored record
+// still wants one, and closes it again if the record was retired during the start. It never
+// writes the record. A non-empty retired is why the recovery stood down.
+func (h *SessionHealthChecker) startUnlessRetired(inst *instance.Instance, ownKill bool) (retired string, err error) {
+	if r, ok := h.retiredSinceLoad(inst, ownKill); ok {
+		return r.reason, r.unreadable
+	}
+	if h.beforeStart != nil {
+		h.beforeStart()
+	}
+	if err := inst.Start(false); err != nil {
+		return "", err
+	}
+	r, ok := h.retiredSinceLoad(inst, ownKill)
+	if !ok {
+		return "", nil
+	}
+	if r.unreadable != nil {
+		log.Warn("health check: keeping recovered pane, state unconfirmed", "session", inst.Title, "err", r.unreadable)
+		return "", nil
+	}
+	inst.Display().StopVNC()
+	inst.Display().StopCDP()
+	// Panes are closed by tmux name, which a session re-created under this title shares.
+	if r.deleted && h.titleMayBeReused(inst.Title) {
+		log.Warn("health check: session deleted and its title reused, leaving the pane", "session", inst.Title)
+		return r.reason, nil
+	}
+	if err := inst.KillSession(); err != nil {
+		return "", fmt.Errorf("close the pane of a session retired mid-recovery (%s): %w", r.reason, err)
+	}
+	return r.reason, nil
+}
+
+// markRetired records that recovery stood down which, like the top-of-tick skip, is not a failure.
+func markRetired(result *HealthCheckResult, reason string) {
+	result.IsHealthy = true
+	result.RecoveryAttempted = false
+	result.Actions = append(result.Actions, reason)
 }
 
 // checkSingleSession performs a health check on a single session. paneStatus
@@ -377,8 +477,13 @@ func (h *SessionHealthChecker) recoverMissingSession(instance *instance.Instance
 	}
 
 	result.RecoveryAttempted = true
-	if err := instance.Start(false); err != nil {
+	retired, err := h.startUnlessRetired(instance, false)
+	if err != nil {
 		recordStartFailure(instance, err, "Failed to recreate tmux session", result)
+		return
+	}
+	if retired != "" {
+		markRetired(result, retired)
 		return
 	}
 
@@ -473,15 +578,19 @@ func (h *SessionHealthChecker) handleDeadPane(instance *instance.Instance, exitC
 	// window. See restartGracePeriod's doc comment.
 	sessionPredatesRestart := instance.CreatedAt.Before(h.startedAt)
 	if sessionPredatesRestart && time.Since(h.startedAt) < restartGracePeriod {
-		if err := respawnDeadPane(instance); err != nil {
+		retired, err := h.respawnDeadPane(instance)
+		switch {
+		case err != nil:
 			recordStartFailure(instance, err, "Failed to respawn dead pane", result)
-			return
+		case retired != "":
+			markRetired(result, retired)
+		default:
+			markRespawned(instance, result, "Respawned dead pane by recreating tmux session (startup grace window)")
 		}
-		markRespawned(instance, result, "Respawned dead pane by recreating tmux session (startup grace window)")
 		return
 	}
 
-	handleCrashedPane(instance, exitCode, exitSignal, result)
+	h.handleCrashedPane(instance, exitCode, exitSignal, result)
 }
 
 // logDeadPaneSnapshot records what the pane held before it is torn down and
@@ -527,7 +636,7 @@ func observeDeadPane(title string, src stopSource, exitCode int, exitSignal stri
 // genuine crash loop trips it, so this can't spin forever forking tmux subprocesses.
 // Only give up and surface a user-visible Crashed banner once the respawn
 // attempt itself fails.
-func handleCrashedPane(instance *instance.Instance, exitCode int, exitSignal string, result *HealthCheckResult) {
+func (h *SessionHealthChecker) handleCrashedPane(instance *instance.Instance, exitCode int, exitSignal string, result *HealthCheckResult) {
 	exitReason := fmt.Sprintf("exit code %d", exitCode)
 	if exitSignal != "" {
 		exitReason = fmt.Sprintf("signal %s (exit code %d)", exitSignal, exitCode)
@@ -536,7 +645,13 @@ func handleCrashedPane(instance *instance.Instance, exitCode int, exitSignal str
 		exitReason = fmt.Sprintf("%s: %s", exitReason, snippet)
 	}
 
-	if err := respawnDeadPane(instance); err != nil {
+	retired, err := h.respawnDeadPane(instance)
+	if errors.Is(err, errStateUnconfirmed) {
+		// Not a failed respawn: MarkCrashed would kill the pane of a session nothing is known about.
+		recordStartFailure(instance, err, "Failed to respawn dead pane", result)
+		return
+	}
+	if err != nil {
 		exitReason = fmt.Sprintf("%s (auto-recovery failed: %v)", exitReason, err)
 		if markErr := instance.MarkCrashed(exitReason); markErr != nil {
 			result.Issues = append(result.Issues, fmt.Sprintf("failed to mark session crashed: %v", markErr))
@@ -547,6 +662,10 @@ func handleCrashedPane(instance *instance.Instance, exitCode int, exitSignal str
 		return
 	}
 
+	if retired != "" {
+		markRetired(result, retired)
+		return
+	}
 	markRespawned(instance, result, fmt.Sprintf("Pane crashed (%s); automatically respawned", exitReason))
 }
 
@@ -569,12 +688,16 @@ func markRespawned(instance *instance.Instance, result *HealthCheckResult, actio
 // (even dead-paned) tmux session as "already running" and just reattaches via
 // RestoreWithWorkDir, which does NOT relaunch the wrapped program. Killing it
 // first forces Start(false) down the cold-restore path that actually
-// relaunches it (with --resume when a conversation UUID is known).
-func respawnDeadPane(instance *instance.Instance) error {
+// relaunches it (with --resume when a conversation UUID is known). A session retired
+// before the kill is left untouched; see startUnlessRetired for retired.
+func (h *SessionHealthChecker) respawnDeadPane(instance *instance.Instance) (retired string, err error) {
+	if r, ok := h.retiredSinceLoad(instance, false); ok {
+		return r.reason, r.unreadable
+	}
 	if err := instance.KillSession(); err != nil {
 		log.Warn("failed to kill stale dead-pane session before respawn", "session", instance.Title, "err", err)
 	}
-	return instance.Start(false)
+	return h.startUnlessRetired(instance, true)
 }
 
 // checkWorktreeHealth flags a session whose git worktree directory has been
