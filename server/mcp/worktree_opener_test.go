@@ -130,6 +130,7 @@ func TestNewCore_should_UseInjectedWorktreeOpener_ForStuckReportCICheck(t *testi
 
 	assert.Contains(t, text, "No failing checks right now.", "the fake's PR status must drive the cross-check")
 	assert.Equal(t, [5]string{"/repo", "/repo", "", "", ""}, fake.opened)
+	assert.Equal(t, "o/r", fake.GHRepo, "the report must query the PR's repo")
 }
 
 func TestNewCore_should_ReportCICheckUnavailable_When_OpenerAbsent(t *testing.T) {

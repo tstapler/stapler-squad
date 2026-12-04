@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/tstapler/stapler-squad/config"
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
@@ -20,7 +21,7 @@ import (
 // TriggerPRFixForEvent method) — defined here, the consumer, per
 // the `interface-pollution-checklist` skill.
 type PRFixEventRouter interface {
-	TriggerPRFixForEvent(ctx context.Context, repoFullName string, prNumber int) (matched bool, err error)
+	TriggerPRFixForEvent(ctx context.Context, repo github.RepoRef, prNumber int) (matched bool, err error)
 }
 
 // GitHubPollerInvalidator invalidates the shared GitHub PR poller cache (and,

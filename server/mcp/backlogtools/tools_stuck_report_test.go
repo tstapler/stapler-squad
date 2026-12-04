@@ -2,9 +2,12 @@ package backlogtools
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	gogit "github.com/go-git/go-git/v5"
+	gogitconfig "github.com/go-git/go-git/v5/config"
 	"github.com/google/uuid"
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
@@ -176,7 +179,39 @@ func TestGetBacklogStuckReport_CICrossCheck_FlagsOutOfDiffFailureAndSuggestsReru
 	text := mcptest.ToolResultText(t, result)
 	require.Contains(t, text, "## Live CI cross-check against this PR's own diff")
 	require.Contains(t, text, "OutlinerRegressionTest: NOT in this PR's diff — likely pre-existing/flaky")
-	require.Contains(t, text, "suggestion: `gh run rerun 38730353308 --failed`")
+	require.Contains(t, text, "suggestion: `gh run rerun 38730353308 --failed --repo tstapler/stelekit` against the PR's repo")
+}
+
+func TestRerunAdvice_NamesTheRepoOnlyForAnotherRepo(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	repo, err := gogit.PlainInit(dir, false)
+	require.NoError(t, err)
+	_, err = repo.CreateRemote(&gogitconfig.RemoteConfig{Name: "origin", URLs: []string{"https://github.com/o/r.git"}})
+	require.NoError(t, err)
+
+	for url, want := range map[string]string{
+		"https://github.com/o/r/pull/1":     "--failed",
+		"https://github.com/o/other/pull/1": "--failed --repo o/other",
+	} {
+		assert.Equal(t, want, rerunAdvice(&backlogdto.BacklogItemData{RepoPath: dir, PrURL: url}).flags, url)
+	}
+}
+
+func TestWriteCICrossCheck_PointsGHAtThePRsRepo(t *testing.T) {
+	t.Parallel()
+	status, err := git.ParsePRStatusPayload([]byte(`{"statusCheckRollup":[],"mergeable":"MERGEABLE","state":"OPEN"}`))
+	require.NoError(t, err)
+	for url, want := range map[string]string{
+		"https://github.com/tstapler/stapler-squad/pull/1785": "tstapler/stapler-squad",
+		"not-a-url": "",
+		"https://github.com/git@localhost:o/r/pull/1": "",
+	} {
+		checker := &mcptest.FakeStuckReportPRChecker{Status: status}
+		h := &backlogHandlers{prCheckerFactory: func(string) StuckReportPRChecker { return checker }}
+		h.writeCICrossCheck(t.Context(), &strings.Builder{}, &backlogdto.BacklogItemData{RepoPath: "/repo", PrURL: url, PrNumber: 1})
+		assert.Equal(t, want, checker.GHRepo, url)
+	}
 }
 
 func TestStuckReport_ShouldNameBlockingPRAndBothDetaches_WhenUnknownHoldsItem(t *testing.T) {

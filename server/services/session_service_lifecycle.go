@@ -599,12 +599,7 @@ func (s *SessionService) RunOneShot(
 		if ref, parseErr := repopath.ParseGitHubURL(prURL); parseErr == nil && ref.PRNumber > 0 {
 			prNumber = ref.PRNumber
 		}
-		inst.SetGitHubPR(prURL, prNumber)
-		if err := s.storage.SaveInstances(s.allInstances()); err != nil {
-			log.Warn("RunOneShot: failed to persist PR URL", "session", inst.Title, "err", err)
-		} else {
-			s.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"github_pr_url", "github_pr_number"}))
-		}
+		s.recordOutputPR(ctx, inst, workDir, prURL, prNumber)
 
 		// This RunOneShot call may have been the Review Queue's manual "Create
 		// PR" button for a backlog-linked session — that flow creates the PR
@@ -626,6 +621,21 @@ func (s *SessionService) RunOneShot(
 		PrUrl:                  prURL,
 		BranchDivergedFromBase: branchDiverged,
 	}), nil
+}
+
+// recordOutputPR saves a PR URL read from one-shot output on the session, when
+// the session's repo and branch allow it.
+func (s *SessionService) recordOutputPR(ctx context.Context, inst *instancepkg.Instance, workDir, prURL string, prNumber int) {
+	if !s.backlogLifecycleListener.AcceptsOutputPR(ctx, workDir, inst.CurrentBranch(), prURL) {
+		log.Warn("RunOneShot: PR URL not recorded, can't be tied to this session", "session", inst.Title, "pr_url", prURL)
+		return
+	}
+	inst.SetGitHubPR(prURL, prNumber)
+	if err := s.storage.SaveInstances(s.allInstances()); err != nil {
+		log.Warn("RunOneShot: failed to persist PR URL", "session", inst.Title, "err", err)
+		return
+	}
+	s.eventBus.Publish(events.NewSessionUpdatedEvent(inst, []string{"github_pr_url", "github_pr_number"}))
 }
 
 // RunOneShotForSession runs a one-shot prompt against a session's worktree without
