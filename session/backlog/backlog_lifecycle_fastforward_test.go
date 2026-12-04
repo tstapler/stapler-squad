@@ -314,3 +314,145 @@ func TestMostRecentWorkCommitShippedToMain_should_ReturnFalse_When_StoredCountIs
 		})
 	}
 }
+
+// Pins a known miss: a rebased commit has no "commit:" reflog entry under its new
+// SHA, so once landed it reads as not shipped and the item stays open.
+func TestMostRecentWorkCommitShippedToMain_should_StayOpen_When_RebasedThenLanded(t *testing.T) {
+	t.Parallel()
+	for name, observedBeforeLanding := range map[string]bool{
+		"refresh saw the rebased commit": true,
+		"rebased and landed unobserved":  false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			storage, cleanup := createTestStorage(t)
+			defer cleanup()
+			ctx := context.Background()
+			repoPath, baseSHA := setupBounceMainRepo(t)
+			runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+			commitFile(t, repoPath, "fix.txt", "the session's own fix")
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			commitFile(t, repoPath, "other.txt", "someone else's commit")
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			runGitTestCmd(t, repoPath, "rebase", "main")
+			rebased := headSHA(t, repoPath)
+			itemID, _ := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+			listener := NewBacklogLifecycleListener(storage)
+			if observedBeforeLanding {
+				listener.refreshWorkSessionGitActivity(ctx)
+			}
+			runGitTestCmd(t, repoPath, "checkout", "main")
+			runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
+			runGitTestCmd(t, repoPath, "checkout", ffBranch)
+			listener.refreshWorkSessionGitActivity(ctx)
+
+			sha, shipped := listener.mostRecentWorkCommitShippedToMain(ctx, itemID, repoPath)
+
+			assert.Equal(t, rebased, sha)
+			assert.False(t, shipped)
+		})
+	}
+}
+
+// Local main lags origin/main, so only the origin ref shows the pulled-in commit
+// is someone else's.
+func TestRefreshWorkSessionGitActivity_should_NotCreditCommits_When_FastForwardedFromOriginMain(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	repoPath, baseSHA := setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", "upstream")
+	upstreamTip := commitFile(t, repoPath, "other.txt", "someone else's commit")
+	runGitTestCmd(t, repoPath, "update-ref", "refs/remotes/origin/main", upstreamTip)
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch, baseSHA)
+	runGitTestCmd(t, repoPath, "merge", "origin/main")
+	runGitTestCmd(t, repoPath, "branch", "-D", "upstream")
+	itemID, _ := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+
+	NewBacklogLifecycleListener(storage).refreshWorkSessionGitActivity(context.Background())
+
+	assert.Zero(t, lastWorkSummary(t, storage, itemID).CommitCountSinceSpawn)
+}
+
+// reconcileSuperseded runs one production-ordered sweep over a pr_pending item on
+// ffBranch and reports whether its PR was closed as superseded.
+func reconcileSuperseded(t *testing.T, storage *session.Storage, repoPath string) bool {
+	t.Helper()
+	ctx := context.Background()
+	listener := NewBacklogLifecycleListener(storage)
+	checker := failingCIChecker()
+	overridePRPendingChecker(t, listener, checker)
+	listener.SetPRFixSpawner(&fakePRFixSpawner{})
+	stubMatchingPRByNumberFinder(listener, ffBranch)
+	listener.refreshWorkSessionGitActivity(ctx)
+	listener.ReconcilePRPending(ctx, storage.Repo)
+	return checker.closeCalled
+}
+
+// supersededOnFFBranch seeds the pr_pending item and its worktree row on ffBranch.
+func supersededOnFFBranch(t *testing.T, storage *session.Storage, repoPath, baseSHA string) {
+	t.Helper()
+	addOrigin(t, repoPath, "tstapler/stapler-squad")
+	supersededItem(t, storage, repoPath, baseSHA, 342)
+	attachWorktree(t, storage, repoPath, ffBranch, baseSHA)
+}
+
+// The stored count stays above zero after the attempt is discarded; only the
+// re-count against the branch keeps the PR open.
+func TestReconcilePRPending_should_NotCloseAsSuperseded_When_OwnCommitWasDiscarded(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	repoPath, baseSHA := setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+	commitFile(t, repoPath, "attempt.txt", "abandoned attempt")
+	supersededOnFFBranch(t, storage, repoPath, baseSHA)
+	NewBacklogLifecycleListener(storage).refreshWorkSessionGitActivity(context.Background())
+	runGitTestCmd(t, repoPath, "checkout", "main")
+	commitFile(t, repoPath, "other.txt", "someone else's commit")
+	runGitTestCmd(t, repoPath, "checkout", ffBranch)
+	runGitTestCmd(t, repoPath, "reset", "--hard", "main")
+
+	assert.False(t, reconcileSuperseded(t, storage, repoPath))
+}
+
+// masterDefaultRepo returns a repo whose origin/HEAD names master.
+func masterDefaultRepo(t *testing.T) (repoPath, baseSHA string) {
+	t.Helper()
+	repoPath, baseSHA = setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "branch", "-M", "master")
+	runGitTestCmd(t, repoPath, "update-ref", "refs/remotes/origin/master", baseSHA)
+	runGitTestCmd(t, repoPath, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/master")
+	return repoPath, baseSHA
+}
+
+func TestReconcilePRPending_should_CloseAsSuperseded_When_AuthoredCommitIsOnMasterDefault(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	repoPath, baseSHA := masterDefaultRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+	commitFile(t, repoPath, "fix.txt", "the session's own fix")
+	runGitTestCmd(t, repoPath, "checkout", "master")
+	runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
+	runGitTestCmd(t, repoPath, "checkout", ffBranch)
+	supersededOnFFBranch(t, storage, repoPath, baseSHA)
+
+	assert.True(t, reconcileSuperseded(t, storage, repoPath))
+}
+
+// A side branch called main is not the default branch: its commits neither count
+// as landed nor justify closing.
+func TestReconcilePRPending_should_NotCloseAsSuperseded_When_FastForwardedFromNonDefaultMain(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	repoPath, baseSHA := masterDefaultRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", "main")
+	commitFile(t, repoPath, "side.txt", "unrelated commit on a side branch called main")
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch, baseSHA)
+	runGitTestCmd(t, repoPath, "merge", "main")
+	supersededOnFFBranch(t, storage, repoPath, baseSHA)
+
+	assert.False(t, reconcileSuperseded(t, storage, repoPath))
+}

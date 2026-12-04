@@ -2514,10 +2514,9 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	if lastCommitSha == "" || lastCommitSha == lastWork.BaseCommitSha {
 		return false
 	}
-	// Deliberately still the literal "main" (not ResolveDefaultBranchName): this
-	// closes a live PR as superseded, and on a master-default repo the resolved
-	// branch would newly activate that destructive path. Revisit with its own soak.
-	supersedeBranch := domain.BounceMainBranch
+	// The same resolver authoredWorkAt counts against: checking "landed" against a
+	// different branch than "authored" can close a PR over commits that are neither.
+	supersedeBranch := git.ResolveDefaultBranchName(item.RepoPath)
 	onMain, mainErr := git.IsCommitOnMain(item.RepoPath, supersedeBranch, lastCommitSha)
 	if mainErr != nil {
 		log.DebugLog().Printf("[BacklogLifecycle] closeIfSupersededByMain IsCommitOnMain item=%s sha=%s: %v", item.ID, lastCommitSha, mainErr)
