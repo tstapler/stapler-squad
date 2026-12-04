@@ -43,6 +43,7 @@ export function fakeBrowser(opts: FakeOpts = {}) {
   const context: any = {
     clock: { setFixedTime: async () => undefined },
     addInitScript: async () => undefined,
+    route: async () => undefined,
     newPage: async () => page,
     close: async () => undefined,
   };

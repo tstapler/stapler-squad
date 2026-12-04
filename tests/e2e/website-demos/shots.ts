@@ -53,6 +53,8 @@ export async function newShotContext(browser: Browser, opts: ContextOptions): Pr
     isMobile: ff === 'mobile',
     hasTouch: ff === 'mobile',
     reducedMotion: 'reduce',
+    // Pages print the browser's time zone, which would publish where the capture ran.
+    timezoneId: 'UTC',
     ...(opts.video ? { recordVideo: { dir: opts.video.dir, size: viewport } } : {}),
   });
 }
@@ -112,7 +114,7 @@ export async function captureShot(page: Page, spec: ShotSpec, ctx: ShotContext):
     caret: 'hide',
     mask: [...DEFAULT_MASKS, ...(spec.mask ?? [])].map((s) => page.locator(s)),
   });
-  return { name: spec.name, format: 'png', status: 'recorded', src, ...fileFacts(file), commit: ctx.commit, themeId: THEME_ID, seeded: ctx.seeded, formFactor: ff, ...pixelSize(ff) };
+  return { name: spec.name, format: 'png', status: 'recorded', src, ...fileFacts(file), commit: ctx.commit, themeId: THEME_ID, seeded: spec.seeded ?? ctx.seeded, formFactor: ff, ...pixelSize(ff) };
 }
 
 function pixelSize(ff: FormFactor): { width: number; height: number } {

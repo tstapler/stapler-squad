@@ -107,6 +107,7 @@ jobs:
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
+          sudo apt-get update
           sudo apt-get install -y ffmpeg
 
       # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner. ffmpeg stays
