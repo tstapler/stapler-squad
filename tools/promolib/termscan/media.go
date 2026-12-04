@@ -127,6 +127,9 @@ type MediaOptions struct {
 	MinConfidence float64
 	// OCRAllow lists shots with confirmed OCR false positives (Path is the shot name).
 	OCRAllow []AllowEntry
+	// MinWords, when positive, makes the scan fail unless the OCR files together
+	// recognised at least that many words: an OCR step that reads nothing finds nothing.
+	MinWords int
 }
 
 // MediaResult is the outcome of a media-text scan.
@@ -137,6 +140,8 @@ type MediaResult struct {
 	Warnings []string
 	// Stale lists OCR allow-list entries whose shot was scanned but produced no hit.
 	Stale []AllowEntry
+	// Words and Images count the recognised words and the OCR files they came from.
+	Words, Images int
 }
 
 // Clean reports whether nothing should fail the job.
@@ -184,6 +189,9 @@ func ScanMediaText(src Source, opts MediaOptions) (MediaResult, error) {
 	if err := scanOCR(src, minConf, opts.OCRAllow, &res); err != nil {
 		return res, err
 	}
+	if opts.MinWords > 0 && res.Words < opts.MinWords {
+		res.Findings = append(res.Findings, fmt.Sprintf("OCR recognised %d words in %d images, want at least %d: the OCR step may not be reading anything", res.Words, res.Images, opts.MinWords))
+	}
 	return res, nil
 }
 
@@ -214,6 +222,8 @@ func scanOCR(src Source, minConf float64, allow []AllowEntry, res *MediaResult) 
 		if err != nil {
 			return fmt.Errorf("%s: %w", f, err)
 		}
+		res.Images++
+		res.Words += len(words)
 		for _, h := range FindOCRHits(shot, words) {
 			hitShots[shot] = true
 			switch {

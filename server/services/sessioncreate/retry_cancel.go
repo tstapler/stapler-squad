@@ -7,6 +7,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/events"
@@ -102,8 +103,8 @@ func (h *Handler) CancelSessionCreation(
 
 // RetrySessionCreation retries a Failed session creation in place (Epic 3.3,
 // Story 3.3.1): TryStartRetry is the single validate-Failed + bump-epoch +
-// reset-to-Creating operation, atomic inside one actor command (session/
-// instance_actor_setters.go). If it reports started == false, the instance
+// reset-to-Creating operation, atomic inside one actor command (session/instance/
+// internal/record/status.go). If it reports started == false, the instance
 // was no longer Failed by the time its command ran in the mailbox (a
 // concurrent retry beat this one, or the instance finished/changed status
 // on its own) -- this handler returns FailedPrecondition immediately,
@@ -162,37 +163,36 @@ func (h *Handler) RetrySessionCreation(
 
 	h.d.Bus.Publish(events.NewSessionUpdatedEvent(inst, []string{"status", "creation_progress"}))
 
-	instanceTitle := inst.Title
-	instanceRootDir := inst.GetEffectiveRootDir()
+	params := PipelineParams{
+		Instance: inst,
+		Epoch:    newEpoch,
+		Title:    inst.Title,
+		RootDir:  inst.GetEffectiveRootDir(),
+	}
+	h.deferUnresolvedClone(&params)
 
 	// Re-spawn the Background Resolution Pipeline against the same instance
 	// ID/storage row with the new fencing epoch, tracked via trackCleanup
 	// exactly like CreateSession's own goroutine dispatch above so Shutdown
 	// (and tests) block until it finishes.
-	//
-	// Known limitation: unlike CreateSession's synchronous prefix, this
-	// handler has no request message to re-derive deferredGitHubURL/
-	// deferredGitHubSourceURL/deferredEnterpriseHosts from -- those are not
-	// persisted on the instance (Story 3.3.1 is scoped to the RPC handler
-	// around TryStartRetry, not the pipeline's deferred-GitHub-URL plumbing).
-	// A retry therefore always re-runs as a non-deferred-GitHub-URL pipeline;
-	// retrying a session that originally failed during GitHub URL resolution
-	// itself (FailureReason == GitHubResolutionError, before any
-	// GitHubResolution was ever recorded on the instance) is a known gap, not
-	// covered by this story's tests.
-	h.d.Track(func() {
-		h.RunResolutionPipeline(ctx, PipelineParams{
-			Instance: inst,
-			Epoch:    newEpoch,
-			Title:    instanceTitle,
-			RootDir:  instanceRootDir,
-		})
-	})
+	h.d.Track(func() { h.RunResolutionPipeline(ctx, params) })
 
 	return connect.NewResponse(&sessionv1.RetrySessionCreationResponse{
 		Success: true,
 		Message: fmt.Sprintf("session creation '%s' retrying", req.Msg.Id),
 	}), nil
+}
+
+// deferUnresolvedClone makes a retry resolve the instance's GitHub URL again when
+// no clone was ever recorded; its Path is still a placeholder built from that URL.
+func (h *Handler) deferUnresolvedClone(p *PipelineParams) {
+	gh := p.Instance.GitHub()
+	if gh.SourceRef == "" || gh.ClonedRepoPath != "" {
+		return
+	}
+	p.DeferredGitHubURL = true
+	p.DeferredGitHubSourceURL = gh.SourceRef
+	p.DeferredEnterpriseHosts = h.EnterpriseHosts(config.LoadConfig())
 }
 
 // persistCreationEpoch detaches from ctx's cancellation: a caller that goes away

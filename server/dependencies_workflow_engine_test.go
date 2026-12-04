@@ -104,6 +104,13 @@ func TestBuildServerDependencies_InjectsTransitionGateWithSameSelectorAndReporte
 	require.Contains(t, logs, "workflow engine gate: transition_gate=wired reporter=wired class_modes=operator:shadow,agent:shadow,system:shadow")
 }
 
+func TestBuildServerDependencies_WiresPRVerifierIntoBacklogService(t *testing.T) {
+	rt, _ := buildNarrowRuntimeDeps(t)
+
+	require.NotNil(t, rt.BacklogLifecycleListener)
+	require.Same(t, rt.BacklogLifecycleListener, rt.BacklogService.PRVerifier())
+}
+
 func TestBuildServerDependencies_ClassModesFollowTheirOwnFlags(t *testing.T) {
 	rt, _ := buildNarrowRuntimeDeps(t)
 	modes := rt.WorkflowEngine.Modes

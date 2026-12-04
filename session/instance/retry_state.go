@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/internal/record"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/retrypolicy"
 )
@@ -142,25 +143,7 @@ func (i *Instance) RetryPolicyOverride() *config.RetryPolicyConfig {
 // already-PermanentlyFailed session never re-fires either. Only RetryNow()
 // re-arms the one-shot by transitioning back to Active.
 func MarkSessionPermanentlyFailed(inst *Instance, reason string) {
-	inst.mu().Lock()
-	alreadyFailed := inst.Status == domain.PermanentlyFailed
-	if !alreadyFailed {
-		inst.loadStatus(domain.PermanentlyFailed)
-		// Publish the transition to inst.snapshot (the atomic pointer
-		// GetEffectiveStatus()/Snapshot() actually read) — this write, unlike
-		// transitionToLocked's, doesn't route through the state machine (there
-		// is no PermanentlyFailed entry in transitionIndex), so nothing else
-		// republishes it. Without this, GetEffectiveStatus() kept returning
-		// the instance's pre-failure status (e.g. Active) until some unrelated
-		// mutator happened to rebuild the snapshot, which broke both the UI's
-		// status display and restartForRetry's branch decision for a manual
-		// RetryNow() on this instance.
-		inst.snapshot().Store(BuildSnapshot(inst))
-	}
-	attempt := inst.RetryAttempt
-	maxAttempts := inst.RetryMaxAttempts
-	inst.mu().Unlock()
-
+	alreadyFailed, attempt, maxAttempts := record.MarkPermanentlyFailed(&inst.rec)
 	if alreadyFailed {
 		return
 	}

@@ -707,8 +707,11 @@ proto-lint: ensure-tools ## Lint protocol buffer files
 proto-build: ensure-tools ## Build/validate protocol buffer files
 	buf build proto
 
+# buf clones this ref with plain git; a blobless CI checkout must point it at a separate clone.
+PROTO_BREAKING_AGAINST ?= .git\#branch=origin/main,subdir=proto
+
 proto-breaking: ensure-tools ## Fail on breaking proto changes versus origin/main (needs a reachable origin/main)
-	buf breaking proto --against '.git#branch=origin/main,subdir=proto'
+	buf breaking proto --against '$(PROTO_BREAKING_AGAINST)'
 
 proto-clean: ## Clean generated protocol buffer code
 	rm -rf gen/proto/go
@@ -933,10 +936,8 @@ benchmark: ensure-tools proto-gen ## Run all benchmarks
 	go test -bench=. -benchmem -timeout=10m ./... > benchmark_results.txt 2>&1 &
 	@echo "Benchmarks running in background. Results will be saved to benchmark_results.txt"
 
-# benchmark-soak is a convenience shortcut for running just this one benchmark;
-# `make benchmark`'s -bench=. already matches it too (it's out of
-# test/test-integration/ci, per BenchmarkGogitstoreSoakUnderSustainedLoad's own
-# doc comment, but not out of a full benchmark sweep).
+# benchmark-soak runs just this one benchmark; `make benchmark`'s -bench=. matches it too.
+# CI runs it only when gogitstore or go-git changes (.github/workflows/benchmark.yml).
 benchmark-soak: ensure-tools proto-gen ## Run the gogitstore sustained-load soak benchmark (~20-25s, not part of make test/test-integration/ci)
 	go test -bench=BenchmarkGogitstoreSoakUnderSustainedLoad -benchtime=1x -run '^$$' -v -timeout=2m ./session/unfinished/gogitstore/
 

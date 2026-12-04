@@ -2262,6 +2262,13 @@ const FeatureAppScrollForwardingClaude = "terminal:app-scrollback-forwarding:cla
 // FeatureWebhookManagement gates the webhook-registration management API.
 const FeatureWebhookManagement = "webhook_management"
 
+// FeaturePasskeyProxy enables passkeys on the trusted-proxy origins listed in
+// STAPLER_SQUAD_TRUSTED_PROXY_HOSTS: registration from a signed-in session only,
+// one RP ID per proxy host, 12-hour sessions. Off by default and read once at
+// startup (it is not in the live flag registry), so changing it needs a restart.
+// See docs/how-to/sign-in-through-a-trusted-proxy.md.
+const FeaturePasskeyProxy = "passkey_proxy_enabled"
+
 // GetFeatureFlag returns the persisted enabled state of the named feature flag.
 // Absent key returns false — all feature flags default to disabled.
 // Currently recognized flags:
@@ -2275,6 +2282,7 @@ const FeatureWebhookManagement = "webhook_management"
 //	  flag gates whether the route is registered at all).
 //	"inbox_pr_watch" (FeatureInboxPRWatch) — PR-watch inbox consumer: polls the gh-signal
 //	  inbox and steers idle ad-hoc PR sessions on new PR activity. Off by default.
+//	"passkey_proxy_enabled" (FeaturePasskeyProxy) — passkey sign-in on trusted proxy origins; read at startup.
 //	"webhook_management" (FeatureWebhookManagement) — registers the credential-authenticated
 //	  webhook-registration API under /api/integrations/webhooks/v1/. Off by default, and its
 //	  reconcile refuses to create endpoints unless "webhook_triggers" is also on.

@@ -52,7 +52,7 @@ func TestApplyPRUpdate_FiresOnUpdated_WhenCheckConclusionChangesWithoutPriorityC
 	inst := instance.NewWithData(fields.Data{Title: "ci-conclusion-test"})
 	// Seed a "blocking" priority with a "pending" CI conclusion so a later "failure"
 	// conclusion crosses no priority boundary (both are priority "blocking").
-	inst.UpdatePRStatus(instance.PRStatusUpdate{State: "open", Priority: "blocking", CheckConclusion: "pending"})
+	inst.UpdatePRStatus(domain.PRStatusUpdate{State: "open", Priority: "blocking", CheckConclusion: "pending"})
 
 	poller := NewPRStatusPoller(nil)
 	fired := 0

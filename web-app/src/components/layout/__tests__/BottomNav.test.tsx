@@ -1,3 +1,7 @@
+import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
+import type { AuthContextValue } from "@/lib/contexts/AuthContext";
+import { SessionClockProvider } from "@/lib/auth/SessionClockContext";
+import { clockTime } from "@/lib/auth/sessionDisplay";
 import React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { BottomNav } from "../BottomNav";
@@ -45,9 +49,12 @@ jest.mock("@/lib/contexts/AnalyticsContext", () => ({
 }));
 
 // Mock AuthContext
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authenticated: false, authEnabled: false }),
-}));
+let mockAuth: AuthContextValue | undefined;
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
+  const fallback = makeAuthContextValue();
+  return { useAuth: () => mockAuth ?? fallback };
+});
 
 // Mock NotificationContext
 const mockTogglePanel = jest.fn();
@@ -95,6 +102,11 @@ jest.mock("../BottomNav.css", () => ({
   moreSheetSection: "moreSheetSection",
   moreSheetSectionHeader: "moreSheetSectionHeader",
   moreSheetUtilitySection: "moreSheetUtilitySection",
+  moreSheetAuthRow: "moreSheetAuthRow",
+  moreSheetAuthRowWarning: "moreSheetAuthRowWarning",
+  moreSheetAuthSub: "moreSheetAuthSub",
+  moreSheetSignOut: "moreSheetSignOut",
+  moreSheetSignOutFailure: "moreSheetSignOutFailure",
 }));
 
 import { usePathname } from "@/lib/nav";
@@ -286,5 +298,119 @@ describe("BottomNav — ResizeObserver", () => {
     const { unmount } = render(<BottomNav />);
     unmount();
     expect(mockDisconnect).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("BottomNav More sheet session row", () => {
+  const signedIn = (overrides: Partial<AuthContextValue> = {}) => {
+    const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
+    return makeAuthContextValue({ authEnabled: true, authenticated: true, hasLoaded: true, method: "local_code", expiresInSeconds: 2520, ...overrides });
+  };
+  const renderNav = () =>
+    render(
+      <SessionClockProvider expiresInSeconds={mockAuth?.expiresInSeconds} anchorKey={1} confirm={async () => true}>
+        <BottomNav />
+      </SessionClockProvider>,
+    );
+  const openSheet = () => fireEvent.click(screen.getByRole("button", { name: "More navigation options" }));
+  const sheet = () => screen.getByRole("navigation", { name: "More navigation" });
+
+  beforeEach(() => {
+    (usePathname as jest.Mock).mockReturnValue("/");
+    global.ResizeObserver = jest.fn().mockImplementation(() => ({ observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() }));
+  });
+
+  afterEach(() => {
+    mockAuth = undefined;
+    jest.useRealTimers();
+  });
+
+  // The expiry text gains a weekday when it is not today, so the start time is pinned.
+  const expectAuthRowAndSignOut = async (start: Date) => {
+    jest.useFakeTimers({ now: start });
+    mockAuth = signedIn();
+    renderNav();
+
+    openSheet();
+
+    expect(sheet().className).toContain("moreSheetOpen");
+    const row = await screen.findByTestId("more-auth-row", {}, { timeout: 5000 });
+    expect(row).toHaveTextContent("Signed in (link) - 42m");
+    expect(row.textContent).toContain(`Expires ${clockTime(new Date(start.getTime() + 2_520_000), start)}`);
+    expect(screen.getByTestId("more-signout")).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(sheet().className).not.toContain("moreSheetOpen");
+  };
+
+  it("BottomNav_should_ShowAuthRowAndSignOut_When_MoreSheetOpenAuthenticated", async () => {
+    await expectAuthRowAndSignOut(new Date(2026, 0, 14, 12, 0, 0));
+  });
+
+  it("BottomNav_should_ShowAuthRowWithWeekday_When_SessionExpiresTomorrow", async () => {
+    await expectAuthRowAndSignOut(new Date(2026, 0, 14, 23, 50, 0));
+  });
+
+  it("BottomNav_should_HideAuthRow_When_AuthDisabledOrUnauthenticated", () => {
+    mockAuth = signedIn({ authEnabled: false });
+    const { rerender } = renderNav();
+    expect(screen.queryByTestId("more-auth-row")).toBeNull();
+    expect(screen.queryByTestId("more-signout")).toBeNull();
+
+    mockAuth = signedIn({ authenticated: false });
+    rerender(
+      <SessionClockProvider expiresInSeconds={undefined} anchorKey={1} confirm={async () => true}>
+        <BottomNav />
+      </SessionClockProvider>,
+    );
+    expect(screen.queryByTestId("more-auth-row")).toBeNull();
+  });
+
+  it("ux36_should_ShowExpiresSoon9m_When_Within10Minutes", () => {
+    mockAuth = signedIn({ expiresInSeconds: 540 });
+
+    renderNav();
+
+    expect(screen.getByTestId("more-auth-row")).toHaveTextContent("Expires soon - 9m");
+    expect(screen.getByTestId("more-auth-row").className).toContain("moreSheetAuthRowWarning");
+  });
+
+  it("ux73_should_ShowStaticLastKnownTimeAndKeepSignOutEnabled_When_RefreshFails", () => {
+    mockAuth = signedIn({ loadState: "error", errorKind: "network" });
+
+    renderNav();
+
+    const row = screen.getByTestId("more-auth-row");
+    expect(row).toHaveTextContent("Signed in (link) - 42m");
+    expect(row).toHaveTextContent("Couldn't refresh, last known time");
+    expect(row.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
+    expect(screen.getByTestId("more-signout")).toHaveAttribute("aria-disabled", "false");
+  });
+
+  it("BottomNav_should_RunLogoutAndCloseSheet_When_SignOutPressed", async () => {
+    mockAuth = signedIn();
+    renderNav();
+    openSheet();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("more-signout"));
+    });
+
+    expect(mockAuth.logout).toHaveBeenCalledTimes(1);
+    expect(sheet().className).not.toContain("moreSheetOpen");
+  });
+
+  it("ux54_should_ShowAlertKeepSheetOpenAndReenable_When_LogoutFails", async () => {
+    mockAuth = signedIn();
+    (mockAuth.logout as jest.Mock).mockResolvedValue({ ok: false });
+    renderNav();
+    openSheet();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("more-signout"));
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't sign out. Check your connection and try again.");
+    expect(sheet().className).toContain("moreSheetOpen");
+    expect(screen.getByTestId("more-signout")).toHaveAttribute("aria-disabled", "false");
   });
 });

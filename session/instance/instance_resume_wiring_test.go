@@ -36,7 +36,7 @@ func TestStartController_should_ClearConversation_When_PTYExitTailReportsStaleRe
 	inst.SetProcessManagerForTest(pipePM{pty: reader})
 	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 	inst.started().Store(true)
-	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "dead-uuid"}
+	*inst.claudeSessionRef() = &domain.ClaudeSessionData{ConversationUUID: "dead-uuid"}
 	// The recovery's restart is refused at once, so the test never launches anything.
 	for range restartguard.Threshold {
 		inst.restartGuard.Track(func() string { return inst.Title })
@@ -62,7 +62,7 @@ func TestRunWithResume_should_ReturnTheResultField_When_CLIPrintsJSON(t *testing
 		`echo '{"type":"result","result":"all done"}'` + "\n"
 	require.NoError(t, os.WriteFile(cli, []byte(script), 0o755))
 	inst := NewWithData(fields.Data{Title: "run-with-resume", Program: cli, Path: dir})
-	inst.claudeSession = &domain.ClaudeSessionData{ConversationUUID: "uuid-1"}
+	*inst.claudeSessionRef() = &domain.ClaudeSessionData{ConversationUUID: "uuid-1"}
 
 	got, err := inst.RunWithResume(context.Background(), "hello")
 

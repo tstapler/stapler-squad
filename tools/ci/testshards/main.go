@@ -1,16 +1,20 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
-func main() { os.Exit(run(os.Args[1:], goList, os.Stdout, os.Stderr)) }
+const usage = "usage: testshards [-pr] [-filter] <shard>"
 
-func goList() ([]string, error) {
+func main() { os.Exit(run(os.Args[1:], goList, os.Stdin, os.Stdout, os.Stderr)) }
+
+func goList(roots []string) ([]string, error) {
 	cmd := exec.Command("go", append([]string{"list"}, roots...)...)
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
@@ -20,26 +24,60 @@ func goList() ([]string, error) {
 	return strings.Fields(string(out)), nil
 }
 
-func run(args []string, list func() ([]string, error), out, errw io.Writer) int {
-	if len(args) != 1 {
-		fmt.Fprintln(errw, "usage: testshards <shard>")
+func run(args []string, list func(roots []string) ([]string, error), in io.Reader, out, errw io.Writer) int {
+	flags := flag.NewFlagSet("testshards", flag.ContinueOnError)
+	flags.SetOutput(errw)
+	pr := flags.Bool("pr", false, "use build.yml's PR plan (the whole module)")
+	filter := flags.Bool("filter", false, "print the shard's share of the packages read from stdin")
+	if flags.Parse(args) != nil || flags.NArg() != 1 {
+		fmt.Fprintln(errw, usage)
 		return 2
 	}
-	pkgs, err := list()
+	p, name := mainPlan, flags.Arg(0)
+	if *pr {
+		p = prPlan
+	}
+	if !slices.ContainsFunc(p.shards, func(s shard) bool { return s.name == name }) {
+		fmt.Fprintf(errw, "testshards: unknown shard %q\n", name)
+		return 2
+	}
+	var selected []string
+	var err error
+	if *filter {
+		selected, err = filterShard(p.shards, name, in)
+	} else {
+		selected, err = listShard(p, name, list)
+	}
 	if err != nil {
 		fmt.Fprintln(errw, "testshards:", err)
 		return 1
 	}
-	byShard, err := partition(pkgs)
-	if err != nil {
-		fmt.Fprintln(errw, "testshards:", err)
-		return 1
+	for _, pkg := range selected {
+		fmt.Fprintln(out, pkg)
 	}
-	selected, ok := byShard[args[0]]
-	if !ok {
-		fmt.Fprintf(errw, "testshards: unknown shard %q\n", args[0])
-		return 2
-	}
-	fmt.Fprintln(out, strings.Join(selected, "\n"))
 	return 0
+}
+
+func listShard(p plan, name string, list func(roots []string) ([]string, error)) ([]string, error) {
+	pkgs, err := list(p.roots)
+	if err != nil {
+		return nil, err
+	}
+	byShard, err := partition(p.shards, pkgs)
+	return byShard[name], err
+}
+
+// filterShard narrows an already selected package list, so the result may be empty.
+func filterShard(shards []shard, name string, in io.Reader) ([]string, error) {
+	raw, err := io.ReadAll(in)
+	if err != nil {
+		return nil, fmt.Errorf("read packages: %w", err)
+	}
+	var out []string
+	for _, pkg := range strings.Fields(string(raw)) {
+		if owner, _ := assign(shards, pkg); owner == name {
+			out = append(out, pkg)
+		}
+	}
+	return out, nil
 }

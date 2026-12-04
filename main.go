@@ -1482,6 +1482,7 @@ func initRemoteAuth(ctx context.Context, srv *server.Server, allRPIDs, origins [
 	if err != nil {
 		return nil, fmt.Errorf("create webauthn handler: %w", err)
 	}
+	installProxyPasskeyOrigins(waHandler, srv)
 
 	setupMgr := serverauth.NewSetupManager()
 	inviteMgr := serverauth.NewInviteManager()
@@ -1712,7 +1713,7 @@ func startRemoteAccess(ctx context.Context, srv *server.Server, localAddr string
 	srv.SetHTTPSURL(origin)
 
 	// Bootstrap: if no passkeys registered, print setup + CA QR codes.
-	if !store.HasCredentials() {
+	if needsRemoteBootstrap(store, passkeyProxyOn.Load()) {
 		token, tokenErr := setupMgr.Init()
 		if tokenErr != nil {
 			log.Warn("Failed to generate setup token", "err", tokenErr)

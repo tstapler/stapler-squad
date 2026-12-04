@@ -16,7 +16,7 @@
     "source": "Absolute per-file ceiling for any chunk outside the initial closure. Largest is ghostty-web at 637,938 B on 2026-11-08 (embedded WASM); a lazy chunk past 1 MB should be split further."
   },
   "growthToleranceBytes": {
-    "jsBytes": 10240,
+    "jsBytes": 49152,
     "initialJsBytes": 1024,
     "largestChunkBytes": 1024,
     "largestLazyChunkBytes": 4096

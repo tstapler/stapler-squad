@@ -109,40 +109,10 @@ type Instance struct {
 
 	// mcpServerURLProvider re-resolves the MCP URL fresh on every claude
 	// launch (see buildClaudeCommand), fixing the restart-drop gap a
-	// one-shot MCPServerURL leaves open. Not actor-routed like
-	// SetMCPServerURL/claudeSessionIDSavedCallback below: buildClaudeCommand
-	// runs inside the actor's own goroutine, so an actor-routed setter would
-	// deadlock on the mailbox (sendSyncErr) when called from there.
+	// one-shot MCPServerURL leaves open. Not actor-routed like SetMCPServerURL:
+	// buildClaudeCommand runs inside the actor's own goroutine, so an
+	// actor-routed setter would deadlock on the mailbox when called from there.
 	mcpServerURLProvider atomic.Pointer[func() string]
-
-	// failureReason holds the human-readable reason the async creation pipeline
-	// failed. Meaningful only when Status == Failed; empty otherwise. Terminal-write
-	// metadata, not independently-settable progress text (contrast
-	// SetCreationProgress, which ADR-002 deliberately leaves ungated) — there is no
-	// public setter. Only setFailureReasonLocked may write it, called exclusively
-	// from within TryForceStatusIfEpoch's own command closure (Epic 1.2).
-	failureReason string
-
-	// creationEpoch is a fencing counter bumped exactly once per cancel/retry of
-	// the async creation pipeline (ADR-002). A background writer captures the
-	// epoch before starting work and must present it back to
-	// TryForceStatusIfEpoch/UpdateInstanceIfEpoch to win the terminal write —
-	// if the epoch has since moved (a cancel or retry raced ahead of it), the
-	// write is silently dropped instead of overwriting a newer outcome.
-	// Written only by bumpCreationEpoch, called only from cancel/retry code
-	// paths (Phase 3) and from within TryStartRetry's own command closure.
-	creationEpoch uint64
-
-	// creationCancelFunc is the context.CancelFunc for this instance's
-	// Background Resolution Context (Epic 2.2, Story 2.2.1), stored at
-	// pipeline-spawn time so the Cancel RPC (Epic 3.2) can stop an
-	// in-progress creation. Process-local by nature -- a context.CancelFunc
-	// cannot be persisted or reconstructed -- so an instance loaded from
-	// storage without a live pipeline goroutine spawned in the current
-	// process has this nil (Task 3.2.1b's documented nil-guard case, not an
-	// edge case to special-case away). Not part of InstanceSnapshot; guarded
-	// by i.mu like creationEpoch (see instance_actor_setters.go).
-	creationCancelFunc context.CancelFunc
 
 	// historyDetector is used by TryExtractConversationUUID. When nil the
 	// production inspector is used. Set in tests to inject a fake home dir.
@@ -158,13 +128,6 @@ type Instance struct {
 	// hibernateReason records why this session was hibernated.
 	// Values: "manual", "idle", "resource_pressure". Read by hibernateProcess.
 	hibernateReason string
-
-	// claudeExtension holds Claude Code conversation-resume session state
-	// (claudeSession/claudeSessionMu/conversationClearedAt), embedded
-	// anonymously so those fields stay accessible as i.claudeSession etc.
-	// See claudeExtension's doc comment (instance_claude.go) for why this is
-	// always populated regardless of Program, unlike piState below.
-	claudeExtension
 
 	// piState holds the pi session data and status source; reach it through Pi().
 	piState pisession.State
@@ -253,8 +216,7 @@ type Instance struct {
 	eventRecorder sessionevents.SessionEventRecorder
 
 	// liveInstance is the actor handle for this instance; set by NewLiveInstance.
-	// Accessed atomically so actor helpers (sendSyncErr/send/sendCtx) can route
-	// commands through the mailbox without holding any other lock.
+	// Senders route by the record's mailbox, bound just before this is stored.
 	liveInstance atomic.Pointer[LiveInstance]
 
 	// retryInFlight guards every restart path (automated backoff-expiry,
@@ -342,10 +304,6 @@ type Instance struct {
 	// Wired by the server layer to trigger reactive queue checks.
 	onStatusChange ptyio.Locked[func(detection.DetectedStatus, string)]
 
-	// claudeSessionIDSavedCallback is called when SetClaudeConversationUUID stores a
-	// newly discovered session_id. Used by the service layer to trigger a storage save.
-	claudeSessionIDSavedCallback func()
-
 	// ExecutionTarget selects where this session's TmuxSession/GitWorktree
 	// subprocess commands run (session/execution_target.go, ssh-remote-workspaces
 	// Phase 4 Epic 4.2). Set once at construction from InstanceOptions.ExecutionTarget;
@@ -384,7 +342,7 @@ type Instance struct {
 
 // ObserveAltScreenTransition feeds a chunk of raw PTY output through
 // altScreenTracker and, only when that changes the alt-screen state,
-// publishes it via setAltScreenActiveLocked. Callers must serialize calls
+// publishes it via record.StoreAltScreenActive. Callers must serialize calls
 // per instance (see altScreenTracker's doc comment) -- server/services'
 // per-connection/per-hub-pump output-forwarding goroutines each own a single
 // sequential stream for a given instance, so this is called from at most one
@@ -394,10 +352,7 @@ func (i *Instance) ObserveAltScreenTransition(data []byte) {
 	if !changed {
 		return
 	}
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setAltScreenActiveLocked(s, active)
-		return nil
-	})
+	record.StoreAltScreenActive(&i.rec, active)
 }
 
 // SetAltScreenActiveBootstrap directly sets both altScreenTracker's internal
@@ -411,10 +366,7 @@ func (i *Instance) ObserveAltScreenTransition(data []byte) {
 // silently masking a real exit transition.
 func (i *Instance) SetAltScreenActiveBootstrap(active bool) {
 	i.altScreenTracker.SetActive(active)
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setAltScreenActiveLocked(s, active)
-		return nil
-	})
+	record.StoreAltScreenActive(&i.rec, active)
 }
 
 // executionTarget returns i.ExecutionTarget, defaulting to LocalTarget{} when nil.
@@ -723,7 +675,7 @@ func NewInstance(opts InstanceOptions) (*Instance, error) {
 
 	// Handle ResumeId - set up claudeSession so the --resume flag gets added on Start()
 	if opts.ResumeId != "" {
-		instance.claudeSession = &domain.ClaudeSessionData{
+		*instance.claudeSessionRef() = &domain.ClaudeSessionData{
 			ConversationUUID: opts.ResumeId,
 			LastAttached:     t,
 			Metadata: map[string]string{
@@ -851,25 +803,6 @@ func (i *Instance) finishFirstTimeSetup() error {
 	}
 	i.ReclassifyTagsAfterCreate()
 	return nil
-}
-
-// SetArtifacts atomically updates the in-memory Artifacts cache.
-func (i *Instance) SetArtifacts(blob *domain.SessionArtifactsBlob) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		s.inst.mu().Lock()
-		defer s.inst.mu().Unlock()
-		s.inst.Artifacts = blob
-		s.inst.snapshot().Store(BuildSnapshot(s.inst))
-		return nil
-	})
-}
-
-// SetContextHealth atomically updates the transcript-derived ContextHealth verdict.
-func (i *Instance) SetContextHealth(v domain.ContextHealthVerdict) {
-	_ = i.sendSyncErr(func(s *instanceState) error {
-		setContextHealthLocked(s, v)
-		return nil
-	})
 }
 
 // ==== Lifecycle Methods ====
@@ -1040,10 +973,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			} else {
 				log.Warn("cold start: tmux dead, no conversation UUID, starting fresh", "session", i.Title, "path", startPath)
 			}
-			i.claudeSessionMu.RLock()
-			everHadHistory := i.EverHadConversationHistory
-			i.claudeSessionMu.RUnlock()
-			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, everHadHistory)
+			reviveOutcome = domain.ReviveOutcomeForColdRestore(hadUUIDBeforeRecovery, hasClaudeSession, record.EverHadHistory(&i.rec))
 			i.Display().StartVNCDisplay(context.Background())
 			i.Display().AllocateCDPPort()
 			i.applyLaunchEnv()
@@ -1055,7 +985,7 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 			if _, ptyErr := i.pm().GetPTY(); ptyErr != nil {
 				logPTYUnavailableIfUnexpected("cold-restored session: pty attach failed, controller and sendkeys unavailable", i.Title, ptyErr)
 			}
-			i.forgetResumeConversation()
+			record.ForgetResumeConversation(&i.rec)
 			// Re-detect immediately from the freshly-started process's open files rather
 			// than leaving these blank until some unrelated caller happens to trigger
 			// detection later (ClaudeAdapter.Import, SwitchWorkspace, ...). Left blank, a
@@ -1192,20 +1122,9 @@ func startLocked(actorState *instanceState, firstTimeSetup bool) error {
 		return setupErr
 	}
 	i.started().Store(true)
-	// buildSnapshot reads every mutable field; take i.mu here (even though this
-	// runs inside an actor command with no OTHER actor writers to worry about)
-	// because legacy setters (MarkViewed & co.) mutate fields directly under
-	// i.mu.Lock() from outside the actor — see record.Attach's doc comment in
-	// actor.go for the full explanation. claudeSessionMu nests outside i.mu
-	// around the LastReviveOutcome write too, matching SetHistoryInfo/
-	// ClearConversationState/TryExtractConversationUUID's lock order.
-	i.claudeSessionMu.Lock()
-	i.mu().Lock()
-	i.LastReviveOutcome = reviveOutcome
-	snap := BuildSnapshot(i)
-	i.snapshot().Store(snap)
-	i.mu().Unlock()
-	i.claudeSessionMu.Unlock()
+	// Publishes the started flag and Status too: this command's snapshot must be current before
+	// the lifecycle event fires.
+	record.CommitReviveOutcome(&i.rec, reviveOutcome)
 	i.FireLifecycleEvent(domain.EventStarted, domain.ReasonForReviveOutcome(reviveOutcome))
 
 	i.Display().StartVNCServer(context.Background())
@@ -1871,7 +1790,7 @@ func (i *Instance) resolveRestartWorktreePath(waspaused bool, claudeSessionID *s
 				return "", fmt.Errorf("failed to recreate worktree for paused session: %w", err)
 			}
 			*claudeSessionID = ""
-			i.forgetResumeConversation()
+			record.ForgetResumeConversation(&i.rec)
 			i.piState.Forget() // pi's history is keyed to the old worktree too
 		}
 		worktreePath = i.gitManager.GetWorktreePath()

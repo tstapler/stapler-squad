@@ -69,6 +69,9 @@ type LocalLogin struct {
 
 	isTrustedProxyHost func(string) bool
 	isAllowedOrigin    func(string) bool
+	// sessionRPID names the proxy origin a session minted for r is confined to
+	// ("" = LAN class); nil means every session is LAN class.
+	sessionRPID func(*http.Request) string
 
 	metrics *authMetrics
 }
@@ -92,6 +95,16 @@ func RegisterLocalLoginRoutes(mux *http.ServeMux, l *LocalLogin, withStatus bool
 		mux.HandleFunc("GET /auth/status", l.status)
 		mux.HandleFunc("POST /auth/logout", l.logout)
 	}
+}
+
+// RegisterAuthDisabledStatusRoute registers GET /auth/status for a server with no auth at all
+// (no remote access, passkeys or local auth), so the UI gets JSON instead of the SPA fallback page.
+func RegisterAuthDisabledStatusRoute(mux *http.ServeMux) {
+	mux.HandleFunc("GET /auth/status", func(w http.ResponseWriter, _ *http.Request) {
+		st := SessionStatus{Authenticated: true}
+		st.setLoginMethods(nil, "")
+		writeStatus(w, st)
+	})
 }
 
 // status reports auth state to the UI when no passkey subsystem is running.
@@ -158,7 +171,11 @@ func (l *LocalLogin) exchange(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, loginErrorLocation(next), http.StatusFound)
 		return
 	}
-	tok, err := l.sessions.CreateAuthSessionTTL(localLoginSessionTTL, SessionMethodLocalCode)
+	rpID := ""
+	if l.sessionRPID != nil {
+		rpID = l.sessionRPID(r)
+	}
+	tok, err := l.sessions.CreateAuthSessionRP(localLoginSessionTTL, SessionMethodLocalCode, rpID)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return

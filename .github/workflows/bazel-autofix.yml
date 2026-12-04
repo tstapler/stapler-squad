@@ -25,6 +25,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
+          filter: blob:none  # history without ~16GB of old blobs
           token: ${{ secrets.BAZEL_REPAIR_TOKEN || github.token }}
 
       - name: Set up Go

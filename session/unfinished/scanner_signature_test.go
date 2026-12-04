@@ -270,6 +270,7 @@ func TestEnqueueRepo_ShouldNotSkipRepo_WhenSiblingSignatureChanged(t *testing.T)
 	s := NewScannerWithReader(nil, nil, f)
 	repo := "/repo"
 	s.scanRepo(context.Background(), repo, false) // leaves fresh caches for both worktrees
+	s.answered.Store(repo, struct{}{})            // only a published repo may be skipped
 
 	s.enqueueRepo(repo, false)
 	assert.Empty(t, s.scanQueue, "nothing moved: the fresh caches still skip the repo")
