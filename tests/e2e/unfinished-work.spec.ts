@@ -160,16 +160,19 @@ test.describe('unfinished-work', () => {
   });
 
   test('unfinished-work > shows empty state when no worktrees found', async ({ page }) => {
-    // This server has seeded worktrees, so answer the watch with a scan that found none: a Connect
-    // envelope (flags 0, length 6) around UnfinishedWorkEvent{scan_completed: {completed_at: 1s}}.
-    const scanCompletedFrame = Buffer.from([0, 0, 0, 0, 6, 0x1a, 4, 0x0a, 2, 0x08, 1]);
+    // This server has seeded worktrees, so answer the watch with a completed scan that found none:
+    // a Connect envelope (flags 0, length 2) around UnfinishedWorkEvent{scan_completed: {}}.
+    const scanCompletedFrame = Buffer.from([0, 0, 0, 0, 2, 0x1a, 0]);
+    // Held until the loading state is asserted. The sidebar badge and the tab each open a watch.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
     await page.routeWebSocket(/\/WatchUnfinishedWork$/, (ws) => {
-      ws.onMessage(() => ws.send(scanCompletedFrame));
+      ws.onMessage(() => void held.then(() => ws.send(scanCompletedFrame)));
     });
     await page.goto(UNFINISHED_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 
-    // The empty text also shows before any event, so first wait for the timestamp the event sets.
-    await expect(page.getByText(/Last scanned/i)).toBeVisible();
+    await expect(page.getByText('Loading unfinished work…')).toBeVisible();
+    release();
     await expect(page.getByText(/No unfinished work found/i)).toBeVisible();
     await expect(page.locator('[data-testid="unfinished-item"]')).toHaveCount(0);
   });
