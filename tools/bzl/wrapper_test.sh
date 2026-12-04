@@ -3,6 +3,8 @@
 # and (when a systemd user manager exists) the scope's MemoryMax and oom_score_adj.
 # shellcheck disable=SC2015  # A && ok || bad: ok() never fails
 set -u
+# The wrapper skips everything under CI; only the case that tests the bypass sets it.
+unset CI GITHUB_ACTIONS
 root=$(git rev-parse --show-toplevel)
 wrapper="$root/tools/bazel"
 T=$(mktemp -d "${TMPDIR:-/tmp}/wrapper-test.XXXXXX")
