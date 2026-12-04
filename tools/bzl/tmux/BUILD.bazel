@@ -12,26 +12,31 @@ configure_make(
         "@platforms//os:macos": ["--enable-jemalloc"],
         "//conditions:default": [],
     }),
-    env = {
-        "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
-        "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -levent_core -Wl,-Bdynamic",
-        "LIBTINFOW_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
-        "LIBTINFOW_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -lncurses -Wl,-Bdynamic",
-    } | select({
+    env = select({
+        # Apple's ld has no -Bstatic (only .a files are staged anyway), and the SDK's <ncurses.h> clashes with the
+        # BCR ncurses headers, so macOS links the system curses.
         "@platforms//os:macos": {
             "JEMALLOC_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
             "JEMALLOC_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -ljemalloc",
+            "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -levent_core",
+            "LIBTINFO_CFLAGS": "-D_DARWIN_C_SOURCE",
+            "LIBTINFO_LIBS": "-lncurses",
+            "LIBTINFOW_CFLAGS": "-D_DARWIN_C_SOURCE",
+            "LIBTINFOW_LIBS": "-lncurses",
         },
-        "//conditions:default": {},
+        "//conditions:default": {
+            "LIBEVENT_CORE_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "LIBEVENT_CORE_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -levent_core -Wl,-Bdynamic",
+            "LIBTINFOW_CFLAGS": "-I$$EXT_BUILD_DEPS$$/include",
+            "LIBTINFOW_LIBS": "-L$$EXT_BUILD_DEPS$$/lib -Wl,-Bstatic -lncurses -Wl,-Bdynamic",
+        },
     }),
     lib_source = "@tmux_src//:all_srcs",
     out_binaries = ["tmux"],
-    deps = [
-        "@libevent//:event_core",
-        "@ncurses",
-    ] + select({
+    deps = ["@libevent//:event_core"] + select({
         "@platforms//os:macos": ["@jemalloc"],
-        "//conditions:default": [],
+        "//conditions:default": ["@ncurses"],
     }),
 )
 
