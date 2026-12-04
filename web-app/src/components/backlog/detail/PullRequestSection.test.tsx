@@ -102,6 +102,10 @@ describe("prStatusLabel", () => {
     expect(prStatusLabel([StuckReason.MULTIPLE_REASONS, StuckReason.PR_NEEDS_FIX])).toMatch(/needs fixes/);
   });
 
+  it("says a landed-work hold is not waiting for merge", () => {
+    expect(prStatusLabel([StuckReason.PR_LANDED_HELD])).toMatch(/held/);
+  });
+
   it("reports ready to merge for PR_READY_UNMERGED", () => {
     expect(prStatusLabel([StuckReason.PR_READY_UNMERGED])).toBe("ready to merge");
   });

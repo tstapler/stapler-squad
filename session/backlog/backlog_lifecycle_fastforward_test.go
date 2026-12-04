@@ -394,10 +394,21 @@ func reconcileSuperseded(t *testing.T, storage *session.Storage, repoPath, prBas
 	return checker.closeCalled
 }
 
+// addOfflineOrigin gives repoPath a GitHub origin identity without the network:
+// the URL is read once (and cached) for owner/repo, then repointed at nothing so
+// IsCommitOnMain's best-effort fetch fails at once.
+func addOfflineOrigin(t *testing.T, repoPath, ownerRepo string) {
+	t.Helper()
+	addOrigin(t, repoPath, ownerRepo)
+	_, err := github.GetRemoteURL(repoPath)
+	require.NoError(t, err)
+	runGitTestCmd(t, repoPath, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "absent.git"))
+}
+
 // supersededOnFFBranch seeds the pr_pending item and its worktree row on ffBranch.
 func supersededOnFFBranch(t *testing.T, storage *session.Storage, repoPath, baseSHA string) {
 	t.Helper()
-	addOrigin(t, repoPath, "tstapler/stapler-squad")
+	addOfflineOrigin(t, repoPath, "tstapler/stapler-squad")
 	supersededItem(t, storage, repoPath, baseSHA, 342)
 	attachWorktree(t, storage, repoPath, ffBranch, baseSHA)
 }
@@ -434,6 +445,7 @@ func masterDefaultRepo(t *testing.T) (repoPath, baseSHA string) {
 // landedPR is a pr_pending item whose own commit is on main, ready to be swept
 // with find answering the PR lookup.
 type landedPR struct {
+	repoPath string
 	storage  *session.Storage
 	itemID   string
 	listener *BacklogLifecycleListener
@@ -452,13 +464,14 @@ func newLandedPR(t *testing.T, checker *fakePRPendingChecker, find func() (*gith
 	commitFile(t, repoPath, "fix.txt", "the session's own fix")
 	runGitTestCmd(t, repoPath, "checkout", "main")
 	runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
+	runGitTestCmd(t, repoPath, "update-ref", "refs/remotes/origin/main", "main")
 	runGitTestCmd(t, repoPath, "checkout", ffBranch)
 	supersededOnFFBranch(t, storage, repoPath, baseSHA)
 	items, err := storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{})
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 
-	f := &landedPR{storage: storage, itemID: items[0].ID, listener: NewBacklogLifecycleListener(storage),
+	f := &landedPR{repoPath: repoPath, storage: storage, itemID: items[0].ID, listener: NewBacklogLifecycleListener(storage),
 		spawner: &fakePRFixSpawner{}, notifier: &sessiontest.FakeNotifier{}}
 	overridePRPendingChecker(t, f.listener, checker)
 	f.listener.SetPRFixSpawner(f.spawner)
@@ -559,6 +572,109 @@ func TestReconcilePRPending_should_SkipAndRecord_When_PRLookupFails(t *testing.T
 			})
 		}
 	}
+}
+
+// An earlier fix cycle's row would still offer "Retry now" beside the deferral.
+func TestReconcilePRPending_should_ClearFixRow_When_LookupFails(t *testing.T) {
+	t.Parallel()
+	f := newLandedPR(t, failingCIChecker(), func() (*github.PRInfo, error) { return nil, github.ErrRateLimited })
+	_, err := f.storage.MarkStuck(context.Background(), f.itemID, domain.StuckReasonPRNeedsFix, domain.BacklogStatusPRPending, "earlier cycle")
+	require.NoError(t, err)
+
+	f.sweep()
+
+	assert.Equal(t, []domain.StuckReason{domain.StuckReasonPRLandedHeld}, f.openReasons(t))
+}
+
+func TestReconcilePRPending_should_NotifyOnce_When_LookupKeepsFailingPastTheDwell(t *testing.T) {
+	t.Parallel()
+	failing := true
+	f := newLandedPR(t, failingCIChecker(), func() (*github.PRInfo, error) {
+		if failing {
+			return nil, errors.New("401 Bad credentials")
+		}
+		return intoReleaseBranch()
+	})
+	f.listener.landedLookupDwell = time.Nanosecond
+	f.sweep()
+	f.sweep()
+	assert.Equal(t, []string{"PR lookup keeps failing"}, f.notifier.Titles())
+
+	// The confirmed hold is new information; a later failure is not.
+	for _, fail := range []bool{false, true, false} {
+		failing = fail
+		f.sweep()
+	}
+
+	assert.Equal(t, []string{"PR lookup keeps failing", "PR targets another branch"}, f.notifier.Titles())
+}
+
+func TestReconcilePRPending_should_KeepTheHold_When_PRIsOnlyPendingOrUnknown(t *testing.T) {
+	t.Parallel()
+	for name, interim := range map[string]*git.PRStatus{
+		"ci_pending": {Mergeable: "MERGEABLE", CIPending: true},
+		"unknown":    {Mergeable: "UNKNOWN"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			checker := failingCIChecker()
+			failingStatus := checker.status
+			f := newLandedPR(t, checker, intoReleaseBranch)
+			for range 3 {
+				checker.status = failingStatus
+				f.sweep()
+				checker.status = interim
+				f.sweep()
+			}
+
+			assert.Contains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+			assert.Len(t, f.notifier.Titles(), 1)
+		})
+	}
+}
+
+// With no default-branch ref left, "did it land" has no answer, which is not "no".
+func TestReconcilePRPending_should_KeepTheHold_When_LandedCheckErrors(t *testing.T) {
+	t.Parallel()
+	f := newLandedPR(t, failingCIChecker(), intoReleaseBranch)
+	f.sweep()
+	runGitTestCmd(t, f.repoPath, "branch", "-D", "main")
+	runGitTestCmd(t, f.repoPath, "update-ref", "-d", "refs/remotes/origin/main")
+
+	f.sweep()
+
+	assert.False(t, f.spawner.spawnCalled)
+	assert.Contains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+}
+
+func TestReconcilePRPending_should_ReleaseTheHold_When_NewCommitIsNotLanded(t *testing.T) {
+	t.Parallel()
+	for name, newChecker := range unhealthyCheckers() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newLandedPR(t, newChecker(), intoReleaseBranch)
+			f.sweep()
+			commitFile(t, f.repoPath, "more.txt", "further work, not on main")
+
+			f.sweep()
+
+			assert.NotContains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
+			assert.True(t, f.spawner.spawnCalled, "unlanded work takes the normal fix path")
+		})
+	}
+}
+
+func TestSelfHealStuck_should_ResolveTheHold_When_ItemLeavesPRPending(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newLandedPR(t, failingCIChecker(), intoReleaseBranch)
+	f.sweep()
+	_, err := f.storage.RawTransitionBacklogItemStatus(ctx, f.itemID, domain.BacklogStatusDone, nil, instance.TriggeredByUser)
+	require.NoError(t, err)
+
+	f.listener.selfHealStuck(ctx, f.storage.Repo)
+
+	assert.NotContains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
 }
 
 // A row recorded for a failed lookup has not told anyone yet.

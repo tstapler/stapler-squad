@@ -160,6 +160,7 @@ type BacklogLifecycleListener struct {
 	// conflictRetries throttles conflict-only PR fixes (see remediatePRFixWithBackoffGate).
 	conflictRetries    conflictretry.ConflictRetryLedger
 	conflictRetryClock func() time.Time // nil: time.Now
+	landedLookupDwell  time.Duration    // 0: defaultLandedLookupDwell
 
 	// terminalSettled lets the 60s done/archived safety-net sweeps skip items they
 	// already fully handled (see terminalSweepSettleTTL); sweepClock nil: time.Now.
@@ -1599,18 +1600,26 @@ func (l *BacklogLifecycleListener) countAuthoredCommits(ctx context.Context, rep
 // later `git reset`, another branch's commits that have since landed), so it is
 // re-checked against the branch whenever the base is known. Errors read as no.
 func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) bool {
+	authored, err := l.authoredWork(ctx, repoPath, work, sha)
+	if err != nil {
+		log.Warn("[BacklogLifecycle] authoredWorkAt count failed", "session", work.SessionUUID, "sha", sha, "error", err)
+	}
+	return authored
+}
+
+// authoredWork is authoredWorkAt keeping the count error apart from "no".
+func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) (bool, error) {
 	if work.CommitCountSinceSpawn == 0 {
-		return false
+		return false, nil
 	}
 	if work.BaseCommitSha == "" {
-		return true
+		return true, nil
 	}
 	n, err := l.countAuthoredCommits(ctx, repoPath, work, sha)
 	if err != nil {
-		log.Warn("[BacklogLifecycle] authoredWorkAt count failed", "session", work.SessionUUID, "sha", sha, "error", err)
-		return false
+		return false, err
 	}
-	return n > 0
+	return n > 0, nil
 }
 
 // planApprovalStaleness is how long a queued item may sit blocked by
