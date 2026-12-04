@@ -280,6 +280,12 @@ func setSessionLifecycleFields(sessionUpdate *ent.SessionUpdateOne, data domain.
 	if data.GitHubHost != "" {
 		sessionUpdate.SetGithubHost(data.GitHubHost)
 	}
+	if data.GitHubSourceRef != "" {
+		sessionUpdate.SetGithubSourceRef(data.GitHubSourceRef)
+	}
+	if data.ClonedRepoPath != "" {
+		sessionUpdate.SetClonedRepoPath(data.ClonedRepoPath)
+	}
 }
 
 // updateWorktreeRow upserts the session's worktree row.

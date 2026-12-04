@@ -29,6 +29,4 @@ func (h prHost) DetachPR(ref domain.PRRef) bool { return h.i.DetachPR(ref) }
 
 func (h prHost) PinPR(ref domain.PRRef, pinned bool) bool { return h.i.PinPR(ref, pinned) }
 
-func (h prHost) DetachInMemory(ref domain.PRRef) {
-	_ = h.i.sendSyncErr(func(s *instanceState) error { detachPRLocked(s.inst, ref); return nil })
-}
+func (h prHost) DetachInMemory(ref domain.PRRef) { h.i.DetachPR(ref) }

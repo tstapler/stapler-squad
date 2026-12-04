@@ -274,6 +274,7 @@ var repostateCatalog = []seriesSpec{
 	{"reach_builds_total", "Reach sets built, by how (scratch walk or incremental extension)", "kind", kindCounter},
 	{"stat_calls_total", "File stats issued by the scan loop", "", kindCounter},
 	{"stat_calls_per_scan", "File stats per completed scan cycle (integer mean since start)", "", kindGauge},
+	{"nanos_forced_hashes_total", "Content hashes forced only by a sub-second mtime mismatch", "", kindCounter},
 	{"graph_extension_total", "Walks that decoded commits, extending the shared graph", "", kindCounter},
 	{"graph_extension_over_100ms_total", "Graph-extending walks slower than 100 ms", "", kindCounter},
 	{"commit_parents_reader", "Active CommitParentsReader implementation (1 for the active impl)", "impl", kindGauge},

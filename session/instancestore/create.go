@@ -201,6 +201,12 @@ func setSessionCreateGitHubFields(sessionCreate *ent.SessionCreate, data domain.
 	if data.GitHubHost != "" {
 		sessionCreate.SetGithubHost(data.GitHubHost)
 	}
+	if data.GitHubSourceRef != "" {
+		sessionCreate.SetGithubSourceRef(data.GitHubSourceRef)
+	}
+	if data.ClonedRepoPath != "" {
+		sessionCreate.SetClonedRepoPath(data.ClonedRepoPath)
+	}
 	if data.ArchivedAt != nil {
 		sessionCreate.SetArchivedAt(*data.ArchivedAt)
 	}

@@ -1,3 +1,4 @@
+import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 /**
  * Characterises how the five pathname consumers react to `/review-queue` vs `/review-queue/`.
  *
@@ -58,9 +59,11 @@ jest.mock("@/lib/contexts/NotificationContext", () => ({
 }));
 jest.mock("@/lib/utils/notificationGrouping", () => ({ countNeedsAttention: () => 0 }));
 jest.mock("@/lib/contexts/OmnibarContext", () => ({ useOmnibar: () => ({ open: jest.fn() }) }));
-jest.mock("@/lib/contexts/AuthContext", () => ({
-  useAuth: () => ({ authenticated: false, authEnabled: false }),
-}));
+jest.mock("@/lib/contexts/AuthContext", () => {
+  const { makeAuthContextValue } = jest.requireActual("@/test-utils/authContextMock") as { makeAuthContextValue: typeof MakeAuthContextValue };
+  const value = makeAuthContextValue();
+  return { useAuth: () => value };
+});
 jest.mock("@/lib/hooks/useHandedness", () => ({
   useHandedness: () => ({ leftHanded: false, toggleHandedness: jest.fn() }),
   HANDEDNESS_KEY: "stapler-squad:left-handed",

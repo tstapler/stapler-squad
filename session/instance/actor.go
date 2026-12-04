@@ -5,7 +5,7 @@ package instance
 // instance-typed helpers around it.
 //
 //   - instanceState: capability token proving a closure runs inside an actor command.
-//   - sendSyncValue/sendCtxValue/sendSyncErr/send/sendCtx: route a command through the mailbox,
+//   - sendSyncValue/sendCtxValue/sendSyncErr/send: route a command through the mailbox,
 //     or run it inline on the calling goroutine when the instance has no LiveInstance yet.
 //   - LiveInstance.sendSync: synchronous send of a command that takes the *Instance (tests).
 
@@ -20,23 +20,19 @@ type command func(i *Instance)
 
 // instanceState is a capability token that proves a function is executing
 // inside an actor command (or the nil-actor fallback path used by tests).
-// Only constructed inside sendSyncErr/send/sendCtx closures — never copied out.
+// Only constructed inside sendSyncErr/send/sendCtxValue closures — never copied out.
 // Functions that accept *instanceState ("Locked" twins) access Instance fields
 // directly without stateMutex.
 type instanceState struct {
 	inst *Instance
 }
 
-// callActor runs fn on the actor goroutine and returns its result. If liveInstance is nil (before
-// NewLiveInstance, or in tests), fn runs directly on the calling goroutine without locking. The
-// cancellation contract is record.Call's.
+// callActor runs fn on the actor goroutine and returns its result. Before NewLiveInstance (or in
+// tests) fn runs directly on the calling goroutine without locking. The cancellation contract is
+// record.Call's.
 func callActor[T any](callerCtx context.Context, i *Instance, fn func(*instanceState) (T, error)) (T, error) {
-	li := i.liveInstance.Load()
-	if li == nil {
+	return record.Do(callerCtx, &i.rec, func() (T, error) {
 		return fn(&instanceState{inst: i})
-	}
-	return record.Call(callerCtx, li.mb, func() (T, error) {
-		return fn(&instanceState{inst: li.Instance})
 	})
 }
 
@@ -53,7 +49,7 @@ func sendCtxValue[T any](ctx context.Context, i *Instance, fn func(*instanceStat
 }
 
 // sendSyncErr enqueues fn on the actor mailbox and blocks until it executes.
-// If liveInstance is nil (e.g. before NewLiveInstance, or in tests), fn runs
+// Without a mailbox (e.g. before NewLiveInstance, or in tests), fn runs
 // directly on the calling goroutine without locking. fn must not write caller
 // variables that the caller reads after sendSyncErr returns: on actor shutdown
 // the call returns early while fn may still be running. Use sendSyncValue to
@@ -66,26 +62,10 @@ func (i *Instance) sendSyncErr(fn func(*instanceState) error) error {
 }
 
 // send enqueues fn on the actor mailbox in a fire-and-forget goroutine.
-// If liveInstance is nil, fn runs directly on the calling goroutine.
+// Without a mailbox, fn runs directly on the calling goroutine.
 // Used for callbacks that must not block the caller (e.g. PTY reader, tmux exit).
 func (i *Instance) send(fn func(*instanceState)) {
-	li := i.liveInstance.Load()
-	if li == nil {
-		fn(&instanceState{inst: i})
-		return
-	}
-	record.Send(li.mb, func() { fn(&instanceState{inst: li.Instance}) })
-}
-
-// sendCtx enqueues fn on the actor mailbox and blocks with caller-supplied timeout.
-// If liveInstance is nil, fn runs directly and returns nil. The same
-// early-return rule as sendSyncErr applies: use sendCtxValue to return a result.
-func (i *Instance) sendCtx(ctx context.Context, fn func(*instanceState)) error {
-	_, err := sendCtxValue(ctx, i, func(s *instanceState) (struct{}, error) {
-		fn(s)
-		return struct{}{}, nil
-	})
-	return err
+	record.Post(&i.rec, func() { fn(&instanceState{inst: i}) })
 }
 
 // sendSync enqueues cmd on li's mailbox and blocks until the actor executes it. Returns the

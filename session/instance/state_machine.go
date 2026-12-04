@@ -95,7 +95,7 @@ func CanTransition(from, to domain.Status) bool {
 
 // canTransitionLocked reports whether the instance's current status can legally
 // transition to `to`, without mutating any state, and returns the status it
-// checked. Must only be called from within sendSyncErr/send/sendCtx closures.
+// checked. Must only be called from within sendSyncErr/send/sendCtxValue closures.
 func canTransitionLocked(s *instanceState, to domain.Status) (domain.Status, bool) {
 	status := s.inst.liveStatus()
 	return status, CanTransition(status, to)

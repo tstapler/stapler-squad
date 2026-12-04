@@ -39,7 +39,7 @@ Only a user RPC pins; automation never does.
 
 ## Legacy mirror
 
-The legacy fields (`github_pr_*` columns and `Instance.GitHubPR*`) are always a projection of the active PR once a session has any link. They are written from one place (`Instance.AttachPR`, `session/instance_pr_set.go`) and do not depend on any flag or scope. A reconciler corrects drift through the actor and counts it in `ssq_session_pr_mirror_drift_total{kind}` (`corrected`, `unrepresented_skipped`).
+The legacy fields (`github_pr_*` columns and `Instance.GitHubPR*`) are always a projection of the active PR once a session has any link. The set writers that project them are in `session/instance/internal/record/prs.go` and do not depend on any flag or scope. A reconciler corrects drift through the actor and counts it in `ssq_session_pr_mirror_drift_total{kind}` (`corrected`, `unrepresented_skipped`).
 
 ## Flags and scopes
 

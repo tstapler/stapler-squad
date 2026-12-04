@@ -79,24 +79,16 @@ func TestTransitionTo_should_RejectFailedToActive_When_MustGoThroughCreatingFirs
 	assert.Equal(t, domain.ErrInvalidTransition{From: domain.Failed, To: domain.Active}, err)
 }
 
-// TestFailureReason_should_RoundTrip_When_SetViaLockedHelper verifies the
-// unexported failureReason field (Task 1.1.2c) round-trips through the
-// setFailureReasonLocked/FailureReason() accessor pair. There is deliberately
-// no public setter — setFailureReasonLocked is only reachable from within an
-// actor command (Epic 1.2's TryForceStatusIfEpoch), exercised here directly via
-// sendSyncErr the same way that closure will call it.
-func TestFailureReason_should_RoundTrip_When_SetViaLockedHelper(t *testing.T) {
+// TestFailureReason_should_RoundTrip_When_SetByTheTerminalWrite verifies the
+// failure reason (Task 1.1.2c) round-trips through FailureReason(). There is
+// deliberately no setter: TryForceStatusIfEpoch is its only writer.
+func TestFailureReason_should_RoundTrip_When_SetByTheTerminalWrite(t *testing.T) {
 	t.Parallel()
 	inst := NewWithData(fields.Data{Title: "test-failure-reason", Status: domain.Failed})
 
 	assert.Empty(t, inst.FailureReason(), "failureReason must be empty before it is ever set")
 
-	err := inst.sendSyncErr(func(s *instanceState) error {
-		setFailureReasonLocked(s, "worktree creation failed: disk full")
-		return nil
-	})
-
-	require.NoError(t, err)
+	require.True(t, inst.TryForceStatusIfEpoch(0, domain.Failed, "worktree creation failed: disk full"))
 	assert.Equal(t, "worktree creation failed: disk full", inst.FailureReason())
 }
 
@@ -114,12 +106,7 @@ func TestStatusAndFailureReason_should_ReturnBothFieldsFromOneActorRoundTrip_Whe
 	assert.Equal(t, domain.Creating, status)
 	assert.Empty(t, reason)
 
-	err := inst.sendSyncErr(func(s *instanceState) error {
-		s.inst.Status = domain.Failed
-		setFailureReasonLocked(s, "StartupError")
-		return nil
-	})
-	require.NoError(t, err)
+	require.True(t, inst.TryForceStatusIfEpoch(0, domain.Failed, "StartupError"))
 
 	status, reason = inst.StatusAndFailureReason()
 	assert.Equal(t, domain.Failed, status)
