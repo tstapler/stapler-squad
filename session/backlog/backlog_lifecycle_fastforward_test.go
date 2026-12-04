@@ -2,6 +2,7 @@ package backlog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -430,9 +431,18 @@ func masterDefaultRepo(t *testing.T) (repoPath, baseSHA string) {
 	return repoPath, baseSHA
 }
 
-// sweepLandedPR runs two sweeps over a pr_pending item whose own commit is on
-// main, with find answering the PR lookup, and returns what they did.
-func sweepLandedPR(t *testing.T, checker *fakePRPendingChecker, find func() (*github.PRInfo, error)) (spawner *fakePRFixSpawner, notifier *sessiontest.FakeNotifier, lookups int) {
+// landedPR is a pr_pending item whose own commit is on main, ready to be swept
+// with find answering the PR lookup.
+type landedPR struct {
+	storage  *session.Storage
+	itemID   string
+	listener *BacklogLifecycleListener
+	spawner  *fakePRFixSpawner
+	notifier *sessiontest.FakeNotifier
+	lookups  int
+}
+
+func newLandedPR(t *testing.T, checker *fakePRPendingChecker, find func() (*github.PRInfo, error)) *landedPR {
 	t.Helper()
 	ctx := context.Background()
 	storage, cleanup := createTestStorage(t)
@@ -444,20 +454,38 @@ func sweepLandedPR(t *testing.T, checker *fakePRPendingChecker, find func() (*gi
 	runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
 	runGitTestCmd(t, repoPath, "checkout", ffBranch)
 	supersededOnFFBranch(t, storage, repoPath, baseSHA)
+	items, err := storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
 
-	listener := NewBacklogLifecycleListener(storage)
-	overridePRPendingChecker(t, listener, checker)
-	spawner, notifier = &fakePRFixSpawner{}, &sessiontest.FakeNotifier{}
-	listener.SetPRFixSpawner(spawner)
-	listener.SetNotifier(notifier)
-	listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
-		lookups++
+	f := &landedPR{storage: storage, itemID: items[0].ID, listener: NewBacklogLifecycleListener(storage),
+		spawner: &fakePRFixSpawner{}, notifier: &sessiontest.FakeNotifier{}}
+	overridePRPendingChecker(t, f.listener, checker)
+	f.listener.SetPRFixSpawner(f.spawner)
+	f.listener.SetNotifier(f.notifier)
+	f.listener.SetPRByNumberFinder(func(context.Context, string, string, int) (*github.PRInfo, error) {
+		f.lookups++
 		return find()
 	})
-	listener.refreshWorkSessionGitActivity(ctx)
-	listener.ReconcilePRPending(ctx, storage.Repo)
-	listener.ReconcilePRPending(ctx, storage.Repo)
-	return spawner, notifier, lookups
+	f.listener.refreshWorkSessionGitActivity(ctx)
+	return f
+}
+
+func (f *landedPR) sweep() { f.listener.ReconcilePRPending(context.Background(), f.storage.Repo) }
+
+func (f *landedPR) openReasons(t *testing.T) []domain.StuckReason {
+	t.Helper()
+	rows, err := f.storage.FindOpenStuckStates(context.Background())
+	require.NoError(t, err)
+	reasons := make([]domain.StuckReason, 0, len(rows))
+	for _, r := range rows {
+		reasons = append(reasons, r.Reason)
+	}
+	return reasons
+}
+
+func intoReleaseBranch() (*github.PRInfo, error) {
+	return &github.PRInfo{HeadRef: ffBranch, BaseRef: "release-1.x"}, nil
 }
 
 func unhealthyCheckers() map[string]func() *fakePRPendingChecker {
@@ -468,42 +496,100 @@ func unhealthyCheckers() map[string]func() *fakePRPendingChecker {
 }
 
 // A fix session would merge main into the PR's branch and push it, so a landed
-// commit on a PR into another branch is held for the owner instead.
+// commit on a PR into another branch is held under its own reason, and the rows
+// that offer a retry or call the PR ready are cleared.
 func TestReconcilePRPending_should_HoldAndNotifyOnce_When_PRTargetsAnotherBranch(t *testing.T) {
 	t.Parallel()
 	for name, newChecker := range unhealthyCheckers() {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			ctx := context.Background()
 			checker := newChecker()
-			spawner, notifier, lookups := sweepLandedPR(t, checker, func() (*github.PRInfo, error) {
-				return &github.PRInfo{HeadRef: ffBranch, BaseRef: "release-1.x"}, nil
-			})
+			f := newLandedPR(t, checker, intoReleaseBranch)
+			for _, stale := range []domain.StuckReason{domain.StuckReasonPRReadyUnmerged, domain.StuckReasonPRNeedsFix} {
+				_, err := f.storage.MarkStuck(ctx, f.itemID, stale, domain.BacklogStatusPRPending, "from an earlier sweep")
+				require.NoError(t, err)
+			}
+
+			f.sweep()
+			f.sweep()
 
 			assert.False(t, checker.closeCalled)
-			assert.False(t, spawner.spawnCalled, "no fix session may be started")
-			assert.Equal(t, []string{"PR targets another branch"}, notifier.Titles())
-			assert.Equal(t, 2, lookups, "one PR lookup per sweep")
+			assert.False(t, f.spawner.spawnCalled, "no fix session may be started")
+			assert.Equal(t, []string{"PR targets another branch"}, f.notifier.Titles())
+			assert.Equal(t, []domain.StuckReason{domain.StuckReasonPRLandedHeld}, f.openReasons(t))
+			assert.Equal(t, 2, f.lookups, "one PR lookup per sweep")
 		})
 	}
 }
 
-// A lookup GitHub refused says nothing about the PR, so the sweep does nothing.
-func TestReconcilePRPending_should_SkipTheCycle_When_PRLookupFailsTransiently(t *testing.T) {
+// A snoozed row is hidden from the open-row query; hidden is not "never told".
+func TestReconcilePRPending_should_StayQuiet_When_HeldRowIsSnoozed(t *testing.T) {
 	t.Parallel()
-	for name, newChecker := range unhealthyCheckers() {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			checker := newChecker()
-			spawner, notifier, lookups := sweepLandedPR(t, checker, func() (*github.PRInfo, error) {
-				return nil, github.ErrRateLimited
-			})
+	f := newLandedPR(t, failingCIChecker(), intoReleaseBranch)
+	f.sweep()
+	_, err := f.storage.SnoozeStuckState(context.Background(), f.itemID, domain.StuckReasonPRLandedHeld, time.Now().Add(time.Hour))
+	require.NoError(t, err)
 
-			assert.False(t, checker.closeCalled)
-			assert.False(t, spawner.spawnCalled, "no fix session may be started")
-			assert.Empty(t, notifier.Titles())
-			assert.Equal(t, 2, lookups, "one PR lookup per sweep")
-		})
+	f.sweep()
+	f.sweep()
+
+	assert.Len(t, f.notifier.Titles(), 1)
+}
+
+// A failed lookup says nothing about the PR: no close, no fix session, and a row
+// that shows why the item is waiting.
+func TestReconcilePRPending_should_SkipAndRecord_When_PRLookupFails(t *testing.T) {
+	t.Parallel()
+	for failure, lookupErr := range map[string]error{"rate_limited": github.ErrRateLimited, "bad_gateway": errors.New("502 Bad Gateway")} {
+		for name, newChecker := range unhealthyCheckers() {
+			t.Run(failure+"/"+name, func(t *testing.T) {
+				t.Parallel()
+				checker := newChecker()
+				f := newLandedPR(t, checker, func() (*github.PRInfo, error) { return nil, lookupErr })
+
+				f.sweep()
+				f.sweep()
+
+				assert.False(t, checker.closeCalled)
+				assert.False(t, f.spawner.spawnCalled, "no fix session may be started")
+				assert.Empty(t, f.notifier.Titles())
+				assert.Equal(t, []domain.StuckReason{domain.StuckReasonPRLandedHeld}, f.openReasons(t))
+				assert.Equal(t, 2, f.lookups, "one PR lookup per sweep")
+			})
+		}
 	}
+}
+
+// A row recorded for a failed lookup has not told anyone yet.
+func TestReconcilePRPending_should_Notify_When_LookupRecoversIntoAHold(t *testing.T) {
+	t.Parallel()
+	failing := true
+	f := newLandedPR(t, failingCIChecker(), func() (*github.PRInfo, error) {
+		if failing {
+			return nil, github.ErrRateLimited
+		}
+		return intoReleaseBranch()
+	})
+	f.sweep()
+	failing = false
+
+	f.sweep()
+
+	assert.Equal(t, []string{"PR targets another branch"}, f.notifier.Titles())
+}
+
+// Once the sweep no longer holds the item, the row must not outlive the hold.
+func TestReconcilePRPending_should_ReleaseTheHold_When_PRIsHealthyAgain(t *testing.T) {
+	t.Parallel()
+	checker := failingCIChecker()
+	f := newLandedPR(t, checker, intoReleaseBranch)
+	f.sweep()
+	checker.status = &git.PRStatus{Mergeable: "MERGEABLE"}
+
+	f.sweep()
+
+	assert.NotContains(t, f.openReasons(t), domain.StuckReasonPRLandedHeld)
 }
 
 // A commit on the default branch supersedes only a PR that targets it; a hotfix

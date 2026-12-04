@@ -1935,6 +1935,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		if superseded := l.closeIfSupersededByMain(ctx, g, &supersededItemData); superseded {
 			return
 		}
+		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/closed")
 
 		closedPrURL, closedPrNum := item.PrURL, item.PrNumber
 		l.conflictRetries.Clear(item.ID.String())
@@ -2050,6 +2051,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// selfHealStuck structurally cannot see (mirrors the
 		// PRReadyUnmerged handling immediately above).
 		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRNeedsFix, "ReconcilePRPending/healthy")
+		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
 		l.ciReruns.clear(item.ID.String())
 		// Only a known-clean PR resets the conflict throttle: GitHub reports UNKNOWN while
 		// it recomputes mergeability, and a conflicting PR flapping DIRTY/UNKNOWN must not
@@ -2079,6 +2081,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 	if superseded := l.closeIfSupersededByMain(ctx, g, &supersededItemData); superseded {
 		return
 	}
+	l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/not-held")
 
 	// 2d. CI is the only problem and every failing test is outside this PR's
 	// diff: a free `gh run rerun --failed` first, fix session only if it fails again.
@@ -2458,27 +2461,57 @@ func (l *BacklogLifecycleListener) verifyPRAssociation(ctx context.Context, item
 
 // holdLandedPRIntoOtherBranch parks an item whose commit is on the default branch
 // while its PR targets another one: a fix session would merge the default branch
-// into that PR and push it. Notifies once per distinct hold, even when an earlier
-// fix cycle already notified on the same pr_needs_fix row.
+// into that PR and push it. A row hidden from the open-row query (snoozed, or an
+// unreadable table) does not notify.
 func (l *BacklogLifecycleListener) holdLandedPRIntoOtherBranch(ctx context.Context, item *backlogdto.BacklogItemData, sha, defaultBranch, prBase string) {
-	detail := fmt.Sprintf("commit %s is already on %s but PR #%d targets %q, so it was neither closed nor sent to a fix session — merge or close it yourself", sha, defaultBranch, item.PrNumber, prBase)
-	rows, findErr := l.storage.FindOpenStuckStates(ctx)
-	prior, found := backlogdto.FindOpenStuckStateFor(rows, item.ID, domain.StuckReasonPRNeedsFix)
-	told := findErr == nil && found && prior.NotifiedAt != nil && prior.Context == detail
-	applied, err := l.storage.MarkStuck(ctx, item.ID, domain.StuckReasonPRNeedsFix, domain.BacklogStatusPRPending, detail)
-	if err != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] holdLandedPRIntoOtherBranch MarkStuck item=%s: %v", item.ID, err)
+	detail := fmt.Sprintf("commit %s is already on %s but PR #%d targets %q, so the item was not auto-completed and no fix session will be started. Merge the PR (reopening it first if closed), or close it and mark the item done", sha, defaultBranch, item.PrNumber, prBase)
+	if !l.markLandedPRHeld(ctx, item.ID, detail) {
 		return
 	}
-	if !applied || told {
+	// The hold supersedes any earlier fix cycle, and with it that row's retry action.
+	l.resolveLandedPRRow(ctx, item.ID, domain.StuckReasonPRNeedsFix)
+	rows, err := l.storage.FindOpenStuckStates(ctx)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] holdLandedPRIntoOtherBranch FindOpenStuckStates item=%s: %v", item.ID, err)
+		return
+	}
+	row, visible := backlogdto.FindOpenStuckStateFor(rows, item.ID, domain.StuckReasonPRLandedHeld)
+	if !visible || row.NotifiedAt != nil {
 		return
 	}
 	l.notify(item.ID, "PR targets another branch", fmt.Sprintf("%s — %s.", item.Title, detail),
 		8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
 		false, true, // urgent, important
 	)
-	if _, notifyErr := l.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonPRNeedsFix); notifyErr != nil {
+	if _, notifyErr := l.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonPRLandedHeld); notifyErr != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] holdLandedPRIntoOtherBranch MarkStuckNotified item=%s: %v", item.ID, notifyErr)
+	}
+}
+
+// deferLandedPR records that a landed item's PR could not be looked up. The next
+// sweep retries; falling through could start a fix session for shipped work.
+func (l *BacklogLifecycleListener) deferLandedPR(ctx context.Context, item *backlogdto.BacklogItemData, sha, defaultBranch string, lookupErr error) {
+	log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d lookup failed (%v) — retrying next tick", item.ID, item.PrNumber, lookupErr)
+	l.markLandedPRHeld(ctx, item.ID, fmt.Sprintf("commit %s is already on %s but PR #%d could not be looked up (%v); retrying", sha, defaultBranch, item.PrNumber, lookupErr))
+}
+
+// markLandedPRHeld opens or refreshes the hold row and reports whether it applied.
+func (l *BacklogLifecycleListener) markLandedPRHeld(ctx context.Context, itemID, detail string) bool {
+	applied, err := l.storage.MarkStuck(ctx, itemID, domain.StuckReasonPRLandedHeld, domain.BacklogStatusPRPending, detail)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] markLandedPRHeld MarkStuck item=%s: %v", itemID, err)
+		return false
+	}
+	if applied {
+		// A held PR may be closed, and is not waiting to be merged as the item's work.
+		l.resolveLandedPRRow(ctx, itemID, domain.StuckReasonPRReadyUnmerged)
+	}
+	return applied
+}
+
+func (l *BacklogLifecycleListener) resolveLandedPRRow(ctx context.Context, itemID string, reason domain.StuckReason) {
+	if _, err := l.storage.ResolveStuck(ctx, itemID, reason); err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] resolveLandedPRRow item=%s reason=%s: %v", itemID, reason, err)
 	}
 }
 
@@ -2495,7 +2528,7 @@ func (l *BacklogLifecycleListener) holdLandedPRIntoOtherBranch(ctx context.Conte
 //
 // Returns true when the caller must do nothing more with this item this tick:
 // it was closed out this way, it is held because the PR targets another branch,
-// or GitHub refused the PR lookup. Returns false — the caller proceeds with its
+// or the PR could not be looked up. Returns false — the caller proceeds with its
 // normal path — whenever this can't be determined:
 // no work session, no recorded commit SHA, an IsCommitOnMain error, or the
 // commit genuinely isn't on main yet.
@@ -2576,18 +2609,17 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	// strength of item.PrNumber alone.
 	wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID)
 	if wtErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d head branch no longer verifiably matches the tracked branch — skipping auto-close (was this item's PR attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber)
-		return false
+		l.deferLandedPR(ctx, item, lastCommitSha, supersedeBranch, wtErr)
+		return true
 	}
 	own := prOwnershipFor(lastWork, &wt)
 	info, matches, verifyErr := l.lookupOwnedPR(ctx, item.RepoPath, item.PrURL, own, item.PrNumber)
-	if github.IsTransientRequestError(verifyErr) {
-		// Falling through would start a fix session for work that may have shipped.
-		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d lookup deferred (%v) — retrying next tick", item.ID, item.PrNumber, verifyErr)
+	if verifyErr != nil {
+		l.deferLandedPR(ctx, item, lastCommitSha, supersedeBranch, verifyErr)
 		return true
 	}
-	if verifyErr != nil || !matches {
-		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d can't be verified as this item's — skipping auto-close (%s, verifyErr=%v, matched=%t; was it attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber, own, verifyErr, matches)
+	if !matches {
+		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d can't be verified as this item's — skipping auto-close (%s; was it attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber, own)
 		return false
 	}
 

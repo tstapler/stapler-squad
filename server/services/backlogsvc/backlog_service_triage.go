@@ -1207,7 +1207,7 @@ func (s *BacklogService) publishOpenPRWarning(itemID string, warnings []string) 
 // prPendingScopedStuckReasons are the stuck reasons that only describe a pr_pending item.
 var prPendingScopedStuckReasons = []domain.StuckReason{
 	domain.StuckReasonReworkCap, domain.StuckReasonPRReadyUnmerged, domain.StuckReasonPushFailed,
-	domain.StuckReasonPRNeedsFix, domain.StuckReasonPRPendingNoPR, domain.StuckReasonMergedPRUnverified,
+	domain.StuckReasonPRNeedsFix, domain.StuckReasonPRPendingNoPR, domain.StuckReasonMergedPRUnverified, domain.StuckReasonPRLandedHeld,
 	domain.StuckReasonMultipleReasons, domain.StuckReasonSteerFailed, domain.StuckReasonRespawnBlockedActive,
 }
 

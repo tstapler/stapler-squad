@@ -2149,7 +2149,7 @@ func (l *BacklogLifecycleListener) selfHealStuck(ctx context.Context, er *sessio
 			resolve = row.ItemStatus != domain.BacklogStatusQueued
 		case domain.StuckReasonPRPendingNoPR:
 			resolve = row.ItemStatus != domain.BacklogStatusPRPending
-		case domain.StuckReasonPRNeedsFix, domain.StuckReasonMergedPRUnverified:
+		case domain.StuckReasonPRNeedsFix, domain.StuckReasonMergedPRUnverified, domain.StuckReasonPRLandedHeld:
 			resolve = row.ItemStatus != domain.BacklogStatusPRPending
 		case domain.StuckReasonRepeatedNoopDispatch:
 			// Commit-landed resolution is reconcileRepeatedNoopDispatch's

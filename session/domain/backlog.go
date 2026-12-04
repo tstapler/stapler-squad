@@ -337,6 +337,11 @@ const (
 	// structured caller/from/to/denied_reason (FormatTransitionDeniedContext);
 	// the same caller clears it on its next successful claim.
 	StuckReasonTransitionDenied StuckReason = "transition_denied"
+	// StuckReasonPRLandedHeld: a pr_pending item's commit is already on the
+	// default branch, but its PR targets another branch or could not be looked
+	// up. A fix session would merge the default branch into the PR, so this
+	// reason deliberately has no retry or reset action.
+	StuckReasonPRLandedHeld StuckReason = "pr_landed_held"
 )
 
 // AllStuckReasons lists every valid StuckReason constant.
@@ -368,6 +373,7 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
 	StuckReasonOversizedScope,
+	StuckReasonPRLandedHeld,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -381,7 +387,7 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
 		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
-		StuckReasonOversizedScope:
+		StuckReasonOversizedScope, StuckReasonPRLandedHeld:
 		return true
 	}
 	return false
