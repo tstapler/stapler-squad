@@ -56,7 +56,7 @@ jobs:
       # server/services runs WITHOUT -race: the pure-Go sqlite driver made
       # session.NewEntRepository()'s ent schema migration ~2.9s/call under -race (vs ~0.77s
       # without), and server/services has 308 createTestStorage(t) call sites (BUG-083/BUG-099).
-      # build.yml's test-affected/test-rest already run server/services under -race.
+      # build.yml's test-shard and main-ci.yml's test-rest already run server/services under -race.
       #
       # Each suite has a 25m soft budget under the job's 60m hard ceiling, so a breach fails with a
       # diagnosable marker. Both suites always run so one failure does not hide the other.

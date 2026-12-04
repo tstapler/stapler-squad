@@ -1,6 +1,7 @@
 import type { makeAuthContextValue as MakeAuthContextValue } from "@/test-utils/authContextMock";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import { SessionClockProvider } from "@/lib/auth/SessionClockContext";
+import { clockTime } from "@/lib/auth/sessionDisplay";
 import React from "react";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import { BottomNav } from "../BottomNav";
@@ -321,9 +322,12 @@ describe("BottomNav More sheet session row", () => {
 
   afterEach(() => {
     mockAuth = undefined;
+    jest.useRealTimers();
   });
 
-  it("BottomNav_should_ShowAuthRowAndSignOut_When_MoreSheetOpenAuthenticated", async () => {
+  // The expiry text gains a weekday when it is not today, so the start time is pinned.
+  const expectAuthRowAndSignOut = async (start: Date) => {
+    jest.useFakeTimers({ now: start });
     mockAuth = signedIn();
     renderNav();
 
@@ -332,10 +336,18 @@ describe("BottomNav More sheet session row", () => {
     expect(sheet().className).toContain("moreSheetOpen");
     const row = await screen.findByTestId("more-auth-row", {}, { timeout: 5000 });
     expect(row).toHaveTextContent("Signed in (link) - 42m");
-    expect(row).toHaveTextContent(/Expires \d/);
+    expect(row.textContent).toContain(`Expires ${clockTime(new Date(start.getTime() + 2_520_000), start)}`);
     expect(screen.getByTestId("more-signout")).toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(sheet().className).not.toContain("moreSheetOpen");
+  };
+
+  it("BottomNav_should_ShowAuthRowAndSignOut_When_MoreSheetOpenAuthenticated", async () => {
+    await expectAuthRowAndSignOut(new Date(2026, 0, 14, 12, 0, 0));
+  });
+
+  it("BottomNav_should_ShowAuthRowWithWeekday_When_SessionExpiresTomorrow", async () => {
+    await expectAuthRowAndSignOut(new Date(2026, 0, 14, 23, 50, 0));
   });
 
   it("BottomNav_should_HideAuthRow_When_AuthDisabledOrUnauthenticated", () => {

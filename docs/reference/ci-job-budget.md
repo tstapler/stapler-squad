@@ -15,7 +15,7 @@ The script is an upper bound for jobs whose skip comes from `needs:` or a `detec
 
 | Trigger | Workflow | Notes |
 |---|---|---|
-| Every non-docs PR | `build.yml` | `detect-changes`, `prepare`, `web-checks` (smoke next+bun, built-assets, supply chain, Storybook), `test-affected`, `go-guards` (delivery gate, git oracle, install check, PTY race), the e2e jobs |
+| Every non-docs PR | `build.yml` | `detect-changes`, `prepare`, `web-checks` (smoke next+bun, built-assets, supply chain, Storybook), `test-shard` (3 legs) and `test-affected` (their single verdict; see [PR Go test shards](#pr-go-test-shards)), `go-guards` (delivery gate, git oracle, install check, PTY race), the e2e jobs |
 | Every PR | `backlog-scaffolding-guard.yml` | Two always-run jobs, no `paths:` filter. `guard` (`pr-diff-guards`): API-only diff checks. `promo-guards`: depth-2 checkout, prebuilt `promoguard`, banned-term scan, binary-media guard (`allow-media` label override) and docs coverage, reading every gate input from the base blob. The workflow also fires on `labeled`/`unlabeled`; `guard` skips those events and `promo-guards` runs only for the `allow-media` label |
 | PR touching Go/web/proto paths or any workflow | `lint.yml` | one `lint` job (Go, web, ShellCheck, buf breaking, `make vet-tags` for opt-in build tags, the `tools/ci/testshards` guard, the `services-cap` CI wiring pin, which `bazel-guards` also runs) |
 | PR touching Go files | `goreleaser-check.yml` | config check + CGO_ENABLED=0 build smoke in one job |
@@ -67,6 +67,14 @@ A tool that runs a plain `git clone` of a blobless checkout cannot fetch the mis
 
 Estimate behind the split, from six Main CI runs on 2026-11-26: the `test-rest` test step took 1254-1737 s of its 1800 s, `test-tmux`'s 255-399 s of 1020 s. The slice averaged 708 of 3023 package-seconds in `test-rest`; `session/unfinished` alone ran up to 392 s, so expect the slice to take about 275-400 s and both steps about 50-80% of budget. A `tmux` failure plus its rerun can leave the slice too little of the 17 minutes to finish. Re-measure after merge and move patterns in `testshards.go` if one side drifts.
 
+## PR Go test shards
+
+`build.yml`'s `test-shard` matrix runs the PR-time Go tests in three legs, and `test-affected` (check name unchanged: `Test (affected packages only, fast signal)`) passes only if all three did. `go run ./tools/ci/testshards -pr <shard>` splits `./...` into `session-slice` (the same patterns as on main), `session` (the rest of `session/...`, plus `tools/...`) and the catch-all `rest`; an affected-package subset goes through the same split (`-filter`). `tools/ci/testshards` tests that each package runs in exactly one leg and that the matrix lists every shard; `lint.yml` partitions the real `go list ./...`.
+
+Why: in one job the test step of six successful full-suite runs on 2026-12-03 took 1604-2409 s (median 2181 s), and the job was cancelled at 45 min on PR #1923. Package-seconds from run [47205662786](https://github.com/tstapler/stapler-squad/actions/runs/47205662786) split about 1.8k / 1.9k / 2.1k across the shards; `session/backlog` (1119 s there, sharing the runner) is the largest single package.
+
+Cost: `count-pr-checks.py` goes from 32 to 35 checks on a code PR touching every filtered path (the three legs; the verdict job keeps the old job's check), and a PR run gains 2 concurrent jobs: peaks of 14 on 2202eb0fe and 7881cf785 become about 16, under the 20-job rule. A push to main skips the legs and the verdict, so it adds 1 skipped check and no concurrency. Runner minutes rise by about two extra job setups and duplicated compiles.
+
 ## Cache policy
 
 The Actions cache is capped at 10 GB per repo and evicts oldest-first past it. A PR run can read caches from its own ref and from main, never from sibling PRs, so a PR that saves a cache only ever feeds itself. Before this policy 7 `setup-go-*` entries (five of them 1.1 GB copies saved from PR refs) plus 3.3 GB of Bazel entries from one PR pushed the repo to 11.2 GB of 48 entries, and every key was a content hash only, so a saved cache was never refreshed.
@@ -83,7 +91,7 @@ The Actions cache is capped at 10 GB per repo and evicts oldest-first past it. A
 
 ## Runner utilization
 
-Heavy jobs (`prepare`, `web-checks`, `e2e-binary-bun`, `e2e-bun-shard`, `test-affected`, `go-guards`, `lint`, `mcp-integration`, `ux-analysis`, and the `main-ci.yml` test jobs) run a background sampler (`.github/actions/runner-utilization`, `tools/ci/runner-utilization.py`) and a final `if: always()` report step. Each job's summary shows cores busy, iowait, steal, peak memory, and PSI stall share, and uploads a tiny `util-<label>` artifact (7 days). Both steps swallow their own errors and cannot fail a job.
+Heavy jobs (`prepare`, `web-checks`, `e2e-binary-bun`, `e2e-bun-shard`, `test-shard`, `test-affected`, `go-guards`, `lint`, `mcp-integration`, `ux-analysis`, and the `main-ci.yml` test jobs) run a background sampler (`.github/actions/runner-utilization`, `tools/ci/runner-utilization.py`) and a final `if: always()` report step. Each job's summary shows cores busy, iowait, steal, peak memory, and PSI stall share, and uploads a tiny `util-<label>` artifact (7 days). Both steps swallow their own errors and cannot fail a job.
 
 Aggregate across recent runs (needs `gh`; artifacts expire after 7 days):
 
