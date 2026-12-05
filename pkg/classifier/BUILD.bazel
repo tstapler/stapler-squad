@@ -30,6 +30,7 @@ alias(
 go_test(
     name = "classifier_test",
     srcs = [
+        "classifier_python_stdin_test.go",
         "classifier_refs_test.go",
         "classifier_test.go",
         "command_parser_test.go",
