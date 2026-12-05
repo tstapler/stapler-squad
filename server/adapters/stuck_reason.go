@@ -63,6 +63,8 @@ func FromProtoStuckReason(reason sessionv1.StuckReason) domain.StuckReason { //n
 		return domain.StuckReasonTransitionDenied
 	case sessionv1.StuckReason_STUCK_REASON_OVERSIZED_SCOPE:
 		return domain.StuckReasonOversizedScope
+	case sessionv1.StuckReason_STUCK_REASON_PR_LANDED_HELD:
+		return domain.StuckReasonPRLandedHeld
 	default:
 		return ""
 	}

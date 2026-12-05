@@ -673,6 +673,8 @@ type fakePRPendingChecker struct {
 	closedPR     int
 	closeComment string
 	closeErr     error
+	// onClose, if set, runs inside ClosePR — a write landing mid-close.
+	onClose func()
 
 	// onIsPRMerged, if set, runs synchronously inside IsPRMerged before it
 	// returns — lets a test simulate a concurrent status write landing exactly
@@ -700,6 +702,9 @@ func (f *fakePRPendingChecker) ClosePR(ctx context.Context, prNumber int, commen
 	f.closeCalled = true
 	f.closedPR = prNumber
 	f.closeComment = comment
+	if f.onClose != nil {
+		f.onClose()
+	}
 	return f.closeErr
 }
 

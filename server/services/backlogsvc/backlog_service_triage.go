@@ -1207,7 +1207,7 @@ func (s *BacklogService) publishOpenPRWarning(itemID string, warnings []string) 
 // prPendingScopedStuckReasons are the stuck reasons that only describe a pr_pending item.
 var prPendingScopedStuckReasons = []domain.StuckReason{
 	domain.StuckReasonReworkCap, domain.StuckReasonPRReadyUnmerged, domain.StuckReasonPushFailed,
-	domain.StuckReasonPRNeedsFix, domain.StuckReasonPRPendingNoPR, domain.StuckReasonMergedPRUnverified,
+	domain.StuckReasonPRNeedsFix, domain.StuckReasonPRPendingNoPR, domain.StuckReasonMergedPRUnverified, domain.StuckReasonPRLandedHeld,
 	domain.StuckReasonMultipleReasons, domain.StuckReasonSteerFailed, domain.StuckReasonRespawnBlockedActive,
 }
 
@@ -2261,6 +2261,13 @@ func (s *BacklogService) autoReopenForPRFix(ctx context.Context, itemID string, 
 	}
 	if s.heldByTransitionDenial(ctx, "AutoReopenForPRFix", item) {
 		return nil
+	}
+	// Covers every caller, "Retry now" included: a fix session merges main into
+	// the PR's branch, which a landed-work hold exists to prevent.
+	if hold, held, holdErr := s.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonPRLandedHeld); holdErr != nil {
+		return fmt.Errorf("check landed-work hold: %w", holdErr)
+	} else if held {
+		return fmt.Errorf("item %s is held, so no fix session starts: %s", itemID, hold.Context)
 	}
 
 	// Reuse the same iteration cap as the review rework cycle.

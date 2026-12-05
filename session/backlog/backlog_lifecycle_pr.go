@@ -392,18 +392,18 @@ func (l *BacklogLifecycleListener) mostRecentWorkCommitShippedToMain(ctx context
 		log.WarningLog().Printf("[BacklogLifecycle] mostRecentWorkCommitShippedToMain ListItemSessions item=%s: %v", itemID, err)
 		return "", false
 	}
-	var lastWorkSessionUUID string
-	for _, is := range itemSessions {
+	var lastWork *backlogdto.ItemSessionSummary
+	for i := range itemSessions {
 		// ListItemSessions orders ascending by CreatedAt — keep overwriting so
 		// this ends up holding the *most recent* work session.
-		if is.Role == instance.SessionRoleWork {
-			lastWorkSessionUUID = is.SessionUUID
+		if itemSessions[i].Role == instance.SessionRoleWork {
+			lastWork = &itemSessions[i]
 		}
 	}
-	if lastWorkSessionUUID == "" {
+	if lastWork == nil {
 		return "", false // no work session ever ran — nothing to confirm shipped
 	}
-	sha = l.resolveLatestWorkCommit(ctx, lastWorkSessionUUID, repoPath)
+	sha = l.resolveLatestWorkCommit(ctx, lastWork.SessionUUID, repoPath)
 	if sha == "" {
 		return "", false // nothing resolvable — nothing to confirm shipped
 	}
@@ -423,14 +423,23 @@ func (l *BacklogLifecycleListener) mostRecentWorkCommitShippedToMain(ctx context
 	// (work committed directly to main, no separate feature branch ever used)
 	// legitimately has sha == base == "shipped" by construction; that case
 	// must still fall through to the IsCommitOnMain check below unchanged.
+	//
+	// A tip that moved off the base proves nothing either: `git merge main`
+	// fast-forwards an untouched branch onto main's tip. So the session must
+	// also have authored a commit leading to it (authoredWorkAt, below).
 	defaultBranch := git.ResolveDefaultBranchName(repoPath)
-	if wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWorkSessionUUID); wtErr == nil &&
-		wt.BranchName != defaultBranch && wt.BaseCommitSHA != "" && sha == wt.BaseCommitSHA {
+	wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID)
+	onBranch := wtErr == nil && wt.BranchName != defaultBranch
+	if onBranch && sha == wt.BaseCommitSHA {
 		return sha, false // no new commits yet on this branch — nothing to have shipped
 	}
 	onMain, mainErr := git.IsCommitOnMain(repoPath, defaultBranch, sha)
 	if mainErr != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] mostRecentWorkCommitShippedToMain IsCommitOnMain item=%s sha=%s: %v", itemID, sha, mainErr)
+		return sha, false
+	}
+	// After IsCommitOnMain, whose fetch brings origin's default branch up to date.
+	if onMain && onBranch && !l.authoredWorkAt(ctx, repoPath, lastWork, sha) {
 		return sha, false
 	}
 	return sha, onMain
@@ -1824,6 +1833,8 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 	}
 	if merged {
 		l.conflictRetries.Clear(item.ID.String())
+		// Merged supersedes the hold; the merged path reports its own refusals.
+		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/merged")
 		// Capture the durable ship snapshot (GitHub PR/CI/review state +
 		// per-file diff stats) synchronously, before the done transition —
 		// never as a background goroutine — so the data is written before
@@ -1976,6 +1987,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		if superseded := l.closeIfSupersededByMain(ctx, g, &supersededItemData); superseded {
 			return
 		}
+		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/closed")
 
 		closedPrURL, closedPrNum := item.PrURL, item.PrNumber
 		l.conflictRetries.Clear(item.ID.String())
@@ -2091,6 +2103,12 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 		// selfHealStuck structurally cannot see (mirrors the
 		// PRReadyUnmerged handling immediately above).
 		l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRNeedsFix, "ReconcilePRPending/healthy")
+		// UNKNOWN mergeability and running CI are not recoveries: releasing on
+		// them would re-notify when the same hold comes back.
+		if prStatus.Mergeable == "MERGEABLE" && !prStatus.CIPending {
+			l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/healthy")
+			l.landedTold.Delete(landedToldKey(item.ID.String(), item.PrNumber))
+		}
 		l.ciReruns.clear(item.ID.String())
 		// Only a known-clean PR resets the conflict throttle: GitHub reports UNKNOWN while
 		// it recomputes mergeability, and a conflicting PR flapping DIRTY/UNKNOWN must not
@@ -2120,6 +2138,7 @@ func (l *BacklogLifecycleListener) reconcilePRPendingItem(ctx context.Context, e
 	if superseded := l.closeIfSupersededByMain(ctx, g, &supersededItemData); superseded {
 		return
 	}
+	l.resolveStuckLogged(ctx, er, item.ID.String(), domain.StuckReasonPRLandedHeld, "ReconcilePRPending/not-held")
 
 	// 2d. CI is the only problem and every failing test is outside this PR's
 	// diff: a free `gh run rerun --failed` first, fix session only if it fails again.
@@ -2422,21 +2441,29 @@ func (o prOwnership) String() string {
 // is ever read as a verified match. A PR outside repoPath's repo must also be
 // authored by this server's own GitHub login.
 func (l *BacklogLifecycleListener) verifyPRBelongsToItem(ctx context.Context, repoPath, prURL string, own prOwnership, prNumber int) (bool, error) {
+	_, matched, err := l.lookupOwnedPR(ctx, repoPath, prURL, own, prNumber)
+	return matched, err
+}
+
+// lookupOwnedPR is verifyPRBelongsToItem keeping the looked-up PR, so a caller
+// needing more of it does not pay for (or race) a second lookup.
+func (l *BacklogLifecycleListener) lookupOwnedPR(ctx context.Context, repoPath, prURL string, own prOwnership, prNumber int) (*github.PRInfo, bool, error) {
 	if own.empty() {
-		return false, fmt.Errorf("verifyPRBelongsToItem: no branch or tip commit recorded to verify PR #%d against", prNumber)
+		return nil, false, fmt.Errorf("verifyPRBelongsToItem: no branch or tip commit recorded to verify PR #%d against", prNumber)
 	}
 	info, err := l.getPRByNumberFinder()(ctx, repoPath, prURL, prNumber)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	matched := (own.tipSHA != "" && info.HeadSHA == own.tipSHA) || slices.Contains(own.branches, info.HeadRef)
 	if !matched {
-		return false, nil
+		return info, false, nil
 	}
 	if _, cross := repopath.CrossRepoPR(prURL, repoPath); cross {
-		return l.authoredBySelf(ctx, prURL, info.Author)
+		self, selfErr := l.authoredBySelf(ctx, prURL, info.Author)
+		return info, self, selfErr
 	}
-	return true, nil
+	return info, true, nil
 }
 
 // unverifiedPRAssociationDisclaimer is prepended (Task 6.3a) to a spawned
@@ -2489,6 +2516,110 @@ func (l *BacklogLifecycleListener) verifyPRAssociation(ctx context.Context, item
 	return l.verifyPRBelongsToItem(ctx, repoPath, prURL, prOwnershipFor(lastWork, &wt), prNumber)
 }
 
+const (
+	// lookupFailedPhrase marks a hold row recorded for a failed lookup, as
+	// opposed to a PR confirmed to target another branch.
+	lookupFailedPhrase = "could not be looked up"
+	// defaultLandedLookupDwell is how long lookups may keep failing before the
+	// owner is told: long enough to ride out a rate limit.
+	defaultLandedLookupDwell = time.Hour
+)
+
+// holdLandedPRIntoOtherBranch parks an item whose commit is on the default branch
+// while its PR targets another one: a fix session would merge the default branch
+// into that PR and push it.
+func (l *BacklogLifecycleListener) holdLandedPRIntoOtherBranch(ctx context.Context, item *backlogdto.BacklogItemData, sha, defaultBranch, prBase string) {
+	detail := fmt.Sprintf("commit %s is already on %s but PR #%d targets %q, so the item was not auto-completed and no fix session will be started. Merge the PR (reopening it first if closed), or close it and mark the item done", sha, defaultBranch, item.PrNumber, prBase)
+	if l.markLandedPRHeld(ctx, item.ID, detail) {
+		l.notifyLandedPRHeldOnce(ctx, item, "PR targets another branch", detail, 0)
+	}
+}
+
+// deferLandedPR records that a landed item's PR could not be looked up. The next
+// sweep retries; falling through could start a fix session for shipped work. A
+// confirmed hold is left as recorded.
+func (l *BacklogLifecycleListener) deferLandedPR(ctx context.Context, item *backlogdto.BacklogItemData, sha, defaultBranch string, lookupErr error) {
+	log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d lookup failed (%v) — retrying next tick", item.ID, item.PrNumber, lookupErr)
+	if prior, ok, err := l.unresolvedLandedHold(ctx, item.ID); err != nil || (ok && !strings.Contains(prior.Context, lookupFailedPhrase)) {
+		return
+	}
+	detail := fmt.Sprintf("commit %s is already on %s but PR #%d %s (%v); retrying", sha, defaultBranch, item.PrNumber, lookupFailedPhrase, lookupErr)
+	if !l.markLandedPRHeld(ctx, item.ID, detail) {
+		return
+	}
+	dwell := l.landedLookupDwell
+	if dwell == 0 {
+		dwell = defaultLandedLookupDwell
+	}
+	l.notifyLandedPRHeldOnce(ctx, item, "PR lookup keeps failing", detail, dwell)
+}
+
+// markLandedPRHeld opens or refreshes the hold row and reports whether it applied.
+func (l *BacklogLifecycleListener) markLandedPRHeld(ctx context.Context, itemID, detail string) bool {
+	applied, err := l.storage.MarkStuck(ctx, itemID, domain.StuckReasonPRLandedHeld, domain.BacklogStatusPRPending, detail)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] markLandedPRHeld MarkStuck item=%s: %v", itemID, err)
+		return false
+	}
+	if applied {
+		// A held PR may be closed, and an earlier fix cycle's row offers a retry.
+		l.resolveLandedPRRow(ctx, itemID, domain.StuckReasonPRReadyUnmerged)
+		l.resolveLandedPRRow(ctx, itemID, domain.StuckReasonPRNeedsFix)
+	}
+	return applied
+}
+
+// notifyLandedPRHeldOnce notifies for a hold row at least minAge old, once per
+// healthy-to-failed transition of the PR: the row can be released and reopened
+// without the PR recovering. A row hidden from the open-row query (snoozed, or
+// an unreadable table) stays quiet.
+func (l *BacklogLifecycleListener) notifyLandedPRHeldOnce(ctx context.Context, item *backlogdto.BacklogItemData, title, detail string, minAge time.Duration) {
+	rows, err := l.storage.FindOpenStuckStates(ctx)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] notifyLandedPRHeldOnce FindOpenStuckStates item=%s: %v", item.ID, err)
+		return
+	}
+	row, visible := backlogdto.FindOpenStuckStateFor(rows, item.ID, domain.StuckReasonPRLandedHeld)
+	if !visible || row.NotifiedAt != nil || time.Since(row.FirstDetectedAt) < minAge {
+		return
+	}
+	if _, told := l.landedTold.LoadOrStore(landedToldKey(item.ID, item.PrNumber), true); told {
+		return
+	}
+	l.notify(item.ID, title, fmt.Sprintf("%s — %s.", item.Title, detail),
+		8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+		false, true, // urgent, important
+	)
+	if _, notifyErr := l.storage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonPRLandedHeld); notifyErr != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] notifyLandedPRHeldOnce MarkStuckNotified item=%s: %v", item.ID, notifyErr)
+	}
+}
+
+func landedToldKey(itemID string, prNumber int) string {
+	return fmt.Sprintf("%s#%d", itemID, prNumber)
+}
+
+func (l *BacklogLifecycleListener) unresolvedLandedHold(ctx context.Context, itemID string) (backlogdto.StuckStateHistoryData, bool, error) {
+	return l.storage.UnresolvedStuckState(ctx, itemID, domain.StuckReasonPRLandedHeld)
+}
+
+// keepLandedHold is closeIfSupersededByMain's answer when it cannot tell whether
+// the work landed: an existing hold stands, otherwise the caller goes on.
+func (l *BacklogLifecycleListener) keepLandedHold(ctx context.Context, itemID string, cause error) bool {
+	_, held, err := l.unresolvedLandedHold(ctx, itemID)
+	if err != nil || held {
+		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: landed check inconclusive (%v) — keeping the hold (held=%t, lookupErr=%v)", itemID, cause, held, err)
+		return true
+	}
+	return false
+}
+
+func (l *BacklogLifecycleListener) resolveLandedPRRow(ctx context.Context, itemID string, reason domain.StuckReason) {
+	if _, err := l.storage.ResolveStuck(ctx, itemID, reason); err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] resolveLandedPRRow item=%s reason=%s: %v", itemID, reason, err)
+	}
+}
+
 // closeIfSupersededByMain checks whether item's last known work-session commit
 // has already landed on mainBranch through some other path (BUG-032: live
 // incident where a PR kept failing CI/showing conflicts purely because it had
@@ -2500,9 +2631,10 @@ func (l *BacklogLifecycleListener) verifyPRAssociation(ctx context.Context, item
 // this is not a new, less-verified standard, just a new call site for an
 // existing one.
 //
-// Returns true if the item was closed out this way (caller should skip its
-// own CI-fix-spawn handling for this item this tick). Returns false — the
-// caller proceeds with its normal path — whenever this can't be determined:
+// Returns true when the caller must do nothing more with this item this tick:
+// it was closed out this way, it is held because the PR targets another branch,
+// or the PR could not be looked up. Returns false — the caller proceeds with its
+// normal path — whenever this can't be determined:
 // no work session, no recorded commit SHA, an IsCommitOnMain error, or the
 // commit genuinely isn't on main yet.
 //
@@ -2529,8 +2661,7 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	}
 	sessions, sessErr := l.storage.ListItemSessions(ctx, item.ID)
 	if sessErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain ListItemSessions item=%s: %v", item.ID, sessErr)
-		return false
+		return l.keepLandedHold(ctx, item.ID, sessErr)
 	}
 	var lastWork *backlogdto.ItemSessionSummary
 	for i := range sessions {
@@ -2552,50 +2683,33 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	if lastCommitSha == "" {
 		lastCommitSha = lastWork.LastCommitSha
 	}
-	if lastCommitSha == "" || lastCommitSha == lastWork.BaseCommitSha {
+	if lastCommitSha == "" {
+		return l.keepLandedHold(ctx, item.ID, errors.New("no work commit could be resolved"))
+	}
+	if lastCommitSha == lastWork.BaseCommitSha {
 		return false
 	}
-	// BUG-065: the guard above only fires when BaseCommitSha is a real,
-	// non-empty value. BaseCommitSha reads "" both for ItemSession rows written
-	// before BaseCommitSha/LastCommitSha were split into separate fields, and
-	// for any session that spawned and died/was retried before its base commit
-	// was ever seeded — GetBaseCommitSHAsForSessions (backlogstore/item_session_queries.go)
-	// already documents and works around this exact legacy-row shape. When
-	// BaseCommitSha is unknown, fall back to this session's own bookkeeping of
-	// whether it ever authored anything: CommitCountSinceSpawn is written
-	// alongside LastCommitSha every reconciliation tick
-	// (refreshWorkSessionGitActivity) and is 0 for a session that has made no
-	// commits since spawn, regardless of what lastCommitSha resolves to. A
-	// resolved commit from a session with zero commits since spawn is, by
-	// construction, that session's own pre-work snapshot — not real authored
-	// work — the same conclusion the BaseCommitSha check above reaches when it
-	// has the data to reach it at all.
-	//
-	// Live incident 2026-08-06: this exact gap closed PR #307 (a real,
-	// reviewed, CI-green "user-extensible agent detection plugins" feature,
-	// commit c64d94cf8) as "superseded" against 32f504c803 — that session's own
-	// spawn-time base, resolved fresh from a worktree that had never advanced —
-	// because BaseCommitSha read empty for that row, letting the base commit
-	// slip straight through the equality guard with no fallback to catch it.
-	if lastWork.BaseCommitSha == "" && lastWork.CommitCountSinceSpawn == 0 {
-		return false
-	}
-
-	// Deliberately still the literal "main" (not ResolveDefaultBranchName): this
-	// closes a live PR as superseded, and on a master-default repo the resolved
-	// branch would newly activate that destructive path. Revisit with its own soak.
-	supersedeBranch := domain.BounceMainBranch
+	// The same resolver authoredWorkAt counts against: checking "landed" against a
+	// different branch than "authored" can close a PR over commits that are neither.
+	supersedeBranch := git.ResolveDefaultBranchName(item.RepoPath)
 	onMain, mainErr := git.IsCommitOnMain(item.RepoPath, supersedeBranch, lastCommitSha)
 	if mainErr != nil {
-		log.DebugLog().Printf("[BacklogLifecycle] closeIfSupersededByMain IsCommitOnMain item=%s sha=%s: %v", item.ID, lastCommitSha, mainErr)
-		return false
+		return l.keepLandedHold(ctx, item.ID, mainErr)
 	}
 	if !onMain {
 		return false
 	}
-
-	log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: last commit %s is already on %s — PR #%d is superseded, closing instead of spawning another fix cycle",
-		item.ID, lastCommitSha, supersedeBranch, item.PrNumber)
+	// The tip differing from the base does not show the session authored it: a
+	// `git merge main` fast-forward moves an untouched branch onto main's own
+	// commit, and BaseCommitSha is "" on legacy and never-seeded rows (BUG-065,
+	// which closed PR #307 against its own spawn-time base).
+	authored, authoredErr := l.authoredWork(ctx, item.RepoPath, lastWork, lastCommitSha)
+	if authoredErr != nil {
+		return l.keepLandedHold(ctx, item.ID, authoredErr)
+	}
+	if !authored {
+		return false
+	}
 
 	// Story 6 guard (adversarial-review.md's Blocker): re-verify, via a live
 	// GitHub lookup, that PR #item.PrNumber's head branch still matches this
@@ -2605,14 +2719,29 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	// strength of item.PrNumber alone.
 	wt, wtErr := l.storage.GetWorktreeDataBySessionUUID(ctx, lastWork.SessionUUID)
 	if wtErr != nil {
-		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d head branch no longer verifiably matches the tracked branch — skipping auto-close (was this item's PR attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber)
-		return false
+		l.deferLandedPR(ctx, item, lastCommitSha, supersedeBranch, wtErr)
+		return true
 	}
 	own := prOwnershipFor(lastWork, &wt)
-	if matches, verifyErr := l.verifyPRBelongsToItem(ctx, item.RepoPath, item.PrURL, own, item.PrNumber); verifyErr != nil || !matches {
-		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d can't be verified as this item's — skipping auto-close (%s, verifyErr=%v, matched=%t; was it attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber, own, verifyErr, matches)
+	info, matches, verifyErr := l.lookupOwnedPR(ctx, item.RepoPath, item.PrURL, own, item.PrNumber)
+	if verifyErr != nil {
+		l.deferLandedPR(ctx, item, lastCommitSha, supersedeBranch, verifyErr)
+		return true
+	}
+	if !matches {
+		log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: PR #%d can't be verified as this item's — skipping auto-close (%s; was it attached via report_pr_created's override_reason path?)", item.ID, item.PrNumber, own)
 		return false
 	}
+
+	// Landing on supersedeBranch says nothing about a PR into another branch (a
+	// hotfix into a release branch, say). An unknown base reads as another branch.
+	if info.BaseRef != supersedeBranch {
+		l.holdLandedPRIntoOtherBranch(ctx, item, lastCommitSha, supersedeBranch, info.BaseRef)
+		return true
+	}
+
+	log.WarningLog().Printf("[BacklogLifecycle] closeIfSupersededByMain item=%s: last commit %s is already on %s — PR #%d is superseded, closing instead of spawning another fix cycle",
+		item.ID, lastCommitSha, supersedeBranch, item.PrNumber)
 
 	closeComment := fmt.Sprintf(
 		"Closing as superseded: this branch's last known commit (%s) is already present on %s, so this item's work has already shipped through another path. No further fix is needed here.",
@@ -2623,15 +2752,11 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		// close-comment API call itself succeeded.
 	}
 
-	closedPrNum := item.PrNumber
-	emptyURL, zeroNum := "", 0
-	if _, updateErr := l.storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
-		PrURL:    &emptyURL,
-		PrNumber: &zeroNum,
-	}, nil); updateErr != nil {
-		log.ErrorLog().Printf("[BacklogLifecycle] closeIfSupersededByMain clear PR fields item=%s: %v", item.ID, updateErr)
-	}
+	// Nothing is left to hold or fix once the superseded PR is closed.
+	l.resolveLandedPRRow(ctx, item.ID, domain.StuckReasonPRLandedHeld)
+	l.resolveLandedPRRow(ctx, item.ID, domain.StuckReasonPRNeedsFix)
 
+	closedPrNum := item.PrNumber
 	precondition := &backlogdto.BacklogItemPrecondition{
 		ExpectedStatus: string(domain.BacklogStatusPRPending),
 		Note: fmt.Sprintf("self-heal: PR #%d closed as superseded — commit %s already on %s",
@@ -2641,7 +2766,15 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 		Caller: domain.CallerCloseSupersededPR, ItemID: item.ID, To: domain.BacklogStatusDone, Precondition: precondition, TriggeredBy: instance.TriggeredBySystem,
 	}); transErr != nil {
 		logSystemTransitionFailure("closeIfSupersededByMain done", item.ID, domain.BacklogStatusDone, transErr)
-		return false
+		// The item keeps its PR so the next sweep retries; a fix session has nothing to do.
+		return true
+	}
+	emptyURL, zeroNum := "", 0
+	if _, updateErr := l.storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{
+		PrURL:    &emptyURL,
+		PrNumber: &zeroNum,
+	}, nil); updateErr != nil {
+		log.ErrorLog().Printf("[BacklogLifecycle] closeIfSupersededByMain clear PR fields item=%s: %v", item.ID, updateErr)
 	}
 	l.cleanupTerminalItemSync(ctx, item.ID)
 

@@ -59,6 +59,7 @@ const GROUP_ORDER: StuckReason[] = [
   StuckReason.WORKTREE_INCONSISTENT,
   StuckReason.REPEATED_NOOP_DISPATCH,
   StuckReason.MERGED_PR_UNVERIFIED,
+  StuckReason.PR_LANDED_HELD,
 ];
 
 function firstDetectedMs(item: StuckBacklogItem): number {

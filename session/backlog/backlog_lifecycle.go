@@ -160,6 +160,8 @@ type BacklogLifecycleListener struct {
 	// conflictRetries throttles conflict-only PR fixes (see remediatePRFixWithBackoffGate).
 	conflictRetries    conflictretry.ConflictRetryLedger
 	conflictRetryClock func() time.Time // nil: time.Now
+	landedLookupDwell  time.Duration    // 0: defaultLandedLookupDwell
+	landedTold         sync.Map         // landedToldKey -> notified since the PR was last healthy
 
 	// terminalSettled lets the 60s done/archived safety-net sweeps skip items they
 	// already fully handled (see terminalSweepSettleTTL); sweepClock nil: time.Now.
@@ -1510,8 +1512,8 @@ func (l *BacklogLifecycleListener) resolveBouncingAndCapExhausted(ctx context.Co
 // Best-effort throughout: an unresolvable HEAD leaves the stored value alone
 // rather than clearing it, because the last known real tip is still the most
 // accurate answer available once a merged branch has been deleted. Writes are
-// skipped entirely when the tip has not moved, so an idle session costs one
-// HEAD read per tick and no DB write or change event.
+// skipped when the tip has not moved (one HEAD read per tick), and when it
+// moved without any commit of the session's own (re-counted every tick).
 func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Context) {
 	items, err := l.storage.ListBacklogItems(ctx, backlogdto.BacklogItemFilter{
 		Statuses: []string{
@@ -1564,10 +1566,15 @@ func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Con
 
 		commitCount := lastWork.CommitCountSinceSpawn
 		if lastWork.BaseCommitSha != "" {
-			if shipped, _, listErr := git.ListShippedCommits(ctx, item.RepoPath, lastWork.BaseCommitSha, head); listErr == nil {
-				commitCount = len(shipped)
-			} else {
-				log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity ListShippedCommits failed", "item", item.ID, "error", listErr)
+			authored, countErr := l.countAuthoredCommits(ctx, item.RepoPath, lastWork, head)
+			switch {
+			case countErr != nil:
+				log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity CountAuthoredCommits failed", "item", item.ID, "error", countErr)
+				continue // writing the tip now would stop the next tick from retrying
+			case authored == 0:
+				continue // the tip only moved onto other people's commits (e.g. `git merge main` fast-forward)
+			default:
+				commitCount = authored
 			}
 		}
 
@@ -1578,6 +1585,42 @@ func (l *BacklogLifecycleListener) refreshWorkSessionGitActivity(ctx context.Con
 		log.Debug("[BacklogLifecycle] refreshWorkSessionGitActivity: last commit updated",
 			"item", item.ID, "session", lastWork.SessionUUID, "from_sha", lastWork.LastCommitSha, "to_sha", head, "commit_count", commitCount)
 	}
+}
+
+// countAuthoredCommits is git.CountAuthoredCommits for work's own branch.
+func (l *BacklogLifecycleListener) countAuthoredCommits(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, head string) (int, error) {
+	wt, err := l.storage.GetWorktreeDataBySessionUUID(ctx, work.SessionUUID)
+	if err != nil {
+		return 0, err
+	}
+	return git.CountAuthoredCommits(ctx, repoPath, wt.BranchName, git.ResolveDefaultBranchName(repoPath), work.BaseCommitSha, head)
+}
+
+// authoredWorkAt reports whether work's session produced a commit leading to
+// sha. The stored count alone can be stale (rows counted as plain base..head, a
+// later `git reset`, another branch's commits that have since landed), so it is
+// re-checked against the branch whenever the base is known. Errors read as no.
+func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) bool {
+	authored, err := l.authoredWork(ctx, repoPath, work, sha)
+	if err != nil {
+		log.Warn("[BacklogLifecycle] authoredWorkAt count failed", "session", work.SessionUUID, "sha", sha, "error", err)
+	}
+	return authored
+}
+
+// authoredWork is authoredWorkAt keeping the count error apart from "no".
+func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) (bool, error) {
+	if work.CommitCountSinceSpawn == 0 {
+		return false, nil
+	}
+	if work.BaseCommitSha == "" {
+		return true, nil
+	}
+	n, err := l.countAuthoredCommits(ctx, repoPath, work, sha)
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // planApprovalStaleness is how long a queued item may sit blocked by
@@ -2116,7 +2159,7 @@ func (l *BacklogLifecycleListener) selfHealStuck(ctx context.Context, er *sessio
 			resolve = row.ItemStatus != domain.BacklogStatusQueued
 		case domain.StuckReasonPRPendingNoPR:
 			resolve = row.ItemStatus != domain.BacklogStatusPRPending
-		case domain.StuckReasonPRNeedsFix, domain.StuckReasonMergedPRUnverified:
+		case domain.StuckReasonPRNeedsFix, domain.StuckReasonMergedPRUnverified, domain.StuckReasonPRLandedHeld:
 			resolve = row.ItemStatus != domain.BacklogStatusPRPending
 		case domain.StuckReasonRepeatedNoopDispatch:
 			// Commit-landed resolution is reconcileRepeatedNoopDispatch's
