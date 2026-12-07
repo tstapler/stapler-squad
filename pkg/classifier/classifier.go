@@ -367,6 +367,9 @@ func (cc *CommandCriteria) Matches(pc ParsedCommand) bool {
 			codeToCheck = pc.Raw // fallback when ParsePythonCommand couldn't extract code
 		}
 		codeToCheck = normalizePythonForBanCheck(codeToCheck)
+		if pythonBodyHasBannedToken(codeToCheck) {
+			return false
+		}
 		for _, banned := range bannedInlinePythonPatterns {
 			if strings.Contains(codeToCheck, banned) {
 				return false

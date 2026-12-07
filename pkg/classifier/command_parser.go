@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -835,6 +836,30 @@ var (
 	pythonLineContinuation = regexp.MustCompile(`\\\r?\n`)
 	pythonSpaceBeforeParen = regexp.MustCompile(`\s+\(`)
 )
+
+// bannedPythonTokens are identifiers that must not appear anywhere in an auto-allowed
+// body, even without a following "(" (aliases like `e = eval`, `map(eval, ...)`,
+// `from pathlib import os`, `vars(mod)['os']`). Whole-word matches only.
+var bannedPythonTokens = regexp.MustCompile(`\b(eval|exec|open|__import__|compile|breakpoint|input|vars|globals|locals|` +
+	`getattr|setattr|delattr|os|_os|system|popen|subprocess|attrgetter|methodcaller|FileType|` +
+	`write_text|write_bytes|unlink|rmdir|mkdir|touch|rename|replace|symlink_to|hardlink_to|link_to|chmod|chown)\b`)
+
+// pythonAttrUnderscore matches attribute access into private/dunder members
+// (`random._os`, `uuid._get_command_stdout`, `x.__class__`).
+var pythonAttrUnderscore = regexp.MustCompile(`\.\s*_`)
+
+// pythonBodyHasBannedToken is the token-level screen applied on top of the substring
+// list. A denylist cannot be proven sound; this closes the bypass classes found in
+// review (aliases, re-exported os, private attrs, non-ASCII identifiers that Python
+// NFKC-normalizes into banned names) and fails toward escalation.
+func pythonBodyHasBannedToken(code string) bool {
+	for _, r := range code {
+		if r > unicode.MaxASCII {
+			return true
+		}
+	}
+	return bannedPythonTokens.MatchString(code) || pythonAttrUnderscore.MatchString(code)
+}
 
 // normalizePythonForBanCheck removes the whitespace and line continuations that let
 // `exec (` or `open\<newline>(` slip past the literal "exec(" / "open(" patterns.

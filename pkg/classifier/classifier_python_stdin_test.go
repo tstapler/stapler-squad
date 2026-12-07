@@ -2,6 +2,17 @@ package classifier
 
 import "testing"
 
+func TestClassify_should_EscalatePythonDashC_When_TheBodyUsesATokenBypass(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	for _, body := range []string{"import json; e=eval; e('1')", "from pathlib import os; os.system('id')", "import random; random._os.system('id')"} {
+		payload := PermissionRequestPayload{ToolName: "Bash", ToolInput: map[string]interface{}{"command": "python3 -c \"" + body + "\""}}
+		if got := c.Classify(payload, ClassificationContext{}).Decision; got != Escalate {
+			t.Fatalf("python3 -c %q = %v, want Escalate", body, got)
+		}
+	}
+}
+
 func TestClassify_should_DecidePythonStdinHeredoc_By_ItsLiteralBody(t *testing.T) {
 	t.Parallel()
 	c := NewRuleBasedClassifier()
@@ -29,6 +40,18 @@ func TestClassify_should_DecidePythonStdinHeredoc_By_ItsLiteralBody(t *testing.T
 		{"sys.modules os", "python3 - <<'EOF'\nimport json\nimport sys\nsys.modules['os'].system('id')\nEOF", Escalate},
 		{"getattr builtins", "python3 - <<'EOF'\nimport json\ngetattr(__builtins__,'ex'+'ec')('1')\nEOF", Escalate},
 		{"module re-exporting os", "python3 - <<'EOF'\nimport pathlib\npathlib.os.system('id')\nEOF", Escalate},
+		{"from pathlib import os", "python3 - <<'EOF'\nimport json\nfrom pathlib import os\nos.system('id')\nEOF", Escalate},
+		{"space after .os", "python3 - <<'EOF'\nimport json\nimport pathlib\npathlib.os .system('id')\nEOF", Escalate},
+		{"random._os", "python3 - <<'EOF'\nimport random\nrandom._os.system('id')\nEOF", Escalate},
+		{"argparse.FileType write", "python3 - <<'EOF'\nimport argparse\nargparse.FileType('w')('/tmp/x').write('x')\nEOF", Escalate},
+		{"uuid private helper", "python3 - <<'EOF'\nimport uuid\nuuid._get_command_stdout('touch','/tmp/x')\nEOF", Escalate},
+		{"eval alias", "python3 - <<'EOF'\nimport json\ne=eval\ne('1')\nEOF", Escalate},
+		{"__import__ alias", "python3 - <<'EOF'\nimport json\nf=__import__\nf('os')\nEOF", Escalate},
+		{"eval via map", "python3 - <<'EOF'\nimport json\nlist(map(eval,['1']))\nEOF", Escalate},
+		{"write_text alias", "python3 - <<'EOF'\nimport pathlib\nw=pathlib.Path('/tmp/x').write_text\nw('a')\nEOF", Escalate},
+		{"fullwidth eval", "python3 - <<'EOF'\nimport json\n\uff45\uff56\uff41\uff4c('1')\nEOF", Escalate},
+		{"vars module", "python3 - <<'EOF'\nimport pathlib\nvars(pathlib)['os']\nEOF", Escalate},
+		{"attrgetter", "python3 - <<'EOF'\nimport operator,pathlib\noperator.attrgetter('os.system')(pathlib)('id')\nEOF", Escalate},
 		{"safe flags allowed", "python3 -I -u - <<'EOF'\nimport json\nprint(1)\nEOF", AutoAllow},
 		{"trailing rm still escalates", "python3 - <<'EOF'\nimport json\nEOF\nrm -rf /tmp/zz", Escalate},
 	}
