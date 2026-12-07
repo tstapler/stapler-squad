@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -100,11 +101,16 @@ func TestCheckBinaryAvailable(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
 	require.NoError(t, err)
+	dir := t.TempDir()
+	nonExec := filepath.Join(dir, "tymuxd")
+	require.NoError(t, os.WriteFile(nonExec, []byte("#!/bin/sh\n"), 0o644))
 	tests := []struct {
 		name    string
 		path    string
 		wantErr bool
 	}{
+		{"directory", dir, true},
+		{"non-executable file", nonExec, true},
 		{"bare name on PATH", "sh", false},
 		{"absolute path (embed_tymux / TYMUXD_BIN)", exe, false},
 		{"missing bare name", "tymuxd-does-not-exist-xyzzy", true},
