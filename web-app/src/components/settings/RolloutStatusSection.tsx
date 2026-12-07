@@ -18,6 +18,8 @@ export interface RolloutStatusSectionProps {
   globalOverride: boolean | undefined;
   onSetGlobalOverride: (forced: boolean | undefined) => void;
   busy: boolean;
+  /** Blocks the "force on" control (e.g. the daemon binary is missing); disabling stays allowed. */
+  enableDisabled?: boolean;
   rehearsalCompletedAt: Date | null;
   onCompleteRehearsal: () => void;
   overrides: RolloutSessionOverride[];
@@ -40,6 +42,7 @@ export function RolloutStatusSection({
   globalOverride,
   onSetGlobalOverride,
   busy,
+  enableDisabled = false,
   rehearsalCompletedAt,
   onCompleteRehearsal,
   overrides,
@@ -58,7 +61,7 @@ export function RolloutStatusSection({
       <div className={styles.addRow}>
         <button
           className={styles.actionButton}
-          disabled={busy || globalOverride === true}
+          disabled={busy || enableDisabled || globalOverride === true}
           onClick={() => onSetGlobalOverride(true)}
           data-testid={`${testIdPrefix}-global-override-on`}
           aria-label={`Force ${subjectLabel} on for all sessions`}
