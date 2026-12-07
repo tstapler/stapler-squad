@@ -1,4 +1,5 @@
 "use client";
+/* eslint-disable analytics/require-on-click -- presentational: the parent panels' callbacks track these actions (pre-existing warnings, surfaced because this file changed) */
 
 import * as styles from "./StreamHubRolloutPanel.css";
 
