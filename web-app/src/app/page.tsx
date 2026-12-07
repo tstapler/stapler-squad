@@ -37,6 +37,7 @@ import {
 } from "@/lib/window/useWindowFocusMemory";
 import { containsPaneId } from "@/lib/pane/paneUtils";
 import { WindowOverview } from "@/components/window/WindowOverview";
+import { WorkspaceSessionSwitcher } from "@/components/window/WorkspaceSessionSwitcher";
 import { CockpitActionsProvider, type CockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { SessionViewModeProvider } from "@/lib/contexts/SessionViewModeContext";
 import { useSessionViewMode } from "@/lib/hooks/useSessionViewMode";
@@ -242,6 +243,27 @@ function HomeContent() {
   );
   const { isMobile, isFoldable } = useViewport();
   const isNarrow = isMobile || isFoldable;
+  const [workspaceSessionsOpen, setWorkspaceSessionsOpen] = useState(false);
+  const autoLayoutCurrentWorkspace = useCallback(
+    () => dispatchPane(currentWindow.id, { type: "AUTO_LAYOUT", viewportWidth: window.innerWidth }),
+    [dispatchPane, currentWindow.id]
+  );
+  // Re-flow once when the screen crosses the narrow/wide threshold (e.g. the window moves to
+  // another monitor). Not on first render, so a saved layout is respected on load.
+  const prevNarrowRef = useRef<boolean | null>(null);
+  useEffect(() => {
+    const prev = prevNarrowRef.current;
+    prevNarrowRef.current = isNarrow;
+    if (prev !== null && prev !== isNarrow && isWindowsRestored) autoLayoutCurrentWorkspace();
+  }, [isNarrow, isWindowsRestored, autoLayoutCurrentWorkspace]);
+  const focusWorkspacePane = useCallback(
+    (paneId: string) => {
+      dispatchPane(currentWindow.id, { type: "ZOOM_PANE", paneId: null });
+      dispatchPane(currentWindow.id, { type: "FOCUS_PANE", paneId });
+      setWorkspaceSessionsOpen(false);
+    },
+    [dispatchPane, currentWindow.id]
+  );
   // Only mounted panes ever publish a connection status; waiting on the rest never ends.
   const connectingSessionsFor = useCallback(
     ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
@@ -256,7 +278,7 @@ function HomeContent() {
     key: "o",
     code: "KeyO",
     modifiers: { alt: true },
-    label: "Window overview",
+    label: "Workspace overview",
     context: "global",
     action: toggleWindowOverview,
   });
@@ -749,7 +771,18 @@ function HomeContent() {
             getWindows={getWindows}
             getSessionTitle={getSessionTitle}
             onOpenOverview={() => setWindowOverviewOpen(true)}
+            onAutoLayout={autoLayoutCurrentWorkspace}
+            onOpenSessions={() => setWorkspaceSessionsOpen(true)}
           />
+          {workspaceSessionsOpen && (
+            <WorkspaceSessionSwitcher
+              leaves={getAllLeaves(currentWindow.paneState.root)}
+              focusedPaneId={currentWindow.paneState.focusedPaneId}
+              sessions={paneSessions}
+              onPick={focusWorkspacePane}
+              onClose={() => setWorkspaceSessionsOpen(false)}
+            />
+          )}
           {windowOverviewOpen && (
             <WindowOverview
               windows={windows}

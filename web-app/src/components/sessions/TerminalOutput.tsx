@@ -97,6 +97,8 @@ interface TerminalOutputProps {
 const READ_ONLY_HINT_INTERVAL_MS = 10_000;
 /** Height of the extra-keys toolbar row, for the mobile input chrome budget. */
 const MOBILE_TOOLBAR_PX = 44;
+/** Below this pane width the toolbar collapses and the on-screen key row hides by default. */
+const NARROW_PANE_PX = 640;
 
 // Story 2.3 — coalescing window for InputDropBadge drop episodes (design/ux.md §2.2).
 const DROP_EPISODE_COALESCE_WINDOW_MS = 400;
@@ -335,8 +337,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // User-overridable detection for a real mouse+keyboard attached to a phone/tablet —
   // see Settings > Appearance > Terminal Input Mode.
   const { inputModeOverride } = useInputModeOverride();
+  // A narrow split pane gets the compact chrome even on a wide viewport; width 0 means "not measured yet".
+  const paneIsNarrow = containerSize.width > 0 && containerSize.width < NARROW_PANE_PX;
   const compactToolbar =
     inputModeOverride === 'desktop' ||
+    paneIsNarrow ||
     (inputModeOverride === 'auto' && isMobile && hasFinePointer);
 
   // Toolbar collapsed/expanded state — persisted in localStorage; collapsed by default

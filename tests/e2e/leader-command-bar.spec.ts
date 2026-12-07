@@ -24,7 +24,7 @@ async function gotoHome(page: Page): Promise<void> {
   // The leader listener is attached in an effect; wait for the bar's readiness marker.
   await page.waitForSelector('body[data-command-bar-ready="true"]');
   // The Windows group registers from the page's effects, which can land after the layout-level bar is ready.
-  await expect(page.getByRole('tablist', { name: 'Window switcher' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Workspace switcher' })).toBeVisible();
 }
 
 const bar = (page: Page) => page.getByRole('dialog', { name: 'Command bar' });

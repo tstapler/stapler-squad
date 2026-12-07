@@ -530,6 +530,15 @@ export function PaneSplitRenderer({ state, dispatch, sessions, windowActive = tr
       {hasMultiplePanes && !isNarrow && (
         <div className={resetLayoutBar}>
           <button
+            data-testid="auto-layout-btn"
+            className={resetLayoutButton}
+            onClick={() => dispatch({ type: "AUTO_LAYOUT", viewportWidth: window.innerWidth })}
+            title="Re-arrange panes to fit this screen (keeps all sessions)"
+          >
+            {/* analytics-exempt */}
+            Auto layout
+          </button>
+          <button
             data-testid="reset-layout-btn"
             className={resetLayoutButton}
             onClick={() => dispatch({ type: "RESET_LAYOUT" })}

@@ -235,7 +235,7 @@ export function useWindowShortcuts(
     key: "w",
     code: "KeyW",
     modifiers: { alt: true },
-    label: "Window leader key",
+    label: "Workspace leader key",
     context: "global",
     action: handleArmLeader,
   });

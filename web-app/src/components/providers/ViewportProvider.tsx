@@ -99,8 +99,24 @@ export function ViewportProvider({ children }: { children?: ReactNode }) {
       }));
     };
     update();
+    // `resize` alone can be missed when the window moves between monitors (devicePixelRatio
+    // change, or a background tab that never got the event), leaving JS breakpoints stale
+    // while CSS media queries have already flipped. Re-measure on the media-query flips too.
+    const queries = [
+      window.matchMedia('(max-width: 599px)'),
+      window.matchMedia('(max-width: 899px)'),
+      window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`),
+    ];
     window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
+    window.addEventListener('focus', update);
+    document.addEventListener('visibilitychange', update);
+    queries.forEach(q => q.addEventListener?.('change', update));
+    return () => {
+      window.removeEventListener('resize', update);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('visibilitychange', update);
+      queries.forEach(q => q.removeEventListener?.('change', update));
+    };
   }, []);
 
   return (

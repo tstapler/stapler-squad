@@ -2,6 +2,7 @@
 
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
+import { workspaceDisplayName } from "@/lib/window/workspaceName";
 import { WindowPreviewCard, type SessionTitleLookup } from "./WindowLayoutPreview";
 import * as overviewStyles from "@/styles/window/windowOverview.css";
 import { GESTURE_MOVEMENT_THRESHOLD_PX } from "@/lib/window/windowGestureConstants";
@@ -57,6 +58,10 @@ interface WindowTabStripProps {
   getWindows?: () => NamedWindow[];
   getSessionTitle?: SessionTitleLookup;
   onOpenOverview?: () => void;
+  /** Re-flows the current workspace's panes for the current screen; keeps every session. */
+  onAutoLayout?: () => void;
+  /** Opens the searchable list of the current workspace's sessions. */
+  onOpenSessions?: () => void;
 }
 
 const HOVER_PREVIEW_DELAY_MS = 300;
@@ -254,7 +259,7 @@ function WindowTabButton({
     // tab itself (not its child) should respond to these.
     if (e.target !== e.currentTarget) return;
     if (e.key === "F2") {
-      onBeginEdit(w.id, w.name);
+      onBeginEdit(w.id, workspaceDisplayName(w.name));
     } else if (e.key === "Delete") {
       onClose(w.id);
     } else if (e.key === "Enter" || e.key === " ") {
@@ -277,19 +282,19 @@ function WindowTabButton({
       aria-selected={isActive}
       // Only the selected tab's panel is guaranteed to be in the DOM (the keep-alive host adds the rest).
       aria-controls={isActive ? windowPanelDomId(w.id) : undefined}
-      aria-label={w.name}
+      aria-label={workspaceDisplayName(w.name)}
       tabIndex={isActive ? 0 : -1}
       data-testid={`window-tab-${w.id}`}
       className={windowTabButton({ active: isActive })}
-      title={w.name}
+      title={workspaceDisplayName(w.name)}
       onClick={handleClick}
-      onDoubleClick={() => onBeginEdit(w.id, w.name)}
+      onDoubleClick={() => onBeginEdit(w.id, workspaceDisplayName(w.name))}
       onKeyDown={handleKeyDown}
-      onTouchStart={(e) => longPress.onTouchStart(e, w.id, w.name)}
+      onTouchStart={(e) => longPress.onTouchStart(e, w.id, workspaceDisplayName(w.name))}
       onTouchMove={longPress.onTouchMove}
       onTouchEnd={longPress.onTouchEnd}
     >
-      {w.name}
+      {workspaceDisplayName(w.name)}
       {showClose && (
         <WindowTabCloseButton
           id={w.id}
@@ -359,6 +364,8 @@ const WindowTabStripInner = forwardRef<
     getWindows,
     getSessionTitle,
     onOpenOverview,
+    onAutoLayout,
+    onOpenSessions,
   },
   ref,
 ) {
@@ -483,7 +490,7 @@ const WindowTabStripInner = forwardRef<
         <div
           className={windowTabList}
           role="tablist"
-          aria-label="Window switcher"
+          aria-label="Workspace switcher"
           onKeyDown={handleTabListKeyDown}
         >
           {windows.map((w) => (
@@ -509,12 +516,39 @@ const WindowTabStripInner = forwardRef<
           className={windowAddButton}
           data-testid="window-add-button"
           onClick={onCreate}
-          title="New window"
-          aria-label="New window"
+          title="New workspace"
+          aria-label="New workspace"
         >
           {/* analytics-exempt */}
           +
         </button>
+        {onOpenSessions && (
+          <button
+            className={windowAddButton}
+            data-testid="workspace-sessions-button"
+            onClick={() => {
+              setPreviewWindows(null);
+              onOpenSessions();
+            }}
+            title="Sessions in this workspace"
+            aria-label="Sessions in this workspace"
+          >
+            {/* analytics-exempt */}
+            ☰
+          </button>
+        )}
+        {onAutoLayout && (
+          <button
+            className={windowAddButton}
+            data-testid="workspace-auto-layout-button"
+            onClick={onAutoLayout}
+            title="Auto layout to fit current screen"
+            aria-label="Auto layout to fit current screen"
+          >
+            {/* analytics-exempt */}
+            ▦
+          </button>
+        )}
         {onOpenOverview && (
           <button
             className={windowAddButton}
@@ -523,8 +557,8 @@ const WindowTabStripInner = forwardRef<
               setPreviewWindows(null);
               onOpenOverview();
             }}
-            title="Window overview"
-            aria-label="Window overview"
+            title="Workspace overview"
+            aria-label="Workspace overview"
           >
             {/* analytics-exempt */}
             ⊞
@@ -560,7 +594,7 @@ const WindowTabStripInner = forwardRef<
           role="note"
         >
           <span>
-            ⓘ Windows group your panes into separate workspaces — like a tmux
+            ⓘ Workspaces group your panes into separate layouts — like a tmux
             window, but the &quot;sessions&quot; here are your agent panes, not
             tmux sessions.
           </span>

@@ -24,7 +24,7 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Reviewing PR #42"), makeWindow("win-2", "Debugging session y")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-2" {...makeHandlers()} />);
 
-    expect(screen.getByRole("tablist", { name: "Window switcher" })).toBeInTheDocument();
+    expect(screen.getByRole("tablist", { name: "Workspace switcher" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Reviewing PR #42" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByRole("tab", { name: "Debugging session y" })).toHaveAttribute("aria-selected", "true");
   });
@@ -51,8 +51,21 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Alpha")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "New window" }));
+    fireEvent.click(screen.getByRole("button", { name: "New workspace" }));
     expect(handlers.onCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("fires onAutoLayout and onOpenSessions from the workspace bar buttons", () => {
+    const onAutoLayout = jest.fn();
+    const onOpenSessions = jest.fn();
+    const windows = [makeWindow("win-1", "Alpha")];
+    render(
+      <WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} onAutoLayout={onAutoLayout} onOpenSessions={onOpenSessions} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Auto layout to fit current screen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sessions in this workspace" }));
+    expect(onAutoLayout).toHaveBeenCalledTimes(1);
+    expect(onOpenSessions).toHaveBeenCalledTimes(1);
   });
 
   it("does not render a close button when only one window exists", () => {
@@ -146,8 +159,8 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "  Reviewing PR #42  " } });
     fireEvent.blur(input);
 
@@ -160,13 +173,13 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "   " } });
     fireEvent.blur(input);
 
     expect(handlers.onRename).not.toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "Window 1" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace 1" })).toBeInTheDocument();
   });
 
   it("Escape cancels the edit without committing", () => {
@@ -174,13 +187,13 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "Something else" } });
     fireEvent.keyDown(input, { key: "Escape" });
 
     expect(handlers.onRename).not.toHaveBeenCalled();
-    expect(screen.getByRole("tab", { name: "Window 1" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace 1" })).toBeInTheDocument();
   });
 
   it("Enter commits immediately", () => {
@@ -188,8 +201,8 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.doubleClick(screen.getByRole("tab", { name: "Window 1" }));
-    const input = screen.getByDisplayValue("Window 1");
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    const input = screen.getByDisplayValue("Workspace 1");
     fireEvent.change(input, { target: { value: "New Name" } });
     fireEvent.keyDown(input, { key: "Enter" });
 
@@ -205,8 +218,8 @@ describe("WindowTabStrip", () => {
     const windows = [makeWindow("win-1", "Window 1")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} />);
 
-    fireEvent.keyDown(screen.getByRole("tab", { name: "Window 1" }), { key: "F2" });
-    expect(screen.getByDisplayValue("Window 1")).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("tab", { name: "Workspace 1" }), { key: "F2" });
+    expect(screen.getByDisplayValue("Workspace 1")).toBeInTheDocument();
   });
 
   it("truncates long names via title attribute", () => {
