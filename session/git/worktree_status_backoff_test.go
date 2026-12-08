@@ -114,7 +114,7 @@ func TestIsDirty_should_CountOneFailure_When_ConcurrentCallersShareResult(t *tes
 		wg.Add(1)
 		go func() { defer wg.Done(); _, _ = g.IsDirty() }()
 	}
-	time.Sleep(50 * time.Millisecond) // let callers pile onto the singleflight
+	time.Sleep(50 * time.Millisecond) //nolint:notimesleeptest singleflight exposes no "callers joined" signal
 	close(release)
 	wg.Wait()
 	assert.Equal(t, 1, g.isDirtyCache.Load().(dirtyCacheState).failures)
