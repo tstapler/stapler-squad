@@ -120,17 +120,14 @@ jobs:
       # separate runner and a separate check.
       # No separate fetch: this job's fetch-depth: 0 checkout already has origin/main, and a
       # `git fetch --depth=1` here would truncate it and break the complexity gate's merge-base.
-      # buf 1.41.0 is already on PATH from prepare-stub above. Compare against a separate shallow
-      # clone of main, not '.git#branch=origin/main': this job's checkout is blobless, and buf's
-      # internal `git clone file://.git` cannot lazy-fetch main's proto blobs from the promisor remote.
-      - name: buf breaking against origin/main
+      # Compares with the PR's merge base (push: the previous tip), not main's tip, so a branch that is
+      # only behind a proto addition passes. buf 1.41.0 is on PATH from prepare-stub above.
+      # PUSH_BEFORE is push-only: a pull_request `synchronize` event also has `before` (the old PR head).
+      - name: buf breaking against the merge base
         if: ${{ !cancelled() }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          git clone --quiet --depth=1 --branch main "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" /tmp/main-proto
-          buf breaking proto --against '/tmp/main-proto/.git#subdir=proto'
+          PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: go run ./tools/ci/protobreaking -before="$PUSH_BEFORE"
 
       # ubuntu-latest ships shellcheck; `make lint-shell` is the single source of truth for which
       # scripts are checked (also runnable locally).
