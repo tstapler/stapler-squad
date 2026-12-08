@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -107,15 +108,17 @@ func TestIsDirty_should_CacheSecondFailureForTwoMinutes(t *testing.T) {
 func TestIsDirty_should_CountOneFailure_When_ConcurrentCallersShareResult(t *testing.T) {
 	t.Parallel()
 	g := newBrokenWorktree(t)
-	release := make(chan struct{})
-	g.dirtyChecker = func(string) (bool, error) { <-release; return false, errors.New("boom") }
-	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
-		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = g.IsDirty() }()
-	}
-	time.Sleep(50 * time.Millisecond) // let callers pile onto the singleflight
-	close(release)
-	wg.Wait()
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		g.dirtyChecker = func(string) (bool, error) { <-release; return false, errors.New("boom") }
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() { defer wg.Done(); _, _ = g.IsDirty() }()
+		}
+		synctest.Wait() // every caller is parked on the singleflight
+		close(release)
+		wg.Wait()
+	})
 	assert.Equal(t, 1, g.isDirtyCache.Load().(dirtyCacheState).failures)
 }
