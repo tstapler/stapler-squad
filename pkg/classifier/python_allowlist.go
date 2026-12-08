@@ -20,7 +20,7 @@ import (
 //   - module objects never become values (a module alias may only be the base of an
 //     attribute access, resolved against the pair allowlist);
 //   - attributes on any other receiver must be on a fixed safe-method list, never
-//     underscore-prefixed (except `self._x` in a plain class the script defines);
+//     underscore-prefixed (class statements are rejected outright, so no `self` is trusted);
 //   - dangerous builtins cannot be shadowed or rebound, so a name that is neither an
 //     allowlisted builtin nor bound by the script cannot resolve to anything.
 //
@@ -64,7 +64,7 @@ func analyzePython(src string) (res pythonAnalysis) {
 	if !ok || len(mod.Body) == 0 {
 		return pythonAnalysis{reason: "empty or non-module python source"}
 	}
-	c := &pyChecker{modules: map[string]string{}, bound: map[string]bool{}, strOnly: map[string]bool{}, classes: map[string]bool{}, callees: map[*ast.Name]bool{}, approved: map[*ast.Attribute]bool{}}
+	c := &pyChecker{modules: map[string]string{}, bound: map[string]bool{}, strOnly: map[string]bool{}, approved: map[*ast.Attribute]bool{}}
 	c.collectBindings(mod)
 	if c.reason == "" {
 		c.stmts(mod.Body)
@@ -157,14 +157,10 @@ func inlinePythonSource(pc ParsedCommand) (string, bool) {
 }
 
 type pyChecker struct {
-	modules  map[string]string  // import alias -> module name
-	bound    map[string]bool    // every name the script binds, in any scope
-	classes  map[string]bool    // user class names: legal only as the callee of a call
-	callees  map[*ast.Name]bool // Name nodes that are the function of a Call
-	strOnly  map[string]bool    // names whose every binding is a plain `name = "literal"`
+	modules  map[string]string // import alias -> module name
+	bound    map[string]bool   // every name the script binds, in any scope
+	strOnly  map[string]bool   // names whose every binding is a plain `name = "literal"`
 	approved map[*ast.Attribute]bool
-	curSelf  string // first parameter of the enclosing plain-class method, if unrebound
-	inClass  *bool  // non-nil while directly inside a class body; value = plain bases
 	depth    int
 	imports  int
 	reason   string
@@ -179,8 +175,6 @@ func (c *pyChecker) fail(format string, args ...any) bool {
 
 var asciiIdent = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func isDunder(s string) bool { return strings.HasPrefix(s, "__") && strings.HasSuffix(s, "__") }
-
 // collectBindings records every bound name and import alias up front so a use that
 // precedes its binding (a function defined before the global it reads) still resolves.
 func (c *pyChecker) collectBindings(root ast.Ast) {
@@ -191,8 +185,6 @@ func (c *pyChecker) collectBindings(root ast.Ast) {
 				c.bound[string(x.Id)] = true
 			}
 		case *ast.FunctionDef:
-			c.bound[string(x.Name)] = true
-		case *ast.ClassDef:
 			c.bound[string(x.Name)] = true
 		case *ast.Arg:
 			if x != nil {
@@ -218,52 +210,10 @@ func (c *pyChecker) collectBindings(root ast.Ast) {
 		return true
 	})
 	c.collectStrOnly(root)
-	c.collectClasses(root)
 	for key := range c.modules {
 		if c.bound[key] {
 			c.fail("import alias %q is also rebound", key)
 		}
-	}
-}
-
-// collectClasses records every user class name (any scope). A class name may only be
-// instantiated: a bare reference (`A.m`, `B = A`, `f(A)`) would let the script call a
-// method unbound with an attacker-chosen `self`, which breaks the trust placed in
-// `self.<attr>`. A class name that is also bound any other way, or twice, is rejected.
-func (c *pyChecker) collectClasses(root ast.Ast) {
-	defs, stores := map[string]int{}, map[string]int{}
-	ast.Walk(root, func(n ast.Ast) bool {
-		switch x := n.(type) {
-		case *ast.ClassDef:
-			defs[string(x.Name)]++
-		case *ast.Name:
-			if x.Ctx != ast.Load {
-				stores[string(x.Id)]++
-			}
-		case *ast.FunctionDef:
-			stores[string(x.Name)]++
-		case *ast.Arg:
-			if x != nil {
-				stores[string(x.Arg)]++
-			}
-		case *ast.ExceptHandler:
-			stores[string(x.Name)]++
-		case *ast.ImportFrom:
-			for _, al := range x.Names {
-				stores[aliasBinding(al)]++
-			}
-		case *ast.Import:
-			for _, al := range x.Names {
-				stores[aliasBinding(al)]++
-			}
-		}
-		return true
-	})
-	for name, n := range defs {
-		if n > 1 || stores[name] > 0 {
-			c.fail("class name %q is bound more than once", name)
-		}
-		c.classes[name] = true
 	}
 }
 
@@ -285,8 +235,6 @@ func (c *pyChecker) collectStrOnly(root ast.Ast) {
 				}
 			}
 		case *ast.FunctionDef:
-			other[string(x.Name)] = true
-		case *ast.ClassDef:
 			other[string(x.Name)] = true
 		case *ast.Arg:
 			if x != nil {
@@ -378,7 +326,7 @@ func (c *pyChecker) stmt(s ast.Stmt) bool {
 	case *ast.FunctionDef:
 		return c.funcDef(n)
 	case *ast.ClassDef:
-		return c.classDef(n)
+		return c.fail("class statements are not allowlisted")
 	case *ast.For:
 		return c.expr(n.Iter) && c.target(n.Target) && c.stmts(n.Body) && c.stmts(n.Orelse)
 	case *ast.While:
@@ -460,114 +408,14 @@ func (c *pyChecker) importFrom(n *ast.ImportFrom) bool {
 	return true
 }
 
-// classmethod is absent: its cls is the class itself, so cls.m(x) would call a method unbound.
-var allowedDecorators = words("staticmethod property")
-
 func (c *pyChecker) funcDef(n *ast.FunctionDef) bool {
-	// A dunder method (__init__, __repr__) only binds a class attribute; it is never
-	// reachable as a name, because nameLoad rejects every dunder.
-	dunderMethod := c.inClass != nil && isDunder(string(n.Name))
-	if !dunderMethod && !c.bindName(string(n.Name)) {
+	if len(n.DecoratorList) > 0 {
+		return c.fail("decorators are not allowlisted")
+	}
+	if !c.bindName(string(n.Name)) {
 		return false
 	}
-	if !c.decorators(n.DecoratorList, true) {
-		return false
-	}
-	prevSelf, prevClass := c.curSelf, c.inClass
-	defer func() { c.curSelf, c.inClass = prevSelf, prevClass }()
-	if prevClass != nil && *prevClass && len(n.Args.Args) > 0 && !hasStaticOrClassDecorator(n.DecoratorList) {
-		first := string(n.Args.Args[0].Arg)
-		if countBindings(n, first) == 1 {
-			c.curSelf = first
-		}
-	}
-	c.inClass = nil
 	return c.arguments(n.Args) && c.optExpr(n.Returns) && c.stmts(n.Body)
-}
-
-func hasStaticOrClassDecorator(decs []ast.Expr) bool {
-	for _, d := range decs {
-		if nm, ok := d.(*ast.Name); ok && (nm.Id == "staticmethod" || nm.Id == "classmethod") {
-			return true
-		}
-	}
-	return false
-}
-
-// countBindings counts every site inside fn that binds name (parameters, assignments,
-// loop targets, imports, nested defs); a method's self is trusted only if it has one.
-func countBindings(fn *ast.FunctionDef, name string) int {
-	count := 0
-	ast.Walk(fn, func(n ast.Ast) bool {
-		switch x := n.(type) {
-		case *ast.Name:
-			if x.Ctx != ast.Load && string(x.Id) == name {
-				count++
-			}
-		case *ast.Arg:
-			if x != nil && string(x.Arg) == name {
-				count++
-			}
-		case *ast.FunctionDef:
-			if x != fn && string(x.Name) == name {
-				count++
-			}
-		case *ast.ClassDef:
-			if string(x.Name) == name {
-				count++
-			}
-		case *ast.ExceptHandler:
-			if string(x.Name) == name {
-				count++
-			}
-		case *ast.ImportFrom:
-			for _, al := range x.Names {
-				if aliasBinding(al) == name {
-					count++
-				}
-			}
-		case *ast.Import:
-			for _, al := range x.Names {
-				if aliasBinding(al) == name {
-					count++
-				}
-			}
-		}
-		return true
-	})
-	return count
-}
-
-func (c *pyChecker) decorators(decs []ast.Expr, allowed bool) bool {
-	for _, d := range decs {
-		nm, ok := d.(*ast.Name)
-		if !allowed || !ok || !allowedDecorators[string(nm.Id)] {
-			return c.fail("decorator is not allowlisted")
-		}
-	}
-	return true
-}
-
-func (c *pyChecker) classDef(n *ast.ClassDef) bool {
-	if !c.bindName(string(n.Name)) || !c.decorators(n.DecoratorList, false) {
-		return false
-	}
-	if len(n.Keywords) > 0 || n.Starargs != nil || n.Kwargs != nil {
-		return c.fail("class keywords (metaclass) are not allowlisted")
-	}
-	plain := true
-	for _, b := range n.Bases {
-		if !c.expr(b) {
-			return false
-		}
-		if nm, ok := b.(*ast.Name); !ok || !allowedBuiltins[string(nm.Id)] {
-			plain = false
-		}
-	}
-	prevSelf, prevClass := c.curSelf, c.inClass
-	defer func() { c.curSelf, c.inClass = prevSelf, prevClass }()
-	c.curSelf, c.inClass = "", &plain
-	return c.stmts(n.Body)
 }
 
 func (c *pyChecker) arguments(a *ast.Arguments) bool {
@@ -614,19 +462,9 @@ func (c *pyChecker) target(e ast.Expr) bool {
 	case *ast.Subscript:
 		return c.expr(n.Value) && c.slice(n.Slice)
 	case *ast.Attribute:
-		return c.storeAttr(n)
+		return c.fail("attribute assignment .%s is not allowlisted", string(n.Attr))
 	}
 	return c.fail("assignment target %T is not allowlisted", e)
-}
-
-// storeAttr allows setting attributes only on the method's own self.
-func (c *pyChecker) storeAttr(n *ast.Attribute) bool {
-	base, ok := n.Value.(*ast.Name)
-	attr := string(n.Attr)
-	if !ok || c.curSelf == "" || string(base.Id) != c.curSelf || !asciiIdent.MatchString(attr) || isDunder(attr) {
-		return c.fail("attribute assignment .%s is only allowed on self", attr)
-	}
-	return true
 }
 
 func (c *pyChecker) optExpr(e ast.Expr) bool {
@@ -707,9 +545,6 @@ func (c *pyChecker) accessExpr(e ast.Expr) bool {
 		if n.Ctx != ast.Load {
 			return c.fail("unexpected name context for %q", string(n.Id))
 		}
-		if c.classes[string(n.Id)] && !c.callees[n] {
-			return c.fail("class %q may only be instantiated", string(n.Id))
-		}
 		return c.nameLoad(string(n.Id))
 	}
 	return c.fail("expression %T is not allowlisted", e)
@@ -766,9 +601,6 @@ func (c *pyChecker) compare(n *ast.Compare) bool {
 func (c *pyChecker) call(n *ast.Call) bool {
 	if attr, ok := n.Func.(*ast.Attribute); ok {
 		c.approveCallAttr(attr, n)
-	}
-	if nm, ok := n.Func.(*ast.Name); ok {
-		c.callees[nm] = true
 	}
 	if !c.expr(n.Func) || !c.exprs(n.Args) || !c.optExpr(n.Starargs) || !c.optExpr(n.Kwargs) {
 		return false
@@ -843,12 +675,6 @@ func (c *pyChecker) attribute(n *ast.Attribute) bool {
 		if mod, isMod := c.modules[string(base.Id)]; isMod {
 			if !modulePairs[mod][attr] {
 				return c.fail("%s.%s is not allowlisted", mod, attr)
-			}
-			return true
-		}
-		if c.curSelf != "" && string(base.Id) == c.curSelf {
-			if isDunder(attr) {
-				return c.fail("self.%s is not allowlisted", attr)
 			}
 			return true
 		}
