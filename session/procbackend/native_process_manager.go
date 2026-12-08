@@ -127,6 +127,17 @@ func (n *NativeProcessManager) launchPTY(dir string) error {
 	return nil
 }
 
+// reportNativeExit tells onExit, when set, how the supervised process ended.
+func reportNativeExit(onExit func(string), waitErr error) {
+	switch {
+	case onExit == nil:
+	case waitErr == nil:
+		onExit("exited: code=0")
+	default:
+		onExit("crash: process exited unexpectedly")
+	}
+}
+
 // supervise waits for the process to exit and restarts it unless stopCh is closed.
 // Implements NM-1 (cmd.Wait() is the sole owner), NM-5 (exits on stopCh close).
 func (n *NativeProcessManager) supervise(dir string) {
@@ -145,7 +156,7 @@ func (n *NativeProcessManager) supervise(dir string) {
 		}
 
 		// Wait for the process to exit — NM-1: sole Wait() caller, prevents zombies.
-		_ = cmd.Wait()
+		waitErr := cmd.Wait()
 
 		// Check whether Close() has been called.
 		select {
@@ -157,11 +168,9 @@ func (n *NativeProcessManager) supervise(dir string) {
 		// Fire the exit callback so the instance layer can publish an EventExited.
 		// Snapshot under lock to avoid a race with SetOnExitCallback.
 		n.mu.Lock()
-		cb := n.onExitCallback
+		onExit := n.onExitCallback
 		n.mu.Unlock()
-		if cb != nil {
-			cb("crash: process exited unexpectedly")
-		}
+		reportNativeExit(onExit, waitErr)
 
 		// Exponential backoff before relaunching.
 		select {

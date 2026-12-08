@@ -86,6 +86,9 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 			}
 		}
 		if active == nil {
+			if l.flagStoppedWork(ctx, er, &item, sessions) {
+				stillStale[item.ID] = true
+			}
 			continue
 		}
 		lastProgress := active.CreatedAt
@@ -186,6 +189,62 @@ func (l *BacklogLifecycleListener) reconcileStaleWorkSessions(ctx context.Contex
 		}
 		l.resolveStuckLogged(ctx, er, row.ItemID, domain.StuckReasonStaleWork, "reconcileStaleWorkSessions")
 	}
+}
+
+// stoppedWorkGrace covers remediation's window between ending a session and respawning.
+const stoppedWorkGrace = 5 * time.Minute
+
+// workWasStopped reports whether nothing is open and the newest work session was killed.
+func workWasStopped(sessions []backlogdto.ItemSessionSummary, now time.Time) bool {
+	var newest *backlogdto.ItemSessionSummary
+	for i := range sessions {
+		if sessions[i].EndedAt == nil {
+			return false
+		}
+		if sessions[i].Role == instance.SessionRoleWork && (newest == nil || sessions[i].CreatedAt.After(newest.CreatedAt)) {
+			newest = &sessions[i]
+		}
+	}
+	return newest != nil && newest.EndReason == domain.EndReasonKilled && now.Sub(*newest.EndedAt) > stoppedWorkGrace
+}
+
+// flagStoppedWork surfaces an in_progress item whose work was stopped, once. It never
+// respawns: the stop was deliberate. It reports whether the condition holds.
+func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *session.EntRepository, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) bool {
+	if !workWasStopped(sessions, time.Now()) {
+		return false
+	}
+	// A re-claim moves the item to in_progress before its new session row exists.
+	claimed, ok, err := er.GetMostRecentStatusEventAt(ctx, item.ID, domain.BacklogStatusInProgress)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork status event item=%s: %v", item.ID, err)
+		return false
+	}
+	if ok && time.Since(claimed) <= stoppedWorkGrace {
+		return false
+	}
+	applied, err := er.MarkStuck(ctx, item.ID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
+		"work session was stopped; nothing is working on this item")
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork MarkStuck item=%s: %v", item.ID, err)
+	}
+	if !applied {
+		return true
+	}
+	// MarkStuckNotified reports true only for the call that set notified_at.
+	first, err := er.MarkStuckNotified(ctx, item.ID, domain.StuckReasonStaleWork)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork MarkStuckNotified item=%s: %v", item.ID, err)
+	}
+	if first {
+		l.notify(item.ID,
+			"Work session was stopped",
+			fmt.Sprintf("%s — its work session was stopped and the item is still in progress. Start it again or move it.", item.Title),
+			8,           // sessionv1.NotificationType_NOTIFICATION_TYPE_WARNING
+			false, true, // important: the item holds an in-progress slot until someone acts
+		)
+	}
+	return true
 }
 
 // reconcileReworkBlockedStaleResolution is the resolve-only counterpart to

@@ -2422,7 +2422,7 @@ func stopStuckInstance(insts []*instance.Instance, title, workflowID string, sta
 		if t := inst.LastMeaningfulOutputTime(); t.After(staleBefore) {
 			return workflows.ErrSessionStillActive
 		}
-		if err := inst.KillSession(); err != nil {
+		if err := inst.KillSessionAs(domain.ExitReasonIdleStop); err != nil {
 			return err
 		}
 		inst.SetArchivedAtIfNilAndStop(time.Now()) // also flips in-memory Status so a later save cannot write Active over the Stopped row
