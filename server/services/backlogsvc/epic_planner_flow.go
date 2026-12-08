@@ -178,7 +178,7 @@ func (s *BacklogService) finalizeEpicPlan(ctx context.Context, epicID string, ve
 // dispatchEpicsSoon runs a dequeue sweep off the caller's path and deadline.
 func (s *BacklogService) dispatchEpicsSoon() {
 	s.goBackground(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), epicDispatchTimeout)
+		ctx, cancel := context.WithTimeout(s.shutdownCtx, epicDispatchTimeout)
 		defer cancel()
 		if err := s.DequeueNextQueuedItems(ctx); err != nil {
 			log.Warn("[Epic] dequeue after an epic change failed", "error", err)

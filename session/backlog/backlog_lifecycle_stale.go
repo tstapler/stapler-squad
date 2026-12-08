@@ -209,7 +209,7 @@ func workWasStopped(sessions []backlogdto.ItemSessionSummary, now time.Time) boo
 }
 
 // flagStoppedWork surfaces an in_progress item whose work was stopped, once. It never
-// respawns: the stop was deliberate. It reports whether the condition holds.
+// respawns: the stop was deliberate. It reports whether an open row must be kept.
 func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *session.EntRepository, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) bool {
 	if !workWasStopped(sessions, time.Now()) {
 		return false
@@ -218,7 +218,7 @@ func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *sess
 	claimed, ok, err := er.GetMostRecentStatusEventAt(ctx, item.ID, domain.BacklogStatusInProgress)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork status event item=%s: %v", item.ID, err)
-		return false
+		return true // unknown: keep an open row so the next tick does not notify again
 	}
 	if ok && time.Since(claimed) <= stoppedWorkGrace {
 		return false
@@ -335,6 +335,19 @@ type DispatchHolder interface {
 func dispatchHeld(ctx context.Context, remediator any, itemID string) bool {
 	holder, ok := remediator.(DispatchHolder)
 	return ok && holder.DispatchHeld(ctx, itemID)
+}
+
+// ReviewReopenHolder is the review-reopen gate's variant of DispatchHolder: some held items
+// (a failed epic integration check) must still reach the reopener.
+type ReviewReopenHolder interface {
+	ReviewReopenHeld(ctx context.Context, itemID string) bool
+}
+
+func reviewReopenHeld(ctx context.Context, reopener any, itemID string) bool {
+	if holder, ok := reopener.(ReviewReopenHolder); ok {
+		return holder.ReviewReopenHeld(ctx, itemID)
+	}
+	return dispatchHeld(ctx, reopener, itemID)
 }
 
 // remediateStaleWorkWithBackoffGate dispatches StaleWorkRemediator.
