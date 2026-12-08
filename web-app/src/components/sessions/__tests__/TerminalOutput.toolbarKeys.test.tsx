@@ -58,6 +58,8 @@ function withPool(children: React.ReactNode) {
 import { useTerminalStream } from "@/lib/hooks/useTerminalStream";
 // eslint-disable-next-line import/first
 import { mobileDebug } from "@/lib/terminal/mobileDebug";
+// eslint-disable-next-line import/first
+import { mockContainerSize, mockViewport } from "./terminalOutputTestMocks";
 
 const PGUP = "\x1b[5~";
 const PGDN = "\x1b[6~";
@@ -246,5 +248,51 @@ describe("TerminalOutput readOnly (hidden session)", () => {
     expect(writeText).toHaveBeenCalledWith("selected text");
     expect(screen.queryByRole("button", { name: "Paste from clipboard" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Attach images from gallery/ })).toBeNull();
+  });
+});
+
+describe("compact chrome in a narrow pane", () => {
+  const TOOLBAR_KEY = "stapler-squad-toolbar-expanded";
+  const keyRow = () => screen.queryByRole("button", { name: "Escape" });
+  const toolbar = () => screen.queryByTestId("toolbar-actions");
+
+  afterEach(() => {
+    Object.assign(mockViewport, { isMobile: false, hasFinePointer: false });
+    mockContainerSize.width = 800;
+  });
+
+  async function renderWith(width: number, viewport: Partial<typeof mockViewport>, mode?: string) {
+    localStorage.setItem(TOOLBAR_KEY, "true");
+    if (mode) localStorage.setItem("stapler-squad:input-mode-override", mode);
+    mockContainerSize.width = width;
+    Object.assign(mockViewport, viewport);
+    await renderTerminal();
+  }
+
+  it.each([
+    ["a phone", 390, { isMobile: true }, undefined],
+    ["a phone forced to touch mode", 390, { isMobile: true, hasFinePointer: true }, "touch"],
+    ["a touch tablet's split pane", 500, {}, undefined],
+    ["a mouse-driven pane forced to touch mode", 500, { hasFinePointer: true }, "touch"],
+    ["a wide mouse-driven pane", 800, { hasFinePointer: true }, undefined],
+  ])("keeps the key row and toolbar on %s", async (_name, width, viewport, mode) => {
+    await renderWith(width, viewport, mode);
+    expect(keyRow()).toBeInTheDocument();
+    expect(toolbar()).toBeInTheDocument();
+  });
+
+  it("collapses a narrow mouse-driven pane without overwriting the saved toolbar choice", async () => {
+    await renderWith(500, { hasFinePointer: true });
+    expect(keyRow()).toBeNull();
+    expect(toolbar()).toBeNull();
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
+  });
+
+  it("persists the toolbar choice when the user toggles it", async () => {
+    await renderWith(800, {});
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("false");
+    fireEvent.click(screen.getByTestId("toolbar-toggle"));
+    expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
   });
 });

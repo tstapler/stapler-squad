@@ -32,6 +32,7 @@ function emptyStatus() {
     globalEnvVarSet: false,
     rollbackRehearsalCompletedAt: undefined,
     sessionOverrides: [],
+    binaryAvailable: true,
   };
 }
 
@@ -41,6 +42,26 @@ beforeEach(() => {
 });
 
 describe("TymuxRolloutPanel", () => {
+  it("warns and disables enable controls when the tymuxd binary is unavailable", async () => {
+    mockClient.getTymuxRolloutStatus.mockResolvedValue({ ...emptyStatus(), binaryAvailable: false });
+    render(<TymuxRolloutPanel />);
+
+    await waitFor(() => expect(screen.getByTestId("tymux-binary-unavailable-warning")).toBeInTheDocument());
+    expect(screen.getByTestId("tymux-global-override-on")).toBeDisabled();
+    fireEvent.change(screen.getByTestId("tymux-override-input"), { target: { value: "staplersquad_x" } });
+    expect(screen.getByTestId("tymux-add-override")).toBeDisabled();
+    expect(screen.getByTestId("tymux-global-override-off")).not.toBeDisabled();
+  });
+
+  it("shows no warning and enables controls when the binary is available", async () => {
+    mockClient.getTymuxRolloutStatus.mockResolvedValue(emptyStatus());
+    render(<TymuxRolloutPanel />);
+
+    await waitFor(() => expect(screen.getByTestId("tymux-rollout-panel")).toBeInTheDocument());
+    expect(screen.queryByTestId("tymux-binary-unavailable-warning")).not.toBeInTheDocument();
+    expect(screen.getByTestId("tymux-global-override-on")).not.toBeDisabled();
+  });
+
   it("renders the default global-override status and no-overrides state", async () => {
     mockClient.getTymuxRolloutStatus.mockResolvedValue(emptyStatus());
     render(<TymuxRolloutPanel />);
@@ -87,6 +108,7 @@ describe("TymuxRolloutPanel", () => {
       globalEnvVarSet: false,
       rollbackRehearsalCompletedAt: { seconds: BigInt(1700000000), nanos: 0 },
       sessionOverrides: [],
+      binaryAvailable: true,
     });
     render(<TymuxRolloutPanel />);
 
@@ -103,6 +125,7 @@ describe("TymuxRolloutPanel", () => {
       globalEnvVarSet: false,
       rollbackRehearsalCompletedAt: undefined,
       sessionOverrides: [{ sessionName: "staplersquad_MyCanary", forceTymux: true }],
+      binaryAvailable: true,
     });
     render(<TymuxRolloutPanel />);
 
@@ -134,6 +157,7 @@ describe("TymuxRolloutPanel", () => {
       globalEnvVarSet: false,
       rollbackRehearsalCompletedAt: undefined,
       sessionOverrides: [{ sessionName: "staplersquad_canary", forceTymux: true }],
+      binaryAvailable: true,
     });
     mockClient.setTymuxSessionOverride.mockResolvedValue(emptyStatus());
     render(<TymuxRolloutPanel />);

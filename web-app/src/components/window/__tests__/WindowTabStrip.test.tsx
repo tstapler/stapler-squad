@@ -97,6 +97,27 @@ describe("WindowTabStrip", () => {
     expect(screen.getByDisplayValue("Workspace 1")).toBeInTheDocument();
   });
 
+  it("adds and removes the auto layout button when the screen crosses narrow/wide", () => {
+    const windows = [makeWindow("win-1", "Alpha")];
+    const handlers = makeHandlers();
+    const strip = (onAutoLayout?: () => void) => (
+      <WindowTabStrip windows={windows} currentWindowId="win-1" {...handlers} onAutoLayout={onAutoLayout} />
+    );
+    const button = () => screen.queryByRole("button", { name: "Auto layout to fit current screen" });
+    const { rerender } = render(strip(jest.fn()));
+    rerender(strip(undefined));
+    expect(button()).not.toBeInTheDocument();
+    rerender(strip(jest.fn()));
+    expect(button()).toBeInTheDocument();
+  });
+
+  it("names a legacy default window's close button after the displayed workspace name", () => {
+    const windows = [makeWindow("win-1", "Window 1"), makeWindow("win-2", "Window 2")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
+
+    expect(screen.getByRole("button", { name: "Close Workspace 2" })).toBeInTheDocument();
+  });
+
   it("does not render a close button when only one window exists", () => {
     const windows = [makeWindow("win-1", "Alpha")];
     render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);

@@ -36,12 +36,22 @@ describe("autoLayoutPaneState", () => {
     expect(new Set(dirs)).toEqual(new Set(["horizontal"]));
   });
 
-  it("uses a session-list column plus a two-column detail grid at 1500px", () => {
-    const after = autoLayoutPaneState(wideState(), 1500);
-    expect(after.root.type === "split" && after.root.direction).toBe("vertical");
-    const grid = after.root.type === "split" ? after.root.second : null;
-    // 3 detail panes in 2 columns -> two rows
-    expect(grid?.type === "split" && grid.direction).toBe("horizontal");
+  // "(a|b)" is side by side, "[a/b]" is stacked.
+  const shape = (n: PaneNode): string => {
+    if (n.type === "leaf") return n.id;
+    const [open, sep, close] = n.direction === "vertical" ? ["(", "|", ")"] : ["[", "/", "]"];
+    return `${open}${shape(n.first)}${sep}${shape(n.second)}${close}`;
+  };
+
+  it.each([
+    [1100, "(L|[[a/b]/c])"],
+    [1280, "(L|[(a|b)/c])"],
+    [1366, "(L|[(a|b)/c])"],
+    [1500, "(L|[(a|b)/c])"],
+    [2600, "(L|((a|b)|c))"],
+  ])("puts the session list left of the detail grid at %ipx", (width, expected) => {
+    const after = autoLayoutPaneState(wideState(), width);
+    expect(shape(after.root)).toBe(expected);
   });
 
   it("keeps focus, clears zoom, and repoints focus if the leaf is gone", () => {

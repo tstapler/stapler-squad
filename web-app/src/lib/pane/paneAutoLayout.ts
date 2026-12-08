@@ -3,7 +3,8 @@ import { generatePaneId, getAllLeaves } from "./paneUtils";
 
 /** Viewports narrower than this collapse to one visible pane (matches ViewportProvider's isInnerScreen). */
 export const NARROW_VIEWPORT_PX = 900;
-const TARGET_PANE_WIDTH_PX = 700;
+// 600 gives common laptop widths (1280, 1366) two detail columns.
+const TARGET_PANE_WIDTH_PX = 600;
 const MAX_COLUMNS = 3;
 
 /** Balanced binary chain over `nodes` along `direction`, giving each leaf equal space. */

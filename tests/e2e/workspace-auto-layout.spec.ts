@@ -1,96 +1,123 @@
 // @feature window:switch
 /**
- * Workspace bar: "Auto layout to fit current screen" really re-arranges the panes
- * (stack when narrow, list + columns when wide) while keeping every pane and its
- * session, and the "Sessions in this workspace" switcher reaches every session.
+ * Workspace bar: resizing never rewrites the saved arrangement, "Auto layout to fit current
+ * screen" re-flows without losing sessions, and the sessions switcher focuses its pick.
  */
 import { test, expect, type Page } from '@playwright/test';
 import { SessionClient } from './helpers/session-client';
 import { baseUrl } from './helpers/base-url';
 import { WindowTabStripPage } from './pages/WindowTabStripPage';
 
-const LAYOUT_KEY = 'cockpit.windowLayout';
+type Node =
+  | { type: 'leaf'; id: string; viewKind: string; sessionId: string | null; activeTab: 'terminal' }
+  | { type: 'split'; id: string; direction: 'vertical' | 'horizontal'; ratio: number; first: Node; second: Node };
 
-interface PersistedNode { type: string; direction?: string; sessionId?: string | null; viewKind?: string; id: string; first?: PersistedNode; second?: PersistedNode }
-interface Persisted { windows: { id: string; paneState: { root: PersistedNode; focusedPaneId: string } }[] }
+const client = new SessionClient(baseUrl());
+let sessionIds: string[] = [];
+const titles = [`layout-a-${Date.now()}`, `layout-b-${Date.now()}`];
 
-const readLayout = (page: Page): Promise<Persisted> =>
-  page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '{"windows":[]}'), LAYOUT_KEY);
+test.beforeAll(async () => {
+  sessionIds = [];
+  for (const title of titles) {
+    sessionIds.push((await client.createSession({ title, path: '/tmp', program: 'bash' })).id);
+  }
+});
 
-const leavesOf = (n: PersistedNode): PersistedNode[] =>
-  n.type === 'leaf' ? [n] : [...leavesOf(n.first as PersistedNode), ...leavesOf(n.second as PersistedNode)];
-const directionsOf = (n: PersistedNode): string[] =>
-  n.type === 'leaf' ? [] : [n.direction as string, ...directionsOf(n.first as PersistedNode), ...directionsOf(n.second as PersistedNode)];
+test.afterAll(async () => {
+  for (const id of sessionIds) await client.deleteSession(id, true);
+});
 
-const sessionIds = (root: PersistedNode) =>
-  leavesOf(root).map((l) => l.sessionId).filter(Boolean).sort();
+const leaf = (id: string, viewKind: string, sessionId: string | null = null): Node => ({
+  type: 'leaf', id, viewKind, sessionId, activeTab: 'terminal',
+});
+const split = (id: string, direction: 'vertical' | 'horizontal', ratio: number, first: Node, second: Node): Node => ({
+  type: 'split', id, direction, ratio, first, second,
+});
 
-let titles: string[] = [];
-let ids: string[] = [];
-
-test.beforeEach(async ({ context }) => {
-  const client = new SessionClient(baseUrl());
-  const stamp = Date.now();
-  titles = [1, 2, 3].map((i) => `e2e-ws-${stamp}-${i}`);
-  const created = await Promise.all(titles.map((title) => client.createSession({ title, path: '/tmp', program: 'bash' })));
-  ids = created.map((s) => s.id);
-
-  // One workspace: session list on the left, three detail panes in a single row (a wide-monitor layout).
-  const leaf = (id: string, sessionId: string | null, viewKind: string) => ({ type: 'leaf', id, viewKind, sessionId, activeTab: 'terminal' });
-  const v = (id: string, first: unknown, second: unknown) => ({ type: 'split', id, direction: 'vertical', ratio: 0.5, first, second });
-  const root = v('s0', leaf('L', null, 'session-list'),
-    v('s1', leaf('a', ids[0], 'session-detail'), v('s2', leaf('b', ids[1], 'session-detail'), leaf('c', ids[2], 'session-detail'))));
-  const layout = { version: 2, revision: 1, windows: [{ id: 'ws1', name: 'Window 1', paneState: { root, focusedPaneId: 'a', zoomedPaneId: null } }] };
-  await context.addInitScript(([key, value]) => {
-    if (!localStorage.getItem(key)) localStorage.setItem(key, value);
+/** Opens `/` with a saved layout of the session list plus both sessions, split along `direction`. */
+async function openWithLayout(page: Page, direction: 'vertical' | 'horizontal'): Promise<Node> {
+  const root = split(
+    's1', direction, 0.3,
+    leaf('pane-list', 'session-list'),
+    split('s2', direction, 0.5, leaf('pane-a', 'session-detail', sessionIds[0]), leaf('pane-b', 'session-detail', sessionIds[1])),
+  );
+  await page.addInitScript((paneRoot) => {
     localStorage.setItem('stapler-squad:onboarded', 'true');
-  }, [LAYOUT_KEY, JSON.stringify(layout)] as const);
-});
+    if (localStorage.getItem('cockpit.windowLayout')) return;
+    const paneState = { root: paneRoot, focusedPaneId: 'pane-a', zoomedPaneId: null };
+    localStorage.setItem(
+      'cockpit.windowLayout',
+      JSON.stringify({ version: 2, revision: 0, windows: [{ id: 'win-e2e', name: 'Window 1', paneState }] }),
+    );
+  }, root);
+  await page.goto('/');
+  await new WindowTabStripPage(page).waitForLoaded();
+  return root;
+}
 
-test('auto layout re-arranges panes for the viewport and keeps every session', async ({ page }) => {
+const persisted = (page: Page) =>
+  page.evaluate(() => JSON.parse(localStorage.getItem('cockpit.windowLayout') ?? '{}').windows[0].paneState);
+
+/** "(a|b)" is side by side, "[a/b]" is stacked; leaves print their assigned session. */
+const shape = (n: Node): string => {
+  if (n.type === 'leaf') return n.sessionId ?? n.viewKind;
+  const [open, sep, close] = n.direction === 'vertical' ? ['(', '|', ')'] : ['[', '/', ']'];
+  return `${open}${shape(n.first)}${sep}${shape(n.second)}${close}`;
+};
+
+const autoLayoutButton = (page: Page) => page.getByTestId('workspace-auto-layout-button');
+
+test('saved arrangement is unchanged after resizing narrow and back in steps', async ({ page }) => {
   await page.setViewportSize({ width: 1500, height: 900 });
-  await page.goto('/');
-  await new WindowTabStripPage(page).waitForLoaded();
+  const root = await openWithLayout(page, 'vertical');
+  await expect(autoLayoutButton(page)).toBeVisible();
 
-  const before = (await readLayout(page)).windows[0].paneState.root;
-  expect(directionsOf(before).every((d) => d === 'vertical')).toBe(true);
-  expect(sessionIds(before)).toEqual([...ids].sort());
-
-  // Wide: list column + a two-column detail grid, so a horizontal split now exists.
-  await page.getByTestId('workspace-auto-layout-button').click();
-  await expect.poll(async () => directionsOf((await readLayout(page)).windows[0].paneState.root).includes('horizontal')).toBe(true);
-  const wide = (await readLayout(page)).windows[0].paneState.root;
-  expect(sessionIds(wide)).toEqual([...ids].sort());
-  expect(leavesOf(wide)).toHaveLength(4);
-
-  // Narrow: a plain stack of every pane.
-  await page.setViewportSize({ width: 700, height: 900 });
-  await page.getByTestId('workspace-auto-layout-button').click();
-  await expect.poll(async () => new Set(directionsOf((await readLayout(page)).windows[0].paneState.root)).size).toBe(1);
-  const narrow = (await readLayout(page)).windows[0].paneState.root;
-  expect(directionsOf(narrow).every((d) => d === 'horizontal')).toBe(true);
-  expect(sessionIds(narrow)).toEqual([...ids].sort());
-  expect(leavesOf(narrow)).toHaveLength(4);
+  for (const width of [1200, 950, 880, 700, 390, 700, 880, 950, 1200, 1500]) {
+    await page.setViewportSize({ width, height: 900 });
+    // The button tracks the 900px breakpoint, so this waits for the app to have seen each step.
+    await expect(autoLayoutButton(page)).toHaveCount(width < 900 ? 0 : 1);
+  }
+  // A focus change forces a save after the round trip, so the stored tree is current.
+  await page.getByTestId('pane-leaf-pane-b').click();
+  await expect.poll(async () => (await persisted(page)).focusedPaneId).toBe('pane-b');
+  expect((await persisted(page)).root).toEqual(root);
 });
 
-test('workspace sessions switcher reaches every session, even ones not on screen', async ({ page }) => {
-  await page.setViewportSize({ width: 700, height: 900 });
-  await page.goto('/');
-  await new WindowTabStripPage(page).waitForLoaded();
+test('auto layout turns a stacked layout into list plus columns and keeps every session', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await openWithLayout(page, 'horizontal');
+
+  await autoLayoutButton(page).click();
+
+  const [a, b] = sessionIds;
+  await expect.poll(async () => shape((await persisted(page)).root)).toBe(`(session-list|(${a}|${b}))`);
+});
+
+test('workspace sessions switcher focuses the picked terminal', async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 900 });
+  await openWithLayout(page, 'vertical');
+  const target = page.getByTestId('pane-leaf-pane-b');
+  await expect(target.getByRole('textbox', { name: 'Terminal input' })).toBeAttached({ timeout: 20_000 });
 
   await page.getByTestId('workspace-sessions-button').click();
   const dialog = page.getByRole('dialog', { name: 'Workspace sessions' });
-  await expect(dialog.getByTestId('workspace-session-option')).toHaveCount(3);
-
-  const search = dialog.getByRole('searchbox');
-  await search.fill(titles[2]);
-  await expect(dialog.getByTestId('workspace-session-option')).toHaveCount(1);
-  await search.press('Enter');
+  await dialog.getByRole('searchbox', { name: 'Search sessions in this workspace' }).fill(titles[1]);
+  await page.keyboard.press('Enter');
 
   await expect(dialog).toBeHidden();
-  await expect.poll(async () => (await readLayout(page)).windows[0].paneState.focusedPaneId).toBe('c');
+  await expect(target.getByRole('textbox', { name: 'Terminal input' })).toBeFocused();
+});
+
+test('workspace sessions switcher filters to an empty state and closes', async ({ page }) => {
+  await openWithLayout(page, 'vertical');
 
   await page.getByTestId('workspace-sessions-button').click();
+  const dialog = page.getByRole('dialog', { name: 'Workspace sessions' });
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByRole('searchbox', { name: 'Search sessions in this workspace' }).fill('no-such-session-xyz');
+  await expect(dialog.getByText(/No sessions match/)).toBeVisible();
+
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: 'Workspace sessions' })).toBeHidden();
+  await expect(dialog).toBeHidden();
 });

@@ -23,7 +23,7 @@ async function gotoHome(page: Page): Promise<void> {
   await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded' });
   // The leader listener is attached in an effect; wait for the bar's readiness marker.
   await page.waitForSelector('body[data-command-bar-ready="true"]');
-  // The Windows group registers from the page's effects, which can land after the layout-level bar is ready.
+  // The Workspaces group registers from the page's effects, which can land after the layout-level bar is ready.
   await expect(page.getByRole('tablist', { name: 'Workspace switcher' })).toBeVisible();
 }
 
@@ -44,7 +44,7 @@ test.describe('leader-key command bar', () => {
     await page.keyboard.press(LEADER);
     await expect(bar(page)).toBeVisible();
     const count = await page.getByTestId('command-bar-item').count();
-    // Windows (w) and Notifications (n) are always registered; fewer means a registration regression.
+    // Workspaces (w) and Notifications (n) are always registered; fewer means a registration regression.
     expect(count).toBeGreaterThan(1);
 
     const first = await barInput(page).getAttribute('aria-activedescendant');

@@ -59,7 +59,11 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
     else if (e.key === "ArrowUp") move((active - 1 + visible.length) % visible.length);
     else if (e.key === "Home") move(0);
     else if (e.key === "End") move(visible.length - 1);
-    else if (e.key === "Enter") onPick(visible[active].paneId);
+    else if (e.key === "Enter") {
+      // Otherwise the same Enter lands in the terminal that receives focus.
+      e.preventDefault();
+      onPick(visible[active].paneId);
+    }
   };
 
   useTrayDismissal({ isOpen: true, isSheet: true, modal: false, trayRef: sheetRef, close: onClose });
