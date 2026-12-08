@@ -127,7 +127,10 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           PUSH_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: go run ./tools/ci/protobreaking -before="$PUSH_BEFORE"
+        run: |
+          go run ./tools/ci/protobreaking -before="$PUSH_BEFORE"
+          # The shard jobs have no buf, so its end-to-end test only runs (not skips) here.
+          go test -count=1 ./tools/ci/protobreaking
 
       # ubuntu-latest ships shellcheck; `make lint-shell` is the single source of truth for which
       # scripts are checked (also runnable locally).

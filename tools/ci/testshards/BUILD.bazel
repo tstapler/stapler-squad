@@ -28,6 +28,7 @@ go_test(
         "workflow_test.go",
     ],
     data = [
+        "//:Makefile",
         "//.github:workflows",
         "//.github:workflows/main-ci.yml",
         "//:go.mod",

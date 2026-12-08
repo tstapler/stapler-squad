@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -122,6 +123,14 @@ func exportProto(repo, commit, dir string) error {
 	}
 }
 
+// withoutRepoOverrides drops the variables (set by git hooks) that would override `git -C`.
+func withoutRepoOverrides(env []string) []string {
+	return slices.DeleteFunc(env, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains([]string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}, name)
+	})
+}
+
 func git(repo string, args ...string) (string, error) {
 	out, err := gitBytes(repo, args...)
 	return strings.TrimSpace(string(out)), err
@@ -131,6 +140,7 @@ func gitBytes(repo string, args ...string) ([]byte, error) {
 	var stderr bytes.Buffer
 	cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
 	cmd.Stderr = &stderr
+	cmd.Env = withoutRepoOverrides(os.Environ())
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))

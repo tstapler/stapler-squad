@@ -21,7 +21,7 @@ var fullCloneAllowed = map[string]string{
 var (
 	shellComment = regexp.MustCompile(`(?m)(^|\s)#.*$`)
 	// Not a shell parser: it also matches quoted prose, and allows flags between the two words.
-	rawBufBreaking = regexp.MustCompile(`\bbuf(\s+-\S+)*\s+breaking\b`)
+	rawBufBreaking = regexp.MustCompile(`\bbuf(\s+-\S+(\s+[^-\s]\S*)?)*\s+breaking\b`)
 )
 
 func callsBufBreaking(script string) bool {
@@ -118,6 +118,7 @@ func TestCallsBufBreaking_should_MatchOnlyDirectCalls(t *testing.T) {
 	for script, want := range map[string]bool{
 		"buf breaking proto --against '.git#branch=main'": true,
 		"set -e\nbuf --debug breaking proto":              true,
+		"buf --timeout 5m breaking proto":                 true,
 		"buf \\\n  breaking proto":                        true,
 		"go run ./tools/ci/protobreaking":                 false,
 		"make proto-breaking  # runs buf breaking":        false,
@@ -126,6 +127,21 @@ func TestCallsBufBreaking_should_MatchOnlyDirectCalls(t *testing.T) {
 		if got := callsBufBreaking(script); got != want {
 			t.Errorf("callsBufBreaking(%q) = %v, want %v", script, got, want)
 		}
+	}
+}
+
+func TestMakefile_should_NotCallBufBreaking_When_ComparingProtos(t *testing.T) {
+	t.Parallel()
+	root, err := reporoot.Find()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if callsBufBreaking(string(raw)) {
+		t.Error("Makefile: run `go run ./tools/ci/protobreaking` instead of `buf breaking`")
 	}
 }
 

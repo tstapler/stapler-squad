@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -41,6 +42,13 @@ func (r repo) git(args ...string) string {
 	r.t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", r.dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
 		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
+	// No inherited GIT_DIR (it would point the fixture at a real repository) and no host config.
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "GIT_") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		r.t.Fatalf("git %v: %v: %s", args, err, out)
@@ -105,6 +113,15 @@ func TestBaseCommit_should_ReturnThePreviousCommit_When_HeadIsOnMainAndClean(t *
 	r.write("proto/a/v1/a.proto", noFields)
 	if got, want := r.base(""), r.git("rev-parse", "HEAD"); got != want {
 		t.Errorf("uncommitted proto edit: base = %s, want HEAD %s", got, want)
+	}
+}
+
+func TestWithoutRepoOverrides_should_KeepOtherVariables(t *testing.T) {
+	t.Parallel()
+	got := withoutRepoOverrides([]string{"GIT_DIR=/x", "PATH=/bin", "GIT_INDEX_FILE=/i", "GIT_CONFIG_COUNT=0",
+		"GIT_WORK_TREE=/w", "GIT_COMMON_DIR=/c"})
+	if want := []string{"PATH=/bin", "GIT_CONFIG_COUNT=0"}; !slices.Equal(got, want) {
+		t.Errorf("env = %q, want %q", got, want)
 	}
 }
 

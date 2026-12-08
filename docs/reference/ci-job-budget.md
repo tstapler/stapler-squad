@@ -59,7 +59,7 @@ On a PR, `e2e-env` runs `tests/e2e/scripts/select-specs.ts` over the PR's change
 
 A checkout with `fetch-depth: 0` must also set `filter: blob:none`: historical blobs are about 16 GB, commits and trees about 35 MB, and missing blobs are fetched on demand. `tools/ci/testshards` fails a workflow that omits it; the release workflows and `bazel-parity.yml` (its fresh-clone row clones the checkout) are exempt.
 
-A tool that runs a plain `git clone` of a blobless checkout cannot fetch the missing blobs. `buf breaking --against .git#...` does that, and comparing with main's tip also fails every branch that is behind a proto addition. So `lint.yml` and `make proto-breaking` run `go run ./tools/ci/protobreaking`, which exports the merge base's proto tree with `git archive` (on a push, the previous tip). The same package's guard test fails a workflow that calls `buf breaking` itself.
+A tool that runs a plain `git clone` of a blobless checkout cannot fetch the missing blobs. `buf breaking --against .git#...` does that, and comparing with main's tip also fails every branch that is behind a proto addition. So `lint.yml` and `make proto-breaking` run `go run ./tools/ci/protobreaking`, which exports the merge base's proto tree with `git archive` (on a push, the previous tip). `tools/ci/testshards` fails a workflow or Makefile that calls `buf breaking` itself.
 
 ## Full-suite shards (main only)
 
