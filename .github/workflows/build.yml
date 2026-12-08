@@ -1317,7 +1317,7 @@ jobs:
               || [ $? -eq 124 ]
           }
           export -f run_pty_race_regression
-          timeout 14m bash -c run_pty_race_regression || { echo "::error::CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget"; echo "CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          timeout 14m bash -c run_pty_race_regression || { rc=$?; [ "$rc" -eq 124 ] || exit "$rc"; echo "::error::CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget"; echo "CI-BUDGET-EXCEEDED: 'pty-race-regression' exceeded its 14m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: Runner utilization report
         if: always()
