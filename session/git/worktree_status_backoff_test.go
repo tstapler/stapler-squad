@@ -39,23 +39,21 @@ func TestIsDirty_should_ReportUnavailableAndCacheError_When_WorktreeIsNotAGitRep
 func TestShouldLogStatusError_should_LogOncePerStateChange(t *testing.T) {
 	t.Parallel()
 	g := newBrokenWorktree(t)
-	_, err := g.IsDirty()
-	require.Error(t, err)
+	_, failure := g.IsDirty()
+	require.Error(t, failure)
 
-	assert.True(t, g.ShouldLogStatusError(err))
+	assert.True(t, g.ShouldLogStatusError(failure))
 	for i := 0; i < 5; i++ {
-		assert.False(t, g.ShouldLogStatusError(err))
+		assert.False(t, g.ShouldLogStatusError(failure))
 	}
 	// Recovery clears the memory so a later failure logs again.
 	g.dirtyChecker = func(string) (bool, error) { return false, nil }
 	g.InvalidateDirtyCache()
-	_, err = g.IsDirty()
+	_, err := g.IsDirty()
 	require.NoError(t, err)
 	assert.False(t, g.GitStatusUnavailable())
-	assert.True(t, g.ShouldLogStatusError(errors.New(err2)))
+	assert.True(t, g.ShouldLogStatusError(failure), "same failure after recovery must log again")
 }
-
-const err2 = "failed to check worktree status: again"
 
 func TestDirtyErrorBackoff_should_DoubleAndCap(t *testing.T) {
 	t.Parallel()
@@ -74,4 +72,33 @@ func TestIsDirty_should_GrowFailureCount_When_ErrorTTLExpires(t *testing.T) {
 	g.isDirtyCache.Store(st)
 	_, _ = g.IsDirty()
 	assert.Equal(t, 2, g.isDirtyCache.Load().(dirtyCacheState).failures)
+}
+
+func TestCommitPath_should_RetryImmediately_When_ErrorIsCached(t *testing.T) {
+	t.Parallel()
+	g := newBrokenWorktree(t)
+	_, err := g.IsDirty()
+	require.Error(t, err)
+	g.dirtyChecker = func(string) (bool, error) { return true, nil } // worktree repaired
+	dirty, err := g.isDirtyForUserAction()
+	require.NoError(t, err)
+	assert.True(t, dirty)
+	assert.False(t, g.GitStatusUnavailable())
+}
+
+func TestIsDirty_should_CacheSecondFailureForTwoMinutes(t *testing.T) {
+	t.Parallel()
+	g := newBrokenWorktree(t)
+	_, _ = g.IsDirty()
+	st := g.isDirtyCache.Load().(dirtyCacheState)
+	st.time = time.Now().Add(-IsDirtyErrorCacheTTL - time.Second)
+	g.isDirtyCache.Store(st)
+	calls := 0
+	g.dirtyChecker = func(string) (bool, error) { calls++; return false, errors.New("boom") }
+	_, _ = g.IsDirty() // 2nd failure
+	st = g.isDirtyCache.Load().(dirtyCacheState)
+	st.time = time.Now().Add(-IsDirtyErrorCacheTTL - time.Second) // past 60s, inside 2m
+	g.isDirtyCache.Store(st)
+	_, _ = g.IsDirty()
+	assert.Equal(t, 1, calls, "second failure must be cached beyond 60s")
 }

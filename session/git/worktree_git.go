@@ -165,7 +165,7 @@ func (g *GitWorktree) PushChanges(commitMessage string, open bool) error {
 	}
 
 	// Check if there are any changes to commit
-	isDirty, err := g.IsDirty()
+	isDirty, err := g.isDirtyForUserAction()
 	if err != nil {
 		return fmt.Errorf("failed to check for changes: %w", err)
 	}
@@ -212,7 +212,7 @@ func (g *GitWorktree) PushChanges(commitMessage string, open bool) error {
 // CommitChanges commits changes locally without pushing to remote
 func (g *GitWorktree) CommitChanges(commitMessage string) error {
 	// Check if there are any changes to commit
-	isDirty, err := g.IsDirty()
+	isDirty, err := g.isDirtyForUserAction()
 	if err != nil {
 		return fmt.Errorf("failed to check for changes: %w", err)
 	}
@@ -424,6 +424,15 @@ func isDirtyCacheTTL(state dirtyCacheState) time.Duration {
 	}
 }
 
+// isDirtyForUserAction is IsDirty, except a cached failure is dropped first so an
+// explicit commit/push retries immediately instead of waiting out the backoff.
+func (g *GitWorktree) isDirtyForUserAction() (bool, error) {
+	if g.GitStatusUnavailable() {
+		g.InvalidateDirtyCache()
+	}
+	return g.IsDirty()
+}
+
 // dirtyErrorBackoff returns IsDirtyErrorCacheTTL doubled per consecutive failure
 // beyond the first, capped at IsDirtyErrorCacheMaxTTL.
 func dirtyErrorBackoff(failures int) time.Duration {
@@ -462,7 +471,7 @@ func (g *GitWorktree) ShouldLogStatusError(err error) bool {
 // while it is actively generating output.
 func (g *GitWorktree) IsDirtyWithHint(claudeActive bool) (bool, error) {
 	// Fast path: lock-free atomic load; TTL varies by cached state (dirty/clean/error).
-	// dirty → IsDirtyCacheTTL (30s); clean → IsDirtyCleanCacheTTL (5min); error → IsDirtyErrorCacheTTL (60s).
+	// dirty → IsDirtyCacheTTL (30s); clean → IsDirtyCleanCacheTTL (5min); error → exponential backoff from IsDirtyErrorCacheTTL (60s) up to IsDirtyErrorCacheMaxTTL.
 	if v := g.isDirtyCache.Load(); v != nil {
 		state := v.(dirtyCacheState)
 		if claudeActive || (!state.time.IsZero() && time.Since(state.time) < isDirtyCacheTTL(state)) {
