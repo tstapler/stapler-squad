@@ -75,53 +75,75 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 		return nil, fmt.Errorf("failed to stat conversation file: %w", err)
 	}
 
-	type result struct {
-		text, hash string
-		isError    bool
+	c := &toolBlockCollector{n: n, results: map[string]toolResult{}}
+	if err := c.scanBackwards(f, stat.Size()); err != nil {
+		return nil, err
 	}
-	results := map[string]result{}
-	var newestFirst []ToolUseBlock
+	newestFirst := c.newestFirst
 
-	handle := func(line []byte) {
-		var entry rawToolEntry
-		if json.Unmarshal(line, &entry) != nil {
-			return
-		}
-		var blocks []rawContentBlock
-		if json.Unmarshal(entry.Message.Content, &blocks) != nil {
-			return
-		}
-		// Within one entry the last block is the newest.
-		for i := len(blocks) - 1; i >= 0; i-- {
-			b := blocks[i]
-			switch b.Type {
-			case "tool_result":
-				full := resultText(b.Content)
-				results[b.ToolUseID] = result{text: truncate(full, maxToolResultBytes), hash: hashText(full), isError: b.IsError}
-			case "tool_use":
-				if len(newestFirst) >= n {
-					continue
-				}
-				r, done := results[b.ID]
-				newestFirst = append(newestFirst, ToolUseBlock{
-					ID:         b.ID,
-					Name:       b.Name,
-					InputJSON:  truncate(string(b.Input), maxToolUseInputBytes),
-					Result:     r.text,
-					IsError:    r.isError,
-					InputHash:  hashText(string(b.Input)),
-					ResultHash: r.hash,
-					Pending:    !done,
-				})
+	for i, j := 0, len(newestFirst)-1; i < j; i, j = i+1, j-1 {
+		newestFirst[i], newestFirst[j] = newestFirst[j], newestFirst[i]
+	}
+	return newestFirst, nil
+}
+
+type toolResult struct {
+	text, hash string
+	isError    bool
+}
+
+// toolBlockCollector accumulates tool_use blocks while a file is read newest-first.
+type toolBlockCollector struct {
+	n           int
+	results     map[string]toolResult
+	newestFirst []ToolUseBlock
+}
+
+func (c *toolBlockCollector) full() bool { return len(c.newestFirst) >= c.n }
+
+func (c *toolBlockCollector) handle(line []byte) {
+	var entry rawToolEntry
+	if json.Unmarshal(line, &entry) != nil {
+		return
+	}
+	var blocks []rawContentBlock
+	if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+		return
+	}
+	// Within one entry the last block is the newest.
+	for i := len(blocks) - 1; i >= 0; i-- {
+		b := blocks[i]
+		switch b.Type {
+		case "tool_result":
+			text := resultText(b.Content)
+			c.results[b.ToolUseID] = toolResult{text: truncate(text, maxToolResultBytes), hash: hashText(text), isError: b.IsError}
+		case "tool_use":
+			if c.full() {
+				continue
 			}
+			r, done := c.results[b.ID]
+			c.newestFirst = append(c.newestFirst, ToolUseBlock{
+				ID:         b.ID,
+				Name:       b.Name,
+				InputJSON:  truncate(string(b.Input), maxToolUseInputBytes),
+				Result:     r.text,
+				IsError:    r.isError,
+				InputHash:  hashText(string(b.Input)),
+				ResultHash: r.hash,
+				Pending:    !done,
+			})
 		}
 	}
+}
 
+// scanBackwards reads f from the end in 64 KiB chunks, feeding complete lines to
+// handle until n blocks are collected.
+func (c *toolBlockCollector) scanBackwards(f *os.File, size int64) error {
 	const chunkSize = int64(64 * 1024)
-	pos := stat.Size()
+	pos := size
 	var tail []byte
 	oversize := false // the line being accumulated leftwards already exceeded maxLineBytes
-	for pos > 0 && len(newestFirst) < n {
+	for pos > 0 && !c.full() {
 		readLen := chunkSize
 		if pos < readLen {
 			readLen = pos
@@ -130,10 +152,10 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 		buf := make([]byte, readLen)
 		nr, rerr := f.ReadAt(buf, pos)
 		if rerr != nil && !isEOFErr(rerr) {
-			return nil, fmt.Errorf("error reading conversation file: %w", rerr)
+			return fmt.Errorf("error reading conversation file: %w", rerr)
 		}
 		combined := append(buf[:nr], tail...) //nolint:gocritic
-		for len(newestFirst) < n {
+		for !c.full() {
 			idx := bytes.LastIndexByte(combined, '\n')
 			if idx < 0 {
 				tail = combined
@@ -144,7 +166,7 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 				break
 			}
 			if line := bytes.TrimSpace(combined[idx+1:]); len(line) > 0 && !oversize && len(line) <= maxLineBytes {
-				handle(line)
+				c.handle(line)
 			}
 			oversize = false
 			combined = combined[:idx]
@@ -153,14 +175,10 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 			tail = combined
 		}
 	}
-	if len(newestFirst) < n && !oversize && len(bytes.TrimSpace(tail)) > 0 {
-		handle(bytes.TrimSpace(tail))
+	if !c.full() && !oversize && len(bytes.TrimSpace(tail)) > 0 {
+		c.handle(bytes.TrimSpace(tail))
 	}
-
-	for i, j := 0, len(newestFirst)-1; i < j; i, j = i+1, j-1 {
-		newestFirst[i], newestFirst[j] = newestFirst[j], newestFirst[i]
-	}
-	return newestFirst, nil
+	return nil
 }
 
 // resultText flattens a tool_result content value, which is either a string or
