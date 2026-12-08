@@ -359,7 +359,10 @@ jobs:
             fi
           }
           export -f run_eslint
-          timeout 16m bash -c run_eslint || { echo "::error::CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget"; echo "CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
+          timeout 16m bash -c run_eslint || {
+            rc=$?
+            [ "$rc" -eq 124 ] || exit "$rc" # lint findings, not a timeout
+            echo "::error::CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget"; echo "CI-BUDGET-EXCEEDED: 'web-lint' exceeded its 16m budget" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
 
       - name: CSS lint (stylelint + undefined variable check)
         if: ${{ !cancelled() }}
