@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -707,5 +708,22 @@ func TestStoreTokenForDiscoveredUser_should_DispatchUserCall_When_BackgroundHead
 	_ = StoreTokenForDiscoveredUser(context.Background(), "", "tok")
 	if userCalls != 1 {
 		t.Fatalf("/user calls = %d, want 1 (shed by background headroom gate)", userCalls)
+	}
+}
+
+func TestClassifyGHResponse_should_NotCallGatewayHTMLBlockARateLimit_When403WithRetryAfter(t *testing.T) {
+	t.Parallel()
+	resp := func(ct string) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusForbidden,
+			Header:     http.Header{"Retry-After": {"5"}, "Content-Type": {ct}, "Server": {"Varnish"}},
+			Body:       io.NopCloser(strings.NewReader("<html></html>")),
+		}
+	}
+	if errors.Is(classifyGHResponse(resp("text/html; charset=utf-8"), "", false), ErrRateLimited) {
+		t.Fatal("gateway HTML 403 classified as rate limit")
+	}
+	if !errors.Is(classifyGHResponse(resp("application/json"), "", false), ErrRateLimited) {
+		t.Fatal("JSON 403 with Retry-After must stay a secondary rate limit")
 	}
 }

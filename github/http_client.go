@@ -446,6 +446,12 @@ func classifyGHResponse(resp *http.Response, notFoundMsg string, sentinels bool)
 		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	case http.StatusForbidden:
 		if resp.Header.Get("Retry-After") != "" {
+			// A gateway (e.g. Varnish) in front of GHES also sends Retry-After on a
+			// 403 HTML block page; that is not GitHub's secondary rate limit.
+			if strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				return fmt.Errorf("GitHub API: blocked by gateway (403, %s) — token likely missing or invalid", resp.Header.Get("Server"))
+			}
 			_, _ = io.Copy(io.Discard, resp.Body)
 			return rateLimitResponse("GitHub API: secondary rate limit (403)")
 		}
