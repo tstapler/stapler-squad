@@ -10,7 +10,8 @@
  * `isFocused` when there is only one leaf.
  */
 import React from "react";
-import { render } from "@testing-library/react";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import { createPortal } from "react-dom";
 import { PaneSplitRenderer } from "../PaneSplitRenderer";
 import type { PaneState } from "@/lib/pane/paneTypes";
 import type { Session } from "@/gen/session/v1/types_pb";
@@ -96,6 +97,46 @@ const splitPaneState: PaneState = {
   focusedPaneId: "p1",
   zoomedPaneId: null,
 };
+
+// The pooled terminal is a portal rendered by TerminalPool, i.e. outside the leaf's React ancestry,
+// but its DOM node is docked inside the leaf. A leaf onClick never sees clicks from it.
+function PortalIntoLeaf({ leafTestId }: { leafTestId: string }) {
+  const [host, setHost] = React.useState<HTMLElement | null>(null);
+  React.useEffect(() => {
+    const leaf = document.querySelector(`[data-testid="${leafTestId}"]`);
+    const el = document.createElement("div");
+    leaf?.appendChild(el);
+    setHost(el);
+    return () => el.remove();
+  }, [leafTestId]);
+  return host ? createPortal(<button data-testid="portal-terminal">term</button>, host) : null;
+}
+
+describe("PaneSplitRenderer — focusing a pane by pressing inside its portaled terminal", () => {
+  it("dispatches FOCUS_PANE for the leaf that docks the portal", () => {
+    const dispatch = jest.fn();
+    render(
+      <>
+        <PaneSplitRenderer state={splitPaneState} dispatch={dispatch} sessions={[]} />
+        <PortalIntoLeaf leafTestId="pane-leaf-p2" />
+      </>
+    );
+    act(() => { fireEvent.pointerDown(screen.getByTestId("portal-terminal")); });
+    expect(dispatch).toHaveBeenCalledWith({ type: "FOCUS_PANE", paneId: "p2" });
+  });
+
+  it("does not re-dispatch when the pressed pane is already focused", () => {
+    const dispatch = jest.fn();
+    render(
+      <>
+        <PaneSplitRenderer state={splitPaneState} dispatch={dispatch} sessions={[]} />
+        <PortalIntoLeaf leafTestId="pane-leaf-p1" />
+      </>
+    );
+    act(() => { fireEvent.pointerDown(screen.getByTestId("portal-terminal")); });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+});
 
 describe("PaneSplitRenderer — focus outline gate (Bug 2)", () => {
   beforeEach(() => {
