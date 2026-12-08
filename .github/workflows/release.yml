@@ -36,7 +36,7 @@ jobs:
 
     steps:
       - name: Check out code at the requested tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag }}
           fetch-depth: 0
@@ -54,7 +54,7 @@ jobs:
         run: go install go.opentelemetry.io/otelc/tool/cmd/otelc@v1.0.1
 
       - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
+        uses: goreleaser/goreleaser-action@v7
         with:
           version: latest
           args: release --clean --parallelism 1

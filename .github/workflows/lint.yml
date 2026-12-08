@@ -76,7 +76,7 @@ jobs:
       # main's current tip independently of base.sha) — see web-lint's identical comment
       # for the full failure mode this avoids (PR #1144's gofmt diff below has the same bug
       # shape as web-lint's file-scoped ESLint diff).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -101,7 +101,7 @@ jobs:
         uses: ./.github/actions/setup-bun
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -186,7 +186,7 @@ jobs:
         if: ${{ !cancelled() }}
         id: golangci-lint
         timeout-minutes: 16
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.11.4
           args: --timeout=14m --max-issues-per-linter=0 --max-same-issues=0
@@ -228,7 +228,7 @@ jobs:
       # timeout, not a finding.
       - name: golangci-lint (complexity/size/duplication gate — new code only)
         if: ${{ !cancelled() }}
-        uses: golangci/golangci-lint-action@v7
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.11.4
           args: --timeout=10m --max-issues-per-linter=0 --max-same-issues=0 --enable=gocyclo,gocognit,funlen,revive,dupl --new-from-rev=origin/main
