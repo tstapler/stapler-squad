@@ -298,7 +298,7 @@ function WindowTabButton({
       {showClose && (
         <WindowTabCloseButton
           id={w.id}
-          name={w.name}
+          name={workspaceDisplayName(w.name)}
           isActive={isActive}
           onClose={onClose}
         />
@@ -623,6 +623,8 @@ function arePropsEqual(
   next: WindowTabStripProps,
 ): boolean {
   if (prev.currentWindowId !== next.currentWindowId) return false;
+  // The button is absent on narrow screens, so its presence (not identity) matters.
+  if (!prev.onAutoLayout !== !next.onAutoLayout) return false;
   if (prev.windows.length !== next.windows.length) return false;
   for (let i = 0; i < prev.windows.length; i++) {
     if (prev.windows[i].id !== next.windows[i].id) return false;

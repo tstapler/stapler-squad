@@ -38,6 +38,8 @@ import {
 import { containsPaneId } from "@/lib/pane/paneUtils";
 import { WindowOverview } from "@/components/window/WindowOverview";
 import { WorkspaceSessionSwitcher } from "@/components/window/WorkspaceSessionSwitcher";
+import { useReflowOnWiden } from "@/lib/pane/useReflowOnWiden";
+import { workspaceDisplayName } from "@/lib/window/workspaceName";
 import { CockpitActionsProvider, type CockpitActions } from "@/lib/contexts/CockpitActionsContext";
 import { SessionViewModeProvider } from "@/lib/contexts/SessionViewModeContext";
 import { useSessionViewMode } from "@/lib/hooks/useSessionViewMode";
@@ -222,7 +224,7 @@ function HomeContent() {
   const handleWindowRenameRequest = useCallback(
     (id: WindowId) => {
       const target = windows.find((w) => w.id === id);
-      if (target) windowTabStripRef.current?.beginEdit(id, target.name);
+      if (target) windowTabStripRef.current?.beginEdit(id, workspaceDisplayName(target.name));
     },
     [windows]
   );
@@ -248,19 +250,21 @@ function HomeContent() {
     () => dispatchPane(currentWindow.id, { type: "AUTO_LAYOUT", viewportWidth: window.innerWidth }),
     [dispatchPane, currentWindow.id]
   );
-  // Re-flow once when the screen crosses the narrow/wide threshold (e.g. the window moves to
-  // another monitor). Not on first render, so a saved layout is respected on load.
-  const prevNarrowRef = useRef<boolean | null>(null);
+  useReflowOnWiden(isNarrow, isWindowsRestored, currentWindow.paneState.root, autoLayoutCurrentWorkspace);
+  // Focused from an effect, which runs after the switcher's focus trap has returned focus to its button.
+  const [pickedPaneId, setPickedPaneId] = useState<string | null>(null);
   useEffect(() => {
-    const prev = prevNarrowRef.current;
-    prevNarrowRef.current = isNarrow;
-    if (prev !== null && prev !== isNarrow && isWindowsRestored) autoLayoutCurrentWorkspace();
-  }, [isNarrow, isWindowsRestored, autoLayoutCurrentWorkspace]);
+    if (!pickedPaneId) return;
+    focusWindowContent(windowPanelRef.current, pickedPaneId);
+    setPickedPaneId(null);
+  }, [pickedPaneId]);
   const focusWorkspacePane = useCallback(
     (paneId: string) => {
       dispatchPane(currentWindow.id, { type: "ZOOM_PANE", paneId: null });
       dispatchPane(currentWindow.id, { type: "FOCUS_PANE", paneId });
       setWorkspaceSessionsOpen(false);
+      // Focusing a terminal on a touch device pops the soft keyboard (design/ux.md S3).
+      if (!window.matchMedia?.("(pointer: coarse)").matches) setPickedPaneId(paneId);
     },
     [dispatchPane, currentWindow.id]
   );
@@ -771,7 +775,7 @@ function HomeContent() {
             getWindows={getWindows}
             getSessionTitle={getSessionTitle}
             onOpenOverview={() => setWindowOverviewOpen(true)}
-            onAutoLayout={autoLayoutCurrentWorkspace}
+            onAutoLayout={isNarrow ? undefined : autoLayoutCurrentWorkspace}
             onOpenSessions={() => setWorkspaceSessionsOpen(true)}
           />
           {workspaceSessionsOpen && (

@@ -64,7 +64,10 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && visible.length > 0) onPick(visible[0].paneId);
+              if (e.key !== "Enter" || visible.length === 0) return;
+              // Otherwise the same Enter lands in the terminal that receives focus.
+              e.preventDefault();
+              onPick(visible[0].paneId);
             }}
           />
           <button type="button" className={sheetClose} aria-label="Close workspace sessions" onClick={onClose}>
