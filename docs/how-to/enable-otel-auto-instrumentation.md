@@ -37,7 +37,7 @@ PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep
 OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
 ```
 
-`scripts/otel-auto-smoke.sh --suppression` runs with these variables unset; `make otel-auto-smoke-no-collector` checks that a run with no collector logs no `connection refused` (it refuses to run if something listens on :4317/:4318).
+`scripts/otel-auto-smoke.sh --suppression` runs with these variables unset; `make otel-auto-smoke-no-collector` checks that a run with no collector logs no `connection refused` (if a collector listens on :4317/:4318 it re-runs itself in an empty network namespace via `unshare -rn`, and fails if that is unavailable).
 
 **Port 4318 is `http://`, not `https://`.** The OTLP/HTTP exporter (`otlptracehttp`) uses `https` unless told otherwise (`getScheme` in `client.go`), so the Injected Bootstrap's default is `https://localhost:4318`, which fails against a plain-HTTP collector. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` (or use gRPC on :4317 as above).
 

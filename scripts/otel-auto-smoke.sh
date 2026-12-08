@@ -324,7 +324,13 @@ run_suppression_mode() {
 # free of OTLP export errors (AC: graceful failure when nothing listens on :4318).
 run_no_collector_mode() {
   if (exec 3<>/dev/tcp/127.0.0.1/4318) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/4317) 2>/dev/null; then
-    echo "✗ an OTLP collector is listening on :4317/:4318 — this mode needs none" >&2
+    # A collector is up on this host: re-run inside an empty network namespace
+    # (loopback only, nothing listening) so the check still means "no collector".
+    if [ -z "${OTEL_SMOKE_IN_NETNS:-}" ] && unshare -rn true 2>/dev/null; then
+      echo "collector present on host; re-running in an empty network namespace"
+      exec env OTEL_SMOKE_IN_NETNS=1 unshare -rn sh -c 'ip link set lo up && exec "$0" "$@"' "$0" "$@"
+    fi
+    echo "✗ an OTLP collector is listening on :4317/:4318 and no network namespace is available" >&2
     exit 1
   fi
   start_app STAPLER_SQUAD_TMUX_SOCKET=ssq-otel-smoke-nc
@@ -340,7 +346,7 @@ run_no_collector_mode() {
 }
 
 if [ "$MODE" = "no-collector" ]; then
-  run_no_collector_mode
+  run_no_collector_mode "$@"
 elif [ "$MODE" = "suppression" ]; then
   run_suppression_mode
 else
