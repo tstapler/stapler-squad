@@ -11,7 +11,6 @@ go_library(
         "//proto/session/v1:sessionv1_go",
         "//server/adapters",
         "//server/events",
-        "//server/services/approvalkit",
         "//server/services/internal/streammetrics",
         "//session",
         "//session/detection",

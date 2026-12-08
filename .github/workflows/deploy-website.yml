@@ -228,7 +228,8 @@ jobs:
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
 
       # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner. ffmpeg stays
       # on apt: conda-forge's x86 libvpx has no SIMD, which made VP9 encoding about 4x slower.
@@ -462,7 +463,8 @@ jobs:
 
       - name: OCR the committed website media
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
           scripts/ocr-scan-media.sh "$RUNNER_TEMP/promo-plan/termcheck" "$RUNNER_TEMP/committed-ocr" 50 website/public/features
 
       - name: Build site

@@ -6,7 +6,8 @@
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, assertNoDialog, dumpDomText, missingQuotes } from './assertions';
+import { SceneAssertionError, THEME_ID, assertGrimdark, assertLanding, assertNoDialog, dumpDomText, missingQuotes, readDomText } from './assertions';
+import { assertDemoServer } from './guard';
 import { hold } from './hold';
 import { type MediaEntry, failedEntry, fileFacts, writePart } from './manifest';
 import { NoRetryError, RetriesExhaustedError, withRetry } from './retry';
@@ -64,8 +65,26 @@ export async function ensureFlags(baseURL: string, flags: readonly string[], fet
   }
 }
 
-/** Keeps tours and toasts out of the footage, selects the theme and freezes time. */
+/** A regex, because a glob ending in the path would let `?query` requests through unfiltered. */
+const SERVER_INFO_URL = /\/api\/server-info(?:[?#]|$)/;
+
+/** /api/server-info describes the capture host (Settings lists its hostnames and program paths), so none of that reaches a page. */
+async function hideCaptureHost(context: BrowserContext): Promise<void> {
+  await context.route(SERVER_INFO_URL, async (route) => {
+    try {
+      const response = await route.fetch();
+      const info = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ response, json: { ...info, hostnames: [], programs: [], https_url: '', ca_pem_path: '', binary_path: '' } });
+    } catch {
+      // Never fall through to the unfiltered response; also covers a context closing mid-request.
+      await route.abort().catch(() => undefined);
+    }
+  });
+}
+
+/** Keeps tours, toasts and the capture host's names out of the footage, selects the theme and freezes time. */
 export async function initContext(context: BrowserContext, theme: string, refTime?: string): Promise<void> {
+  await hideCaptureHost(context);
   // setFixedTime (not install): timers keep running so animations and polling still work.
   // Never before real now: sessions created over RPC after the seed ref would otherwise age negative ("-94s").
   if (refTime) await context.clock.setFixedTime(new Date(Math.max(Date.parse(refTime), Date.now())));
@@ -142,10 +161,11 @@ async function recordAttempt(browser: Browser, baseURL: string, spec: ClipSpec, 
     await spec.scenes(page, control);
     if (!readied) throw new SceneAssertionError(`${spec.name}: scene never called clip.ready()`);
     await assertNoDialog(page);
-    domText = await dumpDomText(page, env.outDir, spec.name);
+    domText = await dumpDomText(page, env.outDir, spec.name, log.screenTexts());
     durationMs = log.elapsedMs();
   } finally {
     await context.close(); // finalizes the video file
+    await spec.cleanup?.(baseURL);
   }
 
   const missing = missingQuotes(domText, spec.quotes ?? []);
@@ -222,6 +242,7 @@ export async function recordShotList(browser: Browser, baseURL: string, list: Sh
     return rows;
   };
   try {
+    await assertDemoServer(baseURL, fetchFn);
     const { value } = await withRetry(attempt, { between: () => serverStillUp(baseURL, fetchFn) });
     writePart(env.outDir, list.name, value);
   } catch (error) {
@@ -250,6 +271,7 @@ async function serverStillUp(baseURL: string, fetchFn: typeof fetch): Promise<vo
 export async function recordClip(browser: Browser, baseURL: string, clip: ClipSpec, env: RecordEnv = defaultEnv()): Promise<string> {
   const fetchFn = env.fetchFn ?? fetch;
   try {
+    await assertDemoServer(baseURL, fetchFn);
     const { value } = await withRetry((n) => recordAttempt(browser, baseURL, clip, env, n), {
       between: () => serverStillUp(baseURL, fetchFn),
     });
@@ -268,7 +290,9 @@ export async function recordClip(browser: Browser, baseURL: string, clip: ClipSp
 
 /** Bottom-left caption that slides in, holds, and slides out. Also logged for the transcript. */
 export async function caption(page: Page, text: string, holdMs = 2200): Promise<void> {
-  captionLogOf(page)?.add(text);
+  const log = captionLogOf(page);
+  log?.add(text);
+  const keepScreen = async () => log?.addScreen(await readDomText(page));
   await page.evaluate((label) => {
     document.getElementById('demo-caption')?.remove();
     const el = document.createElement('div');
@@ -285,7 +309,9 @@ export async function caption(page: Page, text: string, holdMs = 2200): Promise<
       el.style.transform = 'translateY(0)';
     });
   }, text);
+  await keepScreen();
   await hold(page, holdMs);
+  await keepScreen();
   await page.evaluate(() => {
     const el = document.getElementById('demo-caption');
     if (el) {

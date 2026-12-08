@@ -10,6 +10,7 @@ export interface TranscriptEntry {
 export class CaptionLog {
   private readonly entries: TranscriptEntry[] = [];
   private zero: number;
+  private readonly screens: string[] = [];
 
   /**
    * @param now clock source, injectable for tests
@@ -35,6 +36,15 @@ export class CaptionLog {
   /** Milliseconds from ready to now, plus the offset: the clip length so far. */
   elapsedMs(): number {
     return Math.round(this.now() - this.zero + this.offsetMs);
+  }
+
+  /** Page text as it stood at a caption, for the scans: the final DOM alone misses earlier screens. */
+  addScreen(text: string): void {
+    if (text !== this.screens[this.screens.length - 1]) this.screens.push(text);
+  }
+
+  screenTexts(): string[] {
+    return [...this.screens];
   }
 
   toJSON(): TranscriptEntry[] {

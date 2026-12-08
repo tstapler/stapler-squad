@@ -6,38 +6,39 @@
 
 ### Tours
 
-Short guided walkthroughs, about a minute of video each, with every step written out:
+Short guided walkthroughs, each a brief clip with every step written out:
 
 - [Dashboard lifecycle tour](https://tstapler.github.io/stapler-squad/tours/dashboard-lifecycle/): See every agent at a glance, then start, watch, review and pause one without leaving the dashboard.
 - [Approval review tour](https://tstapler.github.io/stapler-squad/tours/approval-review/): Approve what needs a human, then write rules so routine commands stop interrupting you.
 - [Organise at scale tour](https://tstapler.github.io/stapler-squad/tours/organise-at-scale/): Find any agent fast and keep the list in order as it grows.
-- [All tours](https://tstapler.github.io/stapler-squad/tours/) and [every feature, with screenshots](https://tstapler.github.io/stapler-squad/help/features/).
+- [All tours](https://tstapler.github.io/stapler-squad/tours/) and [feature highlights, with screenshots](https://tstapler.github.io/stapler-squad/help/features/).
 
 ### Highlights
 
 **Visibility**
-- **Real-time dashboard** — status badges, diff stats, tags, and approvals for all agents in one view
+- **Real-time dashboard** — status, pending approvals and last activity for all agents in one view
 - **Live terminal streaming** — full xterm.js terminal per session, no SSH required
 - **Diff viewer** — per-session git diff with VCS context at a glance
 - **Notifications** — real-time alerts when agents need attention
 
 **Organisation**
 - **Instant search** — filter across titles, paths, branches, and tags as you type
-- **Tag-based grouping** — view sessions across 8 grouping strategies (tag, category, status, branch, and more)
+- **Tag-based grouping** — view sessions across 11 grouping strategies (tag, category, status, branch, and more)
 - **Bulk actions** — select and act on multiple sessions simultaneously
 
 **Review & Approval**
-- **Auto-approval rules engine** — 100+ built-in rules block dangerous operations automatically; add custom rules to approve safe, repetitive actions without manual review
-- **Review Queue** — structured triage before any agent change reaches your codebase
-- **Approval analytics** — visualise decision trends and classifier performance over time
+- **Auto-approval rules engine** — 100+ built-in rules allow, block or escalate tool requests
+- **Custom rules** — add your own rules so routine, safe commands stop interrupting you
+- **Review Queue** — one list of the sessions waiting on a decision
+- **Approval analytics** — see how requests were decided over time and which rules fire most
 
 **History & Debugging**
-- **History search** — searchable, filterable record of every agent action across all sessions
-- **Logs viewer** — live-tail application logs with time range, export, and density controls
-- **Config viewer** — inspect and understand your current configuration from the UI
+- **History search** — search past Claude conversations by title or full text; date, model and branch filters apply to the metadata list only (branch is the project directory's current branch)
+- **Logs viewer** — live-tail application logs with time range, level filters and export
+- **Config viewer** — view and edit your Claude configuration files (`~/.claude`) from the UI
 
 **Infrastructure**
-- Each agent gets its own **isolated git workspace** — no branch conflicts
+- **Isolated git workspaces** — worktree sessions get their own checkout and branch
 
 <br />
 
@@ -134,7 +135,7 @@ cp stapler-squad ~/.local/bin/ssq
 
 ### Browser Passthrough
 
-Browser passthrough lets agents (or you) open a real browser inside a session. The stapler-squad UI shows a live, interactive view of that browser in a **Browser** tab — mouse clicks, scrolls, drags, and keyboard input all work from the UI.
+Browser passthrough is off by default: enable the `browser-passthrough` feature flag and install the packages below. It lets agents (or you) open a real browser inside a session. The stapler-squad UI shows a live, interactive view of that browser in a **Browser** tab — mouse clicks, scrolls, drags, and keyboard input all work from the UI.
 
 Each session with browser passthrough enabled gets its own isolated virtual display (Xvfb). The `DISPLAY` environment variable is injected automatically into the tmux session so any GUI application the agent launches appears on that display. When a Chrome or Chromium window is detected, the Browser tab becomes active and streams the live view via noVNC.
 

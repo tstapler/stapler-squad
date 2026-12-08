@@ -10,9 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/server/services/approvalkit"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/instance/fields"
+	queuepkg "github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 
 	"github.com/stretchr/testify/assert"
@@ -434,6 +436,35 @@ func TestSetSyncFeatureEnabledCheck_should_MatchPlainIsEnabled_When_NotThrottled
 	if deps.QuotaGate.ShouldThrottleForeground() {
 		t.Fatal("test precondition failed: QuotaGate should not be throttling foreground at boot with no observed activity")
 	}
+}
+
+// Approvals are stored by session UUID; a queue item keyed by that UUID is a ghost row.
+func TestSyncOrphanedApprovalsToQueue_should_KeyItemByTitle_When_ApprovalIsStoredByUUID(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "orphan-title", UUID: "orphan-uuid", Status: domain.Active})
+	store := approvalkit.NewApprovalStore("")
+	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "approval-1", SessionID: "orphan-uuid", ToolName: "Bash", Orphaned: true}))
+	q := queuepkg.NewReviewQueue()
+
+	syncOrphanedApprovalsToQueue(store, []*instance.Instance{inst}, q)
+
+	item, ok := q.Get("orphan-title")
+	require.True(t, ok)
+	assert.Equal(t, "orphan-title", item.SessionName)
+	assert.Equal(t, "approval-1", item.Metadata["pending_approval_id"])
+}
+
+func TestSyncOrphanedApprovalsToQueue_should_SkipOrphan_When_UserAcknowledgedIt(t *testing.T) {
+	t.Parallel()
+	inst := instance.NewWithData(fields.Data{Title: "acked-title", UUID: "acked-uuid", Status: domain.Active})
+	inst.MarkAcknowledged()
+	store := approvalkit.NewApprovalStore("")
+	require.NoError(t, store.Create(&approvalkit.PendingApproval{ID: "approval-1", SessionID: "acked-uuid", ToolName: "Bash", Orphaned: true, CreatedAt: time.Now().Add(-time.Hour)}))
+	q := queuepkg.NewReviewQueue()
+
+	syncOrphanedApprovalsToQueue(store, []*instance.Instance{inst}, q)
+
+	assert.False(t, q.Has("acked-title"))
 }
 
 func TestPrNumFromTitle(t *testing.T) {
