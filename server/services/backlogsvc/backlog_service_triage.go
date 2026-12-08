@@ -1202,7 +1202,7 @@ func (s *BacklogService) stopLiveWorkAndReviewSessions(ctx context.Context, item
 			}
 		}
 		//nolint:silenttransition // best-effort teardown per this function's doc comment: a leftover live session is recoverable (hasActiveWorkSession blocks the next spawn), not worth failing the caller's transition over.
-		if endErr := s.storage.UpdateItemSessionEnded(ctx, itemSession.ID, time.Now()); endErr != nil {
+		if endErr := s.storage.UpdateItemSessionEndedWithReason(ctx, itemSession.ID, time.Now(), domain.EndReasonKilled); endErr != nil {
 			log.Warn("[stopLiveWorkAndReviewSessions] failed to mark session ended", "session", itemSession.SessionUUID, "item", itemID, "error", endErr)
 		}
 	}
@@ -2240,7 +2240,7 @@ func (s *BacklogService) RemediateStaleWorkSession(ctx context.Context, itemID s
 	// comment above): this ordering is what lets onSessionExited's
 	// already-ended guard close the race with AutoRespawnAutonomousWork below.
 	now := time.Now()
-	if endErr := s.storage.UpdateItemSessionEnded(ctx, active.ID, now); endErr != nil {
+	if endErr := s.storage.UpdateItemSessionEndedWithReason(ctx, active.ID, now, domain.EndReasonIdleTimeout); endErr != nil {
 		return fmt.Errorf("end stale work session %s: %w", active.ID, endErr)
 	}
 
@@ -2905,7 +2905,7 @@ func (s *BacklogService) tombstoneOrphanTriageSessions(ctx context.Context, item
 				reason = "shutdown"
 			}
 			if reason != "" {
-				_ = s.storage.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now(), reason)
+				_ = s.storage.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now(), reason) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 			} else {
 				_ = s.storage.UpdateItemSessionEnded(ctx, is.ID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 			}

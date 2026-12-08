@@ -1646,6 +1646,12 @@ func (s *Storage) UpdateItemSessionStarted(ctx context.Context, id string, start
 	return s.Repo.UpdateItemSessionStarted(ctx, id, startedAt)
 }
 
+// ReopenItemSessionAfterRelaunch clears an ItemSession's exit record after its
+// process was relaunched. See the EntRepository method.
+func (s *Storage) ReopenItemSessionAfterRelaunch(ctx context.Context, id string, relaunchedAt time.Time) error {
+	return s.Repo.ReopenItemSessionAfterRelaunch(ctx, id, relaunchedAt)
+}
+
 // SetItemSessionBaseCommit records the pre-work base commit SHA on an ItemSession.
 // See the EntRepository method for why this is separate from git activity.
 func (s *Storage) SetItemSessionBaseCommit(ctx context.Context, id, sha string) error {

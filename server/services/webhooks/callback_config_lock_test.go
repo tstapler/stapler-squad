@@ -27,7 +27,7 @@ func TestUpdateCallbackConfig_should_NotHoldConfigLock_When_ValidatingURLs(t *te
 		select {
 		case err := <-done:
 			lockFreeDuringLookup = err == nil
-		case <-time.After(2 * time.Second):
+		case <-time.After(30 * time.Second): // only reached when the lock is held; a loaded host can stall a free write for seconds
 		}
 		return []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
 	}

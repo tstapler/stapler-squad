@@ -20,6 +20,7 @@ const (
 	SectionAnomalies SectionName = "anomalies"
 	SectionTrends    SectionName = "trends"
 	SectionNotes     SectionName = "notes"
+	SectionExits     SectionName = "exits"
 )
 
 // SectionStatus is the one section-status enum shared by RPC and MCP.
@@ -383,6 +384,7 @@ type FlowSummary struct {
 	Anomalies AnomaliesSection
 	Trends    TrendsSection
 	Notes     NotesSection
+	Exits     ExitsSection
 }
 
 // CompareState says whether a metric could be compared.
