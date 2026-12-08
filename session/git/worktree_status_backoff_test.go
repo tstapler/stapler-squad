@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,4 +102,20 @@ func TestIsDirty_should_CacheSecondFailureForTwoMinutes(t *testing.T) {
 	g.isDirtyCache.Store(st)
 	_, _ = g.IsDirty()
 	assert.Equal(t, 1, calls, "second failure must be cached beyond 60s")
+}
+
+func TestIsDirty_should_CountOneFailure_When_ConcurrentCallersShareResult(t *testing.T) {
+	t.Parallel()
+	g := newBrokenWorktree(t)
+	release := make(chan struct{})
+	g.dirtyChecker = func(string) (bool, error) { <-release; return false, errors.New("boom") }
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, _ = g.IsDirty() }()
+	}
+	time.Sleep(50 * time.Millisecond) // let callers pile onto the singleflight
+	close(release)
+	wg.Wait()
+	assert.Equal(t, 1, g.isDirtyCache.Load().(dirtyCacheState).failures)
 }

@@ -465,6 +465,14 @@ func (g *GitWorktree) ShouldLogStatusError(err error) bool {
 	return true
 }
 
+// LogStatusErrorOnce warns about a status failure once per distinct error (see
+// ShouldLogStatusError); repeated polls of the same failure stay silent.
+func (g *GitWorktree) LogStatusErrorOnce(session string, err error) {
+	if g.ShouldLogStatusError(err) {
+		log.Warn("git status unavailable; backing off", "session", session, "err", err)
+	}
+}
+
 // IsDirtyWithHint checks if the worktree has uncommitted changes.
 // When claudeActive is true the subprocess is skipped entirely and the cached value is returned
 // (or false if no cached value is available yet), because Claude never modifies worktree state
@@ -492,27 +500,33 @@ func (g *GitWorktree) IsDirtyWithHint(claudeActive bool) (bool, error) {
 		dirty bool
 		err   error
 	}
+	// The cache write lives inside the singleflight so callers sharing one result
+	// count a single failure (not one per caller) toward the backoff.
 	v, _, _ := g.isDirtySF.Do(g.worktreePath, func() (interface{}, error) {
 		dirty, subErr := g.dirtyCheckerFunc()(g.worktreePath)
-		return dirtyResult{dirty, subErr}, nil
+		prev, _ := g.isDirtyCache.Load().(dirtyCacheState)
+		if subErr != nil {
+			// A stale/missing path (e.g. a gitdir that was under /tmp) will not come
+			// back on its own, so back off instead of re-checking every poller tick.
+			wrapped := fmt.Errorf("failed to check worktree status: %w", subErr)
+			failures := 1
+			if prev.err != nil {
+				failures = prev.failures + 1
+			}
+			g.isDirtyCache.Store(dirtyCacheState{time: time.Now(), err: wrapped, failures: failures})
+			return dirtyResult{dirty, wrapped}, nil
+		}
+		if prev.err != nil || g.lastLoggedStatusErr.Load() != nil {
+			log.Info("git status available again", "worktree", g.worktreePath)
+		}
+		g.lastLoggedStatusErr.Store(nil)
+		return dirtyResult{dirty, nil}, nil
 	})
 	res := v.(dirtyResult)
 	if res.err != nil {
-		// Cache the failure with a backoff TTL (isDirtyCacheTTL routes err!=nil to
-		// IsDirtyErrorCacheTTL) so a worktree with a stale/missing path — e.g. left
-		// behind by a rework/reopen cycle — doesn't get re-checked on every poller
-		// tick (previously: a fresh subprocess spawn roughly every few seconds,
-		// indefinitely, for a directory that will never come back on its own).
-		wrapped := fmt.Errorf("failed to check worktree status: %w", res.err)
-		failures := 1
-		if prev, ok := g.isDirtyCache.Load().(dirtyCacheState); ok && prev.err != nil {
-			failures = prev.failures + 1
-		}
-		g.isDirtyCache.Store(dirtyCacheState{time: time.Now(), err: wrapped, failures: failures})
-		return false, wrapped
+		return false, res.err
 	}
 	dirty := res.dirty
-	g.lastLoggedStatusErr.Store(nil)
 
 	// Store the result. Return our own observation (`dirty`), not a re-read of
 	// the slot: a lost write race (InvalidateDirtyCache after singleflight started)
