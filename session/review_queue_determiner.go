@@ -113,7 +113,9 @@ func (d *DefaultStatusDeterminer) applyWorktreeCheck(inst *instance.Instance, sh
 	}
 	isDirty, err := worktree.IsDirty()
 	if err != nil {
-		log.Warn("failed to check git status", "session", inst.Snapshot().Title, "err", err)
+		if worktree.ShouldLogStatusError(err) {
+			log.Warn("git status unavailable; backing off", "session", inst.Snapshot().Title, "err", err)
+		}
 		return shouldAdd, priority, "", "", false
 	}
 	if isDirty {

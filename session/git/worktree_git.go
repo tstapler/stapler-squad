@@ -416,12 +416,44 @@ func (g *GitWorktree) IsDirty() (bool, error) {
 func isDirtyCacheTTL(state dirtyCacheState) time.Duration {
 	switch {
 	case state.err != nil:
-		return IsDirtyErrorCacheTTL
+		return dirtyErrorBackoff(state.failures)
 	case state.dirty:
 		return IsDirtyCacheTTL
 	default:
 		return IsDirtyCleanCacheTTL
 	}
+}
+
+// dirtyErrorBackoff returns IsDirtyErrorCacheTTL doubled per consecutive failure
+// beyond the first, capped at IsDirtyErrorCacheMaxTTL.
+func dirtyErrorBackoff(failures int) time.Duration {
+	ttl := IsDirtyErrorCacheTTL
+	for i := 1; i < failures && ttl < IsDirtyErrorCacheMaxTTL; i++ {
+		ttl *= 2
+	}
+	return min(ttl, IsDirtyErrorCacheMaxTTL)
+}
+
+// GitStatusUnavailable reports whether the last git-status check failed (e.g. the
+// worktree's gitdir no longer exists), so callers can show a degraded state.
+func (g *GitWorktree) GitStatusUnavailable() bool {
+	v := g.isDirtyCache.Load()
+	if v == nil {
+		return false
+	}
+	return v.(dirtyCacheState).err != nil
+}
+
+// ShouldLogStatusError reports whether err differs from the last status failure
+// already reported, so a persistent failure is logged once instead of every poll.
+// A successful check clears the memory, so a later failure is logged again.
+func (g *GitWorktree) ShouldLogStatusError(err error) bool {
+	msg := err.Error()
+	if prev := g.lastLoggedStatusErr.Load(); prev != nil && *prev == msg {
+		return false
+	}
+	g.lastLoggedStatusErr.Store(&msg)
+	return true
 }
 
 // IsDirtyWithHint checks if the worktree has uncommitted changes.
@@ -463,10 +495,15 @@ func (g *GitWorktree) IsDirtyWithHint(claudeActive bool) (bool, error) {
 		// tick (previously: a fresh subprocess spawn roughly every few seconds,
 		// indefinitely, for a directory that will never come back on its own).
 		wrapped := fmt.Errorf("failed to check worktree status: %w", res.err)
-		g.isDirtyCache.Store(dirtyCacheState{time: time.Now(), err: wrapped})
+		failures := 1
+		if prev, ok := g.isDirtyCache.Load().(dirtyCacheState); ok && prev.err != nil {
+			failures = prev.failures + 1
+		}
+		g.isDirtyCache.Store(dirtyCacheState{time: time.Now(), err: wrapped, failures: failures})
 		return false, wrapped
 	}
 	dirty := res.dirty
+	g.lastLoggedStatusErr.Store(nil)
 
 	// Store the result. Return our own observation (`dirty`), not a re-read of
 	// the slot: a lost write race (InvalidateDirtyCache after singleflight started)
