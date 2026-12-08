@@ -921,6 +921,8 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	if !config.IsTestMode() {
 		capacityMonitor.RegisterClient("anthropic", anthropicwire.NewAnthropicLimitsClient(credChain, ""))
 		capacityMonitor.RegisterClient("google", anthropicwire.NewGeminiLimitsClient(credChain, ""))
+		// A config save may add a credential; recheck not-configured providers on the next poll.
+		config.OnSaved(capacityMonitor.ResetNotConfigured)
 	}
 
 	if anthropicClient, ok := aiClientImpl.(*anthropicwire.AnthropicAIClient); ok {

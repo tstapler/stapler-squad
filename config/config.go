@@ -1756,6 +1756,7 @@ func saveConfigLocked(config *Config, configPath string) (saveErr error) {
 	defer func() {
 		if saveErr == nil {
 			recordSave(time.Since(start), fsyncTook)
+			notifySaved()
 		}
 	}()
 	data, err := json.MarshalIndent(config, "", "  ")
@@ -1839,6 +1840,28 @@ func pruneUnparsableBackups(configPath string, keep int) {
 	sort.Strings(matches)
 	for _, old := range matches[:len(matches)-keep] {
 		_ = os.Remove(old)
+	}
+}
+
+var (
+	saveObserversMu sync.Mutex
+	saveObservers   []func()
+)
+
+// OnSaved registers fn to run after every successful config.json save. fn runs
+// on the saving goroutine under the save lock, so it must be fast and must not save config.
+func OnSaved(fn func()) {
+	saveObserversMu.Lock()
+	defer saveObserversMu.Unlock()
+	saveObservers = append(saveObservers, fn)
+}
+
+func notifySaved() {
+	saveObserversMu.Lock()
+	fns := append([]func(){}, saveObservers...)
+	saveObserversMu.Unlock()
+	for _, fn := range fns {
+		fn()
 	}
 }
 

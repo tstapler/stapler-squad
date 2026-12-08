@@ -96,6 +96,10 @@ type CredentialSource interface {
 // CredentialChain — priority fallback across multiple sources
 // ---------------------------------------------------------------------------
 
+// ErrNoCredential is wrapped by CredentialChain.Resolve when no source has a
+// credential, so callers can tell "not configured" from a transient failure.
+var ErrNoCredential = errors.New("no credential found")
+
 // CredentialChain tries each source in order, returning the first valid
 // credential. It is the central entry point used by ProviderLimitsClient
 // and all AI clients.
@@ -160,8 +164,8 @@ func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credent
 		tried = append(tried, src.Name())
 	}
 	return Credential{}, fmt.Errorf(
-		"no credential found for provider %q (tried: %s)",
-		provider, strings.Join(tried, ", "),
+		"%w for provider %q (tried: %s)",
+		ErrNoCredential, provider, strings.Join(tried, ", "),
 	)
 }
 
