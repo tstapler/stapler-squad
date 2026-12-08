@@ -3,11 +3,12 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - "/"
-      - "/.github/actions/**"
+      - "/.github/actions/*"
+      - "/.github/actions/**/*"
     schedule:
       interval: weekly
     commit-message:
-      prefix: ci
+      prefix: chore # check-pr-title.sh rejects "ci:"
     groups:
       actions:
         patterns: ["*"]
