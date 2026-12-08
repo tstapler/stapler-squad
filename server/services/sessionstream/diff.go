@@ -69,7 +69,7 @@ func (h *Handler) GetSessionDiff(
 		}
 	} else {
 		// Completed session: reconstruct worktree from DB and compute diff on-demand.
-		allData, err := h.ports.ListInstanceData()
+		allData, err := h.ports.ListStored()
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list sessions: %w", err))
 		}
@@ -100,6 +100,11 @@ func (h *Handler) GetSessionDiff(
 				diffStats = wt.DiffWithContextLines(contextLines)
 			}
 		}
+	}
+
+	// The response has no error field, so an empty diff's cause goes to the log.
+	if instance == nil && diffStats != nil && diffStats.Error != nil {
+		log.Warn("failed to compute diff of a stored session", "session", req.Msg.Id, "err", diffStats.Error)
 	}
 
 	if diffStats == nil {

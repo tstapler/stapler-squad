@@ -258,23 +258,20 @@ func (s *HibernationSweeper) sweep(ctx context.Context) {
 			if !inst.IsActive() || inst.HasTerminalViewers() {
 				continue
 			}
-			if inst.NeedsReview() {
+			if inst.NeedsReview() || !inst.HibernationEligible(idleTimeout) {
 				continue
 			}
-			idle := inst.HibernationIdleDuration()
-			if idle >= idleTimeout {
-				log.Info("auto-hibernating idle session",
-					"session", inst.Title,
-					"idle_duration", idle.Round(time.Minute))
-				if err := inst.HibernateAutomatically(ctx, "idle"); err != nil {
-					log.Warn("auto-hibernate failed", "session", inst.Title, "err", err)
-					continue
-				}
-				s.memCache.Invalidate(inst.UUID)
-				if err := s.storage.SaveInstances(instances); err != nil {
-					log.Warn("auto-hibernate: failed to save instance state",
-						"session", inst.Title, "err", err)
-				}
+			log.Info("auto-hibernating idle session",
+				"session", inst.Title,
+				"idle_duration", inst.HibernationIdleDuration().Round(time.Minute))
+			if err := inst.HibernateAutomatically(ctx, "idle"); err != nil {
+				log.Warn("auto-hibernate failed", "session", inst.Title, "err", err)
+				continue
+			}
+			s.memCache.Invalidate(inst.UUID)
+			if err := s.storage.SaveInstances(instances); err != nil {
+				log.Warn("auto-hibernate: failed to save instance state",
+					"session", inst.Title, "err", err)
 			}
 		}
 	}
@@ -370,13 +367,10 @@ func (s *HibernationSweeper) sweepResourcePressure(ctx context.Context, instance
 		if !inst.IsActive() || inst.HasTerminalViewers() {
 			continue
 		}
-		if inst.NeedsReview() {
+		if inst.NeedsReview() || !inst.HibernationEligible(pressureGracePeriod) {
 			continue
 		}
 		idle := inst.HibernationIdleDuration()
-		if idle < pressureGracePeriod {
-			continue
-		}
 		candidates = append(candidates, candidate{inst: inst, idleFor: idle})
 	}
 

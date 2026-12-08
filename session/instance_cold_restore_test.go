@@ -7,13 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/claudeproc"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
 
@@ -55,7 +58,7 @@ func TestColdRestore_WithUUID(t *testing.T) {
 	})
 
 	// tmux session does NOT exist at this point (simulates post-reboot state).
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold restore")
 
 	// Cold restore: Start(false) must not error.
 	startCleanup, err := startWithCleanup(inst, false)
@@ -72,7 +75,7 @@ func TestColdRestore_WithUUID(t *testing.T) {
 	assert.Equal(t, domain.Active, inst.Status, "instance status must be Running after cold restore")
 	// DoesSessionExist slow path has a 3s timeout; deadline must exceed that to guarantee
 	// at least one successful check before the Eventually deadline fires.
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
 }
 
 // TestColdRestore_WithoutUUID verifies that when the tmux session is dead and
@@ -104,7 +107,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 	}()
 
 	// No claudeSession set — instance.claudeSession remains nil.
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold start")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold start")
 
 	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold start without UUID should not error")
@@ -118,7 +121,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 
 	assert.True(t, inst.Started(), "instance must be marked as started after cold start")
 	assert.Equal(t, domain.Active, inst.Status, "instance status must be Running after cold start")
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold start")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold start")
 }
 
 // writeJSONLFixture writes a fake conversation JSONL fixture under
@@ -128,7 +131,7 @@ func TestColdRestore_WithoutUUID(t *testing.T) {
 // ordering); otherwise the file keeps its natural write-time mtime.
 func writeJSONLFixture(t *testing.T, homeDir, projectPath, uuid string, modTime time.Time) string {
 	t.Helper()
-	dir := filepath.Join(homeDir, ".claude", "projects", instance.ClaudeProjectDirName(projectPath))
+	dir := filepath.Join(homeDir, ".claude", "projects", claudeproc.ClaudeProjectDirName(projectPath))
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, uuid+".jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("{}"), 0o644))
@@ -179,12 +182,12 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 	// PID fast path — a nil inspector would panic there. Same convention as
 	// history_linker_test.go's "no open files → always falls through to
 	// DetectByPath" mocks.
-	inst.WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	inst.WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	const fixtureUUID = "550e8400-e29b-41d4-a716-446655440000"
 	writeJSONLFixture(t, fakeHome, inst.Path, fixtureUUID, time.Time{})
 
 	// No claudeSession set — instance.claudeSession remains nil, tmux dead.
-	assert.False(t, inst.TmuxAlive(), "tmux session must be dead before cold restore")
+	assert.False(t, inst.Terminal().TmuxAlive(), "tmux session must be dead before cold restore")
 
 	startCleanup, err := startWithCleanup(inst, false)
 	require.NoError(t, err, "cold restore with recoverable JSONL should not error")
@@ -198,7 +201,7 @@ func TestColdRestore_WithoutUUID_RecoversFromJSONL(t *testing.T) {
 
 	assert.True(t, inst.Started(), "instance must be marked as started after cold restore")
 	assert.Equal(t, domain.Active, inst.Status, "instance status must be Running after cold restore")
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive after cold restore")
 
 	assert.Contains(t, inst.LaunchCommand, "--resume", "launch command must embed --resume when a same-path JSONL was recoverable")
 	assert.Contains(t, inst.LaunchCommand, fixtureUUID)
@@ -254,7 +257,7 @@ func TestHotRestore_ExistingSession(t *testing.T) {
 		}
 	}()
 
-	wait.RequireEventually(t, inst1.TmuxAlive, 10*time.Second, 50*time.Millisecond, "inst1 tmux session must be alive before hot restore")
+	wait.RequireEventually(t, inst1.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "inst1 tmux session must be alive before hot restore")
 
 	// Second instance: same title/socket — simulates an instance reloaded from storage
 	// while the original tmux session is still alive.
@@ -322,7 +325,7 @@ func assertStoppedReloadOutcome(t *testing.T, tags []string, wantStatus domain.S
 	t.Helper()
 	inst, title, tmpDir, prefix, socket := newLiveSleepInstance(t)
 
-	wait.RequireEventually(t, inst.TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive before restore")
+	wait.RequireEventually(t, inst.Terminal().TmuxAlive, 10*time.Second, 50*time.Millisecond, "tmux session must be alive before restore")
 
 	data := domain.InstanceData{
 		Title:            title,
@@ -410,7 +413,7 @@ func TestIsStaleResumeExit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, instance.IsStaleResumeExit("claude", tt.content))
+			assert.Equal(t, tt.want, claudeproc.IsStaleResumeExit("claude", tt.content))
 		})
 	}
 }
@@ -450,11 +453,11 @@ func TestTryExtractConversationUUID_ClearedAtGuard(t *testing.T) {
 			fakeHome := t.TempDir()
 			clearedAt := time.Now()
 
-			inst := (&instance.Instance{
+			inst := (instance.NewWithData(fields.Data{
 				Title:       "test-clearedat-guard",
 				Path:        tmpDir,
 				SessionType: domain.SessionTypeDirectory,
-			}).WithConversationClearedAtForTest(clearedAt).WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+			})).WithConversationClearedAtForTest(clearedAt).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 			writeJSONLFixture(t, fakeHome, tmpDir, fixtureUUID, clearedAt.Add(tt.offset))
 
 			inst.TryExtractConversationUUID()
@@ -527,12 +530,12 @@ func TestTryExtractConversationUUID_should_NotAdoptUUID_When_OtherLiveSessionOwn
 
 	writeJSONLFixture(t, fakeHome, sharedPath, conversationUUID, time.Time{})
 
-	instB := (&instance.Instance{
+	instB := (instance.NewWithData(fields.Data{
 		Title:       "session-b",
 		UUID:        "session-b-uuid",
 		Path:        sharedPath,
 		SessionType: domain.SessionTypeDirectory,
-	}).WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	})).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	instB.SetConversationOwnershipGuard(newSimulatedConversationOwnershipGuard(instB.UUID,
 		simulatedLiveInstance{uuid: sessionAUUID, conversationUUID: conversationUUID, path: sharedPath, alive: true},
 	))
@@ -559,12 +562,12 @@ func TestTryExtractConversationUUID_should_AdoptOwnUUID_When_ColdRestoreSelfReco
 
 	writeJSONLFixture(t, fakeHome, tmpDir, fixtureUUID, time.Time{})
 
-	inst := (&instance.Instance{
+	inst := (instance.NewWithData(fields.Data{
 		Title:       "cold-restore-self-recovery",
 		UUID:        "cold-restore-self-uuid",
 		Path:        tmpDir,
 		SessionType: domain.SessionTypeDirectory,
-	}).WithHistoryDetectorForTest(instance.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
+	})).WithHistoryDetectorForTest(claudeproc.NewHistoryFileDetectorWithHomeDir(&fixturetest.MockProcessInspector{Files: []string{}}, fakeHome))
 	inst.SetConversationOwnershipGuard(newSimulatedConversationOwnershipGuard(inst.UUID,
 		simulatedLiveInstance{uuid: inst.UUID, conversationUUID: fixtureUUID, path: tmpDir, alive: true},
 	))

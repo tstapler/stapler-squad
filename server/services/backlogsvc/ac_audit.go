@@ -2,22 +2,17 @@ package backlogsvc
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 
-	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/server/middleware"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
 const maxAuditUserAgent = 200
@@ -40,7 +35,7 @@ func acActorFromRequest(ctx context.Context, h http.Header, peerAddr string) dom
 	if h.Get("Sec-Fetch-Site") == "same-origin" {
 		actor.Source = "ui"
 	}
-	sid, proof := strings.TrimSpace(h.Get("X-Stapler-Session-UUID")), h.Get(instance.MCPProofHeader)
+	sid, proof := strings.TrimSpace(h.Get("X-Stapler-Session-UUID")), h.Get(launch.MCPProofHeader)
 	switch {
 	case sid != "" || proof != "":
 		actor.Class = domain.AcActorAgentSession
@@ -76,35 +71,4 @@ func (s *BacklogService) recordDeniedAcAttempt(ctx context.Context, itemID strin
 	if err != nil {
 		log.Warn("failed to record AC audit event", "item", itemID, "outcome", outcome, "err", err)
 	}
-}
-
-// ListAcAuditEvents returns the read-only audit trail of AC changes for an item.
-// +api: ListAcAuditEvents
-func (s *BacklogService) ListAcAuditEvents(
-	ctx context.Context,
-	req *connect.Request[sessionv1.ListAcAuditEventsRequest],
-) (*connect.Response[sessionv1.ListAcAuditEventsResponse], error) {
-	if s.storage == nil {
-		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
-	}
-	rows, err := s.storage.ListAcAudit(ctx, req.Msg.ItemId)
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
-	}
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
-	}
-	out := make([]*sessionv1.AcAuditEvent, len(rows))
-	for i, r := range rows {
-		out[i] = &sessionv1.AcAuditEvent{
-			Id: r.ID, ItemId: r.ItemID,
-			// #nosec G115 -- index into one item's short AC list.
-			CriterionIndex: int32(r.CriterionIndex),
-			PreviousStatus: r.PreviousStatus, NewStatus: r.NewStatus, Reason: r.Reason, Outcome: r.Outcome,
-			ActorClass: r.ActorClass, ActorSessionUuid: r.ActorSessionUUID, SessionVerified: r.SessionVerified,
-			Source: r.Source, RemoteAddr: r.RemoteAddr, UserAgent: r.UserAgent,
-			CreatedAt: timestamppb.New(r.CreatedAt),
-		}
-	}
-	return connect.NewResponse(&sessionv1.ListAcAuditEventsResponse{Events: out}), nil
 }

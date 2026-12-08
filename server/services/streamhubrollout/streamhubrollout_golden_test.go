@@ -23,6 +23,7 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 var updateStreamHubGolden = flag.Bool("update-streamhubrollout-golden", false, "rewrite testdata/streamhubrollout.golden")
@@ -78,8 +79,8 @@ func TestStreamHubRolloutGolden(t *testing.T) {
 	for _, c := range [][2]string{{"a", ""}, {"my session.v2:x", ""}, {"a", "custom_"}, {"", ""}, {"staplersquad_a", ""}} {
 		g.line("key(%q,%q)=%q", c[0], c[1], StreamHubSessionKey(c[0], c[1]))
 	}
-	custom := &instance.Instance{Title: "custom one", TmuxPrefix: "pfx_"}
-	plain := &instance.Instance{Title: "plain"}
+	custom := instance.NewWithData(fields.Data{Title: "custom one", TmuxPrefix: "pfx_"})
+	plain := instance.NewWithData(fields.Data{Title: "plain"})
 	g.line("path(custom)=%q path(plain)=%q", TmuxSessionNameForStreamPath(custom), TmuxSessionNameForStreamPath(plain))
 
 	finder := func(title string) *instance.Instance {

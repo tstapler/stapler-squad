@@ -13,6 +13,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/notifications"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -51,11 +52,11 @@ func TestBuildRuntimeDeps_ShouldSeedGateAndYieldZeroHistoryRows_WhenHiddenInstan
 		t.Fatalf("BuildCoreDeps: %v", err)
 	}
 	// A paused hidden session: restored from storage without starting tmux.
-	hidden := &instance.Instance{
+	hidden := instance.NewWithData(fields.Data{
 		Title: "review:restored", UUID: "restored-hidden-uuid", Path: t.TempDir(),
 		Program: "claude", Status: domain.Paused, Hidden: true, Tags: []string{"backlog:review"},
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	if err := core.Storage.AddInstance(hidden); err != nil {
 		t.Fatalf("AddInstance: %v", err)
 	}

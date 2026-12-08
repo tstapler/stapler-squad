@@ -4,11 +4,10 @@ package instance
 // and terminal timestamp coordination for Instance.
 
 import (
-	"time"
-
 	"github.com/tstapler/stapler-squad/log"
-	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/sessionevents"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // GetReviewQueue returns the review queue for this instance.
@@ -58,12 +57,12 @@ func (i *Instance) GetReviewItem() (*queue.ReviewItem, bool) {
 }
 
 // SetStatusManager sets the status manager for idle detection.
-func (i *Instance) SetStatusManager(manager *InstanceStatusManager) {
+func (i *Instance) SetStatusManager(manager *statusmgr.InstanceStatusManager) {
 	i.controllerManager.SetStatusManager(manager)
 }
 
 // GetStatusManager returns the status manager.
-func (i *Instance) GetStatusManager() *InstanceStatusManager {
+func (i *Instance) GetStatusManager() *statusmgr.InstanceStatusManager {
 	return i.controllerManager.GetStatusManager()
 }
 
@@ -84,6 +83,19 @@ func (i *Instance) GetStatusManager() *InstanceStatusManager {
 // This method intentionally stays on Instance because it coordinates two sub-managers.
 // The forceUpdate parameter bypasses meaningful content checking for user-initiated interactions.
 func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
+	i.send(i.terminalTimestampUpdate(content, forceUpdate))
+}
+
+// UpdateTerminalTimestampsSync is UpdateTerminalTimestamps run through the actor and awaited, so
+// the clock is already updated when it returns (the async form may still be queued).
+func (i *Instance) UpdateTerminalTimestampsSync(content string) {
+	update := i.terminalTimestampUpdate(content, false)
+	_ = i.sendSyncErr(func(s *instanceState) error { update(s); return nil })
+}
+
+// terminalTimestampUpdate does the I/O-ish content classification outside the actor and returns
+// the actor command that records the result.
+func (i *Instance) terminalTimestampUpdate(content string, forceUpdate bool) func(*instanceState) {
 	filteredContent := content
 	shouldUpdateMeaningful := false
 
@@ -101,9 +113,9 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		}
 	}
 
-	i.send(func(s *instanceState) {
+	return func(s *instanceState) {
 		// send() only auto-republishes the snapshot when a live actor is running
-		// (runActor's loop, after every command); in the actor-less fallback path
+		// (the record actor loop, after every command); in the actor-less fallback path
 		// (li == nil — e.g. plain-struct-literal tests) nothing else does this, so
 		// the mutation above would never become visible via Snapshot(). Publish
 		// explicitly here, matching transitionToLocked's own discipline — but only
@@ -113,43 +125,16 @@ func (i *Instance) UpdateTerminalTimestamps(content string, forceUpdate bool) {
 		// UpdateTimestamps and the buildSnapshot read are done under i.mu so this
 		// is ordered against legacy direct-lock setters (MarkViewed & co.) that
 		// read these same fields via buildSnapshot under i.mu.Lock() from outside
-		// the actor. See runActor's doc comment in actor.go.
-		s.inst.mu.Lock()
+		// the actor. See record.Attach's doc comment.
+		s.inst.mu().Lock()
 		prevMeaningful := s.inst.LastMeaningfulOutput
 		changed := updateReviewTimestamps(&s.inst.ReviewState, content, filteredContent, shouldUpdateMeaningful, s.inst.Title)
 		if changed && !s.inst.LastMeaningfulOutput.Equal(prevMeaningful) {
-			s.inst.touchLocked(SessionEventOutput, s.inst.LastMeaningfulOutput)
+			s.inst.touchLocked(sessionevents.SessionEventOutput, s.inst.LastMeaningfulOutput)
 		}
-		var snap *domain.InstanceSnapshot
 		if changed {
-			snap = BuildSnapshot(s.inst)
+			s.inst.snapshot().Store(BuildSnapshot(s.inst))
 		}
-		s.inst.mu.Unlock()
-		if changed {
-			s.inst.snapshot.Store(snap)
-		}
-	})
-}
-
-// GetTimeSinceLastMeaningfulOutput returns how long ago meaningful output was recorded.
-// Fast path: reads the atomic shadow (no lock) once initialised via SyncAtomicTimestamps
-// or UpdateTimestamps. Fallback: Snapshot() when the atomic is zero (before first
-// write, or in tests that set LastMeaningfulOutput directly) — not a fresh
-// i.mu-guarded read, since i.mu doesn't synchronize with actor commands' direct
-// field writes (see GetStatus's doc comment).
-func (i *Instance) GetTimeSinceLastMeaningfulOutput() time.Duration {
-	ns := i.LoadLastMeaningfulOutputNs()
-	if ns != 0 {
-		return time.Since(time.Unix(0, ns))
+		s.inst.mu().Unlock()
 	}
-	snap := i.Snapshot()
-	return snap.TimeSinceLastMeaningfulOutput(snap.CreatedAt)
-}
-
-// GetTimeSinceLastTerminalUpdate delegates to ReviewState.TimeSinceLastTerminalUpdate.
-// Falls back to time since creation if no terminal output has been recorded.
-// Reads via Snapshot(), not i.mu.RLock() — see GetTimeSinceLastMeaningfulOutput.
-func (i *Instance) GetTimeSinceLastTerminalUpdate() time.Duration {
-	snap := i.Snapshot()
-	return snap.TimeSinceLastTerminalUpdate(snap.CreatedAt)
 }

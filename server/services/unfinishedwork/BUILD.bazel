@@ -41,11 +41,13 @@ go_test(
     deps = [
         "//executor/safeexec",
         "//proto/session/v1:sessionv1_go",
+        "//proto/session/v1:sessionv1connect_go",
         "//server/events",
         "//server/services/internal/svctest",
         "//session/git",
         "//session/git/backend",
         "//session/instance",
+        "//session/instance/fields",
         "//session/unfinished",
         "//testutil/gitfake",
         "@com_connectrpc_connect//:connect",

@@ -37,7 +37,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/completionreview"
 	"github.com/tstapler/stapler-squad/server/services/devtools"
 	"github.com/tstapler/stapler-squad/server/services/diagnosesvc"
-	"github.com/tstapler/stapler-squad/server/services/domainage"
 	"github.com/tstapler/stapler-squad/server/services/escapecode"
 	"github.com/tstapler/stapler-squad/server/services/federation"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -70,8 +69,11 @@ import (
 	"github.com/tstapler/stapler-squad/session/importer"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/memory"
+	"github.com/tstapler/stapler-squad/session/pisession"
 	"github.com/tstapler/stapler-squad/session/prmirror"
+	"github.com/tstapler/stapler-squad/session/programkind"
 	"github.com/tstapler/stapler-squad/session/prpoller"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sessionpr"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
@@ -348,7 +350,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 		log.Info("SessionHealthChecker started", "interval", sessionHealthCheckInterval)
 	}
 
-	srv.shutdownHooks = append(srv.shutdownHooks, instance.StopWorktreeEnricher)
+	srv.shutdownHooks = append(srv.shutdownHooks, repopath.StopWorktreeEnricher)
 
 	// Start HistoryLinker: detects Claude JSONL files and links conversation
 	// UUIDs to sessions so cold restore can use --resume on restart.
@@ -526,7 +528,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// indicating that dead sessions are flooding the poller with fork() calls.
 	tmux.RegisterForkPressureAlert(func(level tmux.ForkPressureLevel, stats tmux.ForkPressureStats) {
 		event, body := buildForkPressureNotification(level, stats)
-		deps.EventBus.Publish(event)
+		publishForkPressureNotification(deps.EventBus.Publish, os.Getenv, event)
 
 		if level == tmux.ForkPressureOK {
 			log.Info("[ForkPressure] cleared", "body", body)
@@ -623,6 +625,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	inspectElement := devtools.NewInspectElementHandler(deps.ReviewQueuePoller)
 	srv.mux.HandleFunc("POST /api/sessions/{id}/inspect-element", inspectElement.ServeHTTP)
 	log.Info("Registered element inspect handler at POST /api/sessions/{id}/inspect-element")
+
+	cdpRetry := devtools.NewCDPRetryHandler(deps.ReviewQueuePoller)
+	srv.mux.HandleFunc("POST /api/sessions/{id}/cdp-retry", cdpRetry.ServeHTTP)
+	log.Info("Registered CDP retry handler at POST /api/sessions/{id}/cdp-retry")
 
 	// Register general ConnectRPC handler (unary calls)
 	sessionOpts := append(
@@ -758,6 +764,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	var guidanceRequestSvc *guidance.GuidanceRequestService
 	var wakeTriggerSvc *wakerpc.WakeTriggerService
 	if deps.Storage != nil {
+		failInterruptedGuidanceDeliveries(deps) // before any attempt can start
 		guidanceRequestSvc = newGuidanceRequestService(deps)
 		wakeTriggerSvc = registerWakeTriggerService(srv, deps, guidanceRequestSvc)
 		if deps.SessionService != nil {
@@ -1072,8 +1079,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Wire the classifier and analytics store for auto-approve/deny before manual review
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
 	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
-	// Wire the domain age checker (enabled by default) for newly-registered domain escalation
-	approvalHandler.SetDomainChecker(domainage.NewDomainAgeChecker(true))
+	wireDomainChecker(approvalHandler, srv.hookIPC, deps.SessionService) // off unless STAPLER_SQUAD_DOMAIN_AGE_CHECK is set
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.
@@ -1128,7 +1134,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// adapters can't import services directly (services already imports
 	// adapters), so server.go is the one place that can wire the two together.
 	adapters.SetPiExtensionHealthResolver(func(sessionID, program string) sessionv1.PiExtensionHealth {
-		if !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) || !instance.IsPi(program) {
+		if !config.LoadConfig().GetFeatureFlag(config.FeaturePiSupport) || !programkind.IsPi(program) {
 			return sessionv1.PiExtensionHealth_PI_EXTENSION_HEALTH_UNSPECIFIED
 		}
 		switch piHealthTracker.HealthFor(sessionID) {
@@ -1143,10 +1149,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Evict a destroyed session's tracker entry (pi-support Epic 4.2 MAJOR 1
 	// fix) -- session cannot import server/services directly (services
 	// already imports session), so this is the mirror-image of the resolver
-	// wiring just above: session.Instance.Destroy() calls this closure via
-	// session.SetPiExtensionHealthForgetter, and server.go is the one place
+	// wiring just above: instance.Instance.Destroy() calls this closure via
+	// pisession.SetPiExtensionHealthForgetter, and server.go is the one place
 	// that can wire the two packages together.
-	instance.SetPiExtensionHealthForgetter(func(sessionID string) {
+	pisession.SetPiExtensionHealthForgetter(func(sessionID string) {
 		piHealthTracker.Forget(sessionID)
 	})
 	// Wire the same ApprovalHandler as the PermissionRequestHandler every
@@ -1448,10 +1454,12 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.mux.HandleFunc("/api/files/raw", fileSvc.ServeFileRaw)
 	log.Info("Registered raw file download handler at /api/files/raw")
 
-	// Local file browser — serves arbitrary local filesystem paths.
+	// Local file browser and path pickers, bounded by browsePolicy.
 	// Auth is provided by the existing middleware chain:
 	// local HTTP = no auth; remote HTTPS = WebAuthn required.
-	localFileSvc := searchrpc.NewLocalFileService()
+	browsePolicy := newBrowsePolicy(cfg, liveInstances(deps))
+	deps.SessionService.SetBrowsePolicy(browsePolicy)
+	localFileSvc := searchrpc.NewLocalFileService(browsePolicy)
 	srv.mux.HandleFunc("/api/local/files/list", localFileSvc.ListLocalDirectory)
 	srv.mux.Handle("/api/local/serve/", http.StripPrefix("/api/local/serve", http.HandlerFunc(localFileSvc.ServeLocalFile)))
 	log.Info("Registered local file browser at /api/local/files/list and /api/local/serve/")
@@ -1484,7 +1492,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	}
 
 	// One-time best-effort sweep of the launch-prompt temp-file cache
-	// (session/instance_tmux.go's promptArg). Instance.Destroy() and
+	// (session/launch's promptArg). Instance.Destroy() and
 	// promptFileCleanupDelay's timer both clean up individual files during
 	// normal operation; this sweep catches orphans left behind by a crash or
 	// an unclean shutdown.
@@ -2286,16 +2294,16 @@ const pruneOrphanedMinUptime = 5 * time.Minute
 // silently no-op'ing (backlog item cfda07b7-73fb-42e1-a21b-7fdf8a052a14).
 const forkPressureNotificationID = "fork-pressure-status"
 
-// buildForkPressureNotification builds the event and body text for a fork-pressure
-// alert, including the clear signal (level == tmux.ForkPressureOK) that
-// checkPressure now emits once an episode ends. Extracted from
-// RegisterForkPressureAlert's closure so it's unit-testable without spinning up
-// the whole server. Always urgent-but-not-important: fork pressure (dead
-// sessions flooding the poller with fork() calls) is transient self-monitoring
-// telemetry that resolves on its own once ForceReconcile marks the dead
-// sessions Stopped, cutting spawn rate — not a real, lasting outcome problem
-// (see the classification table in the notification push-gate redesign PR), so
-// it must never push regardless of warning/critical/cleared level.
+// publishForkPressureNotification keeps fork-pressure alerts out of the e2e server's UI: the suite's own load
+// raises them over whatever spec is running, where the toast covers controls and the banner resizes terminals.
+func publishForkPressureNotification(publish func(*events.Event), getenv func(string) string, event *events.Event) {
+	if getenv("STAPLER_SQUAD_INSTANCE") != "e2e-local" {
+		publish(event)
+	}
+}
+
+// buildForkPressureNotification builds the event and body for a fork-pressure alert or its clear. It is always
+// urgent-but-not-important, so it never pushes: the pressure resolves once ForceReconcile stops dead sessions.
 //
 // NotificationType is intentionally held constant (WARNING) across every level,
 // including the clear -- not swapped to ERROR at Critical as before -- so the

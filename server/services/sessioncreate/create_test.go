@@ -111,7 +111,7 @@ func TestResolveSessionType_should_ReturnError_When_SessionTypeUnrecognized(t *t
 // an empty path for autonomous sessions and relies on the server to generate a
 // scratch directory (mirroring one-off). This used to be verified via a full
 // CreateSession -> tmux -> SessionDriver round trip (destroyCreatedSession ->
-// JoinSessionDriver); see BUG-099 for why that made it reliably flaky.
+// Driver().Join); see BUG-099 for why that made it reliably flaky.
 func TestRequiresExplicitPath(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -195,7 +195,7 @@ func TestRequiresExplicitPath(t *testing.T) {
 // path must get a generated scratch directory rather than being rejected before
 // directory-generation logic runs. This used to be verified via a full
 // CreateSession -> tmux -> SessionDriver round trip (destroyCreatedSession ->
-// JoinSessionDriver); see BUG-099 for why that made it reliably flaky (the
+// Driver().Join); see BUG-099 for why that made it reliably flaky (the
 // driver goroutine never exited within any timeout tried).
 func TestNeedsGeneratedOneOffPath(t *testing.T) {
 	t.Parallel()

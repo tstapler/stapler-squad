@@ -12,6 +12,7 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 )
 
 // pr_state_poller.go is the PR-keyed half of PRStatusPoller: it polls
@@ -93,7 +94,7 @@ func (p *PRStatusPoller) pollPullRequestStates(ctx context.Context, fanOut bool)
 		log.Warn("PR status poller: list pollable states failed", "err", err)
 		return nil
 	}
-	instance.SetPRUnverified(countUnverified(views))
+	prset.SetPRUnverified(countUnverified(views))
 	p.pruneStateBackoffs(views)
 	due := p.selectDueStates(views, p.nowTime())
 	if len(due) == 0 {
@@ -219,11 +220,11 @@ func (p *PRStatusPoller) instancesByRef() map[domain.PRRef][]*instance.Instance 
 // pollState fetches one PR and records the outcome. No lock is held across the request.
 func (p *PRStatusPoller) pollState(ctx context.Context, v domain.PRView, src domain.PRObservationSource, byRef map[domain.PRRef][]*instance.Instance) []int {
 	observedAt := p.nowTime()
-	ref, err := instance.PRRepoRef(v.Ref)
+	ref, err := prset.PRRepoRef(v.Ref)
 	if err != nil {
 		return nil
 	}
-	instance.RecordPRPoll(v.State)
+	prset.RecordPRPoll(v.State)
 	info, changed, err := p.ghClient.GetPRInfoConditional(ctx, ref, v.Ref.Number(), p.etagCache)
 	if err != nil {
 		p.recordStateFailure(ctx, v, ref, observedAt, err, byRef)
@@ -315,7 +316,7 @@ func (p *PRStatusPoller) applyPRStateUpdate(ctx context.Context, v domain.PRView
 func (p *PRStatusPoller) mirrorToSession(inst *instance.Instance, ref domain.PRRef, obs domain.PRObservation, info *github.PRInfo, changed bool) {
 	priority := string(github.DerivePRPriority(info))
 	before := inst.Snapshot().GitHub.GitHubPRStatusTerminal
-	inst.ApplyPRUpdate(ref, instance.PRStatusUpdate{
+	inst.ApplyPRUpdate(ref, domain.PRStatusUpdate{
 		State: string(obs.State), Priority: priority, CheckConclusion: obs.CheckConclusion, Mergeable: info.Mergeable,
 		ApprovedCount: obs.ApprovedCount, ChangesReqCount: obs.ChangesRequestedCount, IsDraft: obs.IsDraft,
 		Terminal: obs.State.Terminal(), Checks: info.Checks, Reviews: info.Reviews,
@@ -348,7 +349,7 @@ func (p *PRStatusPoller) recordStateFailure(ctx context.Context, v domain.PRView
 		return github.RepoProbe{Status: 200}, nil
 	}
 	f := classifyPollError(err, v.Ref.Host(), at, p.hostHealth, probe)
-	instance.RecordPRPollFailure(f.Metric)
+	prset.RecordPRPollFailure(f.Metric)
 	obs := domain.PRObservation{Source: domain.PRSourceTick, Kind: domain.PRObservationErrorNote, ObservedAt: at, PollError: f.PollError}
 	if f.Counted() {
 		obs.Kind = domain.PRObservationCountedFailure
@@ -498,7 +499,7 @@ func (p *PRStatusPoller) discoverBranchPR(ctx context.Context, inst *instance.In
 	if v, ok := p.listEtags.Load(listKey); ok {
 		etag = v.(string)
 	}
-	instance.RecordPRDiscoveryListCall()
+	prset.RecordPRDiscoveryListCall()
 	info, newEtag, changed, err := p.ghClient.GetPRForBranchConditional(ctx, ref, branch, etag)
 	// The ETag is stored only once the answer was handled: storing it before a
 	// failed attach would make the next poll a 304 and the PR never discovered.
@@ -520,7 +521,7 @@ func (p *PRStatusPoller) discoverBranchPR(ctx context.Context, inst *instance.In
 		storeEtag()
 		return
 	}
-	if _, linked := instance.FindPR(gh.PRs, prRef); linked {
+	if _, linked := domain.FindPR(gh.PRs, prRef); linked {
 		storeEtag()
 		return
 	}

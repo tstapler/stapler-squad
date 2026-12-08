@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/server/services/prs"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // guardedSteerRecorder fakes the verify and write hooks and records their order.
@@ -42,12 +43,12 @@ func newGuardedSteerFixture(t *testing.T, ready notReadyReason) (*SessionService
 	t.Helper()
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     "guarded-steer-session",
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	svctest.AddInstanceToPoller(fix.poller, inst)
 	rec := &guardedSteerRecorder{}
 	clk := &svctest.FakeGuardClock{T: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}

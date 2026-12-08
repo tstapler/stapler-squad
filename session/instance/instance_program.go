@@ -7,7 +7,9 @@ import (
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/session/canonical"
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/historyregistry"
 )
 
 // isClaudeAntigravityFamily reports whether program belongs to the Claude/Antigravity
@@ -16,22 +18,22 @@ import (
 // match) so this can't independently drift from which programs actually have a HistoryAdapter
 // — the exact drift that caused "gemini" to be treated as portable by AgyAdapter.CanHandle
 // but not by this family check.
-func IsClaudeAntigravityFamily(reg *HistoryAdapterRegistry, program string) bool {
+func IsClaudeAntigravityFamily(reg *historyregistry.Registry[HistoryAdapter], program string) bool {
 	return reg.Handles(program)
 }
 
 // isClaudeAntigravityCrossSwitch reports whether oldProgram and newProgram cross between two
 // distinct HistoryAdapter-backed programs (e.g. claude <-> agy <-> opencode) where conversation
 // history should be ported rather than discarded.
-func IsClaudeAntigravityCrossSwitch(reg *HistoryAdapterRegistry, oldProgram, newProgram string) bool {
+func IsClaudeAntigravityCrossSwitch(reg *historyregistry.Registry[HistoryAdapter], oldProgram, newProgram string) bool {
 	return reg.CrossesAdapters(oldProgram, newProgram)
 }
 
-// portHistoryFailureIsExpected reports whether portErr is the low-severity ErrNoHistoryAdapter
+// portHistoryFailureIsExpected reports whether portErr is the low-severity ErrNoAdapter
 // sentinel or an unlinked conversation UUID error (no conversation history generated yet)
 // so SwitchProgram can pick Warn vs Error.
 func PortHistoryFailureIsExpected(portErr error) bool {
-	if errors.Is(portErr, ErrNoHistoryAdapter) {
+	if errors.Is(portErr, historyregistry.ErrNoAdapter) {
 		return true
 	}
 	if portErr != nil && strings.Contains(portErr.Error(), "no conversation UUID found") {
@@ -111,55 +113,11 @@ type HistoryAdapter interface {
 	CanHandle(program string) bool
 
 	// Import reads this CLI's native format and returns canonical turns.
-	Import(ctx context.Context, inst *Instance) ([]CanonicalTurn, error)
+	Import(ctx context.Context, inst *Instance) ([]canonical.CanonicalTurn, error)
 
 	// Export writes canonical turns into this CLI's native format so it can resume.
-	Export(ctx context.Context, turns []CanonicalTurn, inst *Instance) error
+	Export(ctx context.Context, turns []canonical.CanonicalTurn, inst *Instance) error
 }
-
-// HistoryAdapterRegistry resolves a program string to the first adapter whose CanHandle
-// claims it, in registration order. Order is the priority for programs more than one
-// adapter matches (e.g. "antigravity-claude" resolves to claude).
-type HistoryAdapterRegistry struct {
-	adapters []HistoryAdapter
-}
-
-// NewHistoryAdapterRegistry builds a registry; an empty list is a wiring bug, so it errors.
-func NewHistoryAdapterRegistry(adapters ...HistoryAdapter) (*HistoryAdapterRegistry, error) {
-	if len(adapters) == 0 {
-		return nil, errors.New("history adapter registry needs at least one adapter")
-	}
-	return &HistoryAdapterRegistry{adapters: append([]HistoryAdapter(nil), adapters...)}, nil
-}
-
-// Resolve returns the first adapter that claims program, or nil if none does. It is the
-// single resolution point shared by PortSessionHistory and the checkpoint create/fork paths.
-func (r *HistoryAdapterRegistry) Resolve(program string) HistoryAdapter {
-	for _, a := range r.adapters {
-		if a.CanHandle(program) {
-			return a
-		}
-	}
-	return nil
-}
-
-// Handles reports whether any adapter claims program.
-func (r *HistoryAdapterRegistry) Handles(program string) bool {
-	return r.Resolve(program) != nil
-}
-
-// CrossesAdapters reports whether the two programs resolve to two distinct adapters.
-func (r *HistoryAdapterRegistry) CrossesAdapters(oldProgram, newProgram string) bool {
-	src, dst := r.Resolve(oldProgram), r.Resolve(newProgram)
-	return src != nil && dst != nil && src.Name() != dst.Name()
-}
-
-// ErrNoHistoryAdapter indicates PortSessionHistory was asked to port history for a program
-// pair where no registered HistoryAdapter claims one (or both) sides — e.g. opencode, aider,
-// bash, or gemini (the real Gemini CLI, distinct from Antigravity's own storage format — see
-// AgyAdapter.CanHandle), none of which have a canonical history format to port. Callers should
-// treat this as an expected, low-severity no-op (log and continue), not a hard failure.
-var ErrNoHistoryAdapter = errors.New("no history adapter resolves for this program")
 
 // HistoryPorter translates a session's history from oldProgram's format to newProgram's.
 // SwitchProgram calls it through historyPorterHook so Instance code does not name
@@ -180,11 +138,11 @@ func portSessionHistory(ctx context.Context, oldProgram, newProgram string, inst
 // historyRegistryHook is the registry the Instance resolves history adapters through;
 // assigned once, in session/historyadapters/history_adapter.go's init(), because the concrete adapters stay
 // above the Instance file set.
-var HistoryRegistryHook *HistoryAdapterRegistry
+var HistoryRegistryHook *historyregistry.Registry[HistoryAdapter]
 
 // HistoryRegistry returns the adapter registry this instance resolves programs through;
 // exported for session/historyadapters, which sits outside the Instance package.
-func (i *Instance) HistoryRegistry() *HistoryAdapterRegistry {
+func (i *Instance) HistoryRegistry() *historyregistry.Registry[HistoryAdapter] {
 	if HistoryRegistryHook == nil {
 		panic("session: history adapter registry not registered (session/historyadapters must be linked; see session/history_wiring.go)")
 	}

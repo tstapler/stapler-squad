@@ -3,6 +3,7 @@
 // timeline) and the numbered steps with their shots.
 import type { Caption } from '../lib/tours/transcript';
 import type { Tour } from '../lib/tours/schema';
+import { stepId } from '../lib/tours/nav';
 import TourShot from './TourShot.astro';
 
 export interface Props {
@@ -28,12 +29,13 @@ const stamp = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms
 
 <ol class="tour-steps" data-testid="tour-steps">
 	{
-		tour.steps.map((s) => (
+		tour.steps.map((s, i) => (
 			<li>
-				<p class="tour-step-text">{s.text}</p>
+				<h2 id={stepId(i)} class="tour-step-text">{s.text}</h2>
 				{s.why && <p class="tour-step-why">{s.why}</p>}
 				<TourShot shot={s.shot} alt={s.alt} caption={s.caption} annotated={s.annotated} />
-				{s.quote && <blockquote>{s.quote}</blockquote>}
+				{/* On-screen text the recorder asserts; meaningless to a reader. */}
+				{s.quote && <blockquote hidden data-pagefind-ignore data-testid="tour-quote">{s.quote}</blockquote>}
 			</li>
 		))
 	}

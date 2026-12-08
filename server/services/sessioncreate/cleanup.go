@@ -47,14 +47,14 @@ func CleanupPartialCreation(instance *instancepkg.Instance, force bool) error {
 	}
 
 	// BUG-099: this branch never called Destroy(), so it never called
-	// StopSessionDriver — leaving a SessionDriver goroutine the async
+	// Driver().Stop — leaving a SessionDriver goroutine the async
 	// creation pipeline was still racing to start completely unstoppable.
 	// Call it unconditionally, mirroring Destroy()'s own top-of-function
 	// call, so any StartSessionDriver arriving after this point refuses to
-	// start (driverDestroyed). See docs/bugs/fixed/BUG-099-*.md.
-	instancepkg.StopSessionDriver(instance)
+	// start (the destroyed mark). See docs/bugs/fixed/BUG-099-*.md.
+	instance.Driver().Stop()
 
-	// Re-check Started() immediately after StopSessionDriver: if a
+	// Re-check Started() immediately after Driver().Stop: if a
 	// concurrent Instance.Start() completed while we were stopping the
 	// driver, the instance is now fully started and must go through
 	// Destroy()'s full teardown (VNC/CDP, diff-stats, EventStopped) instead
@@ -78,11 +78,15 @@ func CleanupPartialCreation(instance *instancepkg.Instance, force bool) error {
 	// fully-started session): that branch must still unconditionally destroy
 	// a live session the user explicitly asked to delete.
 	var errs []error
-	if instance.TmuxSessionExists() {
+	if instance.Terminal().TmuxSessionExists() {
 		log.Warn("CleanupPartialCreation: tmux session is alive despite instance.Started()==false; skipping kill (defense-in-depth guard)",
 			"session", instance.Title)
-	} else if err := instance.KillSession(); err != nil {
-		errs = append(errs, fmt.Errorf("failed to kill tmux session: %w", err))
+	} else {
+		// Destroy() is skipped here, and a shell can exist before the session finishes starting.
+		instance.StopShells()
+		if err := instance.KillSession(); err != nil {
+			errs = append(errs, fmt.Errorf("failed to kill tmux session: %w", err))
+		}
 	}
 
 	if worktreePath := instance.GetEffectiveRootDir(); instance.HasGitWorktree() && worktreeLooksAlive(worktreePath) {

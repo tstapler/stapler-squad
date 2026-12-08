@@ -50,3 +50,9 @@ func WithLoginTrustedProxyHost(isTrusted func(string) bool) LocalLoginOption {
 func WithLoginAllowedOrigin(isAllowed func(string) bool) LocalLoginOption {
 	return func(l *LocalLogin) { l.isAllowedOrigin = isAllowed }
 }
+
+// WithLoginSessionRPID makes LocalLogin confine each session it mints to the
+// proxy origin rpIDOf names for the request ("" keeps it LAN class).
+func WithLoginSessionRPID(rpIDOf func(*http.Request) string) LocalLoginOption {
+	return func(l *LocalLogin) { l.sessionRPID = rpIDOf }
+}

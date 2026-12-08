@@ -139,6 +139,10 @@ func rulesEqual(a, b []classifier.Rule) bool {
 		if a[i].ToolName != b[i].ToolName || aPattern != bPattern || a[i].Decision != b[i].Decision {
 			return false
 		}
+		// Name carries the entry as written, which path rules have no regex for.
+		if (a[i].Path != nil || b[i].Path != nil) && a[i].Name != b[i].Name {
+			return false
+		}
 	}
 	return true
 }

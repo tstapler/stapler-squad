@@ -1,0 +1,73 @@
+load("@rules_go//go:def.bzl", "go_library")
+load("//tools/bzl:go_test.bzl", "go_test")
+
+go_library(
+    name = "workflowcfg",
+    srcs = [
+        "doc.go",
+        "engine_status.go",
+        "gates.go",
+        "handlers.go",
+        "liveness.go",
+        "pipeline_mode.go",
+        "stages.go",
+        "transitions.go",
+        "workflow_suggestion.go",
+    ],
+    importpath = "github.com/tstapler/stapler-squad/server/services/backlogsvc/workflowcfg",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//log",
+        "//proto/session/v1:sessionv1_go",
+        "//server/services/backlogsvc/backlogkernel",
+        "//server/services/backlogsvc/backlogproto",
+        "//session",
+        "//session/backlog/chains",
+        "//session/backlog/liveness",
+        "//session/backlog/pipeline",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/pipelinemode",
+        "//session/stagecfg",
+        "//session/workflowengine",
+        "@com_connectrpc_connect//:connect",
+        "@com_github_google_uuid//:uuid",
+        "@org_golang_google_protobuf//types/known/timestamppb",
+    ],
+)
+
+alias(
+    name = "go_default_library",
+    actual = ":workflowcfg",
+    visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "workflowcfg_test",
+    srcs = [
+        "engine_status_test.go",
+        "handlers_test.go",
+        "testmain_test.go",
+    ],
+    embed = [":workflowcfg"],
+    deps = [
+        "//proto/session/v1:sessionv1_go",
+        "//server/services/internal/svctest",
+        "//session/domain",
+        "//session/domain/backlogdto",
+        "//session/workflowengine",
+        "@com_connectrpc_connect//:connect",
+        "@com_github_stretchr_testify//assert",
+        "@com_github_stretchr_testify//require",
+    ],
+)
+
+# Read by the module-walking guard tests via //tools/bzl/scandata:module_go_sources.
+filegroup(
+    name = "go_sources",
+    srcs = glob(["*.go"]),
+    visibility = [
+        "//server/services/backlogsvc:__pkg__",
+        "//tools/bzl/scandata:__pkg__",
+    ],
+)

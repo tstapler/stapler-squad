@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 type blockedCommand struct {
@@ -95,7 +97,7 @@ func TestSetArchivedAtIfNilCtx_should_NotRaceWithRunningCommand_When_CtxCancelle
 		}{set, err}
 	}()
 	// Cancel only once the caller's command is enqueued behind the busy actor.
-	require.Eventually(t, func() bool { return len(li.mailbox) == 1 }, 10*time.Second, time.Millisecond)
+	require.Eventually(t, func() bool { return li.mb.Pending() == 1 }, 10*time.Second, time.Millisecond)
 	cancel()
 	// Release before receiving the caller's result: the caller's read of its
 	// return value then has no happens-before edge to the command's write, which
@@ -120,7 +122,7 @@ func TestSendSyncValue_should_ReturnActorErrAndZero_When_ActorStopsWhileCommandR
 		got <- valueResult{v, err}
 	}()
 	<-cmd.started
-	li.cancel() // Stop() would wait for the blocked command; cancel only signals
+	li.mb.Cancel() // Stop() would wait for the blocked command; cancel only signals
 	r := <-got
 	assert.ErrorIs(t, r.err, context.Canceled)
 	assert.Zero(t, r.val)
@@ -150,7 +152,7 @@ func TestSendCtxValue_should_NotEnqueue_When_CallerCtxAlreadyCancelled(t *testin
 
 func TestSendSyncValue_should_RunInline_When_NoLiveInstance(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "no-actor"}
+	inst := NewWithData(fields.Data{Title: "no-actor"})
 
 	v, err := sendSyncValue(inst, func(*instanceState) (int, error) { return 7, nil })
 
@@ -170,8 +172,13 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
+	recordFiles, err := filepath.Glob("internal/record/*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, recordFiles, "the record sources must be visible to this scan (Bazel data), or it passes vacuously")
+	files = append(files, recordFiles...)
 	fset := token.NewFileSet()
 	var offenders []string
+	matched := map[string]bool{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -179,33 +186,181 @@ func TestActorCommandsDoNotWriteCapturedVariables(t *testing.T) {
 		af, err := parser.ParseFile(fset, f, nil, 0) // mode 0 keeps object resolution: scoping comes from ast.Ident.Obj
 		require.NoError(t, err)
 		ast.Inspect(af, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 || !isActorHelper(call.Fun) || isActorHelperDefinitionSite(f) {
-				return true
+			for _, name := range gateMatches(f, n) {
+				matched[name] = true
 			}
-			lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
-			if !ok {
-				offenders = append(offenders, fset.Position(call.Pos()).String()+" passes a non-literal command (gate cannot inspect it)")
-				return true
+			var found []string
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				found = commandOffenses(f, x)
+			case *ast.CompositeLit:
+				found = hookOffenses(x)
+			case *ast.AssignStmt:
+				found = hookReassignments(x)
 			}
-			for _, name := range outerWrites(lit) {
-				offenders = append(offenders, fset.Position(call.Pos()).String()+" writes "+name)
+			for _, offense := range found {
+				offenders = append(offenders, fset.Position(n.Pos()).String()+" "+offense)
 			}
 			return true
 		})
 	}
 	assert.Empty(t, offenders, "use sendSyncValue/sendCtxValue to return results from an actor command")
+	// A rename would leave the gate matching nothing, which also reports no offenders.
+	for _, name := range []string{"ask", "exec", "write", "MutatePR", "ReconcilePRMirror", "PRHooks", "LinkAdded", "ActiveChanged"} {
+		assert.True(t, matched[name], "the gate no longer matches %s anywhere: update it to the new name", name)
+	}
 }
 
-// isActorHelperDefinitionSite exempts actor.go, whose wrappers forward a
+// gateMatches names what the gate inspects at n: the helper a command is passed to, or a
+// PRHooks literal and the hooks it sets.
+func gateMatches(file string, n ast.Node) []string {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		if len(x.Args) > 0 && inspectsCommandOf(file, x.Fun) {
+			return []string{calleeName(x.Fun)}
+		}
+	case *ast.CompositeLit:
+		if !isPRHooksType(x.Type) || len(x.Elts) == 0 {
+			return nil
+		}
+		names := []string{"PRHooks"}
+		for _, elt := range x.Elts {
+			if kv, ok := elt.(*ast.KeyValueExpr); ok {
+				if key, ok := kv.Key.(*ast.Ident); ok {
+					names = append(names, key.Name)
+				}
+			}
+		}
+		return names
+	}
+	return nil
+}
+
+func calleeName(fun ast.Expr) string {
+	switch f := fun.(type) {
+	case *ast.IndexExpr:
+		return calleeName(f.X)
+	case *ast.IndexListExpr:
+		return calleeName(f.X)
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	case *ast.Ident:
+		return f.Name
+	}
+	return ""
+}
+
+func inspectsCommandOf(file string, fun ast.Expr) bool {
+	if isActorHelperDefinitionSite(file) {
+		return false
+	}
+	return isActorHelper(fun) || (strings.HasPrefix(file, "internal/record/") && isRecordHelper(fun))
+}
+
+// commandOffenses checks the command passed, last, to an actor helper.
+func commandOffenses(file string, call *ast.CallExpr) []string {
+	if len(call.Args) == 0 || !inspectsCommandOf(file, call.Fun) {
+		return nil
+	}
+	lit, ok := call.Args[len(call.Args)-1].(*ast.FuncLit)
+	if !ok {
+		return []string{"passes a non-literal command (gate cannot inspect it)"}
+	}
+	return capturedWrites(lit)
+}
+
+// hookOffenses checks the funcs of a record.PRHooks literal, which record calls from inside its
+// actor commands: each is a literal with no captured writes, or a declared function.
+func hookOffenses(lit *ast.CompositeLit) []string {
+	if !isPRHooksType(lit.Type) {
+		return nil
+	}
+	var found []string
+	for _, elt := range lit.Elts {
+		if kv, ok := elt.(*ast.KeyValueExpr); ok {
+			elt = kv.Value
+		}
+		switch v := elt.(type) {
+		case *ast.FuncLit:
+			found = append(found, capturedWrites(v)...)
+		case *ast.SelectorExpr: // a function of another package, not a method value on a local
+			if id, ok := v.X.(*ast.Ident); !ok || id.Obj != nil {
+				found = append(found, "sets a PR hook the gate cannot inspect")
+			}
+		default:
+			found = append(found, "sets a PR hook the gate cannot inspect")
+		}
+	}
+	return found
+}
+
+func isPRHooksType(expr ast.Expr) bool {
+	switch t := expr.(type) {
+	case *ast.SelectorExpr:
+		return t.Sel.Name == "PRHooks"
+	case *ast.Ident:
+		return t.Name == "PRHooks"
+	}
+	return false
+}
+
+// hookReassignments rejects setting a hook outside a literal, where hookOffenses cannot see it.
+func hookReassignments(assign *ast.AssignStmt) []string {
+	var found []string
+	for _, l := range assign.Lhs {
+		if sel, ok := l.(*ast.SelectorExpr); ok && (sel.Sel.Name == "LinkAdded" || sel.Sel.Name == "ActiveChanged") {
+			found = append(found, "assigns a PR hook outside a PRHooks literal")
+		}
+	}
+	return found
+}
+
+func capturedWrites(lit *ast.FuncLit) []string {
+	names := outerWrites(lit)
+	found := make([]string, 0, len(names))
+	for _, name := range names {
+		found = append(found, "writes "+name)
+	}
+	return found
+}
+
+// isActorHelperDefinitionSite exempts the two actor.go files, whose wrappers forward a
 // parameter closure rather than defining a command.
-func isActorHelperDefinitionSite(file string) bool { return file == "actor.go" }
+func isActorHelperDefinitionSite(file string) bool {
+	return file == "actor.go" || file == "internal/record/actor.go"
+}
+
+// isRecordHelper matches the command runners used inside internal/record itself: the transport
+// functions and ask, and the exec and write methods (outside it the transport functions are
+// selectors on the record package; see isActorHelper).
+func isRecordHelper(fun ast.Expr) bool {
+	switch f := fun.(type) {
+	case *ast.IndexExpr: // explicit instantiation: Call[T](...)
+		return isRecordHelper(f.X)
+	case *ast.IndexListExpr: // Call[T, U](...)
+		return isRecordHelper(f.X)
+	case *ast.SelectorExpr:
+		return f.Sel.Name == "exec" || f.Sel.Name == "write"
+	case *ast.Ident:
+		return f.Name == "ask" || isTransport(f.Name)
+	}
+	return false
+}
+
+func isTransport(name string) bool {
+	return name == "Call" || name == "Send" || name == "SendSync" || name == "Do" || name == "Post"
+}
 
 func isActorHelper(fun ast.Expr) bool {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
-		return f.Sel.Name == "sendSyncErr" || f.Sel.Name == "sendCtx"
+		if id, ok := f.X.(*ast.Ident); ok && id.Name == "record" {
+			return isTransport(f.Sel.Name) || f.Sel.Name == "MutatePR" || f.Sel.Name == "ReconcilePRMirror"
+		}
+		return f.Sel.Name == "sendSyncErr"
 	case *ast.IndexExpr: // explicit instantiation: sendSyncValue[T](...)
+		return isActorHelper(f.X)
+	case *ast.IndexListExpr: // explicit instantiation with several type arguments
 		return isActorHelper(f.X)
 	case *ast.Ident:
 		return f.Name == "sendSyncValue" || f.Name == "sendCtxValue"

@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/external"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // changedRepo is a repo with one committed 40-line file and one edited line.
@@ -78,23 +79,19 @@ func TestGetSessionDiff_ShouldServeTheCacheByDefaultAndRecomputeForCustomContext
 	assert.NoError(t, err, "the default path does not fail the call")
 }
 
-// Characterizes today's wiring, not the intent: the hub lists stored sessions
-// without their worktree rows, so a finished worktree session is diffed at its
-// Path. The worktree branch itself is covered in sessionstream.
-//
 // Not parallel: fanoutGitRepo sets git identity env.
-func TestGetSessionDiff_ShouldDiffThePathNotTheStoredWorktree_When_NoLiveInstance(t *testing.T) {
+func TestGetSessionDiff_ShouldDiffTheStoredWorktree_When_NoLiveInstance(t *testing.T) {
 	dir, base := changedRepo(t)
 	e := newCharEnv(t, true)
 	stored := instance.NewPausedTestInstance("stored-worktree")
-	stored.Path = t.TempDir() // not a repo, so only the worktree could produce a diff
+	stored.Path = t.TempDir() // not a repo, so only the worktree can produce a diff
 	stored.SetGitWorktree(git.NewGitWorktreeFromStorage(dir, dir, "stored-worktree", "main", base))
 	require.NoError(t, e.storage.AddInstance(stored))
 
 	got, err := e.diff("stored-worktree", 0)
 	require.NoError(t, err)
-	assert.Zero(t, got.Added)
-	assert.Empty(t, got.Content)
+	assert.EqualValues(t, 1, got.Added)
+	assert.NotEmpty(t, got.Content)
 }
 
 func TestGetDetectionEvents_ShouldReturnTheNewestUpToTheCappedLimit_When_ControllerHasEvents(t *testing.T) {
@@ -110,7 +107,7 @@ func TestGetDetectionEvents_ShouldReturnTheNewestUpToTheCappedLimit_When_Control
 	}
 	controller := claudectl.NewBareForTest(p.inst.Title, nil)
 	controller.SetDetectorsForTest(detector, nil)
-	statusMgr := instance.NewInstanceStatusManager()
+	statusMgr := statusmgr.NewInstanceStatusManager()
 	statusMgr.RegisterController(p.inst.Title, controller)
 	e.svc.SetStatusManager(statusMgr)
 

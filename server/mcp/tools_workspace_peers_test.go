@@ -10,6 +10,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
@@ -33,7 +34,7 @@ func TestListWorkspacePeersMCP_returnsOtherSessionsOnSameRepo(t *testing.T) {
 	require.NoError(t, storage.AddInstance(caller))
 	require.NoError(t, storage.AddInstance(peer))
 	require.NoError(t, storage.AddInstance(unrelated))
-	_, err := storage.SetSessionGoal(context.Background(), "peer-uuid", "fix the bug", instance.GoalStatusWorking, nil, "", "")
+	_, err := storage.SetSessionGoal(context.Background(), "peer-uuid", "fix the bug", sessiongoal.GoalStatusWorking, nil, "", "")
 	require.NoError(t, err)
 	require.NoError(t, workspacepeers.New(storage).SetSessionGoalWorkspaceKey(context.Background(), "peer-uuid", peer.WorkspaceKey()))
 

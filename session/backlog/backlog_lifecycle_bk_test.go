@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session"
@@ -30,6 +31,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/hostclaim"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/workflowengine"
@@ -525,9 +527,7 @@ func TestBacklogLifecycleListener_WireToInstance(t *testing.T) {
 	listener.SetEnabled(true)
 
 	// Create a minimal Instance with a known UUID (without starting tmux).
-	inst := &instance.Instance{
-		UUID: uuid.New().String(),
-	}
+	inst := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 
 	// Wire the listener to the instance.
 	listener.WireToInstance(inst)
@@ -589,7 +589,7 @@ func TestBacklogLifecycleListener_WireToInstance_EventStopped_TransitionsToRevie
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(true)
 
-	inst := &instance.Instance{UUID: uuid.New().String()}
+	inst := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	listener.WireToInstance(inst)
 
 	itemData := backlogdto.BacklogItemData{
@@ -816,7 +816,7 @@ func TestBacklogLifecycleListener_IgnoresEventsWhenDisabled(t *testing.T) {
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(false) // explicitly disabled
 
-	inst := &instance.Instance{UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{UUID: sessionUUID})
 	listener.WireToInstance(inst)
 
 	// Fire EventExited — the gate should stop processing immediately.
@@ -865,7 +865,7 @@ func TestBacklogLifecycleListener_ProcessesEventsWhenEnabled(t *testing.T) {
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(true)
 
-	inst := &instance.Instance{UUID: sessionUUID}
+	inst := instance.NewWithData(fields.Data{UUID: sessionUUID})
 	listener.WireToInstance(inst)
 
 	// Fire EventExited — the listener must process it and transition the item.
@@ -1129,7 +1129,7 @@ func newPRPendingTestItem(t *testing.T, storage *session.Storage, prNumber int) 
 		AcceptanceCriteria: `[]`,
 		Priority:           1,
 		Status:             string(domain.BacklogStatusPRPending),
-		RepoPath:           "/tmp/fake-repo",
+		RepoPath:           newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 
@@ -1159,7 +1159,7 @@ func parsePRStatusPayloadForTest(t *testing.T, raw []byte) *git.PRStatus {
 // factory lives on the listener instance, not a shared package var.
 func overridePRPendingChecker(t *testing.T, listener *BacklogLifecycleListener, checker *fakePRPendingChecker) {
 	t.Helper()
-	listener.SetPRPendingCheckerFactory(func(repoPath string) prPendingChecker { return checker })
+	listener.SetPRPendingCheckerFactory(func(repoPath, _ string) prPendingChecker { return checker })
 }
 
 // redirectInfoLog redirects log.InfoLog's output to a returned buffer for
@@ -2177,6 +2177,7 @@ func TestReconcilePRPending_ClosedPR_ClosesAsSupersededInsteadOfReopening_When_L
 	runGitTestCmd(t, dir, "add", "shipped.txt")
 	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
 	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Closed-PR superseded test item",
@@ -2240,6 +2241,7 @@ func TestReconcilePRPending_ClosesSupersededPR_When_LastCommitAlreadyOnMain(t *t
 	runGitTestCmd(t, dir, "add", "shipped.txt")
 	runGitTestCmd(t, dir, "commit", "-m", "the fix, already on main via a different PR")
 	shippedSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Superseded PR test item",
@@ -2310,6 +2312,7 @@ func TestReconcilePRPending_SpawnsFixSession_When_LastCommitNotOnMain(t *testing
 	runGitTestCmd(t, dir, "commit", "-m", "feature work, not yet on main")
 	featureSHA := strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
 	runGitTestCmd(t, dir, "checkout", "main")
+	addOrigin(t, dir, "owner/repo")
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:              "Genuinely broken PR test item",
@@ -2363,6 +2366,8 @@ type fakePRCreator struct {
 	createNumber        int
 	autoMergeErr        error
 	copilotReviewErr    error
+	commitCalled        bool
+	autoMergeCalled     bool
 	pushCalled          bool
 	createCalled        bool
 	copilotReviewCalled bool
@@ -2376,9 +2381,13 @@ type fakePRCreator struct {
 	// pre-flight path need to set this explicitly.
 	noCommitsAheadOfMain     bool
 	hasCommitsAheadOfMainErr error
+	commitErr                error
 }
 
-func (f *fakePRCreator) CommitChanges(commitMessage string) error { return nil }
+func (f *fakePRCreator) CommitChanges(commitMessage string) error {
+	f.commitCalled = true
+	return f.commitErr
+}
 
 func (f *fakePRCreator) PushBranch() error {
 	f.pushCalled = true
@@ -2392,6 +2401,7 @@ func (f *fakePRCreator) CreatePR(opts git.PRCreateOptions) (string, int, error) 
 }
 
 func (f *fakePRCreator) EnablePRAutoMerge(ctx context.Context, prNumber int) error {
+	f.autoMergeCalled = true
 	return f.autoMergeErr
 }
 
@@ -2443,7 +2453,7 @@ func newPushAndCreatePRTestFixture(t *testing.T, storage *session.Storage) (*bac
 		AcceptanceCriteria: `[]`,
 		Priority:           1,
 		Status:             string(domain.BacklogStatusReview),
-		RepoPath:           "/tmp/fake-repo",
+		RepoPath:           newRepoOf(t, "tstapler/stapler-squad"),
 	})
 	require.NoError(t, err)
 
@@ -2829,7 +2839,7 @@ func TestPushAndCreatePR_ReusesExistingPR_WhenAlreadySet(t *testing.T) {
 	defer cleanup()
 
 	item, is := newPushAndCreatePRTestFixture(t, storage)
-	existingURL := "https://github.com/TylerStaplerAtFanatics/stapler-squad/pull/999"
+	existingURL := "https://github.com/tstapler/stapler-squad/pull/999"
 	existingNum := 999
 	updated, err := storage.UpdateBacklogItem(context.Background(), item.ID, backlogdto.BacklogItemUpdate{
 		PrURL:    &existingURL,
@@ -3322,7 +3332,7 @@ func newHandleReviewSessionExitedFixture(t *testing.T, storage *session.Storage,
 		AcceptanceCriteria: `[]`,
 		Priority:           1,
 		Status:             string(domain.BacklogStatusReview),
-		RepoPath:           "/tmp/fake-repo",
+		RepoPath:           newRepoOf(t, "tstapler/stapler-squad"),
 	})
 	require.NoError(t, err)
 
@@ -4152,7 +4162,7 @@ func TestReviewGateSpawn_should_FireForReviewToPrPending_When_AutomatedReviewGat
 	})
 	require.NoError(t, err)
 
-	reviewInstance := &instance.Instance{UUID: uuid.New().String()}
+	reviewInstance := instance.NewWithData(fields.Data{UUID: uuid.New().String()})
 	spawner := &blktest.MockReviewGateSpawner{Instance: reviewInstance}
 	listener := NewBacklogLifecycleListenerWithSpawner(storage, spawner)
 	// Explicitly confirm the nil-workflowEngine default this test relies on —
@@ -4346,6 +4356,7 @@ func setupShipSnapshotTestRepo(t *testing.T) (repoPath, baseSHA, headSHA string)
 	runGitTestCmd(t, dir, "add", "feature.txt")
 	runGitTestCmd(t, dir, "commit", "-m", "feature commit")
 	headSHA = strings.TrimSpace(runGitTestCmd(t, dir, "rev-parse", "HEAD"))
+	addOrigin(t, dir, "TylerStaplerAtFanatics/stapler-squad")
 
 	return dir, baseSHA, headSHA
 }
@@ -4830,7 +4841,7 @@ func TestTransitionBouncingItemToDone_TriggersCleanup(t *testing.T) {
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with merged PR, cleanup wiring",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 173

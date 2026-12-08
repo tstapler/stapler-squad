@@ -12,12 +12,11 @@ import (
 	"sync"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"connectrpc.com/connect"
-	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
@@ -35,97 +34,13 @@ import (
 	gitutil "github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/pipelinemode"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
-
-// TestClassifyHeadlessCallError_should_BucketErrorsForLogGrepping covers
-// classifyHeadlessCallError's decision table — the 2026-07-24 stuck-triage
-// incident required manually reconstructing which failure mode occurred from
-// raw timing/text; this test guards that the bucketing logic keeps matching
-// its own doc comment.
-func TestClassifyHeadlessCallError_should_BucketErrorsForLogGrepping(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		err     error
-		elapsed time.Duration
-		want    string
-	}{
-		{"pool saturated (queue-wait cap, not the caller's own budget)", headless.ErrPoolSaturated, 5 * time.Minute, "pool_saturated"},
-		{"wrapped pool saturated", fmt.Errorf("headless pool: %w", headless.ErrPoolSaturated), 5 * time.Minute, "pool_saturated"},
-		{"pool saturated even with elapsed near budget must not fall into the timeout heuristic", headless.ErrPoolSaturated, backlogkernel.TriageCallBudget - time.Second, "pool_saturated"},
-		{"idle timeout (stream stalled)", headless.ErrIdleTimeout, 5 * time.Minute, "idle"},
-		{"wrapped idle timeout", fmt.Errorf("headless call ended: %w", headless.ErrIdleTimeout), 5 * time.Minute, "idle"},
-		{"idle timeout even with elapsed near budget must not fall into the timeout heuristic", headless.ErrIdleTimeout, backlogkernel.TriageCallBudget - time.Second, "idle"},
-		{"fan-out ceiling", &headless.FanoutCeilingError{Turns: 700, Subagents: 121, MaxTurns: 600, MaxSubagents: 120}, 40 * time.Minute, "fanout_ceiling"},
-		{"wrapped fan-out ceiling near budget must not fall into the timeout heuristic", fmt.Errorf("headless call ended: %w", &headless.FanoutCeilingError{}), backlogkernel.TriageCallBudget - time.Second, "fanout_ceiling"},
-		{"cost ceiling exceeded", fmt.Errorf("headless call ended: %w", &headless.CostCeilingError{SpendUSD: 30}), 5 * time.Minute, "cost_ceiling"},
-		{"cost ceiling even with elapsed near budget must not fall into the timeout heuristic", headless.ErrCostCeilingExceeded, backlogkernel.TriageCallBudget - time.Second, "cost_ceiling"},
-		{"ctx deadline exceeded", context.DeadlineExceeded, 5 * time.Minute, "timeout"},
-		{"wrapped ctx deadline exceeded", fmt.Errorf("headless call ended: %w", context.DeadlineExceeded), 5 * time.Minute, "timeout"},
-		{"elapsed within budget tail even without deadline error", errors.New("some other error"), 3*time.Hour - 4*time.Second, "timeout"},
-		{"ctx canceled (shutdown)", context.Canceled, time.Minute, "shutdown"},
-		{"claude binary not found", headless.ErrClaudeNotFound, time.Second, "claude_not_found"},
-		{"subprocess start error", headless.ErrSubprocessStart, time.Minute, "subprocess_start_error"},
-		{"wrapped subprocess start error", fmt.Errorf("headless runner start: %w: %w", headless.ErrSubprocessStart, errors.New("fork/exec claude: resource temporarily unavailable")), time.Minute, "subprocess_start_error"},
-		{"unrelated error, short elapsed", errors.New("boom"), time.Minute, "other"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.want, classifyHeadlessCallError(tc.err, tc.elapsed, backlogkernel.TriageCallBudget))
-		})
-	}
-}
-
-// TestApplyTriageResultToUpdate_should_OnlySetValidPriorityAndCategory covers the
-// decision table for what triage's assessed priority/item_category actually get
-// applied vs. left alone: out-of-range priority, invalid/empty category, and the
-// happy path all need to behave correctly for auto-spawn's priority ordering to be
-// trustworthy (a clobbered or garbage value would be worse than never assigning one).
-func TestApplyTriageResultToUpdate_should_OnlySetValidPriorityAndCategory(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name         string
-		priority     int
-		itemCategory string
-		wantPriority *int
-		wantCategory *string
-	}{
-		{"valid priority and category", 1, "bugfix", intPtr(1), svctest.StrPtr("bugfix")},
-		{"zero priority (omitted) leaves it unset", 0, "feature", nil, svctest.StrPtr("feature")},
-		{"negative priority rejected", -1, "", nil, nil},
-		{"priority above range rejected", 6, "", nil, nil},
-		{"empty category leaves it unset", 3, "", intPtr(3), nil},
-		{"invalid category rejected", 2, "not-a-real-category", intPtr(2), nil},
-		{"all valid categories accepted", 3, "chore", intPtr(3), svctest.StrPtr("chore")},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			result := &pipeline.HeadlessTriageResult{Priority: tc.priority, ItemCategory: tc.itemCategory}
-			update := &backlogdto.BacklogItemUpdate{}
-			applyTriageResultToUpdate(result, update)
-			if tc.wantPriority == nil {
-				assert.Nil(t, update.Priority)
-			} else {
-				require.NotNil(t, update.Priority)
-				assert.Equal(t, *tc.wantPriority, *update.Priority)
-			}
-			if tc.wantCategory == nil {
-				assert.Nil(t, update.Category)
-			} else {
-				require.NotNil(t, update.Category)
-				assert.Equal(t, *tc.wantCategory, *update.Category)
-			}
-		})
-	}
-}
-
-func intPtr(v int) *int { return &v }
 
 // TestSanitizeTriageTitle_should_NeverProducePathEscapingValue_When_TitleContainsTraversalSequences
 // guards the path-traversal fix: result.Title is unmarshaled straight from the
@@ -163,7 +78,7 @@ func TestSanitizeTriageTitle_should_NeverProducePathEscapingValue_When_TitleCont
 
 	for _, title := range titles {
 		t.Run(title, func(t *testing.T) {
-			sanitized := sanitizeTriageTitle(title, itemID)
+			sanitized := backlogkernel.SanitizeTriageTitle(title, itemID)
 
 			require.NotEmpty(t, sanitized, "sanitizeTriageTitle must never return an empty string")
 			assert.NotContains(t, sanitized, "..", "sanitized title must never contain a traversal segment")
@@ -202,7 +117,7 @@ func TestSanitizeTriageTitle_should_FallBackToItemIDSlug_When_TitleSanitizesToEm
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sanitizeTriageTitle(tc.title, itemID)
+			got := backlogkernel.SanitizeTriageTitle(tc.title, itemID)
 			assert.Equal(t, "item-"+itemID[:8], got)
 		})
 	}
@@ -216,8 +131,8 @@ func TestSanitizeTriageTitle_should_FallBackToItemIDSlug_When_TitleSanitizesToEm
 // opaque itemID fallback.
 func TestSanitizeTriageTitle_should_PreserveReadableSlug_When_TitleIsBenign(t *testing.T) {
 	const itemID = "abcdef12-3456-7890-abcd-ef1234567890"
-	assert.Equal(t, "add-user-authentication", sanitizeTriageTitle("Add User Authentication", itemID))
-	assert.Equal(t, "fix-null-pointer-in-parser", sanitizeTriageTitle("Fix null pointer in parser!", itemID))
+	assert.Equal(t, "add-user-authentication", backlogkernel.SanitizeTriageTitle("Add User Authentication", itemID))
+	assert.Equal(t, "fix-null-pointer-in-parser", backlogkernel.SanitizeTriageTitle("Fix null pointer in parser!", itemID))
 }
 
 // TestTriageResultTitle_should_MatchSanitizedTitle_When_PersistedAndReReadForBranchSlug
@@ -250,7 +165,7 @@ func TestTriageResultTitle_should_MatchSanitizedTitle_When_PersistedAndReReadFor
 
 	for _, rawTitle := range adversarialTitles {
 		t.Run(rawTitle, func(t *testing.T) {
-			sanitizedTitle := sanitizeTriageTitle(rawTitle, itemID)
+			sanitizedTitle := backlogkernel.SanitizeTriageTitle(rawTitle, itemID)
 
 			// Mirrors TriggerTriage: result starts with the raw LLM-controlled
 			// title, then gets overwritten with the sanitized value before
@@ -318,7 +233,7 @@ func TestResolveSessionPath_should_FallBackToDirectory_When_RepoIsNotGitManaged(
 
 	require.NoError(t, err)
 	assert.False(t, useWorktree)
-	resolved, resolveErr := instance.ResolveSessionPath(repoPath)
+	resolved, resolveErr := repopath.ResolveSessionPath(repoPath)
 	require.NoError(t, resolveErr)
 	assert.Equal(t, resolved, path)
 }
@@ -1584,7 +1499,7 @@ func TestAutoReopenAfterFailedReview_MapMissButTmuxAlive_ReusesInsteadOfRespawni
 	svc.SetSessionStopper(sessSvc)
 
 	const workUUID = "map-miss-alive-work-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title:            title,
 		UUID:             workUUID,
 		Path:             t.TempDir(),
@@ -1594,7 +1509,7 @@ func TestAutoReopenAfterFailedReview_MapMissButTmuxAlive_ReusesInsteadOfRespawni
 		Program:          "claude",
 		CreatedAt:        time.Now(),
 		UpdatedAt:        time.Now(),
-	}))
+	})))
 
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:  "Item whose work session is alive in tmux but missing from the live poller map",
@@ -3988,7 +3903,7 @@ func TestSpawnAndAttachSessionFromItem_should_ProduceIdenticalCommandFiles_When_
 	// Caller 2: AttachSessionToItem writes into a second, independent directory.
 	attachPath := t.TempDir()
 	const attachUUID = "attach-parity-uuid"
-	require.NoError(t, storage.AddInstance(&instance.Instance{
+	require.NoError(t, storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: "attach-target",
 		UUID:  attachUUID,
 		Path:  attachPath,
@@ -4000,7 +3915,7 @@ func TestSpawnAndAttachSessionFromItem_should_ProduceIdenticalCommandFiles_When_
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}))
+	})))
 	_, err = svc.AttachSessionToItem(ctx, connect.NewRequest(&sessionv1.AttachSessionToItemRequest{
 		ItemId:      itemID,
 		SessionUuid: attachUUID,
@@ -4273,7 +4188,7 @@ func (f *fakeTriageLivenessEngine) LivenessFor(_ domain.BacklogStatus, _ backlog
 
 // TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngineIsNil
 // is Story 1.4.2's fallback path: with no LivenessEngine wired (the zero value of
-// BacklogService.livenessEngine, matching every pre-Epic-1.4 construction), the
+// BacklogService.LivenessEngine(), matching every pre-Epic-1.4 construction), the
 // headless call's context.WithTimeout must use the flat TriageCallBudget constant,
 // byte-for-byte unchanged from before. Asserted against the TriageCallBudget
 // constant itself (not a hardcoded literal) so this can't drift out of sync the
@@ -4284,7 +4199,7 @@ func TestTriggerTriage_should_UseFlatTriageCallBudgetConstant_When_LivenessEngin
 	pool := &fakeHeadlessPool{response: validTriageJSON()}
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	svc.SetHeadlessPool(pool)
-	// svc.livenessEngine intentionally left nil.
+	// SetLivenessEngine intentionally not called.
 
 	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
 		Title:    "nil-liveness-engine triage item",
@@ -4320,11 +4235,11 @@ func TestTriggerTriage_should_UseResolvedFortyFiveMinuteTimeout_When_SddModeOver
 	pool := &fakeHeadlessPool{response: validTriageJSON()}
 	svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
 	svc.SetHeadlessPool(pool)
-	svc.livenessEngine = &fakeTriageLivenessEngine{def: liveness.LivenessDefinition{
+	svc.SetLivenessEngine(&fakeTriageLivenessEngine{def: liveness.LivenessDefinition{
 		Kind:             liveness.LivenessKindDurationBudget,
 		ExpectedDuration: 45 * time.Minute,
 		StalenessMargin:  10 * time.Minute,
-	}}
+	}})
 
 	item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
 		Title:        "sdd-mode override triage item",
@@ -6102,7 +6017,7 @@ func TestShouldAttributeTombstoneToShutdown_should_MatchOnlyPreBootNonStaleNotLi
 // tombstoneOrphanWorkSessions used to free an item for respawn the instant a
 // work session's tmux liveness check failed, even immediately after this
 // process's own restart — before session-retry-backoff's in-place restart
-// (session/retry_state.go's restartGraceWindow) had a chance to reattach the
+// (session/retrypolicy's restartGraceWindow) had a chance to reattach the
 // original session. That produced a second, duplicate work session for an
 // item whose original session (and PR) may already have completed. Table-driven
 // against the extracted pure decision function, same rationale as
@@ -6302,7 +6217,7 @@ func TestSteerActiveSessionForPRFix_should_LogErrorAndSkipTmuxWrite_When_ActiveS
 		Role:        instance.SessionRoleJulesWork,
 	}
 
-	svc.steerActiveSessionForPRFix(t.Context(), item.ID, item.Title, domain.BacklogStatusPRPending, active, "some fix context")
+	svc.SteerActiveSessionForPRFix(t.Context(), item.ID, item.Title, domain.BacklogStatusPRPending, active, "some fix context")
 
 	assert.Empty(t, steerer.calls(), "a jules_work session must never receive a tmux write, even though SessionProgram/IsReadyForSteer would otherwise report it ready")
 }
@@ -6608,97 +6523,4 @@ func TestTriggerTriage_should_PersistErrorDetail_When_HeadlessCallFailsWithUncla
 
 	assert.Equal(t, "other", is.EndReason)
 	assert.Contains(t, is.ErrorDetail, "dial tcp: connection refused")
-}
-
-func TestTruncateErrorDetail_should_RedactAndNormalize_When_ErrorHasSecretsOrWhitespace(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name string
-		in   string
-		want string
-	}{
-		{"sk- key", "dial failed sk-abcdef123456 end", "dial failed [REDACTED] end"},
-		{"bearer", "auth Bearer abcdefgh12 failed", "auth [REDACTED] failed"},
-		{"token=", "x token=abc123 y", "x [REDACTED] y"},
-		{"case-insensitive PASSWORD=", "x PASSWORD=hunter2", "x [REDACTED]"},
-		{"api_key=", "x api_key=hunter2", "x [REDACTED]"},
-		{"URL userinfo keeps scheme and host", "GET https://user:pa55@example.com/repo.git failed", "GET https://[REDACTED]@example.com/repo.git failed"},
-		{"ghp_ token", "push ghp_" + strings.Repeat("a1", 12) + " denied", "push [REDACTED] denied"},
-		{"github_pat_ token", "x github_pat_" + strings.Repeat("A1", 15), "x [REDACTED]"},
-		{"slack token", "x xoxb-1234567890-abcdef", "x [REDACTED]"},
-		{"AWS access key", "x AKIAIOSFODNN7EXAMPLE y", "x [REDACTED] y"},
-		{"JWT", "x eyJhbGciOiJI.eyJzdWIiOiIx.sig_-abc y", "x [REDACTED] y"},
-		{"Authorization Basic", "Authorization: Basic dXNlcjpwYXNz", "[REDACTED]"},
-		{"colon form", "token: s3cr3tvalue now", "[REDACTED] now"},
-		{"JSON form", `body {"token":"s3cr3t","ok":1}`, `body {"[REDACTED]","ok":1}`},
-		{"--flag with space", "run --api-key s3cr3t --verbose", "run [REDACTED] --verbose"},
-		{"no false positive in ordinary words", "task-management-x", "task-management-x"},
-		{"no false positive on bare word token", "token expired for user", "token expired for user"},
-		{"whitespace collapsed", "a\n  b\tc", "a b c"},
-		{"short passthrough", "short", "short"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, truncateErrorDetail(errors.New(tt.in), maxErrorDetailRunes))
-		})
-	}
-
-	t.Run("secret straddling the cut is redacted before truncation", func(t *testing.T) {
-		t.Parallel()
-		in := strings.Repeat("a", maxErrorDetailRunes-5) + " sk-abcdef123456789"
-		got := truncateErrorDetail(errors.New(in), maxErrorDetailRunes)
-		assert.NotContains(t, got, "sk-")
-		assert.Equal(t, maxErrorDetailRunes, utf8.RuneCountInString(got))
-	})
-}
-
-func TestTruncateErrorDetail_should_CutOnRuneBoundary_When_ErrorExceedsLimit(t *testing.T) {
-	t.Parallel()
-	got := truncateErrorDetail(errors.New(strings.Repeat("é", 600)), maxErrorDetailRunes)
-	assert.Equal(t, maxErrorDetailRunes, utf8.RuneCountInString(got))
-	assert.True(t, utf8.ValidString(got))
-}
-
-func TestTruncateErrorDetail_should_ReturnEmpty_When_ErrorIsNil(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "", truncateErrorDetail(nil, maxErrorDetailRunes))
-}
-
-func TestEndItemSessionForCallError_should_RecordDetailOnlyForOtherBucket(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name       string
-		callErr    error
-		wantReason string
-		wantDetail string
-	}{
-		{"unclassified error records detail", errors.New("dial tcp: connection refused"), backlog.TriageEndReasonOther, "dial tcp: connection refused"},
-		{"classified pool saturation leaves detail empty", headless.ErrPoolSaturated, "pool_saturated", ""},
-		{"classified idle timeout leaves detail empty", headless.ErrIdleTimeout, "idle", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			storage := svctest.CreateTestStorage(t)
-			svc := NewBacklogService(storage, nil, nil, nil, nil, nil)
-			item, err := storage.CreateBacklogItem(t.Context(), backlogdto.BacklogItemData{
-				Title: "end-session item", Status: string(domain.BacklogStatusIdea), Priority: 3, RepoPath: t.TempDir(),
-			})
-			require.NoError(t, err)
-			is, err := storage.CreateItemSession(t.Context(), backlogdto.ItemSessionData{
-				ItemID: item.ID, SessionUUID: "headless-triage-" + uuid.New().String(), SessionRole: instance.SessionRoleTriage,
-			})
-			require.NoError(t, err)
-
-			errType := classifyHeadlessCallError(tt.callErr, time.Minute, backlogkernel.TriageCallBudget)
-			svc.endItemSessionForCallError(t.Context(), is.ID, errType, tt.callErr)
-
-			sessions, err := storage.ListItemSessions(t.Context(), item.ID)
-			require.NoError(t, err)
-			require.Len(t, sessions, 1)
-			assert.Equal(t, tt.wantReason, sessions[0].EndReason)
-			assert.Equal(t, tt.wantDetail, sessions[0].ErrorDetail)
-		})
-	}
 }

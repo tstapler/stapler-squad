@@ -5,15 +5,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
 )
 
 // TestInstance_SetHistoryInfo_FiresCallback_When_UUIDChanges guards the fix
 // making SetHistoryInfo (the HistoryLinker's setter) fire the same
-// claudeSessionIDSavedCallback SetClaudeConversationUUID uses. Without it, a
+// saved callback SetClaudeConversationUUID uses. Without it, a
 // HistoryLinker-detected conversation UUID only reached durable storage on
 // the next incidental full SaveInstances sweep — a tmux pane killed before
 // that sweep ran would resume with no conversation UUID to pass to --resume.
@@ -80,7 +82,7 @@ func TestRecoverFromStaleResume_should_NotRestart_When_InstanceArchived(t *testi
 		t.Parallel()
 		archivedAt := time.Now()
 		mock := &procbackendtest.MockTmuxManager{}
-		inst := &instance.Instance{Title: "archived-stale-resume", Status: domain.Stopped, ArchivedAt: &archivedAt}
+		inst := instance.NewWithData(fields.Data{Title: "archived-stale-resume", Status: domain.Stopped, ArchivedAt: &archivedAt})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
 		inst.RecoverFromStaleResumeForTest()
@@ -92,7 +94,7 @@ func TestRecoverFromStaleResume_should_NotRestart_When_InstanceArchived(t *testi
 	t.Run("not_archived_is_restarted_control", func(t *testing.T) {
 		t.Parallel()
 		mock := &procbackendtest.MockTmuxManager{}
-		inst := &instance.Instance{Title: "live-stale-resume", Status: domain.Stopped}
+		inst := instance.NewWithData(fields.Data{Title: "live-stale-resume", Status: domain.Stopped})
 		inst.SetProcessManagerForTest(procbackend.NewTmuxBackend(mock))
 
 		inst.RecoverFromStaleResumeForTest()
@@ -103,8 +105,8 @@ func TestRecoverFromStaleResume_should_NotRestart_When_InstanceArchived(t *testi
 
 // makeTestInstance creates a minimal Instance for testing (no tmux, not started).
 func makeTestInstance(title string) *instance.Instance {
-	return &instance.Instance{
+	return instance.NewWithData(fields.Data{
 		Title:  title,
 		Status: domain.Active,
-	}
+	})
 }

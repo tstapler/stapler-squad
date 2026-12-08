@@ -16,10 +16,13 @@ import (
 	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/session/queue"
 
-	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"google.golang.org/protobuf/types/known/timestamppb"
+
+	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // OneShotPRCreator runs a one-shot LLM prompt against a session's worktree,
@@ -83,7 +86,7 @@ type ReactiveQueueManager struct {
 	queue         *queue.ReviewQueue
 	poller        *session.ReviewQueuePoller
 	eventBus      *events.EventBus
-	statusManager *instance.InstanceStatusManager
+	statusManager *statusmgr.InstanceStatusManager
 	storage       *session.Storage // For persisting timestamps
 
 	// oneShotRunner is set via SetOneShotRunner and drives the opt-in AutoCreatePR
@@ -166,7 +169,7 @@ func NewReactiveQueueManager(
 	queue *queue.ReviewQueue,
 	poller *session.ReviewQueuePoller,
 	eventBus *events.EventBus,
-	statusManager *instance.InstanceStatusManager,
+	statusManager *statusmgr.InstanceStatusManager,
 	storage *session.Storage,
 ) *ReactiveQueueManager {
 	// Buffered so senders never block even if the poll loop is momentarily busy.
@@ -625,7 +628,7 @@ func autoCreateBlockedByExistingPR(inst *instance.Instance) bool {
 		log.Warn("auto-create-PR: branch unknown and session holds PRs, skipping", "session", inst.Title)
 		return true
 	}
-	_, _, hasPR := instance.ExistingPRForCreate(snap, branch)
+	_, _, hasPR := prset.ExistingPRForCreate(snap, branch)
 	return hasPR
 }
 
@@ -655,6 +658,21 @@ func (rqm *ReactiveQueueManager) OnItemRemoved(sessionID string, info queue.Remo
 		},
 	}
 	rqm.publishToClients(event)
+}
+
+// OnItemUpdated pushes a queued item whose reason or pending approval changed, so browsers
+// do not keep stale Approve/Deny buttons until their fallback poll.
+func (rqm *ReactiveQueueManager) OnItemUpdated(item *queue.ReviewItem) {
+	rqm.publishToClients(&sessionv1.ReviewQueueEvent{
+		Timestamp: timestamppb.Now(),
+		Event: &sessionv1.ReviewQueueEvent_ItemUpdated{
+			ItemUpdated: &sessionv1.ReviewQueueItemUpdatedEvent{
+				SessionId:     item.SessionID,
+				Item:          rqm.reviewItemToProto(item),
+				UpdatedFields: []string{"reason", "metadata"},
+			},
+		},
+	})
 }
 
 // OnQueueUpdated is called when the queue is updated.
@@ -766,16 +784,34 @@ func (rqm *ReactiveQueueManager) publishToClients(event *sessionv1.ReviewQueueEv
 	defer rqm.streamClientsMu.RUnlock()
 
 	for _, client := range rqm.streamClients {
-		if rqm.eventMatchesFilters(event, client.filters) {
-			select {
-			case client.eventCh <- event:
-				// Event sent successfully
-			case <-client.ctx.Done():
-				// Client disconnected
-			default:
-				// Channel full, drop event
+		out := event
+		if !rqm.eventMatchesFilters(out, client.filters) {
+			// An update the filters reject means the item left the client's view.
+			if out = removalOf(event.GetItemUpdated()); out == nil || !rqm.eventMatchesFilters(out, client.filters) {
+				continue
 			}
 		}
+		select {
+		case client.eventCh <- out:
+			// Event sent successfully
+		case <-client.ctx.Done():
+			// Client disconnected
+		default:
+			// Channel full, drop event
+		}
+	}
+}
+
+// removalOf returns the removal event for an updated item, or nil for no update.
+func removalOf(updated *sessionv1.ReviewQueueItemUpdatedEvent) *sessionv1.ReviewQueueEvent {
+	if updated == nil {
+		return nil
+	}
+	return &sessionv1.ReviewQueueEvent{
+		Timestamp: timestamppb.Now(),
+		Event: &sessionv1.ReviewQueueEvent_ItemRemoved{
+			ItemRemoved: &sessionv1.ReviewQueueItemRemovedEvent{SessionId: updated.SessionId, Reason: "filtered_out"},
+		},
 	}
 }
 
@@ -824,6 +860,11 @@ func (rqm *ReactiveQueueManager) eventMatchesFilters(event *sessionv1.ReviewQueu
 		if !found {
 			return false
 		}
+	}
+
+	// A removal carries no priority or reason; dropping it would leave the client's item stale.
+	if _, removed := event.Event.(*sessionv1.ReviewQueueEvent_ItemRemoved); removed {
+		return true
 	}
 
 	// Check priority filter

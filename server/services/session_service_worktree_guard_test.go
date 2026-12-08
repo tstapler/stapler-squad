@@ -9,11 +9,13 @@ import (
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // mustMkdirSiblingCwd creates dir on disk before it's used as a live probe
@@ -37,14 +39,14 @@ func mustMkdirSiblingCwd(t *testing.T, dir string) string {
 // GitWorktreeManager is a value-typed field, not an interface, so its zero
 // value is usable, and SetGitWorktree only touches that field.
 func newWorktreeGuardTarget(title, uuid, worktreePath string) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:       title,
 		UUID:        uuid,
 		Path:        worktreePath,
 		Status:      domain.Active,
 		Program:     "claude",
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 	inst.SetGitWorktree(git.NewGitWorktreeFromStorage(worktreePath, worktreePath, title, "guard-branch", "0000000000000000000000000000000000000000"))
 	return inst
 }

@@ -7,7 +7,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // fakePauseResumeProcessManager is a minimal ProcessManager test double for
@@ -15,7 +18,7 @@ import (
 // tmux. Embeds a nil ProcessManager so unused methods panic loudly if a code
 // path we didn't anticipate starts calling them.
 type fakePauseResumeProcessManager struct {
-	ProcessManager
+	proccontract.ProcessManager
 	alive     bool
 	startErr  error
 	startCall int
@@ -55,7 +58,7 @@ func (f *fakePauseResumeProcessManager) SendKeys(string) (int, error) {
 
 func (f *fakePauseResumeProcessManager) IsAlive() bool { return f.alive }
 
-func (f *fakePauseResumeProcessManager) WireLaunch(LaunchSpec) {}
+func (f *fakePauseResumeProcessManager) WireLaunch(proccontract.LaunchSpec) {}
 
 func (f *fakePauseResumeProcessManager) Start(dir string) error {
 	f.startCall++
@@ -68,11 +71,11 @@ func (f *fakePauseResumeProcessManager) Start(dir string) error {
 // yet) performs a state-only transition instead of erroring.
 func TestPause_should_NoOpSucceed_When_ActiveInstanceNeverStarted(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "never-started",
 		Status:      domain.Active,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 
 	err := inst.Pause()
 
@@ -87,12 +90,12 @@ func TestPause_should_NoOpSucceed_When_ActiveInstanceNeverStarted(t *testing.T) 
 // UpdateSession).
 func TestPause_should_ReturnErrPauseNotPermitted_When_PermissionDenied(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "no-pause-perm",
 		Status:      domain.Active,
 		Permissions: domain.GetExternalPermissions(false),
-	}
-	inst.started.Store(true)
+	})
+	inst.started().Store(true)
 
 	err := inst.Pause()
 
@@ -103,11 +106,11 @@ func TestPause_should_ReturnErrPauseNotPermitted_When_PermissionDenied(t *testin
 // already-Paused no-op guard still runs before the not-started branch.
 func TestPause_should_ReturnAlreadyPausedError_When_AlreadyPaused(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "already-paused",
 		Status:      domain.Paused,
 		Permissions: domain.GetManagedPermissions(),
-	}
+	})
 
 	err := inst.Pause()
 
@@ -123,11 +126,11 @@ func TestPause_should_ReturnInvalidTransition_When_NeverStartedFromNonPauseableS
 	for _, status := range []domain.Status{domain.Creating, domain.Stopped, domain.Hibernated} {
 		t.Run(status.String(), func(t *testing.T) {
 			t.Parallel()
-			inst := &Instance{
+			inst := NewWithData(fields.Data{
 				Title:       "never-started-" + status.String(),
 				Status:      status,
 				Permissions: domain.GetManagedPermissions(),
-			}
+			})
 
 			err := inst.Pause()
 
@@ -145,12 +148,12 @@ func TestPause_should_ReturnInvalidTransition_When_NeverStartedFromNonPauseableS
 // state where Start() was never actually called).
 func TestResume_should_PerformRealResumeAndMarkStarted_When_PausedInstanceNeverStarted(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "never-started-paused",
 		Status:      domain.Paused,
 		Permissions: domain.GetManagedPermissions(),
 		Path:        t.TempDir(),
-	}
+	})
 	fakePM := newFakePauseResumeProcessManager(t)
 	inst.processManager = fakePM
 
@@ -168,12 +171,12 @@ func TestResume_should_PerformRealResumeAndMarkStarted_When_PausedInstanceNeverS
 // and Start() alone never attaches the write PTY.
 func TestResume_should_AttachPTY_When_TmuxWasKilledOnPause(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "resume-pty",
 		Status:      domain.Paused,
 		Permissions: domain.GetManagedPermissions(),
 		Path:        t.TempDir(),
-	}
+	})
 	fakePM := newFakePauseResumeProcessManager(t)
 	inst.processManager = fakePM
 
@@ -186,11 +189,11 @@ func TestResume_should_AttachPTY_When_TmuxWasKilledOnPause(t *testing.T) {
 // the pause-side permission gate for the MCP-tool bypass.
 func TestResume_should_ReturnErrResumeNotPermitted_When_PermissionDenied(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "no-resume-perm",
 		Status:      domain.Paused,
 		Permissions: domain.GetExternalPermissions(false),
-	}
+	})
 
 	err := inst.Resume()
 
@@ -203,13 +206,13 @@ func TestResume_should_ReturnErrResumeNotPermitted_When_PermissionDenied(t *test
 // logged, not fatal).
 func TestResume_should_NotFailFatally_When_ClaudeSessionReattachmentFails(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:       "never-started-paused-claude",
 		Status:      domain.Paused,
 		Permissions: domain.GetManagedPermissions(),
 		Path:        t.TempDir(),
-	}
-	inst.claudeSession = &domain.ClaudeSessionData{
+	})
+	*inst.claudeSessionRef() = &domain.ClaudeSessionData{
 		ConversationUUID: "does-not-exist",
 		Settings:         domain.ClaudeSettings{AutoReattach: true},
 	}

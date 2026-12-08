@@ -3092,7 +3092,7 @@ func TestReconcileBouncingItems_should_transitionToDone_When_LinkedPRAlreadyMerg
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with merged PR",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 172
@@ -3147,7 +3147,7 @@ func TestReconcileBouncingItems_should_ResolveBounceCapExhausted_When_BouncingRe
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item, capped, with merged PR",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 173
@@ -3214,7 +3214,7 @@ func TestReconcileBouncingItems_should_recordPassVerdictAndUseLegalEdges_When_Li
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with merged PR, verdict gate check",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 174
@@ -3290,7 +3290,7 @@ func TestReconcileBouncingItems_should_notifyTransitionFailed_When_DoneTransitio
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with merged PR, concurrent status race",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 173
@@ -3351,7 +3351,7 @@ func TestReconcileBouncingItems_should_stillFlag_When_LinkedPRNotYetMerged(t *te
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
 		Title:    "Bouncing item with open PR",
 		Status:   string(domain.BacklogStatusInProgress),
-		RepoPath: "/tmp/fake-repo",
+		RepoPath: newRepoOf(t, "TylerStaplerAtFanatics/stapler-squad"),
 	})
 	require.NoError(t, err)
 	prNumber := 173
@@ -4395,7 +4395,7 @@ func TestSelfHealStuck_should_ResolveAutonomousStuck_When_ItemLeavesInProgressOr
 
 // TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview is
 // the backstop test for StuckReasonVerdictUndelivered's single-status {review}
-// anchor: resolveVerdictUndeliveredLogged (server/services/backlog_service_verdict_steer.go)
+// anchor: resolveVerdictUndeliveredLogged (server/services/backlogsvc/steer/verdict_steer.go)
 // is the point-of-success resolve, but any other way the item leaves review
 // (ships, is manually moved, etc.) must also clear the row via this sweep.
 func TestSelfHealStuck_should_ResolveVerdictUndelivered_When_ItemLeavesReview(t *testing.T) {

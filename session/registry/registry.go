@@ -9,6 +9,8 @@ import (
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 // ReleaseFunc is the refcount-gated teardown closure returned by Acquire and Register.
@@ -36,9 +38,9 @@ type Store interface {
 	FindInstanceDataByID(id string) (*domain.InstanceData, error)
 	ListInstanceIDs() ([]string, error)
 	HydrateSessionPRs(ctx context.Context, rows []domain.InstanceData)
-	ShellRepository() instance.ShellRepository
+	ShellRepository() shells.ShellRepository
 	InitialPromptRepository() instance.InitialPromptRepository
-	instance.PrSetPersister
+	prset.PrSetPersister
 }
 
 type registryEntry struct {
@@ -337,8 +339,8 @@ func newLiveInstance(data domain.InstanceData, storage Store) (*instance.LiveIns
 		return nil, err
 	}
 	// Inject shell repository so shell operations can persist to the DB.
-	inst.SetShellRepository(storage.ShellRepository())
+	inst.Shells().SetShellRepository(storage.ShellRepository())
 	inst.SetInitialPromptRepository(storage.InitialPromptRepository())
-	inst.SetPRPersister(storage)
+	inst.PRTracker().SetPersister(storage)
 	return instance.NewLiveInstance(inst), nil
 }

@@ -10,6 +10,7 @@ func dashboardBundle(ref time.Time) Bundle {
 			ID: id, Title: title, Path: "/demo/" + repo, Branch: branch, Status: status,
 			Program: program, Category: cat, Tags: tags,
 			CreatedAt: ago(ref, created), UpdatedAt: ago(ref, updated), Added: add, Removed: rm,
+			ConversationID: conversationFor(title),
 		}
 	}
 	return Bundle{Sessions: []SessionRecord{

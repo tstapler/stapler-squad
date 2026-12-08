@@ -20,6 +20,10 @@ var ErrInstanceDataNotFound = errors.New("instance data not found")
 // the cross_host_claim_dedup feature flag is off.
 var ErrCrossHostClaimDedupDisabled = errors.New("cross_host_claim_dedup is disabled")
 
+// ErrCannotPinArchivedSession is returned by SetPinned(true) on an archived
+// session. Enforced inside the actor lock so no caller can bypass it.
+var ErrCannotPinArchivedSession = errors.New("cannot pin an archived session")
+
 // ErrConflict is returned when an operation would violate a uniqueness constraint.
 var ErrConflict = errors.New("conflict")
 

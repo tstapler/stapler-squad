@@ -5,7 +5,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"go/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/domain"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 )
 
 // recordingIOPM records which pane calls got past a status gate.
@@ -28,6 +30,10 @@ func (p recordingIOPM) HasUpdated() (bool, bool, string) {
 }
 func (p recordingIOPM) CapturePaneContent() (string, error) {
 	p.calls["CapturePaneContent"]++
+	return "", nil
+}
+func (p recordingIOPM) CapturePaneContentRaw() (string, error) {
+	p.calls["CapturePaneContentRaw"]++
 	return "", nil
 }
 func (p recordingIOPM) SetDetachedSize(int, int, string) error {
@@ -52,15 +58,15 @@ func TestInstanceIOGates_should_FollowStatus_When_OlderSnapshotStoredLast(t *tes
 		"SendKeys":  {"SendKeys", func(i *Instance) error { return i.SendKeys("x") }},
 		"SendKeysN": {"SendKeys", func(i *Instance) error { _, err := i.SendKeysN("x"); return err }},
 		"SendInputViaControlMode": {"SendInputViaControlMode", func(i *Instance) error {
-			return i.SendInputViaControlMode(context.Background(), []byte("x"))
+			return i.Terminal().SendInputViaControlMode(context.Background(), []byte("x"))
 		}},
 		"CapturePaneContent": {"CapturePaneContent", func(i *Instance) error { _, err := i.CapturePaneContent(); return err }},
 		"CapturePaneContentPriority": {"CapturePaneContent", func(i *Instance) error {
-			_, err := i.CapturePaneContentPriority()
+			_, err := i.Terminal().CapturePaneContentPriority()
 			return err
 		}},
-		"SetWindowSize":  {"SetWindowSize", func(i *Instance) error { return i.SetWindowSize(80, 24) }},
-		"SetPreviewSize": {"SetDetachedSize", func(i *Instance) error { return i.SetPreviewSize(80, 24) }},
+		"SetWindowSize":  {"SetWindowSize", func(i *Instance) error { return i.Terminal().SetWindowSize(80, 24) }},
+		"SetPreviewSize": {"SetDetachedSize", func(i *Instance) error { return i.Terminal().SetPreviewSize(80, 24) }},
 		"HasUpdated":     {"HasUpdated", func(i *Instance) error { i.HasUpdated(); return nil }},
 	}
 	for name, gate := range gates {
@@ -79,11 +85,12 @@ func TestInstanceStatusQueries_should_FollowStatus_When_OlderSnapshotStoredLast(
 	t.Parallel()
 	inst := newStaleSnapshotInstance(t, recordingIOPM{calls: map[string]int{}}, domain.Paused, domain.Active)
 
-	assert.True(t, inst.TmuxAlive())
-	assert.True(t, inst.terminalScreenReady())
-	assert.False(t, inst.PreviewBlocked())
+	assert.True(t, inst.Terminal().TmuxAlive())
+	_, err := inst.Terminal().CapturePaneContentRaw()
+	assert.NoError(t, err, "the screen gate must let the capture through")
+	assert.False(t, inst.Terminal().PreviewBlocked())
 	assert.Equal(t, "●", inst.GetStatusIconForType())
-	_, err := inst.RepoName()
+	_, err = inst.RepoName()
 	assert.ErrorContains(t, err, "gitWorktree is nil", "must get past the paused gate")
 }
 
@@ -105,22 +112,22 @@ func (p cwdPM) PaneCurrentPath() (string, error) { return p.path, nil }
 
 // newStaleSnapshotInstance replays the lost update: a snapshot of old is built, the instance
 // moves to current, and only then is the old snapshot stored.
-func newStaleSnapshotInstance(t *testing.T, pm ProcessManager, old, current domain.Status) *Instance {
+func newStaleSnapshotInstance(t *testing.T, pm proccontract.ProcessManager, old, current domain.Status) *Instance {
 	t.Helper()
-	inst := &Instance{Title: "stale-snapshot", Status: old, Path: t.TempDir(), IsManaged: true}
+	inst := NewWithData(fields.Data{Title: "stale-snapshot", Status: old, Path: t.TempDir(), IsManaged: true})
 	inst.processManager = pm
-	inst.started.Store(true)
+	inst.started().Store(true)
 	FinishInstanceConstruction(inst)
 	delayed := inst.Snapshot()
 	inst.ForceStatus(current)
-	inst.snapshot.Store(delayed)
+	inst.snapshot().Store(delayed)
 	return inst
 }
 
 func TestFinishInstanceConstruction_should_KeepMirror_When_StatusAlreadyWritten(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "already-written", Status: domain.Creating}
-	inst.statusMirror.Store(int32(domain.Active) + 1) // a transition that landed first
+	inst := NewWithData(fields.Data{Title: "already-written", Status: domain.Creating})
+	inst.statusMirror().Store(int32(domain.Active) + 1) // a transition that landed first
 
 	FinishInstanceConstruction(inst)
 
@@ -129,56 +136,53 @@ func TestFinishInstanceConstruction_should_KeepMirror_When_StatusAlreadyWritten(
 
 func TestGateStatus_should_MatchStatus_When_BuiltByEachConstructionPath(t *testing.T) {
 	t.Parallel()
-	literal := &Instance{Title: "literal", Status: domain.Paused}
+	literal := NewWithData(fields.Data{Title: "literal", Status: domain.Paused})
 	assert.Equal(t, domain.Paused, literal.gateStatus(), "no write yet: falls back to the literal")
 	literal.ForceStatus(domain.Creating)
 	assert.Equal(t, domain.Creating, literal.gateStatus(), "the zero Status value is not 'unset'")
 
-	finished := &Instance{Title: "finished", Status: domain.Hibernated}
+	finished := NewWithData(fields.Data{Title: "finished", Status: domain.Hibernated})
 	FinishInstanceConstruction(finished)
-	assert.Equal(t, int32(domain.Hibernated)+1, finished.statusMirror.Load())
+	assert.Equal(t, int32(domain.Hibernated)+1, finished.statusMirror().Load())
 
 	loaded, err := FromInstanceData(domain.InstanceData{Title: "loaded", Status: domain.Paused, Path: t.TempDir()})
 	require.NoError(t, err)
-	assert.Equal(t, int32(domain.Paused)+1, loaded.statusMirror.Load())
+	assert.Equal(t, int32(domain.Paused)+1, loaded.statusMirror().Load())
 }
 
 // Status writes outside loadStatus would leave the mirror the I/O gates read behind. The check
-// is syntactic: it covers this package only, so a write to an *Instance's Status from another
-// package is not caught. The allow-listed targets are Status fields of other types.
+// is syntactic: it covers this package and internal/record only, so a write to an *Instance's Status from another
+// package is not caught.
 func TestStatusWrites_should_GoThroughLoadStatus(t *testing.T) {
 	t.Parallel()
-	otherTypes := map[string]bool{
-		"session_goal.go:tasks[i]": true, "shell_registry.go:newShell": true, "shell_registry.go:copied": true,
-	}
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	require.NotEmpty(t, files)
+	recordFiles, err := filepath.Glob("internal/record/*.go")
+	require.NoError(t, err)
+	require.NotEmpty(t, recordFiles, "the record sources must be visible to this scan (Bazel data), or it passes vacuously")
+	files = append(files, recordFiles...)
 	var writes []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		for _, w := range statusWrites(t, name) {
-			if !otherTypes[name+":"+w.target] {
-				writes = append(writes, name+":"+w.in)
-			}
+		for _, in := range statusWrites(t, name) {
+			writes = append(writes, name+":"+in)
 		}
 	}
-	assert.Equal(t, []string{"instance_state.go:loadStatus"}, writes)
+	assert.Equal(t, []string{"internal/record/status.go:LoadStatus"}, writes)
 }
 
-type statusWrite struct{ target, in string }
-
-// statusWrites lists assignments to, range assignments into and addresses taken of any
-// .Status selector in the file, including in package-level function literals.
-func statusWrites(t *testing.T, name string) []statusWrite {
+// statusWrites names the function of each assignment to, range assignment into and address
+// taken of any .Status selector in the file, including in package-level function literals.
+func statusWrites(t *testing.T, name string) []string {
 	t.Helper()
 	src, err := os.ReadFile(name)
 	require.NoError(t, err)
 	file, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
 	require.NoError(t, err)
-	var found []statusWrite
+	var found []string
 	for _, decl := range file.Decls {
 		in := "package scope"
 		if fn, ok := decl.(*ast.FuncDecl); ok {
@@ -187,7 +191,7 @@ func statusWrites(t *testing.T, name string) []statusWrite {
 		ast.Inspect(decl, func(n ast.Node) bool {
 			for _, expr := range writtenExprs(n) {
 				if sel, ok := ast.Unparen(expr).(*ast.SelectorExpr); ok && sel.Sel.Name == "Status" {
-					found = append(found, statusWrite{types.ExprString(sel.X), in})
+					found = append(found, in)
 				}
 			}
 			return true

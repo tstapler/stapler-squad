@@ -82,10 +82,12 @@ import (
 	"github.com/tstapler/stapler-squad/session/prompts"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/search"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/stagecfg"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/sweeper"
@@ -109,7 +111,7 @@ type SessionService struct {
 	tccEnrichment     tccrpc.State
 	storage           session.InstanceStore
 	eventBus          *events.EventBus
-	statusManager     *instance.InstanceStatusManager
+	statusManager     *statusmgr.InstanceStatusManager
 	ReviewQueuePoller *session.ReviewQueuePoller
 	federation        *federation.FederatedSessions // nil unless host gossip is running
 
@@ -429,7 +431,7 @@ type SessionService struct {
 	// synchronously on the RPC path -- it runs in the trackCleanup-dispatched
 	// background goroutine, ahead of Start(). See project_plans/
 	// async-session-creation/implementation/plan.md Epic 2.1 Story 2.1.1.
-	githubResolver func(ctx context.Context, input string, enterpriseHosts []string) (localPath string, ref *instance.GitHubRef, err error)
+	githubResolver func(ctx context.Context, input string, enterpriseHosts []string) (localPath string, ref *repopath.GitHubRef, err error)
 
 	// creationResolutionTimeout bounds the Background Resolution Pipeline's
 	// (Epic 2.2) entire run end to end -- the Background Resolution
@@ -771,7 +773,6 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	}
 	approvalStore := approvalkit.NewApprovalStore(approvalFilePath)
 	reviewQueueSvc := reviewqueuerpc.NewReviewQueueService(reviewQueue, concStorage, eventBus)
-	reviewQueueSvc.SetApprovalStore(approvalStore)
 
 	notificationSvc := notify.NewNotificationService(notify.NewNotificationRateLimiter(10, 20), eventBus)
 	approvalSvc := approvals.NewApprovalService(approvalStore)
@@ -1018,6 +1019,9 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 			return cs
 		}
 		return nil
+	})
+	autonomousSvc.SetReadoptionEnabled(func() bool {
+		return config.EffectiveAutonomousDriverReadoption(config.LoadConfig())
 	})
 	svc.AutonomousSvc = autonomousSvc
 

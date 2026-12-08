@@ -9,13 +9,14 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // canRestart is the last check before an unattended write or driver start.
 func TestCanRestart_ShouldRefuse_When_AnyOfItsConditionsFails(t *testing.T) {
 	t.Parallel()
 	live := func() *instance.Instance {
-		return &instance.Instance{Title: "r", UUID: "r-uuid", Status: domain.Active, AutonomousMode: true}
+		return instance.NewWithData(fields.Data{Title: "r", UUID: "r-uuid", Status: domain.Active, AutonomousMode: true})
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -19,8 +19,8 @@ func TestWireRateLimitCallbacks_NoDeadlock(t *testing.T) {
 
 	done := make(chan bool)
 	go func() {
-		i.mu.Lock()
-		defer i.mu.Unlock()
+		i.mu().Lock()
+		defer i.mu().Unlock()
 
 		// Passing nil verifies the method itself doesn't attempt to re-acquire i.mu.
 		i.wireRateLimitCallbacks(nil)

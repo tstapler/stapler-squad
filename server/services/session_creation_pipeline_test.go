@@ -11,6 +11,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/repopath"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
@@ -50,14 +51,14 @@ func TestBackgroundResolutionPipeline_should_ContinueRunning_When_RPCContextIsCa
 	resolvedPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, resolvedPath)
 	resolved := make(chan struct{})
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		select {
 		case <-time.After(300 * time.Millisecond):
 		case <-ctx.Done():
 			return "", nil, ctx.Err()
 		}
 		defer close(resolved)
-		return resolvedPath, &instance.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
 	}
 
 	rpcCtx, rpcCancel := context.WithCancel(context.Background())
@@ -97,7 +98,7 @@ func TestBackgroundResolutionPipeline_should_WriteFailed_When_ResolutionExceedsT
 	fix.svc.creationResolutionTimeout = 50 * time.Millisecond
 
 	sawTimeout := make(chan struct{})
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		<-ctx.Done()
 		close(sawTimeout)
 		return "", nil, ctx.Err()
@@ -144,8 +145,8 @@ func TestBackgroundResolutionPipeline_should_PublishProgressPerPhase_When_Github
 
 	resolvedPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, resolvedPath)
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
-		return resolvedPath, &instance.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "main"}, nil
 	}
 
 	var mu sync.Mutex
@@ -188,7 +189,7 @@ func TestBackgroundResolutionPipeline_should_CompleteWithoutNetworkIO_When_Plain
 	t.Cleanup(fix.cleanup)
 
 	var resolverCalled atomic.Bool
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		resolverCalled.Store(true)
 		return "", nil, fmt.Errorf("githubResolver must not be called for a plain directory session")
 	}
@@ -250,7 +251,7 @@ func TestBackgroundResolutionPipeline_should_WriteFailedAndNotCrashProcess_When_
 	fix := setupForkTestFixture(t)
 	t.Cleanup(fix.cleanup)
 
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
 		panic("simulated phase panic")
 	}
 
@@ -283,8 +284,8 @@ func TestBackgroundResolutionPipeline_should_TransitionToActive_When_ResolutionS
 
 	resolvedPath := t.TempDir()
 	svctest.InitGitRepoWithCommit(t, resolvedPath)
-	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *instance.GitHubRef, error) {
-		return resolvedPath, &instance.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "feature-x"}, nil
+	fix.svc.githubResolver = func(ctx context.Context, input string, enterpriseHosts []string) (string, *repopath.GitHubRef, error) {
+		return resolvedPath, &repopath.GitHubRef{Owner: "acme", Repo: "widgets", Branch: "feature-x"}, nil
 	}
 
 	resp, err := fix.svc.CreateSession(context.Background(), connect.NewRequest(&sessionv1.CreateSessionRequest{
@@ -573,7 +574,7 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 	require.NotNil(t, sessionA)
 	collisionPath := sessionA.Workspace().ActiveDir
 	require.Equal(t, repoDir, collisionPath)
-	require.True(t, sessionA.IsBackendProcessAlive(), "session A must have a genuinely live backend process for the guard to detect")
+	require.True(t, sessionA.Terminal().IsBackendProcessAlive(), "session A must have a genuinely live backend process for the guard to detect")
 
 	// Session B: forced to resolve to the identical, already-live directory.
 	instanceB, err := importer.CreateManagedInstance(context.Background(), importer.CreateManagedInstanceParams{
@@ -605,7 +606,7 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 	// error actually wrapped that sentinel and was correctly classified by
 	// the pipeline's failure branch.
 	assert.Equal(t, "DirectoryCollision", instanceB.FailureReason())
-	assert.False(t, instanceB.IsBackendProcessAlive(),
+	assert.False(t, instanceB.Terminal().IsBackendProcessAlive(),
 		"no tmux/process may ever be spawned for the instance the collision guard refused")
 
 	loaded, err := fix.storage.LoadInstances()
@@ -622,7 +623,7 @@ func TestSessionCreationPipeline_should_FailWithDirectoryCollision_When_Worktree
 	// Session A's own state must be completely unaffected by B's refused spawn.
 	assert.Equal(t, domain.Active, domain.Status(sessionA.GetStatus()))
 	assert.Equal(t, collisionPath, sessionA.Workspace().ActiveDir)
-	assert.True(t, sessionA.IsBackendProcessAlive(), "session A's real tmux pane must still be alive after B's refused spawn")
+	assert.True(t, sessionA.Terminal().IsBackendProcessAlive(), "session A's real tmux pane must still be alive after B's refused spawn")
 }
 
 // TestCreateSession_should_AllowOnlyOneWinner_When_ConcurrentRequestsTargetSameWorktreePath

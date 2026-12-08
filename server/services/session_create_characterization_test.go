@@ -32,7 +32,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -82,7 +84,7 @@ func newCreateChar(t *testing.T) *createChar {
 	t.Cleanup(func() { c.svc.Shutdown() })
 
 	// Everything below is installed after construction, as server wiring does.
-	c.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	c.poller = session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	c.svc.SetReviewQueuePoller(c.poller)
 	c.svc.SetMCPServerURL(func() string { return "http://mcp.test/mcp" })
 	c.tags = tagpoller.NewSessionTagClassificationPollerWithConfig(&fakeSessionTagPoolClient{}, classifier.NewTaggingEngine(),
@@ -198,7 +200,8 @@ func (c *createChar) destroy(id string) {
 }
 
 func (c *createChar) create(msg *sessionv1.CreateSessionRequest) (*connect.Response[sessionv1.CreateSessionResponse], error) {
-	return c.svc.CreateSession(context.Background(), connect.NewRequest(msg))
+	// A workflow run reaches CreateSession from the server, which may set a workflow id.
+	return c.svc.CreateSession(instance.WithServerOrigin(context.Background()), connect.NewRequest(msg))
 }
 
 func (c *createChar) rejections() {
@@ -327,7 +330,7 @@ func (c *createChar) success() {
 }
 
 func (c *createChar) resolutionFailure() {
-	c.svc.githubResolver = func(context.Context, string, []string) (string, *instance.GitHubRef, error) {
+	c.svc.githubResolver = func(context.Context, string, []string) (string, *repopath.GitHubRef, error) {
 		return "", nil, errors.New("clone refused")
 	}
 	resp, err := c.create(&sessionv1.CreateSessionRequest{Title: "ghfail", Path: "https://github.com/acme/widgets", Program: c.agent})
@@ -344,12 +347,10 @@ func (c *createChar) resolutionFailure() {
 	retry, err := c.svc.RetrySessionCreation(context.Background(), connect.NewRequest(&sessionv1.RetrySessionCreationRequest{Id: "ghfail"}))
 	require.NoError(c.t, err)
 	c.line("ghfail retry: %s", svctest.CanonicalProto(c.t, retry.Msg))
-	// A failed retry stays Creating: the epoch TryStartRetry bumps is never
-	// persisted, so UpdateInstanceIfEpoch rejects the terminal write.
 	var phases []string
 	wait.RequireEventually(c.t, func() bool {
 		phases = append(phases, c.takePhases()...)
-		return slices.ContainsFunc(phases, func(p string) bool { return strings.HasPrefix(p, "Startup failed:") })
+		return slices.ContainsFunc(phases, func(p string) bool { return strings.HasPrefix(p, "Failed to resolve GitHub URL") })
 	}, pipelineEventuallyTimeout, 10*time.Millisecond)
 	c.svc.waitForPendingCleanup()
 	status, reason = c.svc.FindLiveInstance("ghfail").StatusAndFailureReason()
@@ -360,7 +361,7 @@ func (c *createChar) cancel() {
 	started, returned, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	// Registered after Shutdown's cleanup, so it opens the gate first if the cancel never arrives.
 	c.t.Cleanup(func() { close(release) })
-	c.svc.githubResolver = func(ctx context.Context, _ string, _ []string) (string, *instance.GitHubRef, error) {
+	c.svc.githubResolver = func(ctx context.Context, _ string, _ []string) (string, *repopath.GitHubRef, error) {
 		close(started)
 		defer close(returned)
 		select {

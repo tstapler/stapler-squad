@@ -23,7 +23,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 type wiringRespawner struct{ called chan string }
@@ -62,10 +64,10 @@ func newAutonomyWiringService(t *testing.T) (*SessionService, *session.Storage) 
 
 func addWiringInstance(t *testing.T, storage *session.Storage, title string, status domain.Status) *instance.Instance {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title: title, UUID: title + "-uuid", Path: "/tmp/test", Status: status, Program: "claude",
 		AutonomousMode: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}
+	})
 	require.NoError(t, storage.AddInstance(inst))
 	return inst
 }
@@ -82,7 +84,7 @@ func linkWiringWorkItem(t *testing.T, storage *session.Storage, inst *instance.I
 // registerIdleDriver registers a never-started driver, so a stop is observable.
 func registerIdleDriver(t *testing.T, svc *SessionService, title string) {
 	t.Helper()
-	d := autonomous.NewAutonomousDriver(&instance.Instance{Title: title, UUID: title + "-d"}, wiringPool{}, "goal", 1)
+	d := autonomous.NewAutonomousDriver(instance.NewWithData(fields.Data{Title: title, UUID: title + "-d"}), wiringPool{}, "goal", 1)
 	svc.AutonomousSvc.RegisterDriver(title, d)
 	_, ok := svc.AutonomousSvc.DriverRunID(title)
 	require.True(t, ok)
@@ -99,7 +101,7 @@ func TestAutonomyWiring_ShouldRecoverAStall_When_PollerAndRespawnerAreWired(t *t
 	svc, storage := newAutonomyWiringService(t)
 	inst := addWiringInstance(t, storage, "wire-stall", domain.Paused)
 	itemID := linkWiringWorkItem(t, storage, inst)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.AddInstance(inst)
 	svc.SetReviewQueuePoller(poller)
 	respawner := wiringRespawner{called: make(chan string, 1)}
@@ -144,7 +146,7 @@ func TestAutonomyWiring_ShouldReachTheLeaf_When_HubAccessorsAreUsed(t *testing.T
 
 // startableInstance has the controller a driver needs to start.
 func startableInstance(title string) *instance.Instance {
-	inst := &instance.Instance{Title: title, UUID: title + "-uuid", Status: domain.Active, Program: "claude", AutonomousMode: true}
+	inst := instance.NewWithData(fields.Data{Title: title, UUID: title + "-uuid", Status: domain.Active, Program: "claude", AutonomousMode: true})
 	inst.SetControllerForTest(&claudectl.ClaudeController{})
 	return inst
 }

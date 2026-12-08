@@ -35,6 +35,7 @@ go_test(
         "//proto/session/v1:sessionv1_go",
         "//server/services/internal/svctest",
         "//session/instance",
+        "//session/instance/fields",
         "//session/tmux",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",

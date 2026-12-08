@@ -10,10 +10,11 @@ import (
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/launch"
 )
 
-// liveInstanceFinder is the slice of SessionService the MCP identity
-// middleware needs to prove a verified caller still has a session.
+// liveInstanceFinder is the slice of SessionService used by the MCP identity
+// middleware (to prove a verified caller still has a session) and the hook IPC.
 type liveInstanceFinder interface {
 	FindLiveInstance(id string) *instance.Instance
 }
@@ -55,7 +56,7 @@ func wireMCPProofs(ctx context.Context, deps *ServerDependencies, goBackground f
 	}
 	log.Info("mcp credential self-check ok")
 	approvals.SetDefaultMcpProofs(proofs)
-	instance.SetMCPProofProvider(proofs.Provider())
+	launch.SetMCPProofProvider(proofs.Provider())
 
 	known := make(map[string]struct{}, len(deps.Instances))
 	for _, inst := range deps.Instances {

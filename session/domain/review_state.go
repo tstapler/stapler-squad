@@ -79,7 +79,7 @@ type ReviewState struct {
 
 	// lastAcknowledgedNs is a lock-free shadow of LastAcknowledged stored as UnixNano,
 	// following the exact same pattern as lastMeaningfulOutputNs. Written under mu
-	// (MarkAcknowledged, instance_state.go); read without any lock via atomic ops.
+	// (MarkAcknowledged, session/instance/internal/record/state.go); read without any lock via atomic ops.
 	// Zero means "not yet recorded". Use SyncAtomicTimestamps() after construction.
 	lastAcknowledgedNs int64
 }

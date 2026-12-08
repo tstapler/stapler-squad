@@ -165,7 +165,7 @@ func TestSanitizeFilename_Branches(t *testing.T) {
 		longExt:                         longExt[:100],
 		"dir/":                          "dir",
 		"/":                             "_",
-		strings.Repeat("é", 80) + ".go": (strings.Repeat("é", 80) + ".go")[:97] + ".go",
+		strings.Repeat("é", 80) + ".go": strings.Repeat("é", 48) + ".go",
 	}
 	for in, want := range cases {
 		if got := sanitizeFilename(in); got != want {
@@ -326,13 +326,13 @@ func TestFileUpload_SizeBoundary(t *testing.T) {
 	}
 }
 
-func TestFileUpload_BodyBeyondReaderCap_InvalidJSON(t *testing.T) {
+func TestFileUpload_BodyBeyondReaderCap_TooLarge(t *testing.T) {
 	t.Parallel()
 	h, _ := newFileUploadHandler(t)
 	huge := `{"data":"` + strings.Repeat("A", maxUploadBytes*4/3+8192) + `"}`
 	rr := httptest.NewRecorder()
 	h.HandleUpload(rr, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(huge)))
-	assertBody(t, rr, http.StatusBadRequest, "invalid JSON body\n")
+	assertBody(t, rr, http.StatusRequestEntityTooLarge, "file exceeds 20 MB limit\n")
 }
 
 func TestFileUpload_ResponseModeAndContent(t *testing.T) {

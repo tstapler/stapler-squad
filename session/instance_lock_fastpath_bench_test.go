@@ -1,8 +1,11 @@
 package session
 
 import (
-	"github.com/tstapler/stapler-squad/session/instance"
 	"testing"
+
+	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // BenchmarkStopController_NoOpFastPath benchmarks the common case where no
@@ -13,8 +16,8 @@ import (
 // load even uncontended.
 func BenchmarkStopController_NoOpFastPath(b *testing.B) {
 	b.ReportAllocs()
-	inst := &instance.Instance{Title: "bench-stop-controller"}
-	inst.SetStatusManager(instance.NewInstanceStatusManager())
+	inst := instance.NewWithData(fields.Data{Title: "bench-stop-controller"})
+	inst.SetStatusManager(statusmgr.NewInstanceStatusManager())
 
 	b.ResetTimer()
 	for b.Loop() {
@@ -24,7 +27,7 @@ func BenchmarkStopController_NoOpFastPath(b *testing.B) {
 
 // BenchmarkSetHistoryInfo_NoOpFastPath benchmarks HistoryLinker's dominant
 // call pattern — repeated calls with an unchanged UUID/path. Enforcement:
-// the claudeSessionMu.RLock() pre-check must stay ahead of the exclusive
+// the conversation lock's RLock() pre-check must stay ahead of the exclusive
 // Lock() for this case.
 func BenchmarkSetHistoryInfo_NoOpFastPath(b *testing.B) {
 	b.ReportAllocs()

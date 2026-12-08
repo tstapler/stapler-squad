@@ -19,6 +19,8 @@ import (
 	mcpgo "github.com/mark3labs/mcp-go/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/goleak"
+
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	githubpkg "github.com/tstapler/stapler-squad/github"
@@ -32,9 +34,9 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/terminalstate"
 	"github.com/tstapler/stapler-squad/testutil/wait"
-	"go.uber.org/goleak"
 )
 
 // newTestLinkBacklogSvc constructs a real *services.BacklogService for
@@ -250,7 +252,7 @@ func TestLinkSessionToItem_should_ReportRegeneratedAndStatus_When_CallerIsLiveIn
 	callerUUID := uuid.New().String()
 	ctx := mcpkit.WithSessionUUID(context.Background(), callerUUID)
 	backlogSvc := newTestLinkBacklogSvc(t, storage)
-	store := &mcptest.StubStore{Instances: []*instance.Instance{{UUID: callerUUID, Path: t.TempDir(), Title: "caller-instance"}}}
+	store := &mcptest.StubStore{Instances: []*instance.Instance{instance.NewWithData(fields.Data{UUID: callerUUID, Path: t.TempDir(), Title: "caller-instance"})}}
 	handler := &backlogHandlers{storage: storage, backlogSvc: backlogSvc, store: store}
 
 	result, err := handler.linkSessionToItem(ctx, mcptest.MakeToolReq(map[string]interface{}{"item_id": item.ID}))
@@ -4920,9 +4922,9 @@ func TestReportDuplicate_IgnoresOtherLinksWhoseSessionIsDead(t *testing.T) {
 			_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: otherUUID, SessionRole: role})
 			require.NoError(t, err)
 
-			// Zero-value service: no triage call is in flight for any item. The
-			// in-flight-still-blocks branch is IsTriageLive's own contract, tested in server/services.
-			svc := &backlogsvc.BacklogService{}
+			// A fresh service: no triage call is in flight for any item. The
+			// in-flight-still-blocks branch is IsTriageLive's own contract, tested in backlogsvc.
+			svc := backlogsvc.NewBacklogService(storage, nil, nil, nil, nil, nil)
 			handler := &backlogHandlers{
 				storage:         storage,
 				backlogSvc:      svc,
@@ -5266,8 +5268,8 @@ func (f *fakeErrInstanceStore) FindInstanceDataByID(id string) (*domain.Instance
 func TestFindSessionTitleByUUID_should_ReturnTitle_When_UUIDMatchesStoredInstance(t *testing.T) {
 	uuid := "sess-uuid-1"
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
-		{UUID: uuid, Title: "matching-session", Path: t.TempDir()},
-		{UUID: "other-uuid", Title: "other-session", Path: t.TempDir()},
+		instance.NewWithData(fields.Data{UUID: uuid, Title: "matching-session", Path: t.TempDir()}),
+		instance.NewWithData(fields.Data{UUID: "other-uuid", Title: "other-session", Path: t.TempDir()}),
 	}}
 
 	title, err := findSessionTitleByUUID(store, uuid)
@@ -5278,7 +5280,7 @@ func TestFindSessionTitleByUUID_should_ReturnTitle_When_UUIDMatchesStoredInstanc
 
 func TestFindSessionTitleByUUID_should_ReturnNotFoundError_When_NoInstanceMatchesUUID(t *testing.T) {
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
-		{UUID: "other-uuid", Title: "other-session", Path: t.TempDir()},
+		instance.NewWithData(fields.Data{UUID: "other-uuid", Title: "other-session", Path: t.TempDir()}),
 	}}
 
 	title, err := findSessionTitleByUUID(store, "missing-uuid")
@@ -6399,7 +6401,7 @@ func TestPostBacklogUpdate_should_UseSessionIDParamForProvenance_When_Provided(t
 
 	namedUUID := uuid.New().String()
 	store := &mcptest.StubStore{Instances: []*instance.Instance{
-		{Title: "named-session", UUID: namedUUID},
+		instance.NewWithData(fields.Data{Title: "named-session", UUID: namedUUID}),
 	}}
 	handler := &backlogHandlers{storage: storage, store: store}
 

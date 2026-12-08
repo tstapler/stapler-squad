@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/tstapler/stapler-squad/config"
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/tymux"
@@ -27,7 +30,104 @@ func newIsolatedTymuxRolloutService(t *testing.T) *TymuxRolloutService {
 	s.replaceDaemon = func(context.Context, tymux.DaemonConfig, bool) (tymux.DaemonVersionInfo, error) {
 		return tymux.DaemonVersionInfo{}, errors.New("replaceDaemon not stubbed")
 	}
+	s.checkBinary = func(string) error { return nil } // binary available by default
 	return s
+}
+
+func withBinaryUnavailable(s *TymuxRolloutService) *TymuxRolloutService {
+	s.checkBinary = func(string) error { return errors.New("tymuxd: not found") }
+	return s
+}
+
+func boolPtr(b bool) *bool { return &b }
+
+func TestSetTymuxGlobalOverride_BinaryUnavailable_EnableRefusedNotPersisted(t *testing.T) {
+	s := withBinaryUnavailable(newIsolatedTymuxRolloutService(t))
+
+	_, err := s.SetTymuxGlobalOverride(context.Background(), connect.NewRequest(&sessionv1.SetTymuxGlobalOverrideRequest{ForceTymux: boolPtr(true)}))
+
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	_, set := config.LoadConfig().GetTymuxGlobalOverride()
+	assert.False(t, set, "refused enable must not persist the flag")
+}
+
+func TestSetTymuxGlobalOverride_BinaryUnavailable_DisableAndClearAllowed(t *testing.T) {
+	s := withBinaryUnavailable(newIsolatedTymuxRolloutService(t))
+
+	for _, v := range []*bool{boolPtr(false), nil} {
+		_, err := s.SetTymuxGlobalOverride(context.Background(), connect.NewRequest(&sessionv1.SetTymuxGlobalOverrideRequest{ForceTymux: v}))
+		require.NoError(t, err)
+	}
+}
+
+func TestSetTymuxSessionOverride_BinaryUnavailable_EnableRefusedNotPersisted(t *testing.T) {
+	s := withBinaryUnavailable(newIsolatedTymuxRolloutService(t))
+
+	_, err := s.SetTymuxSessionOverride(context.Background(), connect.NewRequest(&sessionv1.SetTymuxSessionOverrideRequest{SessionName: "canary", ForceTymux: boolPtr(true)}))
+
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	assert.Empty(t, config.LoadConfig().TymuxSessionOverrides, "refused enable must not persist the override")
+}
+
+func TestSetTymuxSessionOverride_BinaryUnavailable_ClearAndDisableAllowed(t *testing.T) {
+	s := withBinaryUnavailable(newIsolatedTymuxRolloutService(t))
+
+	for _, v := range []*bool{nil, boolPtr(false)} {
+		_, err := s.SetTymuxSessionOverride(context.Background(), connect.NewRequest(&sessionv1.SetTymuxSessionOverrideRequest{SessionName: "canary", ForceTymux: v}))
+		require.NoError(t, err)
+	}
+}
+
+func TestGetTymuxRolloutStatus_ReportsBinaryAvailable(t *testing.T) {
+	for _, available := range []bool{true, false} {
+		s := newIsolatedTymuxRolloutService(t)
+		if !available {
+			withBinaryUnavailable(s)
+		}
+		resp, err := s.GetTymuxRolloutStatus(context.Background(), connect.NewRequest(&sessionv1.GetTymuxRolloutStatusRequest{}))
+		require.NoError(t, err)
+		assert.Equal(t, available, resp.Msg.GetBinaryAvailable())
+
+		// Populated on mutating RPCs too, not just GetTymuxRolloutStatus.
+		mut, err := s.SetTymuxGlobalOverride(context.Background(), connect.NewRequest(&sessionv1.SetTymuxGlobalOverrideRequest{ForceTymux: boolPtr(false)}))
+		require.NoError(t, err)
+		assert.Equal(t, available, mut.Msg.GetBinaryAvailable())
+	}
+}
+
+func TestCheckBinaryAvailable(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	nonExec := filepath.Join(dir, "tymuxd")
+	require.NoError(t, os.WriteFile(nonExec, []byte("#!/bin/sh\n"), 0o644))
+	tests := []struct {
+		name    string
+		path    string
+		wantErr bool
+	}{
+		{"directory", dir, true},
+		{"non-executable file", nonExec, true},
+		{"bare name on PATH", "sh", false},
+		{"absolute path (embed_tymux / TYMUXD_BIN)", exe, false},
+		{"missing bare name", "tymuxd-does-not-exist-xyzzy", true},
+		{"missing absolute path", "/nonexistent/dir/tymuxd", true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := checkBinaryAvailable(tc.path)
+			if tc.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "embed_tymux")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
 }
 
 func TestGetTymuxRolloutStatus_ReportsDaemonVersions(t *testing.T) {

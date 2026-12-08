@@ -26,7 +26,7 @@ import (
 // same literal under its own githubPriorityAdmissionFlagName constant — github
 // cannot import server/services (that would be a cycle; server/services
 // already imports github), so the name is duplicated here rather than shared,
-// mirroring session/instance_tmux.go's terminalResyncExecGateFastLaneFlagName
+// mirroring session/pane/capture.go's terminalResyncExecGateFastLaneFlagName
 // precedent. Keep both constants' string values in sync if this flag is ever
 // renamed. Default off — see plan.md's Risk Control section for the dated
 // flip trigger.
@@ -113,20 +113,18 @@ func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	return resp, err
 }
 
-// IsTransientRequestError reports whether err is this package's own
-// pre-emptive rejection — IsLimited()'s rate-limit fail-fast or AdmitOrigin's
-// priority admission-control rejection, both raised above before the request
-// was ever dispatched — as opposed to a definitive response from the GitHub
-// API (a real 404, a genuine field mismatch, etc.). Matches by substring
-// against the exact literals this file generates, mirroring the equivalent
-// check already in session/pr_status_poller.go's handleFetchError. A caller
-// gating an irreversible decision on a GitHub lookup (e.g. backlog's
-// merged-PR ownership re-verification, session/backlog_lifecycle_pr.go) must
-// treat this as "retry later," never as a negative verdict — the request was
-// never sent, so it answers nothing about the thing being checked.
+// IsTransientRequestError reports whether err is a rate-limit refusal from
+// GitHub or this package's own pre-emptive rejection (IsLimited()'s fail-fast or
+// AdmitOrigin's admission control, matched by the literals above), as opposed to
+// a definitive answer (a real 404, a field mismatch, etc.). A caller gating an
+// irreversible decision on a lookup must retry later, never read this as a
+// negative verdict.
 func IsTransientRequestError(err error) bool {
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, ErrRateLimited) {
+		return true
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "rate limited until") || strings.Contains(msg, "admission control rejected")
@@ -409,6 +407,14 @@ func isGHRateLimited(resp *http.Response) bool {
 	return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"
 }
 
+// rateLimitResponse is a response GitHub refused for rate limiting. It matches
+// ErrRateLimited and keeps its own message.
+type rateLimitResponse string
+
+func (e rateLimitResponse) Error() string { return string(e) }
+
+func (rateLimitResponse) Is(target error) bool { return target == ErrRateLimited }
+
 // classifyGHResponse inspects a non-2xx GitHub REST API response and returns
 // an appropriately classified error, reading (or draining) resp.Body as
 // needed. Callers must check resp.StatusCode == http.StatusOK themselves
@@ -441,11 +447,11 @@ func classifyGHResponse(resp *http.Response, notFoundMsg string, sentinels bool)
 	case http.StatusForbidden:
 		if resp.Header.Get("Retry-After") != "" {
 			_, _ = io.Copy(io.Discard, resp.Body)
-			return errors.New("GitHub API: secondary rate limit (403)")
+			return rateLimitResponse("GitHub API: secondary rate limit (403)")
 		}
 		if resp.Header.Get("X-RateLimit-Remaining") == "0" {
 			_, _ = io.Copy(io.Discard, resp.Body)
-			return errors.New("GitHub API: primary rate limit exhausted (403)")
+			return rateLimitResponse("GitHub API: primary rate limit exhausted (403)")
 		}
 		body, _ := io.ReadAll(resp.Body)
 		if sentinels {
@@ -454,7 +460,7 @@ func classifyGHResponse(resp *http.Response, notFoundMsg string, sentinels bool)
 		return fmt.Errorf("GitHub API: forbidden (403): %s", strings.TrimSpace(string(body)))
 	case http.StatusTooManyRequests:
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return errors.New("GitHub API: rate limited (429)")
+		return rateLimitResponse("GitHub API: rate limited (429)")
 	default:
 		body, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("GitHub API: unexpected status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))

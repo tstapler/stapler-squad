@@ -10,10 +10,12 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/session/artifacts"
 )
@@ -31,7 +33,7 @@ func TestRescanSessionArtifacts_ShouldResetPositionAndScan_WhenAnyState(t *testi
 			line := `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"https://github.com/o/r/pull/4"}]}}` + "\n"
 			require.NoError(t, os.WriteFile(path, []byte(line), 0o600))
 
-			inst := &instance.Instance{Title: "rescan-me", Status: status}
+			inst := instance.NewWithData(fields.Data{Title: "rescan-me", Status: status})
 			inst.SetHistoryInfo("conv", path)
 
 			var scans atomic.Int32
@@ -76,7 +78,7 @@ func TestRescanSessionArtifacts_ShouldReportNotStarted_WhenNoTranscriptLinked(t 
 	t.Parallel()
 	svc := &ArtifactService{
 		rescanner:    artifacts.NewArtifactExtractor(nil, nil, nil),
-		findInstance: func(string) *instance.Instance { return &instance.Instance{Title: "unlinked"} },
+		findInstance: func(string) *instance.Instance { return instance.NewWithData(fields.Data{Title: "unlinked"}) },
 	}
 	resp, err := svc.RescanSessionArtifacts(context.Background(), rescanReq("unlinked"))
 	require.NoError(t, err)

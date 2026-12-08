@@ -25,7 +25,7 @@ func TestRestartTmuxServer_ReturnsErrServerDownAsSuccess_When_NoServerRunning(t 
 	// "already gone" as success (nothing left to kill), not an error --
 	// mirrors the idempotent-restart semantics the RPC promises callers.
 	resp, err := RestartTmuxServer(context.Background(), connect.NewRequest(&sessionv1.RestartTmuxServerRequest{
-		ServerSocket: "definitely_not_a_running_tmux_server_" + t.Name(),
+		ServerSocket: "definitely_not_a_running_tmux_server",
 	}))
 	if err != nil {
 		t.Fatalf("RestartTmuxServer: %v", err)

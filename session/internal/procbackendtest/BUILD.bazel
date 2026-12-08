@@ -13,8 +13,8 @@ go_library(
     importpath = "github.com/tstapler/stapler-squad/session/internal/procbackendtest",
     visibility = ["//session:__subpackages__"],
     deps = [
-        "//session/instance",
         "//session/launchcmd",
+        "//session/proccontract",
         "//session/tmux",
         "//session/tymux",
     ],

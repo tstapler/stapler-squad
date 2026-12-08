@@ -14,7 +14,7 @@ for why.
 
 ```
 .
-├── public/                  static assets (screenshots, demo video, favicon)
+├── public/                  static assets (legacy feature screenshots, favicons); recorded clips and shots are built in CI
 ├── scripts/                 build-time Node scripts (see below)
 ├── src/
 │   ├── components/          Astro components (FeatureCard, HeroVideo, ...)

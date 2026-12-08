@@ -60,14 +60,14 @@ func (s *Server) trustedProxyHostList() []string {
 	return nil
 }
 
-// IsTrustedProxyHost reports whether host (case-insensitive, port ignored) is a
+// IsTrustedProxyHost reports whether host (case-insensitive, port and trailing dot ignored) is a
 // configured trusted proxy hostname. It reads the list on each call, so it
 // reflects SetTrustedProxyHosts calls made after a method value was taken.
 func (s *Server) IsTrustedProxyHost(host string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	host = strings.ToLower(strings.Trim(host, "[]"))
+	host = strings.TrimSuffix(strings.ToLower(strings.Trim(host, "[]")), ".")
 	if host == "" {
 		return false
 	}

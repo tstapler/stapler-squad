@@ -10,11 +10,26 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tstapler/stapler-squad/github"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
+
+var squadRepoRef, _ = github.NewRepoRef("tstapler", "stapler-squad")
+
+// newRepoOf is a workspace checkout of the GitHub repo "owner/name".
+func newRepoOf(t *testing.T, ownerRepo string) string {
+	t.Helper()
+	return newTestRepoWithRemote(t, "https://github.com/"+ownerRepo+".git")
+}
+
+// addOrigin makes an existing git repo a checkout of the GitHub repo "owner/name".
+func addOrigin(t *testing.T, dir, ownerRepo string) {
+	t.Helper()
+	runGitTestCmd(t, dir, "remote", "add", "origin", "https://github.com/"+ownerRepo+".git")
+}
 
 // newTestRepoWithRemote creates a real (empty) git repository at a fresh temp
 // directory with an "origin" remote pointing at remoteURL, so
@@ -52,7 +67,7 @@ func TestFindPRPendingItemForEvent_should_ReturnItemAndTrue_When_PrNumberAndRepo
 	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNumber}, nil)
 	require.NoError(t, err)
 
-	got, found := findPRPendingItemForEvent(ctx, storage.Repo, "tstapler/stapler-squad", 189)
+	got, found := findPRPendingItemForEvent(ctx, storage.Repo, squadRepoRef, 189)
 
 	require.True(t, found)
 	assert.Equal(t, item.ID, got.ID.String())
@@ -78,7 +93,7 @@ func TestFindPRPendingItemForEvent_should_ReturnNilFalse_When_PrNumberMatchesBut
 	_, err = storage.UpdateBacklogItem(ctx, item.ID, backlogdto.BacklogItemUpdate{PrURL: &prURL, PrNumber: &prNumber}, nil)
 	require.NoError(t, err)
 
-	_, found := findPRPendingItemForEvent(ctx, storage.Repo, "tstapler/stapler-squad", 189)
+	_, found := findPRPendingItemForEvent(ctx, storage.Repo, squadRepoRef, 189)
 
 	assert.False(t, found, "PR-number collision across two tracked repos must not match on number alone")
 }
@@ -88,7 +103,7 @@ func TestFindPRPendingItemForEvent_should_ReturnNilFalse_When_ZeroPrPendingItems
 	storage, cleanup := createTestStorage(t)
 	defer cleanup()
 
-	_, found := findPRPendingItemForEvent(context.Background(), storage.Repo, "tstapler/stapler-squad", 189)
+	_, found := findPRPendingItemForEvent(context.Background(), storage.Repo, squadRepoRef, 189)
 
 	assert.False(t, found)
 }
@@ -120,7 +135,7 @@ func TestTriggerPRFixForEvent_should_ReconcileItemAndReturnMatchedTrue_When_Item
 	overridePRPendingChecker(t, listener, &fakePRPendingChecker{merged: true})
 	stubMatchingPRByNumberFinder(listener, "backlog/trigger-pr-fix-event")
 
-	matched, err := listener.TriggerPRFixForEvent(ctx, "tstapler/stapler-squad", 189)
+	matched, err := listener.TriggerPRFixForEvent(ctx, squadRepoRef, 189)
 
 	require.NoError(t, err)
 	assert.True(t, matched)
@@ -156,7 +171,7 @@ func TestTriggerPRFixForEvent_should_ReturnFalseNilWithoutQuerying_When_Listener
 
 	listener := NewBacklogLifecycleListener(storage) // enabled defaults to false
 
-	matched, err := listener.TriggerPRFixForEvent(ctx, "tstapler/stapler-squad", 189)
+	matched, err := listener.TriggerPRFixForEvent(ctx, squadRepoRef, 189)
 
 	require.NoError(t, err)
 	assert.False(t, matched)
@@ -174,7 +189,7 @@ func TestTriggerPRFixForEvent_should_ReturnFalseNil_When_NoPrPendingItemMatches(
 	listener := NewBacklogLifecycleListener(storage)
 	listener.SetEnabled(true)
 
-	matched, err := listener.TriggerPRFixForEvent(context.Background(), "tstapler/stapler-squad", 189)
+	matched, err := listener.TriggerPRFixForEvent(context.Background(), squadRepoRef, 189)
 
 	require.NoError(t, err)
 	assert.False(t, matched)
@@ -217,7 +232,7 @@ func TestTriggerPRFixForEvent_should_TagFixAttemptLogAsWebhookTriggered(t *testi
 	listener.SetPRFixSpawner(&fakePRFixSpawner{})
 
 	buf := redirectInfoLog(t)
-	matched, err := listener.TriggerPRFixForEvent(ctx, "tstapler/stapler-squad", 189)
+	matched, err := listener.TriggerPRFixForEvent(ctx, squadRepoRef, 189)
 
 	require.NoError(t, err)
 	assert.True(t, matched)
@@ -238,7 +253,7 @@ func TestTriggerPRFixForEvent_should_TagFixAttemptLogAsWebhookTriggered(t *testi
 // conflict resolved, CI now failing — the same example requirements.md uses
 // for Success Metric #2) would not reach AutoReopenForPRFix again for up to
 // 72h after the first tick. Distinct from the server/services-level tests
-// (Epic 5.3) that cover steerActiveSessionForPRFix's own dedup/debounce
+// (Epic 5.3) that cover SteerActiveSessionForPRFix's own dedup/debounce
 // logic in isolation — this test only proves the gate bypass at the
 // session-package boundary, via fakePRFixSpawner.callCount.
 func TestReconcilePRPending_should_SteerOnEveryTick_When_ActiveSessionPresentEvenWithinBackoffWindow(t *testing.T) {

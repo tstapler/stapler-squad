@@ -25,6 +25,8 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/gen/proto/go/session/v1/sessionv1connect"
 	"github.com/tstapler/stapler-squad/log"
+	"github.com/tstapler/stapler-squad/server/middleware"
+	"github.com/tstapler/stapler-squad/server/services/access"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/tymux"
 )
@@ -33,6 +35,7 @@ import (
 // with ADMINMISC_GOLDEN_RECORD=1; this file is identical there except for the package
 // clause. Any diff in status codes, headers, bodies, captured log records, global
 // log-level state, breaker output or rollout status is a behaviour change.
+// Re-recorded once since, when the per-package ceiling was made consistent.
 const goldenPath = "testdata/adminmisc.golden"
 
 type goldenOut struct {
@@ -58,7 +61,7 @@ func (g *goldenOut) record(label string, rec *httptest.ResponseRecorder) {
 	g.line("%s -> %d headers[%s] body=%q", label, rec.Code, strings.Join(hs, ";"), rec.Body.String())
 }
 
-func (g *goldenOut) do(label string, mux *http.ServeMux, method, path, body string) {
+func (g *goldenOut) do(label string, mux http.Handler, method, path, body string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -304,6 +307,9 @@ func logLevelScenario(t *testing.T, g *goldenOut, logs *bytes.Buffer) {
 	h := NewLogLevelHandler()
 	mux := http.NewServeMux()
 	h.RegisterRoutes(mux)
+	// An authenticated listener is the boundary here, so the recorded behaviour is the handlers' own;
+	// the caller-location rule has its own tests (log_level_caller_test.go).
+	handler := access.WithLocalWriteVerdictConfig(middleware.VerdictConfig{})(access.WithRequestRecord(access.ListenerRemote, true)(mux))
 	const base = "/api/debug/log-level"
 	state := func(label string) {
 		pk := log.GetPackageLevels()
@@ -316,21 +322,21 @@ func logLevelScenario(t *testing.T, g *goldenOut, logs *bytes.Buffer) {
 	}
 
 	state("start")
-	g.do("get", mux, http.MethodGet, base, "")
+	g.do("get", handler, http.MethodGet, base, "")
 	for _, m := range []string{http.MethodPut, http.MethodDelete, http.MethodPatch} {
-		g.do("method "+m, mux, m, base, "")
+		g.do("method "+m, handler, m, base, "")
 	}
-	g.do("get head", mux, http.MethodHead, base, "")
+	g.do("get head", handler, http.MethodHead, base, "")
 	for i, body := range []string{`{"level":"debug"}`, `{"level":"WARNING"}`, `{"level":"warn"}`, `{"level":"nonsense"}`, `{"level":""}`, `{}`, `{`, ``, `{"level":"error"}`, `{"level":"fatal"}`} {
-		g.do(fmt.Sprintf("set %d %s", i, body), mux, http.MethodPost, base, body)
+		g.do(fmt.Sprintf("set %d %s", i, body), handler, http.MethodPost, base, body)
 		state(fmt.Sprintf("after set %d", i))
 	}
 	g.flushLogs("global", logs)
 	log.SetRuntimeLevel(log.INFO)
 
 	pk := base + "/packages"
-	g.do("packages empty", mux, http.MethodGet, pk, "")
-	g.do("packages PUT", mux, http.MethodPut, pk, "")
+	g.do("packages empty", handler, http.MethodGet, pk, "")
+	g.do("packages PUT", handler, http.MethodPut, pk, "")
 	bodies := []string{
 		`{"package":"session/tmux","level":"DEBUG"}`,
 		`{"package":"session/tmux","level":"error"}`,
@@ -359,10 +365,10 @@ func logLevelScenario(t *testing.T, g *goldenOut, logs *bytes.Buffer) {
 		if len(show) > 60 {
 			show = show[:60] + "..."
 		}
-		g.do(fmt.Sprintf("pkg set %d %s", i, show), mux, http.MethodPost, pk, body)
+		g.do(fmt.Sprintf("pkg set %d %s", i, show), handler, http.MethodPost, pk, body)
 		state(fmt.Sprintf("after pkg set %d", i))
 	}
-	g.do("packages sorted", mux, http.MethodGet, pk, "")
+	g.do("packages sorted", handler, http.MethodGet, pk, "")
 	g.flushLogs("package set", logs)
 
 	for i, body := range []string{`{"package":"a"}`, `{"package":"a"}`, `{"package":"nope"}`, `{"package":""}`, `{}`, `{`, ``, `{"package":"` + strings.Repeat("p", 5000) + `"}`, `{"package":"session/tmux","level":"ignored"}`} {
@@ -370,10 +376,10 @@ func logLevelScenario(t *testing.T, g *goldenOut, logs *bytes.Buffer) {
 		if len(show) > 60 {
 			show = show[:60] + "..."
 		}
-		g.do(fmt.Sprintf("pkg clear %d %s", i, show), mux, http.MethodDelete, pk, body)
+		g.do(fmt.Sprintf("pkg clear %d %s", i, show), handler, http.MethodDelete, pk, body)
 		state(fmt.Sprintf("after pkg clear %d", i))
 	}
-	g.do("packages after clear", mux, http.MethodGet, pk, "")
+	g.do("packages after clear", handler, http.MethodGet, pk, "")
 	g.flushLogs("package clear", logs)
 	g.line("constants: bodycap=%d audit=%v levels=%d", maxPackageLevelBodyBytes, auditSensitivePackages, len(validLogLevelNames))
 	for _, p := range []string{"server/auth", "server/auth/x", "server/authx", "server", "", "x/server/auth"} {
@@ -410,6 +416,7 @@ func tymuxScenario(g *goldenOut) {
 	ctx := context.Background()
 	svctest.WithIsolatedStateDir(g.t)
 	s := NewTymuxRolloutService()
+	s.checkBinary = func(string) error { return nil } // host-independent: golden output must not depend on tymuxd being installed
 	info := tymux.DaemonVersionInfo{}
 	s.detectDaemon = func(context.Context, tymux.DaemonConfig) tymux.DaemonVersionInfo { return info }
 	var gotAllow bool

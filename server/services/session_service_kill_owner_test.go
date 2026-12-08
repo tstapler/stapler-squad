@@ -12,8 +12,10 @@ import (
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
+	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -53,7 +55,7 @@ func TestKillTmuxSessionByTitle_RefusedReturnsSentinel(t *testing.T) {
 	readSessionOwnerUUID = func(context.Context, tmux.Socket, string) (string, error) { return "uuid-other", nil }
 
 	err := (&SessionService{}).KillTmuxSessionByTitle(t.Context(), "some title", "uuid-a")
-	require.ErrorIs(t, err, ErrTmuxKillRefused)
+	require.ErrorIs(t, err, sessionports.ErrTmuxKillRefused)
 }
 
 func TestIsTmuxSessionAbsentText(t *testing.T) {
@@ -96,10 +98,10 @@ func deleteNonLiveSession(t *testing.T, title, uuid, marker string, markerErr er
 	}
 
 	svc := NewSessionService(svctest.CreateTestStorage(t), events.NewEventBus(100))
-	require.NoError(t, svc.storage.AddInstance(&instance.Instance{
+	require.NoError(t, svc.storage.AddInstance(instance.NewWithData(fields.Data{
 		Title: title, UUID: uuid, Path: "/tmp/test", Status: domain.Paused, Program: "claude",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
-	}))
+	})))
 	_, err := svc.DeleteSession(t.Context(), connect.NewRequest(&sessionv1.DeleteSessionRequest{Id: uuid}))
 	require.NoError(t, err)
 	svc.Shutdown() // waits for the tracked tmux cleanup goroutine

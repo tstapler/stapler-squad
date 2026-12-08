@@ -4,16 +4,16 @@ import (
 	"context"
 
 	"github.com/tstapler/stapler-squad/session"
-	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 	"github.com/tstapler/stapler-squad/session/workspacepeers"
 )
 
 // GoalStore is the slice of *session.Storage the goal tools call.
 // *session.Storage and a recording test fake are its two implementations.
 type GoalStore interface {
-	SetSessionGoal(ctx context.Context, sessionUUID, goal, status string, tasks []instance.TaskNode, setBy, workspaceKey string) (*instance.SessionGoalData, error)
-	GetSessionGoal(ctx context.Context, sessionUUID string) (*instance.SessionGoalData, error)
-	UpdateSessionTaskStatus(ctx context.Context, sessionUUID, taskID, newStatus string) (*instance.SessionGoalData, error)
+	SetSessionGoal(ctx context.Context, sessionUUID, goal, status string, tasks []sessiongoal.TaskNode, setBy, workspaceKey string) (*sessiongoal.SessionGoalData, error)
+	GetSessionGoal(ctx context.Context, sessionUUID string) (*sessiongoal.SessionGoalData, error)
+	UpdateSessionTaskStatus(ctx context.Context, sessionUUID, taskID, newStatus string) (*sessiongoal.SessionGoalData, error)
 }
 
 var _ GoalStore = (*session.Storage)(nil)

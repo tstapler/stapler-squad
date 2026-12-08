@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // fakeDiagnosticSpawner is a DiagnosticSpawner test double recording the
@@ -27,7 +28,7 @@ type fakeDiagnosticSpawner struct {
 func (f *fakeDiagnosticSpawner) SpawnDiagnosticSession(_ context.Context, item *backlogdto.BacklogItemData, prompt string) (*instance.Instance, error) {
 	f.lastItemID = item.ID
 	f.lastPrompt = prompt
-	inst := &instance.Instance{UUID: f.instUUID}
+	inst := instance.NewWithData(fields.Data{UUID: f.instUUID})
 	return inst, nil
 }
 

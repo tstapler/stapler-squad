@@ -10,11 +10,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 )
 
 // newStaleTestInstance builds a bare *instance.Instance for StaleSessionNotifier tests.
@@ -22,12 +24,12 @@ import (
 // so GetTimeSinceLastMeaningfulOutput()'s fast (atomic-shadow) path reflects it immediately,
 // mirroring the pattern session/review_queue_poller_test.go's makeAcknowledgedInstance uses.
 func newStaleTestInstance(title, uuid string, status domain.Status, lastMeaningfulOutput time.Time) *instance.Instance {
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		UUID:      uuid,
 		Status:    status,
 		CreatedAt: time.Now(),
-	}
+	})
 	inst.LastMeaningfulOutput = lastMeaningfulOutput
 	inst.SyncAtomicTimestamps()
 	return inst

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/writelease"
 
@@ -18,7 +19,7 @@ import (
 // throwaway instance so each call owns an independent lease.
 func newFakeLease(t *testing.T) *writelease.HeldLease {
 	t.Helper()
-	inst := &instance.Instance{UUID: fixturetest.FakeLeaseOwner}
+	inst := instance.NewWithData(fields.Data{UUID: fixturetest.FakeLeaseOwner})
 	l, ok := inst.TryTerminalWriteLease(writelease.LeaseWriterOther)
 	require.True(t, ok)
 	return l

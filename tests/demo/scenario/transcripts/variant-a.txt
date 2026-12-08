@@ -1,0 +1,7 @@
+> Cache the price lookup
+
+Variant: keep the 512 most recent prices in an LRU.
+
+* Edit(pricing/cache.go)
+
+Done. The diff is ready to compare.

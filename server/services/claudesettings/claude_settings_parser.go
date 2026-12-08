@@ -107,10 +107,15 @@ func settingsPaths(projectDir string) []settingsPath {
 // unexported there and not importable from this package.
 func resolveSettingsPathOrOriginal(path string) string {
 	resolved, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return path
+	if err == nil {
+		return resolved
 	}
-	return resolved
+	// A missing file must key the same as it did while it existed (e.g. macOS /var ->
+	// /private/var), or a deletion cannot find the rules it should revoke.
+	if dir, derr := filepath.EvalSymlinks(filepath.Dir(path)); derr == nil {
+		return filepath.Join(dir, filepath.Base(path))
+	}
+	return path
 }
 
 // ClaudeSettingsPathResult is one settings file's parse outcome: its resolved path, the
@@ -188,8 +193,10 @@ const claudeSettingsDenyPriorityOffset = 750
 //   - "Bash"           -- match any Bash invocation
 //   - "Bash(git log*)" -- match Bash where command starts with "git log"
 //   - "Read"           -- match any Read invocation
+//   - "Read(./x/**)"   -- file tools match by target path, see fileRules
+//   - "WebFetch(domain:x)" -- other tools match their input, see inputRule
 //
-// Glob wildcards (*) are converted to regex (.*).
+// Command glob wildcards (*) are converted to regex (.*).
 func claudeAllowsToRules(allows []string, basePriority int, label string) []classifier.Rule {
 	return claudePatternsToRules(allows, basePriority, label, "claude-settings",
 		classifier.AutoAllow, classifier.RiskLow, "allow", "Allowed")
@@ -223,25 +230,38 @@ func claudePatternsToRules(patterns []string, priority int, label, idPrefix stri
 			Reason:    fmt.Sprintf("%s by Claude settings (%s): %s", verbPast, label, pattern),
 		}
 
-		// Parse "ToolName(commandGlob)" or just "ToolName".
-		if idx := strings.Index(pattern, "("); idx != -1 {
-			toolName := pattern[:idx]
-			glob := strings.TrimSuffix(pattern[idx+1:], ")")
-			rule.ToolName = toolName
-			// Convert glob to regex: escape special chars, then replace * -> .*
-			reStr := globToRegex(glob)
-			re, err := regexp.Compile(reStr)
-			if err != nil {
-				log.Warn("[ClaudeSettings] skipping invalid pattern", "pattern", pattern, "err", err)
-				continue
-			}
-			rule.CommandPattern = re
-		} else {
+		// Parse "ToolName(specifier)" or just "ToolName".
+		idx := strings.Index(pattern, "(")
+		if idx == -1 {
 			rule.ToolName = pattern
+			rules = append(rules, rule)
+			continue
 		}
+		toolName := pattern[:idx]
+		spec := strings.TrimSuffix(pattern[idx+1:], ")")
+		if isFileTool(toolName) {
+			rules = append(rules, fileRules(rule, toolName, spec, label)...)
+			continue
+		}
+		if !isCommandTool(toolName) {
+			rules = append(rules, inputRule(rule, toolName, spec))
+			continue
+		}
+		rule.ToolName = toolName
+		// Convert glob to regex: escape special chars, then replace * -> .*
+		re, err := regexp.Compile(globToRegex(spec))
+		if err != nil {
+			log.Warn("[ClaudeSettings] skipping invalid pattern", "pattern", pattern, "err", err)
+			continue
+		}
+		rule.CommandPattern = re
 		rules = append(rules, rule)
 	}
 	return rules
+}
+
+func toolsPattern(tools []string) *regexp.Regexp {
+	return regexp.MustCompile("(?i)^(" + strings.Join(tools, "|") + ")$")
 }
 
 // globToRegex converts a simple glob pattern to a regex string, anchored at both ends unless

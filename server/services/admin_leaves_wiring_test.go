@@ -25,6 +25,8 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/streamhub"
 	"github.com/tstapler/stapler-squad/session/tcc"
 )
@@ -55,10 +57,10 @@ func TestSessionService_should_ListLiveSessionTitlesInTCCStatus(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	gate := tcc.NewConsentGate(func(string) tcc.Result { return tcc.Result{Protected: true, Root: "/protected"} }, nil, nil)
-	enricher := instance.NewWorktreeEnricher(instance.WorktreeEnricherConfig{Ready: gate.Ready, Probe: func(string) (*instance.WorktreeInfo, error) { return &instance.WorktreeInfo{}, nil }})
+	enricher := repopath.NewWorktreeEnricher(repopath.WorktreeEnricherConfig{Ready: gate.Ready, Probe: func(string) (*repopath.WorktreeInfo, error) { return &repopath.WorktreeInfo{}, nil }})
 	t.Cleanup(enricher.Stop)
 	svc := newCreateTestService(t, svctest.CreateTestStorage(t))
-	live := &instance.Instance{Title: "tcc-live", UUID: "tcc-uuid", Path: root, Status: domain.Paused}
+	live := instance.NewWithData(fields.Data{Title: "tcc-live", UUID: "tcc-uuid", Path: root, Status: domain.Paused})
 	svc.ReviewQueuePoller.AddInstance(live)
 	t.Cleanup(func() { svc.ReviewQueuePoller.RemoveInstance(live.Title) })
 	svc.SetTCCEnrichment(gate, enricher, true)

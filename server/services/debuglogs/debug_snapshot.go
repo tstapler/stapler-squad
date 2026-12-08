@@ -175,7 +175,7 @@ func collectSessionSnapshots(ctx context.Context, instances []*instance.Instance
 
 		// Capture pane content with per-instance timeout
 		paneCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		content, err := inst.CapturePaneContentFinal()
+		content, err := inst.Terminal().CapturePaneContentFinal()
 		cancel()
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("capture-pane for session '%s': %v", inst.Title, err))
@@ -190,7 +190,7 @@ func collectSessionSnapshots(ctx context.Context, instances []*instance.Instance
 
 		// Capture raw pane content
 		rawCtx, rawCancel := context.WithTimeout(ctx, 5*time.Second)
-		rawContent, err := inst.CapturePaneContentRaw()
+		rawContent, err := inst.Terminal().CapturePaneContentRaw()
 		rawCancel()
 		if err != nil {
 			errors = append(errors, fmt.Sprintf("capture-pane-raw for session '%s': %v", inst.Title, err))

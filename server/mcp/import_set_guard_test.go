@@ -54,7 +54,9 @@ var allowedImports = map[string]map[string]string{
 		modulePrefix + "session/git":                         "worktree types",
 		modulePrefix + "session/instance":                    "instance types",
 		modulePrefix + "session/itemlink":                    "item-link ownership resolution",
+		modulePrefix + "session/launch":                      "MCP proof header, files and redaction (moved from session/instance)",
 		modulePrefix + "session/nudgeoutcomes":               "nudge outcome counter",
+		modulePrefix + "session/sessiongoal":                 "goal and task-tree values (moved from session/instance)",
 		modulePrefix + "session/workspacepeers":              "workspace peer lister behind list_workspace_peers",
 		modulePrefix + "session/writelease":                  "terminal write lease and pane submit",
 	},
@@ -77,6 +79,7 @@ var allowedImports = map[string]map[string]string{
 		modulePrefix + "session/hostclaim":         "claim verdict values",
 		modulePrefix + "session/instance":          "instance types",
 		modulePrefix + "session/itemlink":          "item-link ownership resolution",
+		modulePrefix + "session/repopath":          "repo path and GitHub ref resolution",
 		modulePrefix + "session/terminalstate":     "terminal-status predicate",
 	},
 	"mcpkit": {
@@ -92,6 +95,7 @@ var allowedImports = map[string]map[string]string{
 		modulePrefix + "session/domain/backlogdto": "backlog DTOs",
 		modulePrefix + "session/instance":          "instance types",
 		modulePrefix + "session/itemlink":          "item-link store port",
+		modulePrefix + "session/launch":            "MCP proof header and file check",
 	},
 }
 

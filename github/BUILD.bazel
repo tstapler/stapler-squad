@@ -93,6 +93,7 @@ go_test(
         "telemetry_transport_test.go",
         "test_hermetic_test.go",
         "url_parser_alloc_test.go",
+        "url_parser_pr_suffix_test.go",
         "url_parser_test.go",
         "user_pr_cache_annotate_legacy_test.go",
         "user_pr_cache_annotate_test.go",

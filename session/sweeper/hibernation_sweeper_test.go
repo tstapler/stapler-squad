@@ -9,12 +9,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	appconfig "github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/detection"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/internal/procbackendtest"
 	"github.com/tstapler/stapler-squad/session/memory/memorytest"
 	"github.com/tstapler/stapler-squad/session/procbackend"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -119,7 +124,7 @@ func makeTestSweeper(t *testing.T, memReader *memorytest.FakeReader, threshold i
 func makeIdleInstance(t *testing.T, uuid, title string, idleFor time.Duration) *instance.Instance {
 	t.Helper()
 	now := time.Now()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		UUID:      uuid,
 		Title:     title,
 		Path:      "/tmp/test",
@@ -127,7 +132,7 @@ func makeIdleInstance(t *testing.T, uuid, title string, idleFor time.Duration) *
 		Program:   "claude",
 		CreatedAt: now.Add(-idleFor),
 		UpdatedAt: now,
-	}
+	})
 	// Set LastMeaningfulOutput so TimeSinceLastMeaningfulOutput returns idleFor.
 	inst.LastMeaningfulOutput = now.Add(-idleFor)
 	// TimeSinceLastMeaningfulOutput() reads the lock-free atomic shadow, not the plain
@@ -510,5 +515,82 @@ func BenchmarkSweeper_SystemMemoryPct_Cached(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_, _ = sweeper.SystemMemoryPct()
+	}
+}
+
+type fixedPiSource struct{ status detection.DetectedStatus }
+
+func (f fixedPiSource) CurrentStatus() detection.DetectedStatus { return f.status }
+func (f fixedPiSource) StatusContext() string                   { return "" }
+
+func TestSweeper_should_notHibernate_When_DetectorReportsWorking(t *testing.T) {
+	t.Parallel()
+	statuses := []detection.DetectedStatus{detection.StatusExecuting, detection.StatusProcessing, detection.StatusCompacting}
+	for _, status := range statuses {
+		for _, pressure := range []bool{false, true} {
+			t.Run(fmt.Sprintf("status=%v/pressure=%t", status, pressure), func(t *testing.T) {
+				t.Parallel()
+				reader := &memorytest.FakeReader{SystemPct: 95}
+				sweeper, _, cleanup := makeTestSweeper(t, reader, 85)
+				defer cleanup()
+				inst := makeIdleInstance(t, "working", "working", time.Hour)
+				mgr := statusmgr.NewInstanceStatusManager()
+				mgr.RegisterPiStatusSource(inst.Title, fixedPiSource{status: status})
+				inst.SetStatusManager(mgr)
+				if pressure {
+					sweeper.sweepResourcePressure(context.Background(), []*instance.Instance{inst})
+				} else {
+					sweeper.cfg.Hibernation.IdleTimeoutMinutes = 20
+					sweeper.liveProvider = terminalViewLiveProvider{instances: []*instance.Instance{inst}}
+					sweeper.sweep(context.Background())
+				}
+				assert.Equal(t, domain.Active, inst.GetLifecycleStatus())
+				assert.Empty(t, inst.HibernateReasonForTest())
+			})
+		}
+	}
+}
+
+// livePanePM serves fixed pane text, standing in for an agent that is still producing
+// output while the poller's cached idle clock lags behind.
+type livePanePM struct {
+	procbackendtest.FakeLivenessProcessManager
+	text string
+}
+
+func (p *livePanePM) CapturesAreCached()                     {}
+func (p *livePanePM) CapturePaneContent() (string, error)    { return p.text, nil }
+func (p *livePanePM) CapturePaneContentRaw() (string, error) { return p.text, nil }
+func (p *livePanePM) CapturePaneContentWithOptions(string, string) (string, error) {
+	return p.text, nil
+}
+func (p *livePanePM) CaptureViewport(int) (string, error) { return p.text, nil }
+
+func TestSweeper_should_notHibernate_When_FreshPaneCaptureShowsOutputDespiteStaleClock(t *testing.T) {
+	t.Parallel()
+	for _, pressure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pressure=%t", pressure), func(t *testing.T) {
+			t.Parallel()
+			reader := &memorytest.FakeReader{SystemPct: 95}
+			sweeper, _, cleanup := makeTestSweeper(t, reader, 85)
+			defer cleanup()
+			inst := makeIdleInstance(t, "stale-clock", "stale-clock", time.Hour).
+				WithProcessManagerForTest(&livePanePM{
+					FakeLivenessProcessManager: procbackendtest.FakeLivenessProcessManager{Alive: true},
+					text:                       "✻ Pondering… (12m 3s · esc to interrupt)\nrunning tests",
+				})
+			inst.SetStartedForTest(true)
+			require.GreaterOrEqual(t, inst.HibernationIdleDuration(), 59*time.Minute)
+			if pressure {
+				sweeper.sweepResourcePressure(context.Background(), []*instance.Instance{inst})
+			} else {
+				sweeper.cfg.Hibernation.IdleTimeoutMinutes = 20
+				sweeper.liveProvider = terminalViewLiveProvider{instances: []*instance.Instance{inst}}
+				sweeper.sweep(context.Background())
+			}
+			assert.Less(t, inst.HibernationIdleDuration(), time.Minute, "fresh capture must reset the idle clock")
+			assert.Equal(t, domain.Active, inst.GetLifecycleStatus())
+			assert.Empty(t, inst.HibernateReasonForTest())
+		})
 	}
 }

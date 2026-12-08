@@ -88,10 +88,10 @@ function buildHistoryResponse(notifications: FixtureNotification[]) {
 async function mockNotificationHistory(
   page: Page,
   notifications: FixtureNotification[],
-  opts?: { delayMs?: number }
+  opts?: { heldUntil?: Promise<void> }
 ) {
   await page.route("**/api/session.v1.SessionService/GetNotificationHistory", async (route) => {
-    if (opts?.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+    await opts?.heldUntil;
     await route.fulfill({ json: buildHistoryResponse(notifications) });
   });
 }
@@ -364,10 +364,12 @@ test.describe("notifications-needs-decision", () => {
   });
 
   test("loading indicator shows before first poll response, never a false All caught up", async ({ page }) => {
+    let release = () => {};
+    const heldUntil = new Promise<void>((resolve) => { release = resolve; });
     await mockNotificationHistory(
       page,
       [{ id: "n-loading-read", sessionId: "s-loading-read", notificationType: "NOTIFICATION_TYPE_TASK_COMPLETE", isRead: true }],
-      { delayMs: 800 }
+      { heldUntil }
     );
     const main = await openNotificationsPage(page);
 
@@ -377,6 +379,7 @@ test.describe("notifications-needs-decision", () => {
     const emptyStateText = main.getByTestId("needs-decision-empty").getByText("All caught up");
     await expect(main.getByText("Loading notifications...")).toBeVisible();
     await expect(emptyStateText).toHaveCount(0);
+    release();
     await expect(emptyStateText).toBeVisible({ timeout: 5000 });
   });
 });

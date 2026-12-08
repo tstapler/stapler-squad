@@ -13,6 +13,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/prset"
 	"github.com/tstapler/stapler-squad/telemetry"
 )
 
@@ -66,8 +67,8 @@ func DriftSkipped() int64 { return prMirrorDrift.skipped.Load() }
 
 // prMirrorStore is what the reconciler needs from storage.
 type prMirrorStore interface {
-	instance.PrMirrorPersister
-	ListPRMirrors(ctx context.Context) (map[string]instance.PRMirror, error)
+	prset.PrMirrorPersister
+	ListPRMirrors(ctx context.Context) (map[string]prset.PRMirror, error)
 }
 
 // Reconciler asserts every session's legacy PR columns equal its
@@ -98,16 +99,16 @@ func (r *Reconciler) RunOnce(ctx context.Context) (corrected, skipped int) {
 		if ctx.Err() != nil {
 			break
 		}
-		var prior *instance.PRMirror
+		var prior *prset.PRMirror
 		if m, ok := stored[inst.Snapshot().UUID]; ok && err == nil {
 			prior = &m
 		}
 		switch inst.ReconcilePRMirror(prior, r.store) {
-		case instance.MirrorCorrected:
+		case prset.MirrorCorrected:
 			corrected++
-		case instance.MirrorUnrepresentedSkipped:
+		case prset.MirrorUnrepresentedSkipped:
 			skipped++
-		case instance.MirrorInSync:
+		case prset.MirrorInSync:
 		}
 	}
 	prMirrorDrift.add(kindCorrected, int64(corrected))

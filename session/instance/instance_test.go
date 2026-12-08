@@ -11,13 +11,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/internal/fixturetest"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 
 	"github.com/tstapler/stapler-squad/session/domain"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/executor/safeexec"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/gitwt"
@@ -57,17 +60,19 @@ func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 
 	// Test our fix function directly instead of trying to mock everything
 	// Create a test instance with a gitWorktree that points to a real path
-	instance := &Instance{
-		Title:     "Test Instance",
-		Path:      "/path/to/repo",
-		Branch:    "test-branch",
-		Status:    domain.Active,
-		Height:    100,
-		Width:     200,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Program:   "claude",
-		gitManager: gitwt.Manager{
+	instance := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:     "Test Instance",
+			Path:      "/path/to/repo",
+			Branch:    "test-branch",
+			Status:    domain.Active,
+			Height:    100,
+			Width:     200,
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+			Program:   "claude",
+		})
+		built.gitManager = gitwt.Manager{
 			Worktree: git.NewGitWorktreeFromStorage(
 				"/path/to/repo",
 				worktreePath,
@@ -75,9 +80,10 @@ func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 				"test-branch",
 				"abcdef1234567890",
 			),
-		},
-	}
-	instance.started.Store(true)
+		}
+		return built
+	}()
+	instance.started().Store(true)
 
 	// Test 1: Worktree exists - instance should not be paused
 	checkInstanceStatus(t, instance, worktreePath, false)
@@ -91,17 +97,19 @@ func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 	// Reload the instance from data - this should detect the missing worktree
 	// We need to use a modified approach since we can't call the actual FromInstanceData
 	// which would try to start a real session
-	instance = &Instance{
-		Title:     "Test Instance",
-		Path:      "/path/to/repo",
-		Branch:    "test-branch",
-		Status:    domain.Active,
-		Height:    100,
-		Width:     200,
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
-		Program:   "claude",
-		gitManager: gitwt.Manager{
+	instance = func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:     "Test Instance",
+			Path:      "/path/to/repo",
+			Branch:    "test-branch",
+			Status:    domain.Active,
+			Height:    100,
+			Width:     200,
+			CreatedAt: time.Now(),
+			UpdatedAt: time.Now(),
+			Program:   "claude",
+		})
+		built.gitManager = gitwt.Manager{
 			Worktree: git.NewGitWorktreeFromStorage(
 				"/path/to/repo",
 				worktreePath,
@@ -109,9 +117,10 @@ func TestFromInstanceDataWithMissingWorktree(t *testing.T) {
 				"test-branch",
 				"abcdef1234567890",
 			),
-		},
-	}
-	instance.started.Store(true)
+		}
+		return built
+	}()
+	instance.started().Store(true)
 
 	// Test 2: Apply our fix - check if worktree exists and update status.
 	// Use ForceStatus, not a bare `instance.Status = Paused` field write: the
@@ -406,7 +415,7 @@ func TestDestroy_should_CaptureDiffStatsBeforeCleanupWorktree_When_UpdateDiffSta
 		t.Fatalf("failed to dirty the worktree: %v", err)
 	}
 
-	inst := &Instance{Title: "diff-capture-test", UUID: "sess-diff-capture"}
+	inst := NewWithData(fields.Data{Title: "diff-capture-test", UUID: "sess-diff-capture"})
 	inst.RegisterLifecycleListener(&funcLifecycleListener{fn: func(domain.LifecycleEvent, string) {}})
 	inst.SetGitWorktree(wt) // also sets started=true
 
@@ -454,7 +463,7 @@ func TestDestroy_should_SkipDiffStatsCapture_When_NoLifecycleListenerRegistered(
 		t.Fatalf("failed to dirty the worktree: %v", err)
 	}
 
-	inst := &Instance{Title: "diff-skip-test", UUID: "sess-diff-skip"}
+	inst := NewWithData(fields.Data{Title: "diff-skip-test", UUID: "sess-diff-skip"})
 	inst.SetGitWorktree(wt) // also sets started=true — no RegisterLifecycleListener call
 
 	if err := inst.ForceDestroy(); err != nil {
@@ -496,7 +505,7 @@ func TestInstance_UpdateDiffStats_should_SetHasCommitsAhead_When_BranchHasNewCom
 		t.Fatalf("CommitChanges(): %v", err)
 	}
 
-	inst := &Instance{Title: "has-commits-ahead-test", UUID: "sess-has-commits-ahead", Status: domain.Active}
+	inst := NewWithData(fields.Data{Title: "has-commits-ahead-test", UUID: "sess-has-commits-ahead", Status: domain.Active})
 	inst.SetGitWorktree(wt) // also sets started=true
 
 	if err := inst.UpdateDiffStats(); err != nil {
@@ -515,8 +524,8 @@ func TestInstance_UpdateDiffStats_should_SetHasCommitsAhead_When_BranchHasNewCom
 // it must stay at its false zero value through a real UpdateDiffStats pass.
 func TestInstance_GetHasCommitsAhead_should_ReturnFalse_When_NoWorktree(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "dir-session-no-worktree-test", UUID: "sess-dir-no-worktree", Status: domain.Active, Path: t.TempDir()}
-	inst.started.Store(true)
+	inst := NewWithData(fields.Data{Title: "dir-session-no-worktree-test", UUID: "sess-dir-no-worktree", Status: domain.Active, Path: t.TempDir()})
+	inst.started().Store(true)
 
 	if err := inst.UpdateDiffStats(); err != nil {
 		t.Fatalf("UpdateDiffStats(): %v", err)
@@ -539,7 +548,7 @@ func TestInstance_GetBaseCommitSHA_should_ReturnWorktreeBaseSHA_When_WorktreeMod
 	const wantSHA = "abc123worktreebase"
 	wt := git.NewGitWorktreeFromStorage("/fake/repo", "/fake/worktree", "worktree-base-sha-test", "feature-branch", wantSHA)
 
-	inst := &Instance{Title: "worktree-base-sha-test", UUID: "sess-worktree-base-sha"}
+	inst := NewWithData(fields.Data{Title: "worktree-base-sha-test", UUID: "sess-worktree-base-sha"})
 	inst.SetGitWorktree(wt) // also sets started=true
 
 	if got := inst.GetBaseCommitSHA(); got != wantSHA {
@@ -555,7 +564,7 @@ func TestInstance_GetBaseCommitSHA_should_ReturnWorktreeBaseSHA_When_WorktreeMod
 func TestInstance_GetBaseCommitSHA_should_ReturnDirBaseSHA_When_DirectoryModeSession(t *testing.T) {
 	t.Parallel()
 	const wantSHA = "def456dirbase"
-	inst := &Instance{Title: "dir-base-sha-test", UUID: "sess-dir-base-sha", Path: t.TempDir()}
+	inst := NewWithData(fields.Data{Title: "dir-base-sha-test", UUID: "sess-dir-base-sha", Path: t.TempDir()})
 	inst.SetDirBaseSHA(wantSHA)
 
 	if got := inst.GetBaseCommitSHA(); got != wantSHA {
@@ -569,7 +578,7 @@ func TestInstance_GetBaseCommitSHA_should_ReturnDirBaseSHA_When_DirectoryModeSes
 // should surface as "", not a panic or a placeholder.
 func TestInstance_GetBaseCommitSHA_should_ReturnEmptyString_When_NeitherWorktreeNorDirBaseSet(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "no-base-sha-test", UUID: "sess-no-base-sha"}
+	inst := NewWithData(fields.Data{Title: "no-base-sha-test", UUID: "sess-no-base-sha"})
 
 	if got := inst.GetBaseCommitSHA(); got != "" {
 		t.Fatalf("GetBaseCommitSHA() = %q, want empty string when neither worktree nor dir base SHA is set", got)
@@ -585,7 +594,7 @@ func TestInstance_GetBaseCommitSHA_should_ReturnEmptyString_When_NeitherWorktree
 // accurate "this session never did anything," not a missed capture.
 func TestDestroy_should_FireEventStoppedWithEmptyDiff_When_InstanceNeverStarted(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{Title: "never-started-test", UUID: "sess-never-started"}
+	inst := NewWithData(fields.Data{Title: "never-started-test", UUID: "sess-never-started"})
 
 	var gotEvent domain.LifecycleEvent
 	fired := false
@@ -616,7 +625,7 @@ func TestDestroy_should_FireEventStoppedWithEmptyDiff_When_InstanceNeverStarted(
 // FromInstanceData() unchanged.
 func TestInstance_Note_RoundTripsThroughSerialization(t *testing.T) {
 	t.Parallel()
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:     "note-round-trip-test",
 		UUID:      "sess-note-round-trip",
 		Path:      "/path/to/repo",
@@ -624,7 +633,7 @@ func TestInstance_Note_RoundTripsThroughSerialization(t *testing.T) {
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	inst.SetNote("left this waiting on CI")
 
 	data := inst.ToInstanceData()
@@ -805,17 +814,13 @@ func (r forceWorktreeAddFailureRunner) Start(ctx context.Context, dir, name stri
 func (r forceWorktreeAddFailureRunner) IsRemote() bool { return false }
 
 // forceWorktreeAddFailureTarget is a local ExecutionTarget whose Runner()
-// returns forceWorktreeAddFailureRunner. ExecutionTarget's executionTarget()
-// method is unexported (a sealed interface, see execution_target.go), so this
-// type can only be defined from within package session -- exactly why it
-// lives in a _test.go file here rather than a shared test-util package.
-type forceWorktreeAddFailureTarget struct{}
+// returns forceWorktreeAddFailureRunner. ExecutionTarget is sealed in
+// session/proccontract, so it embeds LocalTarget and overrides only Runner().
+type forceWorktreeAddFailureTarget struct{ proccontract.LocalTarget }
 
-func (forceWorktreeAddFailureTarget) IsRemote() bool { return false }
 func (forceWorktreeAddFailureTarget) Runner() tmux.CommandRunner {
 	return forceWorktreeAddFailureRunner{real: tmux.LocalRunner{}}
 }
-func (forceWorktreeAddFailureTarget) executionTarget() {}
 
 // TestInstance_Start_should_FailBeforeSpawn_When_NewWorktreeResolvesToRepoRoot
 // exercises Story 3.3.1's structural guard: session/instance.go:1710's
@@ -867,16 +872,19 @@ func TestInstance_Start_should_FailBeforeSpawn_When_NewWorktreeResolvesToRepoRoo
 	require.NoError(t, os.WriteFile(filepath.Join(adminDir, "gitdir"), []byte(filepath.Join(repoDir, ".git")+"\n"), 0644))
 	require.NoError(t, os.WriteFile(filepath.Join(adminDir, "HEAD"), []byte("ref: refs/heads/existing-branch\n"), 0644))
 
-	inst := &Instance{
-		Title:           "guard-structural-fail",
-		UUID:            "guard-structural-fail-uuid",
-		Path:            repoDir,
-		Program:         "sleep 300",
-		SessionType:     domain.SessionTypeNewWorktree,
-		Branch:          "existing-branch",
-		Permissions:     domain.GetManagedPermissions(),
-		ExecutionTarget: forceWorktreeAddFailureTarget{},
-	}
+	inst := func() *Instance {
+		built := NewWithData(fields.Data{
+			Title:       "guard-structural-fail",
+			UUID:        "guard-structural-fail-uuid",
+			Path:        repoDir,
+			Program:     "sleep 300",
+			SessionType: domain.SessionTypeNewWorktree,
+			Branch:      "existing-branch",
+			Permissions: domain.GetManagedPermissions(),
+		})
+		built.ExecutionTarget = forceWorktreeAddFailureTarget{}
+		return built
+	}()
 
 	startErr := inst.Start(true)
 
@@ -912,7 +920,7 @@ func TestInstance_Start_should_FailBeforeSpawn_When_PreSpawnCollisionGuardReturn
 	repoDir := t.TempDir()
 	require.NoError(t, git.InitializeProjectDirectory(repoDir))
 
-	inst := &Instance{
+	inst := NewWithData(fields.Data{
 		Title:            "guard-collision-fail",
 		UUID:             "guard-collision-fail-uuid",
 		Path:             repoDir,
@@ -920,7 +928,7 @@ func TestInstance_Start_should_FailBeforeSpawn_When_PreSpawnCollisionGuardReturn
 		SessionType:      domain.SessionTypeExistingWorktree,
 		ExistingWorktree: repoDir,
 		Permissions:      domain.GetManagedPermissions(),
-	}
+	})
 	inst.SetPreSpawnCollisionGuard(func(string) error { return errors.New("forced collision") })
 
 	startErr := inst.Start(true)

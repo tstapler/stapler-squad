@@ -109,12 +109,14 @@ const mockWatchSessions = jest.fn();
 const mockListSessions = jest.fn();
 const mockStopWatching = jest.fn();
 const mockCreateSession = jest.fn();
+const mockRunWorkflow = jest.fn();
 
 jest.mock("@connectrpc/connect", () => ({
   createClient: () => ({
     watchSessions: mockWatchSessions,
     listSessions: mockListSessions,
     createSession: mockCreateSession,
+    runWorkflow: mockRunWorkflow,
   }),
   ConnectError: class ConnectError extends Error {
     metadata: Headers;
@@ -698,5 +700,42 @@ describe("useSessionService createSession restartFromSessionId passthrough", () 
       expect.objectContaining({ confirmRestartWithLiveSource: true }),
       expect.anything()
     );
+  });
+});
+
+describe("useSessionService runWorkflow failure routing", () => {
+  const failure = new Error("target directory does not exist");
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockRunWorkflow.mockRejectedValue(failure);
+  });
+
+  async function run(options?: { onFailure?: (err: unknown) => void }) {
+    const store = makeTestStore();
+    const { result } = renderHook(() => useSessionService({ autoWatch: false, enabled: true }), {
+      wrapper: makeWrapper(store),
+    });
+    let sessionId: string | null = "unset";
+    await act(async () => {
+      sessionId = await result.current.runWorkflow({ id: "wf-1" }, options);
+    });
+    return { sessionId, sharedError: getRootState(store).sessions.error };
+  }
+
+  it("hands the raw error to onFailure and leaves the shared banner alone", async () => {
+    const onFailure = jest.fn();
+    const { sessionId, sharedError } = await run({ onFailure });
+
+    expect(sessionId).toBeNull();
+    expect(onFailure).toHaveBeenCalledWith(failure);
+    expect(sharedError).toBeNull();
+  });
+
+  it("reports to the shared banner without onFailure", async () => {
+    const { sessionId, sharedError } = await run();
+
+    expect(sessionId).toBeNull();
+    expect(sharedError).toBe("target directory does not exist");
   });
 });

@@ -87,9 +87,10 @@ func TestGetBySession_should_SkipIndexedIDsNoLongerPending(t *testing.T) {
 func TestGetApprovalMetadataBySession_should_CopyEveryField(t *testing.T) {
 	t.Parallel()
 	s := NewApprovalStore("")
+	created := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	a := &PendingApproval{
 		ID: "a1", SessionID: "s", ToolName: "Bash", ToolInput: map[string]interface{}{"command": "ls"},
-		Cwd: "/w", Orphaned: false, EscalationReason: "why", EscalationCategory: "cat", RiskLevel: "high",
+		CreatedAt: created, Cwd: "/w", Orphaned: false, EscalationReason: "why", EscalationCategory: "cat", RiskLevel: "high",
 	}
 	require.NoError(t, s.Create(a))
 	metas := s.GetApprovalMetadataBySession("s")
@@ -99,6 +100,7 @@ func TestGetApprovalMetadataBySession_should_CopyEveryField(t *testing.T) {
 	assert.Equal(t, "Bash", m.ToolName)
 	assert.Equal(t, map[string]interface{}{"command": "ls"}, m.ToolInput)
 	assert.Equal(t, "/w", m.Cwd)
+	assert.Equal(t, created, m.CreatedAt, "the review queue retires orphans by comparing it with the acknowledgment")
 	assert.False(t, m.Orphaned)
 	assert.Equal(t, "why", m.EscalationReason)
 	assert.Equal(t, "cat", m.EscalationCategory)

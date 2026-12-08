@@ -15,6 +15,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/internal/svctest"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/vc"
 )
 
@@ -22,7 +23,7 @@ func wiredVCSService(t *testing.T) (*WorkspaceService, string) {
 	t.Helper()
 	dir, _, _ := svctest.NewVCSStatusTestRepo(t)
 	ws := NewWorkspaceService(nil, nil)
-	ws.SetLiveFinder(&svctest.StubLiveFinder{Inst: &instance.Instance{Title: "wired", Path: dir, Status: domain.Paused, Program: "claude"}})
+	ws.SetLiveFinder(&svctest.StubLiveFinder{Inst: instance.NewWithData(fields.Data{Title: "wired", Path: dir, Status: domain.Paused, Program: "claude"})})
 	return ws, dir
 }
 

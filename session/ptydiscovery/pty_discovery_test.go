@@ -12,6 +12,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tmux"
 	"github.com/tstapler/stapler-squad/testutil/wait"
 )
@@ -65,9 +66,9 @@ func TestPTYDiscovery_SetSessions(t *testing.T) {
 	pd := NewPTYDiscovery()
 
 	sessions := []*instance.Instance{
-		{Title: "session1", Status: domain.Active, Program: "claude"},
-		{Title: "session2", Status: domain.Paused, Program: "claude"},
-		{Title: "session3", Status: domain.Active, Program: "aider"},
+		instance.NewWithData(fields.Data{Title: "session1", Status: domain.Active, Program: "claude"}),
+		instance.NewWithData(fields.Data{Title: "session2", Status: domain.Paused, Program: "claude"}),
+		instance.NewWithData(fields.Data{Title: "session3", Status: domain.Active, Program: "aider"}),
 	}
 
 	pd.SetSessions(sessions)
@@ -451,7 +452,7 @@ func TestPTYDiscovery_Stop_JoinsMonitorLoop(t *testing.T) {
 	var releaseOnce sync.Once
 	t.Cleanup(func() { releaseOnce.Do(func() { close(lister.releaseCh) }) })
 
-	pd := NewPTYDiscoveryWithConfig(instance.PTYDiscoveryConfig{DiscoveryInterval: time.Millisecond}, WithSessionLister(lister))
+	pd := NewPTYDiscoveryWithConfig(PTYDiscoveryConfig{DiscoveryInterval: time.Millisecond}, WithSessionLister(lister))
 	pd.Start()
 
 	// Block until monitorLoop's initial Refresh() call reaches

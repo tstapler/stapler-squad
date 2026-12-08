@@ -100,12 +100,16 @@ func (Service) UpdateBackgroundModels(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid effort %q", effort))
 	}
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 	// Keep hand-set pins on keys the panel doesn't list so a save never wipes them.
 	features = keepUnlisted(features, cfg.BackgroundModels.Features, config.BackgroundFeatureKeys())
 	stages = keepUnlisted(stages, cfg.BackgroundModels.Stages, config.BackgroundStageRoles())
 	cfg.BackgroundModels = config.BackgroundModelsConfig{Features: features, Stages: stages, Effort: effort}
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("save background models: %w", err))
 	}
 	log.Info("background models updated", "features", features, "stages", stages, "effort", effort)

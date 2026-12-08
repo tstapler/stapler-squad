@@ -3,7 +3,7 @@ package backlogsvc
 // backlog_service_stuck.go — RPC handlers for the stuck-backlog-item read
 // surface (ListStuckBacklogItems, SnoozeStuckItem), Phase 3 (Epic 3.1) of the
 // backlog-stuck-item-visibility feature. ListStuckBacklogItems is a pure read
-// (mirrors backlog_service_query.go patterns); SnoozeStuckItem is a small
+// (mirrors reads/query.go patterns); SnoozeStuckItem is a small
 // state mutation (mirrors backlog_service_lifecycle.go patterns). Both are
 // kept together in this file since they were added as a single RPC surface.
 
@@ -23,6 +23,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/backlogsvc/backlogproto"
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/stuck"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
@@ -144,7 +145,7 @@ func (s *BacklogService) ListStuckBacklogItems(
 	}
 
 	s.populateAutoMerge(ctx, items, req.Msg.GetRefreshAutoMerge())
-	s.populatePRCounts(ctx, items)
+	s.PopulatePRCounts(ctx, items)
 
 	return connect.NewResponse(&sessionv1.ListStuckBacklogItemsResponse{Items: items}), nil
 }
@@ -320,12 +321,26 @@ func (s *BacklogService) remediationActionByReason(reason domain.StuckReason) fu
 			return s.AutoReopenForPRFix(ctx, itemID, "Manually triggered reopen — item was stuck in pr_pending with no PR reference (BUG-040)")
 		}
 	case domain.StuckReasonPRNeedsFix:
-		return func(ctx context.Context, itemID string) error {
-			return s.AutoReopenForPRFix(ctx, itemID, "Manually triggered PR fix retry — PR has failing CI, blocking reviews, or a merge conflict")
-		}
+		return s.retryPRFix
 	default:
 		return nil
 	}
+}
+
+// SetPRVerifier wires the PR ownership check retryPRFix uses.
+func (s *BacklogService) SetPRVerifier(l *backlog.BacklogLifecycleListener) { s.prVerifier = l }
+
+// PRVerifier is the wired verifier, for wiring assertions.
+func (s *BacklogService) PRVerifier() *backlog.BacklogLifecycleListener { return s.prVerifier }
+
+// retryPRFix is the operator's "Retry now" for pr_needs_fix.
+func (s *BacklogService) retryPRFix(ctx context.Context, itemID string) error {
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err != nil {
+		return fmt.Errorf("load item: %w", err)
+	}
+	return s.AutoReopenForPRFix(ctx, itemID, s.prVerifier.UnverifiedPRDisclaimer(ctx, item)+
+		"Manually triggered PR fix retry — PR has failing CI, blocking reviews, or a merge conflict")
 }
 
 // TriggerRemediationNow immediately runs the reason-specific remediation

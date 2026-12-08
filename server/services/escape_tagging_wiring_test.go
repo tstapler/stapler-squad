@@ -16,6 +16,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
@@ -90,7 +91,7 @@ func TestSessionService_should_DriveTheInstalledTagPoller_When_SetAfterConstruct
 
 	pool := &modelRecordingPool{}
 	poller := tagpoller.NewSessionTagClassificationPoller(pool, classifier.NewTaggingEngine())
-	poller.AddInstance(&instance.Instance{Title: "tagged"})
+	poller.AddInstance(instance.NewWithData(fields.Data{Title: "tagged"}))
 	svc.SetSessionTagPoller(poller)
 	update.Msg.Config.Model = "opus"
 	_, err = svc.UpdateTaggingClassifierConfig(ctx, update)

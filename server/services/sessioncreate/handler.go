@@ -23,14 +23,16 @@ import (
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/prompts"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/repopath"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/session/summaries"
 	"github.com/tstapler/stapler-squad/session/tagpoller"
 )
 
 // GitHubResolver turns a GitHub URL into a local clone.
-type GitHubResolver func(ctx context.Context, input string, enterpriseHosts []string) (localPath string, ref *instance.GitHubRef, err error)
+type GitHubResolver func(ctx context.Context, input string, enterpriseHosts []string) (localPath string, ref *repopath.GitHubRef, err error)
 
 // Deps are what session creation reads from and calls on its host.
 //
@@ -54,7 +56,7 @@ type Deps struct {
 	Registry          func() *registry.Registry
 	Poller            func() *session.ReviewQueuePoller
 	TagPoller         func() *tagpoller.SessionTagClassificationPoller
-	StatusManager     func() *instance.InstanceStatusManager
+	StatusManager     func() *statusmgr.InstanceStatusManager
 	UserPRCache       func() *githubpkg.UserPRCache
 	RemoteStores      func() (*sshremote.KeyStore, *sshremote.KnownHostsStore)
 	PermissionHandler func() sshremote.PermissionRequestHandler

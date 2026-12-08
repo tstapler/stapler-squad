@@ -7,37 +7,43 @@ package services
 //   - Error-path tests (missing session ID, session not in DB, session not running)
 //     require no tmux and use only storage + poller fixture plumbing.
 //   - Success-path tests pre-populate an Instance's in-memory shell registry via
-//     session.Instance.AddShellInMemory to avoid spawning real tmux processes.
+//     shells.Shells.AddShellInMemory to avoid spawning real tmux processes.
 //   - RestartShell_Success is omitted: RestartShell always spawns a new sibling
 //     tmux session (handle.Spawn), which requires a live tmux server; this belongs
 //     in integration tests rather than unit tests.
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
+	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/shells"
 )
 
 // makeStoppedShell returns a Shell in the Stopped state with closed channels so
 // that DeleteShell's watcherDone drain completes immediately.
-func makeStoppedShell(id, name string) *instance.Shell {
+func makeStoppedShell(id, name string) *shells.Shell {
 	exitCh := make(chan struct{})
 	close(exitCh)
 	watcherDone := make(chan struct{})
 	close(watcherDone)
-	return &instance.Shell{
+	return &shells.Shell{
 		ID:         id,
 		Name:       name,
 		Command:    "/bin/sh",
 		WorkingDir: "/tmp",
-		Status:     instance.ShellStatusStopped,
+		Status:     shells.ShellStatusStopped,
 		OrderIndex: 0,
 		StartedAt:  time.Now(),
 	}
@@ -46,13 +52,13 @@ func makeStoppedShell(id, name string) *instance.Shell {
 // makeRunningShell returns a Shell in the Running state.
 // watcherDone is left as nil — callers that need DeleteShell to drain
 // must close it or use makeStoppedShell.
-func makeRunningShell(id, name string) *instance.Shell {
-	return &instance.Shell{
+func makeRunningShell(id, name string) *shells.Shell {
+	return &shells.Shell{
 		ID:         id,
 		Name:       name,
 		Command:    "/bin/sh",
 		WorkingDir: "/tmp",
-		Status:     instance.ShellStatusRunning,
+		Status:     shells.ShellStatusRunning,
 		OrderIndex: 0,
 		StartedAt:  time.Now(),
 	}
@@ -88,14 +94,14 @@ func (f *shellsFixture) addLiveSession(t *testing.T, title string) *instance.Ins
 // simulating a session that exists in the DB but has no live running instance.
 func (f *shellsFixture) addStorageOnlySession(t *testing.T, title string) {
 	t.Helper()
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:     title,
 		Path:      "/tmp/test",
 		Status:    domain.Paused,
 		Program:   "claude",
 		CreatedAt: time.Now(),
 		UpdatedAt: time.Now(),
-	}
+	})
 	err := f.storage.AddInstance(inst)
 	require.NoErrorf(t, err, "addStorageOnlySession: failed to persist %q", title)
 }
@@ -164,7 +170,7 @@ func TestStopShell_Success(t *testing.T) {
 	inst := fix.addLiveSession(t, "stop-test-session")
 
 	const shellID = "shell-stop-001"
-	inst.AddShellInMemory(makeRunningShell(shellID, "bash"))
+	inst.Shells().AddShellInMemory(makeRunningShell(shellID, "bash"))
 
 	resp, err := fix.svc.StopShell(context.Background(), connect.NewRequest(&sessionv1.StopShellRequest{
 		SessionId: "stop-test-session",
@@ -206,7 +212,7 @@ func TestRestartShell_ShellNotFound(t *testing.T) {
 		ShellId:   "no-such-shell",
 	}))
 
-	// Instance.RestartShell returns an error for unknown shell IDs, wrapped as CodeInternal.
+	// Shells.RestartShell returns an error for unknown shell IDs, wrapped as CodeInternal.
 	assertConnectCode(t, err, connect.CodeInternal)
 }
 
@@ -233,8 +239,8 @@ func TestListShells_ReturnsAll(t *testing.T) {
 	fix := setupShellsFixture(t)
 	inst := fix.addLiveSession(t, "list-populated-session")
 
-	inst.AddShellInMemory(makeStoppedShell("shell-a", "alpha"))
-	inst.AddShellInMemory(makeStoppedShell("shell-b", "beta"))
+	inst.Shells().AddShellInMemory(makeStoppedShell("shell-a", "alpha"))
+	inst.Shells().AddShellInMemory(makeStoppedShell("shell-b", "beta"))
 
 	resp, err := fix.svc.ListShells(context.Background(), connect.NewRequest(&sessionv1.ListShellsRequest{
 		SessionId: "list-populated-session",
@@ -295,12 +301,12 @@ func TestDeleteShell_Success(t *testing.T) {
 	// Use a stopped shell. DeleteShell calls StopShell (no-op on already-stopped shells)
 	// and then checks sh.watcherDone — a nil watcherDone is safe (the nil guard is in
 	// DeleteShell itself). No real tmux interaction occurs.
-	inst.AddShellInMemory(&instance.Shell{
+	inst.Shells().AddShellInMemory(&shells.Shell{
 		ID:         shellID,
 		Name:       "bash",
 		Command:    "/bin/sh",
 		WorkingDir: "/tmp",
-		Status:     instance.ShellStatusStopped,
+		Status:     shells.ShellStatusStopped,
 		OrderIndex: 0,
 		StartedAt:  time.Now(),
 	})
@@ -339,4 +345,152 @@ func TestResolveSessionTitle_LiveInstanceSkipsStorage(t *testing.T) {
 	byUUID, err := fix.svc.resolveSessionTitle(inst.Snapshot().UUID)
 	require.NoError(t, err)
 	assert.Equal(t, "live-only", byUUID)
+}
+
+// A delete after a restart finds the session only in storage; its persisted shells must still be
+// closed (the session's own tmux kill does not reach its sibling shell sessions).
+func TestStopShellsBeforeDelete_should_CloseThePersistedShells_When_TheSessionIsNotLive(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := instance.NewWithData(fields.Data{
+		Title: "shells-not-live", UUID: "uuid-shells-not-live", Path: "/tmp/test", Status: domain.Paused,
+		Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		TmuxServerSocket: "ssq-test-no-such-server", // an isolated socket, so tmux touches no live server,
+	})
+	require.NoError(t, fix.storage.AddInstance(inst))
+	repo := fix.storage.ShellRepository()
+	require.NoError(t, repo.CreateShell(context.Background(), "shells-not-live", domain.ShellData{
+		ID: "sh-1", Name: "sh", Command: "sh", TmuxSessionName: "shells-not-live_shell_sh-1",
+	}))
+	data := inst.ToInstanceData()
+
+	fix.svc.stopShellsBeforeDelete(nil, data)
+
+	require.Eventually(t, func() bool {
+		rows, err := repo.ListShells(context.Background(), "shells-not-live")
+		return err == nil && len(rows) == 1 && rows[0].Status == string(shells.ShellStatusStopped)
+	}, 10*time.Second, 10*time.Millisecond, "the persisted shell was never marked stopped")
+}
+
+// updateRecordingRepo records the statuses written through it.
+type updateRecordingRepo struct {
+	shells.ShellRepository
+	listDelay time.Duration // a slow listing, as under SQLite writer contention
+	mu        sync.Mutex
+	updated   map[string]string
+}
+
+func (r *updateRecordingRepo) ListShellsForSession(ctx context.Context, title, uuid string) ([]domain.ShellData, error) {
+	<-time.After(r.listDelay) // stands in for a slow database read; it must outlast the budget
+	return r.ShellRepository.ListShellsForSession(ctx, title, uuid)
+}
+
+func (r *updateRecordingRepo) UpdateShellStatus(ctx context.Context, id, status string, code *int) error {
+	r.mu.Lock()
+	if r.updated == nil {
+		r.updated = map[string]string{}
+	}
+	r.updated[id] = status
+	r.mu.Unlock()
+	return r.ShellRepository.UpdateShellStatus(ctx, id, status, code)
+}
+
+func (r *updateRecordingRepo) status(id string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.updated[id]
+}
+
+// Rebuilding the session from its stored record probes the disk and tmux, and can outlast the
+// delete budget. The persisted rows are read before the rebuild, so the stop that carries on in
+// the background still finds them after the delete removes the session row.
+func TestStopStoredShells_should_StopTheShellsInTheBackground_When_TheRebuildOutlastsTheBudget(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := instance.NewWithData(fields.Data{
+		Title: "shells-slow-rebuild", UUID: "uuid-shells-slow-rebuild", Path: "/tmp/test", Status: domain.Paused,
+		Program: "claude", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+		TmuxServerSocket: "ssq-test-no-such-server",
+	})
+	require.NoError(t, fix.storage.AddInstance(inst))
+	// The listing outlasts the budget too: it is waited for, not bounded by it.
+	repo := &updateRecordingRepo{ShellRepository: fix.storage.ShellRepository(), listDelay: 200 * time.Millisecond}
+	require.NoError(t, repo.CreateShell(context.Background(), "shells-slow-rebuild", domain.ShellData{
+		ID: "sh-1", Name: "sh", Command: "sh", TmuxSessionName: "shells-slow-rebuild_shell_sh-1",
+	}))
+	data := inst.ToInstanceData()
+	release := make(chan struct{})
+	slow := func(d domain.InstanceData) (*instance.Instance, error) {
+		<-release
+		return instance.FromInstanceDataDeferred(d)
+	}
+
+	fix.svc.stopStoredShells(data, slow, repo, 50*time.Millisecond)
+	require.NoError(t, fix.storage.DeleteInstance("shells-slow-rebuild")) // the delete goes on without the stop
+	close(release)
+
+	require.Eventually(t, func() bool { return repo.status("sh-1") == string(shells.ShellStatusStopped) },
+		30*time.Second, 10*time.Millisecond, "the shell was orphaned: its rows were read after the session row went")
+}
+
+// The bound holds for a rebuild that never finishes.
+func TestStopStoredShells_should_ReturnWithinTheBudget_When_RebuildingTheSessionHangs(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	hang := func(domain.InstanceData) (*instance.Instance, error) {
+		<-release
+		return nil, errors.New("released")
+	}
+
+	start := time.Now()
+	fix.svc.stopStoredShells(domain.InstanceData{Title: "hangs"}, hang, fix.storage.ShellRepository(), 50*time.Millisecond)
+
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+// DeleteSession marks the live record before anything else can revive it: a stale revival between
+// Destroy and the row delete would leave a live session that nothing destroys again.
+func TestDeleteSession_should_MarkTheLiveRecordDeleted(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := fix.addLiveSession(t, "delete-marks")
+
+	_, err := fix.svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{Id: "delete-marks"}))
+
+	require.NoError(t, err)
+	assert.True(t, inst.IsDeleted())
+}
+
+// failingDeleteStore fails the row delete, as a locked or broken database does.
+type failingDeleteStore struct{ session.InstanceStore }
+
+func (failingDeleteStore) DeleteInstance(string) error { return errors.New("delete failed") }
+
+// The row stays when its delete fails, so the record must not stay marked deleted: the user could
+// never restart or resume it again.
+func TestDeleteSession_should_ClearTheDeletedMark_When_TheRowDeleteFails(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := fix.addLiveSession(t, "delete-fails")
+	fix.svc.storage = failingDeleteStore{fix.svc.storage}
+
+	_, err := fix.svc.DeleteSession(context.Background(), connect.NewRequest(&sessionv1.DeleteSessionRequest{Id: "delete-fails"}))
+
+	require.Error(t, err)
+	assert.False(t, inst.IsDeleted())
+}
+
+func TestStopShellsBeforeDelete_should_StopALiveSessionsShells(t *testing.T) {
+	t.Parallel()
+	fix := setupShellsFixture(t)
+	inst := fix.addLiveSession(t, "shells-live")
+	inst.Shells().AddShellInMemory(makeRunningShell("a", "a"))
+
+	fix.svc.stopShellsBeforeDelete(inst, domain.InstanceData{})
+
+	got := inst.Shells().ListShellsInMemory()
+	require.Len(t, got, 1)
+	assert.Equal(t, shells.ShellStatusStopped, got[0].Status)
 }

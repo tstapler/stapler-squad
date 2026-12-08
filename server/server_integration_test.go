@@ -814,7 +814,7 @@ func waitForTmuxTeardown(t *testing.T, inst *instance.Instance, timeout time.Dur
 		return
 	}
 	err := wait.WaitForCondition(func() bool {
-		return !inst.TmuxSessionExists()
+		return !inst.Terminal().TmuxSessionExists()
 	}, wait.WaitConfig{
 		Timeout:      timeout,
 		PollInterval: 20 * time.Millisecond,

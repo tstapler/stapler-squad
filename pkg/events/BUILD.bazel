@@ -38,6 +38,7 @@ go_test(
     embed = [":events"],
     deps = [
         "//session/instance",
+        "//session/instance/fields",
         "//testutil",
     ],
 )

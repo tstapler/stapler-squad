@@ -6,6 +6,7 @@ import (
 
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/sessiongoal"
 )
 
 // summaryGenerator is the narrow consumer-side interface sessionSummaryListener needs
@@ -14,7 +15,7 @@ import (
 // consumed" — *SessionSummaryGenerator (session/summaries/session_summary_service.go) satisfies
 // this structurally, with no explicit "implements" declaration.
 type summaryGenerator interface {
-	GenerateAndPersist(ctx context.Context, sessionUUID, sessionTitle string, createdAt time.Time, diff DiffSnapshot, diffContent string, sessionGoal *instance.SessionGoalData, reason string)
+	GenerateAndPersist(ctx context.Context, sessionUUID, sessionTitle string, createdAt time.Time, diff DiffSnapshot, diffContent string, sessionGoal *sessiongoal.SessionGoalData, reason string)
 }
 
 // reasonReconcileSessionMissing is the lifecycle-event reason used by the reconciler
@@ -49,7 +50,7 @@ func (l *sessionSummaryListener) OnLifecycleEvent(event domain.LifecycleEvent, r
 
 	// Synchronous, in-memory-only reads — no I/O, safe to do inline before dispatch.
 	diffStats := l.instance.GetDiffStats()
-	sessionGoal := l.instance.GetSessionGoal()
+	sessionGoal := l.instance.Goal().Get()
 	diffSnapshot := BuildDiffSnapshot(diffStats)
 	diffContent := ""
 	if diffStats != nil {

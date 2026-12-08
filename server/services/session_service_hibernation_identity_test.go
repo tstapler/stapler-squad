@@ -7,14 +7,17 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/stretchr/testify/require"
+
 	sessionv1 "github.com/tstapler/stapler-squad/gen/proto/go/session/v1"
 	"github.com/tstapler/stapler-squad/server/events"
 	"github.com/tstapler/stapler-squad/server/services/autonomysvc"
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
 	"github.com/tstapler/stapler-squad/session/registry"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 type hibernationIdentityStore struct {
@@ -39,13 +42,13 @@ func newHibernationIdentityFixture(t *testing.T) (*SessionService, *instance.Ins
 	})
 	require.NoError(t, err)
 	canonical.ForceStatus(domain.Active)
-	stale := &instance.Instance{Title: canonical.Title, UUID: canonical.UUID, Status: domain.Stopped}
+	stale := instance.NewWithData(fields.Data{Title: canonical.Title, UUID: canonical.UUID, Status: domain.Stopped})
 	store := &hibernationIdentityStore{loaded: stale}
 	bus := events.NewEventBus(8)
 	t.Cleanup(bus.Close)
 	reg := registry.NewRegistry(nil, nil)
 	t.Cleanup(reg.Shutdown)
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	poller.AddInstance(canonical)
 	svc := &SessionService{
 		storage: store, eventBus: bus, registry: reg, ReviewQueuePoller: poller,
@@ -54,7 +57,7 @@ func newHibernationIdentityFixture(t *testing.T) (*SessionService, *instance.Ins
 	release := instance.HoldHibernationTeardownForTest(t, canonical)
 	t.Cleanup(func() {
 		canonical.ForceStatus(domain.Stopped)
-		instance.StopSessionDriver(canonical)
+		canonical.Driver().Stop()
 		release()
 		instance.JoinHibernation(canonical)
 	})

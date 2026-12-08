@@ -14,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/notify"
 	"github.com/tstapler/stapler-squad/session/domain"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/programkind"
 )
 
 // classifyPauseResumeErr maps a Pause()/Resume() error to the appropriate connect
@@ -73,6 +74,10 @@ func applyTagsUpdate(msg *sessionv1.UpdateSessionRequest, instance *instancepkg.
 	if len(tags) == 1 && tags[0] == "" {
 		tags = nil // Clear all tags
 	}
+	tags, err := instance.MergeClientTags(tags)
+	if err != nil {
+		return false, connect.NewError(connect.CodeInvalidArgument, err)
+	}
 	if err := instance.SetTags(tags); err != nil {
 		return false, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to update tags: %w", err))
 	}
@@ -125,7 +130,9 @@ func (s *SessionService) applyStatusTransition(msg *sessionv1.UpdateSessionReque
 		return true, nil
 	case targetStatus != domain.Paused && instance.Status == domain.Paused:
 		// Resume from paused state
+		undoReopen := instance.ReopenAfterKill()
 		if err := instance.Resume(); err != nil {
+			undoReopen()
 			return false, classifyPauseResumeErr(err, "resume")
 		}
 		approvals.RefreshInstanceHookProof(instance)
@@ -313,9 +320,9 @@ func (s *SessionService) UpdateSession(
 	// Handle auto-approve toggle. Restart-on-Active-change (serialized against a
 	// concurrent program switch via restartTriggerMu) is handled inside SetAutoApprove.
 	// Same server-side invariant as CreateSession: auto_approve=true is rejected for an
-	// agent yoloFlagFor can't inject a bypass flag for, not just disabled client-side.
+	// agent programkind.YoloFlagFor can't inject a bypass flag for, not just disabled client-side.
 	if req.Msg.AutoApprove != nil && *req.Msg.AutoApprove != instance.AutoApprove {
-		if *req.Msg.AutoApprove && !instancepkg.AutoApproveSupported(instance.Program) {
+		if *req.Msg.AutoApprove && !programkind.AutoApproveSupported(instance.Program) {
 			return nil, connect.NewError(connect.CodeInvalidArgument,
 				fmt.Errorf("auto_approve is not supported for program %q", instance.Program))
 		}

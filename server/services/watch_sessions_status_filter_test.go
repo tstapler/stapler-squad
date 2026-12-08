@@ -14,7 +14,9 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
 	"github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 )
 
 // TestWatchSessions_should_DeliverEvent_When_StatusFilterMatchesFailed is Epic
@@ -27,16 +29,16 @@ func TestWatchSessions_should_DeliverEvent_When_StatusFilterMatchesFailed(t *tes
 	t.Parallel()
 	svc, bus, srv := newNotificationTestServer(t)
 
-	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), instance.NewInstanceStatusManager(), nil)
+	poller := session.NewReviewQueuePoller(queue.NewReviewQueue(), statusmgr.NewInstanceStatusManager(), nil)
 	svc.SetReviewQueuePoller(poller)
 
-	inst := &instance.Instance{
+	inst := instance.NewWithData(fields.Data{
 		Title:   "watch-failed-status-filter",
 		UUID:    "eeeeeeee-0000-0000-0000-000000000001",
 		Status:  domain.Failed,
 		Program: "claude",
 		Path:    "/tmp/test",
-	}
+	})
 	poller.AddInstance(inst)
 
 	client := newTestClient(srv)

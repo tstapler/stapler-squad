@@ -20,6 +20,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/git/backend"
 	"github.com/tstapler/stapler-squad/session/gitprovider"
 	instancepkg "github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/proccontract"
 	"github.com/tstapler/stapler-squad/session/sshremote"
 	"github.com/tstapler/stapler-squad/session/sshtransport"
 	"github.com/tstapler/stapler-squad/session/tmux"
@@ -27,12 +28,12 @@ import (
 
 // createRemoteNewWorktree creates the branch and worktree for a remote
 // SessionTypeNewWorktree session. The base commit is resolved from resolvedPath
-// rather than ambient HEAD (see Instance.newWorktreeFromResolvedBase).
+// rather than ambient HEAD (see gitwt.Provision).
 func (h *Handler) createRemoteNewWorktree(
 	ctx context.Context,
 	msg *sessionv1.CreateSessionRequest,
 	cfg *config.Config,
-	resolvedRemote *instancepkg.RemoteTarget,
+	resolvedRemote *proccontract.RemoteTarget,
 	runner tmux.CommandRunner,
 	resolvedPath string,
 	branch string,
@@ -109,13 +110,13 @@ func (h *Handler) createRemoteNewWorktree(
 // On success, sessionType/existingWorktreeOverride are remapped to
 // SessionTypeExistingWorktree pointing at the worktree/directory just
 // resolved for NewWorktree/ExistingWorktree specifically -- see
-// setupFirstTimeWorktree's doc comment (session/instance_worktree.go) for
+// gitwt.Provision's doc comment (session/gitwt/provision.go) for
 // why that's the shape the later async Start() goroutine needs for those
 // two: it only attaches to the already-created worktree/tmux session, it
 // never tries to create them again (Setup() is skipped entirely for
 // SessionTypeExistingWorktree). Directory and NewProject are deliberately
 // NOT remapped -- both persist no worktree at all (see
-// instance_worktree.go's setupFirstTimeWorktree default/NewProject
+// gitwt.Provision's directory/new_project
 // cases), so remapping either to ExistingWorktree would make
 // setupFirstTimeWorktree persist a synthetic worktree row with a
 // placeholder "unknown" branch for a path that isn't meaningfully a
@@ -125,14 +126,14 @@ func (h *Handler) setupRemoteSessionTarget(
 	ctx context.Context,
 	msg *sessionv1.CreateSessionRequest,
 	cfg *config.Config,
-	resolvedRemote *instancepkg.RemoteTarget,
+	resolvedRemote *proccontract.RemoteTarget,
 	remoteRequested bool,
 	sessionType domain.SessionType,
 	resolvedPath string,
 	branch string,
 	program string,
-) (executionTarget instancepkg.ExecutionTarget, existingWorktreeOverride string, remoteCreationWarning string, outSessionType domain.SessionType, outBranch string, err error) {
-	executionTarget = instancepkg.LocalTarget{}
+) (executionTarget proccontract.ExecutionTarget, existingWorktreeOverride string, remoteCreationWarning string, outSessionType domain.SessionType, outBranch string, err error) {
+	executionTarget = proccontract.LocalTarget{}
 	existingWorktreeOverride = msg.ExistingWorktree
 	if !remoteRequested {
 		return executionTarget, existingWorktreeOverride, "", sessionType, branch, nil
@@ -165,10 +166,16 @@ func (h *Handler) setupRemoteSessionTarget(
 			errors.New("remote session support is not configured on this server"))
 	}
 
-	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: remote.RemoteAddr(resolvedRemote.Host)}
+	dialAddr := remote.RemoteAddr(resolvedRemote.Host)
+	dialID, idErr := remote.ResolveDialIdentity(ctx, keyStore, knownHosts, resolvedRemote.IdentityRef, dialAddr)
+	if idErr != nil {
+		return nil, "", "", "", "", connect.NewError(connect.CodeUnavailable,
+			fmt.Errorf("failed to read the SSH identity for remote %q: %w", resolvedRemote.Name, idErr))
+	}
+	target := sshtransport.SSHTarget{Name: resolvedRemote.Name, Addr: dialAddr, Fingerprint: dialID.Fingerprint}
 	clientConfig := ssh.ClientConfig{
 		User:            resolvedRemote.User,
-		Auth:            remote.ResolveIdentityAuthMethods(ctx, keyStore, resolvedRemote.IdentityRef),
+		Auth:            dialID.Auth,
 		HostKeyCallback: knownHosts.HostKeyCallback(),
 	}
 	runner := sshtransport.NewSSHRunner(target, clientConfig, sshtransport.WithSSHClientPool(h.d.SSHClientPool()))
@@ -261,7 +268,7 @@ func (h *Handler) setupRemoteSessionTarget(
 			resolvedRemote.Name, ensureErr, remoteWorkingPath))
 	}
 
-	executionTarget = instancepkg.NewRemoteExecutionTarget(*resolvedRemote, runner)
+	executionTarget = proccontract.NewRemoteExecutionTarget(*resolvedRemote, runner)
 	// Only NewWorktree/ExistingWorktree originated in a real git worktree on the
 	// remote host -- remap those to ExistingWorktree so setupFirstTimeWorktree
 	// attaches to remoteWorkingPath instead of re-running worktree creation
@@ -299,7 +306,7 @@ func (h *Handler) setupRemoteApprovalHooks(instance *instancepkg.Instance, rootD
 	if h.d.PermissionHandler() == nil {
 		return errors.New("remote approval relay: no PermissionRequestHandler wired (SetPermissionRequestHandler was never called)")
 	}
-	remoteTarget, ok := instance.GetExecutionTarget().(instancepkg.RemoteExecutionTarget)
+	remoteTarget, ok := instance.GetExecutionTarget().(proccontract.RemoteExecutionTarget)
 	if !ok {
 		return fmt.Errorf("instance.IsRemote() true but ExecutionTarget is %T, not session.RemoteExecutionTarget", instance.GetExecutionTarget())
 	}
@@ -369,7 +376,7 @@ func (h *Handler) setupRemoteApprovalHooks(instance *instancepkg.Instance, rootD
 // prune-stale-backend.sh deletes any committed backend file whose id it can't re-derive from
 // the proto+markers scan on every run (silently deleted the hand-authored file the first time
 // `make registry-generate` ran after adding it).
-func resolveRemoteTarget(msg *sessionv1.CreateSessionRequest, cfg *config.Config) (target *instancepkg.RemoteTarget, ok bool, err error) {
+func resolveRemoteTarget(msg *sessionv1.CreateSessionRequest, cfg *config.Config) (target *proccontract.RemoteTarget, ok bool, err error) {
 	if msg.GetRemote() == nil || msg.GetRemote().GetRemoteName() == "" {
 		return nil, false, nil
 	}
@@ -378,7 +385,7 @@ func resolveRemoteTarget(msg *sessionv1.CreateSessionRequest, cfg *config.Config
 	if !found {
 		return nil, false, fmt.Errorf("no remote configured named %q", remoteName)
 	}
-	return &instancepkg.RemoteTarget{
+	return &proccontract.RemoteTarget{
 		Name:        remoteCfg.Name,
 		Host:        remoteCfg.Host,
 		User:        remoteCfg.User,

@@ -155,12 +155,16 @@ func (s *JulesConfigService) UpdateJulesConfig(
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 	cfg.Jules.Enabled = req.Msg.Enabled
 	cfg.Jules.MaxConcurrentJulesSessions = int(req.Msg.MaxConcurrentJulesSessions)
 	cfg.Jules.MaxJulesSessionsPerDay = int(req.Msg.MaxJulesSessionsPerDay)
 
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -224,7 +228,11 @@ func (s *JulesConfigService) ConfirmEgressConsent(
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 	for _, acked := range cfg.Jules.EgressAcknowledgedRepos {
 		if acked == req.Msg.RepoPath {
 			return connect.NewResponse(&sessionv1.ConfirmEgressConsentResponse{
@@ -234,7 +242,7 @@ func (s *JulesConfigService) ConfirmEgressConsent(
 	}
 
 	cfg.Jules.EgressAcknowledgedRepos = append(cfg.Jules.EgressAcknowledgedRepos, req.Msg.RepoPath)
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 
@@ -260,7 +268,11 @@ func (s *JulesConfigService) RevokeEgressConsent(
 	s.cfgMu.Lock()
 	defer s.cfgMu.Unlock()
 
-	cfg := config.LoadConfig()
+	txn, cfg, err := config.BeginUpdate()
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	defer txn.Close()
 	remaining := make([]string, 0, len(cfg.Jules.EgressAcknowledgedRepos))
 	for _, acked := range cfg.Jules.EgressAcknowledgedRepos {
 		if acked != req.Msg.RepoPath {
@@ -276,7 +288,7 @@ func (s *JulesConfigService) RevokeEgressConsent(
 	}
 
 	cfg.Jules.EgressAcknowledgedRepos = remaining
-	if err := config.SaveConfig(cfg); err != nil {
+	if err := txn.Commit(); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to save config: %w", err))
 	}
 

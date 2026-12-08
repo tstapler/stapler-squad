@@ -80,11 +80,16 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	if sess.InitialPromptSentAt != nil {
 		data.InitialPromptSentAt = *sess.InitialPromptSentAt
 	}
+	data.PiSession.SessionID = sess.PiSessionID
+	if sess.PiLastAttached != nil {
+		data.PiSession.LastAttached = *sess.PiLastAttached
+	}
 	data.LastPromptSignature = sess.LastPromptSignature
 	data.PauseReason = sess.PauseReason
 	data.ExitReason = sess.ExitReason
 	data.WorkflowID = sess.WorkflowID
 	data.ArchivedAt = sess.ArchivedAt
+	data.CreationEpoch = sess.CreationEpoch
 	if sess.CreationProgressUpdatedAt != nil {
 		data.CreationProgressUpdatedAt = *sess.CreationProgressUpdatedAt
 	}
@@ -94,6 +99,8 @@ func sessionToInstanceData(sess *ent.Session) *domain.InstanceData {
 	data.GitHubOwner = sess.GithubOwner
 	data.GitHubRepo = sess.GithubRepo
 	data.GitHubHost = sess.GithubHost
+	data.GitHubSourceRef = sess.GithubSourceRef
+	data.ClonedRepoPath = sess.ClonedRepoPath
 
 	// Set session type
 	if sess.SessionType != "" {

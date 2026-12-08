@@ -74,6 +74,7 @@ go_test(
         "//server/services/notify",
         "//server/services/questionkit",
         "//session/instance",
+        "//session/instance/fields",
         "@com_connectrpc_connect//:connect",
         "@com_github_stretchr_testify//assert",
         "@com_github_stretchr_testify//require",

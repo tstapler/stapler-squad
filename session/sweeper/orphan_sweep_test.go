@@ -12,7 +12,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/tstapler/stapler-squad/session/instance"
+	"github.com/tstapler/stapler-squad/session/instance/fields"
+	"github.com/tstapler/stapler-squad/session/proccontract"
+	"github.com/tstapler/stapler-squad/session/shells"
 	"github.com/tstapler/stapler-squad/session/tmux"
 )
 
@@ -85,7 +89,7 @@ exit 1
 	t.Setenv("TMUX_BIN", fakeTmux)
 
 	inst := &instance.Instance{}
-	inst.AddStoppedShellForTest(&instance.Shell{
+	inst.Shells().AddShellInMemory(&shells.Shell{
 		ID:              "shell-1",
 		TmuxSessionName: "staplersquad_parent_shell_shell-1",
 	})
@@ -205,14 +209,14 @@ func (f *fakeTmux) killTargets() []string {
 
 // namedPM gives a bare Instance a fixed tmux session name.
 type namedPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	id string
 }
 
 func (p namedPM) GetSessionIdentifier() string { return p.id }
 
 func liveInstance(tmuxName string) *instance.Instance {
-	return (&instance.Instance{Title: tmuxName}).WithProcessManagerForTest(namedPM{id: tmuxName})
+	return (instance.NewWithData(fields.Data{Title: tmuxName})).WithProcessManagerForTest(namedPM{id: tmuxName})
 }
 
 func sweepNow() time.Time { return time.Unix(2_000_000_000, 0) }
@@ -402,7 +406,7 @@ func TestReconcileOrphans_should_IssueOneTmuxCommand_When_AllSessionsAreKnown(t 
 
 // accessorPM exposes a fixed *tmux.TmuxSession, like TmuxBackend does.
 type accessorPM struct {
-	instance.ProcessManager
+	proccontract.ProcessManager
 	ts *tmux.TmuxSession
 }
 

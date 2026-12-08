@@ -26,7 +26,7 @@ func treeSources(t *testing.T) []string {
 		}
 		return err
 	}))
-	for _, leaf := range []string{"backlogkernel", "backlogproto"} {
+	for _, leaf := range []string{"backlogkernel", "backlogproto", "reads", "steer", "triage", "workflowcfg"} {
 		require.Contains(t, files, filepath.Join(leaf, "doc.go"), "leaf sources are missing from the scan")
 	}
 	return files
@@ -104,7 +104,7 @@ func TestBaseCommitStamping_should_GoThroughStampBaseCommit_OnEverySpawnPath(t *
 			assert.Falsef(t, c["SetItemSessionBaseCommit"], "%s writes the base commit directly; use stampBaseCommit so failures are reported", fn)
 		}
 	}
-	for _, fn := range []string{"BacklogService.spawnSessionAfterGates", "BacklogService.AttachSessionToItem", "BacklogService.TriggerReReview"} {
+	for _, fn := range []string{"BacklogService.spawnSessionAfterGates", "BacklogService.AttachSessionToItem", "triage/TriageHandlers.TriggerReReview"} {
 		require.Truef(t, calls[fn]["CreateItemSession"], "%s no longer creates an ItemSession; update this guard", fn)
 		assert.Truef(t, calls[fn]["stampBaseCommit"], "%s creates an ItemSession but never stamps its base commit", fn)
 	}

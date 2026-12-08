@@ -27,7 +27,7 @@ const tourHref = (id: string) => `${base}/${id}/`;
 
 <nav class="tour-prevnext" aria-label="More tours" data-testid="tour-prevnext">
 	{prev && <a class="tour-link" rel="prev" href={tourHref(prev.id)}>Previous tour: {prev.tour.title}</a>}
-	{next ? <a class="tour-link" rel="next" href={tourHref(next.id)}>Next tour: {next.tour.title}</a> : <a class="tour-link" href={`${base}/tours/`}>Back to all tours</a>}
+	{next && <a class="tour-link" rel="next" href={tourHref(next.id)}>Next tour: {next.tour.title}</a>}
 	<a class="tour-link" data-testid="tour-all" href={`${base}/tours/`}>All tours</a>
 </nav>
 

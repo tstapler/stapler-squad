@@ -11,8 +11,8 @@ import (
 
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
-	"github.com/tstapler/stapler-squad/session/instance"
 	queuepkg "github.com/tstapler/stapler-squad/session/queue"
+	"github.com/tstapler/stapler-squad/session/statusmgr"
 	"github.com/tstapler/stapler-squad/telemetry"
 )
 
@@ -63,8 +63,8 @@ type ruleCtx struct {
 	lastAcknowledged time.Time
 	lastAddedToQueue time.Time
 	now              time.Time
-	// episodeChanged marks an item whose episode differs from the queued one; always
-	// false until episode ids exist.
+	// episodeChanged marks an item whose episode differs from the queued one
+	// (DetectionResult.NewEpisode).
 	episodeChanged bool
 	existing       func() (*queuepkg.ReviewItem, bool)
 	opts           RuleOptions
@@ -86,7 +86,7 @@ var suppressionRules = []suppressionRule{
 }
 
 // suppressionPolicy runs the rule chain for one session's detection result.
-func suppressionPolicy(snap *domain.InstanceSnapshot, result DetectionResult, statusInfo instance.InstanceStatusInfo, queue *queuepkg.ReviewQueue, opts RuleOptions) SuppressionDecision {
+func suppressionPolicy(snap *domain.InstanceSnapshot, result DetectionResult, statusInfo statusmgr.InstanceStatusInfo, queue *queuepkg.ReviewQueue, opts RuleOptions) SuppressionDecision {
 	rc := ruleCtx{
 		action:           result.Action,
 		priority:         result.Priority,
@@ -96,6 +96,7 @@ func suppressionPolicy(snap *domain.InstanceSnapshot, result DetectionResult, st
 		lastAcknowledged: snap.LastAcknowledged,
 		lastAddedToQueue: snap.LastAddedToQueue,
 		now:              time.Now(),
+		episodeChanged:   result.NewEpisode,
 		existing:         func() (*queuepkg.ReviewItem, bool) { return queue.Get(snap.Title) },
 		opts:             opts,
 	}
