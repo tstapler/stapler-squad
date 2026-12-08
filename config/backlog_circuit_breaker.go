@@ -6,7 +6,7 @@ import "time"
 // breaker. Unset (zero) fields use the defaults; resolve through the *OrDefault methods.
 type BacklogCircuitBreakerConfig struct {
 	// TriageParseErrorCap is the consecutive triage parse_error count that trips the
-	// breaker (default 1: a parse error is not transient, so retrying rarely helps).
+	// breaker (default 3, the SWE-agent max_requeries pattern).
 	TriageParseErrorCap int `json:"triage_parse_error_cap,omitempty"`
 	// TriagePoolSaturatedHoldMinutes is the in-memory hold after a pool_saturated triage
 	// failure before the item is auto-retriggered (default 30).
@@ -28,9 +28,9 @@ func positiveOr(v, def int) int {
 	return v
 }
 
-// TriageParseErrorCapOrDefault returns the parse_error trip threshold (default 1).
+// TriageParseErrorCapOrDefault returns the parse_error trip threshold (default 3).
 func (c BacklogCircuitBreakerConfig) TriageParseErrorCapOrDefault() int {
-	return positiveOr(c.TriageParseErrorCap, 1)
+	return positiveOr(c.TriageParseErrorCap, 3)
 }
 
 // TriagePoolSaturatedHold returns the pool_saturated retrigger hold (default 30m).

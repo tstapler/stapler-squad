@@ -27,10 +27,13 @@ func TestTriageFailureGuard_ParseErrorCapTripsAndResets(t *testing.T) {
 	assert.False(t, g.RecordParseError("a", cfg), "success reset the count, so two more do not trip")
 }
 
-func TestTriageFailureGuard_DefaultParseErrorCapIsOne(t *testing.T) {
+func TestTriageFailureGuard_DefaultParseErrorCapIsThree(t *testing.T) {
 	t.Parallel()
 	var g triageFailureGuard
-	assert.True(t, g.RecordParseError("a", config.BacklogCircuitBreakerConfig{}))
+	cfg := config.BacklogCircuitBreakerConfig{}
+	assert.False(t, g.RecordParseError("a", cfg))
+	assert.False(t, g.RecordParseError("a", cfg))
+	assert.True(t, g.RecordParseError("a", cfg), "third consecutive parse_error trips")
 }
 
 func TestTriageFailureGuard_PoolSaturatedHoldExpires(t *testing.T) {

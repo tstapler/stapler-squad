@@ -268,12 +268,18 @@ func (s *BacklogService) recordDequeueSpawnFailure(ctx context.Context, item bac
 
 // chargeDequeueSpawnFailure opens or refreshes the durable spawn_failed row and spends an attempt.
 func (s *BacklogService) chargeDequeueSpawnFailure(ctx context.Context, item backlogdto.BacklogItemData, fromStatus domain.BacklogStatus, spawnErr error) {
-	// Hold synchronously so a concurrent sweep tick cannot re-claim the item while
-	// MarkStuck/RemediationDue are in flight; released afterwards unless the charge set a
-	// longer hold itself, because the durable row gates from then on.
-	until := s.spawnGuard.holdFor(item.ID, s.cfg.BacklogCircuitBreakerSettings().DequeuePreWriteHold())
-	defer s.spawnGuard.releaseIfUnchanged(item.ID, until)
-	s.chargeDequeueSpawnFailureLocked(ctx, item, fromStatus, spawnErr)
+	s.withDequeuePreWriteHold(item.ID, func() {
+		s.chargeDequeueSpawnFailureLocked(ctx, item, fromStatus, spawnErr)
+	})
+}
+
+// withDequeuePreWriteHold holds the item synchronously while write runs so a concurrent
+// sweep tick cannot re-claim it mid-MarkStuck/RemediationDue; the hold is released
+// afterwards unless write set a longer one itself, because the durable row gates from then on.
+func (s *BacklogService) withDequeuePreWriteHold(itemID string, write func()) {
+	until := s.spawnGuard.holdFor(itemID, s.cfg.BacklogCircuitBreakerSettings().DequeuePreWriteHold())
+	defer s.spawnGuard.releaseIfUnchanged(itemID, until)
+	write()
 }
 
 func (s *BacklogService) chargeDequeueSpawnFailureLocked(ctx context.Context, item backlogdto.BacklogItemData, fromStatus domain.BacklogStatus, spawnErr error) {
