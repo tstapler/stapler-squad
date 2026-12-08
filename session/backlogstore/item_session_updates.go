@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
@@ -81,27 +82,114 @@ func (b *Backlog) ClaimDiagnoseNudgeAttempt(ctx context.Context, sessionUUID str
 	return n > 0, nil
 }
 
-// UpdateItemSessionEnded records the end time for an ItemSession.
+// UpdateItemSessionEnded records the end time for an ItemSession with an
+// unclassified ("unknown") reason unless an earlier writer already set one.
 func (b *Backlog) UpdateItemSessionEnded(ctx context.Context, id string, endedAt time.Time) error {
-	return b.UpdateItemSessionEndedWithReason(ctx, id, endedAt, "")
+	return b.UpdateItemSessionEndedWithReason(ctx, id, endedAt, domain.EndReasonUnknown)
 }
 
-// UpdateItemSessionEndedWithReason records the end time for an ItemSession alongside
-// classifyHeadlessCallError's bucket (or "" for a successful end) — see the end_reason
-// schema comment for why this exists: it lets orphan-recovery sweeps tell a call killed
-// by our own graceful shutdown apart from one that failed on its own merits.
+// UpdateItemSessionEndedWithReason records when and why an ItemSession ended.
+// The first write sets ended_at and end_reason together. Later writes never move
+// ended_at, and replace end_reason only while it is blank or "unknown" and only
+// within domain.EndReasonRefineWindow of ended_at. A blank reason is stored as
+// "unknown". See the end_reason schema comment for the value set.
 func (b *Backlog) UpdateItemSessionEndedWithReason(ctx context.Context, id string, endedAt time.Time, reason string) error {
+	return b.updateItemSessionEnded(ctx, id, endedAt, reason, nil)
+}
+
+// updateItemSessionEnded applies the rules above in one transaction; detail,
+// when non-nil, is written alongside a reason that actually took effect.
+func (b *Backlog) updateItemSessionEnded(ctx context.Context, id string, endedAt time.Time, reason string, detail *string) error {
 	parsedID, err := uuid.Parse(id)
 	if err != nil {
 		return fmt.Errorf("invalid id %q: %w", id, err)
 	}
+	if reason == "" {
+		reason = domain.EndReasonUnknown
+	}
 
-	_, err = b.client.ItemSession.UpdateOneID(parsedID).
+	tx, err := b.client.Tx(ctx)
+	if err != nil {
+		return fmt.Errorf("end item session %s: begin transaction: %w", id, err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	// The write goes first so it takes the write lock before the read below.
+	first := tx.ItemSession.Update().
+		Where(itemsession.ID(parsedID), itemsession.EndedAtIsNil()).
 		SetEndedAt(endedAt).
-		SetEndReason(reason).
-		Save(ctx)
+		SetEndReason(reason)
+	if detail != nil {
+		first.SetErrorDetail(*detail)
+	}
+	n, err := first.Save(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to set ended_at on item session %s: %w", id, err)
+	}
+	if n == 0 {
+		if err := refineEndReason(ctx, tx, parsedID, endedAt, reason, detail); err != nil {
+			return fmt.Errorf("failed to set end_reason on item session %s: %w", id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("end item session %s: commit: %w", id, err)
+	}
+	return nil
+}
+
+// refineEndReason replaces a blank or "unknown" reason on an already ended row
+// when the new write is close enough to the recorded end to describe it.
+func refineEndReason(ctx context.Context, tx *ent.Tx, id uuid.UUID, at time.Time, reason string, detail *string) error {
+	row, err := tx.ItemSession.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	open := row.EndReason == "" || row.EndReason == domain.EndReasonUnknown
+	if !open || row.EndedAt == nil || at.Sub(*row.EndedAt) > domain.EndReasonRefineWindow {
+		return nil
+	}
+	upd := tx.ItemSession.UpdateOneID(id).SetEndReason(reason)
+	if detail != nil {
+		upd.SetErrorDetail(*detail)
+	}
+	return upd.Exec(ctx)
+}
+
+// ReopenItemSessionAfterRelaunch clears the exit record of an ItemSession whose
+// process was launched again at relaunchedAt under the same session UUID, so its
+// next exit is recorded. It leaves a row that ended after the relaunch, or that
+// ended for a reason other than how the process exited (turn cap, parse error).
+func (b *Backlog) ReopenItemSessionAfterRelaunch(ctx context.Context, id string, relaunchedAt time.Time) error {
+	parsedID, err := uuid.Parse(id)
+	if err != nil {
+		return fmt.Errorf("invalid id %q: %w", id, err)
+	}
+	row, err := b.client.ItemSession.Get(ctx, parsedID)
+	if err != nil {
+		return fmt.Errorf("reopen item session %s: %w", id, err)
+	}
+	if row.EndedAt == nil || !row.EndedAt.Before(relaunchedAt) || !domain.IsExitDerivedEndReason(row.EndReason) {
+		return nil
+	}
+	n, err := b.client.ItemSession.Update().
+		Where(itemsession.ID(parsedID), itemsession.EndedAtNotNil(), itemsession.EndReasonEQ(row.EndReason)).
+		ClearEndedAt().
+		SetEndReason("").
+		SetErrorDetail("").
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("reopen item session %s: %w", id, err)
+	}
+	if n == 0 {
+		return nil
+	}
+	if item, lookupErr := b.backlogItemForItemSession(ctx, parsedID); lookupErr != nil {
+		log.WarningLog().Printf("[EntRepository] ReopenItemSessionAfterRelaunch: failed to resolve owning backlog item for item session %s: %v", id, lookupErr)
+	} else {
+		b.PublishItemChanged(ctx, item, backlogdto.BacklogItemChange{
+			Kind:          backlogdto.ChangeItemUpdated,
+			UpdatedFields: []string{"itemSessions"},
+		})
 	}
 	return nil
 }
@@ -111,20 +199,7 @@ func (b *Backlog) UpdateItemSessionEndedWithReason(ctx context.Context, id strin
 // underlying error text survives log rotation. A separate method keeps the many
 // detail-less callers of UpdateItemSessionEndedWithReason unchanged.
 func (b *Backlog) UpdateItemSessionEndedWithDetail(ctx context.Context, id string, endedAt time.Time, reason, detail string) error {
-	parsedID, err := uuid.Parse(id)
-	if err != nil {
-		return fmt.Errorf("invalid id %q: %w", id, err)
-	}
-
-	_, err = b.client.ItemSession.UpdateOneID(parsedID).
-		SetEndedAt(endedAt).
-		SetEndReason(reason).
-		SetErrorDetail(detail).
-		Save(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to set ended_at/error_detail on item session %s: %w", id, err)
-	}
-	return nil
+	return b.updateItemSessionEnded(ctx, id, endedAt, reason, &detail)
 }
 
 // UpdateItemSessionFailureCapture records the absolute path to a durable raw-output

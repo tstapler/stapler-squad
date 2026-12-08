@@ -490,7 +490,7 @@ func (h *TriageHandlers) TriggerTriage(
 			// only recognizes EndReason=="shutdown" to respawn for free with no
 			// stuck-notification; leaving this blank made every queued-but-never-started
 			// item indistinguishable from a genuine unclassified triage failure.
-			_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "shutdown")
+			_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "shutdown") //nolint:silenttransition the next boot's orphan sweep closes the row if this write is lost
 			return
 		}
 		defer func() { <-h.triageSem }()
@@ -682,10 +682,10 @@ func (h *TriageHandlers) TriggerTriage(
 			// capturePath — the diagnostic exists but the UI has no reason string to
 			// key off, so it never links to it.
 			if h.triageGuard.RecordParseError(itemID, h.cfg.BacklogCircuitBreakerSettings()) {
-				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped)
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped) //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
 				h.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage output could not be parsed")
 			} else {
-				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error")
+				_ = h.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error") //nolint:silenttransition the orphaned-triage sweep surfaces a row left open here
 			}
 			if capturePath != "" {
 				_ = h.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
@@ -743,7 +743,7 @@ func (h *TriageHandlers) TriggerTriage(
 		// An item must leave triage with a verifiable criterion; otherwise the owner is told
 		// and the item stays at idea rather than reaching review with nothing to grade.
 		if !h.ensureTriageAcceptanceCriteria(triageCaller, triageResolvedModel, triageWorkDir, item, &result) {
-			_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+			_ = h.storage.UpdateItemSessionEndedWithDetail(persistCtx, isID, time.Now(), "other", "triage produced no verifiable acceptance criterion") //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 			release()
 			h.notifyMissingAcceptanceCriteria(itemID, item.Title)
 			return
@@ -752,7 +752,7 @@ func (h *TriageHandlers) TriggerTriage(
 		payloadJSON, marshalErr := json.Marshal(result)
 		if marshalErr != nil {
 			log.Error("[TriggerTriage] marshal triage result failed", "item", itemID, "error", marshalErr)
-			_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+			_ = h.storage.UpdateItemSessionEndedWithDetail(persistCtx, isID, time.Now(), "other", truncateErrorDetail(marshalErr, maxErrorDetailRunes)) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 			return
 		}
 		// persistFailures accumulates which of the post-triage persistence steps below
@@ -871,7 +871,7 @@ func (h *TriageHandlers) TriggerTriage(
 		// where DB lock contention under -p made that window wide enough to hit
 		// reliably. Clearing triageInFlight before the status write closes it: by the
 		// time Ready is observable to any caller, this item is already re-triggerable.
-		_ = h.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+		_ = h.storage.UpdateItemSessionEndedWithReason(persistCtx, isID, time.Now(), domain.EndReasonClean) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		release()
 		h.triageGuard.OnTriageSuccess(itemID)
 
@@ -944,7 +944,7 @@ func (h *TriageHandlers) CancelTriage(
 		if stopper := h.sessionStopper(); stopper != nil {
 			_ = stopper.StopSessionByUUID(ctx, is.SessionUUID)
 		}
-		_ = h.storage.UpdateItemSessionEnded(ctx, is.ID, now) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
+		_ = h.storage.UpdateItemSessionEndedWithReason(ctx, is.ID, now, domain.EndReasonKilled) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		cancelled = true
 	}
 

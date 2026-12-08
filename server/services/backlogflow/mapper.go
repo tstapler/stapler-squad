@@ -138,6 +138,7 @@ func flowSummaryToProto(s *flow.FlowSummary) *sessionv1.FlowSummary {
 		Anomalies: anomaliesToProto(s.Anomalies),
 		Trends:    trendsToProto(s.Trends),
 		Notes:     notesToProto(s.Notes),
+		Exits:     exitsToProto(s.Exits),
 	}
 }
 
@@ -369,5 +370,14 @@ func timelineToProto(t *flow.ItemTimeline) *sessionv1.GetItemFlowTimelineRespons
 			}
 		}),
 		TotalEntries: flowI32(t.TotalEntries), Truncated: t.Truncated, ThrashEpisodes: flowI32(t.ThrashEpisodes),
+	}
+}
+
+func exitsToProto(s flow.ExitsSection) *sessionv1.FlowExitsSection {
+	return &sessionv1.FlowExitsSection{
+		Meta: sectionStatusToProto(s.Meta), Total: flowI32(s.Total), Unclassified: flowI32(s.Unclassified),
+		Rows: mapSlice(s.Rows, func(r flow.ExitBreakdownRow) *sessionv1.FlowExitRow {
+			return &sessionv1.FlowExitRow{Role: r.Role, EndReason: r.EndReason, Count: flowI32(r.Count), ItemCount: flowI32(r.ItemCount), DrillKey: string(r.Drill)}
+		}),
 	}
 }

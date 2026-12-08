@@ -4,6 +4,7 @@ go_library(
     name = "flowstore",
     srcs = [
         "events.go",
+        "exits.go",
         "items.go",
         "markers.go",
         "store.go",
@@ -22,6 +23,7 @@ go_library(
         "//tools/bzl/ent:backlogitem",
         "//tools/bzl/ent:backlogprogressnote",
         "//tools/bzl/ent:backlogstatusevent",
+        "//tools/bzl/ent:itemsession",
         "//tools/bzl/ent:predicate",
         "//tools/bzl/ent:reviewverdict",
         "@com_github_google_uuid//:uuid",
