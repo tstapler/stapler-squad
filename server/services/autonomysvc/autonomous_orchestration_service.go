@@ -300,7 +300,7 @@ func (a *AutonomousOrchestrationService) StartAutonomousDriverForInstance(inst *
 		log.Warn("[AutonomousOrchestrationService] StartAutonomousDriverForInstance: pool is nil", "session", inst.Title)
 		return
 	}
-	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), a.withCostSink(inst))
+	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithLoopDetection(config.LoadConfig().RetryPolicy.LoopThresholdsOrDefault()), a.withCostSink(inst))
 	driver.RegisterCompletionCallback(a.OnAutonomousDriverComplete)
 	driver.RegisterTurnCallback(a.buildTurnCallback(inst))
 	if err := driver.Start(a.DriverContext()); err != nil {
@@ -328,7 +328,7 @@ func (a *AutonomousOrchestrationService) startDriver(inst *instance.Instance, st
 	if a.pool == nil {
 		return errors.New("headless pool unavailable")
 	}
-	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithStartupTimeout(startupTimeout), a.withCostSink(inst))
+	driver := autonomous.NewAutonomousDriver(inst, a.pool, inst.Prompt, config.LoadConfig().AutonomousMaxTurnsOrDefault(), autonomous.WithLoopDetection(config.LoadConfig().RetryPolicy.LoopThresholdsOrDefault()), autonomous.WithStartupTimeout(startupTimeout), a.withCostSink(inst))
 	driver.RegisterCompletionCallback(a.OnAutonomousDriverComplete)
 	driver.RegisterTurnCallback(a.buildTurnCallback(inst))
 	if err := driver.Start(a.DriverContext()); err != nil {
@@ -450,10 +450,10 @@ func (a *AutonomousOrchestrationService) OnAutonomousDriverComplete(instanceName
 					rec.ItemID, rec.Role = item.ID, is.Role
 					// The work role marks inside handleWorkStall, once its plan is known.
 					if outcome.Class() == domain.OutcomeClassStall && is.Role != instance.SessionRoleWork {
-						if _, markErr := concreteStorage.MarkStuck(ctx, item.ID, domain.StuckReasonAutonomousStuck,
+						if _, markErr := concreteStorage.MarkStuck(ctx, item.ID, stallStuckReason(outcome),
 							domain.BacklogStatus(item.Status), formatStopDetail(rec)); markErr != nil {
 							log.Warn("[AutonomousDriver] onAutonomousDriverComplete: MarkStuck(autonomous_stuck) failed", "item", item.ID, "err", markErr)
-						} else if _, notifyErr := concreteStorage.MarkStuckNotified(ctx, item.ID, domain.StuckReasonAutonomousStuck); notifyErr != nil {
+						} else if _, notifyErr := concreteStorage.MarkStuckNotified(ctx, item.ID, stallStuckReason(outcome)); notifyErr != nil {
 							log.Warn("[AutonomousDriver] onAutonomousDriverComplete: MarkStuckNotified(autonomous_stuck) failed", "item", item.ID, "err", notifyErr)
 						}
 					}
@@ -700,6 +700,9 @@ func (a *AutonomousOrchestrationService) handleWorkStall(ctx, recoveryCtx contex
 		rec.Recovery = stopRecovery{Action: stopActionNone, NudgeOutcome: nudgeOutcomeCtxCancelled}
 		a.stopObservedAsPlain(inst, outcome, true)
 		return stallResult{Action: domain.StallActionNone, Notify: notifyOverride{Suppress: true}}
+	}
+	if rec.reason() == domain.StopReasonLoopDetected {
+		return a.parkLoopingSession(ctx, concreteStorage, item, rec, applyStop)
 	}
 	plan, wouldNudge, noneWhy := a.planStall(ctx, concreteStorage, inst, item, *rec)
 	if plan == domain.StallActionResupervise {

@@ -2343,6 +2343,9 @@ enum StuckReason {
   // STUCK_REASON_OVERSIZED_SCOPE: see domain.StuckReasonOversizedScope — triage split
   // the item into sibling items because its estimated scope exceeded the diff budget.
   STUCK_REASON_OVERSIZED_SCOPE = 26;
+  // STUCK_REASON_REPEATED_LOOP: see domain.StuckReasonRepeatedLoop — the autonomous
+  // driver steered a session that kept repeating the same action, then parked it.
+  STUCK_REASON_REPEATED_LOOP = 27;
 }
 
 // StuckBacklogItem is a single open (unresolved, un-snoozed) BacklogStuckState

@@ -337,6 +337,12 @@ const (
 	// structured caller/from/to/denied_reason (FormatTransitionDeniedContext);
 	// the same caller clears it on its next successful claim.
 	StuckReasonTransitionDenied StuckReason = "transition_denied"
+	// StuckReasonRepeatedLoop: the autonomous driver saw the session repeat the
+	// same tool call, the same error, or an A/B ping-pong past the configured
+	// thresholds (session/driver/loop_detector.go), steered it once with a
+	// changed-approach prompt, and it tripped again. The driver stops itself
+	// (StopReasonLoopDetected) and the orchestration service writes this row.
+	StuckReasonRepeatedLoop StuckReason = "repeated_action_loop"
 )
 
 // AllStuckReasons lists every valid StuckReason constant.
@@ -368,6 +374,7 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
 	StuckReasonOversizedScope,
+	StuckReasonRepeatedLoop,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -381,7 +388,7 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
 		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
-		StuckReasonOversizedScope:
+		StuckReasonOversizedScope, StuckReasonRepeatedLoop:
 		return true
 	}
 	return false

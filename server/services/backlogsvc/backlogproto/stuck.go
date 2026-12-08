@@ -68,6 +68,8 @@ func ToProtoStuckReason(reason domain.StuckReason) sessionv1.StuckReason {
 		return sessionv1.StuckReason_STUCK_REASON_TRANSITION_DENIED
 	case domain.StuckReasonOversizedScope:
 		return sessionv1.StuckReason_STUCK_REASON_OVERSIZED_SCOPE
+	case domain.StuckReasonRepeatedLoop:
+		return sessionv1.StuckReason_STUCK_REASON_REPEATED_LOOP
 	default:
 		return sessionv1.StuckReason_STUCK_REASON_UNSPECIFIED
 	}

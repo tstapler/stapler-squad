@@ -1,0 +1,166 @@
+package claudeproc
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+)
+
+// maxToolUseInputBytes and maxToolResultBytes bound the text kept per block so a
+// fingerprint over a long window stays cheap.
+const (
+	maxToolUseInputBytes = 512
+	maxToolResultBytes   = 512
+)
+
+// ToolUseBlock is one tool call from a conversation file with its paired result.
+// Result is empty (and IsError false) when the result has not been written yet.
+type ToolUseBlock struct {
+	ID        string
+	Name      string
+	InputJSON string
+	Result    string
+	IsError   bool
+}
+
+type rawContentBlock struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
+}
+
+type rawToolEntry struct {
+	Message struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+// ReadLastNToolUseBlocks returns the last n tool_use blocks in the JSONL file at
+// path, oldest first, each paired with its tool_result when one exists. It reads
+// from the end in 64 KiB chunks and stops once n blocks are collected, so cost
+// does not grow with file size. n <= 0 returns nil.
+func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
+	if n <= 0 {
+		return nil, nil
+	}
+	f, err := os.Open(path) // #nosec G304 -- callers pass a conversation file resolved by FindConversationFilePath, never external input
+	if err != nil {
+		return nil, fmt.Errorf("failed to open conversation file: %w", err)
+	}
+	defer f.Close() //nolint:errcheck
+
+	stat, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("failed to stat conversation file: %w", err)
+	}
+
+	type result struct {
+		text    string
+		isError bool
+	}
+	results := map[string]result{}
+	var newestFirst []ToolUseBlock
+
+	handle := func(line []byte) {
+		var entry rawToolEntry
+		if json.Unmarshal(line, &entry) != nil {
+			return
+		}
+		var blocks []rawContentBlock
+		if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+			return
+		}
+		// Within one entry the last block is the newest.
+		for i := len(blocks) - 1; i >= 0; i-- {
+			b := blocks[i]
+			switch b.Type {
+			case "tool_result":
+				results[b.ToolUseID] = result{text: truncate(resultText(b.Content), maxToolResultBytes), isError: b.IsError}
+			case "tool_use":
+				if len(newestFirst) >= n {
+					continue
+				}
+				r := results[b.ID]
+				newestFirst = append(newestFirst, ToolUseBlock{
+					ID:        b.ID,
+					Name:      b.Name,
+					InputJSON: truncate(string(b.Input), maxToolUseInputBytes),
+					Result:    r.text,
+					IsError:   r.isError,
+				})
+			}
+		}
+	}
+
+	const chunkSize = int64(64 * 1024)
+	pos := stat.Size()
+	var tail []byte
+	for pos > 0 && len(newestFirst) < n {
+		readLen := chunkSize
+		if pos < readLen {
+			readLen = pos
+		}
+		pos -= readLen
+		buf := make([]byte, readLen)
+		nr, rerr := f.ReadAt(buf, pos)
+		if rerr != nil && !isEOFErr(rerr) {
+			return nil, fmt.Errorf("error reading conversation file: %w", rerr)
+		}
+		combined := append(buf[:nr], tail...) //nolint:gocritic
+		for len(newestFirst) < n {
+			idx := bytes.LastIndexByte(combined, '\n')
+			if idx < 0 {
+				tail = combined
+				combined = nil
+				break
+			}
+			if line := bytes.TrimSpace(combined[idx+1:]); len(line) > 0 {
+				handle(line)
+			}
+			combined = combined[:idx]
+		}
+		if combined != nil {
+			tail = combined
+		}
+	}
+	if len(newestFirst) < n && len(bytes.TrimSpace(tail)) > 0 {
+		handle(bytes.TrimSpace(tail))
+	}
+
+	for i, j := 0, len(newestFirst)-1; i < j; i, j = i+1, j-1 {
+		newestFirst[i], newestFirst[j] = newestFirst[j], newestFirst[i]
+	}
+	return newestFirst, nil
+}
+
+// resultText flattens a tool_result content value, which is either a string or
+// an array of {type:"text", text} blocks.
+func resultText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &parts) != nil {
+		return string(raw)
+	}
+	var out bytes.Buffer
+	for _, p := range parts {
+		out.WriteString(p.Text)
+	}
+	return out.String()
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max]
+}

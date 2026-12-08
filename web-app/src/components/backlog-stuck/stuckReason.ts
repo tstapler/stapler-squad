@@ -40,6 +40,7 @@ export const STUCK_REASON_LABELS: Record<StuckReason, string> = {
   [StuckReason.VERDICT_UNDELIVERED]: "Review verdict not delivered to session",
   [StuckReason.TRANSITION_DENIED]: "Automatic transition denied",
   [StuckReason.OVERSIZED_SCOPE]: "Split into smaller items",
+  [StuckReason.REPEATED_LOOP]: "Session stuck repeating itself",
 };
 
 /** Decorative icon glyph for every StuckReason (never the sole signal — text label always accompanies it). */
@@ -71,6 +72,7 @@ export const STUCK_REASON_ICONS: Record<StuckReason, string> = {
   [StuckReason.VERDICT_UNDELIVERED]: "🟡",
   [StuckReason.TRANSITION_DENIED]: "⛔",
   [StuckReason.OVERSIZED_SCOPE]: "✂️",
+  [StuckReason.REPEATED_LOOP]: "🔁",
 };
 
 /** vanilla-extract class per StuckReason (design/ux.md Surface 7 chip legend). */
@@ -102,6 +104,7 @@ export const STUCK_REASON_CLASS: Record<StuckReason, string> = {
   [StuckReason.VERDICT_UNDELIVERED]: styles.chipAbandonedReview,
   [StuckReason.TRANSITION_DENIED]: styles.chipPrPendingNoPR,
   [StuckReason.OVERSIZED_SCOPE]: styles.chipPrPendingNoPR,
+  [StuckReason.REPEATED_LOOP]: styles.chipAbandonedReview,
 };
 
 /**
@@ -151,6 +154,7 @@ export const STUCK_REASON_PRIORITY: Record<StuckReason, number> = {
   [StuckReason.TRANSITION_DENIED]: 8.7,
   // Parked on purpose; the siblings carry the work, so this is informational.
   [StuckReason.OVERSIZED_SCOPE]: 8.8,
+  [StuckReason.REPEATED_LOOP]: 8.9,
   [StuckReason.ABANDONED_REVIEW]: 9,
   [StuckReason.REWORK_CAP]: 10,
   [StuckReason.RESPAWN_BLOCKED_ACTIVE]: 11,
