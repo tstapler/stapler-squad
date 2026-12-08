@@ -309,27 +309,16 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
 
   // Mobile keyboard visibility — persisted in localStorage, scoped per session
   const keyboardStorageKey = `stapler-squad-mobile-keyboard-visible-${sessionId}`;
-  const [isKeyboardVisible, setIsKeyboardVisible] = useState(() => {
-    if (typeof window === 'undefined') return true;
+  // null = no explicit choice yet: the row then follows pane compactness (isKeyboardVisible below).
+  const [keyboardChoice, setKeyboardChoice] = useState<boolean | null>(() => {
+    if (typeof window === 'undefined') return null;
     try {
       const stored = localStorage.getItem(keyboardStorageKey);
-      return stored === null ? true : stored === 'true';
+      return stored === null ? null : stored === 'true';
     } catch {
-      return true;
+      return null;
     }
   });
-
-  const toggleMobileKeyboard = useCallback(() => {
-    setIsKeyboardVisible(prev => {
-      const next = !prev;
-      try {
-        localStorage.setItem(keyboardStorageKey, String(next));
-      } catch {
-        // localStorage full or disabled — continue without persistence
-      }
-      return next;
-    });
-  }, [keyboardStorageKey]);
 
   // Mobile detection — use shared ViewportProvider hook for consistency
   const { isMobile, hasFinePointer } = useViewport();
@@ -347,47 +336,45 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
     paneIsNarrow ||
     (inputModeOverride === 'auto' && isMobile && hasFinePointer);
 
-  // Toolbar collapsed/expanded state — persisted in localStorage; collapsed by default
-  const [toolbarExpanded, setToolbarExpanded] = useState(() => {
+  // The toolbar state the user last chose (stored; collapsed by default). A compact pane shows it
+  // collapsed without touching this value or storage, so widening the pane restores it.
+  const [toolbarChoice, setToolbarChoice] = useState(() => {
     if (typeof window === 'undefined') return false;
     try {
-      const s = localStorage.getItem('stapler-squad-toolbar-expanded');
-      return s === null ? false : s === 'true';
+      return localStorage.getItem('stapler-squad-toolbar-expanded') === 'true';
     } catch {
       return false;
     }
   });
+  // A toggle made while compact; dropped as soon as the pane's compactness changes.
+  const [compactToolbarOverride, setCompactToolbarOverride] = useState<boolean | null>(null);
+  useEffect(() => setCompactToolbarOverride(null), [compactToolbar]);
+  const toolbarExpanded = compactToolbarOverride ?? (compactToolbar ? false : toolbarChoice);
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false);
 
-  // Persisted only here, so an automatic compact collapse never overwrites the user's global choice.
+  // Storage is written only by an explicit toggle, never by an automatic compact default.
   const toggleToolbar = useCallback(() => {
     const next = !toolbarExpanded;
-    setToolbarExpanded(next);
+    setToolbarChoice(next);
+    setCompactToolbarOverride(compactToolbar ? next : null);
     try {
       localStorage.setItem('stapler-squad-toolbar-expanded', String(next));
     } catch {
       // localStorage unavailable — continue without persistence
     }
-  }, [toolbarExpanded]);
+  }, [toolbarExpanded, compactToolbar]);
 
-  // The first time a mouse+physical keyboard is detected on this mobile session,
-  // collapse the toolbar and hide the on-screen keyboard row by default so they
-  // don't eat screen space — but only if the user hasn't already made an explicit
-  // choice for either. Runs once per session mount; manual toggles afterward are
-  // fully respected.
-  const appliedCompactDefaultsRef = useRef(false);
-  useEffect(() => {
-    if (!compactToolbar || appliedCompactDefaultsRef.current) return;
-    appliedCompactDefaultsRef.current = true;
-    setToolbarExpanded(false);
+  // With no stored choice the key row follows pane compactness in both directions.
+  const isKeyboardVisible = keyboardChoice ?? !compactToolbar;
+  const toggleMobileKeyboard = useCallback(() => {
+    const next = !isKeyboardVisible;
+    setKeyboardChoice(next);
     try {
-      if (localStorage.getItem(keyboardStorageKey) === null) {
-        setIsKeyboardVisible(false);
-      }
+      localStorage.setItem(keyboardStorageKey, String(next));
     } catch {
-      // localStorage unavailable — leave the on-screen keyboard row visible
+      // localStorage full or disabled — continue without persistence
     }
-  }, [compactToolbar, keyboardStorageKey]);
+  }, [isKeyboardVisible, keyboardStorageKey]);
 
   // Dev tools panel — persisted in localStorage; collapsed by default
   const [devGroupOpen, setDevGroupOpen] = useState(() => {

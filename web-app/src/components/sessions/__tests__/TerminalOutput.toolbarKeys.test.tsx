@@ -80,6 +80,8 @@ async function renderTerminal(readOnly = false, announce?: jest.Mock) {
   // The pooled xterm handle attaches after the first commit; a later render applies disableStdin.
   view.rerender(ui());
   await act(async () => {});
+  // Re-render after a test changes the mocked pane width.
+  return { reflow: async () => { view.rerender(ui()); await act(async () => {}); } };
 }
 
 const tap = (name: string) => fireEvent.pointerDown(screen.getByRole("button", { name }));
@@ -286,6 +288,60 @@ describe("compact chrome in a narrow pane", () => {
     expect(keyRow()).toBeNull();
     expect(toolbar()).toBeNull();
     expect(localStorage.getItem(TOOLBAR_KEY)).toBe("true");
+  });
+
+  describe("defaults follow pane width until the user chooses", () => {
+    const KEY_STORAGE = "stapler-squad-mobile-keyboard-visible-s1";
+    const mouse = { hasFinePointer: true };
+
+    it("hides the key row when narrow and shows it again when widened, writing nothing to storage", async () => {
+      localStorage.clear();
+      mockContainerSize.width = 500;
+      Object.assign(mockViewport, mouse);
+      const view = await renderTerminal();
+      expect(keyRow()).toBeNull();
+
+      mockContainerSize.width = 1200;
+      await view?.reflow();
+      expect(keyRow()).toBeInTheDocument();
+
+      mockContainerSize.width = 500;
+      await view?.reflow();
+      expect(keyRow()).toBeNull();
+      expect(localStorage.getItem(KEY_STORAGE)).toBeNull();
+      expect(localStorage.getItem(TOOLBAR_KEY)).toBeNull();
+    });
+
+    it.each([
+      ["shown", "true", 500, true],
+      ["hidden", "false", 1200, false],
+    ])("never overrides an explicit %s choice, narrow or wide", async (_name, stored, startWidth, expectVisible) => {
+      localStorage.setItem(KEY_STORAGE, stored);
+      mockContainerSize.width = startWidth;
+      Object.assign(mockViewport, mouse);
+      const view = await renderTerminal();
+      expect(!!keyRow()).toBe(expectVisible);
+
+      mockContainerSize.width = startWidth === 500 ? 1200 : 500;
+      await view?.reflow();
+      expect(!!keyRow()).toBe(expectVisible);
+      expect(localStorage.getItem(KEY_STORAGE)).toBe(stored);
+    });
+
+    it("lets the user expand the toolbar inside a narrow pane, and drops that when the pane widens", async () => {
+      localStorage.clear();
+      mockContainerSize.width = 500;
+      Object.assign(mockViewport, mouse);
+      const view = await renderTerminal();
+      expect(toolbar()).toBeNull();
+
+      fireEvent.click(screen.getByTestId("toolbar-toggle"));
+      expect(toolbar()).toBeInTheDocument();
+
+      mockContainerSize.width = 1200;
+      await view?.reflow();
+      expect(toolbar()).toBeInTheDocument(); // the toggle persisted "expanded", so wide follows it
+    });
   });
 
   it("persists the toolbar choice when the user toggles it", async () => {
