@@ -18,7 +18,7 @@ import (
 func identicalBlocks(n int) []claudeproc.ToolUseBlock {
 	out := make([]claudeproc.ToolUseBlock, n)
 	for i := range out {
-		out[i] = claudeproc.ToolUseBlock{ID: fmt.Sprintf("t%03d", i), Name: "Bash", InputJSON: `{"command":"make test"}`, Result: "FAIL"}
+		out[i] = claudeproc.ToolUseBlock{ID: fmt.Sprintf("t%03d", i), Name: "Bash", InputJSON: `{"command":"make test"}`, Result: "FAIL", InputHash: "i", ResultHash: "r"}
 	}
 	return out
 }
@@ -133,5 +133,30 @@ func TestAutonomousDriver_run_should_tripEarly_When_ConfiguredThresholdIsLower(t
 	outcome, sent := runLoopDriver(t, config.LoopThresholds{IdenticalAction: 2, IdenticalError: 2, PingPong: 4}, src)
 	if outcome.StopReason != domain.StopReasonLoopDetected || len(sent) == 0 {
 		t.Fatalf("outcome=%+v sent=%v, want loop_detected after a steer", outcome, sent)
+	}
+}
+
+func TestLoopWindow_should_waitForPendingAndResetErrorsOnSuccess(t *testing.T) {
+	t.Parallel()
+	var w loopWindow
+	blocks := identicalBlocks(3)
+	blocks[2].Pending = true
+	w.observe(blocks)
+	if len(w.fingerprints) != 2 {
+		t.Fatalf("pending block folded in: %d", len(w.fingerprints))
+	}
+	blocks[2].Pending = false
+	w.observe(blocks)
+	if len(w.fingerprints) != 3 {
+		t.Fatalf("completed block not folded in: %d", len(w.fingerprints))
+	}
+
+	var e loopWindow
+	mk := func(id string, isErr bool) claudeproc.ToolUseBlock {
+		return claudeproc.ToolUseBlock{ID: id, Name: "Bash", InputHash: "i", ResultHash: "r", IsError: isErr}
+	}
+	e.observe([]claudeproc.ToolUseBlock{mk("1", true), mk("2", true), mk("3", false), mk("4", true)})
+	if len(e.errors) != 1 {
+		t.Fatalf("errors not reset by success: %d", len(e.errors))
 	}
 }

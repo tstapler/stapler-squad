@@ -2,6 +2,8 @@ package claudeproc
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,6 +24,17 @@ type ToolUseBlock struct {
 	InputJSON string
 	Result    string
 	IsError   bool
+	// InputHash and ResultHash cover the full text, not the truncated copy, so
+	// calls that differ only past the truncation point still fingerprint apart.
+	InputHash  string
+	ResultHash string
+	// Pending is true when no tool_result has been written yet.
+	Pending bool
+}
+
+func hashText(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 type rawContentBlock struct {
@@ -60,8 +73,8 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 	}
 
 	type result struct {
-		text    string
-		isError bool
+		text, hash string
+		isError    bool
 	}
 	results := map[string]result{}
 	var newestFirst []ToolUseBlock
@@ -80,18 +93,22 @@ func ReadLastNToolUseBlocks(path string, n int) ([]ToolUseBlock, error) {
 			b := blocks[i]
 			switch b.Type {
 			case "tool_result":
-				results[b.ToolUseID] = result{text: truncate(resultText(b.Content), maxToolResultBytes), isError: b.IsError}
+				full := resultText(b.Content)
+				results[b.ToolUseID] = result{text: truncate(full, maxToolResultBytes), hash: hashText(full), isError: b.IsError}
 			case "tool_use":
 				if len(newestFirst) >= n {
 					continue
 				}
-				r := results[b.ID]
+				r, done := results[b.ID]
 				newestFirst = append(newestFirst, ToolUseBlock{
-					ID:        b.ID,
-					Name:      b.Name,
-					InputJSON: truncate(string(b.Input), maxToolUseInputBytes),
-					Result:    r.text,
-					IsError:   r.isError,
+					ID:         b.ID,
+					Name:       b.Name,
+					InputJSON:  truncate(string(b.Input), maxToolUseInputBytes),
+					Result:     r.text,
+					IsError:    r.isError,
+					InputHash:  hashText(string(b.Input)),
+					ResultHash: r.hash,
+					Pending:    !done,
 				})
 			}
 		}

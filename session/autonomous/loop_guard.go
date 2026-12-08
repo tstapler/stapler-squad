@@ -64,9 +64,14 @@ func (w *loopWindow) observe(blocks []claudeproc.ToolUseBlock) {
 		}
 	}
 	for _, b := range blocks[start:] {
-		w.fingerprints = appendCapped(w.fingerprints, driver.ActionFingerprint(b.Name, b.InputJSON, b.Result), loopFingerprintCap)
+		if b.Pending {
+			break // result not written yet; fold it in on a later read
+		}
+		w.fingerprints = appendCapped(w.fingerprints, driver.ActionFingerprint(b.Name, b.InputHash, b.ResultHash), loopFingerprintCap)
 		if b.IsError {
-			w.errors = appendCapped(w.errors, b.Name+"\x00"+b.Result, loopErrorCap)
+			w.errors = appendCapped(w.errors, b.Name+"\x00"+b.InputHash+"\x00"+b.ResultHash, loopErrorCap)
+		} else {
+			w.errors = nil // errors must be consecutive to count as a loop
 		}
 		w.seenID = b.ID
 	}
@@ -126,7 +131,7 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 	}
 	blocks, err := d.readToolUses(ctx, loopFingerprintCap)
 	if err != nil {
-		log.Debug("AutonomousDriver: loop detector could not read tool calls", "session", d.inst.Title, "err", err)
+		log.Debug("AutonomousDriver: loop detector could not read tool calls", "session", d.inst.Snapshot().Title, "err", err)
 		return loopNone, ""
 	}
 	w.observe(blocks)
@@ -136,14 +141,14 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 	}
 	if w.steerDelivered {
 		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeFailed, d.inst.UUID)
-		log.Warn("AutonomousDriver: loop persisted after steer, parking", "session", d.inst.Title, "pattern", kind)
+		log.Warn("AutonomousDriver: loop persisted after steer, parking", "session", d.inst.Snapshot().Title, "pattern", kind)
 		return loopPark, kind
 	}
 	if d.steerLoop(ctx) {
 		w.steerDelivered = true
 		w.reset()
 		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeDelivered, d.inst.UUID)
-		log.Warn("AutonomousDriver: loop detected, steered", "session", d.inst.Title, "pattern", kind)
+		log.Warn("AutonomousDriver: loop detected, steered", "session", d.inst.Snapshot().Title, "pattern", kind)
 		return loopSteered, kind
 	}
 	nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeLeaseBusy, d.inst.UUID)
@@ -157,11 +162,11 @@ func (d *AutonomousDriver) steerLoop(ctx context.Context) bool {
 	}
 	lease, err := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, wait)
 	if err != nil {
-		log.Warn("AutonomousDriver: loop steer could not get write lease", "session", d.inst.Title, "err", err)
+		log.Warn("AutonomousDriver: loop steer could not get write lease", "session", d.inst.Snapshot().Title, "err", err)
 		return false
 	}
 	if err := writelease.SubmitDriverContent(ctx, d.inst, lease, loopSteerText, d.paneSettlePollInterval, d.paneSettleMaxWait); err != nil {
-		log.Warn("AutonomousDriver: loop steer failed", "session", d.inst.Title, "err", err)
+		log.Warn("AutonomousDriver: loop steer failed", "session", d.inst.Snapshot().Title, "err", err)
 		return false
 	}
 	return true
