@@ -33,6 +33,7 @@ on:
       - 'scripts/ocr-scan-media.sh'
       - '.github/workflows/deploy-website.yml'
       - '.github/workflows/website-ci.yml'
+      - '.github/workflows/e2e-video.yml'
       - '.github/actions/setup-bun/**'
 
 concurrency:
