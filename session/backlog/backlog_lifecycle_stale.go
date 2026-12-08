@@ -214,6 +214,15 @@ func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *sess
 	if !workWasStopped(sessions, time.Now()) {
 		return false
 	}
+	// A re-claim moves the item to in_progress before its new session row exists.
+	claimed, ok, err := er.GetMostRecentStatusEventAt(ctx, item.ID, domain.BacklogStatusInProgress)
+	if err != nil {
+		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork status event item=%s: %v", item.ID, err)
+		return false
+	}
+	if ok && time.Since(claimed) <= stoppedWorkGrace {
+		return false
+	}
 	applied, err := er.MarkStuck(ctx, item.ID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress,
 		"work session was stopped; nothing is working on this item")
 	if err != nil {

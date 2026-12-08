@@ -70,6 +70,25 @@ func TestReconcileStaleWorkSessions_should_FlagOnceAndNeverRespawn_When_WorkWasS
 	assert.Empty(t, open)
 }
 
+// A re-claim (an epic's integration rerun, or a user restart) precedes its session row.
+func TestReconcileStaleWorkSessions_should_NotFlag_When_ItemWasJustClaimedAgain(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	itemID := endedWorkItem(t, storage, domain.EndReasonKilled, time.Hour)
+	for _, to := range []domain.BacklogStatus{domain.BacklogStatusReview, domain.BacklogStatusInProgress} {
+		_, err := storage.RawTransitionBacklogItemStatus(ctx, itemID, to, nil, instance.TriggeredBySystem)
+		require.NoError(t, err)
+	}
+
+	NewBacklogLifecycleListener(storage).reconcileStaleWorkSessions(ctx, storage.Repo)
+
+	open, err := storage.Repo.FindOpenStuckStates(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, open)
+}
+
 func TestReconcileStaleWorkSessions_should_NotFlag_When_EndedWorkWasNotAStop(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
