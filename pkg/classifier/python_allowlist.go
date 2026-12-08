@@ -28,7 +28,7 @@ import (
 // the interpreter's import path (a planted json.py in the working directory).
 
 const (
-	maxPythonSourceBytes = 64 << 10
+	maxPythonSourceBytes = 16 << 10
 	maxPythonDepth       = 150
 )
 
@@ -64,7 +64,7 @@ func analyzePython(src string) (res pythonAnalysis) {
 	if !ok || len(mod.Body) == 0 {
 		return pythonAnalysis{reason: "empty or non-module python source"}
 	}
-	c := &pyChecker{modules: map[string]string{}, bound: map[string]bool{}, approved: map[*ast.Attribute]bool{}}
+	c := &pyChecker{modules: map[string]string{}, bound: map[string]bool{}, strOnly: map[string]bool{}, approved: map[*ast.Attribute]bool{}}
 	c.collectBindings(mod)
 	if c.reason == "" {
 		c.stmts(mod.Body)
@@ -83,12 +83,30 @@ func normalizePythonSource(src string) (string, string) {
 		return "", "python source is not valid UTF-8"
 	}
 	src = strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\r", "\n")
+	if hasEncodingCookie(src) {
+		return "", "python source declares a PEP 263 encoding cookie"
+	}
 	for _, r := range src {
 		if (r < 0x20 && r != '\n' && r != '\t') || (r >= 0x7f && r <= 0x9f) || r == 0xfeff {
 			return "", fmt.Sprintf("python source contains control character U+%04X", r)
 		}
 	}
 	return src, ""
+}
+
+// encodingCookie is PEP 263's declaration. CPython re-decodes a stdin script per the cookie
+// (utf-7, unicode_escape, ...) while this parser reads the bytes as UTF-8, so any cookie
+// can hide code from the analysis.
+var encodingCookie = regexp.MustCompile(`^[ \t\f]*#.*coding[:=][ \t]*[-\w.]+`)
+
+// hasEncodingCookie reports whether either of the first two lines declares a cookie.
+func hasEncodingCookie(src string) bool {
+	for i, line := range strings.SplitN(src, "\n", 3) {
+		if i < 2 && encodingCookie.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // pythonCommandIsSafe resolves the script a python invocation will run (the literal
@@ -141,6 +159,7 @@ func inlinePythonSource(pc ParsedCommand) (string, bool) {
 type pyChecker struct {
 	modules  map[string]string // import alias -> module name
 	bound    map[string]bool   // every name the script binds, in any scope
+	strOnly  map[string]bool   // names whose every binding is a plain `name = "literal"`
 	approved map[*ast.Attribute]bool
 	curSelf  string // first parameter of the enclosing plain-class method, if unrebound
 	inClass  *bool  // non-nil while directly inside a class body; value = plain bases
@@ -196,9 +215,55 @@ func (c *pyChecker) collectBindings(root ast.Ast) {
 		}
 		return true
 	})
+	c.collectStrOnly(root)
 	for key := range c.modules {
 		if c.bound[key] {
 			c.fail("import alias %q is also rebound", key)
+		}
+	}
+}
+
+// collectStrOnly finds names that can only ever hold a str: each binding site in the
+// script is `name = "literal"` (no other store, def, class, parameter, except or import).
+func (c *pyChecker) collectStrOnly(root ast.Ast) {
+	stores, strAssigns := map[string]int{}, map[string]int{}
+	other := map[string]bool{}
+	ast.Walk(root, func(n ast.Ast) bool {
+		switch x := n.(type) {
+		case *ast.Name:
+			if x.Ctx != ast.Load {
+				stores[string(x.Id)]++
+			}
+		case *ast.Assign:
+			if _, isStr := x.Value.(*ast.Str); isStr && len(x.Targets) == 1 {
+				if t, ok := x.Targets[0].(*ast.Name); ok {
+					strAssigns[string(t.Id)]++
+				}
+			}
+		case *ast.FunctionDef:
+			other[string(x.Name)] = true
+		case *ast.ClassDef:
+			other[string(x.Name)] = true
+		case *ast.Arg:
+			if x != nil {
+				other[string(x.Arg)] = true
+			}
+		case *ast.ExceptHandler:
+			other[string(x.Name)] = true
+		case *ast.ImportFrom:
+			for _, al := range x.Names {
+				other[aliasBinding(al)] = true
+			}
+		case *ast.Import:
+			for _, al := range x.Names {
+				other[aliasBinding(al)] = true
+			}
+		}
+		return true
+	})
+	for id, n := range strAssigns {
+		if !other[id] && stores[id] == n {
+			c.strOnly[id] = true
 		}
 	}
 }
@@ -666,20 +731,31 @@ func (c *pyChecker) call(n *ast.Call) bool {
 }
 
 // approveCallAttr admits method names that are safe on some receivers and mutating on
-// others, by call shape: str.replace takes two or more positional arguments while
-// Path.replace takes exactly one; list/dict.copy take none while Path.copy needs a
-// target; str.format is safe only on a literal with no attribute or index fields.
+// others. replace and format need a provably-str receiver (a literal or a name only ever
+// bound to one): shape alone is not enough, because the unbound Path.replace(p, dst)
+// passes two positional arguments. copy takes no arguments (Path.copy needs a target);
+// format also forbids attribute or index fields.
 func (c *pyChecker) approveCallAttr(attr *ast.Attribute, n *ast.Call) {
 	noStar := n.Starargs == nil && n.Kwargs == nil
 	switch attr.Attr {
 	case "replace":
-		c.approved[attr] = noStar && len(n.Args) >= 2
+		c.approved[attr] = noStar && len(n.Args) >= 2 && c.isStrReceiver(attr.Value)
 	case "copy":
 		c.approved[attr] = noStar && len(n.Args) == 0 && len(n.Keywords) == 0
 	case "format":
 		str, ok := attr.Value.(*ast.Str)
 		c.approved[attr] = ok && safeFormatLiteral(string(str.S))
 	}
+}
+
+func (c *pyChecker) isStrReceiver(e ast.Expr) bool {
+	switch v := e.(type) {
+	case *ast.Str:
+		return true
+	case *ast.Name:
+		return c.strOnly[string(v.Id)]
+	}
+	return false
 }
 
 // safeFormatLiteral rejects str.format templates that could traverse attributes or

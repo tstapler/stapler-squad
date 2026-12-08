@@ -66,7 +66,8 @@ var modulePairs = map[string]map[string]bool{
 	"statistics": words(`mean fmean median median_low median_high mode multimode stdev pstdev variance
 		pvariance quantiles geometric_mean harmonic_mean`),
 	"datetime":    words("datetime date time timedelta timezone UTC MINYEAR MAXYEAR"),
-	"time":        words("time monotonic perf_counter strftime localtime gmtime mktime strptime"),
+	"time":        words("time sleep monotonic perf_counter strftime localtime gmtime mktime strptime"),
+	"calendar":    words("timegm"),
 	"string":      words("ascii_letters ascii_lowercase ascii_uppercase digits hexdigits octdigits punctuation printable whitespace capwords"),
 	"textwrap":    words("dedent indent wrap fill shorten"),
 	"argparse":    words("ArgumentParser Namespace ArgumentTypeError RawTextHelpFormatter RawDescriptionHelpFormatter ArgumentDefaultsHelpFormatter SUPPRESS REMAINDER"),
@@ -123,10 +124,10 @@ var safeMethods = words(`
 	bit_length to_bytes from_bytes is_integer real imag conjugate as_integer_ratio
 	numerator denominator quantize
 	match search fullmatch findall finditer sub subn group groups groupdict start end span
-	expand pattern flags
+	expand pattern flags ratio get_opcodes get_matching_blocks
 	now today utcnow fromtimestamp utcfromtimestamp fromisoformat strptime strftime isoformat
 	date time weekday isoweekday timestamp total_seconds year month day hour minute second
-	microsecond days seconds combine astimezone toordinal fromordinal isocalendar
+	microsecond days seconds combine astimezone toordinal fromordinal isocalendar timetuple utc
 	read_text read_bytes exists is_file is_dir is_symlink iterdir glob rglob resolve absolute
 	expanduser joinpath relative_to is_relative_to with_suffix with_name with_stem as_posix
 	readlink samefile stat walk cwd home name stem suffix suffixes parent parents parts

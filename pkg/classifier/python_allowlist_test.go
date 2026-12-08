@@ -83,6 +83,32 @@ var pythonBypassCorpus = []struct{ name, body string }{
 	{"__name__ misuse", "print(__name__)"},
 	{"str.replace as Path.replace", "import pathlib\npathlib.Path('pwn').replace('x')"},
 	{"Path.copy form", "import pathlib\npathlib.Path('pwn').copy('x')"},
+	{"unbound Path.replace", "import pathlib\npathlib.Path.replace(pathlib.Path('src.txt'), 'dst.txt')"},
+	{"unbound Path.replace via from-import", "from pathlib import Path\nPath.replace(Path('v.txt'), 'x')"},
+	{"replace on Path-valued name", "import pathlib\np = pathlib.Path('a')\np.replace('b', 'c')"},
+	{"replace on name with a str and a Path binding", "import pathlib\ns = 'a'\ns = pathlib.Path('a')\ns.replace('b', 'c')"},
+	{"replace on name rebound by loop", "import pathlib\ns = 'a'\nfor s in [pathlib.Path('a')]:\n    s.replace('b', 'c')"},
+	{"replace on parameter", "import pathlib\ndef f(s):\n    return s.replace('b', 'c')\nf(pathlib.Path('a'))"},
+	{"replace on call result", "import pathlib\npathlib.Path('a').resolve().replace('b', 'c')"},
+	{"unbound Path.sleep", "import pathlib\npathlib.Path.sleep(pathlib.Path('a'))"},
+	{"unbound Path.rename", "import pathlib\npathlib.Path.rename(pathlib.Path('a'), 'b')"},
+	{"unbound Path.touch", "import pathlib\npathlib.Path.touch(pathlib.Path('pwn'))"},
+	{"unbound Path.write_text", "import pathlib\npathlib.Path.write_text(pathlib.Path('pwn'), 'x')"},
+	{"unbound Path.write_bytes", "from pathlib import Path\nPath.write_bytes(Path('pwn'), b'x')"},
+	{"unbound Path.unlink", "import pathlib\npathlib.Path.unlink(pathlib.Path('a'))"},
+	{"unbound Path.rmdir", "import pathlib\npathlib.Path.rmdir(pathlib.Path('a'))"},
+	{"unbound Path.mkdir", "import pathlib\npathlib.Path.mkdir(pathlib.Path('pwn'))"},
+	{"unbound Path.chmod", "import pathlib\npathlib.Path.chmod(pathlib.Path('a'), 0o777)"},
+	{"unbound Path.lchmod", "import pathlib\npathlib.Path.lchmod(pathlib.Path('a'), 0o777)"},
+	{"unbound Path.open", "import pathlib\npathlib.Path.open(pathlib.Path('pwn'), 'w').write('x')"},
+	{"unbound Path.symlink_to", "import pathlib\npathlib.Path.symlink_to(pathlib.Path('pwn'), 'a')"},
+	{"unbound Path.hardlink_to", "import pathlib\npathlib.Path.hardlink_to(pathlib.Path('pwn'), 'a')"},
+	{"unbound Path.copy", "import pathlib\npathlib.Path.copy(pathlib.Path('a'), 'b')"},
+	{"unbound PurePath.format", "import pathlib\npathlib.Path.format(pathlib.Path('a'))"},
+	{"csv writer bound to a file via open", "import csv\ncsv.writer(open('pwn', 'w')).writerow([1])"},
+	{"coding cookie utf-8 on line 2", "# -*- coding: utf-8 -*-\nprint(1)"},
+	{"coding cookie unicode_escape on line 2", "# coding: unicode_escape\n# \\x0aimport os; os.system('touch pwn')"},
+	{"vim fileencoding cookie on line 2", "# vim: set fileencoding=unicode_escape :\n# \\x0aimport os; os.system('touch pwn')"},
 	{"format_map traversal", "print('{a.__class__}'.format_map({'a': 1}))"},
 	{"format with index field", "print('{0[0]}'.format([1]))"},
 }
@@ -119,6 +145,13 @@ var pythonSafeCorpus = []struct{ name, body string }{
 	{"csv writer on stdout", "import csv\nimport sys\nw = csv.writer(sys.stdout)\nw.writerow([1, 2])"},
 	{"argparse", "import argparse\np = argparse.ArgumentParser()\np.add_argument('--x')\nprint(p.parse_args())"},
 	{"datetime formatting", "import datetime\nprint(datetime.datetime.now().strftime('%Y'))"},
+	{"replace on a str-only name", "import json\ns = 'a-b'\nprint(s.replace('-', '_'))"},
+	{"time.sleep", "import time\ntime.sleep(0)\nprint(1)"},
+	{"datetime.timezone.utc", "import datetime\nprint(datetime.datetime.now(datetime.timezone.utc).isoformat())"},
+	{"datetime timestamp and timetuple", "import datetime\nd = datetime.datetime.fromtimestamp(0)\nprint(d.timestamp(), d.timetuple(), datetime.datetime.utcnow().strftime('%Y'))"},
+	{"calendar.timegm", "import calendar\nimport time\nprint(calendar.timegm(time.gmtime(0)))"},
+	{"difflib SequenceMatcher", "import difflib\nm = difflib.SequenceMatcher(None, 'ab', 'ac')\nprint(m.ratio(), m.get_opcodes(), m.get_matching_blocks())"},
+	{"pathlib read-only methods", "import pathlib\np = pathlib.Path('.')\nprint(list(p.glob('*')), list(p.rglob('*.go')), list(p.iterdir()), p.exists(), p.is_file(), p.is_dir(), p.stat().st_size)"},
 	{"CRLF line endings", "import json\r\nprint(json.dumps(1))\r\n"},
 }
 
@@ -148,6 +181,7 @@ func TestAnalyzePythonBody_should_FailClosed_When_SourceCannotBeTrusted(t *testi
 		{"form feed", "import json\n\fprint(1)"},
 		{"vertical tab", "import json\n\vprint(1)"},
 		{"invalid UTF-8", "import json\nprint('\xff')"},
+		{"leading BOM", "\ufeffimport json\nprint(1)"},
 		{"BOM mid-source", "import json\n\ufeffprint(1)"},
 		{"C1 control", "import json\nprint(1)\u0085print(2)"},
 		{"python2 print", "import json\nprint 'x'"},
@@ -230,4 +264,44 @@ func FuzzAnalyzePythonBody(f *testing.F) {
 			t.Fatalf("non-deterministic verdict for %q", src)
 		}
 	})
+}
+
+// pythonCookieBodies put the PEP 263 cookie on line 1 or 2 with nothing before it, the
+// layout CPython honours for a stdin script; each body executed `touch PWNED` under
+// python3 - while the old analysis saw only comments.
+var pythonCookieBodies = []struct{ name, body string }{
+	{"unicode_escape line 1", "# coding: unicode_escape\nimport json\n# \\x0aimport os; os.system(\"touch PWNED\")"},
+	{"utf-7 line 1", "# -*- coding: utf-7 -*-\nimport json\n# +AAo-import os; os.system(\"touch PWNED\")"},
+	{"shebang then vim fileencoding", "#!/usr/bin/python\n# vim: set fileencoding=unicode_escape :\nimport json\n# \\x0aimport os; os.system(\"touch PWNED\")"},
+	{"benign utf-8 cookie", "# -*- coding: utf-8 -*-\nimport json\nprint(json.dumps(1))"},
+	{"CR separated cookie", "#\r# coding: latin-1\rimport json\rprint(1)"},
+}
+
+func TestClassify_should_EscalatePython_When_EncodingCookieOnFirstTwoLines(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	for _, tc := range pythonCookieBodies {
+		for form, cmd := range pythonForms(tc.body) {
+			t.Run(tc.name+"/"+form, func(t *testing.T) {
+				t.Parallel()
+				if got := classifyBash(c, cmd); got != Escalate {
+					t.Fatalf("classified %v, want Escalate: %q", got, cmd)
+				}
+			})
+		}
+	}
+}
+
+func TestAnalyzePythonBody_should_RejectBeforeParsing_When_SourceExceedsCap(t *testing.T) {
+	t.Parallel()
+	chain := "import json\nx = 1" + strings.Repeat(" + 1", 15000) // ~60 KB binary-operator chain
+	if len(chain) <= maxPythonSourceBytes {
+		t.Fatalf("test chain is %d bytes, not over the %d cap", len(chain), maxPythonSourceBytes)
+	}
+	if _, reason := normalizePythonSource(chain); reason != "python source too large to analyze" {
+		t.Fatalf("normalizePythonSource reason = %q, want the size-cap rejection", reason)
+	}
+	if safe, reason := AnalyzePythonBody(chain); safe || reason != "python source too large to analyze" {
+		t.Fatalf("AnalyzePythonBody = (%v, %q), want size-cap rejection", safe, reason)
+	}
 }
