@@ -786,7 +786,9 @@ func (c *UserPRCache) resolveAllLogins() ([]connectedAccount, error) {
 			err error
 		}
 		ch := make(chan loginRes, len(tokens))
-		ctx, cancel := context.WithTimeout(c.ctx, 15*time.Second)
+		// Identity resolution is one cheap /user call per token per TTL; shedding it
+		// drops the account from the cache, so it must not be background-tier.
+		ctx, cancel := context.WithTimeout(WithGitHubCallOrigin(c.ctx, OriginInteractive), 15*time.Second)
 		defer cancel()
 
 		for _, tok := range tokens {

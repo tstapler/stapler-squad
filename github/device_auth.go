@@ -169,7 +169,7 @@ func PollDeviceAuth(ctx context.Context, host, clientIDOverride, deviceCode stri
 // stores it under the per-account keychain slot. Falls back to the legacy
 // slot (github.com only) if the login cannot be determined.
 func StoreTokenForDiscoveredUser(ctx context.Context, host, token string) error {
-	login, err := GetCurrentUserLoginWithToken(ctx, host, token)
+	login, err := GetCurrentUserLoginWithToken(WithGitHubCallOrigin(ctx, OriginInteractive), host, token)
 	if err == nil && login != "" {
 		return SetKeychainTokenForAccount(host, login, token)
 	}

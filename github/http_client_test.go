@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -672,5 +673,39 @@ func TestSetGHHTTPBaseTransportForTest_should_ObserveTaggedOriginThroughRealLaye
 
 	if gotOrigin != OriginWebhookReconcile {
 		t.Fatalf("spy observed origin %q, want %q", gotOrigin, OriginWebhookReconcile)
+	}
+}
+
+// A user-initiated device-flow login must reach GitHub even when background
+// traffic has drained the core bucket below the headroom threshold.
+func TestStoreTokenForDiscoveredUser_should_DispatchUserCall_When_BackgroundHeadroomExhausted(t *testing.T) {
+	resetRateLimiterForTest(t)
+	setAdmissionFlagForTest(t, true)
+
+	var userCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Resource", "core")
+		w.Header().Set("X-RateLimit-Remaining", "400")
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		if strings.HasSuffix(r.URL.Path, "/user") {
+			userCalls++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"login":"octocat"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	defer SetGhBaseURLForTest(server.URL + "/")()
+
+	resp, err := doGHRequestWithOrigin(t, server.URL+"/seed", OriginPRStatusPoller)
+	if err != nil {
+		t.Fatalf("seed call error = %v", err)
+	}
+	resp.Body.Close()
+
+	_ = StoreTokenForDiscoveredUser(context.Background(), "", "tok")
+	if userCalls != 1 {
+		t.Fatalf("/user calls = %d, want 1 (shed by background headroom gate)", userCalls)
 	}
 }
