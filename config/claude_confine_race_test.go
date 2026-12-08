@@ -11,45 +11,83 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A link that appears after the name was resolved, or after it was looked at, never lets the
-// read reach what the link leads to. Each case is one interleaving of the swapping tests, forced.
-func TestEditTarget_ShouldNotReadThroughALinkThatAppearsWhileTheFileIsJudged(t *testing.T) {
+// A link that appears after the name was resolved never has what it leads to judged under
+// that name. Each case is one interleaving of the swapping tests, forced.
+func TestEditTarget_ShouldRefuseALinkThatAppearsWhileTheFileIsJudged(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		// swap puts a link where something judged was, and returns what undoes it.
-		swap  func(t *testing.T, f editorFixture, ok string) (undo func())
-		again bool // undo after judging, and swap again between the look at the name and the open
-	}{
-		"the file, then again at the open": {linkFileToToken, true},
-		"the directory above it":           {linkDirectoryToCredentials, false},
-		"the dotfiles root":                {linkRootOutside, false},
+	for name, swap := range map[string]func(t *testing.T, f editorFixture, ok string) (undo func()){
+		"the file":               linkFileToToken,
+		"the directory above it": linkDirectoryToCredentials,
+		"the dotfiles root":      linkRootOutside,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newEditorFixture(t)
 			ok := raceFixture(t, f)
-			var undo func()
-			f.mgr.resolved = func() { undo = tc.swap(t, f, ok) }
-
-			_, target, err := f.mgr.resolveTarget("x.md")
-			require.NotNil(t, undo, "the swap never ran")
-			if err != nil {
-				return // refused while judging
+			swapped := false
+			f.mgr.resolved = func() {
+				swap(t, f, ok)
+				swapped = true
 			}
-			if tc.again {
-				undo()
-				target.between = func(step int) {
-					if step == 0 {
-						tc.swap(t, f, ok)
-					}
-				}
-			}
-			content, _, err := target.read()
 
-			assert.Error(t, err)
-			assert.NotContains(t, string(content), "TOKEN")
+			_, _, err := f.mgr.resolveTarget("x.md")
+
+			require.True(t, swapped, "the swap never ran")
+			assert.ErrorIs(t, err, ErrInvalidConfig)
 		})
 	}
+}
+
+// A link made after the name was looked at is followed by the open when it stays in the
+// directory, and what that opened is not the judged file.
+func TestEditTargetRead_ShouldRefuseALinkThatAppearsBeforeTheOpen(t *testing.T) {
+	t.Parallel()
+	f := newEditorFixture(t)
+	ok := raceFixture(t, f)
+	writeFile(t, filepath.Join(filepath.Dir(ok), ".env"), "TOKEN")
+	target := judged(t, f, "x.md")
+	swapped := false
+	target.between = func(step int) {
+		if step == 0 {
+			linkInPlaceOf(t, ok, ".env")
+			swapped = true
+		}
+	}
+
+	content, _, err := target.read()
+
+	require.True(t, swapped, "the swap never ran")
+	assert.ErrorIs(t, err, ErrInvalidConfig)
+	assert.NotContains(t, string(content), "TOKEN")
+}
+
+// A ~/.claude that is a link to elsewhere in home is walked from home, so a directory on the
+// way to it that is swapped for a link is not followed.
+func TestEditTarget_ShouldRefuseASwappedDirectoryAboveALinkedClaudeDir(t *testing.T) {
+	t.Parallel()
+	f := newEditorFixture(t)
+	real := filepath.Join(f.home, "cfg", "claude")
+	for path, content := range map[string]string{
+		filepath.Join(real, "x.md"):                "fine",
+		filepath.Join(f.outside, "claude", "x.md"): "TOKEN",
+	} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		writeFile(t, path, content)
+	}
+	require.NoError(t, os.Remove(f.claude))
+	require.NoError(t, os.Symlink(real, f.claude))
+	_, err := f.mgr.GetConfig("x.md")
+	require.NoError(t, err, "the linked claudeDir is usable before the swap")
+	swapped := false
+	f.mgr.resolved = func() {
+		linkInPlaceOf(t, filepath.Dir(real), f.outside)
+		swapped = true
+	}
+
+	_, _, err = f.mgr.resolveTarget("x.md")
+
+	require.True(t, swapped, "the swap never ran")
+	assert.ErrorIs(t, err, ErrInvalidConfig)
 }
 
 // A save goes into the directory that was checked, whatever takes its name before the rename.

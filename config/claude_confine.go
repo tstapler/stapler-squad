@@ -136,7 +136,7 @@ func (m *ClaudeConfigManager) confinement(target string) (editTarget, bool) {
 			if strings.ContainsRune(rel, filepath.Separator) || strings.HasPrefix(rel, ".") {
 				return editTarget{}, false
 			}
-			return editTarget{anchor: claude, root: claude, rel: rel}, filepath.Join(claude, rel) == target
+			return editTarget{anchor: m.claudeAnchor(claude), root: claude, rel: rel}, filepath.Join(claude, rel) == target
 		}
 	}
 	if m.home == "" {
@@ -160,6 +160,23 @@ func (m *ClaudeConfigManager) confinement(target string) (editTarget, bool) {
 		}
 	}
 	return editTarget{}, false
+}
+
+// claudeAnchor is where the walk to claude (claudeDir, resolved) starts: the home it lies
+// in, so that no directory between them can be swapped for a link, or itself when it lies
+// elsewhere.
+func (m *ClaudeConfigManager) claudeAnchor(claude string) string {
+	if m.home == "" {
+		return claude
+	}
+	realHome, err := filepath.EvalSymlinks(m.home)
+	if err != nil {
+		return claude
+	}
+	if _, inside := relWithin(realHome, claude); !inside {
+		return claude
+	}
+	return realHome
 }
 
 func (t editTarget) openRoot() (*os.Root, error) {
