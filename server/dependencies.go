@@ -348,15 +348,19 @@ func syncOrphanedApprovalsToQueue(
 		return
 	}
 
-	// Build a lookup map for instances by title
-	instMap := make(map[string]*instance.Instance, len(instances))
+	// Approvals are stored by session UUID (Title only as a fallback).
+	instMap := make(map[string]*instance.Instance, 2*len(instances))
 	for _, inst := range instances {
-		instMap[inst.Title] = inst
+		snap := inst.Snapshot()
+		instMap[snap.Title] = inst
+		if snap.UUID != "" {
+			instMap[snap.UUID] = inst
+		}
 	}
 
 	added := 0
 	for _, approval := range orphaned {
-		if !approval.Orphaned {
+		if !approval.Orphaned || acknowledgedOrphan(approval, instMap[approval.SessionID]) {
 			continue
 		}
 
@@ -388,6 +392,7 @@ func syncOrphanedApprovalsToQueue(
 		// Enrich with instance data if available
 		if inst, ok := instMap[approval.SessionID]; ok {
 			snap := inst.Snapshot()
+			item.SessionID, item.SessionName = snap.Title, snap.Title // the queue is keyed by Title
 			item.Program = inst.Program
 			item.Branch = inst.Branch
 			item.Path = snap.Path
@@ -409,6 +414,15 @@ func syncOrphanedApprovalsToQueue(
 	if added > 0 {
 		log.Info("[ApprovalSync] synced orphaned approvals", "count", added)
 	}
+}
+
+// acknowledgedOrphan applies the poller's eligibility rule; inst is nil for an unknown session.
+func acknowledgedOrphan(approval *approvalkit.PendingApproval, inst *instance.Instance) bool {
+	if inst == nil {
+		return false
+	}
+	meta := domain.ApprovalMetadata{Orphaned: approval.Orphaned, CreatedAt: approval.CreatedAt}
+	return meta.AcknowledgedOrphan(inst.Snapshot().LastAcknowledged)
 }
 
 // ---------------------------------------------------------------------------

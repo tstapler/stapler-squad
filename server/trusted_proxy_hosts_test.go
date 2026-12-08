@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -132,4 +133,15 @@ func TestMiddlewareCookieName_ShouldEqualAuthAuthCookieName_WhenComparedFromServ
 	req.AddCookie(&http.Cookie{Name: auth.AuthCookieName, Value: "tok"})
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 	assert.Equal(t, "tok", rec.seen, "middleware's cs_auth literal must match auth.AuthCookieName")
+}
+
+func TestIsTrustedProxyHost_should_IgnoreTrailingDotAndCase(t *testing.T) {
+	t.Parallel()
+	s := &Server{}
+	s.SetTrustedProxyHosts([]string{proxyHost})
+	for _, host := range []string{proxyHost, proxyHost + ".", proxyHost + ".:443", strings.ToUpper(proxyHost) + "."} {
+		assert.True(t, s.IsTrustedProxyHost(host), host)
+	}
+	assert.False(t, s.IsTrustedProxyHost("x."+proxyHost+"."))
+	assert.False(t, s.IsTrustedProxyHost("."))
 }

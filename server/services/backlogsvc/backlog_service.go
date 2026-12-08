@@ -42,6 +42,7 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/sessionports"
 	"github.com/tstapler/stapler-squad/server/workflows"
 	"github.com/tstapler/stapler-squad/session"
+	"github.com/tstapler/stapler-squad/session/backlog"
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/git"
@@ -93,6 +94,9 @@ type BacklogService struct {
 	// headless pool, the in-flight triage set and their late setters; its methods are promoted.
 	*triage.TriageHandlers
 
+	// prVerifier checks a tracked PR's ownership for the manual PR-fix retry;
+	// nil verifies nothing.
+	prVerifier        *backlog.BacklogLifecycleListener
 	storage           *session.Storage
 	cleanup           *cleanupWiring
 	sourceBackend     itemSourceBackend

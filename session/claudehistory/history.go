@@ -181,7 +181,11 @@ func (sh *ClaudeSessionHistory) reload(ctx context.Context) error {
 		return fmt.Errorf("error reading history file: %w", err)
 	}
 
+	conversations := conversationFiles(filepath.Join(filepath.Dir(sh.historyPath), "projects"))
 	for _, sessionID := range sessionOrder {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		agg := sessionMap[sessionID]
 		name := cleanDisplayName(agg.firstDisplay)
 		if name == "" {
@@ -198,6 +202,7 @@ func (sh *ClaudeSessionHistory) reload(ctx context.Context) error {
 			CreatedAt:    time.UnixMilli(agg.firstTs),
 			UpdatedAt:    time.UnixMilli(agg.lastTs),
 			MessageCount: agg.msgCount,
+			Model:        conversationModel(conversations[sessionID]),
 		})
 	}
 

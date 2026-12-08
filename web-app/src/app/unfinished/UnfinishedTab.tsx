@@ -40,7 +40,7 @@ type FilterType = "all" | "uncommitted" | "ahead" | "behind";
  */
 export function UnfinishedTab() {
   const trayClearanceRef = useTrayClearanceRef();
-  const { worktrees, lastScanTime, isScanning, triggerScan } = useUnfinishedWork();
+  const { worktrees, lastScanTime, isScanning, hasScanned, failedRepos, watchError, triggerScan } = useUnfinishedWork();
   const [filter, setFilter] = useState<FilterType>("all");
   const [secondsAgo, setSecondsAgo] = useState(0);
   const searchParams = useSearchParams();
@@ -133,6 +133,14 @@ export function UnfinishedTab() {
     { label: "Behind", value: "behind" },
   ];
 
+  // "Clean" is only claimed once every repo has answered over a working watch, and none failed.
+  let emptyText = "No unfinished work found. All repos are clean.";
+  if (worktrees.length > 0) emptyText = "No items match the current filter.";
+  else if (watchError) emptyText = `Could not load unfinished work: ${watchError}. Retrying…`;
+  else if (!hasScanned) emptyText = "Loading unfinished work…";
+  else if (failedRepos.length > 0) emptyText = `Could not scan: ${failedRepos.join(", ")}.`;
+  const emptyIsFailure = worktrees.length === 0 && (watchError !== null || failedRepos.length > 0);
+
   const attention = summarizeAttention(gitHubPRs.prs);
   const stuckLoaded = stuckLastFetched !== null;
   const itemMissing =
@@ -188,10 +196,8 @@ export function UnfinishedTab() {
           ))}
         </div>
         {groups.size === 0 ? (
-          <div className={styles.empty}>
-            {worktrees.length === 0
-              ? "No unfinished work found. All repos are clean."
-              : "No items match the current filter."}
+          <div className={styles.empty} role={emptyIsFailure ? "alert" : undefined}>
+            {emptyText}
           </div>
         ) : (
           <div className={styles.repoList}>

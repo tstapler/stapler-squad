@@ -92,6 +92,9 @@ type PRInfo struct {
 	CheckStatus           string // "completed" / "in_progress" / ""
 	Checks                []domain.GitHubCheckItem
 	Reviews               []domain.GitHubReviewItem
+
+	// HeadRepo is the head branch's "owner/repo"; set by GetPRByNumber only.
+	HeadRepo string
 }
 
 // PRComment represents a comment on a PR (either issue comment or review comment)
@@ -567,8 +570,11 @@ func GetPRByNumber(ctx context.Context, ref RepoRef, prNumber int) (*PRInfo, err
 		State   string `json:"state"`
 		Merged  bool   `json:"merged"`
 		Head    struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
+			Ref  string `json:"ref"`
+			SHA  string `json:"sha"`
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 		} `json:"head"`
 		Base struct {
 			Ref  string `json:"ref"`
@@ -585,7 +591,7 @@ func GetPRByNumber(ctx context.Context, ref RepoRef, prNumber int) (*PRInfo, err
 	}
 
 	wantFullName := owner + "/" + repo
-	if prResp.Base.Repo.FullName != wantFullName {
+	if !strings.EqualFold(prResp.Base.Repo.FullName, wantFullName) { // GitHub names ignore case
 		return nil, fmt.Errorf("PR #%d base.repo.full_name %q does not match requested repo %q",
 			prNumber, prResp.Base.Repo.FullName, wantFullName)
 	}
@@ -599,13 +605,14 @@ func GetPRByNumber(ctx context.Context, ref RepoRef, prNumber int) (*PRInfo, err
 	}
 
 	return &PRInfo{
-		Number:  prResp.Number,
-		HeadRef: prResp.Head.Ref,
-		HeadSHA: prResp.Head.SHA,
-		BaseRef: prResp.Base.Ref,
-		State:   state,
-		Author:  prResp.User.Login,
-		HTMLURL: prResp.HTMLURL,
+		Number:   prResp.Number,
+		HeadRef:  prResp.Head.Ref,
+		HeadSHA:  prResp.Head.SHA,
+		HeadRepo: prResp.Head.Repo.FullName,
+		BaseRef:  prResp.Base.Ref,
+		State:    state,
+		Author:   prResp.User.Login,
+		HTMLURL:  prResp.HTMLURL,
 	}, nil
 }
 
@@ -618,6 +625,9 @@ func ghRepoArg(ref RepoRef) string {
 	}
 	return fmt.Sprintf("%s/%s", ref.Owner(), ref.Repo())
 }
+
+// GHArg is ref as the value of gh's --repo flag.
+func (r RepoRef) GHArg() string { return ghRepoArg(r) }
 
 // setGHHostEnv sets GH_HOST=host on cmd's environment when host is a GitHub
 // Enterprise host. gh's --repo flag alone is not always sufficient to pick

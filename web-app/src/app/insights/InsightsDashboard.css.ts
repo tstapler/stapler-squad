@@ -9,6 +9,11 @@ const pulse = keyframes({
 
 export const page = style({
   padding: `${vars.space[6]} ${vars.space[4]}`,
+  // Explicit width: auto margins in a flex column would otherwise size the page to its widest
+  // child (up to maxWidth), and <main> clips whatever sticks out.
+  width: "100%",
+  minWidth: 0,
+  boxSizing: "border-box",
   maxWidth: "1200px",
   margin: "0 auto",
   display: "flex",
@@ -16,6 +21,10 @@ export const page = style({
   gap: vars.space[6],
   height: "100%",
   overflowY: "auto",
+  "@media": {
+    // Keeps the right-hand table columns clear of the collapsed notification tray.
+    "screen and (min-width: 769px)": { paddingRight: vars.space[12] },
+  },
 });
 
 export const pageHeader = style({

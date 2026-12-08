@@ -181,8 +181,8 @@ func TestCommittedBaselineHasNoViolations(t *testing.T) {
 	res, _, err := assess(checkOpts{repo: "../../../..", base: noBase, enforce: "false"})
 	require.NoError(t, err)
 	assert.Empty(t, res.Violations)
-	// 163 default-userFacing ids, the 6 backend ids the tours cover (sidecars set userFacing: true), and the 6 auth:* frontend ids.
-	assert.Equal(t, 175, res.Counts.InScope)
+	// 163 default-userFacing ids, the 6 backend ids the tours cover (sidecars set userFacing: true), and the 8 auth:* frontend ids.
+	assert.Equal(t, 177, res.Counts.InScope)
 	assert.Equal(t, res.Counts.InScope, res.Counts.Covered+res.Counts.Exempt+res.Counts.Grandfathered, "every in-scope id is covered, exempt or grandfathered")
 }
 
@@ -194,7 +194,7 @@ func TestAllTourFeaturesHaveSidecars(t *testing.T) {
 	in, err := loadInput(filepath.Join("..", "..", "..", ".."))
 	require.NoError(t, err)
 	tours := in.Resolver.TourIDs()
-	require.Len(t, tours, 8)
+	require.Len(t, tours, 11)
 	res := check.Assess(in)
 	covered := map[model.FeatureID]bool{}
 	for _, e := range res.Entries {

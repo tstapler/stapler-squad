@@ -1179,7 +1179,18 @@ func (i *Instance) CheckWorktreeRemovable() error {
 	if dirty {
 		return fmt.Errorf("%w: %s", ErrWorktreeDirty, i.gitManager.GetWorktreePath())
 	}
+	if err := i.checkSubmodulesOnDisk(); err != nil {
+		return fmt.Errorf("%w: %w", ErrWorktreeDirty, err)
+	}
 	return nil
+}
+
+// checkSubmodulesOnDisk is CheckSubmoduleGitDirs for a worktree that may be gone from disk.
+func (i *Instance) checkSubmodulesOnDisk() error {
+	if _, err := os.Stat(i.gitManager.GetWorktreePath()); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return i.gitManager.CheckSubmoduleGitDirs()
 }
 
 // destroyChainTimeout bounds Destroy()'s StopVNC/StopCDP/KillSession/
@@ -1445,8 +1456,8 @@ func (i *Instance) worktreeDirtyOnDisk() (bool, error) {
 }
 
 // commitBeforeRemove re-checks after the agent's tmux session is gone (it could
-// write between the first check and teardown) and commits anything found. A
-// failure here leaves tmux already killed but the worktree intact; a retry of
+// write between the first check and teardown), commits anything found and refuses
+// if content remains uncommitted. A failure here leaves tmux already killed but the worktree intact; a retry of
 // pause/stop is safe and goes through the same checks.
 func (i *Instance) commitBeforeRemove(commitMsg string) error {
 	needs, err := i.worktreeNeedsCommit()
@@ -1454,9 +1465,13 @@ func (i *Instance) commitBeforeRemove(commitMsg string) error {
 		return err
 	}
 	if needs {
-		if err := i.gitManager.CommitChanges(commitMsg); err != nil {
+		if err := i.gitManager.CommitForRemoval(commitMsg); err != nil {
 			return fmt.Errorf("failed to commit changes: %w", err)
 		}
+		return nil
+	}
+	if i.IsWorktree {
+		return i.checkSubmodulesOnDisk()
 	}
 	return nil
 }

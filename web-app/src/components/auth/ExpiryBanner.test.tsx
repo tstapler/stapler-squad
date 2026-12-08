@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import * as fs from "fs";
 import * as path from "path";
+import { clockTime } from "@/lib/auth/sessionDisplay";
 import { signInCommand } from "@/lib/auth/signInCommand";
 import type { AuthContextValue } from "@/lib/contexts/AuthContext";
 import { ExpiryBanner } from "./ExpiryBanner";
@@ -30,8 +31,12 @@ beforeAll(async () => {
   await import("./SignInCommand");
 });
 
+// Wall-clock text gains a weekday when the expiry is not today, so the start time is pinned.
+const NOON = new Date(2026, 0, 14, 12, 0, 0);
+const LATE_EVENING = new Date(2026, 0, 14, 22, 59, 0);
+
 beforeEach(() => {
-  jest.useFakeTimers();
+  jest.useFakeTimers({ now: NOON });
   mockAuth = signedInAuth({ expiresInSeconds: 700 });
   window.localStorage.clear();
 });
@@ -190,7 +195,11 @@ describe("ExpiryBanner", () => {
     expect((await screen.findByTestId("expiry-command", {}, { timeout: 5000 })).textContent).toBe(signInCommand(window.location.origin, undefined, undefined));
   });
 
-  it("ux42_should_RefetchBeforeDecidingAndAnnounceExtendedOnce_When_VisibilityAfterSuspend", async () => {
+  it.each([
+    ["today", NOON],
+    ["tomorrow", LATE_EVENING],
+  ])("ux42_should_RefetchBeforeDecidingAndAnnounceExtendedOnce_When_VisibilityAfterSuspendAndNewExpiryIs_%s", async (_day, start) => {
+    jest.setSystemTime(start);
     mockAuth = signedInAuth({ expiresInSeconds: 1000 });
     let finish: (v: boolean) => void = () => undefined;
     (mockAuth.refresh as jest.Mock).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
@@ -211,7 +220,9 @@ describe("ExpiryBanner", () => {
     await act(async () => finish(true));
 
     expect(screen.queryByTestId("expiry-banner")).toBeNull();
-    expect(announcer().textContent).toMatch(/^Session extended until \d/);
+    const refetchedAt = new Date(start.getTime() + 400_000);
+    const newExpiry = new Date(refetchedAt.getTime() + 3_600_000);
+    expect(announcer().textContent).toBe(`Session extended until ${clockTime(newExpiry, refetchedAt)}`);
     visibility.mockRestore();
   });
 

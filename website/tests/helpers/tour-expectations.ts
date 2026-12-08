@@ -21,6 +21,7 @@ export interface TourExpectations {
 	sources: number;
 	built: ExpectedTour[];
 	startHere: ExpectedTour[];
+	/** Categories /tours/ shows under the strip: those of tours outside "Start here". */
 	categories: string[];
 }
 
@@ -39,6 +40,6 @@ export function loadTourExpectations(): TourExpectations {
 		sources: sources.length,
 		built,
 		startHere: built.filter((t) => t.order <= START_HERE_MAX_ORDER),
-		categories: [...new Set(built.map((t) => t.category))],
+		categories: [...new Set(built.filter((t) => t.order > START_HERE_MAX_ORDER).map((t) => t.category))],
 	};
 }

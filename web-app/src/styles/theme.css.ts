@@ -566,7 +566,7 @@ export const grimdarkTheme = createTheme(vars, {
     warningText: "#e4c840",
     error: "#8b1a1a",
     errorBg: "#1a0808",
-    errorText: "#d46060", /* was #cc5656 = 4.34:1 on cardBackground (tray header); #d46060 = 4.87:1, 5.21:1 on errorBg */
+    errorText: "#d86868", /* #d46060 was under 4.5:1 on hovered and unread tray rows (outline Deny) */
     errorDark: "#6b1010",
     critical: "#6b3d8b",
     criticalBg: "#1a0808",

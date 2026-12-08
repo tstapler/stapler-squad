@@ -102,13 +102,15 @@ test.describe('log-viewer', () => {
   });
 
   test('log-viewer_should_expandRow_When_rowClicked', async ({ page }) => {
+    // A fixed log: the server's own keeps growing, and live tail then moves and remounts the row under the click.
+    await page.route('**/session.v1.SessionService/GetLogs', (route) =>
+      route.fulfill({
+        json: { entries: [{ timestamp: '2026-01-01T00:00:00Z', level: 'INFO', message: 'fixture log line' }], totalCount: 1 },
+      }),
+    );
+    await page.reload({ waitUntil: 'domcontentloaded' });
     // LogRow renders with data-testid="log-row-{index}" and aria-expanded.
-    // This test only runs meaningfully when at least one log row is present.
     const firstRow = page.locator('[data-testid="log-row-0"]');
-
-    // If there are no logs in the test environment, skip gracefully
-    const rowCount = await firstRow.count();
-    test.skip(rowCount === 0, 'No log rows available in test environment');
 
     // Row starts collapsed
     await expect(firstRow).toHaveAttribute('aria-expanded', 'false');

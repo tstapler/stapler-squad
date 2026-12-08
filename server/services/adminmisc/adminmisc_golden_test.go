@@ -416,6 +416,7 @@ func tymuxScenario(g *goldenOut) {
 	ctx := context.Background()
 	svctest.WithIsolatedStateDir(g.t)
 	s := NewTymuxRolloutService()
+	s.checkBinary = func(string) error { return nil } // host-independent: golden output must not depend on tymuxd being installed
 	info := tymux.DaemonVersionInfo{}
 	s.detectDaemon = func(context.Context, tymux.DaemonConfig) tymux.DaemonVersionInfo { return info }
 	var gotAllow bool

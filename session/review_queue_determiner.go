@@ -51,6 +51,9 @@ type DetectionResult struct {
 	// CleanWorktree is true when the worktree was inspected and found clean.
 	// checkSession uses this to remove a queued UncommittedChanges entry immediately.
 	CleanWorktree bool
+	// NewEpisode marks a result that differs in kind from the queued item (a new or
+	// finished hook approval), which the re-add limits must let through.
+	NewEpisode bool
 }
 
 // IsHighPriority returns true when the result warrants bypassing grace-period suppression.

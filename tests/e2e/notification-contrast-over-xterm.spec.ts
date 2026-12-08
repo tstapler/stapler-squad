@@ -280,7 +280,8 @@ async function seedDeck(page: Page, request: Parameters<typeof sendNotification>
 
 /** Waits until two consecutive screenshots of the terminal area are identical (output has stopped). */
 async function terminalSettled(page: Page): Promise<void> {
-  const input = page.getByRole('textbox', { name: 'Terminal input' });
+  // First: on a phone the mobile input layer adds a second textbox of the same name after xterm's own.
+  const input = page.getByRole('textbox', { name: 'Terminal input' }).first();
   await expect(input).toBeAttached({ timeout: 20_000 });
   let last = '';
   await expect
@@ -291,7 +292,8 @@ async function terminalSettled(page: Page): Promise<void> {
           return { x: r.x, y: r.y, width: r.width, height: r.height };
         });
         if (clip.width < 50 || clip.height < 50) return false;
-        const shot = (await page.screenshot({ clip })).toString('base64');
+        // Disabled animations stop the right-edge fade; the cursor is turned off in the terminal config below.
+        const shot = (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
         const same = shot === last;
         last = shot;
         return same;
@@ -328,6 +330,8 @@ for (const vpKey of ['V1', 'V2'] as const) {
           ([name]) => {
             localStorage.setItem('stapler-theme', name);
             localStorage.setItem('stapler-squad:onboarded', 'true');
+            // A blinking cursor, in either renderer, keeps terminalSettled from seeing two identical shots.
+            localStorage.setItem('stapler-squad-terminal-config', JSON.stringify({ cursorBlink: false }));
           },
           [theme],
         );

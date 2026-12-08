@@ -19,7 +19,7 @@ func affectedStep(t *testing.T, event, baseSHA, before string) string {
 		t.Fatal(err)
 	}
 	wf := readSteps(t, filepath.Join(root, ".github/workflows/build.yml"))
-	for _, s := range wf.Jobs["test-affected"].Steps {
+	for _, s := range wf.Jobs["test-shard"].Steps {
 		if s.Name == "Run affected-package tests" {
 			return strings.NewReplacer(
 				"${{ github.event_name }}", event,

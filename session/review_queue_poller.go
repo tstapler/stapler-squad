@@ -110,6 +110,13 @@ func riskLevelRank(level string) int {
 func highestRiskApproval(approvals []domain.ApprovalMetadata) domain.ApprovalMetadata {
 	best := approvals[0]
 	for _, a := range approvals[1:] {
+		// A live approval beats any orphan, whatever its risk.
+		if a.Orphaned != best.Orphaned {
+			if best.Orphaned {
+				best = a
+			}
+			continue
+		}
 		if riskLevelRank(a.RiskLevel) > riskLevelRank(best.RiskLevel) {
 			best = a
 		}
@@ -127,6 +134,7 @@ type ReviewQueuePoller struct {
 	config           ReviewQueuePollerConfig
 	statusDetector   detection.TerminalDetector         // For detecting status in sessions without claudectl.ClaudeController
 	approvalProvider domain.ApprovalMetadataProvider    // Optional: enriches approval items with hook metadata
+	dismissedOrphans sync.Map                           // approval IDs of orphans the agent has moved past
 	contentProvider  ContentProvider                    // Fetches and caches terminal content
 	statusDeterminer StatusDeterminer                   // Evaluates whether session should be in queue
 	tmuxSocket       tmux.SocketQuerier                 // Tmux server-socket queries for reconcileSessions; fakeable in tests
@@ -912,6 +920,9 @@ func (rqp *ReviewQueuePoller) evaluateSession(inst *instance.Instance, paneActiv
 	// Status determination: pure evaluation, no side effects.
 	// Handles controller-based and terminal-content detection, idle/staleness checks.
 	result := rqp.statusDeterminer.Determine(inst, content, statusInfo, rqp.statusDetector, opts)
+	if !rqp.applyHookApproval(snap, &result) {
+		return
+	}
 
 	if result.Action == DetectionActionRemove {
 		rqp.handleDetectedRemove(snap.Title, statusInfo)
@@ -1034,21 +1045,15 @@ func (rqp *ReviewQueuePoller) addDetectedItem(inst *instance.Instance, snap *dom
 }
 
 // enrichApprovalMetadata adds hook metadata from ApprovalStore (Story 3, Task 3.2).
-//
-// ApprovalHandler.resolveSessionID stores PendingApproval.SessionID as the session's stable
-// ID (UUID when present, Title only as a fallback), but ReviewItem is keyed by Title, so
-// look up by UUID first and fall back to Title for sessions without a UUID.
 func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, snap *domain.InstanceSnapshot) {
-	rqp.mu.RLock()
-	provider := rqp.approvalProvider
-	rqp.mu.RUnlock()
-	if item.Reason != queue.ReasonApprovalPending || provider == nil {
+	if item.Reason != queue.ReasonApprovalPending {
 		return
 	}
-	approvals := provider.GetApprovalMetadataBySession(snap.UUID)
-	if len(approvals) == 0 && snap.UUID != snap.Title {
-		approvals = provider.GetApprovalMetadataBySession(snap.Title)
+	// The set is replaced as a whole: an ID must never sit beside another approval's command.
+	for _, key := range approvalMetadataKeys {
+		delete(item.Metadata, key)
 	}
+	approvals := rqp.pendingHookApprovals(snap)
 	if len(approvals) == 0 {
 		return
 	}
@@ -1056,7 +1061,7 @@ func (rqp *ReviewQueuePoller) enrichApprovalMetadata(item *queue.ReviewItem, sna
 	if item.Metadata == nil {
 		item.Metadata = make(map[string]string)
 	}
-	item.Metadata["pending_approval_id"] = a.ApprovalID
+	item.Metadata[pendingApprovalIDKey] = a.ApprovalID
 	item.Metadata["tool_name"] = a.ToolName
 	setIfNonEmpty(item.Metadata, "tool_input_command", toolInputString(a.ToolInput, "command"))
 	setIfNonEmpty(item.Metadata, "tool_input_file", toolInputString(a.ToolInput, "file_path"))

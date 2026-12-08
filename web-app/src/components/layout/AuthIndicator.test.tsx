@@ -126,7 +126,8 @@ describe("AuthIndicator chip", () => {
   });
 
   it("ux30_should_NotMutateWithin59sAndHaveNoAriaLiveAncestor_When_FakeTimers", () => {
-    jest.useFakeTimers();
+    // Pinned away from midnight, where the expiry text legitimately drops its weekday.
+    jest.useFakeTimers({ now: new Date(2026, 0, 14, 12, 0, 0) });
     try {
       const { container } = render(<Harness />);
       expect(chip().closest("[aria-live], [role=status], [role=alert], [role=log]")).toBeNull();

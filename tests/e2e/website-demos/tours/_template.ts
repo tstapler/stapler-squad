@@ -20,7 +20,8 @@ export const scene: Scene = {
     await hold(page, 800);
   },
   shots: [
-    // { name: 'tour-id-1', route: '/', landmark: '[data-testid="..."]', annotations: [{ selector: '...', n: 1 }] },
-    // { name: 'dashboard-mobile', route: '/', landmark: '...', formFactor: 'mobile' },
+    // `proves` is required: assert what the caption claims (see ../proofs), or no image is written.
+    // { name: 'tour-id-1', route: '/', landmark: '[data-testid="..."]', proves: seen('...'), annotations: [{ selector: '...', n: 1 }] },
+    // { name: 'dashboard-mobile', route: '/', landmark: '...', formFactor: 'mobile', proves: visible('...') },
   ],
 };
