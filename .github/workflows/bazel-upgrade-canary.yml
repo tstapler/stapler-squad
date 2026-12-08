@@ -128,8 +128,11 @@ jobs:
         continue-on-error: true
         run: |
           bazel build --config=ci --config=release --lockfile_mode=error //:stapler-squad
+          # Exit 4 means no test carries the darwin tag yet, which is not a failure (as in bazel-macos.yml).
+          rc=0
           bazel test --config=ci --lockfile_mode=error --remote_upload_local_results=false --keep_going \
-            --build_tests_only --test_tag_filters=darwin //...
+            --build_tests_only --test_tag_filters=darwin //... || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 4 ]
 
       - name: Open an issue on failure
         if: steps.darwin.outcome == 'failure'

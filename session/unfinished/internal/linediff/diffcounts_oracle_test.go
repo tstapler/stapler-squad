@@ -83,7 +83,11 @@ func TestCountsOracle_ShouldMatchLinesDiff_WhenCorpusRuns(t *testing.T) {
 }
 
 func TestCountsOracle_ShouldSatisfyInvariants_WhenCorpusRuns(t *testing.T) {
-	for _, c := range lineSliceCorpus(2000) {
+	maxLines := 2000
+	if raceEnabled {
+		maxLines = 200 // single-goroutine arithmetic: under -race the long inputs took 268s of CI's 17m budget
+	}
+	for _, c := range lineSliceCorpus(maxLines) {
 		got := countsOracle(c.a, c.b)
 		if got.Insertions < 0 || got.Deletions < 0 || got.Insertions-got.Deletions != len(c.b)-len(c.a) {
 			t.Errorf("%s: inconsistent counts %+v for len a=%d b=%d", c.name, got, len(c.a), len(c.b))

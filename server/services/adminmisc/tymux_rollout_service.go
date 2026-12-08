@@ -2,8 +2,9 @@ package adminmisc
 
 import (
 	"context"
-
 	"errors"
+	"fmt"
+	"os/exec"
 
 	"connectrpc.com/connect"
 	"github.com/tstapler/stapler-squad/config"
@@ -27,11 +28,38 @@ type TymuxRolloutService struct {
 	// detectDaemon and replaceDaemon are seams so tests need no real daemon.
 	detectDaemon  func(context.Context, tymux.DaemonConfig) tymux.DaemonVersionInfo
 	replaceDaemon func(ctx context.Context, cfg tymux.DaemonConfig, allowInterrupt bool) (tymux.DaemonVersionInfo, error)
+	// checkBinary reports whether the tymuxd binary at the given path is resolvable.
+	checkBinary func(binaryPath string) error
 }
 
 // NewTymuxRolloutService creates a TymuxRolloutService.
 func NewTymuxRolloutService() *TymuxRolloutService {
-	return &TymuxRolloutService{detectDaemon: tymux.DetectDaemonVersions, replaceDaemon: tymux.ReplaceDaemon}
+	return &TymuxRolloutService{
+		detectDaemon:  tymux.DetectDaemonVersions,
+		replaceDaemon: tymux.ReplaceDaemon,
+		checkBinary:   checkBinaryAvailable,
+	}
+}
+
+// checkBinaryAvailable handles bare names (PATH lookup) and absolute paths
+// (stat), which covers the embed_tymux build's extracted binary and TYMUXD_BIN.
+func checkBinaryAvailable(path string) error {
+	if _, err := exec.LookPath(path); err != nil {
+		return fmt.Errorf("tymuxd binary %q not found: install tymuxd or build with -tags embed_tymux: %w", path, err)
+	}
+	return nil
+}
+
+// requireBinaryForEnable refuses to turn tymux on when the daemon binary is missing.
+// Only an explicit true is checked; false and nil (disable/clear) always proceed.
+func (s *TymuxRolloutService) requireBinaryForEnable(forceTymux *bool) error {
+	if forceTymux == nil || !*forceTymux {
+		return nil
+	}
+	if err := s.checkBinary(tymux.TymuxdBinary()); err != nil {
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	}
+	return nil
 }
 
 var tymuxdDirections = map[tymux.VersionDirection]sessionv1.TymuxdVersionDirection{
@@ -81,6 +109,7 @@ func (s *TymuxRolloutService) status() *sessionv1.TymuxRolloutStatus {
 		RollbackRehearsalCompletedAt: rehearsalCompletedAt,
 		SessionOverrides:             overrides,
 		GlobalOverride:               globalOverride,
+		BinaryAvailable:              s.checkBinary(tymux.TymuxdBinary()) == nil,
 	}
 }
 
@@ -147,6 +176,9 @@ func (s *TymuxRolloutService) SetTymuxSessionOverride(
 	ctx context.Context,
 	req *connect.Request[sessionv1.SetTymuxSessionOverrideRequest],
 ) (*connect.Response[sessionv1.TymuxRolloutStatus], error) {
+	if err := s.requireBinaryForEnable(req.Msg.ForceTymux); err != nil {
+		return nil, err
+	}
 	cfg := config.LoadConfig()
 	if err := cfg.SetTymuxSessionOverride(req.Msg.GetSessionName(), req.Msg.ForceTymux); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -162,6 +194,9 @@ func (s *TymuxRolloutService) SetTymuxGlobalOverride(
 	ctx context.Context,
 	req *connect.Request[sessionv1.SetTymuxGlobalOverrideRequest],
 ) (*connect.Response[sessionv1.TymuxRolloutStatus], error) {
+	if err := s.requireBinaryForEnable(req.Msg.ForceTymux); err != nil {
+		return nil, err
+	}
 	cfg := config.LoadConfig()
 	if err := cfg.SetTymuxGlobalOverride(req.Msg.ForceTymux); err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)

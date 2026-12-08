@@ -25,7 +25,7 @@ concurrency:
 jobs:
   bazel-macos:
     name: bazel macos arm64 (non-blocking)
-    runs-on: macos-14
+    runs-on: macos-15
     continue-on-error: true
     timeout-minutes: 90
     steps:
@@ -34,10 +34,10 @@ jobs:
           fetch-depth: 0
           filter: blob:none  # history without ~16GB of old blobs
 
-      # macos-14 ships several Xcode versions; pick one explicitly so the C toolchain does not drift.
+      # The image ships several Xcode versions; pick one explicitly so the C toolchain does not drift.
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_15.4.app
+          sudo xcode-select -s /Applications/Xcode_16.4.app
           xcode-select -p
           clang --version
 
