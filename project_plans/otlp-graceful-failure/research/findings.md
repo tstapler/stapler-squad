@@ -13,7 +13,7 @@ The Injected Bootstrap is a synthetic `init()` injected by otelc at compile time
 Spike D verified zero spans reached the collector, but it always ran WITH a collector listening. "Connection refused" only occurs when no collector is running — a condition Spike D never tested. This overhead-report finding is a later (Phase 3) discovery, after the spike phase concluded. Spike D.2's Exporter Toggle remedy was marked N/A because Spike D passed — but that pass condition was "zero spans to collector", not "no log noise".
 
 ### The https vs http scheme
-The Injected Bootstrap uses standard OTel env var defaults. Per the OpenTelemetry spec, the OTLP/HTTP exporter's default endpoint is `https://localhost:4318`. Port 4318 in a typical local dev setup (Datadog agent, otel-collector) is plaintext HTTP (no TLS). The `https://` scheme means the binary tries to initiate TLS against a non-TLS listener, which produces the connection error.
+The Injected Bootstrap uses standard OTel env var defaults. Verified in `otlptracehttp@v1.46.0` `client.go` (`getScheme`): the exporter uses `https` unless `WithInsecure`/an `http://` endpoint is set, so with no endpoint configured the default is `https://localhost:4318`. Port 4318 in a typical local dev setup (Datadog agent, otel-collector) is plaintext HTTP (no TLS). The `https://` scheme means the binary tries to initiate TLS against a non-TLS listener, which produces the connection error.
 
 The app-level `telemetry.go` already uses `http://localhost:4318` (`DefaultOTLPHTTPEndpoint`, line 34) — the scheme bug is only in the Injected Bootstrap's default.
 

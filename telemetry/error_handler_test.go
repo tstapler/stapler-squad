@@ -1,0 +1,78 @@
+package telemetry
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+type logCapture struct{ calls []string }
+
+func (c *logCapture) warn(msg string, _ ...any) { c.calls = append(c.calls, msg) }
+
+func newTestHandler(silent bool, c *logCapture, clock *time.Time) *exportErrorHandler {
+	return &exportErrorHandler{
+		silent: silent,
+		window: 60 * time.Second,
+		now:    func() time.Time { return *clock },
+		warn:   c.warn,
+	}
+}
+
+var errRefused = errors.New(`traces export: Post "http://localhost:4318/v1/traces": dial tcp [::1]:4318: connect: connection refused`)
+
+func TestExportErrorHandler_should_DropAllExportErrors_When_Silent(t *testing.T) {
+	t.Parallel()
+	c, now := &logCapture{}, time.Unix(1000, 0)
+	h := newTestHandler(true, c, &now)
+	for i := 0; i < 10; i++ {
+		h.Handle(errRefused)
+		now = now.Add(time.Second)
+	}
+	require.Empty(t, c.calls)
+}
+
+func TestExportErrorHandler_should_LogOncePerWindow_When_RateLimited(t *testing.T) {
+	t.Parallel()
+	c, now := &logCapture{}, time.Unix(1000, 0)
+	h := newTestHandler(false, c, &now)
+	for i := 0; i < 10; i++ {
+		h.Handle(errRefused)
+		now = now.Add(time.Second)
+	}
+	require.Len(t, c.calls, 1)
+	require.Equal(t, 9, h.suppressed)
+}
+
+func TestExportErrorHandler_should_LogAgain_When_WindowExpires(t *testing.T) {
+	t.Parallel()
+	c, now := &logCapture{}, time.Unix(1000, 0)
+	h := newTestHandler(false, c, &now)
+	h.Handle(errRefused)
+	now = now.Add(61 * time.Second)
+	h.Handle(errRefused)
+	require.Len(t, c.calls, 2)
+	require.Equal(t, 0, h.suppressed)
+}
+
+func TestExportErrorHandler_should_PassThrough_When_NotExportError(t *testing.T) {
+	t.Parallel()
+	c, now := &logCapture{}, time.Unix(1000, 0)
+	for _, silent := range []bool{true, false} {
+		h := newTestHandler(silent, c, &now)
+		h.Handle(errors.New("invalid span attribute"))
+		h.Handle(errors.New("invalid span attribute"))
+	}
+	require.Len(t, c.calls, 4)
+}
+
+func TestTelemetryUnrequested(t *testing.T) { //nolint:paralleltest // mutates env
+	for _, k := range []string{"OTEL_ENABLED", "DD_TRACE_ENABLED", "OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"} {
+		t.Setenv(k, "")
+	}
+	require.True(t, telemetryUnrequested())
+	t.Setenv("OTEL_ENABLED", "true")
+	require.False(t, telemetryUnrequested())
+}

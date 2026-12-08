@@ -40,6 +40,7 @@ WITH_SUBPROCESS="false"
 for arg in "$@"; do
   case "$arg" in
     --suppression) MODE="suppression" ;;
+    --no-collector) MODE="no-collector" ;;
     --self-test) SELF_TEST="true" ;;
     --with-subprocess) WITH_SUBPROCESS="true" ;;
     -*)
@@ -60,7 +61,7 @@ if [ "$MODE" = "suppression" ] && [ "$WITH_SUBPROCESS" = "true" ]; then
   exit 1
 fi
 
-if ! command -v docker >/dev/null 2>&1; then
+if [ "$MODE" != "no-collector" ] && ! command -v docker >/dev/null 2>&1; then
   echo "✗ docker not found on PATH — required to run the local OTLP collector for this smoke test." >&2
   exit 1
 fi
@@ -319,7 +320,28 @@ run_suppression_mode() {
   echo "✅ otel-auto-smoke --suppression: suppression verified for $BINARY"
 }
 
-if [ "$MODE" = "suppression" ]; then
+# run_no_collector_mode — no collector, no OTEL_* vars: the app log must stay
+# free of OTLP export errors (AC: graceful failure when nothing listens on :4318).
+run_no_collector_mode() {
+  if (exec 3<>/dev/tcp/127.0.0.1/4318) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/4317) 2>/dev/null; then
+    echo "✗ an OTLP collector is listening on :4317/:4318 — this mode needs none" >&2
+    exit 1
+  fi
+  start_app STAPLER_SQUAD_TMUX_SOCKET=ssq-otel-smoke-nc
+  sleep $((BATCH_WAIT * 2))
+  stop_app
+  tmux -L ssq-otel-smoke-nc kill-server >/dev/null 2>&1 || true
+  if grep -qiE "connection refused|traces export|metrics export" /tmp/otel-auto-smoke-app.log; then
+    echo "✗ OTLP export errors logged with no collector:" >&2
+    grep -iE "connection refused|traces export|metrics export" /tmp/otel-auto-smoke-app.log | head -5 >&2
+    exit 1
+  fi
+  echo "✅ otel-auto-smoke --no-collector: no connection-refused output for $BINARY"
+}
+
+if [ "$MODE" = "no-collector" ]; then
+  run_no_collector_mode
+elif [ "$MODE" = "suppression" ]; then
   run_suppression_mode
 else
   run_default_mode

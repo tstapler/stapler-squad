@@ -31,13 +31,17 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317 OTEL_EXPORTER_OTLP_PROTOCOL=gr
 PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
 ```
 
-**Tracing off** — leave `OTEL_ENABLED`/`DD_TRACE_ENABLED` unset (Spike D.2's Exporter Toggle remedy was N/A — no Injected Bootstrap leak was observed, so no additional `OTEL_TRACES_EXPORTER=none`/`OTEL_METRICS_EXPORTER=none` is needed):
+**Tracing off** — leave `OTEL_ENABLED`/`DD_TRACE_ENABLED` unset. The Injected Bootstrap still tries to export when no collector listens, so to silence it fully also set `OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none` (`make install-service` sets both in the service unit; override them in `~/.stapler-squad/service.env` to turn export on):
 
 ```bash
-PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
+OTEL_TRACES_EXPORTER=none OTEL_METRICS_EXPORTER=none PORT=62871 STAPLER_SQUAD_INSTANCE=claude-otel-manual ./stapler-squad --tmux-keep-server
 ```
 
-This is the identical variable set `scripts/otel-auto-smoke.sh --suppression` uses, so this doc and the smoke test cannot drift out of sync.
+`scripts/otel-auto-smoke.sh --suppression` runs with these variables unset; `make otel-auto-smoke-no-collector` checks that a run with no collector logs no `connection refused` (it refuses to run if something listens on :4317/:4318).
+
+**Port 4318 is `http://`, not `https://`.** The OTLP/HTTP exporter (`otlptracehttp`) uses `https` unless told otherwise (`getScheme` in `client.go`), so the Injected Bootstrap's default is `https://localhost:4318`, which fails against a plain-HTTP collector. Set `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318` (or use gRPC on :4317 as above).
+
+**Export error handler.** `telemetry/error_handler.go` installs a global OTel error handler at package init. With no telemetry variable set (`OTEL_ENABLED`, `DD_TRACE_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`) it drops OTLP export errors silently. With any of them set it logs one warning per 60 seconds, including how many were suppressed; other OTel errors are always logged.
 
 ## Operational consequences of the Spike Verdicts
 

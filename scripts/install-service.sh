@@ -371,6 +371,9 @@ StandardOutput=append:$log_dir/service.log
 StandardError=append:$log_dir/service.log
 Environment="HOME=$HOME"
 Environment="PATH=$service_path"
+# Suppress the otelc Injected Bootstrap exporter; override in service.env to enable it.
+Environment="OTEL_TRACES_EXPORTER=none"
+Environment="OTEL_METRICS_EXPORTER=none"
 $(service_env_systemd_lines)
 
 [Install]
@@ -742,7 +745,11 @@ install_macos() {
         <key>HOME</key>
         <string>$HOME</string>
         <key>PATH</key>
-        <string>$plist_path</string>$(service_env_plist_xml)
+        <string>$plist_path</string>
+        <key>OTEL_TRACES_EXPORTER</key>
+        <string>none</string>
+        <key>OTEL_METRICS_EXPORTER</key>
+        <string>none</string>$(service_env_plist_xml)
     </dict>
 
     <key>StandardOutPath</key>
