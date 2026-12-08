@@ -217,15 +217,6 @@ func (i *Instance) fireRelaunched(at time.Time) {
 	}
 }
 
-// fireHibernated tells every domain.HibernateListener the process was released.
-func (i *Instance) fireHibernated() {
-	for _, l := range i.listenerSnapshot() {
-		if h, ok := l.(domain.HibernateListener); ok {
-			h.OnHibernated()
-		}
-	}
-}
-
 func (i *Instance) listenerSnapshot() []domain.LifecycleListener {
 	i.lifecycleListenersMu.Lock()
 	defer i.lifecycleListenersMu.Unlock()

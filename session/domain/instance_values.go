@@ -46,13 +46,6 @@ type RelaunchListener interface {
 	OnRelaunch(at time.Time)
 }
 
-// HibernateListener is a LifecycleListener that also hears when hibernation has
-// released an instance's process, which is not an exit.
-type HibernateListener interface {
-	LifecycleListener
-	OnHibernated()
-}
-
 // reasonForReviveOutcome returns the fireLifecycleEvent(EventStarted, ...)
 // reason for outcome — non-empty only for ReviveOutcomeFreshLostHistory, so
 // the notification listener in server/services/session_service.go can filter

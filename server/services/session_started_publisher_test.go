@@ -71,16 +71,14 @@ func TestSessionStartedPublisher_should_PublishNothing_When_TransitionFailedOrAr
 	require.Zero(t, drainEvents(ch))
 }
 
-var _ domain.HibernateListener = (*sessionExitedPublisher)(nil)
-
-// Hibernation fires no exit, so the status push comes from OnHibernated.
+// An automatic hibernation has no RPC, so its exit event is what tells clients.
 func TestSessionExitedPublisher_should_PublishStatus_When_Hibernated(t *testing.T) {
 	t.Parallel()
 	svc := newPublisherServiceWithBus(t)
 	inst := newStartedInstanceWithStatus(t, domain.Hibernated)
 	ch, _ := svc.GetEventBus().Subscribe(context.Background())
 
-	(&sessionExitedPublisher{svc: svc, inst: inst}).OnHibernated()
+	(&sessionExitedPublisher{svc: svc, inst: inst}).OnLifecycleEvent(domain.EventExited, domain.ExitReasonHibernated)
 
 	select {
 	case ev := <-ch:

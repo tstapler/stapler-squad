@@ -145,22 +145,12 @@ func (l *sessionExitedPublisher) OnLifecycleEvent(event domain.LifecycleEvent, _
 		return
 	}
 	go func() {
-		l.saveAndPublishStatus()
+		_ = l.svc.storage.SaveInstances([]*instance.Instance{l.inst})
+		l.svc.eventBus.Publish(events.NewSessionUpdatedEvent(l.inst, []string{"status"}))
 		// Status is already Crashed here: MarkCrashed completes its transition
 		// before firing EventExited, and this goroutine reads it afterwards.
 		l.svc.publishCrash(l.inst.Snapshot())
 	}()
-}
-
-// OnHibernated implements domain.HibernateListener: an automatic hibernation has
-// no RPC of its own to tell clients the status changed.
-func (l *sessionExitedPublisher) OnHibernated() {
-	go l.saveAndPublishStatus()
-}
-
-func (l *sessionExitedPublisher) saveAndPublishStatus() {
-	_ = l.svc.storage.SaveInstances([]*instance.Instance{l.inst})
-	l.svc.eventBus.Publish(events.NewSessionUpdatedEvent(l.inst, []string{"status"}))
 }
 
 // wireStatusChangeCallback registers a ReactiveQueueManager callback on inst so that

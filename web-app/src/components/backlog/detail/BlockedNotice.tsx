@@ -80,8 +80,8 @@ export interface BlockedNoticeProps {
 export function BlockedNotice({ kind, session }: BlockedNoticeProps) {
   const config = KIND_CONFIG[kind];
   const summary = session.reviewVerdict?.summary;
-  // "clean" and "unknown" are recorded on ordinary ends and say nothing about a failed call.
-  const hasFailureReason = !!session.endReason && session.endReason !== "clean" && session.endReason !== "unknown";
+  // Recorded on ordinary or deliberate ends; they say nothing about a failed call.
+  const hasFailureReason = !!session.endReason && !["clean", "unknown", "killed"].includes(session.endReason);
   const headlessFailureText = hasFailureReason
     ? `Headless call failed (${session.endReason}${session.errorDetail ? `: ${session.errorDetail}` : ""}).${
         session.failureCapturePath ? ` Full raw output captured on the server at: ${session.failureCapturePath}` : ""

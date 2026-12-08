@@ -67,6 +67,11 @@ func newTmuxExit(t *testing.T) *tmuxExit {
 
 func newTmuxExitAs(t *testing.T, role string) *tmuxExit {
 	t.Helper()
+	return newTmuxExitIn(t, role, domain.BacklogStatusIdea)
+}
+
+func newTmuxExitIn(t *testing.T, role string, status domain.BacklogStatus) *tmuxExit {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts real tmux sessions")
 	}
@@ -90,7 +95,7 @@ func newTmuxExitAs(t *testing.T, role string) *tmuxExit {
 
 	ctx := context.Background()
 	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{
-		Title: "exit reason", AcceptanceCriteria: `[]`, Priority: 1, Status: string(domain.BacklogStatusIdea),
+		Title: "exit reason", AcceptanceCriteria: `[]`, Priority: 1, Status: string(status),
 	})
 	require.NoError(t, err)
 	_, err = storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: item.ID, SessionUUID: inst.UUID, SessionRole: role})
@@ -202,27 +207,20 @@ func TestRealTmux_should_RecordKilled_When_PaneIsKilledOnPurpose(t *testing.T) {
 	assert.Equal(t, []string{domain.ExitReasonPaneKilled}, f.exits.seen())
 }
 
-type hibernationRecorder struct{ done chan struct{} }
-
-func (hibernationRecorder) OnLifecycleEvent(domain.LifecycleEvent, string) {}
-func (r hibernationRecorder) OnHibernated()                                { close(r.done) }
-
-// Hibernation releases the process; it is not an exit of the item session.
-func TestRealTmux_should_LeaveTheRowOpen_When_SessionHibernates(t *testing.T) {
+// A finished agent that never reported is only picked up when hibernation ends its row.
+func TestRealTmux_should_MoveTheItemToReview_When_WorkSessionHibernates(t *testing.T) {
 	t.Parallel()
-	f := newTmuxExit(t)
-	released := hibernationRecorder{done: make(chan struct{})}
-	f.inst.RegisterLifecycleListener(released)
+	f := newTmuxExitIn(t, instance.SessionRoleWork, domain.BacklogStatusInProgress)
 
 	require.NoError(t, f.inst.Hibernate(context.Background()))
 
-	select {
-	case <-released.done:
-	case <-time.After(20 * time.Second):
-		t.Fatal("hibernation never released the process")
-	}
-	assert.Never(t, func() bool { return len(f.exits.seen()) > 0 }, 500*time.Millisecond, 20*time.Millisecond)
-	assert.Nil(t, f.row(t).EndedAt)
+	require.NoError(t, wait.WaitForCondition(func() bool {
+		item, err := f.storage.GetBacklogItem(context.Background(), f.itemID)
+		return err == nil && item.Status == string(domain.BacklogStatusReview)
+	}, wait.WaitConfig{Timeout: 20 * time.Second, PollInterval: 20 * time.Millisecond, Description: "item in review"}))
+	assert.Equal(t, domain.EndReasonKilled, f.row(t).EndReason)
+	assert.Equal(t, []string{domain.ExitReasonHibernated}, f.exits.seen())
+	assert.Equal(t, domain.Hibernated, f.inst.GetLifecycleStatus())
 }
 
 // A restart in place kills the pane on purpose: no exit, and a live controller after.

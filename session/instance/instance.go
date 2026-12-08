@@ -1623,11 +1623,13 @@ func (i *Instance) Resume() error {
 	i.markLaunchDirTrusted(worktreePath)
 
 	// Check if tmux session still exists from pause, otherwise create new one
+	var relaunchedAt time.Time // set when Resume launches a new process
 	if i.pm().IsAlive() {
 		// Session exists, just restore PTY connection to it (retains stdout from before pause)
 		if err := i.pm().RestoreWithWorkDir(worktreePath); err != nil {
 			log.Error("restore failed, falling back to new session", "err", err)
 			// If restore fails, fall back to creating new session
+			relaunchedAt = time.Now()
 			if err := i.pm().Start(worktreePath); err != nil {
 				log.Error("failed to start new session after restore failure", "err", err)
 				// Cleanup git worktree if tmux session creation fails
@@ -1652,6 +1654,7 @@ func (i *Instance) Resume() error {
 		if claudeSessionID != "" {
 			log.Info("resume: reinitializing session with --resume", "session", i.Title, "uuid", claudeSessionID)
 		}
+		relaunchedAt = time.Now()
 		if err := i.pm().Start(worktreePath); err != nil {
 			log.Error("failed to start new tmux session on resume", "err", err)
 			// Cleanup git worktree if tmux session creation fails
@@ -1675,6 +1678,11 @@ func (i *Instance) Resume() error {
 	i.started().Store(true)
 	i.gitManager.InvalidateDirtyCache()
 	log.ForSession(i.Title).Info("session resumed")
+	if relaunchedAt.IsZero() {
+		i.exitAnnounced.Store(false)
+	} else {
+		i.fireRelaunched(relaunchedAt)
+	}
 
 	// Start claudectl.ClaudeController for idle detection and automation
 	// This is non-critical - we log errors but don't fail the resume

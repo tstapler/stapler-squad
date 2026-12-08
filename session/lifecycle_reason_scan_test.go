@@ -37,6 +37,7 @@ var forwardedExitReasons = map[string]bool{
 	"exitReason(p.Exited)":        true,
 	"domain.ExitReasonPaneKilled": true,
 	"domain.ExitReasonIdleStop":   true,
+	"domain.ExitReasonHibernated": true,
 }
 
 // A new raw exit reason fails here until domain.LookupLifecycleExitReason knows it.

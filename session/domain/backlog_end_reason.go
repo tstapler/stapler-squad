@@ -27,6 +27,7 @@ const EndReasonRefineWindow = 2 * time.Minute
 const (
 	ExitReasonPaneKilled = "pane-killed"
 	ExitReasonIdleStop   = "idle-timeout"
+	ExitReasonHibernated = "hibernated"
 )
 
 const (
@@ -42,6 +43,7 @@ var lifecycleExitReasons = map[string]string{
 	"operator-destroy":                   EndReasonKilled,
 	ExitReasonPaneKilled:                 EndReasonKilled,
 	ExitReasonIdleStop:                   EndReasonIdleTimeout,
+	ExitReasonHibernated:                 EndReasonKilled, // exit-derived, so a resume reopens the row
 	"dead-pane-exited-normally":          EndReasonClean,
 	"reconcile-session-missing":          EndReasonCrash,
 	"crash: process exited unexpectedly": EndReasonCrash,

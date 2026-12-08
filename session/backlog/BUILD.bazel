@@ -83,6 +83,7 @@ go_test(
         "backlog_lifecycle_superseded_test.go",
         "backlog_remediation_bk_test.go",
         "backlog_spawn_failed_test.go",
+        "backlog_stopped_work_bk_test.go",
         "backlog_storage_pr_listener_test.go",
         "ci_flaky_rerun_test.go",
         "default_branch_guard_test.go",
