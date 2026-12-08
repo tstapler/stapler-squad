@@ -3969,6 +3969,34 @@ func TestAutoReopenWithBackoffGate_should_NotMarkBounceCapExhausted_When_NotYetP
 	assert.Empty(t, notifier.Calls, "must not fire the differentiated cap-exhausted notify before justParked")
 }
 
+// heldReopener reports every item as held; reopening one would panic on the nil spawner.
+type heldReopener struct{ *blktest.FakeAutoReopenSpawner }
+
+func (heldReopener) DispatchHeld(context.Context, string) bool { return true }
+
+func TestAutoReopenWithBackoffGate_should_SpendNoAttempt_When_DispatchIsHeld(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	er := storage.Repo
+
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "held", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	_, err = er.MarkStuck(ctx, item.ID, domain.StuckReasonBouncing, domain.BacklogStatusReview, "3 cycles")
+	require.NoError(t, err)
+	listener := NewBacklogLifecycleListener(storage)
+	listener.SetAutoReopener(heldReopener{})
+
+	listener.autoReopenWithBackoffGate(ctx, item.ID, item.Title, domain.BacklogStatusReview)
+
+	open, err := er.FindOpenStuckStates(ctx)
+	require.NoError(t, err)
+	row, ok := backlogdto.FindOpenStuckStateFor(open, item.ID, domain.StuckReasonBouncing)
+	require.True(t, ok)
+	assert.Zero(t, row.RemediationAttempts)
+}
+
 // TestAutoReopenWithBackoffGate_should_PassActualItemStatus_When_MarkingBounceCapExhausted
 // is a regression test for the itemStatus-passthrough pitfall named in
 // plan.md Story 1.3.1: handleReviewSessionExited's item is in "review"

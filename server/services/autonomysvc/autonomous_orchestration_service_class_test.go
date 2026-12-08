@@ -109,6 +109,23 @@ func TestOnAutonomousDriverComplete_CancelledClassGuards(t *testing.T) {
 	}
 }
 
+// heldRespawner is a respawner whose item is held, as an epic child over its cap is.
+type heldRespawner struct{ AutonomousStuckRespawner }
+
+func (heldRespawner) DispatchHeld(context.Context, string) bool { return true }
+
+func TestOnAutonomousDriverComplete_HeldItem_SpendsNoRemediationAttempt(t *testing.T) {
+	f := newCharFixture(t, "stall-held", instance.SessionRoleWork, domain.BacklogStatusInProgress)
+	// The embedded respawner is nil: calling it would panic.
+	f.svc.SetAutonomousStuckRespawner(heldRespawner{})
+
+	f.complete(autonomous.AutonomousDriverOutcome{StopReason: domain.StopReasonOrchestratorError, Turns: 2})
+
+	row := f.openStuckRow(t)
+	assert.Equal(t, domain.StuckReasonAutonomousStuck, row.Reason)
+	assert.Zero(t, row.RemediationAttempts)
+}
+
 // SVC-5.
 func TestOnAutonomousDriverComplete_CancelledExternal_PreexistingOpenRowStaysOpen(t *testing.T) {
 	f := newCharFixture(t, "cancel-open-row", instance.SessionRoleWork, domain.BacklogStatusInProgress)

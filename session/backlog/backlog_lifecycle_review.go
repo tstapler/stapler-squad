@@ -192,7 +192,7 @@ func (l *BacklogLifecycleListener) handleReviewSessionExited(ctx context.Context
 // (applied=false) every time.
 func (l *BacklogLifecycleListener) autoReopenWithBackoffGate(ctx context.Context, itemID, itemTitle string, itemStatus domain.BacklogStatus) {
 	reopener := l.getAutoReopener()
-	if reopener == nil {
+	if reopener == nil || dispatchHeld(ctx, reopener, itemID) {
 		return
 	}
 
