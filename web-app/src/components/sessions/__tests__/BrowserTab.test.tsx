@@ -382,3 +382,20 @@ describe('BrowserTab — inspect mode', () => {
     });
   });
 });
+
+describe('BrowserTab retry', () => {
+  it('POSTs to cdp-retry when Retry is clicked in the unavailable state', async () => {
+    const fetchMock = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <BrowserTab
+        sessionId="s1"
+        baseUrl="http://h/api"
+        isVisible
+        cdpState={makeCdpState({ status: CDPStatus.CDP_STATUS_UNAVAILABLE })}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(fetchMock).toHaveBeenCalledWith('http://h/api/sessions/s1/cdp-retry', { method: 'POST' });
+  });
+});
