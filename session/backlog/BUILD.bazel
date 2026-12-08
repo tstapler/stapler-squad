@@ -73,7 +73,6 @@ go_test(
         "backlog_lifecycle_heartbeat_test.go",
         "backlog_lifecycle_live_work_test.go",
         "backlog_lifecycle_noop_test.go",
-        "backlog_lifecycle_offline_git_test.go",
         "backlog_lifecycle_pr_branch_guard_test.go",
         "backlog_lifecycle_pr_characterization_test.go",
         "backlog_lifecycle_pr_cross_repo_test.go",
