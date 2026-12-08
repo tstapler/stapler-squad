@@ -191,7 +191,7 @@ func (r *RateLimiter) Update(resp *http.Response) {
 			"resource", resource,
 			"reset_at", resetAt.Format(time.RFC3339),
 			"resume_at", until.Format(time.RFC3339))
-		r.setLimitedUntilForHost(host, until)
+		r.setLimitedUntilForHost(limitKey(host, resource), until)
 	}
 }
 
@@ -211,14 +211,25 @@ func (r *RateLimiter) IsLimited() (bool, time.Time) {
 	return false, time.Time{}
 }
 
-// IsLimitedFor is IsLimited scoped to one API host: a limit recorded against a
+// limitKey scopes a primary (hour-long) limit to one host's resource bucket:
+// exhausting graphql must not block core REST calls on the same host.
+func limitKey(host, resource string) string {
+	if host == "" || resource == "" {
+		return host
+	}
+	return host + "|" + resource
+}
+
+// IsLimitedFor is IsLimited scoped to one API host and resource: a limit recorded against a
 // different host does not apply. A limit with no known host applies everywhere.
-func (r *RateLimiter) IsLimitedFor(host string) (bool, time.Time) {
+func (r *RateLimiter) IsLimitedFor(host, resource string) (bool, time.Time) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	until := r.rateLimitedUntil
-	if t := r.hostLimitedUntil[host]; t.After(until) {
-		until = t
+	for _, k := range []string{host, limitKey(host, resource)} {
+		if t := r.hostLimitedUntil[k]; t.After(until) {
+			until = t
+		}
 	}
 	if time.Now().Before(until) {
 		return true, until
