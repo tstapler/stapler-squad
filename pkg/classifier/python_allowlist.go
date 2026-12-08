@@ -204,6 +204,9 @@ func (c *pyChecker) collectBindings(root ast.Ast) {
 		case *ast.Import:
 			for _, al := range x.Names {
 				key := aliasBinding(al)
+				if al.AsName != "" && (pythonBuiltinNames[key] || allowedModules[key] && key != string(al.Name)) {
+					c.fail("import alias %q shadows a builtin or another module name", key)
+				}
 				if prev, ok := c.modules[key]; ok && prev != string(al.Name) {
 					c.fail("import alias %q bound to two modules", key)
 				}
@@ -293,13 +296,15 @@ func (c *pyChecker) nameLoad(id string) bool {
 	switch {
 	case !asciiIdent.MatchString(id):
 		return c.fail("non-ASCII or malformed identifier %q", id)
+	}
+	if _, isMod := c.modules[id]; isMod {
+		return c.fail("module %q used as a value", id)
+	}
+	switch {
 	case allowedBuiltins[id]:
 		return true
 	case strings.HasPrefix(id, "__"):
 		return c.fail("dunder name %q", id)
-	}
-	if _, isMod := c.modules[id]; isMod {
-		return c.fail("module %q used as a value", id)
 	}
 	if pythonBuiltinNames[id] {
 		return c.fail("builtin %q is not allowlisted", id)
@@ -400,6 +405,9 @@ func (c *pyChecker) importFrom(n *ast.ImportFrom) bool {
 		return c.fail("from-import of %q is not allowlisted", mod)
 	}
 	for _, al := range n.Names {
+		if al.AsName != "" && (pythonBuiltinNames[string(al.AsName)] || allowedModules[string(al.AsName)]) {
+			return c.fail("from-import alias %q shadows a builtin or module name", string(al.AsName))
+		}
 		if !modulePairs[mod][string(al.Name)] {
 			return c.fail("from %s import %s is not allowlisted", mod, string(al.Name))
 		}
@@ -612,6 +620,13 @@ func (c *pyChecker) call(n *ast.Call) bool {
 		if !asciiIdent.MatchString(string(k.Arg)) || !c.expr(k.Value) {
 			return c.fail("malformed keyword argument")
 		}
+		if k.Arg == "namespace" {
+			return c.fail("namespace= makes argparse setattr onto a caller-supplied object")
+		}
+	}
+	if attr, ok := n.Func.(*ast.Attribute); ok && (attr.Attr == "parse_args" || attr.Attr == "parse_known_args") &&
+		(len(n.Args) > 1 || n.Starargs != nil || n.Kwargs != nil) {
+		return c.fail("%s may take only the argument list (a second positional is namespace)", string(attr.Attr))
 	}
 	return true
 }

@@ -97,6 +97,14 @@ var modulePairs = map[string]map[string]bool{
 	"typing":      words("List Dict Set FrozenSet Tuple Optional Any Union Iterable Iterator Sequence Mapping Callable"),
 }
 
+// Interpreter assumption: the tables were audited against CPython 3.11 through 3.15
+// (every safeMethods name present on the pathlib/str/containers/argparse classes was
+// diffed per version). Newer-only names that matter: Path.walk (read-only), int/Fraction
+// is_integer, date.strptime. Path.copy (3.14) writes a file but needs a target argument,
+// and approveCallAttr admits .copy only with zero arguments, so it raises TypeError.
+// Path.move, copy_into, move_into, full_match are deliberately absent from safeMethods.
+// Re-run that diff when adding a method name or supporting a newer interpreter.
+
 // allowedModules is the set of modules `import X` may name (derived from modulePairs).
 var allowedModules = func() map[string]bool {
 	out := make(map[string]bool, len(modulePairs))
