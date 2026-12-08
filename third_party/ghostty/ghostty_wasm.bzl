@@ -9,43 +9,16 @@ hashed by Zig) over the network, hence `requires-network`. Vendoring those as Ba
 the follow-up that would make the action network-free.
 """
 
-_SCRIPT = """
-set -eu
-zig="$PWD/$1"; src="$2"; mode="$3"; out="$PWD/$4"
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-# Zig resolves sources by real path; copy out of the sandbox's symlink farm.
-cp -RL "$src" "$tmp/src"
-cd "$tmp/src"
-common="--cache-dir $tmp/cache --global-cache-dir $tmp/global"
-case "$mode" in
-  wasm)
-    "$zig" build lib-vt -Dtarget=wasm32-freestanding -Doptimize=ReleaseSmall $common --prefix "$tmp/prefix"
-    cp "$tmp/prefix/bin/ghostty-vt.wasm" "$out"
-    ;;
-  test)
-    # A filter that matches nothing still "passes", so require the filter to add tests over a
-    # baseline run that matches nothing (the second run reuses the compile cache).
-    count() { "$zig" build test-lib-vt "-Dtest-filter=$1" $common --summary all > "$tmp/out.txt" 2>&1 || true; sed -n 's/.*steps succeeded; [0-9]*\\/\\([0-9]*\\) tests passed.*/\\1/p' "$tmp/out.txt" | head -n1; grep -B1 -A4 -E "error:" "$tmp/out.txt" | head -n 40 >&2; tail -n 3 "$tmp/out.txt" >&2; }
-    base="$(count NO_SUCH_TEST_NAME_EVER)"
-    with="$(count "$5")"
-    echo "baseline=$base with_filter=$with" >&2
-    [ -n "$base" ] && [ -n "$with" ] && [ "$with" -gt "$base" ] || { echo "filter '$5' ran no tests" >&2; exit 1; }
-    echo "zig test-lib-vt -Dtest-filter=$5 ran $((with - base)) tests, all passed" > "$out"
-    ;;
-  *) echo "unknown mode $mode" >&2; exit 1 ;;
-esac
-"""
-
 def _impl(ctx):
     out = ctx.actions.declare_file(ctx.attr.name + (".wasm" if ctx.attr.mode == "wasm" else ".log"))
     ctx.actions.run_shell(
         mnemonic = "GhosttyZig" + ctx.attr.mode.capitalize(),
         progress_message = "zig build (%s) of pinned Ghostty" % ctx.attr.mode,
-        inputs = depset(ctx.files.srcs + ctx.files.zig_lib + [ctx.file.zig]),
+        inputs = depset(ctx.files.srcs + ctx.files.zig_lib + [ctx.file.zig, ctx.file._script]),
         outputs = [out],
-        command = _SCRIPT,
+        command = 'exec /bin/bash "$@"',
         arguments = [
+            ctx.file._script.path,
             ctx.file.zig.path,
             ctx.file.build_zig.dirname,
             ctx.attr.mode,
@@ -68,5 +41,6 @@ ghostty_zig = rule(
         "test_filter": attr.string(default = ""),
         "zig": attr.label(allow_single_file = True, mandatory = True),
         "zig_lib": attr.label(mandatory = True),
+        "_script": attr.label(allow_single_file = True, default = "//third_party/ghostty:zig_action.sh"),
     },
 )
