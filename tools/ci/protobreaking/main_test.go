@@ -20,8 +20,8 @@ type repo struct {
 	dir string
 }
 
-// newRepo has main with one field, and a branch `feature` forked there with an unrelated commit.
-// main then gains a second field, so `feature` is stale.
+// newRepo has main with one field, and a branch `feature` forked there with two unrelated commits
+// (so its HEAD^1 is not the fork point). main then gains a second field, so `feature` is stale.
 func newRepo(t *testing.T) repo {
 	t.Helper()
 	r := repo{t: t, dir: t.TempDir()}
@@ -30,6 +30,7 @@ func newRepo(t *testing.T) repo {
 	r.commit("proto/a/v1/a.proto", oneField)
 	r.git("checkout", "--quiet", "-b", "feature")
 	r.commit("unrelated.txt", "x\n")
+	r.commit("unrelated.txt", "y\n")
 	r.git("checkout", "--quiet", "main")
 	r.commit("proto/a/v1/a.proto", twoFields)
 	r.git("checkout", "--quiet", "feature")
