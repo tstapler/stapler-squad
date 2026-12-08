@@ -82,3 +82,11 @@ func TestReadLastNToolUseBlocks_should_skipOversizeLineAndArrayResults(t *testin
 		t.Errorf("got %+v", got)
 	}
 }
+
+func TestTruncate_should_KeepValidUTF8_When_CutInsideRune(t *testing.T) {
+	t.Parallel()
+	got := truncate("aé", 2) // "é" is 2 bytes; cutting at 2 would split it
+	if got != "a" {
+		t.Fatalf("truncate = %q, want %q", got, "a")
+	}
+}

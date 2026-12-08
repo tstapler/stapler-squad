@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"unicode/utf8"
 )
 
 // maxToolUseInputBytes and maxToolResultBytes bound the text kept per block so a
@@ -201,9 +202,14 @@ func resultText(raw json.RawMessage) string {
 	return out.String()
 }
 
-func truncate(s string, max int) string {
-	if len(s) <= max {
+// truncate cuts s to at most limit bytes, backing up to a rune boundary so the
+// result stays valid UTF-8.
+func truncate(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	return s[:max]
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }

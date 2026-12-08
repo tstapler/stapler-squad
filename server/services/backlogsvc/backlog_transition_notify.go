@@ -139,7 +139,11 @@ func (s *BacklogService) heldByRepeatedLoop(ctx context.Context, item *backlogdt
 		return false
 	}
 	open, err := s.storage.HasOpenStuckReason(ctx, item.ID, domain.StuckReasonRepeatedLoop)
-	return err == nil && open
+	if err != nil {
+		log.Warn("backlog: could not read repeated-loop hold; allowing respawn", "item", item.ID, "err", err)
+		return false
+	}
+	return open
 }
 
 // transitionDenialHoldError returns session.ErrTransitionDeniedHold, naming the

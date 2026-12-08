@@ -51,10 +51,10 @@ type loopWindow struct {
 	steerDelivered bool
 }
 
-func appendCapped(s []string, v string, max int) []string {
+func appendCapped(s []string, v string, limit int) []string {
 	s = append(s, v)
-	if len(s) > max {
-		s = s[len(s)-max:]
+	if len(s) > limit {
+		s = s[len(s)-limit:]
 	}
 	return s
 }
@@ -122,10 +122,18 @@ func (d *AutonomousDriver) readToolUses(ctx context.Context, n int) ([]claudepro
 }
 
 func (d *AutonomousDriver) effectiveLoopThresholds() config.LoopThresholds {
-	if t := d.loopThresholds; t.IdenticalAction > 0 && t.IdenticalError > 0 && t.PingPong > 0 {
-		return t
+	def := config.RetryPolicyConfig{}.LoopThresholdsOrDefault()
+	t := d.loopThresholds
+	if t.IdenticalAction <= 0 {
+		t.IdenticalAction = def.IdenticalAction
 	}
-	return config.RetryPolicyConfig{}.LoopThresholdsOrDefault()
+	if t.IdenticalError <= 0 {
+		t.IdenticalError = def.IdenticalError
+	}
+	if t.PingPong <= 0 {
+		t.PingPong = def.PingPong
+	}
+	return t
 }
 
 type loopVerdict int
@@ -166,7 +174,8 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 		log.Warn("AutonomousDriver: loop persisted after steer, parking", "session", d.inst.Snapshot().Title, "pattern", kind)
 		return loopPark, kind
 	}
-	if d.steerLoop(ctx) {
+	steered, leaseErr := d.steerLoop(ctx)
+	if steered {
 		w.steerDelivered = true
 		w.reset()
 		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeDelivered, d.inst.UUID)
@@ -174,12 +183,18 @@ func (d *AutonomousDriver) checkLoop(ctx context.Context, w *loopWindow) (loopVe
 		return loopSteered, kind
 	}
 	if ctx.Err() == nil {
-		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, nudgeoutcomes.NudgeOutcomeLeaseBusy, d.inst.UUID)
+		outcome := nudgeoutcomes.NudgeOutcomeFailed
+		if leaseErr {
+			outcome = nudgeoutcomes.NudgeOutcomeLeaseBusy
+		}
+		nudgeoutcomes.RecordNudgeOutcome(nudgeoutcomes.NudgeKindLoop, outcome, d.inst.UUID)
 	}
 	return loopNone, ""
 }
 
-func (d *AutonomousDriver) steerLoop(ctx context.Context) bool {
+// steerLoop types the steer prompt. leaseFailed separates "could not get the
+// write lease" from a submit failure so the outcome counter stays accurate.
+func (d *AutonomousDriver) steerLoop(ctx context.Context) (delivered, leaseFailed bool) {
 	wait := d.turnLeaseWait
 	if wait <= 0 {
 		wait = writelease.AutonomousTurnLeaseWait
@@ -187,11 +202,11 @@ func (d *AutonomousDriver) steerLoop(ctx context.Context) bool {
 	lease, err := d.inst.AcquireTerminalWriteLease(ctx, writelease.LeaseWriterAutonomous, wait)
 	if err != nil {
 		log.Warn("AutonomousDriver: loop steer could not get write lease", "session", d.inst.Snapshot().Title, "err", err)
-		return false
+		return false, true
 	}
 	if err := writelease.SubmitDriverContent(ctx, d.inst, lease, loopSteerText, d.paneSettlePollInterval, d.paneSettleMaxWait); err != nil {
 		log.Warn("AutonomousDriver: loop steer failed", "session", d.inst.Snapshot().Title, "err", err)
-		return false
+		return false, false
 	}
-	return true
+	return true, false
 }
