@@ -15,19 +15,81 @@ import (
 
 const reworkSession = "rework-work-session"
 
-// addReworkSession spawns a second work session on ffBranch at baseSHA.
+// addReworkSession spawns a further work session on ffBranch at baseSHA.
 func addReworkSession(t *testing.T, storage *session.Storage, itemID, repoPath, baseSHA string) {
+	t.Helper()
+	addWorkSession(t, storage, itemID, reworkSession, repoPath, baseSHA)
+}
+
+func addWorkSession(t *testing.T, storage *session.Storage, itemID, uuid, repoPath, baseSHA string) {
 	t.Helper()
 	ctx := context.Background()
 	workIS, err := storage.CreateItemSession(ctx, backlogdto.ItemSessionData{
-		ItemID: itemID, SessionUUID: reworkSession, SessionRole: instance.SessionRoleWork,
+		ItemID: itemID, SessionUUID: uuid, SessionRole: instance.SessionRoleWork,
 	})
 	require.NoError(t, err)
 	require.NoError(t, storage.SetItemSessionBaseCommit(ctx, workIS.ID, baseSHA))
-	inst := newTestInstance("rework-instance")
-	inst.UUID = reworkSession
-	inst.GitManager().Worktree = git.NewGitWorktreeFromStorage(repoPath, repoPath, "rework-instance", ffBranch, baseSHA)
+	inst := newTestInstance(uuid + "-instance")
+	inst.UUID = uuid
+	inst.GitManager().Worktree = git.NewGitWorktreeFromStorage(repoPath, repoPath, uuid+"-instance", ffBranch, baseSHA)
 	require.NoError(t, storage.SaveInstances([]*instance.Instance{inst}))
+}
+
+func completeAndReopen(t *testing.T, storage *session.Storage, itemID string) {
+	t.Helper()
+	for _, to := range []domain.BacklogStatus{domain.BacklogStatusDone, domain.BacklogStatusInProgress} {
+		_, err := storage.RawTransitionBacklogItemStatus(context.Background(), itemID, to, nil, instance.TriggeredBySystem)
+		require.NoError(t, err)
+	}
+}
+
+// Work that already completed the item once must not complete the reopened item.
+func TestReconcileBouncingItems_should_notTransitionToDone_When_ReopenedReworkOnlyFastForwards(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	repoPath, baseSHA := setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+	a1 := commitFile(t, repoPath, "fix.txt", "first attempt's fix")
+	itemID, _ := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+	listener := NewBacklogLifecycleListener(storage)
+	listener.refreshWorkSessionGitActivity(ctx)
+	runGitTestCmd(t, repoPath, "checkout", "main")
+	runGitTestCmd(t, repoPath, "merge", "--ff-only", ffBranch)
+	completeAndReopen(t, storage, itemID)
+	addReworkSession(t, storage, itemID, repoPath, a1)
+	commitFile(t, repoPath, "other.txt", "someone else's commit")
+	runGitTestCmd(t, repoPath, "checkout", ffBranch)
+	runGitTestCmd(t, repoPath, "merge", "main")
+	bounce(t, storage, itemID)
+
+	listener.refreshWorkSessionGitActivity(ctx)
+	listener.reconcileBouncingItems(ctx, storage.Repo)
+
+	fetched, err := storage.GetBacklogItem(ctx, itemID)
+	require.NoError(t, err)
+	assert.Equal(t, string(domain.BacklogStatusInProgress), fetched.Status)
+}
+
+// An earlier completion only discounts sessions older than it.
+func TestMostRecentWorkCommitShippedToMain_should_ReturnTrue_When_ReopenedAttemptsEarlierSessionLanded(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	repoPath, baseSHA := setupBounceMainRepo(t)
+	runGitTestCmd(t, repoPath, "checkout", "-b", ffBranch)
+	itemID, _ := workItem(t, storage, repoPath, baseSHA, domain.BacklogStatusInProgress)
+	completeAndReopen(t, storage, itemID)
+	addWorkSession(t, storage, itemID, "second-attempt-session", repoPath, baseSHA)
+	b1 := commitFile(t, repoPath, "fix.txt", "second attempt's fix")
+	addReworkSession(t, storage, itemID, repoPath, b1)
+	landAndFastForward(t, repoPath)
+
+	_, shipped := NewBacklogLifecycleListener(storage).mostRecentWorkCommitShippedToMain(ctx, itemID, repoPath)
+
+	assert.True(t, shipped)
 }
 
 // landAndFastForward puts ffBranch on main without a PR, advances main, then
