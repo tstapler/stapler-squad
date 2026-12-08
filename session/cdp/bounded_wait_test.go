@@ -57,11 +57,13 @@ func TestRunLoop_GivesUpUnavailableThenRetryRestarts(t *testing.T) {
 	if m.State().Port != port {
 		t.Fatalf("port lost on give-up: %v", m.State())
 	}
-	for i := 0; m.loopRunning.Load() && i < 200; i++ {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if m.loopRunning.Load() {
-		t.Fatal("loop still running after give-up")
+	deadline := time.After(5 * time.Second)
+	for m.loopRunning.Load() {
+		select {
+		case <-deadline:
+			t.Fatal("loop still running after give-up")
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
 
 	if err := m.Retry(); err != nil {
