@@ -52,16 +52,20 @@ func TestRunLoop_GivesUpUnavailableThenRetryRestarts(t *testing.T) {
 	t.Cleanup(cancel)
 	m.managerCtx, m.cancelCtx = ctx, cancel
 
+	m.mu.Lock()
 	m.launchLoop(ctx, port)
+	m.mu.Unlock()
 	waitStatus(t, m, CDPStatusUnavailable)
 	if m.State().Port != port {
 		t.Fatalf("port lost on give-up: %v", m.State())
 	}
-	for i := 0; m.loopRunning.Load() && i < 200; i++ {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if m.loopRunning.Load() {
-		t.Fatal("loop still running after give-up")
+	// Unavailable is published atomically with loopAlive=false, so Retry can
+	// never observe Unavailable while the old loop is still registered.
+	m.mu.RLock()
+	alive := m.loopAlive
+	m.mu.RUnlock()
+	if alive {
+		t.Fatal("loopAlive still set when Unavailable was observed")
 	}
 
 	if err := m.Retry(); err != nil {
@@ -119,12 +123,43 @@ func TestRunLoop_WarnsOncePerStateChange_NotPerTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	m.managerCtx, m.cancelCtx = ctx, cancel
+	m.mu.Lock()
 	m.launchLoop(ctx, port)
+	m.mu.Unlock()
 	waitStatus(t, m, CDPStatusUnavailable)
 
 	out := buf.String()
 	// 4 timeouts before give-up: one NoBrowser warn + one give-up warn, not 5.
 	if got := strings.Count(out, "level=WARN"); got != 2 {
 		t.Fatalf("WARN count = %d, want 2\n%s", got, out)
+	}
+}
+
+// Retry fired the instant Unavailable is visible must always restart a loop
+// (regression: Retry used to race the exiting goroutine and leave state stuck Waiting).
+func TestRetry_ImmediatelyAfterGiveUp_AlwaysRestartsLoop(t *testing.T) {
+	t.Parallel()
+	w := fastWait()
+	w.maxAttempts = 1
+	port := freePort(t)
+	m := &cdpStreamManager{cfg: CDPConfig{SessionID: "t"}, state: CDPState{Status: CDPStatusWaiting, Port: port}, wait: w}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	m.managerCtx, m.cancelCtx = ctx, cancel
+	m.mu.Lock()
+	m.launchLoop(ctx, port)
+	m.mu.Unlock()
+	for i := 0; i < 50; i++ {
+		deadline := time.After(5 * time.Second)
+		for m.State().Status != CDPStatusUnavailable {
+			select {
+			case <-deadline:
+				t.Fatalf("cycle %d: stuck in %v", i, m.State().Status)
+			default:
+			}
+		}
+		if err := m.Retry(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
