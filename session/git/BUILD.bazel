@@ -99,6 +99,7 @@ go_test(
         "worktree_native_find_test.go",
         "worktree_ops_test.go",
         "worktree_remote_env_test.go",
+        "worktree_status_backoff_test.go",
         "worktree_test.go",
     ],
     data = ["//:.gitignore"],
