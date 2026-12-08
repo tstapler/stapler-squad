@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"context"
-	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/log"
 	"net"
 	"testing"
