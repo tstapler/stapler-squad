@@ -326,7 +326,7 @@ run_no_collector_mode() {
   if (exec 3<>/dev/tcp/127.0.0.1/4318) 2>/dev/null || (exec 3<>/dev/tcp/127.0.0.1/4317) 2>/dev/null; then
     # A collector is up on this host: re-run inside an empty network namespace
     # (loopback only, nothing listening) so the check still means "no collector".
-    if [ -z "${OTEL_SMOKE_IN_NETNS:-}" ] && unshare -rn true 2>/dev/null; then
+    if [ -z "${OTEL_SMOKE_IN_NETNS:-}" ] && command -v ip >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
       echo "collector present on host; re-running in an empty network namespace"
       exec env OTEL_SMOKE_IN_NETNS=1 unshare -rn sh -c 'ip link set lo up && exec "$0" "$@"' "$0" "$@"
     fi

@@ -151,6 +151,17 @@ _service_env_emit_systemd() {
     printf 'Environment="%s=%s"\n' "$1" "$esc_value"
 }
 
+# Default OTEL exporter suppression for the plist, skipping any key service.env
+# sets itself so the dict never holds a duplicate key (launchd's pick is undefined).
+otel_default_plist_xml() {
+    for k in OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER; do
+        if [ -f "$SERVICE_ENV_FILE" ] && grep -Eq "^[[:space:]]*$k=" "$SERVICE_ENV_FILE"; then
+            continue
+        fi
+        printf '\n        <key>%s</key>\n        <string>none</string>' "$k"
+    done
+}
+
 # Prints XML <key>/<string> pairs (one per SERVICE_ENV_FILE line) for splicing
 # into the launchd plist's EnvironmentVariables dict. No-op if the file is
 # absent. Logs each key it applies so a durable override is never silent.
@@ -746,10 +757,7 @@ install_macos() {
         <string>$HOME</string>
         <key>PATH</key>
         <string>$plist_path</string>
-        <key>OTEL_TRACES_EXPORTER</key>
-        <string>none</string>
-        <key>OTEL_METRICS_EXPORTER</key>
-        <string>none</string>$(service_env_plist_xml)
+$(otel_default_plist_xml)$(service_env_plist_xml)
     </dict>
 
     <key>StandardOutPath</key>

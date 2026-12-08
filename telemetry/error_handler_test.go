@@ -73,6 +73,21 @@ func TestTelemetryUnrequested(t *testing.T) { //nolint:paralleltest // mutates e
 		t.Setenv(k, "")
 	}
 	require.True(t, telemetryUnrequested())
-	t.Setenv("OTEL_ENABLED", "true")
-	require.False(t, telemetryUnrequested())
+	for _, k := range []string{"OTEL_ENABLED", "DD_TRACE_ENABLED"} {
+		t.Setenv(k, "true")
+		require.False(t, telemetryUnrequested(), k)
+		t.Setenv(k, "")
+	}
+	for _, k := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "OTEL_EXPORTER_OTLP_HTTP_ENDPOINT"} {
+		t.Setenv(k, "http://localhost:4318")
+		require.False(t, telemetryUnrequested(), k)
+		t.Setenv(k, "")
+	}
+}
+
+func TestExportErrorHandler_should_IgnoreNil(t *testing.T) {
+	t.Parallel()
+	c, now := &logCapture{}, time.Unix(1000, 0)
+	newTestHandler(false, c, &now).Handle(nil)
+	require.Empty(t, c.calls)
 }
