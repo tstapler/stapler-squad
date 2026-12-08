@@ -308,7 +308,8 @@ func (s *GitHubUserService) AddGitHubAccountWithToken(
 	}
 	host := domain.NormalizeHost(req.Msg.Host)
 
-	login, err := githubpkg.GetCurrentUserLoginWithToken(ctx, host, token)
+	// User-initiated: must not be shed by the background-headroom gate.
+	login, err := githubpkg.GetCurrentUserLoginWithToken(githubpkg.WithGitHubCallOrigin(ctx, githubpkg.OriginInteractive), host, token)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("validate token: %w", err))
 	}
@@ -378,7 +379,8 @@ func (s *GitHubUserService) AddGitHubAccountFromCLI(
 		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("gh CLI has no token for %s: %w", host, err))
 	}
 
-	login, err := githubpkg.GetCurrentUserLoginWithToken(ctx, host, token)
+	// User-initiated: must not be shed by the background-headroom gate.
+	login, err := githubpkg.GetCurrentUserLoginWithToken(githubpkg.WithGitHubCallOrigin(ctx, githubpkg.OriginInteractive), host, token)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("validate token: %w", err))
 	}
