@@ -38,6 +38,16 @@ type ParsedCommand struct {
 	// the body is fully literal (a quoted delimiter, or no expansions), so it is exactly
 	// what the program will read. Empty when absent or when the body expands anything.
 	Stdin string
+	// FileRedirects is the subset of Redirections that open a file: not fd duplication
+	// (2>&1), not a heredoc or here-string, not /dev/null.
+	FileRedirects []string
+	// ArgLiterals is parallel to Args: the exact string the shell passes for each
+	// argument when it is fully literal. Nil for commands built by the
+	// splitCommandParts fallback, which never resolves quoting.
+	ArgLiterals []ArgLiteral
+	// HasEnvAssign is true when the command has a VAR=value prefix (PYTHONPATH=,
+	// LD_PRELOAD= change what the program loads).
+	HasEnvAssign bool
 	// FromCmdSubst is true when this command was extracted from inside a $(...) or `...`
 	// substitution. Such commands are evaluated as argument values for the outer command,
 	// not as independent top-level commands.
@@ -89,6 +99,8 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 		return true
 	})
 
+	groupRedirects := groupFileRedirects(f)
+
 	var cmds []ParsedCommand
 	syntax.Walk(f, func(node syntax.Node) bool {
 		stmt, ok := node.(*syntax.Stmt)
@@ -103,10 +115,13 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 
 		// Reconstruct words into string tokens.
 		var tokens []string
+		var argLiterals []ArgLiteral
 		printer := syntax.NewPrinter()
 		for _, word := range call.Args {
 			var sb strings.Builder
 			if printErr := printer.Print(&sb, word); printErr == nil {
+				v, ok := literalWordValue(word)
+				argLiterals = append(argLiterals, ArgLiteral{Value: v, OK: ok})
 				// Strip surrounding quotes from simple quoted words.
 				tok := sb.String()
 				tok = stripOuterQuotes(tok)
@@ -117,14 +132,22 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 		// Capture redirections from the Stmt node.
 		var redirects []string
 		var stdin string
+		// The heredoc is trusted as the program's stdin only when nothing can displace it:
+		// no other redirect (a later `< file` or `<<< str` wins at runtime) and no
+		// env-var prefix. <<- is excluded: the shell strips leading tabs from its body.
+		if len(stmt.Redirs) == 1 && len(call.Assigns) == 0 && stmt.Redirs[0].Op == syntax.Hdoc {
+			stdin = literalHeredocBody(stmt.Redirs[0])
+		}
+		fileRedirects := append([]string(nil), groupRedirects[call]...)
 		for _, redir := range stmt.Redirs {
-			if redir.Op == syntax.Hdoc || redir.Op == syntax.DashHdoc {
-				stdin = literalHeredocBody(redir.Hdoc)
-			}
 			if redir.Word != nil {
 				var sb strings.Builder
 				if printErr := printer.Print(&sb, redir.Word); printErr == nil {
-					redirects = append(redirects, stripOuterQuotes(sb.String()))
+					target := stripOuterQuotes(sb.String())
+					redirects = append(redirects, target)
+					if redirectTouchesFile(redir.Op, target) {
+						fileRedirects = append(fileRedirects, target)
+					}
 				}
 			}
 		}
@@ -171,7 +194,10 @@ func ExtractAllCommands(cmd string) []ParsedCommand {
 			Args:                     tokens[startIdx:],
 			Raw:                      raw,
 			Redirections:             redirects,
+			FileRedirects:            fileRedirects,
 			Stdin:                    stdin,
+			ArgLiterals:              argLiterals[startIdx:],
+			HasEnvAssign:             len(call.Assigns) > 0,
 			FromCmdSubst:             cmdSubstStmts[stmt],
 			HasShellExpansionProgram: hasExpansionProg,
 		})
@@ -686,24 +712,6 @@ func isPythonProgram(prog string) bool {
 	return false
 }
 
-// literalHeredocBody returns a heredoc body only when every part is literal text.
-// A body containing $VAR, $(cmd) or backticks is shell-expanded before the program
-// sees it, so its final content cannot be known statically and "" is returned.
-func literalHeredocBody(body *syntax.Word) string {
-	if body == nil {
-		return ""
-	}
-	var sb strings.Builder
-	for _, part := range body.Parts {
-		lit, ok := part.(*syntax.Lit)
-		if !ok {
-			return ""
-		}
-		sb.WriteString(lit.Value)
-	}
-	return sb.String()
-}
-
 // detectPythonMode classifies how a Python interpreter is being invoked.
 // Returns one of: "inline" (-c), "module" (-m), "version" (-V/--version),
 // "stdin" (a bare "-" argument: the script is read from standard input),
@@ -810,13 +818,21 @@ func ParsePythonCommand(command string) PythonInfo {
 	return fillPythonInfo(info, code)
 }
 
-// pythonInfoFromCode analyzes already-extracted source (a heredoc body) like -c code.
-// Empty code yields IsInline=false so no safe-stdlib rule can match it.
-func pythonInfoFromCode(code string) PythonInfo {
-	if strings.TrimSpace(code) == "" {
-		return PythonInfo{}
+// pythonStdinFlags are interpreter flags that cannot load or run anything but stdin.
+var pythonStdinFlags = map[string]bool{"-I": true, "-u": true, "-B": true, "-s": true, "-S": true, "-E": true}
+
+// pythonStdinArgsSafe reports whether args are exactly safe flags followed by one "-".
+// Extra positional arguments, -c/-m/-W/-X values and shell-substituted tokens fail.
+func pythonStdinArgsSafe(args []string) bool {
+	if len(args) == 0 || args[len(args)-1] != "-" {
+		return false
 	}
-	return fillPythonInfo(PythonInfo{IsInline: true}, code)
+	for _, a := range args[:len(args)-1] {
+		if !pythonStdinFlags[a] {
+			return false
+		}
+	}
+	return true
 }
 
 func fillPythonInfo(info PythonInfo, code string) PythonInfo {
@@ -1232,74 +1248,6 @@ func isSensitivePath(path string) bool {
 		}
 	}
 	return false
-}
-
-// safeStdlibModules is the set of Python standard-library top-level package names
-// that are considered safe for inline (-c) execution without manual review.
-//
-// Inclusion criterion: pure computation with no direct file-system writes, no network
-// I/O, and no subprocess spawning. Modules that expose system-call wrappers (os,
-// subprocess, socket, ctypes, multiprocessing, pty) are intentionally excluded even
-// though many of their sub-functions are safe — the risk of os.system/os.popen/
-// socket.connect makes the entire top-level package ineligible.
-//
-// In addition to this list, SafePythonImportsOnly in CommandCriteria also checks for
-// banned builtin call patterns (eval, exec, open, __import__, compile).
-var safeStdlibModules = map[string]bool{
-	// Data & text processing
-	"json": true, "re": true, "csv": true, "xml": true, "html": true, "glob": true,
-	// Filesystem — read-only subset allowed; write methods are blocked by bannedInlinePythonPatterns.
-	// pathlib.Path arithmetic, .exists(), .read_text(), .iterdir(), .glob() etc. are safe.
-	// pathlib.Path.write_text(), .unlink(), .mkdir() etc. are blocked below.
-	"pathlib": true,
-	"string":  true, "textwrap": true, "pprint": true, "struct": true,
-	"codecs": true, "unicodedata": true, "io": true, "difflib": true,
-	// Math & numerics
-	"math": true, "cmath": true, "decimal": true, "fractions": true,
-	"numbers": true, "statistics": true, "random": true,
-	// Data structures & algorithms
-	"collections": true, "heapq": true, "bisect": true, "array": true,
-	"queue": true, "itertools": true, "functools": true, "operator": true,
-	// Hashing & encoding (no network)
-	"hashlib": true, "hmac": true, "base64": true, "binascii": true, "secrets": true,
-	// Type system & introspection (no side effects)
-	"typing": true, "types": true, "abc": true, "dataclasses": true,
-	"enum": true, "copy": true, "contextlib": true,
-	// Parsing (no execution side-effects)
-	"ast": true, "tokenize": true, "keyword": true, "token": true,
-	// Time (read-only)
-	"datetime": true, "time": true, "calendar": true,
-	// System info readable by any process (no write/exec access)
-	"sys": true,
-	// Logging & diagnostics (no network)
-	"logging": true, "warnings": true, "traceback": true,
-	// CLI argument parsing (no I/O side effects)
-	"argparse": true, "shlex": true,
-	// Formatting
-	"uuid": true, "locale": true,
-}
-
-// bannedInlinePythonPatterns lists substrings that, if present in a python -c command,
-// indicate dangerous behaviour regardless of which modules are imported.
-//
-// Two categories:
-//  1. Dangerous builtins: can execute arbitrary code or open files without an import.
-//  2. Filesystem write methods: Path/io methods that mutate the filesystem; read
-//     methods (read_text, iterdir, exists, glob, …) are safe and excluded.
-var bannedInlinePythonPatterns = []string{
-	// Dangerous builtins
-	"eval(", "exec(", "open(", "__import__(", "compile(",
-	// pathlib.Path write methods
-	".write_text(", ".write_bytes(",
-	".unlink(", ".rmdir(", ".mkdir(",
-	".touch(", ".rename(", ".replace(", // .replace() is Path rename, not str.replace
-	".symlink_to(", ".hardlink_to(", ".link_to(",
-	".chmod(", ".chown(",
-	// open() with write/append modes (catches pathlib .open('w') and io.open)
-	".open('w'", ".open('a'", ".open('wb'", ".open('ab'",
-	`.open("w"`, `.open("a"`, `.open("wb"`, `.open("ab"`,
-	// io write wrappers
-	"io.FileIO(", "io.open(", "io.TextIOWrapper(",
 }
 
 // topLevelPackage returns the top-level package name from a potentially dotted module path.

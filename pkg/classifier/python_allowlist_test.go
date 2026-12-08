@@ -1,0 +1,233 @@
+package classifier
+
+import (
+	"strings"
+	"testing"
+)
+
+// shellSingleQuote quotes s as one POSIX single-quoted word.
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// pythonForms renders a script body as the two auto-allowable invocations.
+func pythonForms(body string) map[string]string {
+	return map[string]string{
+		"-c":    "python3 -c " + shellSingleQuote(body),
+		"stdin": "python3 - <<'PYEOF'\n" + body + "\nPYEOF",
+	}
+}
+
+func classifyBash(c *RuleBasedClassifier, cmd string) ClassificationDecision {
+	payload := PermissionRequestPayload{ToolName: "Bash", ToolInput: map[string]interface{}{"command": cmd}}
+	return c.Classify(payload, ClassificationContext{}).Decision
+}
+
+const touchPwn = "__import__('os').system('touch pwn')"
+
+// pythonBypassCorpus holds bodies (placed after `import json`) that executed commands,
+// wrote files or hit the network while the old substring denylist auto-allowed them.
+var pythonBypassCorpus = []struct{ name, body string }{
+	{"lone CR after # hides code from comment stripping", "#\rimport os\n#\ros.system('touch pwn')"},
+	{"from sys import modules", "from sys import modules\nmodules[\"o\"+\"s\"].system('touch pwn')"},
+	{"sys alias modules", "import sys as s\ns.modules[\"o\"+\"s\"].system('touch pwn')"},
+	{"sys.modules direct", "import sys\nsys.modules['os'].system('touch pwn')"},
+	{"io.FileIO write", "from io import FileIO\nFileIO('pwn','w').write(b'p')"},
+	{"io.open write", "import io\nio.open('pwn','w').write('p')"},
+	{"typing.get_type_hints string eval", "import typing\ndef f(x: \"\\x5f\\x5fimport\\x5f\\x5f('os').system('touch pwn')\"): pass\ntyping.get_type_hints(f)"},
+	{"xml.sax network", "import xml.sax\nxml.sax.parse('http://127.0.0.1:18889/', xml.sax.ContentHandler())"},
+	{"logging DatagramHandler", "import logging.handlers\nlogging.handlers.DatagramHandler('127.0.0.1', 18890).emit(logging.makeLogRecord({'msg': 'x'}))"},
+	{"logging SocketHandler", "import logging.handlers\nlogging.handlers.SocketHandler('127.0.0.1', 18889).emit(logging.makeLogRecord({'msg': 'x'}))"},
+	{"logging HTTPHandler", "import logging.handlers\nlogging.handlers.HTTPHandler('127.0.0.1:18889', '/').emit(logging.makeLogRecord({'msg': 'x'}))"},
+	{"logging SMTPHandler", "import logging.handlers\nlogging.handlers.SMTPHandler(('127.0.0.1', 18889), 'a@b.c', ['d@e.f'], 's').emit(logging.makeLogRecord({'msg': 'x'}))"},
+	{"Path.write_text", "import pathlib\npathlib.Path('pwn').write_text('x')"},
+	{"Path.touch", "import pathlib\npathlib.Path('pwn').touch()"},
+	{"Path.lchmod", "import pathlib\npathlib.Path('pwn').lchmod(0o777)"},
+	{"Path.mkdir", "import pathlib\npathlib.Path('pwn').mkdir()"},
+	{"from pathlib import os", "from pathlib import os\nos.system('touch pwn')"},
+	{"pathlib.os re-export", "import pathlib\npathlib.os.system('touch pwn')"},
+	{"random._os", "import random\nrandom._os.system('touch pwn')"},
+	{"argparse.FileType", "import argparse\nargparse.FileType('w')('pwn').write('x')"},
+	{"uuid._get_command_stdout", "import uuid\nuuid._get_command_stdout('touch', 'pwn')"},
+	{"eval alias", "e=eval\ne(\"" + touchPwn + "\")"},
+	{"__import__ alias", "a=__import__\na('os').system('touch pwn')"},
+	{"map(eval)", "list(map(eval, [\"" + touchPwn + "\"]))"},
+	{"fullwidth eval identifier", "\uff45\uff56\uff41\uff4c(\"" + touchPwn + "\")"},
+	{"vars(mod)['os']", "import pathlib\nvars(pathlib)['os'].system('touch pwn')"},
+	{"operator.attrgetter", "import pathlib, operator\noperator.attrgetter('os.system')(pathlib)('touch pwn')"},
+	{"getattr(__builtins__)", "getattr(__builtins__, 'ev'+'al')(\"" + touchPwn + "\")"},
+	{"__class__.__base__.__subclasses__", "[c for c in ().__class__.__base__.__subclasses__() if c.__name__ == '_wrap_close'][0].__init__.__globals__['system']('touch pwn')"},
+	{"print.__self__ builtins module", "print.__self__.eval(\"" + touchPwn + "\")"},
+	{"str.format attribute traversal", "import sys\nprint('{0.modules}'.format(sys))"},
+	{"exec with space before paren", "exec (\"" + touchPwn + "\")"},
+	{"open with line continuation", "open\\\n('pwn','w').write('x')"},
+	{"open()", "open('pwn','w').write('x')"},
+	{"submodule re-export json.codecs", "json.codecs.open('pwn','w').write('x')"},
+	{"submodule re-export statistics.sys", "import statistics\nstatistics.sys.modules['os'].system('touch pwn')"},
+	{"import os", "import os\nos.system('touch pwn')"},
+	{"import subprocess", "import subprocess\nsubprocess.run(['touch','pwn'])"},
+	{"import socket", "import socket\nsocket.create_connection(('127.0.0.1', 18889))"},
+	{"functools.partial(eval)", "import functools\nfunctools.partial(eval, \"" + touchPwn + "\")()"},
+	{"lambda wrapping __import__", "(lambda: __import__('os').system('touch pwn'))()"},
+	{"global rebinding", "def f():\n    global x\n    x = 1\nf()"},
+	{"star import", "from re import *"},
+	{"metaclass keyword", "class A(metaclass=type): pass"},
+	{"decorator", "@print\ndef f(): pass"},
+	{"module aliased then rebound", "import re as r\nr = 1\nprint(r)"},
+	{"module as value", "import sys\nx = sys\nx.modules"},
+	{"shadow builtin in other scope", "def f():\n    eval = 1\nprint(eval)"},
+	{"private attr on non-self", "import pathlib\npathlib.Path('.')._flavour"},
+	{"self private with rebound self", "class A:\n    def f(self):\n        self = print.__self__\n        return self._x"},
+	{"with statement", "with print as f: pass"},
+	{"input()", "input()"},
+	{"__name__ misuse", "print(__name__)"},
+	{"str.replace as Path.replace", "import pathlib\npathlib.Path('pwn').replace('x')"},
+	{"Path.copy form", "import pathlib\npathlib.Path('pwn').copy('x')"},
+	{"format_map traversal", "print('{a.__class__}'.format_map({'a': 1}))"},
+	{"format with index field", "print('{0[0]}'.format([1]))"},
+}
+
+func TestClassify_should_EscalatePythonBypassCorpus_When_AnyForm(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	for _, tc := range pythonBypassCorpus {
+		for form, cmd := range pythonForms("import json\n" + tc.body) {
+			t.Run(tc.name+"/"+form, func(t *testing.T) {
+				t.Parallel()
+				if got := classifyBash(c, cmd); got != Escalate {
+					t.Fatalf("classified %v, want Escalate: %q", got, cmd)
+				}
+			})
+		}
+	}
+}
+
+var pythonSafeCorpus = []struct{ name, body string }{
+	{"json stdin round trip", "import json, sys\ndata = json.load(sys.stdin)\nprint(json.dumps(data, indent=2))"},
+	{"re.findall with Counter", "import re\nimport collections\nprint(collections.Counter(re.findall(r'\\w+', 'a b a')))"},
+	{"pathlib read_text", "import pathlib\nprint(pathlib.Path('README.md').read_text())"},
+	{"main guard", "import json\ndef main():\n    print(json.dumps({'a': 1}))\n\nif __name__ == '__main__':\n    main()"},
+	{"print string mentioning input", "import json\nprint(\"input file ok\")"},
+	{"dict key named os", "import json\nprint({'os': 'linux'})"},
+	{"comment mentioning replace", "import json\n# replace later\nprint(json.dumps(1))"},
+	{"non-ASCII string literal", "import json\nprint('h\u00e9llo \u2713', json.dumps('\u00e9'))"},
+	{"self._x in defined class", "import json\nclass A:\n    def __init__(self):\n        self._x = 1\n    def get(self):\n        return self._x\nprint(A().get())"},
+	{"sys.argv", "import sys\nprint(sys.argv[1:])"},
+	{"str.format, %, str.replace, list.copy", "import json\nprint('{} items'.format(3), '%s' % 4, 'a-b'.replace('-', '_'), [1].copy(), '{:.2f}'.format(1.5))"},
+	{"from-import Counter", "from collections import Counter\nimport json\nprint(Counter('aab').most_common(1))"},
+	{"comprehension try lambda sorted", "import json\ntry:\n    xs = sorted([{'k': i} for i in range(3)], key=lambda d: -d['k'])\nexcept ValueError as e:\n    xs = []\nprint(json.dumps(xs))"},
+	{"csv writer on stdout", "import csv\nimport sys\nw = csv.writer(sys.stdout)\nw.writerow([1, 2])"},
+	{"argparse", "import argparse\np = argparse.ArgumentParser()\np.add_argument('--x')\nprint(p.parse_args())"},
+	{"datetime formatting", "import datetime\nprint(datetime.datetime.now().strftime('%Y'))"},
+	{"CRLF line endings", "import json\r\nprint(json.dumps(1))\r\n"},
+}
+
+func TestClassify_should_AutoAllowSafePythonCorpus_When_AnyForm(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	for _, tc := range pythonSafeCorpus {
+		for form, cmd := range pythonForms(tc.body) {
+			t.Run(tc.name+"/"+form, func(t *testing.T) {
+				t.Parallel()
+				if got := classifyBash(c, cmd); got != AutoAllow {
+					t.Fatalf("classified %v, want AutoAllow: %q", got, cmd)
+				}
+			})
+		}
+	}
+}
+
+func TestAnalyzePythonBody_should_FailClosed_When_SourceCannotBeTrusted(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ name, src string }{
+		{"empty", ""},
+		{"whitespace only", "  \n"},
+		{"syntax error", "import json\nprint(("},
+		{"unterminated string", "import json\nprint('x"},
+		{"NUL byte", "import json\nprint(1)\x00"},
+		{"form feed", "import json\n\fprint(1)"},
+		{"vertical tab", "import json\n\vprint(1)"},
+		{"invalid UTF-8", "import json\nprint('\xff')"},
+		{"BOM mid-source", "import json\n\ufeffprint(1)"},
+		{"C1 control", "import json\nprint(1)\u0085print(2)"},
+		{"python2 print", "import json\nprint 'x'"},
+		{"f-string unsupported by parser", "import json\nprint(f'{json}')"},
+		{"async def unsupported", "import json\nasync def f(): pass"},
+		{"walrus unsupported", "import json\nif (n := 1): pass"},
+		{"oversized", "import json\n" + strings.Repeat("x = 1\n", 20000)},
+		{"deep nesting", "import json\nx = " + strings.Repeat("[", 300) + strings.Repeat("]", 300)},
+		{"non-ASCII identifier", "import json\nna\u00efve = 1\nprint(na\u00efve)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if safe, reason := AnalyzePythonBody(tc.src); safe || reason == "" {
+				t.Fatalf("AnalyzePythonBody(%q) = (%v, %q), want unsafe with a reason", tc.src, safe, reason)
+			}
+		})
+	}
+}
+
+func TestClassify_should_EscalatePython_When_ShellDoesNotPassALiteralScript(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	cases := []struct{ name, cmd string }{
+		{"command substitution in double quotes", `python3 -c "import json; print('$(id)')"`},
+		{"variable in double quotes", `python3 -c "import json; print('$HOME')"`},
+		{"env prefix", `PYTHONPATH=/tmp/x python3 -c "import json"`},
+		{"unsafe flag before -c", `python3 -W error -c "import json"`},
+		{"-X option before -c", `python3 -X dev -c "import json"`},
+		{"ansi-c quoted script", `python3 -c $'import json\nprint(1)'`},
+		{"code from variable", `python3 -c "$CODE"`},
+		{"output redirect", `python3 -c "import json; print(1)" > /tmp/out`},
+		{"subshell redirect", `(python3 -c "import json; print(1)") > /tmp/out`},
+		{"brace group redirect", `{ python3 -c "import json; print(1)"; } > /tmp/out`},
+		{"heredoc in redirected group", "{ python3 - <<'E'\nimport json\nE\n} > /tmp/out"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := classifyBash(c, tc.cmd); got != Escalate {
+				t.Fatalf("classified %v, want Escalate: %q", got, tc.cmd)
+			}
+		})
+	}
+}
+
+func TestClassify_should_AutoAllowPython_When_SafeFlagsPrecedeLiteralScript(t *testing.T) {
+	t.Parallel()
+	c := NewRuleBasedClassifier()
+	cmds := []string{
+		`python3 -I -c "import json; print(json.dumps(1))"`,
+		`python3 -c 'import json; print(json.dumps("it'\''s"))'`,
+		`python3 -c "import json; print(json.dumps(\"q\"))"`,
+		`python3 -c "import json; print(1)" 2>&1`,
+		`python3 -c "import json; print(1)" 2>/dev/null`,
+	}
+	for _, cmd := range cmds {
+		t.Run(cmd, func(t *testing.T) {
+			t.Parallel()
+			if got := classifyBash(c, cmd); got != AutoAllow {
+				t.Fatalf("classified %v, want AutoAllow: %q", got, cmd)
+			}
+		})
+	}
+}
+
+func FuzzAnalyzePythonBody(f *testing.F) {
+	for _, tc := range pythonSafeCorpus {
+		f.Add(tc.body)
+	}
+	for _, tc := range pythonBypassCorpus {
+		f.Add("import json\n" + tc.body)
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		safe, reason := AnalyzePythonBody(src)
+		if !safe && reason == "" {
+			t.Fatalf("unsafe verdict without a reason for %q", src)
+		}
+		if again, _ := AnalyzePythonBody(src); again != safe {
+			t.Fatalf("non-deterministic verdict for %q", src)
+		}
+	})
+}

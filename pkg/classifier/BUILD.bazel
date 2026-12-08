@@ -9,6 +9,9 @@ go_library(
         "config_file_rules.go",
         "escalation.go",
         "path_rule.go",
+        "python_allowlist.go",
+        "python_allowlist_data.go",
+        "shell_literals.go",
         "tagging.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/pkg/classifier",
@@ -16,6 +19,9 @@ go_library(
     deps = [
         "//session/gitprovider",
         "@cc_mvdan_sh_v3//syntax",
+        "@com_github_go_python_gpython//ast",
+        "@com_github_go_python_gpython//parser",
+        "@com_github_go_python_gpython//py",
         "@com_github_linkdata_deadlock//:deadlock",
         "@in_gopkg_yaml_v3//:yaml_v3",
     ],
@@ -30,6 +36,7 @@ alias(
 go_test(
     name = "classifier_test",
     srcs = [
+        "classifier_python_stdin_test.go",
         "classifier_refs_test.go",
         "classifier_test.go",
         "command_parser_test.go",
@@ -37,6 +44,7 @@ go_test(
         "escalation_human_only_test.go",
         "escalation_test.go",
         "permission_request_source_test.go",
+        "python_allowlist_test.go",
         "tagging_test.go",
     ],
     embed = [":classifier"],

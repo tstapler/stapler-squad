@@ -228,10 +228,9 @@ type CommandCriteria struct {
 	// Valid values: "inline" (-c), "module" (-m), "version" (-V/--version), "script" (*.py).
 	// Empty means no Python-mode check is performed.
 	PythonModes []string
-	// SafePythonImportsOnly restricts inline Python (-c) matches to commands whose
-	// import statements use only known-safe stdlib modules (see safeStdlibModules).
-	// When true the rule will not match if any import is outside the safelist, or if
-	// the invocation is not inline. Combine with PythonModes: ["inline"].
+	// SafePythonImportsOnly restricts Python matches (-c code or a stdin heredoc body) to
+	// scripts that pass the AST allowlist in python_allowlist.go. It never matches when
+	// the source cannot be resolved statically. Combine with PythonModes.
 	SafePythonImportsOnly bool
 	// RedirectionPattern matches against any file paths targeted by shell redirections.
 	RedirectionPattern *regexp.Regexp
@@ -329,45 +328,9 @@ func (cc *CommandCriteria) Matches(pc ParsedCommand) bool {
 		}
 	}
 
-	// SafePythonImportsOnly: inline Python is safe only when every import is from the
-	// curated stdlib safelist AND the code avoids dangerous builtin call patterns.
-	if cc.SafePythonImportsOnly {
-		pyInfo := ParsePythonCommand(pc.Raw)
-		if detectPythonMode(pc.Program, pc.Args) == "stdin" {
-			// The script is the literal heredoc body; no heredoc (or an expanding one)
-			// leaves Stdin empty, so it never matches and escalates as before.
-			pyInfo = pythonInfoFromCode(pc.Stdin)
-		}
-		if !pyInfo.IsInline {
-			return false
-		}
-		// Require at least one import statement — bare code (e.g. print('hello'))
-		// uses builtins whose safety cannot be determined without deeper analysis.
-		if len(pyInfo.Imports) == 0 {
-			return false
-		}
-		// All imports must be from the curated safelist.
-		for _, imp := range pyInfo.Imports {
-			if !safeStdlibModules[imp] {
-				return false
-			}
-		}
-		// Reject code that contains dangerous call patterns even if imports are safe.
-		// Covers: dangerous builtins (eval, exec, open, …) and pathlib write methods
-		// (.write_text, .unlink, .mkdir, …). See bannedInlinePythonPatterns for the
-		// full list and the rationale for each entry.
-		//
-		// Use CodeWithoutComments so that a Python comment like "# open() is dangerous"
-		// does not trigger a false positive — only real code occurrences are checked.
-		codeToCheck := pyInfo.CodeWithoutComments
-		if codeToCheck == "" {
-			codeToCheck = pc.Raw // fallback when ParsePythonCommand couldn't extract code
-		}
-		for _, banned := range bannedInlinePythonPatterns {
-			if strings.Contains(codeToCheck, banned) {
-				return false
-			}
-		}
+	// SafePythonImportsOnly: the -c code or stdin heredoc body must pass the AST allowlist.
+	if cc.SafePythonImportsOnly && !pythonCommandIsSafe(pc) {
+		return false
 	}
 
 	// Redirection check.
@@ -1484,8 +1447,8 @@ func SeedRules() []Rule {
 			RuleMeta:  RuleMeta{ID: "seed-allow-bash-python-run", Name: "Allow python running a script or module", Priority: 100, Enabled: true, Source: "seed"},
 		},
 		{
-			// python -c "..." that only imports from the safe stdlib safelist (safeStdlibModules)
-			// is auto-allowed. If any import falls outside the safelist the rule does not match,
+			// python -c "..." whose body passes the AST allowlist (python_allowlist.go) is
+			// auto-allowed. Anything outside the allowlist, or unparseable, does not match,
 			// and the escalate rule at priority 50 fires instead.
 			// Applies to both single-line ("inline") and multiline ("inline-multiline") -c scripts.
 			// Examples that auto-allow: python3 -c "import json, sys; print(json.dumps(sys.argv))"
@@ -1502,8 +1465,8 @@ func SeedRules() []Rule {
 			RuleMeta:  RuleMeta{ID: "seed-allow-python-inline-stdlib", Name: "Allow python -c with stdlib-only imports", Priority: 100, Enabled: true, Source: "seed"},
 		},
 		{
-			// python - <<'EOF' ... EOF: same stdlib-import and banned-pattern checks as
-			// python -c, applied to the literal heredoc body.
+			// python - <<'EOF' ... EOF: the same AST allowlist as python -c, applied to the
+			// literal heredoc body.
 			ToolName: "Bash",
 			Criteria: &CommandCriteria{
 				Programs:              []string{"python", "python2", "python3", "pypy", "pypy3"},
