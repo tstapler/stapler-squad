@@ -78,6 +78,7 @@ go_test(
         "backlog_lifecycle_pr_cross_repo_test.go",
         "backlog_lifecycle_pr_test.go",
         "backlog_lifecycle_pr_trigger_test.go",
+        "backlog_lifecycle_rework_test.go",
         "backlog_lifecycle_stuck_test.go",
         "backlog_lifecycle_superseded_test.go",
         "backlog_remediation_bk_test.go",

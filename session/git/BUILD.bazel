@@ -69,6 +69,7 @@ alias(
 go_test(
     name = "git_test",
     srcs = [
+        "authored_test.go",
         "commit_for_removal_submodule_test.go",
         "commit_for_removal_test.go",
         "default_branch_test.go",

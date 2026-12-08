@@ -439,7 +439,7 @@ func (l *BacklogLifecycleListener) mostRecentWorkCommitShippedToMain(ctx context
 		return sha, false
 	}
 	// After IsCommitOnMain, whose fetch brings origin's default branch up to date.
-	if onMain && onBranch && !l.authoredWorkAt(ctx, repoPath, lastWork, sha) {
+	if onMain && onBranch && !l.authoredWorkAt(ctx, repoPath, itemSessions, lastWork, sha) {
 		return sha, false
 	}
 	return sha, onMain
@@ -2703,7 +2703,7 @@ func (l *BacklogLifecycleListener) closeIfSupersededByMain(ctx context.Context, 
 	// `git merge main` fast-forward moves an untouched branch onto main's own
 	// commit, and BaseCommitSha is "" on legacy and never-seeded rows (BUG-065,
 	// which closed PR #307 against its own spawn-time base).
-	authored, authoredErr := l.authoredWork(ctx, item.RepoPath, lastWork, lastCommitSha)
+	authored, authoredErr := l.authoredWork(ctx, item.RepoPath, sessions, lastWork, lastCommitSha)
 	if authoredErr != nil {
 		return l.keepLandedHold(ctx, item.ID, authoredErr)
 	}

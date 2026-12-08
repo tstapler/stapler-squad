@@ -1596,31 +1596,44 @@ func (l *BacklogLifecycleListener) countAuthoredCommits(ctx context.Context, rep
 	return git.CountAuthoredCommits(ctx, repoPath, wt.BranchName, git.ResolveDefaultBranchName(repoPath), work.BaseCommitSha, head)
 }
 
-// authoredWorkAt reports whether work's session produced a commit leading to
-// sha. The stored count alone can be stale (rows counted as plain base..head, a
-// later `git reset`, another branch's commits that have since landed), so it is
-// re-checked against the branch whenever the base is known. Errors read as no.
-func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) bool {
-	authored, err := l.authoredWork(ctx, repoPath, work, sha)
+// authoredWorkAt is authoredWork with errors read as no.
+func (l *BacklogLifecycleListener) authoredWorkAt(ctx context.Context, repoPath string, sessions []backlogdto.ItemSessionSummary, latest *backlogdto.ItemSessionSummary, sha string) bool {
+	authored, err := l.authoredWork(ctx, repoPath, sessions, latest, sha)
 	if err != nil {
-		log.Warn("[BacklogLifecycle] authoredWorkAt count failed", "session", work.SessionUUID, "sha", sha, "error", err)
+		log.Warn("[BacklogLifecycle] authoredWorkAt count failed", "session", latest.SessionUUID, "sha", sha, "error", err)
 	}
 	return authored
 }
 
-// authoredWork is authoredWorkAt keeping the count error apart from "no".
-func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath string, work *backlogdto.ItemSessionSummary, sha string) (bool, error) {
-	if work.CommitCountSinceSpawn == 0 {
-		return false, nil
-	}
-	if work.BaseCommitSha == "" {
+// authoredWork reports whether any work session produced a commit on latest's
+// branch leading to sha: a rework session's base is its predecessor's tip. Stored
+// counts can be stale, so the branch is re-checked; a latest row with no base is
+// trusted on a positive count, else judged from its worktree's base.
+func (l *BacklogLifecycleListener) authoredWork(ctx context.Context, repoPath string, sessions []backlogdto.ItemSessionSummary, latest *backlogdto.ItemSessionSummary, sha string) (bool, error) {
+	if latest.BaseCommitSha == "" && latest.CommitCountSinceSpawn > 0 {
 		return true, nil
 	}
-	n, err := l.countAuthoredCommits(ctx, repoPath, work, sha)
+	wt, err := l.storage.GetWorktreeDataBySessionUUID(ctx, latest.SessionUUID)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("worktree of session %s: %w", latest.SessionUUID, err)
 	}
-	return n > 0, nil
+	defaultBranch := git.ResolveDefaultBranchName(repoPath)
+	var countErr error
+	for i := range sessions {
+		base := sessions[i].BaseCommitSha
+		if base == "" && sessions[i].ID == latest.ID {
+			base = wt.BaseCommitSHA
+		}
+		if sessions[i].Role != instance.SessionRoleWork || base == "" {
+			continue
+		}
+		n, err := git.CountAuthoredCommits(ctx, repoPath, wt.BranchName, defaultBranch, base, sha)
+		if n > 0 {
+			return true, nil
+		}
+		countErr = errors.Join(countErr, err)
+	}
+	return false, countErr
 }
 
 // planApprovalStaleness is how long a queued item may sit blocked by

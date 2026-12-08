@@ -18,7 +18,7 @@ import (
 
 // authoringReflogActions are the branch-reflog actions that create a commit on the
 // branch. Fast-forwards, resets, pulls and merges only move it onto existing work.
-var authoringReflogActions = []string{"commit:", "commit (amend):", "commit (initial):", "cherry-pick:", "revert:", "am:"} //nolint:gochecknoglobals read-only table
+var authoringReflogActions = []string{"commit:", "commit (amend):", "commit (initial):", "commit (merge):", "commit (cherry-pick):", "cherry-pick:", "revert:", "am:"} //nolint:gochecknoglobals read-only table
 
 // CountAuthoredCommits counts the commits in baseSHA..headSHA that are not yet on
 // defaultBranch (local or origin), plus those branch's reflog shows were created
