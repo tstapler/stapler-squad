@@ -107,8 +107,8 @@ func TestIsDirty_should_CacheSecondFailureForTwoMinutes(t *testing.T) {
 
 func TestIsDirty_should_CountOneFailure_When_ConcurrentCallersShareResult(t *testing.T) {
 	t.Parallel()
-	g := newBrokenWorktree(t)
 	synctest.Test(t, func(t *testing.T) {
+		g := newBrokenWorktree(t)
 		release := make(chan struct{})
 		g.dirtyChecker = func(string) (bool, error) { <-release; return false, errors.New("boom") }
 		var wg sync.WaitGroup
@@ -116,9 +116,9 @@ func TestIsDirty_should_CountOneFailure_When_ConcurrentCallersShareResult(t *tes
 			wg.Add(1)
 			go func() { defer wg.Done(); _, _ = g.IsDirty() }()
 		}
-		synctest.Wait() // every caller is parked on the singleflight
+		synctest.Wait() // every caller is now blocked in, or on, the one flight
 		close(release)
 		wg.Wait()
+		assert.Equal(t, 1, g.isDirtyCache.Load().(dirtyCacheState).failures)
 	})
-	assert.Equal(t, 1, g.isDirtyCache.Load().(dirtyCacheState).failures)
 }
