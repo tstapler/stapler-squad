@@ -100,7 +100,7 @@ server/services/federation files=6 loc=955 imports=6
 session/domain/backlogdto files=16 loc=1573 imports=2
 server/services/featureflags files=4 loc=211 imports=2
 server/services/secretscan files=5 loc=177 imports=0
-server/services/credkit files=2 loc=589 imports=3
+server/services/credkit files=3 loc=613 imports=4
 server/services/anthropicwire files=6 loc=824 imports=7
 server/services/approvalkit files=1 loc=469 imports=2
 session/driver files=7 loc=1798 imports=16
@@ -163,7 +163,7 @@ server/services/autonomysvc files=6 loc=2219 imports=17
 server/services/sessiondefaults files=2 loc=975 imports=5
 server/services/claudeconfig files=1 loc=132 imports=2
 server/services/workspacedb files=3 loc=518 imports=6
-server/services/capacity files=1 loc=866 imports=10
+server/services/capacity files=2 loc=943 imports=11
 server/services/julesrpc files=3 loc=894 imports=10
 server/services/updatecheck files=1 loc=157 imports=5
 server/services/fileops files=14 loc=2813 imports=8

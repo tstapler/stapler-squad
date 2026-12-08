@@ -1844,8 +1844,8 @@ func pruneUnparsableBackups(configPath string, keep int) {
 }
 
 var (
-	saveObserversMu sync.Mutex
-	saveObservers   []func()
+	saveObserversMu sync.Mutex //nolint:gochecknoglobals // guards saveObservers
+	saveObservers   []func()   //nolint:gochecknoglobals // process-wide config.json save hooks
 )
 
 // OnSaved registers fn to run after every successful config.json save. fn runs
