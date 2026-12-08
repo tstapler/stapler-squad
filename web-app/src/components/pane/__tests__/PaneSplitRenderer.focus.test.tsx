@@ -138,6 +138,88 @@ describe("PaneSplitRenderer — focusing a pane by pressing inside its portaled 
   });
 });
 
+describe("PaneSplitRenderer — pointerdown listener lifecycle and side effects", () => {
+  const focusCalls = (d: jest.Mock) => d.mock.calls.filter(([a]) => a.type === "FOCUS_PANE");
+
+  it("attaches one listener per leaf: a single press dispatches exactly once", () => {
+    const dispatch = jest.fn();
+    render(
+      <>
+        <PaneSplitRenderer state={splitPaneState} dispatch={dispatch} sessions={[]} />
+        <PortalIntoLeaf leafTestId="pane-leaf-p2" />
+      </>
+    );
+    act(() => { fireEvent.pointerDown(screen.getByTestId("portal-terminal")); });
+    expect(focusCalls(dispatch)).toHaveLength(1);
+  });
+
+  it("uses the latest dispatch and focused state after a re-render, never a stale one", () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    const ui = (dispatch: jest.Mock, state: PaneState) => (
+      <>
+        <PaneSplitRenderer state={state} dispatch={dispatch} sessions={[]} />
+        <PortalIntoLeaf leafTestId="pane-leaf-p2" />
+      </>
+    );
+    const { rerender } = render(ui(first, splitPaneState));
+    rerender(ui(second, splitPaneState));
+    act(() => { fireEvent.pointerDown(screen.getByTestId("portal-terminal")); });
+    expect(focusCalls(first)).toHaveLength(0);
+    expect(focusCalls(second)).toEqual([[{ type: "FOCUS_PANE", paneId: "p2" }]]);
+
+    // Once p2 is the focused pane, pressing it again is a no-op (reads the current focus, not the old one).
+    second.mockClear();
+    rerender(ui(second, { ...splitPaneState, focusedPaneId: "p2" }));
+    act(() => { fireEvent.pointerDown(screen.getByTestId("portal-terminal")); });
+    expect(focusCalls(second)).toHaveLength(0);
+  });
+
+  it("removes the listener on unmount", () => {
+    const dispatch = jest.fn();
+    const { unmount } = render(
+      <PaneSplitRenderer state={splitPaneState} dispatch={dispatch} sessions={[]} />
+    );
+    const leaf = screen.getByTestId("pane-leaf-p2");
+    unmount();
+    act(() => { fireEvent.pointerDown(leaf); });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("neither prevents default nor stops propagation, and the control still gets its click", () => {
+    const dispatch = jest.fn();
+    const onControlClick = jest.fn();
+    const seenAtDocument = jest.fn();
+    document.addEventListener("pointerdown", seenAtDocument);
+    function ControlInLeaf() {
+      const [host, setHost] = React.useState<HTMLElement | null>(null);
+      React.useEffect(() => {
+        const el = document.createElement("div");
+        document.querySelector('[data-testid="pane-leaf-p2"]')?.appendChild(el);
+        setHost(el);
+        return () => el.remove();
+      }, []);
+      return host ? createPortal(<button data-testid="leaf-control" onClick={onControlClick}>menu</button>, host) : null;
+    }
+    render(
+      <>
+        <PaneSplitRenderer state={splitPaneState} dispatch={dispatch} sessions={[]} />
+        <ControlInLeaf />
+      </>
+    );
+    const control = screen.getByTestId("leaf-control");
+    let notPrevented = true;
+    act(() => { notPrevented = fireEvent.pointerDown(control); });
+    fireEvent.click(control);
+    document.removeEventListener("pointerdown", seenAtDocument);
+
+    expect(notPrevented).toBe(true);
+    expect(seenAtDocument).toHaveBeenCalledTimes(1);
+    expect(onControlClick).toHaveBeenCalledTimes(1);
+    expect(focusCalls(dispatch)).toEqual([[{ type: "FOCUS_PANE", paneId: "p2" }]]);
+  });
+});
+
 describe("PaneSplitRenderer — focus outline gate (Bug 2)", () => {
   beforeEach(() => {
     mockLeafContainer.mockClear();
