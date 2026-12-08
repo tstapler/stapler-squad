@@ -5,6 +5,7 @@ go_library(
     name = "config",
     srcs = [
         "background_models.go",
+        "backlog_circuit_breaker.go",
         "claude.go",
         "config.go",
         "defaults.go",
