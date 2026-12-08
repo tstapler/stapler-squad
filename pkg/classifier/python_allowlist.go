@@ -64,7 +64,7 @@ func analyzePython(src string) (res pythonAnalysis) {
 	if !ok || len(mod.Body) == 0 {
 		return pythonAnalysis{reason: "empty or non-module python source"}
 	}
-	c := &pyChecker{modules: map[string]string{}, bound: map[string]bool{}, strOnly: map[string]bool{}, approved: map[*ast.Attribute]bool{}}
+	c := &pyChecker{modules: map[string]string{}, bound: map[string]bool{}, strOnly: map[string]bool{}, classes: map[string]bool{}, callees: map[*ast.Name]bool{}, approved: map[*ast.Attribute]bool{}}
 	c.collectBindings(mod)
 	if c.reason == "" {
 		c.stmts(mod.Body)
@@ -157,9 +157,11 @@ func inlinePythonSource(pc ParsedCommand) (string, bool) {
 }
 
 type pyChecker struct {
-	modules  map[string]string // import alias -> module name
-	bound    map[string]bool   // every name the script binds, in any scope
-	strOnly  map[string]bool   // names whose every binding is a plain `name = "literal"`
+	modules  map[string]string  // import alias -> module name
+	bound    map[string]bool    // every name the script binds, in any scope
+	classes  map[string]bool    // user class names: legal only as the callee of a call
+	callees  map[*ast.Name]bool // Name nodes that are the function of a Call
+	strOnly  map[string]bool    // names whose every binding is a plain `name = "literal"`
 	approved map[*ast.Attribute]bool
 	curSelf  string // first parameter of the enclosing plain-class method, if unrebound
 	inClass  *bool  // non-nil while directly inside a class body; value = plain bases
@@ -216,10 +218,52 @@ func (c *pyChecker) collectBindings(root ast.Ast) {
 		return true
 	})
 	c.collectStrOnly(root)
+	c.collectClasses(root)
 	for key := range c.modules {
 		if c.bound[key] {
 			c.fail("import alias %q is also rebound", key)
 		}
+	}
+}
+
+// collectClasses records every user class name (any scope). A class name may only be
+// instantiated: a bare reference (`A.m`, `B = A`, `f(A)`) would let the script call a
+// method unbound with an attacker-chosen `self`, which breaks the trust placed in
+// `self.<attr>`. A class name that is also bound any other way, or twice, is rejected.
+func (c *pyChecker) collectClasses(root ast.Ast) {
+	defs, stores := map[string]int{}, map[string]int{}
+	ast.Walk(root, func(n ast.Ast) bool {
+		switch x := n.(type) {
+		case *ast.ClassDef:
+			defs[string(x.Name)]++
+		case *ast.Name:
+			if x.Ctx != ast.Load {
+				stores[string(x.Id)]++
+			}
+		case *ast.FunctionDef:
+			stores[string(x.Name)]++
+		case *ast.Arg:
+			if x != nil {
+				stores[string(x.Arg)]++
+			}
+		case *ast.ExceptHandler:
+			stores[string(x.Name)]++
+		case *ast.ImportFrom:
+			for _, al := range x.Names {
+				stores[aliasBinding(al)]++
+			}
+		case *ast.Import:
+			for _, al := range x.Names {
+				stores[aliasBinding(al)]++
+			}
+		}
+		return true
+	})
+	for name, n := range defs {
+		if n > 1 || stores[name] > 0 {
+			c.fail("class name %q is bound more than once", name)
+		}
+		c.classes[name] = true
 	}
 }
 
@@ -416,7 +460,8 @@ func (c *pyChecker) importFrom(n *ast.ImportFrom) bool {
 	return true
 }
 
-var allowedDecorators = words("staticmethod classmethod property")
+// classmethod is absent: its cls is the class itself, so cls.m(x) would call a method unbound.
+var allowedDecorators = words("staticmethod property")
 
 func (c *pyChecker) funcDef(n *ast.FunctionDef) bool {
 	// A dunder method (__init__, __repr__) only binds a class attribute; it is never
@@ -662,6 +707,9 @@ func (c *pyChecker) accessExpr(e ast.Expr) bool {
 		if n.Ctx != ast.Load {
 			return c.fail("unexpected name context for %q", string(n.Id))
 		}
+		if c.classes[string(n.Id)] && !c.callees[n] {
+			return c.fail("class %q may only be instantiated", string(n.Id))
+		}
 		return c.nameLoad(string(n.Id))
 	}
 	return c.fail("expression %T is not allowlisted", e)
@@ -718,6 +766,9 @@ func (c *pyChecker) compare(n *ast.Compare) bool {
 func (c *pyChecker) call(n *ast.Call) bool {
 	if attr, ok := n.Func.(*ast.Attribute); ok {
 		c.approveCallAttr(attr, n)
+	}
+	if nm, ok := n.Func.(*ast.Name); ok {
+		c.callees[nm] = true
 	}
 	if !c.expr(n.Func) || !c.exprs(n.Args) || !c.optExpr(n.Starargs) || !c.optExpr(n.Kwargs) {
 		return false
