@@ -37,6 +37,7 @@ import { SessionPullRequestsSection } from "./SessionPullRequestsSection";
 import { NotePanel } from "./NotePanel";
 import { WorkspacePeersPanel } from "./WorkspacePeersPanel";
 import { HandoffSummarySection } from "./HandoffSummarySection";
+import { ProviderCapacityBadge } from "./ProviderCapacityBadge";
 import { GuidanceRequestPanel } from "@/components/guidance/GuidanceRequestPanel";
 import { useShells } from "@/lib/hooks/useShells";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
@@ -1742,6 +1743,7 @@ export function SessionDetailView({
             {/* Restart-handoff summary record (Story 3.3.1) — always rendered,
                 explicit empty state when no HandoffSummary row exists yet. */}
             <HandoffSummarySection sessionId={session.id} />
+            <ProviderCapacityBadge sessionId={session.id} />
           </div>
         )}
         {activeTab === "artifacts" && (
