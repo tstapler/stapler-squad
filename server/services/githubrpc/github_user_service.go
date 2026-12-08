@@ -364,9 +364,6 @@ func (s *GitHubUserService) ListGitHubCLIHosts(
 	}), nil
 }
 
-// minPlausibleTokenLen is below every real GitHub token format (ghp_/gho_/github_pat_ and 40-hex legacy).
-const minPlausibleTokenLen = 20
-
 // +api: github-user:add-account-from-cli
 // AddGitHubAccountFromCLI fetches the token gh CLI already holds for a host
 // (discovered via ListGitHubCLIHosts), validates it, and stores it in the
@@ -377,18 +374,9 @@ func (s *GitHubUserService) AddGitHubAccountFromCLI(
 ) (*connect.Response[sessionv1.AddGitHubAccountWithTokenResponse], error) {
 	host := domain.NormalizeHost(req.Msg.Host)
 
-	token, err := githubpkg.GetCLIToken(ctx, host)
-	if err != nil || token == "" {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("gh CLI has no token for %s: %w", host, err))
-	}
-
-	// User-initiated: must not be shed by the background-headroom gate.
-	// A managed gh build can hand out a short placeholder instead of a real
-	// credential; sending it just earns a gateway 403, so fail with the real reason.
-	if len(token) < minPlausibleTokenLen {
-		return nil, connect.NewError(connect.CodeFailedPrecondition,
-			fmt.Errorf("gh CLI returned a placeholder, not a usable token, for %s — paste a personal access token instead", host))
-	}
+	// Delegate to `gh api` instead of copying gh's token: managed gh builds
+	// don't expose a usable credential through `gh auth token`.
+	token := githubpkg.GHCLIToken
 
 	login, err := githubpkg.GetCurrentUserLoginWithToken(githubpkg.WithGitHubCallOrigin(ctx, githubpkg.OriginInteractive), host, token)
 	if err != nil {
