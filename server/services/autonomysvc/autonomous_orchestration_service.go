@@ -111,6 +111,11 @@ func (a *AutonomousOrchestrationService) SetReviewGateTrigger(t ReviewGateTrigge
 	a.reviewGateTrigger = t
 }
 
+// dispatchHolder is optionally implemented by the respawner (see backlog.DispatchHolder).
+type dispatchHolder interface {
+	DispatchHeld(ctx context.Context, itemID string) bool
+}
+
 // SetAutonomousStuckRespawner wires the respawner (typically BacklogService) used to
 // retry a turn-cap-stopped autonomous work session instead of forcing it to review.
 func (a *AutonomousOrchestrationService) SetAutonomousStuckRespawner(r AutonomousStuckRespawner) {
@@ -806,6 +811,10 @@ func (a *AutonomousOrchestrationService) respawnStalledWork(ctx context.Context,
 	if endErr := concreteStorage.UpdateItemSessionEnded(ctx, is.ID, time.Now()); endErr != nil { //nolint:silenttransition // AutoRespawnAutonomousWork -> tombstoneOrphanWorkSessions/findActiveWorkSession blocks respawn with notifyRespawnBlockedByActiveSession
 		log.Warn("[AutonomousDriver] onAutonomousDriverComplete: UpdateItemSessionEnded(work, stuck) failed", "item", item.ID, "itemSession", is.ID, "err", endErr)
 		a.notifyStuckBookkeepingFailed(item.ID, item.Title, is.ID, stuckSessionRoleWork, endErr)
+	}
+	// A held item gets no respawn, so it spends no remediation attempt either.
+	if holder, ok := a.autonomousStuckRespawner.(dispatchHolder); ok && holder.DispatchHeld(ctx, item.ID) {
+		return false
 	}
 	if a.autonomousStuckRespawner != nil {
 		respawner := a.autonomousStuckRespawner

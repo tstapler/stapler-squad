@@ -267,6 +267,17 @@ func (l *BacklogLifecycleListener) reconcileBlockedByDependencyResolution(ctx co
 	}
 }
 
+// DispatchHolder is optionally implemented by a remediator that can tell that an item may not be
+// started now (an epic hold). The gates then spend no remediation attempt on it.
+type DispatchHolder interface {
+	DispatchHeld(ctx context.Context, itemID string) bool
+}
+
+func dispatchHeld(ctx context.Context, remediator any, itemID string) bool {
+	holder, ok := remediator.(DispatchHolder)
+	return ok && holder.DispatchHeld(ctx, itemID)
+}
+
 // remediateStaleWorkWithBackoffGate dispatches StaleWorkRemediator.
 // RemediateStaleWorkSession through the shared remediation backoff gate
 // (Storage.RemediationDue, session/backlog_remediation.go) — the
@@ -291,7 +302,7 @@ func (l *BacklogLifecycleListener) reconcileBlockedByDependencyResolution(ctx co
 // gating this call.
 func (l *BacklogLifecycleListener) remediateStaleWorkWithBackoffGate(ctx context.Context, itemID, itemTitle string) {
 	remediator := l.getStaleWorkRemediator()
-	if remediator == nil {
+	if remediator == nil || dispatchHeld(ctx, remediator, itemID) {
 		return
 	}
 

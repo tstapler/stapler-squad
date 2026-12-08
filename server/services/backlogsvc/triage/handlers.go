@@ -17,6 +17,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/backlog/pipeline"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/scrollback"
@@ -64,6 +65,13 @@ type Deps struct {
 	StampBaseCommit               func(ctx context.Context, st backlogkernel.BaseCommitStamp) string
 	NotifyTransitionFailed        func(itemID, itemTitle, failureContext string, writeErr error)
 	IsCodeShippedToMain           func(ctx context.Context, itemID, repoPath, logPrefix string) bool
+
+	// Epic hooks: the planner prompt's plan-state suffix; the start of a planner run, which
+	// invalidates the epic's plan and returns the run's MCP config and release func; and the
+	// plan validation after a successful run.
+	EpicPromptSuffix    func(item *backlogdto.BacklogItemData) string
+	BeginEpicPlanner    func(ctx context.Context, epicID, sessionUUID string) (mcpConfig string, release func(), err error)
+	AfterEpicPlannerRan func(ctx context.Context, epicID string, startedAtVersion int)
 }
 
 // TriageHandlers serves the triage, re-review, chat and intent RPCs. BacklogService
@@ -93,6 +101,10 @@ type TriageHandlers struct {
 	stampBaseCommit               func(ctx context.Context, st backlogkernel.BaseCommitStamp) string
 	notifyTransitionFailed        func(itemID, itemTitle, failureContext string, writeErr error)
 	isCodeShippedToMain           func(ctx context.Context, itemID, repoPath, logPrefix string) bool
+
+	epicPromptSuffix    func(item *backlogdto.BacklogItemData) string
+	beginEpicPlanner    func(ctx context.Context, epicID, sessionUUID string) (mcpConfig string, release func(), err error)
+	afterEpicPlannerRan func(ctx context.Context, epicID string, startedAtVersion int)
 
 	// reviewGuard is the listener's process-wide review-spawn reservation, so
 	// headless re-review honors the same one-reviewer-per-item rule. nil-safe.
@@ -200,6 +212,9 @@ func New(d Deps) *TriageHandlers {
 		stampBaseCommit:               d.StampBaseCommit,
 		notifyTransitionFailed:        d.NotifyTransitionFailed,
 		isCodeShippedToMain:           d.IsCodeShippedToMain,
+		epicPromptSuffix:              d.EpicPromptSuffix,
+		beginEpicPlanner:              d.BeginEpicPlanner,
+		afterEpicPlannerRan:           d.AfterEpicPlannerRan,
 
 		triageSem:            make(chan struct{}, d.Config.MaxConcurrentTriageOrDefault()),
 		triageCleanupTimeout: defaultTriageCleanupTimeout,
@@ -305,11 +320,14 @@ func (h *TriageHandlers) callTriageCompleteHook(itemID string) {
 // NOT routed through PipelineEngine — "refine the existing plan" is mode-independent
 // (research/architecture.md §3).
 func (h *TriageHandlers) triagePromptFor(item *backlogdto.BacklogItemData, artifactAbsPath string) string {
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return pipeline.BuildEpicPlannerPrompt(item) + h.epicPromptSuffix(item)
+	}
 	engine := h.pipelineEngine()
 	if engine == nil {
-		return pipeline.BuildHeadlessTriagePrompt(item, artifactAbsPath)
+		return pipeline.BuildHeadlessTriagePrompt(item, artifactAbsPath) + h.epicPromptSuffix(item)
 	}
-	return engine.TriagePromptFor(item, artifactAbsPath)
+	return engine.TriagePromptFor(item, artifactAbsPath) + h.epicPromptSuffix(item)
 }
 
 // reviewPromptFor returns the PipelineEngine's ReviewPromptFor when one is wired, or the

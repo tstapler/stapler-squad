@@ -33,6 +33,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/headless"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -328,13 +329,25 @@ func (h *TriageHandlers) TriggerTriage(
 	// triaged. Skipped for feedback refines (the item already passed triage) and for
 	// siblings of an earlier split. Runs under the in-flight guard so two concurrent
 	// triggers cannot both split.
-	if req.Msg.Feedback == "" {
+	if req.Msg.Feedback == "" && item.ItemType != epicplan.ItemTypeEpic {
 		if split, splitErr := h.maybeSplitOversized(ctx, item, existingSessions); splitErr != nil {
 			return nil, splitErr
 		} else if split {
 			return connect.NewResponse(&sessionv1.TriggerTriageResponse{}), nil
 		}
 	}
+
+	// An epic's triage is its planner: invalidate the current plan before it can change.
+	triageSessionUUID := domain.HeadlessTriageUUIDPrefix + uuid.New().String()
+	planner, plannerErr := h.beginPlannerRun(ctx, item, triageSessionUUID)
+	if plannerErr != nil {
+		return nil, plannerErr
+	}
+	defer func() {
+		if !triageStarted {
+			planner.release()
+		}
+	}()
 
 	// 3b. If re-triggering on a "ready" item, move it back to "idea".
 	// Use a precondition so a concurrent work-session spawn (ready→in_progress) that
@@ -403,7 +416,6 @@ func (h *TriageHandlers) TriggerTriage(
 	// 8. Create ItemSession synchronously before goroutine (prevents TOCTOU on orphan guard).
 	// Snapshot the resolved PipelineMode slug + content hash — see the comment on the
 	// equivalent SpawnSessionFromItem call site above for the nil-guard rationale.
-	triageSessionUUID := domain.HeadlessTriageUUIDPrefix + uuid.New().String()
 	var triagePipelineModeSnapshotHash string
 	pipelineEngine := h.pipelineEngine()
 	if pipelineEngine != nil {
@@ -455,6 +467,8 @@ func (h *TriageHandlers) TriggerTriage(
 		// every other defer in this goroutine (semaphore release, cancel) has
 		// run, on every exit path. See SetTriageCompleteHook's doc comment.
 		defer h.callTriageCompleteHook(itemID)
+		// Covers the plan validation below, so a recovery sweep cannot start a second run meanwhile.
+		defer planner.release()
 
 		// Clears the triageInFlight entry set at 3a-i above no matter how this
 		// goroutine exits, so the item is never left permanently un-retriggerable.
@@ -585,7 +599,7 @@ func (h *TriageHandlers) TriggerTriage(
 			// earlier), not a permission-mode gap. Do not add bypassPermissions here
 			// without a fresh empirical repro, per ADR-001's own "don't trust
 			// unverified CLI-behavior assumptions" precedent.
-			triageCallOptions(h.cfg, item.PipelineMode, triageWorkDir, triageResolvedModel, func(id string) { triageConversationID = id }),
+			planner.apply(triageCallOptions(h.cfg, item.PipelineMode, triageWorkDir, triageResolvedModel, func(id string) { triageConversationID = id })),
 			func(usd float64, priced bool) {
 				triageCostUSD = usd
 				triageCostPriced = priced
@@ -813,7 +827,7 @@ func (h *TriageHandlers) TriggerTriage(
 				}
 			}
 			update.PlanArtifactsPath = &pap
-			if item.AutoApprovePlan && !staleSnapshot {
+			if item.AutoApprovePlan && !staleSnapshot && item.ItemType != epicplan.ItemTypeEpic { // an epic plan is approved by its owner
 				approved := true
 				approvedAt := time.Now()
 				update.PlanApproved = &approved
@@ -876,12 +890,17 @@ func (h *TriageHandlers) TriggerTriage(
 			h.notifyTriagePersistFailure(persistCtx, itemID, item.Title, persistFailures, statusAdvanced)
 		}
 
+		// An epic's triage is its planner: validate the decomposition it just created.
+		if item.ItemType == epicplan.ItemTypeEpic {
+			h.afterEpicPlannerRan(persistCtx, itemID, item.PlanVersion)
+		}
+
 		// Opt-in: skip the manual "Spawn Session" click when the item is configured to
 		// auto-spawn. Autonomous: true bypasses the planning-approval gate the same way
 		// AutoReopenForPRFix's spawn already does — a human never gets to review the plan
 		// first, which is the whole point of this toggle (default false; existing manual
 		// flow is unchanged unless explicitly opted in).
-		if statusAdvanced && item.AutoSpawnSession {
+		if statusAdvanced && item.AutoSpawnSession && item.ParentID == "" { // an epic child is dispatched by the dequeue sweep, which applies the epic holds
 			if _, spawnErr := h.spawnSessionFromItem(persistCtx, connect.NewRequest(&sessionv1.SpawnSessionFromItemRequest{
 				ItemId:     itemID,
 				Autonomous: true,

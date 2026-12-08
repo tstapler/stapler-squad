@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/tstapler/stapler-squad/config"
 	"github.com/tstapler/stapler-squad/log"
 	"github.com/tstapler/stapler-squad/pkg/events"
 	"github.com/tstapler/stapler-squad/server/mcp/mcpkit"
 	"github.com/tstapler/stapler-squad/server/services/approvals"
+	"github.com/tstapler/stapler-squad/server/services/backlogsvc"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/launch"
 )
@@ -24,13 +26,32 @@ type liveInstanceFinder interface {
 // identity (ADR-007 rule 0). Verification reads the process-wide McpProofs at
 // request time, so a request before wiring (or with proofs unavailable) is
 // simply unverified.
-func newMCPIdentityMiddleware(next http.Handler, sessions liveInstanceFinder) http.Handler {
+func newMCPIdentityMiddleware(next http.Handler, sessions liveInstanceFinder, headlessRuns ...func(sessionUUID string) bool) http.Handler {
 	verify := func(sessionUUID, proof string) bool {
 		p := approvals.DefaultMcpProofs()
 		return p != nil && p.Verify(sessionUUID, proof)
 	}
-	exists := func(sessionUUID string) bool { return sessions.FindLiveInstance(sessionUUID) != nil }
+	exists := func(sessionUUID string) bool {
+		return sessions.FindLiveInstance(sessionUUID) != nil ||
+			slices.ContainsFunc(headlessRuns, func(live func(string) bool) bool { return live(sessionUUID) })
+	}
 	return mcpkit.NewIdentityMiddleware(next, verify, exists)
+}
+
+// wireEpicPlannerIdentity gives each headless epic planner run its own verified MCP session and
+// returns the liveness check the identity middleware needs for it (a run has no instance).
+func wireEpicPlannerIdentity(svc *backlogsvc.BacklogService, mcpURL func() string) (live func(string) bool) {
+	if svc == nil {
+		return func(string) bool { return false }
+	}
+	svc.SetPlannerCredentials(func(sessionUUID string) (string, func()) {
+		proofs := approvals.DefaultMcpProofs()
+		if proofs == nil {
+			return "", func() {}
+		}
+		return launch.SessionMCPConfig(sessionUUID, mcpURL()), func() { proofs.RemoveFiles(sessionUUID) }
+	})
+	return svc.IsLivePlannerSession
 }
 
 // wireMCPProofs installs the per-session MCP credential (ADR-007 rule 0): a
