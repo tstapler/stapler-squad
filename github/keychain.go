@@ -34,18 +34,35 @@ var keychainMu sync.Mutex
 func keyringGet(service, key string) (string, error) {
 	keychainMu.Lock()
 	defer keychainMu.Unlock()
-	return keyring.Get(service, key)
+	v, err := keyring.Get(service, key)
+	if err == nil {
+		return v, nil
+	}
+	if fv, ferr := fileStoreGet(service, key); ferr == nil {
+		return fv, nil
+	}
+	return v, err
 }
 
 func keyringSet(service, key, value string) error {
 	keychainMu.Lock()
 	defer keychainMu.Unlock()
-	return keyring.Set(service, key, value)
+	err := keyring.Set(service, key, value)
+	if err == nil {
+		fileStoreDelete(service, key)
+		return nil
+	}
+	// No usable OS keyring (e.g. headless Linux without Secret Service).
+	if ferr := fileStoreSet(service, key, value); ferr != nil {
+		return err
+	}
+	return nil
 }
 
 func keyringDelete(service, key string) error {
 	keychainMu.Lock()
 	defer keychainMu.Unlock()
+	fileStoreDelete(service, key)
 	return keyring.Delete(service, key)
 }
 
