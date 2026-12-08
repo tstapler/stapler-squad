@@ -8,6 +8,7 @@ import { findLeaf, initialPaneState } from "@/lib/pane/paneUtils";
 import { windowReducer } from "./windowReducer";
 import { loadWindowLayout, saveWindowLayout, isValidV2Layout } from "./windowPersistence";
 import { generateWindowId, initialWindowsState } from "./windowUtils";
+import { nextWorkspaceName } from "./workspaceName";
 import type { NamedWindow, WindowId } from "./windowTypes";
 
 interface SessionLike {
@@ -249,7 +250,7 @@ export function useWindowManager(sessions: SessionLike[] | null) {
   const createWindow = useCallback(
     (name?: string): WindowId => {
       const id = generateWindowId();
-      const resolvedName = name ?? `Window ${state.windows.length + 1}`;
+      const resolvedName = name ?? nextWorkspaceName(state.windows.map((w) => w.name));
       dispatch({ type: "CREATE_WINDOW", id, name: resolvedName });
       return id;
     },
@@ -260,7 +261,7 @@ export function useWindowManager(sessions: SessionLike[] | null) {
     (id: WindowId): WindowId => {
       const replacement = {
         id: generateWindowId(),
-        name: `Window ${state.windows.length + 1}`,
+        name: nextWorkspaceName(state.windows.map((w) => w.name)),
       };
       const nextViewId = resolveReplacementViewId(state.windows, id, replacement.id);
       dispatch({ type: "CLOSE_WINDOW", id, replacement });

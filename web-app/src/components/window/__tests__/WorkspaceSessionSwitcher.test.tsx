@@ -43,9 +43,51 @@ describe("WorkspaceSessionSwitcher", () => {
     expect(screen.getByText(/No sessions match/)).toBeInTheDocument();
   });
 
-  it("Enter picks the first match", () => {
+  it("Enter picks the highlighted option (first by default)", () => {
     const { onPick } = setup();
     fireEvent.keyDown(screen.getByLabelText("Search sessions in this workspace"), { key: "Enter" });
     expect(onPick).toHaveBeenCalledWith("p1");
+  });
+
+  it("ArrowDown/ArrowUp/Home/End move aria-activedescendant and Enter opens it", () => {
+    const { onPick } = setup();
+    const input = screen.getByLabelText("Search sessions in this workspace");
+    const options = screen.getAllByTestId("workspace-session-option");
+    expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
+
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input).toHaveAttribute("aria-activedescendant", options[1].id);
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+
+    fireEvent.keyDown(input, { key: "ArrowDown" }); // wraps
+    expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
+    fireEvent.keyDown(input, { key: "ArrowUp" }); // wraps back
+    expect(input).toHaveAttribute("aria-activedescendant", options[1].id);
+    fireEvent.keyDown(input, { key: "Home" });
+    expect(input).toHaveAttribute("aria-activedescendant", options[0].id);
+    fireEvent.keyDown(input, { key: "End" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onPick).toHaveBeenCalledWith("p2");
+  });
+
+  it("announces the keyboard behavior via aria-describedby", () => {
+    setup();
+    const input = screen.getByLabelText("Search sessions in this workspace");
+    const hint = document.getElementById(input.getAttribute("aria-describedby") ?? "");
+    expect(hint?.textContent).toMatch(/Enter to open the highlighted session/);
+  });
+
+  it("traps Tab focus inside the dialog", () => {
+    setup();
+    const close = screen.getByRole("button", { name: "Close workspace sessions" });
+    const input = screen.getByLabelText("Search sessions in this workspace");
+    expect(document.activeElement).toBe(input);
+
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab" });
+    expect(document.activeElement).toBe(input); // last -> first
+
+    fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(close); // first -> last
   });
 });

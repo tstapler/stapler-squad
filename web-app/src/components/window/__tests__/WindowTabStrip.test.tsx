@@ -1,6 +1,6 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
-import { WindowTabStrip } from "../WindowTabStrip";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import { WindowTabStrip, type WindowTabStripHandle } from "../WindowTabStrip";
 import type { NamedWindow } from "@/lib/window/windowTypes";
 import { initialPaneState } from "@/lib/pane/paneReducer";
 
@@ -66,6 +66,35 @@ describe("WindowTabStrip", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sessions in this workspace" }));
     expect(onAutoLayout).toHaveBeenCalledTimes(1);
     expect(onOpenSessions).toHaveBeenCalledTimes(1);
+  });
+
+  it("labels the close button with the same display name as the tab", () => {
+    const windows = [makeWindow("win-1", "Window 1"), makeWindow("win-2", "Window 2")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
+    expect(screen.getByRole("button", { name: "Close Workspace 1" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Close Window/ })).not.toBeInTheDocument();
+  });
+
+  it("keeps tab labels unique when a renamed workspace collides with a legacy default", () => {
+    const windows = [makeWindow("win-1", "Workspace 2"), makeWindow("win-2", "Window 2")];
+    render(<WindowTabStrip windows={windows} currentWindowId="win-1" {...makeHandlers()} />);
+    expect(screen.getByRole("tab", { name: "Workspace 2" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Workspace 2 (2)" })).toBeInTheDocument();
+  });
+
+  it("does not rename a legacy 'Window 1' when Enter is pressed without typing", () => {
+    const handlers = makeHandlers();
+    render(<WindowTabStrip windows={[makeWindow("win-1", "Window 1")]} currentWindowId="win-1" {...handlers} />);
+    fireEvent.doubleClick(screen.getByRole("tab", { name: "Workspace 1" }));
+    fireEvent.keyDown(screen.getByDisplayValue("Workspace 1"), { key: "Enter" });
+    expect(handlers.onRename).not.toHaveBeenCalled();
+  });
+
+  it("the imperative beginEdit (',' shortcut) seeds the same display name from a raw stored name", () => {
+    const ref = React.createRef<WindowTabStripHandle>();
+    render(<WindowTabStrip ref={ref} windows={[makeWindow("win-1", "Window 1")]} currentWindowId="win-1" {...makeHandlers()} />);
+    act(() => ref.current?.beginEdit("win-1", "Window 1"));
+    expect(screen.getByDisplayValue("Workspace 1")).toBeInTheDocument();
   });
 
   it("does not render a close button when only one window exists", () => {

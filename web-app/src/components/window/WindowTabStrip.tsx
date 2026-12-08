@@ -2,7 +2,7 @@
 
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
-import { workspaceDisplayName } from "@/lib/window/workspaceName";
+import { workspaceDisplayName, uniqueWorkspaceLabels } from "@/lib/window/workspaceName";
 import { WindowPreviewCard, type SessionTitleLookup } from "./WindowLayoutPreview";
 import * as overviewStyles from "@/styles/window/windowOverview.css";
 import { GESTURE_MOVEMENT_THRESHOLD_PX } from "@/lib/window/windowGestureConstants";
@@ -120,6 +120,8 @@ function useLongPress(onLongPress: (id: WindowId, name: string) => void) {
 
 interface WindowTabProps {
   window: NamedWindow;
+  /** Unique display label (see uniqueWorkspaceLabels). */
+  label: string;
   isActive: boolean;
   isEditing: boolean;
   draftName: string;
@@ -223,6 +225,7 @@ function clickTrigger(e: React.MouseEvent): WindowSwitchTrigger {
 
 interface WindowTabButtonProps {
   window: NamedWindow;
+  label: string;
   isActive: boolean;
   showClose: boolean;
   onSwitch: (id: WindowId, trigger?: WindowSwitchTrigger) => void;
@@ -246,6 +249,7 @@ interface WindowTabButtonProps {
 // than a new tradeoff introduced here.
 function WindowTabButton({
   window: w,
+  label,
   isActive,
   showClose,
   onSwitch,
@@ -259,7 +263,7 @@ function WindowTabButton({
     // tab itself (not its child) should respond to these.
     if (e.target !== e.currentTarget) return;
     if (e.key === "F2") {
-      onBeginEdit(w.id, workspaceDisplayName(w.name));
+      onBeginEdit(w.id, w.name);
     } else if (e.key === "Delete") {
       onClose(w.id);
     } else if (e.key === "Enter" || e.key === " ") {
@@ -282,23 +286,23 @@ function WindowTabButton({
       aria-selected={isActive}
       // Only the selected tab's panel is guaranteed to be in the DOM (the keep-alive host adds the rest).
       aria-controls={isActive ? windowPanelDomId(w.id) : undefined}
-      aria-label={workspaceDisplayName(w.name)}
+      aria-label={label}
       tabIndex={isActive ? 0 : -1}
       data-testid={`window-tab-${w.id}`}
       className={windowTabButton({ active: isActive })}
-      title={workspaceDisplayName(w.name)}
+      title={label}
       onClick={handleClick}
-      onDoubleClick={() => onBeginEdit(w.id, workspaceDisplayName(w.name))}
+      onDoubleClick={() => onBeginEdit(w.id, w.name)}
       onKeyDown={handleKeyDown}
-      onTouchStart={(e) => longPress.onTouchStart(e, w.id, workspaceDisplayName(w.name))}
+      onTouchStart={(e) => longPress.onTouchStart(e, w.id, w.name)}
       onTouchMove={longPress.onTouchMove}
       onTouchEnd={longPress.onTouchEnd}
     >
-      {workspaceDisplayName(w.name)}
+      {label}
       {showClose && (
         <WindowTabCloseButton
           id={w.id}
-          name={w.name}
+          name={label}
           isActive={isActive}
           onClose={onClose}
         />
@@ -309,6 +313,7 @@ function WindowTabButton({
 
 function WindowTab({
   window: w,
+  label,
   isActive,
   isEditing,
   draftName,
@@ -338,6 +343,7 @@ function WindowTab({
     <div className={windowTabWrapper}>
       <WindowTabButton
         window={w}
+        label={label}
         isActive={isActive}
         showClose={showClose}
         onSwitch={onSwitch}
@@ -369,6 +375,7 @@ const WindowTabStripInner = forwardRef<
   },
   ref,
 ) {
+  const labels = uniqueWorkspaceLabels(windows.map((w) => w.name));
   const [editingId, setEditingId] = useState<WindowId | null>(null);
   const [draftName, setDraftName] = useState("");
   const [previewWindows, setPreviewWindows] = useState<NamedWindow[] | null>(null);
@@ -387,15 +394,20 @@ const WindowTabStripInner = forwardRef<
   };
   useEffect(() => clearHoverTimer, []);
 
+  // Callers pass the stored name; the editor shows (and compares against) the display name so
+  // pressing Enter without typing never rewrites a legacy "Window N" to "Workspace N".
+  const editSeedRef = useRef("");
   const beginEdit = useCallback((id: WindowId, name: string) => {
+    const seed = workspaceDisplayName(name);
+    editSeedRef.current = seed;
     setEditingId(id);
-    setDraftName(name);
+    setDraftName(seed);
   }, []);
 
   const commitRename = (id: WindowId) => {
     clearHoverTimer();
     const trimmed = draftName.trim();
-    if (trimmed.length > 0) {
+    if (trimmed.length > 0 && trimmed !== editSeedRef.current) {
       onRename(id, trimmed);
     }
     setEditingId(null);
@@ -497,6 +509,7 @@ const WindowTabStripInner = forwardRef<
             <WindowTab
               key={w.id}
               window={w}
+              label={labels[windows.indexOf(w)]}
               isActive={w.id === currentWindowId}
               isEditing={editingId === w.id}
               draftName={draftName}

@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { mobileDebug } from '@/lib/terminal/mobileDebug';
 
 interface ViewportContextValue {

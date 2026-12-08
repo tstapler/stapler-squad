@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { Session } from "@/gen/session/v1/types_pb";
 import type { LeafPane, PaneId } from "@/lib/pane/paneTypes";
 import { titleFirstLine } from "@/lib/pane/paneUtils";
@@ -41,11 +41,26 @@ function toEntries(leaves: LeafPane[], sessions: Session[]): Entry[] {
  */
 export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPick, onClose }: WorkspaceSessionSwitcherProps) {
   const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const baseId = useId();
   const sheetRef = useRef<HTMLDivElement>(null);
   const invokerRef = useRef<HTMLElement | null>(typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null));
   const entries = useMemo(() => toEntries(leaves, sessions), [leaves, sessions]);
   const q = query.trim().toLowerCase();
   const visible = q ? entries.filter((e) => `${e.title} ${e.meta}`.toLowerCase().includes(q)) : entries;
+
+  const active = Math.min(activeIndex, Math.max(visible.length - 1, 0));
+  const optionId = (i: number) => `${baseId}-opt-${i}`;
+
+  const onSearchKeyDown = (e: React.KeyboardEvent) => {
+    if (visible.length === 0) return;
+    const move = (to: number) => { e.preventDefault(); setActiveIndex(to); };
+    if (e.key === "ArrowDown") move((active + 1) % visible.length);
+    else if (e.key === "ArrowUp") move((active - 1 + visible.length) % visible.length);
+    else if (e.key === "Home") move(0);
+    else if (e.key === "End") move(visible.length - 1);
+    else if (e.key === "Enter") onPick(visible[active].paneId);
+  };
 
   useTrayDismissal({ isOpen: true, isSheet: true, modal: false, trayRef: sheetRef, close: onClose });
   useFocusTrap(sheetRef, true, invokerRef);
@@ -62,28 +77,35 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
             aria-label="Search sessions in this workspace"
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && visible.length > 0) onPick(visible[0].paneId);
-            }}
+            aria-controls={`${baseId}-list`}
+            aria-activedescendant={visible.length > 0 ? optionId(active) : undefined}
+            aria-describedby={`${baseId}-hint`}
+            onChange={(e) => { setQuery(e.target.value); setActiveIndex(0); }}
+            onKeyDown={onSearchKeyDown}
           />
           <button type="button" className={sheetClose} aria-label="Close workspace sessions" onClick={onClose}>
             {/* analytics-exempt */}
             ×
           </button>
         </div>
+        <div id={`${baseId}-hint`} className={sheetEmpty}>
+          Arrow keys to move, Enter to open the highlighted session, Esc to close
+        </div>
         {visible.length === 0 ? (
           <div className={sheetEmpty}>
             {entries.length === 0 ? "No sessions in this workspace yet" : `No sessions match “${query}”`}
           </div>
         ) : (
-          <ul className={sheetList} role="listbox" aria-label="Workspace sessions">
-            {visible.map((e) => (
+          <ul id={`${baseId}-list`} className={sheetList} role="listbox" aria-label="Workspace sessions">
+            {visible.map((e, i) => (
               <li key={e.paneId} role="presentation" className={sheetItem}>
-                <button
-                  type="button"
+                {/* A div, not a button: options are driven by aria-activedescendant from the search input,
+                    and a focusable-selector match would break the focus trap's first/last detection. */}
+                <div
                   role="option"
-                  aria-selected={e.paneId === focusedPaneId}
+                  id={optionId(i)}
+                  aria-selected={i === active}
+                  data-current-pane={e.paneId === focusedPaneId ? "true" : undefined}
                   className={sheetRow}
                   data-testid="workspace-session-option"
                   onClick={() => onPick(e.paneId)}
@@ -91,7 +113,7 @@ export function WorkspaceSessionSwitcher({ leaves, focusedPaneId, sessions, onPi
                   {/* analytics-exempt */}
                   <span className={sheetRowTitle}>{e.title}</span>
                   {e.meta && <span className={sheetRowMeta}>{e.meta}</span>}
-                </button>
+                </div>
               </li>
             ))}
           </ul>

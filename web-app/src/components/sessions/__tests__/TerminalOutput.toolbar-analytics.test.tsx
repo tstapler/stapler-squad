@@ -317,6 +317,7 @@ describe("dev panel behavior", () => {
 
 describe("compact toolbar auto-collapse", () => {
   it("collapses the toolbar and hides the mobile keyboard row when isMobile+hasFinePointer with default (auto) override", () => {
+    localStorage.removeItem("stapler-squad-toolbar-expanded");
     mockUseViewport.mockReturnValue({
       isMobile: true,
       isFoldable: false,
@@ -326,6 +327,21 @@ describe("compact toolbar auto-collapse", () => {
     });
     renderTerminal();
     expect(screen.getByTestId("toolbar-toggle")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryAllByTestId("mobile-key")).toHaveLength(0);
+  });
+
+  it("keeps a persisted expanded-toolbar choice when compact mode is detected", () => {
+    // beforeEach stores stapler-squad-toolbar-expanded=true: an explicit user choice.
+    mockUseViewport.mockReturnValue({
+      isMobile: true,
+      isFoldable: false,
+      isInnerScreen: false,
+      hasFinePointer: true,
+      isVirtualKeyboardOpen: false,
+    });
+    renderTerminal();
+    expect(screen.getByTestId("toolbar-toggle")).toHaveAttribute("aria-expanded", "true");
+    // The keyboard row has no stored choice, so it still hides.
     expect(screen.queryAllByTestId("mobile-key")).toHaveLength(0);
   });
 
@@ -343,6 +359,7 @@ describe("compact toolbar auto-collapse", () => {
   });
 
   it("respects an explicit prior keyboard-visibility choice instead of forcing it hidden", () => {
+    localStorage.removeItem("stapler-squad-toolbar-expanded");
     localStorage.setItem("stapler-squad-mobile-keyboard-visible-session-abc", "true");
     mockUseViewport.mockReturnValue({
       isMobile: true,
@@ -352,13 +369,14 @@ describe("compact toolbar auto-collapse", () => {
       isVirtualKeyboardOpen: false,
     });
     renderTerminal();
-    // Toolbar still collapses (no such override guard exists for it)...
+    // Toolbar still collapses (it has no stored choice here)...
     expect(screen.getByTestId("toolbar-toggle")).toHaveAttribute("aria-expanded", "false");
     // ...but the user's explicit choice to keep the keyboard row visible is respected.
     expect(screen.queryAllByTestId("mobile-key").length).toBeGreaterThan(0);
   });
 
   it("forces compact mode with inputModeOverride:desktop even without a fine pointer", () => {
+    localStorage.removeItem("stapler-squad-toolbar-expanded");
     localStorage.setItem("stapler-squad:input-mode-override", "desktop");
     mockUseViewport.mockReturnValue({
       isMobile: false,

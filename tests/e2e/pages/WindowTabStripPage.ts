@@ -113,6 +113,9 @@ export class WindowTabStripPage {
    */
   async splitFirstPaneVertically(): Promise<void> {
     const before = await this.paneLeaves.count();
+    // A pointer left over the tab strip opens the hover preview, which covers the first pane's header.
+    await this.page.mouse.move(700, 400);
+    await expect(this.page.getByTestId('window-hover-preview')).toBeHidden();
     await this.page.getByTestId('pane-split-vertical-btn').first().click();
     await expect(this.paneLeaves).toHaveCount(before + 1);
   }

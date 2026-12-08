@@ -41,6 +41,13 @@ beforeEach(() => {
 });
 
 describe("useWindowManager", () => {
+  it("createWindow_should_skipDefaultNamesThatCollideWithAnExistingDisplayName", () => {
+    seedLayout(1, [makeWindow("win-1", "Window 1", null), makeWindow("win-2", "Workspace 3", null)]);
+    const { result } = renderHook(() => useWindowManager([{ id: "s1" }]));
+    act(() => { result.current.createWindow(); });
+    expect(result.current.windows.map((w) => w.name)).toEqual(["Window 1", "Workspace 3", "Workspace 4"]);
+  });
+
   it("useWindowManager_should_restoreWindowsFromLoadWindowLayoutExactlyOnce_When_sessionsBecomeAvailable", () => {
     const w1 = makeWindow("win-1", "Window 1", null);
     const w2 = makeWindow("win-2", "Window 2", null);

@@ -365,13 +365,15 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   useEffect(() => {
     if (!compactToolbar || appliedCompactDefaultsRef.current) return;
     appliedCompactDefaultsRef.current = true;
-    setToolbarExpanded(false);
     try {
+      if (localStorage.getItem('stapler-squad-toolbar-expanded') === null) {
+        setToolbarExpanded(false);
+      }
       if (localStorage.getItem(keyboardStorageKey) === null) {
         setIsKeyboardVisible(false);
       }
     } catch {
-      // localStorage unavailable — leave the on-screen keyboard row visible
+      // localStorage unavailable — leave toolbar and the on-screen keyboard row as they are
     }
   }, [compactToolbar, keyboardStorageKey]);
 
