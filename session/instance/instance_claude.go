@@ -25,9 +25,8 @@ import (
 func (i *Instance) recoverFromStaleResume() {
 	// An archived session is deliberately retired; a stale --resume on its way
 	// out is not a reason to spawn a brand-new (un-resumed) conversation
-	// (ADR-001, superseded-rework-session-retirement). KillTmuxPaneOnly closes
-	// the pane without stopping the controller, so the archive's own kill is
-	// what delivers the PTY EOF that gets here.
+	// (ADR-001, superseded-rework-session-retirement); its program may exit on
+	// its own while the archive is in progress.
 	if i.IsArchived() || i.IsDeleted() {
 		log.Info("stale --resume uuid on an archived or deleted session; not restarting", "session", i.Title)
 		return
