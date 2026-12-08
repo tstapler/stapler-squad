@@ -696,7 +696,12 @@ func (s *BacklogService) TriggerTriage(
 			}
 			log.Error("[TriggerTriage] headless triage failed",
 				"item", itemID, "elapsed", callElapsed.Round(time.Second), "errType", errType, "capture", capturePath, "error", callErr)
-			s.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			if errType == "pool_saturated" && s.triageGuard.RecordPoolSaturated(itemID, s.cfg.BacklogCircuitBreakerSettings()) {
+				_ = s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped)
+				s.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage kept failing with pool saturation")
+			} else {
+				s.endItemSessionForCallError(cleanupCtx, isID, errType, callErr)
+			}
 			if capturePath != "" {
 				_ = s.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
@@ -718,7 +723,12 @@ func (s *BacklogService) TriggerTriage(
 			// though captureHeadlessFailure just wrote the full raw output to
 			// capturePath — the diagnostic exists but the UI has no reason string to
 			// key off, so it never links to it.
-			_ = s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error")
+			if s.triageGuard.RecordParseError(itemID, s.cfg.BacklogCircuitBreakerSettings()) {
+				_ = s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), endReasonTriageCircuitTripped)
+				s.tripTriageCircuit(cleanupCtx, itemID, item.Title, domain.BacklogStatus(item.Status), "triage output could not be parsed")
+			} else {
+				_ = s.storage.UpdateItemSessionEndedWithReason(cleanupCtx, isID, time.Now(), "parse_error")
+			}
 			if capturePath != "" {
 				_ = s.storage.UpdateItemSessionFailureCapture(cleanupCtx, isID, capturePath)
 			}
@@ -905,6 +915,7 @@ func (s *BacklogService) TriggerTriage(
 		// time Ready is observable to any caller, this item is already re-triggerable.
 		_ = s.storage.UpdateItemSessionEnded(persistCtx, isID, time.Now()) //nolint:silenttransition ended-at bookkeeping only; no item status depends on it
 		s.triageInFlight.Delete(itemID)
+		s.triageGuard.OnTriageSuccess(itemID)
 
 		precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusIdea)}
 		statusAdvanced := true

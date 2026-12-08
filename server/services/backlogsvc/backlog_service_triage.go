@@ -2576,6 +2576,11 @@ func (s *BacklogService) respawnTriage(ctx context.Context, itemID string, apply
 		return nil
 	}
 
+	if applyGate && s.triageGuard.IsHeld(itemID) {
+		log.Debug("[AutoRespawnTriage] skipping item: triage circuit hold active", "item", itemID)
+		return nil
+	}
+
 	if applyGate {
 		sessions, listErr := s.storage.ListItemSessions(ctx, itemID)
 		if listErr != nil {

@@ -150,6 +150,9 @@ type BacklogService struct {
 	// (backlog_service_dequeue_backoff.go).
 	spawnGuard dequeueSpawnGuard
 
+	// triageGuard is the in-memory triage failure breaker (backlog_service_triage_backoff.go).
+	triageGuard triageFailureGuard
+
 	// claimWiring holds the cross_host_claim_dedup checker and dispute resolver
 	// (backlog_service_claim.go). It is atomic because SetClaimChecker runs at
 	// startup while RPCs and the dequeue sweep already read it. nil means

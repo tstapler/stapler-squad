@@ -1363,6 +1363,12 @@ func (l *BacklogLifecycleListener) respawnReviewGatesWithoutGate(ctx context.Con
 		if l.heldByTransitionDenial(ctx, &itemData, "ReconcileStuckReviewGates") {
 			continue
 		}
+		if blocked, blockErr := l.storage.RemediationBlocked(ctx, itemData.ID, domain.StuckReasonAbandonedReview); blockErr != nil {
+			log.Warn("[BacklogLifecycle] ReconcileStuckReviewGates: remediation lookup failed, proceeding", "item", item.ID, "error", blockErr)
+		} else if blocked {
+			log.Debug("[BacklogLifecycle] ReconcileStuckReviewGates: abandoned_review backoff active, skipping", "item", item.ID)
+			continue
+		}
 		log.Info("[BacklogLifecycle] ReconcileStuckReviewGates: re-spawning review gate", "item", item.ID)
 		isCopy := *workSession
 		go func(itemCopy *backlogdto.BacklogItemData, isCopy backlogdto.ItemSessionSummary) {
