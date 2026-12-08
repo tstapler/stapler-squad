@@ -97,10 +97,10 @@ func refuseAgentSession(ctx context.Context, h http.Header, peerAddr, action str
 // The caller calls unlock once the status is written.
 func (s *BacklogService) checkAgentEpicMove(ctx context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus) (unlock func(), err error) {
 	switch {
+	case to == domain.BacklogStatusArchived && (item.ItemType == epicplan.ItemTypeEpic || item.ParentID != ""):
+		return nil, errors.New("an agent cannot archive an epic or an epic child; the owner can in the web UI")
 	case item.ItemType == epicplan.ItemTypeEpic:
 		return nil, errors.New("an agent cannot move an epic; the owner can in the web UI")
-	case to == domain.BacklogStatusArchived && item.ParentID != "":
-		return nil, errors.New("an agent cannot archive an epic child; the owner can in the web UI")
 	case to == domain.BacklogStatusInProgress:
 		return s.LockEpicChildStart(ctx, item)
 	}
