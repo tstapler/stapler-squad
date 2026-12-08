@@ -171,6 +171,44 @@ func (BacklogItem) Fields() []ent.Field {
 		field.Int("integration_fix_count").
 			Default(0).
 			Comment("epic-integration-child: how many fix children the epic's integration failures have spawned; capped by rework_cap_override."),
+		field.String("item_type").
+			Default("").
+			Comment("epic-decomposition: \"\" = plain task, \"epic\" = parent that a planner session decomposes into child items (session/epicplan)."),
+		field.String("item_subtype").
+			Default("").
+			Comment("epic-decomposition: on an epic child, one of contract, tracer_bullet, slice, integration (session/epicplan). Contract and tracer-bullet children dispatch first."),
+		field.UUID("parent_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("epic-decomposition: on a child, the ID of its epic. Plain UUID (not an ent edge) like integration_child_id; indexed for the per-epic dispatch queries."),
+		field.UUID("discovered_from_item_id", uuid.UUID{}).
+			Optional().
+			Nillable().
+			Comment("epic-decomposition: set on a child created by another child's session to record new work it discovered; triggers an epic re-plan."),
+		field.Strings("file_boundaries").
+			Optional().
+			Comment("epic-decomposition: repo-relative files or directories this child may touch; advisory input to the dispatcher's file-overlap check."),
+		field.Int("plan_version").
+			Default(1).
+			Comment("epic-decomposition: on an epic, starts at 1 and increments on every re-plan."),
+		field.Int("plan_validated_version").
+			Default(0).
+			Comment("epic-decomposition: on an epic, the plan_version that passed validation after a successful planner run; 0 = none. Child dispatch and epic completion require it to equal plan_version."),
+		field.String("plan_log").
+			Optional().
+			Comment("epic-decomposition: on an epic, append-only JSON array of {version, reason, changed_children, timestamp}, capped at 50 entries (epicplan.AppendLog)."),
+		field.Bool("needs_split").
+			Default(false).
+			Comment("epic-decomposition: on a child, true once it failed review rework_count >= threshold without reaching done; the epic re-plans around it."),
+		field.Int("epic_concurrency_cap").
+			Default(0).
+			Comment("epic-decomposition: on an epic, max children in progress at once; 0 = default (epicplan.DefaultConcurrencyCap)."),
+		field.Int64("epic_budget_tokens").
+			Default(0).
+			Comment("epic-decomposition: on an epic, token budget across its children; 0 = unlimited. Exceeding it escalates to the owner."),
+		field.Int64("token_budget_used").
+			Default(0).
+			Comment("epic-decomposition: on an epic, tokens its children's sessions have consumed so far, summed on each child session completion."),
 		field.String("public_id").
 			Optional().
 			Unique().
@@ -277,5 +315,6 @@ func (BacklogItem) Indexes() []ent.Index {
 		index.Fields("external_url"),
 		index.Fields("status"),
 		index.Fields("status", "chain_fired"),
+		index.Fields("parent_id", "status"),
 	}
 }
