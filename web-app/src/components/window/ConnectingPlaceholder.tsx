@@ -19,7 +19,7 @@ interface ConnectingPlaceholderProps {
 /**
  * Per-window overlay shown while a window mounted cold has terminals connecting. Not a live region
  * (silent by design, ux.md S2); only `announce()` speaks, through `useConnectingAnnouncements`.
- * Renders nothing once every terminal is connected.
+ * Renders nothing once no terminal is connecting or failed.
  */
 export function ConnectingPlaceholder({ sessions, active }: ConnectingPlaceholderProps) {
   const statuses = useTerminalConnectionStatuses(sessions.map((s) => s.id));
@@ -31,7 +31,7 @@ export function ConnectingPlaceholder({ sessions, active }: ConnectingPlaceholde
   );
   useConnectingAnnouncements(active, items);
 
-  const pending = items.filter((i) => i.status !== "connected");
+  const pending = items.filter((i) => i.status === "connecting" || i.status === "failed");
   if (pending.length === 0) return null;
   return (
     <div className={placeholderRoot} data-testid="connecting-placeholder">
