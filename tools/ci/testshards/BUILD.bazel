@@ -21,6 +21,7 @@ go_test(
     name = "testshards_test",
     srcs = [
         "affected_base_test.go",
+        "budget_marker_test.go",
         "checkout_test.go",
         "pr_shards_test.go",
         "testshards_test.go",

@@ -21,7 +21,7 @@ import { getCellDimensions } from "@/lib/terminal/cellDimensions";
 import type { SendResult } from "@/lib/terminal/mobileInput/types";
 import { useMobileInputChrome } from "./useMobileInputChrome";
 import * as poolStyles from "@/lib/terminal/TerminalPool.css";
-import { clearTerminalConnectionStatus, setTerminalConnectionStatus, setTerminalHardFailed } from "@/lib/terminal/terminalConnectionStatus";
+import { clearTerminalConnectionStatus, setTerminalConnectionStatus, setTerminalHardFailed, type TerminalConnectionStatus } from "@/lib/terminal/terminalConnectionStatus";
 import { InputDropBadge } from "./InputDropBadge";
 import { ConnectionCountIndicator } from "./ConnectionCountIndicator";
 import { useDropEpisodeCoalescer } from "./useDropEpisodeCoalescer";
@@ -178,6 +178,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   // prior mount) skips the loading overlay entirely; only a genuinely cold
   // entry starts in the loading state. See PoolEntry.warmRef's doc comment.
   const [isLoadingInitialContent, setIsLoadingInitialContent] = useState(() => !warmRef.current);
+  // Stream dropped before first output: the placeholder must not spin while it reconnects.
+  const [droppedBeforeFirstOutput, setDroppedBeforeFirstOutput] = useState(false);
   const previousConnectionStateRef = useRef(false);
   const lastResizeRef = useRef<{ cols: number; rows: number } | null>(null);
   const refreshCountRef = useRef(0);
@@ -896,7 +898,11 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
   }, [bumpConnectionEpoch, handleHookReconnect]);
   const [isRetryingSession, setIsRetryingSession] = useState(false);
   // Feeds the keep-alive "Connecting <title>..." placeholder (components/window/ConnectingPlaceholder).
-  const connectionStatus = connectionAttempts >= 5 ? "failed" : isLoadingInitialContent ? "connecting" : "connected";
+  const connectionStatus: TerminalConnectionStatus = connectionAttempts >= 5
+    ? "failed"
+    : isLoadingInitialContent
+      ? (droppedBeforeFirstOutput ? "unknown" : "connecting")
+      : "connected";
   useEffect(() => {
     if (shellId || isExternal) return;
     setTerminalConnectionStatus(effectiveSessionId, connectionStatus, reconnectViaHook);
@@ -1280,6 +1286,7 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       console.log("[TerminalOutput] Connection established");
       setShowReconnectButton(false);
       setConnectionAttempts(0);
+      setDroppedBeforeFirstOutput(false);
 
       // On reconnect (not first connect), append a separator so the user can see where
       // the reconnection happened. showReconnectBanner being true means we disconnected.
@@ -1317,6 +1324,8 @@ export function TerminalOutput({ sessionId, baseUrl, isExternal = false, tmuxSes
       // New session: don't drop the spinner before first content arrives.
       if (isInitialScrollbackDoneRef.current) {
         setIsLoadingInitialContent(false);
+      } else {
+        setDroppedBeforeFirstOutput(true);
       }
     }
 

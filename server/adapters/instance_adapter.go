@@ -275,6 +275,8 @@ func applyWorktreeAndDiff(protoSession *sessionv1.Session, inst *instance.Instan
 			WorktreePath:  wt.GetWorktreePath(),
 			BranchName:    wt.GetBranchName(),
 			BaseCommitSha: wt.GetBaseCommitSHA(),
+
+			GitStatusUnavailable: wt.GitStatusUnavailable(),
 		}
 	}
 

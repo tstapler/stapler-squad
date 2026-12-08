@@ -60,7 +60,7 @@ func NewFlowServiceFromStorage(storage *session.Storage, opts ...flow.Aggregator
 		return &BacklogFlowService{}
 	}
 	reader := flowstore.New(storage.GetEntClient(), workflowengine.NewDefaultWorkflowEngine())
-	src := flow.Sources{Events: reader, Verdicts: reader, Stuck: reader, Items: reader, Markers: reader}
+	src := flow.Sources{Events: reader, Verdicts: reader, Stuck: reader, Items: reader, Markers: reader, Exits: reader}
 	// Prepended so a caller-supplied WithCaptureSince still wins.
 	opts = append([]flow.AggregatorOption{flow.WithCaptureSince(reader.CaptureSince)}, opts...)
 	return &BacklogFlowService{agg: flow.NewAggregator(src, flow.SystemClock{}, opts...)}

@@ -173,6 +173,28 @@ func (s *SessionService) ArchiveSessionByUUID(ctx context.Context, sessionUUID s
 	return nil
 }
 
+// recordUserStop ends the session's backlog ItemSession as killed: StopByUser's
+// kill is silent, so no lifecycle event records it.
+func (s *SessionService) recordUserStop(sessionUUID string) {
+	if s.concStorage == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), userStopRecordTimeout)
+	defer cancel()
+	is, err := s.concStorage.GetItemSessionBySessionUUID(ctx, sessionUUID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return // not backlog-linked
+	}
+	if err == nil {
+		err = s.concStorage.UpdateItemSessionEndedWithReason(ctx, is.ID, time.Now(), domain.EndReasonKilled) //nolint:silenttransition the session is already stopped; the dead-session sweep ends a row left open
+	}
+	if err != nil {
+		log.Warn("failed to record the user stop on the item session", "session", sessionUUID, "err", err)
+	}
+}
+
+const userStopRecordTimeout = 5 * time.Second
+
 // stopGuardrailSession ends the backlog ItemSession with reason (so the
 // orchestrator's reconcilers see why it stopped and can respawn or flag the
 // item) and then kills the live session.
@@ -453,7 +475,7 @@ func (s *SessionService) IsRetryPending(sessionUUID string) bool {
 }
 
 // KillTmuxPaneOnly satisfies the BacklogService.SessionStopper interface.
-// It closes the tmux pane only (Instance.KillSession), leaving the worktree
+// It closes the tmux pane only (Instance.KillSessionAs), leaving the worktree
 // intact — unlike StopSessionByUUID (Instance.Kill/Destroy), which also runs
 // CleanupWorktree and would delete a worktree still in use by the next rework
 // round. Best-effort: errors are logged, not returned, since this runs as
@@ -470,7 +492,7 @@ func (s *SessionService) KillTmuxPaneOnly(ctx context.Context, sessionUUID strin
 	if inst == nil {
 		return nil // already gone
 	}
-	if err := inst.KillSession(); err != nil {
+	if err := inst.KillSessionAs(domain.ExitReasonPaneKilled); err != nil {
 		log.Warn("KillTmuxPaneOnly: kill failed", "uuid", sessionUUID, "err", err)
 		return err
 	}

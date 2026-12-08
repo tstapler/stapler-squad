@@ -337,6 +337,15 @@ const (
 	// structured caller/from/to/denied_reason (FormatTransitionDeniedContext);
 	// the same caller clears it on its next successful claim.
 	StuckReasonTransitionDenied StuckReason = "transition_denied"
+	// StuckReasonBlockedByEpicCap: an epic child is held because its epic already has
+	// epic_concurrency_cap children in progress. Cleared when the child is dispatched.
+	StuckReasonBlockedByEpicCap StuckReason = "blocked_by_epic_cap"
+	// StuckReasonBlockedByFileOverlap: an epic child is held because its file_boundaries overlap
+	// an in-flight sibling's. Cleared when the child is dispatched.
+	StuckReasonBlockedByFileOverlap StuckReason = "blocked_by_file_overlap"
+	// StuckReasonBlockedByEpicEscalation: an epic child is held because its epic has an open
+	// escalation GuidanceRequest; dispatch resumes once the owner answers.
+	StuckReasonBlockedByEpicEscalation StuckReason = "blocked_by_epic_escalation"
 )
 
 // AllStuckReasons lists every valid StuckReason constant.
@@ -368,6 +377,9 @@ var AllStuckReasons = []StuckReason{
 	StuckReasonVerdictUndelivered,
 	StuckReasonTransitionDenied,
 	StuckReasonOversizedScope,
+	StuckReasonBlockedByEpicCap,
+	StuckReasonBlockedByFileOverlap,
+	StuckReasonBlockedByEpicEscalation,
 }
 
 // IsValid reports whether r is a known stuck reason value.
@@ -381,7 +393,8 @@ func (r StuckReason) IsValid() bool {
 		StuckReasonMultipleReasons, StuckReasonBounceCapExhausted, StuckReasonSteerFailed,
 		StuckReasonGateTimeout, StuckReasonBlockedByClaim, StuckReasonWorktreeInconsistent, StuckReasonRepeatedNoopDispatch,
 		StuckReasonMergedPRUnverified, StuckReasonVerdictUndelivered, StuckReasonTransitionDenied,
-		StuckReasonOversizedScope:
+		StuckReasonOversizedScope,
+		StuckReasonBlockedByEpicCap, StuckReasonBlockedByFileOverlap, StuckReasonBlockedByEpicEscalation:
 		return true
 	}
 	return false

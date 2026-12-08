@@ -185,6 +185,11 @@ type BacklogItemSummaryResult struct {
 	Status    string    `json:"status"`
 	Priority  int       `json:"priority"`
 	CreatedAt time.Time `json:"created_at"`
+	// ItemType, ItemSubtype, ParentID and NeedsSplit describe an epic or an epic child.
+	ItemType    string `json:"item_type,omitempty"`
+	ItemSubtype string `json:"item_subtype,omitempty"`
+	ParentID    string `json:"parent_id,omitempty"`
+	NeedsSplit  bool   `json:"needs_split,omitempty"`
 }
 
 // ListBacklogItemsResult is returned by list_backlog_items.

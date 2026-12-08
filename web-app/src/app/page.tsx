@@ -25,6 +25,7 @@ import type { NamedWindow, WindowId } from "@/lib/window/windowTypes";
 import { WindowTabStrip, type WindowTabStripHandle } from "@/components/window/WindowTabStrip";
 import { WindowKeepAliveHost, type WindowRenderContext } from "@/components/pane/WindowKeepAliveHost";
 import { ConnectingPlaceholder } from "@/components/window/ConnectingPlaceholder";
+import { isAwaitingTerminal } from "@/lib/window/isAwaitingTerminal";
 import { getAllLeaves, getMountedLeaves } from "@/lib/pane/paneUtils";
 import { useViewport } from "@/components/providers/ViewportProvider";
 import { useWindowsController } from "@/lib/window/useWindowsController";
@@ -242,6 +243,10 @@ function HomeContent() {
     (sessionId: string) => paneSessionsRef.current.find((s) => s.id === sessionId)?.title,
     []
   );
+  const getSessionStatus = useCallback(
+    (sessionId: string) => paneSessionsRef.current.find((s) => s.id === sessionId)?.status,
+    []
+  );
   const { isMobile, isFoldable } = useViewport();
   const isNarrow = isMobile || isFoldable;
   const [workspaceSessionsOpen, setWorkspaceSessionsOpen] = useState(false);
@@ -270,11 +275,11 @@ function HomeContent() {
   const connectingSessionsFor = useCallback(
     ({ root, focusedPaneId }: NamedWindow["paneState"]) =>
       getMountedLeaves(root, focusedPaneId, isNarrow).flatMap((leaf) =>
-        leaf.viewKind === "session-detail" && leaf.sessionId
+        leaf.viewKind === "session-detail" && leaf.sessionId && isAwaitingTerminal(getSessionStatus(leaf.sessionId))
           ? [{ id: leaf.sessionId, title: getSessionTitle(leaf.sessionId) ?? leaf.sessionId.slice(0, 8) }]
           : [],
       ),
-    [getSessionTitle, isNarrow]
+    [getSessionTitle, getSessionStatus, isNarrow]
   );
   useShortcut("window.overview", {
     key: "o",
