@@ -626,6 +626,10 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	srv.mux.HandleFunc("POST /api/sessions/{id}/inspect-element", inspectElement.ServeHTTP)
 	log.Info("Registered element inspect handler at POST /api/sessions/{id}/inspect-element")
 
+	cdpRetry := devtools.NewCDPRetryHandler(deps.ReviewQueuePoller)
+	srv.mux.HandleFunc("POST /api/sessions/{id}/cdp-retry", cdpRetry.ServeHTTP)
+	log.Info("Registered CDP retry handler at POST /api/sessions/{id}/cdp-retry")
+
 	// Register general ConnectRPC handler (unary calls)
 	sessionOpts := append(
 		ConnectOptions(deps.ErrorRegistry),
