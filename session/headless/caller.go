@@ -51,6 +51,9 @@ type CallOptions struct {
 	// UUID once known, so a caller can persist it for later cost attribution. Not
 	// invoked when the call fails before producing a result.
 	OnConversationID func(conversationID string)
+	// MCPConfig, when set, is passed to --mcp-config (a file path or inline JSON) and becomes the
+	// call's only MCP configuration (--strict-mcp-config). Only applied when WorkDir is set.
+	MCPConfig string
 	// NoTools makes the call text-only: no built-in tools, no MCP servers, no skills (see
 	// ProcessRunner.WithNoTools). Requires WorkDir (the one-shot path); the caller should
 	// point WorkDir at an empty directory. Overrides AllowedTools/DisallowedTools.
@@ -767,6 +770,9 @@ func (p *Pool) CallWithOptions(ctx context.Context, key FeatureKey, systemPrompt
 		dirRunner := pr.WithWorkDir(opts.WorkDir)
 		if opts.AllowedTools != "" || opts.PermissionMode != "" || opts.DisallowedTools != "" {
 			dirRunner = dirRunner.WithToolAccess(opts.AllowedTools, opts.PermissionMode, opts.DisallowedTools)
+		}
+		if opts.MCPConfig != "" {
+			dirRunner = dirRunner.WithMCPConfig(opts.MCPConfig)
 		}
 		if opts.NoTools {
 			dirRunner = dirRunner.WithNoTools()

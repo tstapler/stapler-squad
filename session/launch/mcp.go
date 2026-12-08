@@ -165,6 +165,13 @@ func claudeMCPConfigArgs(in Input, mcpURL string) (launchcmd.Flag, launchcmd.Lit
 	return claudeMCPConfigArgsWithToken(in, mcpURL, dir, token)
 }
 
+// SessionMCPConfig returns the --mcp-config value connecting a headless claude run to mcpURL as
+// sessionUUID, with that session's credentials (as a 0600 file path when it carries any).
+func SessionMCPConfig(sessionUUID, mcpURL string) string {
+	_, value := claudeMCPConfigArgs(Input{SessionUUID: sessionUUID}, mcpURL)
+	return string(value)
+}
+
 // claudeMCPConfigArgsWithToken adds the session's MCP proof (when a provider is
 // wired) to the credentials; see claudeMCPConfigArgsWithCredentials.
 func claudeMCPConfigArgsWithToken(in Input, mcpURL, configDir, token string) (launchcmd.Flag, launchcmd.Literal) {

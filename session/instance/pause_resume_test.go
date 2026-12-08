@@ -185,6 +185,40 @@ func TestResume_should_AttachPTY_When_TmuxWasKilledOnPause(t *testing.T) {
 	require.NoError(t, inst.SendKeys("hello"), "write path must have a PTY after resume")
 }
 
+type exitCounter struct{ exits int }
+
+func (c *exitCounter) OnLifecycleEvent(event domain.LifecycleEvent, _ string) {
+	if event == domain.EventExited {
+		c.exits++
+	}
+}
+
+func TestResume_should_AnnounceTheNextExit_When_AnEarlierExitWasAnnounced(t *testing.T) {
+	t.Parallel()
+	for name, alive := range map[string]bool{"new process": false, "surviving pane": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inst := NewWithData(fields.Data{
+				Title:       "resume-exit",
+				Status:      domain.Paused,
+				Permissions: domain.GetManagedPermissions(),
+				Path:        t.TempDir(),
+			})
+			fakePM := newFakePauseResumeProcessManager(t)
+			fakePM.alive = alive
+			inst.processManager = fakePM
+			counter := &exitCounter{}
+			inst.RegisterLifecycleListener(counter)
+			inst.announceExit("pty-eof")
+
+			require.NoError(t, inst.Resume())
+			inst.announceExit("pty-eof")
+
+			assert.Equal(t, 2, counter.exits)
+		})
+	}
+}
+
 // TestResume_should_ReturnErrResumeNotPermitted_When_PermissionDenied mirrors
 // the pause-side permission gate for the MCP-tool bypass.
 func TestResume_should_ReturnErrResumeNotPermitted_When_PermissionDenied(t *testing.T) {

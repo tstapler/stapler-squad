@@ -168,7 +168,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_TransitionsToRevie
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -236,7 +236,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_SkipsTransition_Wh
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -296,7 +296,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_TriggersDequeue(t 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -369,7 +369,7 @@ func TestBacklogLifecycleListener_OnSessionExited_WorkSession_TransitionsToDone_
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -423,7 +423,7 @@ func TestBacklogLifecycleListener_OnSessionExited_ReviewSession_NoTransition(t *
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -453,7 +453,7 @@ func TestBacklogLifecycleListener_OnSessionExited_NotFound_NoError(t *testing.T)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(nonExistentUUID)
+		listener.onSessionExited(nonExistentUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -498,7 +498,7 @@ func TestBacklogLifecycleListener_OnSessionExited_ItemNotInProgress_NoTransition
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -3969,6 +3969,61 @@ func TestAutoReopenWithBackoffGate_should_NotMarkBounceCapExhausted_When_NotYetP
 	assert.Empty(t, notifier.Calls, "must not fire the differentiated cap-exhausted notify before justParked")
 }
 
+// heldReopener reports every item as held; reopening one would panic on the nil spawner.
+type heldReopener struct{ *blktest.FakeAutoReopenSpawner }
+
+func (heldReopener) DispatchHeld(context.Context, string) bool { return true }
+
+func TestAutoReopenWithBackoffGate_should_SpendNoAttempt_When_DispatchIsHeld(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	er := storage.Repo
+
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "held", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	_, err = er.MarkStuck(ctx, item.ID, domain.StuckReasonBouncing, domain.BacklogStatusReview, "3 cycles")
+	require.NoError(t, err)
+	listener := NewBacklogLifecycleListener(storage)
+	listener.SetAutoReopener(heldReopener{})
+
+	listener.autoReopenWithBackoffGate(ctx, item.ID, item.Title, domain.BacklogStatusReview)
+
+	open, err := er.FindOpenStuckStates(ctx)
+	require.NoError(t, err)
+	row, ok := backlogdto.FindOpenStuckStateFor(open, item.ID, domain.StuckReasonBouncing)
+	require.True(t, ok)
+	assert.Zero(t, row.RemediationAttempts)
+}
+
+// handOffReopener holds every dispatch but lets the review reopen through, as a failed epic
+// integration check does.
+type handOffReopener struct{ *blktest.FakeAutoReopenSpawner }
+
+func (handOffReopener) DispatchHeld(context.Context, string) bool     { return true }
+func (handOffReopener) ReviewReopenHeld(context.Context, string) bool { return false }
+
+func TestAutoReopenWithBackoffGate_should_Reopen_When_OnlyOtherDispatchIsHeld(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	item, err := storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "check", Status: string(domain.BacklogStatusReview)})
+	require.NoError(t, err)
+	listener := NewBacklogLifecycleListener(storage)
+	reopener := blktest.NewFakeAutoReopenSpawner()
+	listener.SetAutoReopener(handOffReopener{reopener})
+
+	listener.autoReopenWithBackoffGate(ctx, item.ID, item.Title, domain.BacklogStatusReview)
+
+	select {
+	case <-reopener.Called:
+	case <-time.After(wait.ScaleTimeout(30 * time.Second)):
+		t.Fatal("the review reopen gate must not apply the dispatch hold")
+	}
+}
+
 // TestAutoReopenWithBackoffGate_should_PassActualItemStatus_When_MarkingBounceCapExhausted
 // is a regression test for the itemStatus-passthrough pitfall named in
 // plan.md Story 1.3.1: handleReviewSessionExited's item is in "review"
@@ -4044,7 +4099,7 @@ func TestBacklogLifecycleListener_OnSessionExited_ReviewSession_RoutesToHandleRe
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(reviewIS.SessionUUID)
+		listener.onSessionExited(reviewIS.SessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -4110,7 +4165,7 @@ func TestBacklogLifecycleListener_HeadlessPoolAlone_NoLongerTriggersReviewGateSp
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
@@ -4174,7 +4229,7 @@ func TestReviewGateSpawn_should_FireForReviewToPrPending_When_AutomatedReviewGat
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		listener.onSessionExited(sessionUUID)
+		listener.onSessionExited(sessionUUID, domain.EndReasonClean)
 	}()
 	waitWithTimeout(t, done)
 
