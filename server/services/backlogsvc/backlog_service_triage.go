@@ -807,6 +807,8 @@ func (s *BacklogService) claimUnlessEpicHeld(ctx context.Context, item backlogdt
 	return s.claimAndSpawnCandidate(ctx, item, hasUnresolvedBlockers)
 }
 
+const dequeueRollbackTimeout = 10 * time.Second
+
 // claimAndSpawnCandidate claims item (CAS to in_progress via transitionWithGuard)
 // and spawns its work session, rolling back to the pre-claim status if the spawn
 // fails. It reports whether a session was spawned. Callers hold dequeueMu.
@@ -826,7 +828,10 @@ func (s *BacklogService) claimAndSpawnCandidate(ctx context.Context, item backlo
 	resp, spawnErr := s.spawnSessionAfterGates(ctx, claimed, true, item.QueuedAutonomous)
 	if spawnErr != nil {
 		log.Warn("[DequeueNextQueuedItems] spawn failed for dequeued item; rolling back", "item", item.ID, "error", spawnErr, "to", fromStatus)
-		if _, rbErr := s.storage.Rollback(ctx, item.ID, fromStatus,
+		// Detached: a spawn cancelled by Shutdown must still release its claim.
+		rbCtx, cancelRollback := context.WithTimeout(context.WithoutCancel(ctx), dequeueRollbackTimeout)
+		defer cancelRollback()
+		if _, rbErr := s.storage.Rollback(rbCtx, item.ID, fromStatus,
 			&backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusInProgress), Note: "dequeue spawn failed"},
 			instance.TriggeredBySystem); rbErr != nil {
 			log.Error("[DequeueNextQueuedItems] rollback failed", "to", fromStatus, "item", item.ID, "error", rbErr)

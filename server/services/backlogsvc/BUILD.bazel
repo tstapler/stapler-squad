@@ -166,6 +166,7 @@ go_test(
         "defaults_service_bsvc_test.go",
         "epic_decomposition_test.go",
         "epic_e2e_test.go",
+        "epic_hold_followups_test.go",
         "epic_limits_test.go",
         "epic_review_fixes_test.go",
         "fixtures_test.go",

@@ -278,6 +278,19 @@ func dispatchHeld(ctx context.Context, remediator any, itemID string) bool {
 	return ok && holder.DispatchHeld(ctx, itemID)
 }
 
+// ReviewReopenHolder is the review-reopen gate's variant of DispatchHolder: some held items
+// (a failed epic integration check) must still reach the reopener.
+type ReviewReopenHolder interface {
+	ReviewReopenHeld(ctx context.Context, itemID string) bool
+}
+
+func reviewReopenHeld(ctx context.Context, reopener any, itemID string) bool {
+	if holder, ok := reopener.(ReviewReopenHolder); ok {
+		return holder.ReviewReopenHeld(ctx, itemID)
+	}
+	return dispatchHeld(ctx, reopener, itemID)
+}
+
 // remediateStaleWorkWithBackoffGate dispatches StaleWorkRemediator.
 // RemediateStaleWorkSession through the shared remediation backoff gate
 // (Storage.RemediationDue, session/backlog_remediation.go) — the

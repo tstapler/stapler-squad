@@ -338,14 +338,29 @@ func (s *BacklogService) LockEpicChildStart(ctx context.Context, item *backlogdt
 }
 
 // DispatchHeld reports that an epic child may not be started or reopened now, so a remediation
-// gate spends no attempt on it. A failed integration check is handed off rather than reworked,
-// so it is never held here while epics are on.
+// gate spends no attempt on it. A lifted hold's stuck rows are resolved here.
 func (s *BacklogService) DispatchHeld(ctx context.Context, itemID string) bool {
 	item, err := s.storage.GetBacklogItem(ctx, itemID)
-	if err != nil || (item.IsIntegrationChild && s.epicItemsEnabled()) {
+	if err != nil {
 		return false
 	}
-	return s.holdIfEpicChildMustWait(ctx, item) != nil
+	if s.holdIfEpicChildMustWait(ctx, item) != nil {
+		return true
+	}
+	if item.ParentID != "" {
+		s.clearEpicHolds(ctx, item.ID)
+	}
+	return false
+}
+
+// ReviewReopenHeld is DispatchHeld for the review-reopen gate. A failed integration check is
+// handed off rather than reworked, so it is never held there while epics are on.
+func (s *BacklogService) ReviewReopenHeld(ctx context.Context, itemID string) bool {
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err == nil && item.IsIntegrationChild && s.epicItemsEnabled() {
+		return false
+	}
+	return s.DispatchHeld(ctx, itemID)
 }
 
 // lockEpicSpawn serializes check-then-spawn across one epic's children; plain items need none.
@@ -377,7 +392,7 @@ var epicHoldReasons = []domain.StuckReason{
 	domain.StuckReasonBlockedByEpicCap, domain.StuckReasonBlockedByFileOverlap, domain.StuckReasonBlockedByEpicEscalation,
 }
 
-// clearEpicHolds resolves every epic hold row on an item that has just been dispatched.
+// clearEpicHolds resolves every epic hold row on an item that is no longer held.
 func (s *BacklogService) clearEpicHolds(ctx context.Context, itemID string) {
 	for _, reason := range epicHoldReasons {
 		if _, err := s.storage.ResolveStuck(ctx, itemID, reason); err != nil {

@@ -202,6 +202,8 @@ type BacklogService struct {
 	// both fire paths resolve a given alias identically.
 	modelFamilies map[string]string
 
+	// shutdownCtx ends when Shutdown is called; background work derives from it.
+	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
 	// background tracks goroutines that can outlive their caller; Shutdown waits for them.
 	background   sync.WaitGroup
@@ -403,6 +405,7 @@ func NewBacklogService(storage *session.Storage, creator SessionCreator, cfg *co
 		flags:              flagsvc.FlagRegistry(),
 		engine:             engine,
 		pipelineEngine:     pipelineEngine,
+		shutdownCtx:        ctx,
 		shutdownCancel:     cancel,
 		resolveGitHubInput: repopath.ResolveGitHubInput,
 		modelFamilies:      workflows.DefaultModelFamilies(),
