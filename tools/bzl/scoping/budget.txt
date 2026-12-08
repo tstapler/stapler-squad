@@ -64,7 +64,7 @@ session/historyregistry files=1 loc=55 imports=0
 session/workspacequery files=1 loc=160 imports=2
 session/importer files=13 loc=2173 imports=15
 session/itemsources files=8 loc=1731 imports=7
-session/backlog files=14 loc=8486 imports=25
+session/backlog files=14 loc=8499 imports=25
 session/backlog/chains files=3 loc=733 imports=9
 session/backlog/reviewgate files=3 loc=990 imports=10
 session/backlog/pipeline files=7 loc=2532 imports=18
@@ -79,13 +79,13 @@ server/services/insights files=6 loc=1861 imports=9
 server/services/debugseed files=2 loc=828 imports=9
 server/services/internal/streammetrics files=2 loc=143 imports=3
 server/services/wsconn files=23 loc=9811 imports=33
-server/services/backlogsvc files=20 loc=9908 imports=53
+server/services/backlogsvc files=20 loc=9938 imports=53
 server/services/backlogsvc/epicflow files=4 loc=560 imports=7
 server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1036 imports=11
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
 server/services/backlogsvc/steer files=8 loc=1425 imports=18
-server/services/backlogsvc/triage files=11 loc=2798 imports=27
+server/services/backlogsvc/triage files=10 loc=2656 imports=27
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
 server/services/sessionbundle files=4 loc=862 imports=9

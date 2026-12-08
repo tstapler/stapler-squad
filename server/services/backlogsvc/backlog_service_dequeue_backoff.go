@@ -62,8 +62,8 @@ const (
 )
 
 func classifySpawnFailure(ctx context.Context, err error) spawnFailureKind {
-	// Only our own context ending is a shutdown. The sweep runs on a background context, so
-	// a Canceled wrapped by an inner step is a real failure; skipping it would retry forever.
+	// Only the sweep's own context ending is a shutdown. A Canceled wrapped by an inner step
+	// is a real failure; skipping it would retry forever.
 	if ctx.Err() != nil {
 		return spawnFailureCancelled
 	}
