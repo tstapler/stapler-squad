@@ -11,6 +11,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func fastWait() chromeWaitTiming {
@@ -57,14 +59,8 @@ func TestRunLoop_GivesUpUnavailableThenRetryRestarts(t *testing.T) {
 	if m.State().Port != port {
 		t.Fatalf("port lost on give-up: %v", m.State())
 	}
-	deadline := time.After(5 * time.Second)
-	for m.loopRunning.Load() {
-		select {
-		case <-deadline:
-			t.Fatal("loop still running after give-up")
-		case <-time.After(5 * time.Millisecond):
-		}
-	}
+	require.Eventually(t, func() bool { return !m.loopRunning.Load() }, 5*time.Second, 5*time.Millisecond,
+		"loop still running after give-up")
 
 	if err := m.Retry(); err != nil {
 		t.Fatal(err)
