@@ -2,6 +2,8 @@ package backlog
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/tstapler/stapler-squad/session"
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
+	"github.com/tstapler/stapler-squad/session/ent"
 	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/internal/sessiontest"
 )
@@ -68,6 +71,38 @@ func TestReconcileStaleWorkSessions_should_FlagOnceAndNeverRespawn_When_WorkWasS
 	open, err = er.FindOpenStuckStates(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, open)
+}
+
+func TestReconcileStaleWorkSessions_should_KeepTheRow_When_TheClaimLookupFails(t *testing.T) {
+	t.Parallel()
+	storage, cleanup := createTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	er := storage.Repo
+	endedWorkItem(t, storage, domain.EndReasonKilled, time.Hour)
+	var failLookup atomic.Bool
+	er.Client.BacklogStatusEvent.Intercept(ent.InterceptFunc(func(next ent.Querier) ent.Querier {
+		return ent.QuerierFunc(func(ctx context.Context, q ent.Query) (ent.Value, error) {
+			if failLookup.Load() {
+				return nil, errors.New("database is locked")
+			}
+			return next.Query(ctx, q)
+		})
+	}))
+	listener := NewBacklogLifecycleListener(storage)
+	notifier := &sessiontest.FakeNotifier{}
+	listener.SetNotifier(notifier)
+	listener.reconcileStaleWorkSessions(ctx, er)
+
+	failLookup.Store(true)
+	listener.reconcileStaleWorkSessions(ctx, er)
+	open, err := er.FindOpenStuckStates(ctx)
+	require.NoError(t, err)
+	assert.Len(t, open, 1, "an unreadable claim time says nothing about whether work resumed")
+
+	failLookup.Store(false)
+	listener.reconcileStaleWorkSessions(ctx, er)
+	assert.Equal(t, []string{"Work session was stopped"}, notifier.Titles())
 }
 
 // A re-claim (an epic's integration rerun, or a user restart) precedes its session row.

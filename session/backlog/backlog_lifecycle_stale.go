@@ -209,7 +209,7 @@ func workWasStopped(sessions []backlogdto.ItemSessionSummary, now time.Time) boo
 }
 
 // flagStoppedWork surfaces an in_progress item whose work was stopped, once. It never
-// respawns: the stop was deliberate. It reports whether the condition holds.
+// respawns: the stop was deliberate. It reports whether an open row must be kept.
 func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *session.EntRepository, item *backlogdto.BacklogItemData, sessions []backlogdto.ItemSessionSummary) bool {
 	if !workWasStopped(sessions, time.Now()) {
 		return false
@@ -218,7 +218,7 @@ func (l *BacklogLifecycleListener) flagStoppedWork(ctx context.Context, er *sess
 	claimed, ok, err := er.GetMostRecentStatusEventAt(ctx, item.ID, domain.BacklogStatusInProgress)
 	if err != nil {
 		log.WarningLog().Printf("[BacklogLifecycle] flagStoppedWork status event item=%s: %v", item.ID, err)
-		return false
+		return true // unknown: keep an open row so the next tick does not notify again
 	}
 	if ok && time.Since(claimed) <= stoppedWorkGrace {
 		return false
