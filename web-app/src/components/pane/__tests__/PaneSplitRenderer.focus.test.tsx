@@ -199,7 +199,13 @@ describe("PaneSplitRenderer — pointerdown listener lifecycle and side effects"
         setHost(el);
         return () => el.remove();
       }, []);
-      return host ? createPortal(<button data-testid="leaf-control" onClick={onControlClick}>menu</button>, host) : null;
+      return host
+        ? createPortal(
+            // analytics-exempt
+            <button data-testid="leaf-control" onClick={onControlClick}>menu</button>,
+            host,
+          )
+        : null;
     }
     render(
       <>
