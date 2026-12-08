@@ -1564,6 +1564,12 @@ export function SessionDetailView({
               {/* Git worktree */}
               {session.gitWorktree && (
                 <>
+                  {session.gitWorktree.gitStatusUnavailable && (
+                    <div className={styles.infoItem} data-testid="git-status-unavailable">
+                      <span className={styles.infoLabel}>Git status:</span>
+                      <span className={styles.infoValue} title="The worktree's git directory is missing or unreadable; git status is retried with backoff.">⚠ unavailable (worktree broken)</span>
+                    </div>
+                  )}
                   {session.gitWorktree.repoPath && (
                     <div className={styles.infoItem}>
                       <span className={styles.infoLabel}>Repo Path:</span>

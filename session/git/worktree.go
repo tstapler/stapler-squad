@@ -60,6 +60,10 @@ const IsDirtyCleanCacheTTL = native.CleanCacheTTL
 // in logs at a sane rate while still recovering quickly once the worktree is fixed.
 const IsDirtyErrorCacheTTL = 60 * time.Second
 
+// IsDirtyErrorCacheMaxTTL caps the exponential backoff applied to consecutive status
+// failures (60s, 2m, 4m, ... up to 30m).
+const IsDirtyErrorCacheMaxTTL = 30 * time.Minute
+
 // dirtyCacheState is the immutable snapshot stored in GitWorktree.isDirtyCache.
 // atomic.Value replaces the previous sync.RWMutex + two fields; readers do a
 // lock-free Load() on the hot per-tick path.
@@ -67,6 +71,8 @@ type dirtyCacheState struct {
 	dirty bool
 	time  time.Time
 	err   error
+	// failures counts consecutive status failures; drives the exponential error TTL.
+	failures int
 }
 
 // GitWorktree manages git worktree operations for a session
@@ -127,6 +133,10 @@ type GitWorktree struct {
 	// isDirtySF coalesces concurrent dirty-checks on the same worktree so only
 	// one in-process status check runs at a time.
 	isDirtySF singleflight.Group //nolint:exhaustruct
+
+	// lastLoggedStatusErr is the last status-failure message ShouldLogStatusError
+	// reported, so a persistent failure is logged once per state change.
+	lastLoggedStatusErr atomic.Pointer[string]
 
 	// gitignoreFS caches the filesystem reads go-git's Worktree.Status() issues
 	// while re-walking gitignore patterns on every call — see worktreeIsDirty and
