@@ -145,18 +145,30 @@ func (h *backlogHandlers) refuseOnEpic(ctx context.Context, itemID string, refus
 	return refusal
 }
 
-// checkEpicHoldBeforeStart applies an epic child's holds before a tool starts it.
-func (h *backlogHandlers) checkEpicHoldBeforeStart(ctx context.Context, item *backlogdto.BacklogItemData) *mcpgo.CallToolResult {
+// lockEpicChildStart applies an epic child's holds before a tool starts it. On success the
+// caller calls unlock once the status is written.
+func (h *backlogHandlers) lockEpicChildStart(ctx context.Context, item *backlogdto.BacklogItemData) (unlock func(), errRes *mcpgo.CallToolResult) {
 	if item.ParentID == "" {
-		return nil
+		return func() {}, nil
 	}
 	if h.backlogSvc == nil {
-		return mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, "")
+		return nil, mcpkit.ErrResult(mcpkit.ErrUnavailable, errBacklogSvcNotWired, "")
 	}
-	if err := h.backlogSvc.CheckEpicChildMayStart(ctx, item); err != nil {
-		return mcpkit.ErrResult(mcpkit.ErrFailedPrecondition, err.Error(), "Wait for the epic to allow it.")
+	unlock, err := h.backlogSvc.LockEpicChildStart(ctx, item)
+	if err != nil {
+		return nil, mcpkit.ErrResult(mcpkit.ErrFailedPrecondition, err.Error(), "Wait for the epic to allow it.")
 	}
-	return nil
+	return unlock, nil
+}
+
+// refuseDuplicateOfEpicWork stops an agent from archiving an epic or part of its plan as a
+// duplicate: the epic could then close without that work.
+func refuseDuplicateOfEpicWork(item *backlogdto.BacklogItemData) *mcpgo.CallToolResult {
+	if item.ItemType != epicplan.ItemTypeEpic && item.ParentID == "" {
+		return nil
+	}
+	return mcpkit.ErrResult(mcpkit.ErrPermissionDenied, "an agent cannot close an epic or an epic child as a duplicate",
+		"Report it to the owner, who can archive it in the web UI.")
 }
 
 // refuseUnblocking stops an agent from removing an edge that orders an epic's work: any edge into

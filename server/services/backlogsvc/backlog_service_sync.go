@@ -71,10 +71,13 @@ func (s *BacklogService) AttachSessionToItem(
 			fmt.Errorf("item must be in %q, %q, or %q status to attach a session, got %q",
 				domain.BacklogStatusIdea, domain.BacklogStatusReady, domain.BacklogStatusInProgress, item.Status))
 	}
-	// Attaching starts work on the item, so an epic child meets the same holds as a spawn.
-	if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
-		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("epic child cannot start: %s", hold.message))
+	// Attaching starts work on the item, so an epic child meets the same holds as a spawn, under
+	// the spawn lock until its status is written.
+	unlockStart, holdErr := s.LockEpicChildStart(ctx, item)
+	if holdErr != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, holdErr)
 	}
+	defer unlockStart()
 
 	// 3. Reject attaching a session whose working directory is the item's own
 	// shared repo checkout rather than a dedicated worktree/directory. Unlike

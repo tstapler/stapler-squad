@@ -191,9 +191,12 @@ func (f *Flow) AnswersForPrompt(ctx context.Context, epicID string) string {
 
 func answerMarker(guidanceID string) string { return "[g:" + guidanceID + "]" }
 
+// ownerAnsweredPrefix starts the plan-log reason of a re-plan driven by the owner's answer.
+const ownerAnsweredPrefix = "owner answered "
+
 func answerReason(answers []*domain.GuidanceRequestData) string {
 	var b strings.Builder
-	b.WriteString("owner answered ")
+	b.WriteString(ownerAnsweredPrefix)
 	for _, a := range answers {
 		b.WriteString(answerMarker(a.ID))
 	}

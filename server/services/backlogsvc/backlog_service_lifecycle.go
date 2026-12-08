@@ -716,6 +716,9 @@ func (s *BacklogService) DeleteBacklogItem(
 		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("storage not available"))
 	}
 
+	if err := s.checkEpicDeletable(ctx, req.Msg.ItemId); err != nil {
+		return nil, err
+	}
 	if err := s.storage.DeleteBacklogItem(ctx, req.Msg.ItemId); err != nil {
 		if ent.IsNotFound(err) {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("backlog item %q not found", req.Msg.ItemId))
@@ -1007,9 +1010,11 @@ func (s *BacklogService) TransitionBacklogItemStatus(
 	from := domain.BacklogStatus(item.Status)
 	to := domain.BacklogStatus(req.Msg.TargetStatus)
 	if triggeredBy == instance.TriggeredByAgent {
-		if err := s.checkAgentEpicMove(ctx, item, to); err != nil {
+		unlock, err := s.checkAgentEpicMove(ctx, item, to)
+		if err != nil {
 			return nil, connect.NewError(connect.CodeFailedPrecondition, err)
 		}
+		defer unlock()
 	}
 	// Gather the guard inputs (review verdict, unshipped code, unresolved
 	// blockers) so TransitionGuard can evaluate its business rules. A PrURL alone

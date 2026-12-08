@@ -2187,7 +2187,8 @@ func (s *BacklogService) RemediateStaleWorkSession(ctx context.Context, itemID s
 		// us to it) — nothing to remediate.
 		return nil
 	}
-	if s.heldByTransitionDenial(ctx, "RemediateStaleWorkSession", item) {
+	// Checked before the stale session is ended: a held item gets no replacement.
+	if s.heldByTransitionDenial(ctx, "RemediateStaleWorkSession", item) || s.holdIfEpicChildMustWait(ctx, item) != nil {
 		return nil
 	}
 

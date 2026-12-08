@@ -39,8 +39,9 @@ type BacklogRPC interface {
 	CreateEpicChild(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error)
 	ProposeDiscoveredWork(ctx context.Context, data backlogdto.BacklogItemData) (*backlogdto.BacklogItemData, error)
 	OnChildCriteriaAmbiguous(ctx context.Context, child *backlogdto.BacklogItemData, questionID, detail string)
-	// CheckEpicChildMayStart is the epic hold a tool applies before moving a child to in_progress.
-	CheckEpicChildMayStart(ctx context.Context, item *backlogdto.BacklogItemData) error
+	// LockEpicChildStart is the epic hold a tool applies, and keeps locked, while it moves a
+	// child to in_progress.
+	LockEpicChildStart(ctx context.Context, item *backlogdto.BacklogItemData) (unlock func(), err error)
 }
 
 // ReviewCompletionSignaler allows the MCP handler to stop an AutonomousDriver

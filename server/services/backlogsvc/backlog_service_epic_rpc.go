@@ -92,16 +92,40 @@ func refuseAgentSession(ctx context.Context, h http.Header, peerAddr, action str
 	return nil
 }
 
-// checkAgentEpicMove limits what an agent may move: it cannot archive an epic or its children,
-// and an epic child starts only when its epic lets it.
-func (s *BacklogService) checkAgentEpicMove(ctx context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus) error {
-	switch to {
-	case domain.BacklogStatusArchived:
-		if item.ItemType == epicplan.ItemTypeEpic || item.ParentID != "" {
-			return errors.New("an agent cannot archive an epic or an epic child; the owner can in the web UI")
-		}
-	case domain.BacklogStatusInProgress:
-		return s.CheckEpicChildMayStart(ctx, item)
+// checkAgentEpicMove limits what an agent may move: never an epic (its status holds or releases
+// every child), never an epic child to archived, and a child starts only when its epic lets it.
+// The caller calls unlock once the status is written.
+func (s *BacklogService) checkAgentEpicMove(ctx context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus) (unlock func(), err error) {
+	switch {
+	case item.ItemType == epicplan.ItemTypeEpic:
+		return nil, errors.New("an agent cannot move an epic; the owner can in the web UI")
+	case to == domain.BacklogStatusArchived && item.ParentID != "":
+		return nil, errors.New("an agent cannot archive an epic child; the owner can in the web UI")
+	case to == domain.BacklogStatusInProgress:
+		return s.LockEpicChildStart(ctx, item)
+	}
+	return func() {}, nil
+}
+
+// checkEpicDeletable refuses to delete an epic that has children: a child whose epic is gone is
+// held forever.
+func (s *BacklogService) checkEpicDeletable(ctx context.Context, itemID string) error {
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		return nil // the delete reports it
+	case err != nil:
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
+	case item.ItemType != epicplan.ItemTypeEpic:
+		return nil
+	}
+	children, err := s.storage.Repo.ListEpicChildren(ctx, itemID)
+	if err != nil {
+		return connect.NewError(connect.CodeInternal, fmt.Errorf("failed to list epic children: %w", err))
+	}
+	if len(children) > 0 {
+		return connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("epic still has %d child item(s): delete them first, or archive the epic instead", len(children)))
 	}
 	return nil
 }

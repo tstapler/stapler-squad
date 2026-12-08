@@ -17,8 +17,196 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/epicplan"
+	"github.com/tstapler/stapler-squad/session/instance"
 	"github.com/tstapler/stapler-squad/session/tokens"
 )
+
+func agentCtx() context.Context {
+	return domain.WithTransitionActor(context.Background(), instance.TriggeredByAgent)
+}
+
+func TestAgentTransition_should_RefuseEveryMoveOfAnEpic(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	for _, to := range []string{"in_progress", "idea", "archived"} {
+		_, err := f.svc.TransitionBacklogItemStatus(agentCtx(), connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{ItemId: f.epic.ID, TargetStatus: to}))
+		assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "agent move to %s: %v", to, err)
+		assert.Equal(t, "ready", f.status(t, f.epic.ID))
+	}
+}
+
+// engineLockProbe records whether the epic's spawn lock is held each time the engine is asked
+// about a transition, which brackets the status write on the attach and transition paths.
+type engineLockProbe struct {
+	domain.WorkflowEngine
+	held func() bool
+	seen []bool
+}
+
+func (p *engineLockProbe) CanTransition(from, to domain.BacklogStatus, fb *domain.StageConfigSnapshot) bool {
+	p.seen = append(p.seen, p.held())
+	return p.WorkflowEngine.CanTransition(from, to, fb)
+}
+
+func (p *engineLockProbe) AllowedTransitions(from domain.BacklogStatus, fb *domain.StageConfigSnapshot) []domain.BacklogStatus {
+	p.seen = append(p.seen, p.held())
+	return p.WorkflowEngine.AllowedTransitions(from, fb)
+}
+
+func TestAgentStart_should_HoldTheEpicSpawnLock_Across_CheckAndStatusWrite(t *testing.T) {
+	t.Parallel()
+	for name, start := range map[string]func(f *epicDecompFixture, id string) error{
+		"attach session": func(f *epicDecompFixture, id string) error {
+			_, err := f.svc.AttachSessionToItem(context.Background(), connect.NewRequest(&sessionv1.AttachSessionToItemRequest{ItemId: id, SessionUuid: uuid.NewString()}))
+			return err
+		},
+		"agent transition": func(f *epicDecompFixture, id string) error {
+			_, err := f.svc.TransitionBacklogItemStatus(agentCtx(), connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{ItemId: id, TargetStatus: "in_progress"}))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newEpicDecompFixture(t)
+			child := f.child(t, "contract", epicplan.SubtypeContract, []string{"api"})
+			probe := &engineLockProbe{WorkflowEngine: f.svc.engine, held: f.epicSpawnLockHeld}
+			f.svc.engine = probe
+
+			require.NoError(t, start(f, child.ID))
+
+			require.NotEmpty(t, probe.seen)
+			assert.NotContains(t, probe.seen, false)
+			assert.False(t, f.epicSpawnLockHeld(), "the lock is released")
+		})
+	}
+}
+
+// failedCheck leaves the epic's integration check in review after a finished work and review round.
+func (f *epicDecompFixture) failedCheck(t *testing.T) (checkID string) {
+	t.Helper()
+	ctx := context.Background()
+	contract, tracer, slice := f.validPlan(t)
+	require.NoError(t, f.svc.storage.Repo.InvalidateEpicPlan(ctx, f.epic.ID))
+	f.svc.afterEpicPlannerRan(ctx, f.epic.ID, 1)
+	checkID = f.reload(t, f.epic.ID).IntegrationChildID
+	require.NotEmpty(t, checkID)
+	for _, id := range []string{contract.ID, tracer.ID, slice.ID} {
+		f.force(t, id, "in_progress", "review", "done")
+	}
+	f.force(t, checkID, "in_progress")
+	for _, role := range []string{instance.SessionRoleWork, instance.SessionRoleReview} {
+		is, err := f.svc.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: checkID, SessionUUID: uuid.NewString(), SessionRole: role})
+		require.NoError(t, err)
+		require.NoError(t, f.svc.storage.UpdateItemSessionEnded(ctx, is.ID, time.Now()))
+	}
+	f.force(t, checkID, "review")
+	return checkID
+}
+
+func (f *epicDecompFixture) force(t *testing.T, id string, path ...string) {
+	t.Helper()
+	for _, to := range path {
+		_, err := f.svc.TransitionBacklogItemStatus(context.Background(), connect.NewRequest(&sessionv1.TransitionBacklogItemStatusRequest{ItemId: id, TargetStatus: to, OverrideReason: "test setup"}))
+		require.NoError(t, err)
+	}
+}
+
+func TestSweep_should_RerunTheFailedCheck_When_OwnerAnswerAddedNoChild(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ctx := context.Background()
+	checkID := f.failedCheck(t)
+	out, err := f.svc.OnIntegrationChildFailed(ctx, checkID, []string{"unattributed.go"})
+	require.NoError(t, err)
+	require.NotEmpty(t, out.GuidanceRequestID)
+	f.svc.epicFlow.Sweep(ctx)
+	require.Equal(t, "review", f.status(t, checkID), "an unanswered escalation reruns nothing")
+
+	ok, err := f.svc.storage.AnswerGuidanceRequest(ctx, uuid.MustParse(out.GuidanceRequestID), "the environment was down; run it again")
+	require.NoError(t, err)
+	require.True(t, ok)
+	f.svc.epicFlow.Sweep(ctx) // re-plans on the answer
+	version := f.reload(t, f.epic.ID).PlanVersion
+	require.Equal(t, 2, version)
+	f.svc.afterEpicPlannerRan(ctx, f.epic.ID, version) // the planner adds nothing
+	require.Equal(t, version, f.reload(t, f.epic.ID).PlanValidatedVersion)
+	f.svc.epicFlow.Sweep(ctx)
+
+	assert.Equal(t, checkID, f.reload(t, f.epic.ID).IntegrationChildID)
+	// A sweep queued by finalization may be the one doing the rerun, so Sweep above can be a no-op.
+	require.Eventually(t, func() bool { return f.status(t, checkID) == "ready" }, e2eWait, e2eTick)
+	assert.Empty(t, f.pendingEscalations(t))
+
+	// A later round that reaches review before its reviewer starts is not sent back again.
+	_, err = f.svc.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: checkID, SessionUUID: uuid.NewString(), SessionRole: instance.SessionRoleWork})
+	require.NoError(t, err)
+	f.force(t, checkID, "in_progress", "review")
+	assert.False(t, f.svc.epicFlow.RerunIntegrationAfterFix(ctx, f.reload(t, f.epic.ID)))
+}
+
+func TestDeleteBacklogItem_should_RefuseAnEpicWithChildren(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	child := f.child(t, "contract", epicplan.SubtypeContract, []string{"api"})
+	del := func(id string) error {
+		_, err := f.svc.DeleteBacklogItem(context.Background(), connect.NewRequest(&sessionv1.DeleteBacklogItemRequest{ItemId: id}))
+		return err
+	}
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(del(f.epic.ID)))
+	f.reload(t, f.epic.ID)
+	require.NoError(t, del(child.ID))
+	require.NoError(t, del(f.epic.ID))
+}
+
+func TestHeldChild_should_SpendNoRemediationAttempt_And_KeepItsSession(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixtureWith(t, 1, 0)
+	ctx := context.Background()
+	a := f.child(t, "a", epicplan.SubtypeContract, []string{"a"})
+	b := f.child(t, "b", epicplan.SubtypeTracerBullet, []string{"b"})
+	assert.False(t, f.svc.DispatchHeld(ctx, b.ID))
+	f.move(t, a.ID, "in_progress")
+	f.move(t, b.ID, "in_progress")
+	require.True(t, f.svc.DispatchHeld(ctx, b.ID))
+
+	_, err := f.svc.storage.CreateItemSession(ctx, backlogdto.ItemSessionData{ItemID: b.ID, SessionUUID: uuid.NewString(), SessionRole: instance.SessionRoleWork})
+	require.NoError(t, err)
+	require.NoError(t, f.svc.RemediateStaleWorkSession(ctx, b.ID))
+	sessions, err := f.svc.storage.ListItemSessions(ctx, b.ID)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Nil(t, sessions[0].EndedAt, "a respawn that cannot happen must not end the session")
+
+	_, err = f.svc.storage.MarkStuck(ctx, b.ID, domain.StuckReasonStaleWork, domain.BacklogStatusInProgress, "stale")
+	require.NoError(t, err)
+	_, err = f.svc.TriggerRemediationNow(ctx, connect.NewRequest(&sessionv1.TriggerRemediationNowRequest{ItemId: b.ID, Reason: sessionv1.StuckReason_STUCK_REASON_STALE_WORK}))
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), "%v", err)
+	open, err := f.svc.storage.FindOpenStuckStates(ctx)
+	require.NoError(t, err)
+	row, ok := backlogdto.FindOpenStuckStateFor(open, b.ID, domain.StuckReasonStaleWork)
+	require.True(t, ok)
+	assert.Zero(t, row.RemediationAttempts)
+}
+
+func TestFlagOff_should_StopIntegrationFixesAndPromotion(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ctx := context.Background()
+	checkID := f.failedCheck(t)
+	idea, err := f.svc.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: "idea", ParentID: f.epic.ID, Status: string(domain.BacklogStatusIdea), AcceptanceCriteria: childAC})
+	require.NoError(t, err)
+	f.svc.epicItemsFlag = func() bool { return false }
+
+	out, err := f.svc.OnIntegrationChildFailed(ctx, checkID, []string{"api/x.go"})
+	require.NoError(t, err)
+	assert.Empty(t, out.FixChildID)
+	assert.Empty(t, out.GuidanceRequestID)
+	assert.False(t, out.Deferred)
+	assert.Empty(t, f.pendingEscalations(t))
+
+	require.NoError(t, f.svc.epicFlow.Promote(ctx, idea.ID))
+	assert.Equal(t, "idea", f.status(t, idea.ID))
+}
 
 func TestEnsureEpicIntegrationChild_should_ReturnError_When_SiblingLinkFails(t *testing.T) {
 	t.Parallel()

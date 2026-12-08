@@ -177,6 +177,58 @@ func TestRouteEpicChildQuestion_should_NotifyEpicOnlyForEpicChildren(t *testing.
 	assert.Len(t, rpc.ambiguous, 1)
 }
 
+func TestMCPReportDuplicate_should_RefuseEpicsAndTheirChildren(t *testing.T) {
+	t.Parallel()
+	h, storage := newDepHandlers(t)
+	target := newItem(t, storage, backlogdto.BacklogItemData{Title: "already done"})
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	child := newItem(t, storage, backlogdto.BacklogItemData{Title: "child", ParentID: epic.ID})
+	check, _, err := storage.Repo.CreateIntegrationChild(context.Background(), epic.ID, []string{child.ID}, "make e2e")
+	require.NoError(t, err)
+
+	for _, item := range []*backlogdto.BacklogItemData{epic, child, check} {
+		ctx := linkedCtx(t, storage, item.ID, instance.SessionRoleWork)
+		res, err := h.reportDuplicate(ctx, mcptest.MakeToolReq(map[string]any{
+			"item_id": item.ID, "duplicate_ref": "backlog:" + target.ID, "reason": "same",
+		}))
+		require.NoError(t, err, item.Title)
+		assert.Contains(t, mcptest.ToolText(t, res), mcpkit.ErrPermissionDenied, item.Title)
+		stored, err := storage.GetBacklogItem(context.Background(), item.ID)
+		require.NoError(t, err)
+		assert.NotEqual(t, string(domain.BacklogStatusArchived), stored.Status, item.Title)
+	}
+}
+
+// startProbe records the item's status when the epic spawn lock is released.
+type startProbe struct {
+	recordingBacklogRPC
+	storage    *session.Storage
+	releasedAt []string
+}
+
+func (p *startProbe) LockEpicChildStart(ctx context.Context, item *backlogdto.BacklogItemData) (func(), error) {
+	return func() {
+		if stored, err := p.storage.GetBacklogItem(ctx, item.ID); err == nil {
+			p.releasedAt = append(p.releasedAt, stored.Status)
+		}
+	}, nil
+}
+
+func TestMCPResumeWork_should_HoldTheEpicSpawnLock_Until_TheStatusIsWritten(t *testing.T) {
+	t.Parallel()
+	h, storage := newDepHandlers(t)
+	probe := &startProbe{storage: storage}
+	h.backlogSvc = probe
+	epic := newItem(t, storage, backlogdto.BacklogItemData{Title: "epic", ItemType: "epic"})
+	child := newItem(t, storage, backlogdto.BacklogItemData{Title: "child", ParentID: epic.ID, Status: string(domain.BacklogStatusReady)})
+	ctx := linkedCtx(t, storage, child.ID, instance.SessionRoleWork)
+
+	res, err := h.resumeWork(ctx, mcptest.MakeToolReq(map[string]any{"item_id": child.ID}))
+	require.NoError(t, err)
+	require.Contains(t, mcptest.ToolText(t, res), "resumed")
+	assert.Equal(t, []string{string(domain.BacklogStatusInProgress)}, probe.releasedAt)
+}
+
 func TestMCPRemoveDependency_should_RefuseAgentsUnblockingEpicWork(t *testing.T) {
 	t.Parallel()
 	h, storage := newDepHandlers(t)

@@ -90,8 +90,8 @@ func (f *recordingBacklogRPC) ProposeDiscoveredWork(_ context.Context, d backlog
 func (f *recordingBacklogRPC) OnChildCriteriaAmbiguous(_ context.Context, c *backlogdto.BacklogItemData, _, _ string) {
 	f.ambiguous = append(f.ambiguous, c.ID)
 }
-func (f *recordingBacklogRPC) CheckEpicChildMayStart(context.Context, *backlogdto.BacklogItemData) error {
-	return nil
+func (f *recordingBacklogRPC) LockEpicChildStart(context.Context, *backlogdto.BacklogItemData) (func(), error) {
+	return func() {}, nil
 }
 func (f *recordingBacklogRPC) TriggerTriage(_ context.Context, r *connect.Request[sessionv1.TriggerTriageRequest]) (*connect.Response[sessionv1.TriggerTriageResponse], error) {
 	f.triggerReqs = append(f.triggerReqs, r.Msg)

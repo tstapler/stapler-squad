@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/tstapler/stapler-squad/log"
@@ -35,6 +36,9 @@ func (f *Flow) PromotePlan(ctx context.Context, epicID string) error {
 
 // Promote moves one item from idea to ready; any other status is left alone.
 func (f *Flow) Promote(ctx context.Context, itemID string) error {
+	if !f.ports.Enabled() {
+		return nil
+	}
 	item, err := f.storage.GetBacklogItem(ctx, itemID)
 	if err != nil {
 		return fmt.Errorf("load item to promote: %w", err)
@@ -110,13 +114,15 @@ func (f *Flow) notifyClosed(epic *backlogdto.BacklogItemData) {
 }
 
 // RerunIntegrationAfterFix sends a failed integration check back to ready once every fix item
-// created for its latest failure is done. It reports whether it did.
+// created for its latest failure is done, or the owner has answered since its last session
+// (an answer that adds no work would otherwise leave it failed for good). It reports whether it did.
 func (f *Flow) RerunIntegrationAfterFix(ctx context.Context, epic *backlogdto.BacklogItemData) bool {
 	if !f.ports.Enabled() || epic.IntegrationChildID == "" {
 		return false
 	}
 	check, err := f.storage.GetBacklogItem(ctx, epic.IntegrationChildID)
-	if err != nil || check.Status != string(domain.BacklogStatusReview) || !f.fixedSinceLastReview(ctx, check.ID) {
+	if err != nil || check.Status != string(domain.BacklogStatusReview) ||
+		(!f.fixedSinceLastReview(ctx, check.ID) && !f.answeredSinceLastRound(ctx, epic, check.ID)) {
 		return false
 	}
 	f.ports.StopSessions(ctx, check.ID)
@@ -128,6 +134,26 @@ func (f *Flow) RerunIntegrationAfterFix(ctx context.Context, epic *backlogdto.Ba
 		return false
 	}
 	return true
+}
+
+// answeredSinceLastRound reports whether the owner's answer re-planned the epic after the check's
+// newest session. A work session counts too, so a rerun round is not sent back before its review.
+func (f *Flow) answeredSinceLastRound(ctx context.Context, epic *backlogdto.BacklogItemData, checkID string) bool {
+	sessions, err := f.storage.ListItemSessions(ctx, checkID)
+	if err != nil {
+		return false
+	}
+	var newest time.Time
+	reviewed := false
+	for _, s := range sessions {
+		reviewed = reviewed || s.Role == instance.SessionRoleReview
+		if s.CreatedAt.After(newest) {
+			newest = s.CreatedAt
+		}
+	}
+	return reviewed && slices.ContainsFunc(epicplan.ParseLog(epic.PlanLog), func(e epicplan.LogEntry) bool {
+		return strings.HasPrefix(e.Reason, ownerAnsweredPrefix) && e.Timestamp.After(newest)
+	})
 }
 
 // fixedSinceLastReview reports whether at least one fix item was created after the check's

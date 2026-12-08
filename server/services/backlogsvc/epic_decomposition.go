@@ -326,13 +326,26 @@ func (s *BacklogService) holdIfEpicChildMustWait(ctx context.Context, item *back
 	return hold
 }
 
-// CheckEpicChildMayStart records and returns why an epic child may not start now, for a caller
-// outside this package that moves it to in_progress. It is nil for any other item.
-func (s *BacklogService) CheckEpicChildMayStart(ctx context.Context, item *backlogdto.BacklogItemData) error {
+// LockEpicChildStart takes the epic's spawn lock and applies the child's holds. On success the
+// caller writes the in_progress status and then calls unlock. Any other item passes unlocked.
+func (s *BacklogService) LockEpicChildStart(ctx context.Context, item *backlogdto.BacklogItemData) (unlock func(), err error) {
+	unlock = s.lockEpicSpawn(item.ParentID)
 	if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
-		return fmt.Errorf("epic child cannot start: %s", hold.message)
+		unlock()
+		return nil, fmt.Errorf("epic child cannot start: %s", hold.message)
 	}
-	return nil
+	return unlock, nil
+}
+
+// DispatchHeld reports that an epic child may not be started or reopened now, so a remediation
+// gate spends no attempt on it. A failed integration check is handed off rather than reworked,
+// so it is never held here while epics are on.
+func (s *BacklogService) DispatchHeld(ctx context.Context, itemID string) bool {
+	item, err := s.storage.GetBacklogItem(ctx, itemID)
+	if err != nil || (item.IsIntegrationChild && s.epicItemsEnabled()) {
+		return false
+	}
+	return s.holdIfEpicChildMustWait(ctx, item) != nil
 }
 
 // lockEpicSpawn serializes check-then-spawn across one epic's children; plain items need none.

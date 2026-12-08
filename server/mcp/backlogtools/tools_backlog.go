@@ -1891,9 +1891,11 @@ func (h *backlogHandlers) resumeWork(ctx context.Context, req mcpgo.CallToolRequ
 	if domain.BacklogStatus(item.Status) != domain.BacklogStatusReady {
 		return mcpkit.ErrResult(mcpkit.ErrInvalidArgument, fmt.Sprintf("item is at status %q — resume_work only allowed from ready", item.Status), ""), nil
 	}
-	if errRes := h.checkEpicHoldBeforeStart(ctx, item); errRes != nil {
+	unlockStart, errRes := h.lockEpicChildStart(ctx, item)
+	if errRes != nil {
 		return errRes, nil
 	}
+	defer unlockStart()
 
 	precondition := &backlogdto.BacklogItemPrecondition{ExpectedStatus: string(domain.BacklogStatusReady), Note: "resume_work"}
 	if _, transErr := h.storage.GatedTransition(ctx, backlogdto.TransitionRequest{
@@ -2650,6 +2652,10 @@ func (h *backlogHandlers) reportDuplicate(ctx context.Context, req mcpgo.CallToo
 			"item is already %s and was not closed as a duplicate of %s — report_duplicate only acts on non-terminal items (call get_backlog_item to see how it was closed)",
 			item.Status, duplicateRef,
 		), ""), nil
+	}
+
+	if errRes := refuseDuplicateOfEpicWork(item); errRes != nil {
+		return errRes, nil
 	}
 
 	// Refuse while any other live session still has an open link; fail closed on a

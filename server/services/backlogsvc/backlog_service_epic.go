@@ -155,6 +155,9 @@ func (s *BacklogService) OnIntegrationChildFailed(ctx context.Context, integrati
 	if err != nil {
 		return nil, err
 	}
+	if epic.ItemType == epicplan.ItemTypeEpic && !s.epicItemsEnabled() {
+		return &IntegrationOutcome{}, nil // no fix child or escalation; the normal reopen path holds it
+	}
 	// Serialize: the open-fix check, slot reservation and creation are separate steps, and
 	// concurrent failure reports (duplicate verdict, retry) must not each create a fix child.
 	s.integrationFailMu.Lock()
