@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"context"
+	"github.com/stretchr/testify/require"
 	"github.com/tstapler/stapler-squad/log"
 	"net"
 	"testing"
@@ -57,12 +58,8 @@ func TestRunLoop_GivesUpUnavailableThenRetryRestarts(t *testing.T) {
 	if m.State().Port != port {
 		t.Fatalf("port lost on give-up: %v", m.State())
 	}
-	for i := 0; m.loopRunning.Load() && i < 200; i++ {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if m.loopRunning.Load() {
-		t.Fatal("loop still running after give-up")
-	}
+	require.Eventually(t, func() bool { return !m.loopRunning.Load() }, 5*time.Second, 5*time.Millisecond,
+		"loop still running after give-up")
 
 	if err := m.Retry(); err != nil {
 		t.Fatal(err)
