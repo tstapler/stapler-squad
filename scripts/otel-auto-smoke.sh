@@ -333,6 +333,7 @@ run_no_collector_mode() {
     echo "✗ an OTLP collector is listening on :4317/:4318 and no network namespace is available" >&2
     exit 1
   fi
+  unset OTEL_ENABLED DD_TRACE_ENABLED OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_HTTP_ENDPOINT OTEL_EXPORTER_OTLP_TRACES_ENDPOINT OTEL_EXPORTER_OTLP_METRICS_ENDPOINT OTEL_TRACES_EXPORTER OTEL_METRICS_EXPORTER
   start_app STAPLER_SQUAD_TMUX_SOCKET=ssq-otel-smoke-nc
   sleep $((BATCH_WAIT * 2))
   stop_app

@@ -23,7 +23,7 @@ Full findings, commands, and raw output: [`spike-verdicts.md`](../../project_pla
 
 `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_PROTOCOL`, and `DD_TRACE_ENABLED` are **runtime** variables — set them when *launching* `stapler-squad`, never when building it. `make build` / `scripts/otel-auto-build.sh` neither set nor can set them: that process exits before the binary ever runs, and the binary is a separate process that inherits nothing from the build shell (ADR-004).
 
-**Tracing on** — the bare "auto-export" default does **not** reach a local collector; the endpoint and protocol must be set explicitly (Spike D):
+**Tracing on** (under `make install-service`, also put `OTEL_TRACES_EXPORTER=otlp` and `OTEL_METRICS_EXPORTER=otlp` in `service.env`; the unit defaults both to `none`) — the bare "auto-export" default does **not** reach a local collector; the endpoint and protocol must be set explicitly (Spike D):
 
 ```bash
 OTEL_ENABLED=true \
