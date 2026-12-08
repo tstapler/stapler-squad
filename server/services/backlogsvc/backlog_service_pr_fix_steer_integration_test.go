@@ -634,3 +634,30 @@ func TestAutoReopenForPRFix_ActiveWorkSession_SteerFailureResolvesStalePriorResp
 		assert.False(t, reasons[domain.StuckReasonSteerFailed], "a degrade-path reaffirmation of respawn_blocked_active must resolve a stale steer_failed row")
 	})
 }
+
+// "Retry now" and every other caller must not merge main into a PR held because
+// its work already landed, snoozed or not.
+func TestAutoReopenForPRFix_should_Refuse_When_LandedWorkHoldIsUnresolved(t *testing.T) {
+	t.Parallel()
+	for name, snooze := range map[string]bool{"open": false, "snoozed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			storage := svctest.CreateTestStorage(t)
+			svc := NewBacklogService(storage, &mockSessionCreator{}, nil, nil, nil, nil)
+			itemID := createPRPendingItemWithActiveSession(t, storage, activeSessionUUIDPrimary)
+			_, err := storage.MarkStuck(ctx, itemID, domain.StuckReasonPRLandedHeld, domain.BacklogStatusPRPending, "held")
+			require.NoError(t, err)
+			if snooze {
+				_, err = storage.SnoozeStuckState(ctx, itemID, domain.StuckReasonPRLandedHeld, time.Now().Add(time.Hour))
+				require.NoError(t, err)
+			}
+
+			err = svc.AutoReopenForPRFix(ctx, itemID, ciOnlyFixContext)
+
+			require.ErrorContains(t, err, "is held, so no fix session starts: held")
+			assert.NotContains(t, err.Error(), "merged or closed by hand")
+			requireItemStatus(t, storage, itemID, string(domain.BacklogStatusPRPending))
+		})
+	}
+}

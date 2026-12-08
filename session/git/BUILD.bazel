@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "git",
     srcs = [
+        "authored.go",
         "branch_merge.go",
         "commit_for_removal.go",
         "diff.go",
@@ -68,6 +69,7 @@ alias(
 go_test(
     name = "git_test",
     srcs = [
+        "authored_test.go",
         "commit_for_removal_submodule_test.go",
         "commit_for_removal_test.go",
         "default_branch_test.go",
