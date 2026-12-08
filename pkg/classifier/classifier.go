@@ -662,6 +662,14 @@ func (c *RuleBasedClassifier) classifyCompound(payload PermissionRequestPayload,
 		}
 	}
 
+	if compoundPlantsBeforePython(cmds) {
+		return ClassificationResult{
+			Decision:  Escalate,
+			RiskLevel: RiskMedium,
+			Reason:    "Compound runs python alongside a command that can plant or fetch files (python imports from the working directory); escalated for manual review.",
+		}
+	}
+
 	// Pass 2: every top-level sub-command must produce AutoAllow.
 	// CmdSubst inner commands and no-op sub-commands (env-var assignments) are exempt.
 	var firstResult *ClassificationResult

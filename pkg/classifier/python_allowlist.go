@@ -3,6 +3,7 @@ package classifier
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -124,7 +125,9 @@ func pythonCommandIsSafe(pc ParsedCommand) bool {
 			return false
 		}
 	case "stdin":
-		if !pythonStdinArgsSafe(pc.Args) {
+		// -I is required: isolated mode drops the script directory/cwd and PYTHON*
+		// variables from the import path, so a planted json.py or PYTHONPATH cannot run.
+		if !pythonStdinArgsSafe(pc.Args) || !slices.Contains(pc.Args, "-I") {
 			return false
 		}
 		src = pc.Stdin

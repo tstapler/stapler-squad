@@ -51,8 +51,9 @@ var pythonBuiltinNames = words(`ArithmeticError AssertionError AttributeError Ba
 	str sum super tuple type vars zip`)
 
 // modulePairs maps each importable module to the attributes a script may use from it,
-// either as module.attr or via `from module import attr`. Only pure functions, classes
-// and constants: no module, no file/process/network access.
+// either as module.attr or via `from module import attr`. Only functions, classes and
+// constants that cannot execute code, spawn a process, use the network or write files.
+// Arbitrary file READS are allowed (pathlib read_text/glob, argparse fromfile_prefix_chars).
 var modulePairs = map[string]map[string]bool{
 	"json":        words("loads load dumps dump JSONDecodeError"),
 	"re":          words("compile match search fullmatch findall finditer sub subn split escape error I IGNORECASE M MULTILINE S DOTALL X VERBOSE A ASCII"),

@@ -14,7 +14,7 @@ func shellSingleQuote(s string) string {
 func pythonForms(body string) map[string]string {
 	return map[string]string{
 		"-c":    "python3 -c " + shellSingleQuote(body),
-		"stdin": "python3 - <<'PYEOF'\n" + body + "\nPYEOF",
+		"stdin": "python3 -I - <<'PYEOF'\n" + body + "\nPYEOF",
 	}
 }
 

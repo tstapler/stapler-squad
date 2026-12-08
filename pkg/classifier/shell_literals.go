@@ -46,9 +46,12 @@ func literalHeredocBody(redir *syntax.Redirect) string {
 // the exact string the program receives; any expansion reports ok=false.
 func literalWordValue(w *syntax.Word) (string, bool) {
 	var sb strings.Builder
-	for _, part := range w.Parts {
+	for i, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
+			if i == 0 && strings.HasPrefix(p.Value, "=") || !unquotedLitIsInert(p.Value) {
+				return "", false
+			}
 			sb.WriteString(unescapeShellLit(p.Value, false))
 		case *syntax.SglQuoted:
 			if p.Dollar {
@@ -66,6 +69,24 @@ func literalWordValue(w *syntax.Word) (string, bool) {
 		}
 	}
 	return sb.String(), true
+}
+
+// unquotedLitIsInert reports whether unquoted literal text reaches the program
+// unchanged. Backslash-escaped characters are inert; any unescaped character that bash
+// or zsh may expand, glob, drop (`#` comments) or treat specially is not: brace `{`,
+// glob `* ? [`, tilde `~`, `$`, backtick, history `!`, zsh `^` and `#`, and the
+// separators/operators `; & | < > ( ) newline`. A word-initial `=` (zsh `=cmd`) is
+// rejected by the caller.
+func unquotedLitIsInert(v string) bool {
+	for i := 0; i < len(v); i++ {
+		switch v[i] {
+		case '\\':
+			i++
+		case '{', '*', '?', '[', '~', '$', '`', '!', '^', '#', ';', '&', '|', '<', '>', '(', ')', '\n':
+			return false
+		}
+	}
+	return true
 }
 
 func doubleQuotedLiteral(p *syntax.DblQuoted) (string, bool) {
