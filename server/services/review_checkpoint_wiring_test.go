@@ -30,7 +30,8 @@ func listCheckpointCount(t *testing.T, svc *SessionService, id string) (int, err
 	return len(res.Msg.Checkpoints), nil
 }
 
-func TestSessionService_WiresReviewQueueApprovalStore(t *testing.T) {
+// GetReviewQueue reads approvals through the poller, wired here as BuildDependencies does.
+func TestSessionService_ForwardsPollerForReviewQueueApprovals(t *testing.T) {
 	t.Parallel()
 	fix := setupForkTestFixture(t)
 	// The service persists approvals under the shared test config dir, so a fixed ID collides with
@@ -40,6 +41,9 @@ func TestSessionService_WiresReviewQueueApprovalStore(t *testing.T) {
 		ID: approvalID, SessionID: sessionID, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour),
 	}))
 	fix.svc.GetReviewQueueInstance().Add(&queue.ReviewItem{SessionID: sessionID, Reason: queue.ReasonApprovalPending})
+	poller := session.NewReviewQueuePoller(fix.svc.GetReviewQueueInstance(), statusmgr.NewInstanceStatusManager(), nil)
+	poller.SetApprovalProvider(fix.svc.GetApprovalStore())
+	fix.svc.SetReviewQueuePoller(poller)
 
 	res, err := fix.svc.GetReviewQueue(context.Background(), connect.NewRequest(&sessionv1.GetReviewQueueRequest{}))
 

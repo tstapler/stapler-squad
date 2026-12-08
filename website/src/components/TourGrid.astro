@@ -1,7 +1,7 @@
 ---
-// /tours/ index body: the "Start here" strip and one h2 per category that has a built tour.
+// /tours/ index body: the "Start here" strip, then one h2 per category for the remaining built tours.
 import { clipDurationMs, formatWatch } from '../lib/tours/manifest';
-import { groupByCategory } from '../lib/tours/nav';
+import { groupByCategory, notInStartHere } from '../lib/tours/nav';
 import StartHereStrip from './StartHereStrip.astro';
 import type { TourEntry } from '../lib/tours/schema';
 import { basePath, builtTours, tourContext } from '../lib/tours/site';
@@ -9,7 +9,7 @@ import { basePath, builtTours, tourContext } from '../lib/tours/site';
 const tours = await builtTours();
 const { manifest } = tourContext();
 const base = basePath();
-const groups = groupByCategory(tours);
+const groups = groupByCategory(notInStartHere(tours));
 const watch = (t: TourEntry) => formatWatch(clipDurationMs(manifest, t.tour.clip));
 ---
 

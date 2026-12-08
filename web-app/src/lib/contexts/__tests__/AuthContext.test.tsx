@@ -72,7 +72,7 @@ describe("AuthProvider", () => {
   });
 
   it("AuthProvider_should_ExposeMethodExpiryAndLoginMethods_When_StatusLoads", async () => {
-    mockedStatus.mockResolvedValueOnce({ ...base, method: "local_code", expires_in_seconds: 600, login_methods: ["local_code"], local_token_header_hint: "x/y" });
+    mockedStatus.mockResolvedValueOnce({ ...base, method: "local_code", expires_in_seconds: 600, login_methods: ["local_code"], local_token_header_hint: "x/y", passkey_rp_id: "app.example.test" });
 
     const both = renderHook(() => ({ auth: useAuth(), clock: useSessionClockValue() }), { wrapper });
     await act(async () => undefined);
@@ -83,6 +83,7 @@ describe("AuthProvider", () => {
       expiresInSeconds: 600,
       loginMethods: ["local_code"],
       localTokenHeaderHint: "x/y",
+      passkeyRpId: "app.example.test",
     });
     expect(both.result.current.clock).toEqual({ remainingSeconds: 600, warning: "soon" });
   });

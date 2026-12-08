@@ -23,6 +23,7 @@ go_library(
         "dependencies_llm.go",
         "dependencies_session_io.go",
         "dependencies_workflow_engine.go",
+        "domain_check_wiring.go",
         "e2e_debug_routes.go",
         "escape_events_migration.go",
         "flag_gates.go",

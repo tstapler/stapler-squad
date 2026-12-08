@@ -37,7 +37,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/completionreview"
 	"github.com/tstapler/stapler-squad/server/services/devtools"
 	"github.com/tstapler/stapler-squad/server/services/diagnosesvc"
-	"github.com/tstapler/stapler-squad/server/services/domainage"
 	"github.com/tstapler/stapler-squad/server/services/escapecode"
 	"github.com/tstapler/stapler-squad/server/services/federation"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -1076,11 +1075,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Wire the classifier and analytics store for auto-approve/deny before manual review
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
 	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
-	// Wire the domain age checker (enabled by default) for newly-registered domain escalation
-	// Shared with the PreToolUse IPC classifier so one cache serves both hooks.
-	domainChecker := domainage.NewDomainAgeChecker(true)
-	approvalHandler.SetDomainChecker(domainChecker)
-	srv.hookIPC.setDomainChecker(domainChecker, deps.SessionService)
+	wireDomainChecker(approvalHandler, srv.hookIPC, deps.SessionService) // off unless STAPLER_SQUAD_DOMAIN_AGE_CHECK is set
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.

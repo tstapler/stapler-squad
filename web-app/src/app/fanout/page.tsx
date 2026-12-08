@@ -4,7 +4,7 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "@/lib/nav";
 import { usePageView } from "@/lib/analytics/usePageView";
-import { Session, SessionStatus } from "@/gen/session/v1/types_pb";
+import { SessionStatus, type Session } from "@/gen/session/v1/types_pb";
 import { DiffViewer } from "@/components/sessions/DiffViewer";
 import { SessionVcsProvider } from "@/lib/contexts/SessionVcsContext";
 import { getApiBaseUrl } from "@/lib/config";
@@ -31,7 +31,9 @@ function statusLabel(s: Session): string {
 function FanoutComparison({ groupId }: { groupId: string }) {
   usePageView();
   const [members, setMembers] = useState<Session[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  // Poll errors clear on the next good poll; a pick error stays until the next pick.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [pickError, setPickError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
 
@@ -46,10 +48,10 @@ function FanoutComparison({ groupId }: { groupId: string }) {
       const next = await listFanoutMembers(groupId);
       if (seq !== requestSeq.current) return;
       setMembers(next);
-      setError(null);
+      setLoadError(null);
     } catch (err) {
       if (seq !== requestSeq.current) return;
-      setError(getErrorMessage(err, "Fan-out request failed"));
+      setLoadError(getErrorMessage(err, "Fan-out request failed"));
     }
   }, [groupId]);
 
@@ -57,29 +59,30 @@ function FanoutComparison({ groupId }: { groupId: string }) {
     if (!groupId) return;
     void refresh();
     const t = setInterval(() => void refresh(), POLL_MS);
+    const latest = requestSeq;
     return () => {
       clearInterval(t);
-      requestSeq.current++; // invalidate in-flight requests after unmount/groupId change
+      latest.current++; // invalidate in-flight requests after unmount/groupId change
     };
   }, [groupId, refresh]);
 
   const pick = async (sessionId: string) => {
     if (pending) return;
     setPending(true);
-    setError(null);
+    setPickError(null);
     try {
       const res = await pickFanoutWinner(groupId, sessionId);
       if (res.failedArchiveSessionIds.length > 0) {
         // Leave picking enabled: repeating the same pick is idempotent and retries the archive.
         await refresh();
-        setError(`Winner merged, but ${res.failedArchiveSessionIds.length} other variant(s) could not be archived. Pick the same winner again to retry.`);
+        setPickError(`Winner merged, but ${res.failedArchiveSessionIds.length} other variant(s) could not be archived. Pick the same winner again to retry.`);
       } else {
         setPicked(sessionId);
         await refresh();
       }
     } catch (err) {
       // Includes the structured merge-conflict error (Aborted) — surfaced, base branch unchanged.
-      setError(getErrorMessage(err, "Fan-out request failed"));
+      setPickError(getErrorMessage(err, "Fan-out request failed"));
     } finally {
       setConfirming(null);
       setPending(false);
@@ -87,6 +90,7 @@ function FanoutComparison({ groupId }: { groupId: string }) {
   };
 
   if (!groupId) return <div className={styles.page}>Missing groupId.</div>;
+  const error = pickError ?? loadError;
 
   return (
     <div className={styles.page} data-testid="fanout-comparison">
@@ -107,10 +111,12 @@ function FanoutComparison({ groupId }: { groupId: string }) {
               </div>
               {confirming === s.id ? (
                 <button data-testid={`fanout-confirm-${s.id}`} disabled={pending} onClick={() => void pick(s.id)}>
+                  {/* analytics-exempt */}
                   Confirm: merge this variant and archive the others
                 </button>
               ) : (
                 <button data-testid={`fanout-pick-${s.id}`} disabled={!canPick || pending} onClick={() => setConfirming(s.id)}>
+                  {/* analytics-exempt */}
                   Pick as winner
                 </button>
               )}

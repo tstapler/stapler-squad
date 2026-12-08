@@ -166,7 +166,7 @@ func (s *UnfinishedWorkService) ListUnfinishedWork(
 }
 
 // WatchUnfinishedWork streams real-time updates to connected clients.
-// Pattern: send initial snapshot → subscribe to EventBus → forward events until disconnect.
+// Pattern: subscribe to EventBus → send initial snapshot → forward events until disconnect.
 func (s *UnfinishedWorkService) WatchUnfinishedWork(
 	ctx context.Context,
 	_ *connect.Request[sessionv1.WatchUnfinishedWorkRequest],
@@ -175,7 +175,13 @@ func (s *UnfinishedWorkService) WatchUnfinishedWork(
 	done := streammetrics.TrackOpenStream("WatchUnfinishedWork")
 	defer done()
 
-	// 1. Send initial snapshot.
+	// 1. Subscribe first, so no scan can finish between the snapshot and the subscription.
+	eventCh, subID := s.eventBus.Subscribe(ctx)
+	defer s.eventBus.Unsubscribe(subID)
+
+	// 2. Send initial snapshot, ending with ScanCompleted if it is final. Completion is read
+	// first so the snapshot is at least that fresh.
+	completed := s.scanCompletedIfFinal()
 	results := s.scanner.GetAllResults()
 	pathIndex, prIndex := s.instanceIndexes()
 	for _, r := range results {
@@ -190,9 +196,11 @@ func (s *UnfinishedWorkService) WatchUnfinishedWork(
 		}
 	}
 
-	// 2. Subscribe to EventBus.
-	eventCh, subID := s.eventBus.Subscribe(ctx)
-	defer s.eventBus.Unsubscribe(subID)
+	if completed != nil {
+		if err := stream.Send(completed); err != nil {
+			return fmt.Errorf("send snapshot completion: %w", err)
+		}
+	}
 
 	// 3. Forward events.
 	for {
@@ -249,15 +257,23 @@ func (s *UnfinishedWorkService) convertUnfinishedEvent(evt *events.Event) *sessi
 			},
 		}
 	case unfinished.EventUnfinishedScanCompleted:
-		return &sessionv1.UnfinishedWorkEvent{
-			Payload: &sessionv1.UnfinishedWorkEvent_ScanCompleted{
-				ScanCompleted: &sessionv1.ScanCompleted{
-					CompletedAt: timestamppb.New(evt.Timestamp),
-				},
-			},
-		}
+		return s.scanCompletedIfFinal()
 	}
 	return nil
+}
+
+// scanCompletedIfFinal returns nil while any tracked repo has yet to answer: the client
+// takes ScanCompleted as leave to call an empty list clean.
+func (s *UnfinishedWorkService) scanCompletedIfFinal() *sessionv1.UnfinishedWorkEvent {
+	completedAt, failedRepos, final := s.scanner.SnapshotCompletion()
+	if !final {
+		return nil
+	}
+	done := &sessionv1.ScanCompleted{FailedRepos: failedRepos}
+	if !completedAt.IsZero() {
+		done.CompletedAt = timestamppb.New(completedAt)
+	}
+	return &sessionv1.UnfinishedWorkEvent{Payload: &sessionv1.UnfinishedWorkEvent_ScanCompleted{ScanCompleted: done}}
 }
 
 // ScanUnfinishedWork triggers an immediate scan.

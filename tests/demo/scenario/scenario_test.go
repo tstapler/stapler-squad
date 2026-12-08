@@ -2,6 +2,9 @@ package scenario
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -16,20 +19,68 @@ type call struct{ service, method string }
 type fakeClient struct {
 	mu    sync.Mutex
 	calls []call
+	hooks []string
+	// home is the fake server's ~/.claude; worktree answers new sessions.
+	home, worktree string
+	// remote makes the server blind to files this process creates.
+	remote       bool
+	workflowDirs []string
 }
 
-func (f *fakeClient) Call(_ context.Context, service, method string, _, resp any) error {
+func newFakeClient(t *testing.T) *fakeClient {
+	t.Helper()
+	worktree := t.TempDir()
+	if err := os.Mkdir(filepath.Join(worktree, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claude := filepath.Join(t.TempDir(), ".claude")
+	if err := os.Mkdir(claude, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return &fakeClient{home: claude, worktree: worktree}
+}
+
+func (f *fakeClient) Call(_ context.Context, service, method string, req, resp any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, call{service, method})
-	if out, ok := resp.(*struct {
-		Item struct {
-			ID string `json:"id"`
-		} `json:"item"`
-	}); ok {
-		out.Item.ID = "item-x"
+	if method == "CreateWorkflow" {
+		dir, _ := req.(map[string]any)["targetDirectory"].(string)
+		f.workflowDirs = append(f.workflowDirs, dir)
 	}
+	if resp == nil {
+		return nil
+	}
+	prefix := ""
+	if method == "ListPathCompletions" {
+		prefix, _ = req.(map[string]any)["pathPrefix"].(string)
+	}
+	info, statErr := os.Stat(prefix)
+	canned, err := json.Marshal(map[string]any{
+		"item":       map[string]any{"id": "item-x"},
+		"session":    map[string]any{"id": "session-x", "worktreeDir": f.worktree},
+		"baseDir":    filepath.Dir(f.home),
+		"pathExists": !f.remote && statErr == nil && info.IsDir(),
+	})
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(canned, resp)
+}
+
+func (f *fakeClient) Hook(_ context.Context, session string, _ any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hooks = append(f.hooks, session)
 	return nil
+}
+
+func (f *fakeClient) count() map[call]int {
+	count := map[call]int{}
+	for _, cl := range f.calls {
+		count[cl]++
+	}
+	return count
 }
 
 func TestDefaultScenarioDelegatesToLegacySeeder(t *testing.T) {
@@ -111,52 +162,160 @@ func TestSeedFilesWritesBundleSessions(t *testing.T) {
 
 func TestSeedRPCCallsExpectedEndpoints(t *testing.T) {
 	t.Parallel()
-	c, err := Compose([]string{"backlog", "approvals"}, Deps{WorkDir: t.TempDir()})
+	var backdated []BacklogHistory
+	backdate := func(_ context.Context, items []BacklogHistory) error { backdated = items; return nil }
+	c, err := Compose([]string{"backlog", "approvals"}, Deps{WorkDir: t.TempDir(), Backdate: backdate, OwnHome: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fc := &fakeClient{}
+	fc := newFakeClient(t)
 	if err := c.SeedRPC(context.Background(), fc, refA()); err != nil {
 		t.Fatal(err)
 	}
-	count := map[call]int{}
-	for _, cl := range fc.calls {
-		count[cl]++
-	}
 	want := map[call]int{
+		{"SessionService", "ListPathCompletions"}:         2,
 		{"SessionService", "UpdateFeatureFlag"}:           2,
-		{"SessionService", "UpsertApprovalRule"}:          3,
-		{"BacklogService", "CreateBacklogItem"}:           5,
-		{"BacklogService", "TransitionBacklogItemStatus"}: 10, // ready 1 + in_progress 2 + review 3 + done 4
-		{"SessionService", "CreateSession"}:               1,
+		{"SessionService", "UpsertApprovalRule"}:          5,
+		{"BacklogService", "CreateBacklogItem"}:           8,
+		{"BacklogService", "AddBacklogItemDependency"}:    1,
+		{"BacklogService", "TransitionBacklogItemStatus"}: 26,
+		{"SessionService", "CreateSession"}:               3,
+		{"SessionService", "UpdateSession"}:               3,
+		{"SessionService", "GetSessionDiff"}:              1,
 	}
-	if !reflect.DeepEqual(count, want) {
-		t.Fatalf("calls = %v, want %v", count, want)
+	if got := fc.count(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
+	}
+	if len(fc.hooks) != 11 {
+		t.Errorf("hook requests = %d, want 11", len(fc.hooks))
+	}
+	if len(backdated) != 8 {
+		t.Errorf("backdated items = %d, want 8", len(backdated))
 	}
 }
 
 func TestSeedRPCSeedsNotificationsTaggingRulesAndWorkflows(t *testing.T) {
 	t.Parallel()
-	c, err := Compose([]string{"notifications", "automation"}, Deps{WorkDir: t.TempDir()})
+	c, err := Compose([]string{"notifications", "automation"}, Deps{WorkDir: t.TempDir(), OwnHome: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	fc := &fakeClient{}
+	fc := newFakeClient(t)
 	if err := c.SeedRPC(context.Background(), fc, refA()); err != nil {
 		t.Fatal(err)
 	}
-	count := map[call]int{}
-	for _, cl := range fc.calls {
-		count[cl]++
-	}
 	want := map[call]int{
-		{"SessionService", "SendNotification"}:  3,
-		{"SessionService", "UpsertTaggingRule"}: 2,
-		{"SessionService", "CreateWorkflow"}:    2,
+		{"SessionService", "ListPathCompletions"}: 2,
+		{"SessionService", "SendNotification"}:    4,
+		{"SessionService", "UpsertTaggingRule"}:   2,
+		{"SessionService", "CreateWorkflow"}:      2,
 	}
-	if !reflect.DeepEqual(count, want) {
-		t.Fatalf("calls = %v, want %v", count, want)
+	if got := fc.count(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("calls = %v, want %v", got, want)
 	}
+	for _, dir := range fc.workflowDirs {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+			t.Errorf("workflow directory %q must exist, or running it fails: %v", dir, err)
+		}
+	}
+}
+
+func seedFake(t *testing.T, fc *fakeClient, ownHome string, scenarios ...string) error {
+	t.Helper()
+	c, err := Compose(scenarios, Deps{OwnHome: ownHome, WorkDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.SeedRPC(context.Background(), fc, refA())
+}
+
+// ownHomeServer is a fake server running with the seeding user's HOME.
+func ownHomeServer(t *testing.T) (*fakeClient, string) {
+	t.Helper()
+	fc := newFakeClient(t)
+	return fc, filepath.Dir(fc.home)
+}
+
+func assertOnlyReadCalls(t *testing.T, fc *fakeClient) {
+	t.Helper()
+	for c := range fc.count() {
+		if c.method != "ListPathCompletions" {
+			t.Errorf("%s ran before the refusal", c.method)
+		}
+	}
+}
+
+func TestSeedHomeWritesIntoTheServersClaudeDirOnly(t *testing.T) {
+	t.Parallel()
+	fc := newFakeClient(t)
+	if err := seedFake(t, fc, t.TempDir(), "history"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(fc.home, "history.jsonl"))
+	if err != nil || !info.ModTime().Equal(refA().Add(-time.Hour)) {
+		t.Fatalf("history.jsonl: %v, %v", info, err)
+	}
+	server := filepath.Dir(fc.home)
+	if left, err := filepath.Glob(filepath.Join(server, ".ssq-seed-probe-*")); err != nil || len(left) != 0 {
+		t.Errorf("probe left behind: %v %v", left, err)
+	}
+	if info, err := os.Stat(filepath.Join(server, DemoMarker)); err != nil || !info.IsDir() {
+		t.Errorf("the recorder's marker must exist: %v", err)
+	}
+	if err := seedFake(t, fc, t.TempDir(), "history"); err == nil || !strings.Contains(err.Error(), "already has a history") {
+		t.Errorf("a populated ~/.claude must be refused, got %v", err)
+	}
+	if err := seedFake(t, newFakeClient(t), "", "history"); err == nil {
+		t.Error("seeding without OwnHome must fail")
+	}
+}
+
+// Every scenario list, with or without ~/.claude files, is refused before it changes anything.
+func TestSeedRPCRefusesTheOwnHomeBeforeAnyMutation(t *testing.T) {
+	t.Parallel()
+	for _, names := range [][]string{{DefaultName}, {"approvals"}, {"notifications"}, {"approvals", "history"}} {
+		fc, own := ownHomeServer(t)
+		existing := filepath.Join(fc.home, "demo-probe.md")
+		if err := os.WriteFile(existing, []byte("mine"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := seedFake(t, fc, own, names...); err == nil || !strings.Contains(err.Error(), "your own") {
+			t.Fatalf("%v: the seeding user's home must be refused, got %v", names, err)
+		}
+		assertOnlyReadCalls(t, fc)
+		if data, err := os.ReadFile(existing); err != nil || string(data) != "mine" {
+			t.Errorf("%v: an existing file was touched: %q %v", names, data, err)
+		}
+		if _, err := os.Stat(filepath.Join(own, DemoMarker)); !os.IsNotExist(err) {
+			t.Errorf("%v: the own home was marked: %v", names, err)
+		}
+	}
+}
+
+func TestSeedRPCRefusesASymlinkedClaudeDirAndARemoteServer(t *testing.T) {
+	t.Parallel()
+	own := t.TempDir()
+	if err := os.Mkdir(filepath.Join(own, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linked := newFakeClient(t)
+	if err := os.Remove(linked.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(own, ".claude"), linked.home); err != nil {
+		t.Fatal(err)
+	}
+	if err := seedFake(t, linked, own, "approvals"); err == nil || !strings.Contains(err.Error(), "your own") {
+		t.Errorf("a ~/.claude linked to the own one must be refused, got %v", err)
+	}
+	assertOnlyReadCalls(t, linked)
+
+	remote := newFakeClient(t)
+	remote.remote = true
+	if err := seedFake(t, remote, own, "approvals"); err == nil || !strings.Contains(err.Error(), "this host") {
+		t.Errorf("a server on another filesystem must be refused, got %v", err)
+	}
+	assertOnlyReadCalls(t, remote)
 }
 
 func TestTimestampsAreFixedOffsetsFromRef(t *testing.T) {

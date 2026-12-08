@@ -1,4 +1,6 @@
 {
   "id": "workflow-cron-schedule-input",
-  "status": "grandfathered"
+  "help": "workflows#schedules",
+  "website": "tours/reusable-workflows",
+  "tour": "reusable-workflows"
 }

@@ -64,6 +64,8 @@ interface AuthState {
   loginMethods?: LoginMethod[];
   /** Server's path to the local-token header file. Untrusted input until the sign-in command builder allowlists it (B2). */
   localTokenHeaderHint?: string;
+  /** Set only for a signed-in session on a proxy host: the address passkeys here are tied to. */
+  passkeyRpId?: string;
 }
 
 export interface AuthContextValue extends AuthState {
@@ -102,6 +104,7 @@ function stateFromStatus(status: AuthStatus): AuthState {
     expiresInSeconds: status.expires_in_seconds,
     loginMethods: status.login_methods,
     localTokenHeaderHint: status.local_token_header_hint,
+    passkeyRpId: status.passkey_rp_id,
   };
 }
 
