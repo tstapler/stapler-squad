@@ -85,7 +85,7 @@ server/services/backlogsvc/backlogkernel files=7 loc=275 imports=10
 server/services/backlogsvc/backlogproto files=5 loc=1036 imports=11
 server/services/backlogsvc/reads files=5 loc=1226 imports=15
 server/services/backlogsvc/steer files=8 loc=1425 imports=18
-server/services/backlogsvc/triage files=10 loc=2656 imports=27
+server/services/backlogsvc/triage files=11 loc=2798 imports=27
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
 server/services/sessionbundle files=4 loc=862 imports=9
