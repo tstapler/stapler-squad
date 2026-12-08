@@ -5,6 +5,7 @@ go_library(
     name = "claudehistory",
     srcs = [
         "history.go",
+        "model.go",
         "transcripts.go",
     ],
     importpath = "github.com/tstapler/stapler-squad/session/claudehistory",
@@ -25,6 +26,7 @@ go_test(
         "history_messages_test.go",
         "history_reload_test.go",
         "history_test.go",
+        "model_test.go",
         "transcripts_test.go",
     ],
     embed = [":claudehistory"],

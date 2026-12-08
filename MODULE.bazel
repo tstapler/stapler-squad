@@ -45,6 +45,9 @@ single_version_override(
 bazel_dep(name = "libevent", version = "2.1.12-stable.bcr.0")
 bazel_dep(name = "ncurses", version = "6.4.20221231.bcr.15")
 
+# macOS only: tmux 3.8 requires jemalloc there (its calloc can return unzeroed memory).
+bazel_dep(name = "jemalloc", version = "5.4.0")
+
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
 
 http_archive(

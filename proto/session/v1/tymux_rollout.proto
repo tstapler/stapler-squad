@@ -64,6 +64,9 @@ message TymuxRolloutStatus {
   // The running tymuxd compared with the binary stapler-squad would spawn.
   // Populated by GetTymuxRolloutStatus and ReplaceTymuxd; unset on the other RPCs.
   TymuxdVersionInfo daemon = 5;
+  // True when the configured tymuxd binary (tymux.TymuxdBinary()) is resolvable
+  // on this host. Populated on every RPC, not just GetTymuxRolloutStatus.
+  bool binary_available = 6;
 }
 
 enum TymuxdVersionDirection {

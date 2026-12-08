@@ -10,8 +10,8 @@ func automationBundle(_ time.Time) Bundle {
 			{ID: "tr-2", Name: "Tag infra work", PathPattern: "infra", OutputTag: "DevOps", Priority: 20},
 		},
 		Workflows: []Workflow{
-			{Slug: "review-then-merge", Name: "Review then merge", Description: "idea, plan, implement, review", Command: "/review"},
-			{Slug: "nightly-dependency-check", Name: "Nightly dependency check", Description: "cron 0 3 * * *", Command: "/deps", Cron: "0 3 * * *"},
+			{Slug: "review-then-merge", Name: "Review then merge", Description: "Starts a session in checkout-service with /review", Command: "/review"},
+			{Slug: "nightly-dependency-check", Name: "Nightly dependency check", Description: "Runs /deps every night at 03:00", Command: "/deps", Cron: "0 3 * * *"},
 		},
 	}
 }

@@ -1,6 +1,8 @@
 // @feature website:landing-page, website:install-command, website:docs-nav
 // Phase 6 (validation.md's "UX Acceptance Tests" table): design/ux.md §5
 // criteria 1, 2, 3, 5, 8 (partial), 10, 18 against the splash landing page.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect } from '@playwright/test';
 import { LandingPage } from './pages/LandingPage';
 import { DocsPage } from './pages/DocsPage';
@@ -96,8 +98,8 @@ test.describe('Landing page — UX acceptance', () => {
 		// whichever form the build gave it: an <img> (PR gate, no clips) or a
 		// <video> (deploy build, where the recorded clip replaces the screenshot).
 		// A failed fetch never collapses to blank, layout-shifting space.
-		const alt =
-			'Dashboard showing status badges, diff stats, tags, and approvals for all agents at a glance';
+		const mediaJson = join(import.meta.dirname, '..', '..', 'src', 'content', 'feature-media.json');
+		const alt: string = JSON.parse(readFileSync(mediaJson, 'utf8')).Dashboard.alt;
 		const card = landing.featureCards().filter({ has: page.getByRole('heading', { name: 'Dashboard', exact: true }) });
 		await expect(card).toHaveCount(1);
 		const clip = card.getByTestId('feature-card-video');

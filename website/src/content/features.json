@@ -1,10 +1,10 @@
 [
 	{
 		"heading": "Dashboard",
-		"description": "See all your AI agents at a glance. Status badges, diff stats, tags, and categories give you a complete picture without opening a single terminal.",
+		"description": "See all your AI agents at a glance. Each row shows status and last activity, and you can add diff, branch, agent and memory columns.",
 		"category": "Visibility",
 		"screenshot": "/shots/01-dashboard.webp",
-		"alt": "Dashboard showing status badges, diff stats, tags, and approvals for all agents at a glance",
+		"alt": "Dashboard session list showing each agent with its status and last activity",
 		"demoClip": {
 			"name": "session-dashboard",
 			"ext": "webm"
@@ -21,10 +21,17 @@
 	},
 	{
 		"heading": "Browser Element Inspector",
-		"description": "While watching an agent's browser in the Browser tab, click Inspect, then click any element in the live view.",
+		"description": "Click an element in an agent's live browser view to inspect it. Linux only, and off by default: needs the browser-passthrough flag, Chrome, Xvfb, x11vnc and xdotool.",
 		"category": "Visibility",
 		"screenshot": "/shots/browser-inspector.webp",
-		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent"
+		"alt": "A session open on its Browser tab, where page elements can be inspected and sent to the agent once browser passthrough is enabled"
+	},
+	{
+		"heading": "Files Tab",
+		"description": "Browse a session's working directory, open files and search their contents. Read-only by default.",
+		"category": "Visibility",
+		"screenshot": "/shots/files-tab.webp",
+		"alt": "A session's Files tab with a content search listing three matches and the matching file open"
 	},
 	{
 		"heading": "Diff Viewer",
@@ -35,19 +42,51 @@
 		"tour": "dashboard-lifecycle"
 	},
 	{
+		"heading": "Insights",
+		"description": "See token use and estimated cost across your sessions, with findings that point at wasteful ones.",
+		"category": "Visibility",
+		"screenshot": "/shots/insights.webp",
+		"alt": "The Insights page showing waste findings and totals for cost and tokens",
+		"tour": "insights-cost"
+	},
+	{
 		"heading": "Notifications",
-		"description": "Real-time alerts when agents need attention — approvals pending, sessions paused, or errors detected — without polling.",
+		"description": "Real-time alerts when agents need you: pending approvals, questions waiting for input, finished tasks and errors.",
 		"category": "Visibility",
 		"screenshot": "/shots/notifications.webp",
 		"alt": "The notifications page listing alerts for agents that need attention, with an unread count",
 		"tour": "attention-notifications"
 	},
 	{
+		"heading": "Omnibar",
+		"description": "Press Ctrl+K or Cmd+K to find a session or start one from a path, URL, alias or saved workflow.",
+		"category": "Organisation",
+		"screenshot": "/shots/omnibar.webp",
+		"alt": "The omnibar searching for pricing, listing three matching sessions above a New Session entry",
+		"tour": "omnibar-start-agent"
+	},
+	{
+		"heading": "Aliases",
+		"description": "Save a directory and program under a name such as @shop, group related names, and start a session by typing @.",
+		"category": "Organisation",
+		"screenshot": "/shots/aliases.webp",
+		"alt": "The Aliases section of Settings listing three aliases with their group, path and program",
+		"tour": "omnibar-start-agent"
+	},
+	{
+		"heading": "Saved Workflows",
+		"description": "Save a prompt with its directory, then run it with an input from the Workflows page or the omnibar, or on a cron schedule.",
+		"category": "Organisation",
+		"screenshot": "/shots/saved-workflows.webp",
+		"alt": "The Workflows page listing saved workflows with their target directories and schedules",
+		"tour": "reusable-workflows"
+	},
+	{
 		"heading": "Instant Search",
-		"description": "Type to filter sessions in real time across titles, paths, branches, and tags. \"payment\" narrows 6 agents down to 2 immediately.",
+		"description": "Type to filter sessions in real time across titles, paths, branches, and tags.",
 		"category": "Organisation",
 		"screenshot": "/shots/02-search-payment.webp",
-		"alt": "Instant search narrowing the session list from 6 agents down to 2 as the query \"payment\" is typed",
+		"alt": "The session list filtered by the search query \"payment\", showing the matching sessions",
 		"tour": "organise-at-scale"
 	},
 	{
@@ -55,12 +94,12 @@
 		"description": "Filter by status to surface agents that need your attention — spot every Needs Approval gate without scrolling through the full list.",
 		"category": "Organisation",
 		"screenshot": "/shots/03-needs-approval.webp",
-		"alt": "Status filter showing every session with a Needs Approval gate, with other statuses hidden",
+		"alt": "The session list filtered to show only sessions that need approval",
 		"tour": "organise-at-scale"
 	},
 	{
 		"heading": "Tag-Based Grouping",
-		"description": "Switch between 8 grouping strategies — tag, category, status, branch, path, program, session type, or flat list. A single session can appear under multiple tags simultaneously.",
+		"description": "Switch between 11 grouping strategies: category, tag, branch, path, program, status, session type, project, workflow, stale, or a flat list. A session appears under each of its tags.",
 		"category": "Organisation",
 		"screenshot": "/shots/04-group-by-tag.webp",
 		"alt": "Sessions grouped by tag, with a single session appearing under more than one tag group",
@@ -71,22 +110,22 @@
 		"description": "Select multiple sessions and act on them together — pause, resume, delete, or tag in one operation.",
 		"category": "Organisation",
 		"screenshot": "/shots/bulk-actions.webp",
-		"alt": "Select mode on the session list with the bulk action toolbar for pausing, resuming and tagging several sessions at once"
+		"alt": "Select mode with sessions selected and the bulk action bar for pausing, resuming, tagging or deleting them"
 	},
 	{
 		"heading": "Review Queue",
-		"description": "Structured triage for every pending agent action. Review diffs and approve or reject before anything reaches your codebase.",
+		"description": "One list of the sessions waiting on you. Approve or deny a pending tool request, turn it into a rule, or skip the item.",
 		"category": "Review & Approval",
 		"screenshot": "/shots/05-review-queue.webp",
-		"alt": "Review Queue listing pending agent actions with diffs ready to approve or reject before they reach the codebase",
+		"alt": "The Review Queue listing sessions waiting for a decision, with actions on each item",
 		"tour": "approval-review"
 	},
 	{
 		"heading": "Auto-Approval Rules",
-		"description": "100+ built-in rules block dangerous operations automatically. Read-only commands, safe git operations, and common dev tasks are pre-approved out of the box.",
+		"description": "100+ built-in rules allow, block or escalate tool requests. Read-only commands, safe git operations, and common dev tasks are allowed out of the box.",
 		"category": "Review & Approval",
 		"screenshot": "/shots/06-rules.webp",
-		"alt": "List of 100+ built-in auto-approval rules covering read-only commands, safe git operations, and common dev tasks",
+		"alt": "The rules page listing built-in rules that allow, block or escalate tool requests",
 		"demoClip": {
 			"name": "auto-approval-rules",
 			"ext": "webm"
@@ -95,40 +134,49 @@
 	},
 	{
 		"heading": "Custom Rules",
-		"description": "Teach Stapler Squad what's always safe for your project. Add a pattern like ^git log once and never review it again.",
-		"category": "Organisation",
+		"description": "Add your own rules on top of the built-ins. Match a tool, program or command pattern such as ^chmod \\+x scripts/, and choose to allow, block or escalate it.",
+		"category": "Review & Approval",
 		"screenshot": "/shots/07-add-rule.webp",
-		"alt": "Adding a custom approval-rule pattern like ^git log so it is never flagged for manual review again",
+		"alt": "The custom approval rule form filled in with the details of a new rule",
 		"tour": "approval-review"
 	},
 	{
 		"heading": "Approval Analytics",
-		"description": "Visualise decision trends and classifier performance over time. See which rules fire most, how often agents are approved vs. blocked, and where your review time is going.",
+		"description": "See how approval requests were decided over time: auto-allow and manual-review rates, a daily breakdown, and the tools and rules that fire most.",
 		"category": "Review & Approval",
 		"screenshot": "/shots/approval-analytics.webp",
-		"alt": "The Approval Analytics section showing how automatic rules decided past approval requests",
+		"alt": "The Approval Analytics section summarising how approval requests were decided over a time window",
 		"tour": "approval-review"
 	},
 	{
 		"heading": "History Search",
-		"description": "Searchable, filterable record of every agent action across all sessions. Filter by session, time range, action type, or free-text search to find exactly what happened and when.",
+		"description": "Search your past Claude conversations by title or full text. Date, model and branch filters narrow the metadata list only; the branch shown is the project directory's current branch.",
 		"category": "History & Debugging",
 		"screenshot": "/shots/history-search.webp",
-		"alt": "The history browser with full-text search across past agent conversations"
+		"alt": "The history browser listing past Claude conversations with the details of one entry open",
+		"tour": "pick-up-where-you-left-off"
+	},
+	{
+		"heading": "Resume Past Conversations",
+		"description": "Open a past conversation, read its recent messages, and resume it in a new session.",
+		"category": "History & Debugging",
+		"screenshot": "/shots/resume-conversation.webp",
+		"alt": "The Resume Session dialog for a past conversation, showing the new session name and its directory",
+		"tour": "pick-up-where-you-left-off"
 	},
 	{
 		"heading": "Logs Viewer",
-		"description": "Live-tail application logs with time range picker, multi-select filters, export, and density controls. No need to SSH in to debug an agent.",
+		"description": "Live-tail the Stapler Squad application logs in the browser, with a time range picker, level filters, search, a patterns view and export.",
 		"category": "History & Debugging",
 		"screenshot": "/shots/logs-viewer.webp",
-		"alt": "The application logs page with time range, export and density controls"
+		"alt": "The application logs page with a time range picker, level filters and log entries"
 	},
 	{
 		"heading": "Config Viewer",
-		"description": "Inspect your current Stapler Squad configuration directly from the UI — no hunting for JSON files.",
+		"description": "View and edit your Claude configuration files in ~/.claude from Settings, under Config Files.",
 		"category": "History & Debugging",
 		"screenshot": "/shots/config-viewer.webp",
-		"alt": "The configuration page showing the current settings sections"
+		"alt": "The Config Files tab showing a Claude configuration file open in the editor"
 	},
 	{
 		"heading": "Parallel Fan-Out",
@@ -140,9 +188,9 @@
 	},
 	{
 		"heading": "Isolated Git Workspaces",
-		"description": "Every agent gets its own git worktree. No branch conflicts, no dirty state bleed between sessions. Merge when you're ready.",
+		"description": "Worktree sessions get their own checkout and branch, so parallel agents don't overwrite each other. Directory sessions work in the folder you choose.",
 		"category": "Infrastructure",
 		"screenshot": "/shots/08-final.webp",
-		"alt": "Each agent session running in its own isolated git worktree with no branch conflicts between sessions"
+		"alt": "Sessions grouped by branch, with worktree sessions each on their own branch"
 	}
 ]

@@ -33,7 +33,7 @@ describe('scene discovery', () => {
 });
 
 describe('shotlist discovery', () => {
-  const shot = { name: 's-1', route: '/', landmark: 'main' };
+  const shot = { name: 's-1', route: '/', landmark: 'main', proves: async () => undefined };
   test('the file name must equal shotlist.name and the list must have shots', () => {
     expect(() => validateShotList('a.ts', { shotlist: { name: 'b', shots: [shot] } })).toThrow(/shotlist.name/);
     expect(() => validateShotList('a.ts', { shotlist: { name: 'a', shots: [] } })).toThrow(/no shots/);
