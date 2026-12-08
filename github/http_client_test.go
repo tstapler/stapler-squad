@@ -727,3 +727,23 @@ func TestClassifyGHResponse_should_NotCallGatewayHTMLBlockARateLimit_When403With
 		t.Fatal("JSON 403 with Retry-After must stay a secondary rate limit")
 	}
 }
+
+func TestRateLimitTransport_should_NotSkipRequest_When_OtherHostIsLimited(t *testing.T) {
+	resetRateLimiterForTest(t)
+	hit := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	DefaultRateLimiter.setLimitedUntilForHost("api.github.com", time.Now().Add(time.Minute))
+
+	resp, err := doGHRequestWithOrigin(t, server.URL, OriginInteractive)
+	if err != nil {
+		t.Fatalf("request to an unaffected host failed: %v", err)
+	}
+	resp.Body.Close()
+	if !hit {
+		t.Fatal("request never reached the server")
+	}
+}

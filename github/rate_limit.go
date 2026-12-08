@@ -58,6 +58,9 @@ var DefaultRateLimiter = &RateLimiter{}
 type RateLimiter struct {
 	mu               sync.RWMutex
 	rateLimitedUntil time.Time
+	// hostLimitedUntil scopes a limit to the API host that reported it, so
+	// exhausting github.com does not block a GHES host's requests.
+	hostLimitedUntil map[string]time.Time
 	snapshot         atomic.Pointer[RateLimiterSnapshot]
 }
 
@@ -85,6 +88,10 @@ type RateLimiterSnapshot struct {
 // not need to invoke this manually.
 func (r *RateLimiter) Update(resp *http.Response) {
 	resource := resp.Header.Get("X-RateLimit-Resource")
+	host := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		host = resp.Request.URL.Host
+	}
 
 	// Parse remaining / limit / reset headers.
 	remaining := -1
@@ -160,7 +167,7 @@ func (r *RateLimiter) Update(resp *http.Response) {
 					"retry_after_s", secs,
 					"resource", resource,
 					"resume_at", until.Format(time.RFC3339))
-				r.setLimitedUntil(until)
+				r.setLimitedUntilForHost(host, until)
 				return
 			}
 		}
@@ -184,26 +191,58 @@ func (r *RateLimiter) Update(resp *http.Response) {
 			"resource", resource,
 			"reset_at", resetAt.Format(time.RFC3339),
 			"resume_at", until.Format(time.RFC3339))
-		r.setLimitedUntil(until)
+		r.setLimitedUntilForHost(host, until)
 	}
 }
 
-// IsLimited returns true and the resume time if the client is currently rate limited.
+// IsLimited returns true and the resume time if any host is currently rate limited.
 func (r *RateLimiter) IsLimited() (bool, time.Time) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if time.Now().Before(r.rateLimitedUntil) {
-		return true, r.rateLimitedUntil
+	until := r.rateLimitedUntil
+	for _, t := range r.hostLimitedUntil {
+		if t.After(until) {
+			until = t
+		}
+	}
+	if time.Now().Before(until) {
+		return true, until
 	}
 	return false, time.Time{}
 }
 
-func (r *RateLimiter) setLimitedUntil(t time.Time) {
-	r.mu.Lock()
-	if t.After(r.rateLimitedUntil) {
-		r.rateLimitedUntil = t
+// IsLimitedFor is IsLimited scoped to one API host: a limit recorded against a
+// different host does not apply. A limit with no known host applies everywhere.
+func (r *RateLimiter) IsLimitedFor(host string) (bool, time.Time) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	until := r.rateLimitedUntil
+	if t := r.hostLimitedUntil[host]; t.After(until) {
+		until = t
 	}
-	r.mu.Unlock()
+	if time.Now().Before(until) {
+		return true, until
+	}
+	return false, time.Time{}
+}
+
+func (r *RateLimiter) setLimitedUntil(t time.Time) { r.setLimitedUntilForHost("", t) }
+
+func (r *RateLimiter) setLimitedUntilForHost(host string, t time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if host == "" {
+		if t.After(r.rateLimitedUntil) {
+			r.rateLimitedUntil = t
+		}
+		return
+	}
+	if r.hostLimitedUntil == nil {
+		r.hostLimitedUntil = make(map[string]time.Time)
+	}
+	if t.After(r.hostLimitedUntil[host]) {
+		r.hostLimitedUntil[host] = t
+	}
 }
 
 // publishResourceQuota copy-on-write publishes a new RateLimiterSnapshot:
@@ -332,5 +371,6 @@ func ResourceForRequest(req *http.Request) string {
 func (r *RateLimiter) Reset() {
 	r.mu.Lock()
 	r.rateLimitedUntil = time.Time{}
+	r.hostLimitedUntil = nil
 	r.mu.Unlock()
 }

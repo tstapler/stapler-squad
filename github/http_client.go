@@ -85,7 +85,7 @@ func (t *rateLimitTransport) RoundTrip(req *http.Request) (*http.Response, error
 	// token was rate limited. A caller retrying (e.g. report_duplicate's
 	// GitHub verification, manually re-invoked by an agent) just re-drew an
 	// identical 403 every time instead of getting an actionable resume time.
-	if limited, until := DefaultRateLimiter.IsLimited(); limited {
+	if limited, until := DefaultRateLimiter.IsLimitedFor(req.URL.Host); limited {
 		return nil, fmt.Errorf("github: rate limited until %s, skipping request to avoid another guaranteed failure", until.Format(time.RFC3339))
 	}
 

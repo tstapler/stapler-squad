@@ -465,3 +465,22 @@ func TestMaxRetryAfterSleep_MatchesServerServicesDuplicate(t *testing.T) {
 		t.Fatalf("maxRetryAfterSleep = %v, want %v to match server/services/prs/github_ratelimit.go's secondaryRateLimitMaxWait", maxRetryAfterSleep, serverServicesSecondaryRateLimitMaxWait)
 	}
 }
+
+func TestRateLimiter_should_ScopeLimitToReportingHost(t *testing.T) {
+	t.Parallel()
+	r := &RateLimiter{}
+	r.setLimitedUntilForHost("api.github.com", time.Now().Add(time.Minute))
+	if limited, _ := r.IsLimitedFor("api.github.com"); !limited {
+		t.Fatal("reporting host must be limited")
+	}
+	if limited, _ := r.IsLimitedFor("git.netflix.net"); limited {
+		t.Fatal("other host must not be limited")
+	}
+	if limited, _ := r.IsLimited(); !limited {
+		t.Fatal("IsLimited must still report any-host limit")
+	}
+	r.setLimitedUntil(time.Now().Add(time.Minute))
+	if limited, _ := r.IsLimitedFor("git.netflix.net"); !limited {
+		t.Fatal("limit with unknown host applies to every host")
+	}
+}
