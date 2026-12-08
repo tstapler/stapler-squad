@@ -107,15 +107,12 @@ jobs:
           cd tests/e2e
           bun install --frozen-lockfile
           npx playwright install chromium --with-deps
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
 
-      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner. ffmpeg stays
-      # on apt: conda-forge's x86 libvpx has no SIMD, which made VP9 encoding about 4x slower.
+      # Pinned media tools from tstapler/bazel-toolbox, ahead of any copies on the runner.
       - name: "Smoke: install media tools"
-        uses: tstapler/bazel-toolbox/setup-tools@daeee1abd92a9c584b34cfe68d380307b15898cf # bazel-toolbox#2
+        uses: tstapler/bazel-toolbox/setup-tools@0905150cbcd101d35ecd9dd63b7e6d015d71d7aa # bazel-toolbox#4
         with:
-          tools: rsvg-convert cwebp jq tmux tesseract
+          tools: ffmpeg ffprobe rsvg-convert cwebp jq tmux tesseract
 
       - name: "Smoke: video post-processing tests"
         env:
