@@ -42,6 +42,7 @@ import (
 	"github.com/tstapler/stapler-squad/session/domain"
 	"github.com/tstapler/stapler-squad/session/domain/backlogdto"
 	"github.com/tstapler/stapler-squad/session/ent"
+	"github.com/tstapler/stapler-squad/session/epicplan"
 	"github.com/tstapler/stapler-squad/session/git"
 	"github.com/tstapler/stapler-squad/session/gitwt"
 	"github.com/tstapler/stapler-squad/session/instance"
@@ -68,7 +69,7 @@ func (s *BacklogService) initialPromptFor(ctx context.Context, item *backlogdto.
 	} else {
 		prompt = s.pipelineEngine.InitialPromptFor(item, priorSessions)
 	}
-	return prompt + s.workspacePeersBlockFor(ctx, item.RepoPath)
+	return prompt + epicChildPromptSuffix(item) + s.workspacePeersBlockFor(ctx, item.RepoPath)
 }
 
 // workspacePeersBlockFor returns the rendered workspace-peers nudge for repoPath, or ""
@@ -456,6 +457,16 @@ func (s *BacklogService) SpawnSessionFromItem(
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("failed to get backlog item: %w", err))
 	}
 
+	if item.ItemType == epicplan.ItemTypeEpic {
+		return nil, connect.NewError(connect.CodeFailedPrecondition,
+			fmt.Errorf("item %s is an epic: it is decomposed into children, not worked directly", item.ID))
+	}
+	// Held across check and spawn so concurrent spawns cannot pass the epic's limits together.
+	defer s.lockEpicSpawn(item.ParentID)()
+	if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("epic child cannot start: %s", hold.message))
+	}
+
 	// A manual spawn means the operator is retrying: forget any dequeue spawn backoff.
 	if triggeredBy == instance.TriggeredByUser {
 		s.clearDequeueSpawnFailure(ctx, item.ID)
@@ -584,6 +595,13 @@ func (s *BacklogService) HasUnresolvedBlockers(ctx context.Context, itemID strin
 // storage.UnresolvedBlockerItemIDs before the claim loop).
 func (s *BacklogService) TransitionWithGuard(ctx context.Context, item *backlogdto.BacklogItemData, to domain.BacklogStatus, precondition *backlogdto.BacklogItemPrecondition, triggeredBy string, hasUnresolvedBlockers bool) (*backlogdto.BacklogItemData, error) {
 	from := domain.BacklogStatus(item.Status)
+	// An operator start of work outside SpawnSessionFromItem (Jules dispatch) meets the same
+	// epic holds; the dequeue sweep applies them before it claims.
+	if to == domain.BacklogStatusInProgress && triggeredBy == instance.TriggeredByUser {
+		if hold := s.holdIfEpicChildMustWait(ctx, item); hold != nil {
+			return nil, fmt.Errorf("%w: %s", domain.ErrUnresolvedBlockers, hold.message)
+		}
+	}
 	guardInput := backlogdto.NewBacklogItemTransitionInput(item, from)
 	guardInput.HasUnresolvedBlockers = hasUnresolvedBlockers
 	guardInput.PlanArtifactsPathMissing = backlogkernel.PlanArtifactsPathMissing(item, to)
@@ -693,6 +711,8 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 	if s.storage == nil {
 		return fmt.Errorf("storage not available")
 	}
+	// Epic recovery runs whether or not a work slot is free, and outside dequeueMu.
+	s.epicFlow.Sweep(ctx)
 	s.dequeueMu.Lock()
 	defer s.dequeueMu.Unlock()
 
@@ -742,10 +762,15 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 	}
 
 	spawnBlocked := s.dequeueBlockedSet(ctx)
+	epicCache := epicSweepCache{}
 	spawned := 0
 	for _, item := range candidates {
 		if spawned >= freeSlots {
 			break
+		}
+		// An epic is decomposed by its planner, never dispatched as work itself.
+		if item.ItemType == epicplan.ItemTypeEpic {
+			continue
 		}
 		if claimDedup && s.skipForForeignClaim(ctx, &item, claims) {
 			continue
@@ -759,7 +784,7 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 		if s.dequeueSpawnBlocks(item.ID, spawnBlocked) {
 			continue
 		}
-		if s.claimAndSpawnCandidate(ctx, item, unresolvedBlockers[item.ID]) {
+		if s.claimUnlessEpicHeld(ctx, item, unresolvedBlockers[item.ID], epicCache) {
 			spawned++
 			if claimDedup {
 				s.resolveClaimBlockedLogged(ctx, item.ID)
@@ -767,6 +792,19 @@ func (s *BacklogService) DequeueNextQueuedItems(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// claimUnlessEpicHeld claims and spawns a candidate, first applying its epic's holds under the
+// epic's spawn lock. An item with unresolved blockers goes to the claim, which reports that.
+func (s *BacklogService) claimUnlessEpicHeld(ctx context.Context, item backlogdto.BacklogItemData, hasUnresolvedBlockers bool, cache epicSweepCache) bool {
+	defer s.lockEpicSpawn(item.ParentID)()
+	if !hasUnresolvedBlockers {
+		if hold := s.epicDispatchHold(ctx, &item, cache); hold != nil {
+			s.holdEpicChild(ctx, &item, hold)
+			return false
+		}
+	}
+	return s.claimAndSpawnCandidate(ctx, item, hasUnresolvedBlockers)
 }
 
 // claimAndSpawnCandidate claims item (CAS to in_progress via transitionWithGuard)
@@ -1121,6 +1159,9 @@ func (s *BacklogService) spawnSessionAfterGates(
 		}
 	}
 
+	if item.ParentID != "" {
+		s.clearEpicHolds(ctx, item.ID)
+	}
 	return connect.NewResponse(&sessionv1.SpawnSessionFromItemResponse{
 		SessionUuid: inst.UUID,
 		ItemSession: backlogproto.ItemSessionToProto(is, s.buildCostLookup()),
@@ -1814,6 +1855,12 @@ func (s *BacklogService) AutoReopenAfterFailedReview(ctx context.Context, itemID
 	if sessErr != nil {
 		return fmt.Errorf("list sessions for cap check: %w", sessErr)
 	}
+	if item.ParentID != "" {
+		s.maybeFlagNeedsSplit(ctx, item, reviewRoundsWithVerdict(sessions))
+		if s.holdIfEpicChildMustWait(ctx, item) != nil {
+			return nil
+		}
+	}
 
 	// Tombstone any work session confirmed dead before checking liveness,
 	// mirroring AutoRespawnAutonomousWork's and AutoReopenForPRFix's identical
@@ -2036,7 +2083,7 @@ func (s *BacklogService) AutoRespawnAutonomousWork(ctx context.Context, itemID s
 		// us to it) — nothing to do.
 		return nil
 	}
-	if s.heldByTransitionDenial(ctx, "AutoRespawnAutonomousWork", item) {
+	if s.heldByTransitionDenial(ctx, "AutoRespawnAutonomousWork", item) || s.holdIfEpicChildMustWait(ctx, item) != nil {
 		return nil
 	}
 
@@ -2140,7 +2187,8 @@ func (s *BacklogService) RemediateStaleWorkSession(ctx context.Context, itemID s
 		// us to it) — nothing to remediate.
 		return nil
 	}
-	if s.heldByTransitionDenial(ctx, "RemediateStaleWorkSession", item) {
+	// Checked before the stale session is ended: a held item gets no replacement.
+	if s.heldByTransitionDenial(ctx, "RemediateStaleWorkSession", item) || s.holdIfEpicChildMustWait(ctx, item) != nil {
 		return nil
 	}
 
@@ -2299,6 +2347,9 @@ func (s *BacklogService) autoReopenForPRFix(ctx context.Context, itemID string, 
 		return nil
 	}
 	s.resolveRespawnBlockedActiveLogged(ctx, "AutoReopenForPRFix", itemID)
+	if s.holdIfEpicChildMustWait(ctx, item) != nil {
+		return nil
+	}
 
 	workCount := 0
 	for _, is := range sessions {

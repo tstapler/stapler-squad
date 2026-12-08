@@ -26,6 +26,10 @@ var coreFlagSpecTable = []featureflags.Spec{
 		Description: "Epic integration child: when an epic's planning completes, auto-create a last child that depends on every sibling, runs the epic's end-to-end check, and gates the epic's done transition. Flip on once the Epic items parent-child edge is live. Default: off.",
 	},
 	{
+		Name:        featureflags.EpicItemsFlagName,
+		Description: "Epic items: create epic backlog items, run their planner, and dispatch and close their children. Off refuses new epics and holds every child of existing ones. Applies at once; global only. Default: off.",
+	},
+	{
 		Name:        featureflags.ChangelogFlagName,
 		Description: "Built-in changelog: the /changelog page, GET /api/changelog, and the update badge. Turn off to hide all three. Default: on.",
 		Default:     true,
