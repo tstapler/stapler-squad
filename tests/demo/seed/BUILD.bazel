@@ -10,6 +10,7 @@ go_library(
     importpath = "github.com/tstapler/stapler-squad/tests/demo/seed",
     visibility = ["//visibility:private"],
     deps = [
+        "//internal/sqlitedsn",
         "//session",
         "//session/domain",
         "//tests/demo",

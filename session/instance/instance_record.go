@@ -29,6 +29,11 @@ func (i *Instance) creationProgressUpdatedAt() *time.Time {
 	return record.CreationProgressUpdatedAtRef(&i.rec)
 }
 
+// claudeSessionRef is the unsynchronized session data pointer, for construction, load and tests.
+func (i *Instance) claudeSessionRef() **domain.ClaudeSessionData {
+	return record.ClaudeSessionRef(&i.rec)
+}
+
 // NewWithData returns an Instance holding d. Like a bare struct literal it publishes no snapshot
 // and starts no actor, and a keyed literal cannot set promoted fields, so literals go through this.
 // Runtime fields are assigned afterwards.

@@ -76,24 +76,8 @@ export function AliasPalette({ aliases, input, selectedIndex, onSelect, error }:
     );
   }
 
-  const grouped: { group: string; items: AliasEntry[] }[] = [];
-  const ungrouped: AliasEntry[] = [];
-  for (const alias of filtered) {
-    if (!alias.group) {
-      ungrouped.push(alias);
-    } else {
-      const existing = grouped.find((g) => g.group === alias.group);
-      if (existing) {
-        existing.items.push(alias);
-      } else {
-        grouped.push({ group: alias.group, items: [alias] });
-      }
-    }
-  }
-
-  // Build a flat ordered list so selection index is derived explicitly, not via a mutable counter.
-  const flatList = [...ungrouped, ...grouped.flatMap((g) => g.items)];
-  const activeAlias = flatList[selectedIndex];
+  // Rows keep the caller's order (useAliasSuggestions) so selectedIndex matches Enter/Tab.
+  const activeAlias = filtered[selectedIndex];
 
   return (
     <div className={styles.palette} data-testid="alias-palette">
@@ -103,27 +87,14 @@ export function AliasPalette({ aliases, input, selectedIndex, onSelect, error }:
         aria-activedescendant={activeAlias ? `alias-option-${activeAlias.name}` : undefined}
         className={styles.list}
       >
-        {ungrouped.map((alias) => (
-          <AliasRow
-            key={alias.name}
-            alias={alias}
-            isSelected={flatList.indexOf(alias) === selectedIndex}
-            onSelect={onSelect}
-          />
-        ))}
-        {grouped.map(({ group, items }) => (
-          <React.Fragment key={group}>
-            <li role="presentation" className={styles.groupHeader} data-testid="alias-group-header">
-              {group.toUpperCase()}
-            </li>
-            {items.map((alias) => (
-              <AliasRow
-                key={alias.name}
-                alias={alias}
-                isSelected={flatList.indexOf(alias) === selectedIndex}
-                onSelect={onSelect}
-              />
-            ))}
+        {filtered.map((alias, i) => (
+          <React.Fragment key={alias.name}>
+            {alias.group && alias.group !== filtered[i - 1]?.group && (
+              <li role="presentation" className={styles.groupHeader} data-testid="alias-group-header">
+                {alias.group.toUpperCase()}
+              </li>
+            )}
+            <AliasRow alias={alias} isSelected={i === selectedIndex} onSelect={onSelect} />
           </React.Fragment>
         ))}
       </ul>

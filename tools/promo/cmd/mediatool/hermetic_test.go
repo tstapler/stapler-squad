@@ -38,7 +38,7 @@ func TestRecordScriptIsHermetic(t *testing.T) {
 func TestRecordScriptIsolatesServerHome(t *testing.T) {
 	t.Parallel()
 	script := readRepoFile(t, "scripts/record-website-demos.sh")
-	assert.Contains(t, script, `SERVER_HOME="$(mktemp -d)"`)
+	assert.Contains(t, script, `SERVER_HOME="$(mktemp -d "${TMPDIR:-/tmp}/ssq-home-XXXXXX")"`)
 	assert.Contains(t, script, "docs/bugs/open/BUG-116")
 
 	var serverLine string

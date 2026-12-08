@@ -773,7 +773,6 @@ func NewSessionServiceWithSearchEngine(storage session.InstanceStore, eventBus *
 	}
 	approvalStore := approvalkit.NewApprovalStore(approvalFilePath)
 	reviewQueueSvc := reviewqueuerpc.NewReviewQueueService(reviewQueue, concStorage, eventBus)
-	reviewQueueSvc.SetApprovalStore(approvalStore)
 
 	notificationSvc := notify.NewNotificationService(notify.NewNotificationRateLimiter(10, 20), eventBus)
 	approvalSvc := approvals.NewApprovalService(approvalStore)

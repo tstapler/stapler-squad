@@ -763,32 +763,26 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY"
 
   # ─────────────────────────────────────────────────────────────────────────────
-  # test-affected: the PR-time Go test gate -- only the packages transitively
+  # test-shard: the PR-time Go test gate -- only the packages transitively
   # affected by this PR's changed .go files (scripts/test-affected.py's
-  # go-list-based dependency graph), instead of test-tmux/test-rest's full
-  # ./... sweep (main-only now, see those jobs' own `if:`). Fast PR
-  # verification was the whole point of building this: a global coverage
-  # percentage and a full-repo test sweep on every PR were never actually
-  # needed to merge safely, only to guard main -- so this job also carries an
-  # advisory, incremental coverage report (affected packages only, not a
-  # global percentage) plus the registry/RPC-coverage/E2E-coverage checks
-  # that used to live in the `test` job and never actually depended on
-  # test-tmux/test-rest's coverage profiles.
-  # Always posts a status (never skips outright) even when there's nothing
-  # to narrow, same reason detect-changes above does -- see its comment.
+  # go-list-based dependency graph), or the whole module when that can't be
+  # narrowed. One leg per `testshards -pr` shard: every selected package runs in
+  # exactly one leg (guarded by tools/ci/testshards). The full suite in one job
+  # outgrew the 45 min cap. Always posts a status (never skips outright) even
+  # when there's nothing to narrow, same reason detect-changes above does.
   # ─────────────────────────────────────────────────────────────────────────────
-  test-affected:
-    name: Test (affected packages only, fast signal)
+  test-shard:
+    name: Go test shard (${{ matrix.shard }})
     runs-on: ubuntu-latest
     needs: prepare
-    # 45m, not 10m or 30m: the full_suite_fallback path (a PR that can't be
-    # safely narrowed, e.g. anything touching `session`) runs ./... under
-    # -race -short, plus this job also carries the registry/RPC-coverage/
-    # E2E-coverage checks moved down from `test`. That path measured 25-31m
-    # on a runner and was cancelled at the old 30m ceiling on PRs #1582 and
-    # #1588; a cancelled job reports nothing. The common case (a real
-    # affected-package subset) still finishes in well under this.
+    # A cancelled job reports nothing; full-suite runs were cancelled at 30m (PRs #1582,
+    # #1588) and, unsharded, at 45m (#1907, #1923, #1952).
     timeout-minutes: 45
+    strategy:
+      # One failing shard must not hide the others' results.
+      fail-fast: false
+      matrix:
+        shard: [session-slice, session, rest]
     env:
       GIT_AUTHOR_NAME: stapler-squad-ci
       GIT_AUTHOR_EMAIL: ci@stapler-squad.invalid
@@ -798,7 +792,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
-          # Full history so BASE_SHA below resolves -- same reason lint.yml's
+          # Full history so the base SHA below resolves -- same reason lint.yml's
           # ESLint step needs it (see that file's comment on this exact
           # gotcha with a shallow default checkout).
           fetch-depth: 0
@@ -842,6 +836,7 @@ jobs:
       - name: Run affected-package tests
         env:
           STAPLER_SQUAD_TMUX_CREATE_TIMEOUT_SECONDS: "30"
+          SHARD: ${{ matrix.shard }}
           # session/tymux's xterm.js fidelity corpus must run here, not skip (see setup-fidelity-oracle).
           FIDELITY_REQUIRE_ORACLE: "1"
         run: |
@@ -855,17 +850,23 @@ jobs:
           full_suite_fallback() {
             echo "$1"
             if [ "${{ github.event_name }}" = "pull_request" ]; then
-              echo "Running the full suite instead (this job is the only Go test gate on a PR)."
-              TMUX_BIN="$(pwd)/bin/tmux" mem-sampler --out ci-mem-head/metrics.json --label test-affected -- gotestsum --format github-actions --jsonfile "$RUNNER_TEMP/go-test.json" --junitfile "$RUNNER_TEMP/go-junit.xml" -- -exec "env GODEBUG=gctrace=1" -race -short -timeout=22m \
-                -coverprofile=coverage.affected.out -covermode=atomic ./...
+              echo "Running the full suite instead (these shards are the only Go test gate on a PR)."
+              FULL_PKGS="$(go run ./tools/ci/testshards -pr "$SHARD")" || exit 1
+              # shellcheck disable=SC2086
+              TMUX_BIN="$(pwd)/bin/tmux" mem-sampler --out ci-mem-head/metrics.json --label "test-shard-$SHARD" -- gotestsum --format github-actions --jsonfile "$RUNNER_TEMP/go-test.json" --junitfile "$RUNNER_TEMP/go-junit.xml" -- -exec "env GODEBUG=gctrace=1" -race -short -timeout=22m \
+                -coverprofile="coverage.$SHARD.out" -covermode=atomic $FULL_PKGS
             else
               echo "Nothing to narrow -- test-tmux/test-rest (main-only) already cover the full suite."
             fi
           }
 
-          # Same BASE_SHA resolution as lint.yml's ESLint step: PR base sha,
-          # else the commit before this push, else give up cleanly.
+          # PR base sha, else the commit before this push, else give up cleanly.
           BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          # A PR checks out the merge of its head into current main, while base.sha stays at the
+          # last PR event: diffing against it counts main's later commits as the PR's.
+          if [ "${{ github.event_name }}" = "pull_request" ] && git rev-parse -q --verify HEAD^2 >/dev/null; then
+            BASE_SHA="$(git rev-parse HEAD^1)"
+          fi
           if [ -z "$BASE_SHA" ]; then
             CANDIDATE="${{ github.event.before }}"
             if [ -n "$CANDIDATE" ] && [ "$CANDIDATE" != "0000000000000000000000000000000000000000" ] \
@@ -888,7 +889,13 @@ jobs:
             exit 0
           fi
 
-          echo "Affected packages:"
+          PKGS="$(printf '%s\n' "$PKGS" | go run ./tools/ci/testshards -pr -filter "$SHARD")" || exit 1
+          if [ -z "$PKGS" ]; then
+            echo "No affected Go packages in shard $SHARD"
+            exit 0
+          fi
+
+          echo "Affected packages in shard $SHARD:"
           echo "$PKGS"
           # 12m, not the original 8m: a change to a foundational, heavily-imported
           # package (e.g. session/tmux) makes test-affected.py conservatively pull
@@ -903,21 +910,21 @@ jobs:
           # 15m (was 12m): PR #927 (session/tmux) hit "test timed out after 12m0s"
           # on a normal -race run while only fast tests were still in flight --
           # the same runner-speed tipping point, not a hang. Still below the 22m
-          # full-suite fallback and within this job's 30m timeout-minutes.
+          # full-suite fallback and within this job's 45m timeout-minutes.
           # PKGS is deliberately unquoted below: it's a space-separated list
           # of package paths that must word-split into separate `go test`
           # arguments, not one quoted string.
           # shellcheck disable=SC2086
-          TMUX_BIN="$(pwd)/bin/tmux" mem-sampler --out ci-mem-head/metrics.json --label test-affected -- gotestsum --format github-actions --jsonfile "$RUNNER_TEMP/go-test.json" --junitfile "$RUNNER_TEMP/go-junit.xml" -- -exec "env GODEBUG=gctrace=1" -race -short -timeout=15m \
-            -coverprofile=coverage.affected.out -covermode=atomic $PKGS
+          TMUX_BIN="$(pwd)/bin/tmux" mem-sampler --out ci-mem-head/metrics.json --label "test-shard-$SHARD" -- gotestsum --format github-actions --jsonfile "$RUNNER_TEMP/go-test.json" --junitfile "$RUNNER_TEMP/go-junit.xml" -- -exec "env GODEBUG=gctrace=1" -race -short -timeout=15m \
+            -coverprofile="coverage.$SHARD.out" -covermode=atomic $PKGS
 
       - name: Report CI memory
         if: always()
         uses: tstapler/gha-actions/mem-sampler/report@b365b0a976467f8e22798bb60162bd1de27f6be6 # v0.1.2
         with:
           metrics: ci-mem-head/metrics.json
-          title: CI memory (Go affected-package tests)
-          tag: ci-memory-test-affected
+          title: CI memory (Go test shard ${{ matrix.shard }})
+          tag: ci-memory-test-shard-${{ matrix.shard }}
           baseline-cache: 'false'  # PR-only signal: main runs the full suite in other jobs
 
       # -memprofile is rejected for multi-package runs; the JSON stream (with gctrace from the test
@@ -928,8 +935,81 @@ jobs:
         with:
           json-file: ${{ runner.temp }}/go-test.json
           junit-file: ${{ runner.temp }}/go-junit.xml
-          name: go-test-affected-diagnostics
+          name: go-test-affected-diagnostics-${{ matrix.shard }}
           retention-days: '7'
+
+      - name: Upload shard coverage profile
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-affected-${{ matrix.shard }}
+          path: coverage.${{ matrix.shard }}.out
+          if-no-files-found: ignore
+          retention-days: 1
+          overwrite: true  # a re-run of one failed shard uploads under the same name
+
+      - name: Runner utilization report
+        if: always()
+        uses: ./.github/actions/runner-utilization/report
+        with:
+          label: test-shard-${{ matrix.shard }}
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # test-affected: the single pass/fail for the test-shard legs, under the check
+  # name merge practice already looks for. It also carries an advisory,
+  # incremental coverage report (affected packages only, not a global
+  # percentage) plus the registry/RPC-coverage/E2E-coverage checks that used to
+  # live in the `test` job and never depended on test-tmux/test-rest's profiles.
+  # ─────────────────────────────────────────────────────────────────────────────
+  test-affected:
+    name: Test (affected packages only, fast signal)
+    runs-on: ubuntu-latest
+    needs: [prepare, test-shard]
+    # always(): a failed or cancelled shard must turn this check red, not skip it.
+    # Skipped only when the shards were (irrelevant PR, push).
+    if: always() && needs.test-shard.result != 'skipped'
+    timeout-minutes: 15
+    env:
+      GIT_AUTHOR_NAME: stapler-squad-ci
+      GIT_AUTHOR_EMAIL: ci@stapler-squad.invalid
+      GIT_COMMITTER_NAME: stapler-squad-ci
+      GIT_COMMITTER_EMAIL: ci@stapler-squad.invalid
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          # Full history: the new-RPC check below diffs against origin/main.
+          fetch-depth: 0
+          # Blobless: full commit/tree history (merge-base and origin/main resolve)
+          # without the ~16GB of historical blobs; blobs for diffed files fetch lazily.
+          filter: blob:none
+      - name: Runner utilization sampler
+        uses: ./.github/actions/runner-utilization
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go-cached
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Download generated files
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.prepare.outputs.artifact-name }}
+
+      - name: Download shard coverage profiles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-affected-*
+          path: coverage-parts
+          merge-multiple: true
+
+      - name: Merge shard coverage profiles
+        run: |
+          shopt -s nullglob
+          parts=(coverage-parts/coverage.*.out)
+          if [ "${#parts[@]}" -eq 0 ]; then exit 0; fi
+          head -n 1 "${parts[0]}" > coverage.affected.out
+          tail -q -n +2 "${parts[@]}" >> coverage.affected.out
 
       # Advisory only -- a global-threshold-style gate doesn't make sense
       # against a per-PR, per-affected-packages-only profile (it would swing
@@ -953,6 +1033,15 @@ jobs:
             echo '```'
             echo "_Advisory only -- not a merge gate. The full-repo coverage gate (global-threshold: 60) runs on merges to main._"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require every test shard to pass
+        env:
+          SHARD_RESULT: ${{ needs.test-shard.result }}
+        run: |
+          if [ "$SHARD_RESULT" != success ]; then
+            echo "::error::Go test shards did not all pass (result: $SHARD_RESULT); see the 'Go test shard' jobs"
+            exit 1
+          fi
 
       - name: Set up Bun
         uses: ./.github/actions/setup-bun

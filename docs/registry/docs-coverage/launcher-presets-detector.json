@@ -1,4 +1,5 @@
 {
   "id": "launcher-presets-detector",
-  "status": "grandfathered"
+  "help": "omnibar#auto-detection-patterns",
+  "website": "help/use-the-omnibar#what-you-can-type"
 }

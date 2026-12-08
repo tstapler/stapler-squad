@@ -1,11 +1,17 @@
 # Attach images to a workflow run
 
-A workflow whose `command` or `input_template` contains `{{input}}` opens a Run dialog on the Workflows page instead of firing at once. Type the input, add photos or drawings (drop them, or **Choose images**; on a phone this opens the camera or photo picker), then **Run**. Workflows without `{{input}}` still run immediately.
+A workflow whose prompt or input template contains `{{input}}` opens a Run dialog on the **Workflows** page instead of starting at once. Type the input, add photos or drawings (drop them, or press **Choose images**; on a phone this opens the camera or photo picker), then press **Run**. Workflows without `{{input}}` start immediately.
 
-What happens:
+## What the agent receives
 
-- Each image uploads as soon as it is picked to `POST /api/v1/upload-workflow-attachment` and is saved under `<config dir>/workflow-attachments/` (`~/.stapler-squad/workflow-attachments/` by default; see `docs/reference/state-isolation.md` for other instances). The handler is the backlog uploader (`server/services/uploads/backlog_attachment_upload_handler.go`): PNG, JPEG, GIF or WebP checked by magic bytes, 10 MB each, no SVG.
-- `RunWorkflow` takes `attachment_paths` (max 10). It rejects the call with `InvalidArgument` unless every path is absolute, resolves (after symlinks) to a regular image file inside the workflow attachment directory.
-- The session's first prompt ends with `Reference images (read each with your Read tool before you start):` and one path per line, so the agent can open them on its first turn. Without attachments the prompt is unchanged.
+The session's first prompt ends with `Reference images (read each with your Read tool before you start):` followed by one file path per line. Without attachments the prompt is unchanged.
 
-Not covered: the omnibar `@slug` launch path and cron fires pass no attachments. Uploaded files are not deleted when a run ends.
+## Limits
+
+- Up to 10 images per run, 10 MB each, in PNG, JPEG, GIF or WebP format. The file contents are checked, and SVG is not accepted.
+- Running a workflow from the omnibar with `@slug`, or on a schedule, attaches no images.
+- Uploaded files are not deleted when a run ends.
+
+## Where files go
+
+Each image uploads as soon as you pick it, to `POST /api/v1/upload-workflow-attachment`, and is saved under `workflow-attachments/` in the configuration directory (`~/.stapler-squad/` by default). The `RunWorkflow` call takes the saved paths in `attachment_paths` and rejects any path that does not resolve to an image inside that directory.

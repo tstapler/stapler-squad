@@ -240,3 +240,17 @@ func TestScanCycleLog_ShouldEmitOneDebugLineAndNothingAtDefaultLevel(t *testing.
 		assert.Contains(t, lines[0], key)
 	}
 }
+
+// An emitted point with no catalog row has no instrument; the OTel SDK then rejects the
+// observation with "unknown observable instrument" on every export cycle (a nil instrument
+// still yields no series, so the series-count test above cannot see it).
+func TestMetrics_ShouldCatalogEveryEmittedPoint(t *testing.T) {
+	t.Parallel()
+	cataloged := make(map[string]bool, len(repostateCatalog))
+	for _, spec := range repostateCatalog {
+		cataloged[spec.name] = true
+	}
+	for _, p := range newRepostateInputs().points() {
+		assert.True(t, cataloged[p.name], "points() emits %q but repostateCatalog has no row for it", p.name)
+	}
+}

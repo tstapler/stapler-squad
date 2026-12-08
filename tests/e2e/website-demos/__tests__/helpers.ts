@@ -7,6 +7,12 @@ export function tmpDir(prefix = 'wd-'): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 }
 
+/** A fetch for a seeded demo server: the marker is there, everything else answers `body`. */
+export function demoFetch(body = 'ok'): typeof fetch {
+  return (async (url: string | URL | Request) =>
+    new Response(String(url).endsWith('/ListPathCompletions') ? JSON.stringify({ pathExists: true }) : body)) as typeof fetch;
+}
+
 export interface FakeOpts {
   /** Computed body background the fake page reports. */
   background?: string;
@@ -43,6 +49,7 @@ export function fakeBrowser(opts: FakeOpts = {}) {
   const context: any = {
     clock: { setFixedTime: async () => undefined },
     addInitScript: async () => undefined,
+    route: async () => undefined,
     newPage: async () => page,
     close: async () => undefined,
   };

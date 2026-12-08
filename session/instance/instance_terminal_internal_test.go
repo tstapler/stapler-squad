@@ -62,7 +62,7 @@ func TestInstance_Preview_DoesNotReturnStaleUnboundedHistory(t *testing.T) {
 // TestInstance_GetAltScreenActive_should_ReflectTrackerObservation_When_ReadConcurrentlyWithPTYWrite
 // is the regression guard named by .claude/rules/instance-lock-free-reads.md:
 // GetAltScreenActive's lock-free Snapshot() read must not race a concurrent
-// setAltScreenActiveLocked write reached via ObserveAltScreenTransition. Run
+// record.StoreAltScreenActive write reached via ObserveAltScreenTransition. Run
 // with -race; the value observed after the writer goroutine finishes must
 // reflect the last transition it applied ("\x1b[?1049l" -> false).
 func TestInstance_GetAltScreenActive_should_ReflectTrackerObservation_When_ReadConcurrentlyWithPTYWrite(t *testing.T) {

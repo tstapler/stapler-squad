@@ -1,2 +1,3 @@
-# Shots with a confirmed OCR false positive. Format: shot-name:reason (shot name without extension).
+# Shots with a confirmed OCR false positive. Format: shot-name:reason (media name without extension,
+# e.g. 06-rules; it covers every format and video frame of that name).
 # An entry whose shot was scanned but produced no hit is stale and fails the scan.

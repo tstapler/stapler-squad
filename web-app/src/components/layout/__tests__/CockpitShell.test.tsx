@@ -2,6 +2,8 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 import { CockpitShell } from "../CockpitShell";
 
+jest.mock("@/lib/nav", () => jest.requireActual("@/lib/nav/impl.memory"));
+
 jest.mock("../DrawerNav", () => ({
   DrawerNav: () => <nav data-testid="drawer-nav" aria-label="Main navigation" />,
 }));

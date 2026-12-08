@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useCallback } from "react";
-import { ClaudeHistoryEntry } from "@/gen/session/v1/session_pb";
+import type { ClaudeHistoryEntry } from "@/gen/session/v1/session_pb";
 import { isWithinDateFilter } from "@/lib/utils/timestamp";
 import type { DateFilter } from "@/lib/utils/timestamp";
 import { usePersistedViewState, type PersistedFieldsConfig } from "@/lib/hooks/usePersistedViewState";
@@ -200,7 +200,7 @@ export function useHistoryFilters(entries: ClaudeHistoryEntry[]): UseHistoryFilt
     });
 
     return result;
-  }, [entries, selectedModel, dateFilter, searchQuery, sortField, sortOrder]);
+  }, [entries, selectedModel, dateFilter, searchQuery, branchFilter, sortField, sortOrder]);
 
   // Check if any filters are active
   const hasActiveFilters = !!(searchQuery || branchFilter || selectedModel !== "all" || dateFilter !== "all");
@@ -211,14 +211,14 @@ export function useHistoryFilters(entries: ClaudeHistoryEntry[]): UseHistoryFilt
     setBranchFilter("");
     setSelectedModel("all");
     setDateFilter("all");
-  }, []);
+  }, [setSearchQuery, setSelectedModel, setDateFilter]);
 
   const cycleGroupingStrategy = useCallback(() => {
     const strategies = Object.values(HistoryGroupingStrategy);
     const currentIndex = strategies.indexOf(groupingStrategy);
     const nextIndex = (currentIndex + 1) % strategies.length;
     setGroupingStrategy(strategies[nextIndex]);
-  }, [groupingStrategy]);
+  }, [groupingStrategy, setGroupingStrategy]);
 
   return {
     filterState: {

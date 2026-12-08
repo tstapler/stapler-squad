@@ -510,6 +510,82 @@ func TestReactiveQueueManagerFiltering(t *testing.T) {
 	reactiveQueueMgr.Stop()
 }
 
+// A browser must learn at once that a queued item gained, changed or lost its approval:
+// the buttons act on that ID and hook approvals expire within minutes.
+func TestReactiveQueueManager_should_PublishItemUpdated_When_ApprovalChangesOnQueuedItem(t *testing.T) {
+	t.Parallel()
+	mgr, _, _ := newReactiveQueueTestSetupWithStorage(t)
+	mgr.queue.Subscribe(mgr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events, clientID := mgr.AddStreamClient(ctx, &WatchReviewQueueFilters{})
+	defer mgr.RemoveStreamClient(clientID)
+	add := func(approvalID string) {
+		item := &queuepkg.ReviewItem{SessionID: "s", Reason: queuepkg.ReasonApprovalPending, Priority: queuepkg.PriorityHigh, Metadata: map[string]string{}}
+		if approvalID != "" {
+			item.Metadata["pending_approval_id"] = approvalID
+		}
+		mgr.queue.Add(item)
+	}
+	nextUpdate := func() *sessionv1.ReviewQueueItemUpdatedEvent {
+		for {
+			select {
+			case event := <-events:
+				if u := event.GetItemUpdated(); u != nil {
+					return u
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no ItemUpdated event")
+			}
+		}
+	}
+
+	add("")
+	for _, id := range []string{"approval-1", "approval-2", ""} {
+		add(id)
+		update := nextUpdate()
+		require.Equal(t, "s", update.GetSessionId())
+		require.Equal(t, id, update.GetItem().GetMetadata()["pending_approval_id"])
+	}
+}
+
+// A client filtering by reason must be told when an item stops matching, or it keeps the
+// old buttons until its fallback poll.
+func TestReactiveQueueManager_should_PublishRemoval_When_ItemLeavesClientsFilter(t *testing.T) {
+	t.Parallel()
+	mgr, _, _ := newReactiveQueueTestSetupWithStorage(t)
+	mgr.queue.Subscribe(mgr)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	filter := &WatchReviewQueueFilters{ReasonFilter: []queuepkg.AttentionReason{queuepkg.ReasonApprovalPending}}
+	events, clientID := mgr.AddStreamClient(ctx, filter)
+	defer mgr.RemoveStreamClient(clientID)
+	nextRemoval := func() string {
+		for {
+			select {
+			case event := <-events:
+				require.Nil(t, event.GetItemUpdated(), "a filtered-out item must not be sent")
+				if r := event.GetItemRemoved(); r != nil {
+					return r.GetSessionId()
+				}
+			case <-time.After(time.Second):
+				t.Fatal("no ItemRemoved event")
+			}
+		}
+	}
+	add := func(id string, reason queuepkg.AttentionReason) {
+		mgr.queue.Add(&queuepkg.ReviewItem{SessionID: id, Reason: reason, Priority: queuepkg.PriorityHigh})
+	}
+
+	add("moves", queuepkg.ReasonApprovalPending)
+	add("moves", queuepkg.ReasonErrorState)
+	require.Equal(t, "moves", nextRemoval())
+
+	add("goes", queuepkg.ReasonApprovalPending)
+	mgr.queue.Remove("goes")
+	require.Equal(t, "goes", nextRemoval())
+}
+
 // TestReactiveQueueManagerEventTypes tests all event types
 func TestReactiveQueueManagerEventTypes(t *testing.T) {
 	// Setup

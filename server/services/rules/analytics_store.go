@@ -155,9 +155,12 @@ type AnalyticsStore struct {
 }
 
 const (
-	analyticsBufferSize    = 1000
-	analyticsBatchSize     = 128
-	analyticsFlushDelay    = 2 * time.Millisecond
+	analyticsBufferSize = 1000
+	analyticsBatchSize  = 128
+	// 2ms flushed ~1 row per transaction, so bursts of hook calls queued many
+	// small SQLite writes (100-400ms "slow database query" warnings). Analytics
+	// is off the response path, so a longer window costs only lag; a crash can lose up to this window of rows (graceful Stop drains).
+	analyticsFlushDelay    = 250 * time.Millisecond
 	analyticsWriteTimeout  = time.Second
 	analyticsShutdownLimit = time.Second
 )

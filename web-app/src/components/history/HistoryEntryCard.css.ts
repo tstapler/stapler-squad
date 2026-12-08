@@ -25,6 +25,13 @@ export const entryCard = style({
 export const selected = style({
   backgroundColor: vars.color.primary,
   borderColor: vars.color.primary,
+
+  selectors: {
+    // entryCard's hover outranks a bare class and would put inverse text on the pale accent.
+    "&:hover": {
+      background: vars.color.primary,
+    },
+  },
 });
 
 export const entryHeader = style({

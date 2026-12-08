@@ -289,7 +289,7 @@ func TestReviewItemToProto_NilMetadataFields(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestReviewQueueToProto_NilQueue(t *testing.T) {
-	proto := ReviewQueueToProto(nil, nil)
+	proto := ReviewQueueToProto(nil)
 	require.NotNil(t, proto, "nil queue must return an empty proto, not nil")
 
 	assert.Equal(t, int32(0), proto.TotalItems)
@@ -319,7 +319,7 @@ func TestReviewQueueToProto_WithItems(t *testing.T) {
 		LastActivity: now,
 	})
 
-	proto := ReviewQueueToProto(queue, nil)
+	proto := ReviewQueueToProto(queue)
 	require.NotNil(t, proto)
 
 	assert.Equal(t, int32(2), proto.TotalItems)
@@ -338,61 +338,10 @@ func TestReviewQueueToProto_WithItems(t *testing.T) {
 	assert.Equal(t, int32(1), proto.ByReason[completeKey])
 }
 
-func TestReviewQueueToProto_ApprovalIDEnrichment(t *testing.T) {
-	now := time.Now()
-
-	queue := queuepkg.NewReviewQueue()
-	queue.Add(&queuepkg.ReviewItem{
-		SessionID:    "approval-sess",
-		SessionName:  "Approval Session",
-		Reason:       queuepkg.ReasonApprovalPending,
-		Priority:     queuepkg.PriorityHigh,
-		DetectedAt:   now,
-		LastActivity: now,
-	})
-
-	approvalIDs := map[string]string{
-		"approval-sess": "approval-abc-123",
-	}
-
-	proto := ReviewQueueToProto(queue, approvalIDs)
-	require.NotNil(t, proto)
-	require.Len(t, proto.Items, 1)
-
-	item := proto.Items[0]
-	assert.Equal(t, "approval-abc-123", item.Metadata["pending_approval_id"],
-		"approval ID should be injected into item metadata")
-}
-
-func TestReviewQueueToProto_NoApprovalIDForOtherSessions(t *testing.T) {
-	now := time.Now()
-
-	queue := queuepkg.NewReviewQueue()
-	queue.Add(&queuepkg.ReviewItem{
-		SessionID:    "other-sess",
-		SessionName:  "Other Session",
-		Reason:       queuepkg.ReasonInputRequired,
-		Priority:     queuepkg.PriorityMedium,
-		DetectedAt:   now,
-		LastActivity: now,
-	})
-
-	approvalIDs := map[string]string{
-		"different-sess": "approval-xyz",
-	}
-
-	proto := ReviewQueueToProto(queue, approvalIDs)
-	require.NotNil(t, proto)
-	require.Len(t, proto.Items, 1)
-
-	_, hasApproval := proto.Items[0].Metadata["pending_approval_id"]
-	assert.False(t, hasApproval, "approval ID must not be injected for sessions not in approvalIDs map")
-}
-
 func TestReviewQueueToProto_EmptyQueue(t *testing.T) {
 	queue := queuepkg.NewReviewQueue()
 
-	proto := ReviewQueueToProto(queue, nil)
+	proto := ReviewQueueToProto(queue)
 	require.NotNil(t, proto)
 
 	assert.Equal(t, int32(0), proto.TotalItems)

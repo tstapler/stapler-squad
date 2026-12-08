@@ -196,12 +196,6 @@ func (i *Instance) GetPRDisplayInfo() string { return i.GitHub().PRDisplayInfo()
 // Delegates to GitHubMetadataView.IsGitHubSession.
 func (i *Instance) IsGitHubSession() bool { return i.GitHub().IsGitHubSession() }
 
-// prUpdateResult is returned by UpdatePRStatus.
-type prUpdateResult struct {
-	PriorityChanged        bool
-	CheckConclusionChanged bool
-}
-
 // CurrentBranch returns the branch the session is currently on.
 // For worktree sessions, it returns the stored Branch field (set at creation and on worktree
 // changes). For directory sessions, Branch is never stored, so it reads the branch live
@@ -220,56 +214,6 @@ func (i *Instance) CurrentBranch() string {
 		return ""
 	}
 	return branch
-}
-
-// PRStatusUpdate bundles the fields PRStatusPoller writes to an Instance on each
-// successful fetch. Introduced when itemized checks/review feedback/mergeable were
-// added — the prior 7-positional-parameter signature was already at the limit this
-// repo's primitive-obsession checklist flags.
-type PRStatusUpdate struct {
-	State           string
-	Priority        string
-	CheckConclusion string
-	Mergeable       string
-	ApprovedCount   int
-	ChangesReqCount int
-	IsDraft         bool
-	Terminal        bool
-	Checks          []domain.GitHubCheckItem
-	Reviews         []domain.GitHubReviewItem
-}
-
-// UpdatePRStatus atomically updates the PR status fields on this instance.
-// Called by PRStatusPoller on each successful fetch.
-// Returns prUpdateResult indicating whether the priority changed.
-func (i *Instance) UpdatePRStatus(update PRStatusUpdate) prUpdateResult {
-	result, _ := sendSyncValue(i, func(s *instanceState) (prUpdateResult, error) {
-		var result prUpdateResult
-		inst := s.inst
-		// i.mu guards the writes + buildSnapshot together: legacy setters
-		// (MarkViewed & co.) mutate other fields directly under i.mu.Lock() from
-		// outside the actor — see record.Attach's doc comment.
-		inst.mu().Lock()
-		result.PriorityChanged = update.Priority != inst.GitHubPRPriority
-		result.CheckConclusionChanged = update.CheckConclusion != inst.GitHubCheckConclusion
-		inst.GitHubPRState = update.State
-		inst.GitHubPRPriority = update.Priority
-		inst.GitHubPRIsDraft = update.IsDraft
-		inst.GitHubApprovedCount = update.ApprovedCount
-		inst.GitHubChangesReqCount = update.ChangesReqCount
-		inst.GitHubCheckConclusion = update.CheckConclusion
-		inst.GitHubPRStatusTerminal = update.Terminal
-		inst.GitHubChecks = update.Checks
-		inst.GitHubReviewFeedback = update.Reviews
-		inst.GitHubMergeable = update.Mergeable
-		inst.LastPRStatusCheck = time.Now()
-		applyLegacyUpdateToActivePR(inst, update)
-		snap := BuildSnapshot(inst)
-		inst.mu().Unlock()
-		inst.snapshot().Store(snap)
-		return result, nil
-	})
-	return result
 }
 
 // syncProcessLabel tells the process manager the record's new title: tymux keys record identity

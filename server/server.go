@@ -37,7 +37,6 @@ import (
 	"github.com/tstapler/stapler-squad/server/services/completionreview"
 	"github.com/tstapler/stapler-squad/server/services/devtools"
 	"github.com/tstapler/stapler-squad/server/services/diagnosesvc"
-	"github.com/tstapler/stapler-squad/server/services/domainage"
 	"github.com/tstapler/stapler-squad/server/services/escapecode"
 	"github.com/tstapler/stapler-squad/server/services/federation"
 	"github.com/tstapler/stapler-squad/server/services/flagsvc"
@@ -529,7 +528,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// indicating that dead sessions are flooding the poller with fork() calls.
 	tmux.RegisterForkPressureAlert(func(level tmux.ForkPressureLevel, stats tmux.ForkPressureStats) {
 		event, body := buildForkPressureNotification(level, stats)
-		deps.EventBus.Publish(event)
+		publishForkPressureNotification(deps.EventBus.Publish, os.Getenv, event)
 
 		if level == tmux.ForkPressureOK {
 			log.Info("[ForkPressure] cleared", "body", body)
@@ -1076,11 +1075,7 @@ func wireDepsIntoServer(srv *Server, deps *ServerDependencies, serverCtx context
 	// Wire the classifier and analytics store for auto-approve/deny before manual review
 	approvalHandler.SetClassifier(deps.SessionService.GetClassifier())
 	approvalHandler.SetAnalyticsStore(deps.SessionService.ClassificationRecorder())
-	// Wire the domain age checker (enabled by default) for newly-registered domain escalation
-	// Shared with the PreToolUse IPC classifier so one cache serves both hooks.
-	domainChecker := domainage.NewDomainAgeChecker(true)
-	approvalHandler.SetDomainChecker(domainChecker)
-	srv.hookIPC.setDomainChecker(domainChecker, deps.SessionService)
+	wireDomainChecker(approvalHandler, srv.hookIPC, deps.SessionService) // off unless STAPLER_SQUAD_DOMAIN_AGE_CHECK is set
 	// Wire the shared Slack notifier (Epic 1.3, Story 1.3.2) — the same instance
 	// deps.SlackNotifier constructed and wired into ReactiveQueueMgr, so
 	// GetDeliveryStatus() reflects sends from both trigger points.
@@ -2295,16 +2290,16 @@ const pruneOrphanedMinUptime = 5 * time.Minute
 // silently no-op'ing (backlog item cfda07b7-73fb-42e1-a21b-7fdf8a052a14).
 const forkPressureNotificationID = "fork-pressure-status"
 
-// buildForkPressureNotification builds the event and body text for a fork-pressure
-// alert, including the clear signal (level == tmux.ForkPressureOK) that
-// checkPressure now emits once an episode ends. Extracted from
-// RegisterForkPressureAlert's closure so it's unit-testable without spinning up
-// the whole server. Always urgent-but-not-important: fork pressure (dead
-// sessions flooding the poller with fork() calls) is transient self-monitoring
-// telemetry that resolves on its own once ForceReconcile marks the dead
-// sessions Stopped, cutting spawn rate — not a real, lasting outcome problem
-// (see the classification table in the notification push-gate redesign PR), so
-// it must never push regardless of warning/critical/cleared level.
+// publishForkPressureNotification keeps fork-pressure alerts out of the e2e server's UI: the suite's own load
+// raises them over whatever spec is running, where the toast covers controls and the banner resizes terminals.
+func publishForkPressureNotification(publish func(*events.Event), getenv func(string) string, event *events.Event) {
+	if getenv("STAPLER_SQUAD_INSTANCE") != "e2e-local" {
+		publish(event)
+	}
+}
+
+// buildForkPressureNotification builds the event and body for a fork-pressure alert or its clear. It is always
+// urgent-but-not-important, so it never pushes: the pressure resolves once ForceReconcile stops dead sessions.
 //
 // NotificationType is intentionally held constant (WARNING) across every level,
 // including the clear -- not swapped to ERROR at Critical as before -- so the

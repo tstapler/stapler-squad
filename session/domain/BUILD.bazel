@@ -37,6 +37,7 @@ go_library(
         "pr_legacy_mirror.go",
         "pr_link.go",
         "pr_set.go",
+        "pr_update.go",
         "pr_values.go",
         "process_manager_backend.go",
         "project_data.go",
