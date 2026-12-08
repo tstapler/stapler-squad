@@ -846,12 +846,18 @@ test('mediaWorkflows_should_ShareOneToolboxPin_And_NotAptInstallItsTools_When_Ya
   assert.equal(smoke.length, 1);
   // A PR smoke run must record with the same tools as the deploy.
   assert.deepEqual(smoke[0].with, record[0].with);
-  const all = [...record, ...smoke, ...toolbox(deploy.jobs.build.steps)];
-  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the website workflows');
+  const build = toolbox(deploy.jobs.build.steps);
+  const video = yaml.load(readFileSync(path.join(path.dirname(WEBSITE_CI_WORKFLOW_PATH), 'e2e-video.yml'), UTF8)) as Workflow;
+  const gifs = toolbox(Object.values(video.jobs).flatMap((job) => job.steps ?? []));
+  assert.equal(gifs.length, 1);
+  const all = [...record, ...smoke, ...build, ...gifs];
+  assert.equal(new Set(all.map((step) => step.uses)).size, 1, 'one toolbox commit across the media workflows');
   assert.match(all[0].uses ?? '', /@[0-9a-f]{40}$/);
   // Everything these jobs run must come from the toolbox pin, not the runner's package index.
   for (const step of [...Object.values(deploy.jobs), ...Object.values(ci.jobs)].flatMap((job) => job.steps)) {
     assert.doesNotMatch((step.run ?? '').replace(/\\\n/g, ' '), /\bapt(-get)?\b.*\binstall\b/, step.name);
   }
-  for (const tool of ['ffmpeg', 'ffprobe']) assert.ok(record[0].with?.tools?.toString().split(' ').includes(tool), tool);
+  const has = (steps: Step[], tool: string) => steps.some((step) => String(step.with?.tools).split(' ').includes(tool));
+  for (const tool of ['ffmpeg', 'ffprobe']) assert.ok(has(record, tool) && has(gifs, tool), tool);
+  assert.ok(has(build, 'ffmpeg'), 'the build job OCRs the committed videos');
 });
