@@ -150,9 +150,11 @@ func (c *CredentialChain) SetJulesTokenSource(tokens JulesKeyringTokenSource) {
 // Returns an error only when no source produced a valid credential.
 func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credential, error) {
 	var tried []string
+	sourceFailed := false
 	for _, src := range c.sources {
 		cred, ok, err := src.Resolve(ctx, provider)
 		if err != nil {
+			sourceFailed = true
 			log.Warn("credential source error", "source", src.Name(), "provider", provider, "err", err)
 			tried = append(tried, src.Name()+"(err)")
 			continue
@@ -162,6 +164,10 @@ func (c *CredentialChain) Resolve(ctx context.Context, provider string) (Credent
 			return cred, nil
 		}
 		tried = append(tried, src.Name())
+	}
+	if sourceFailed {
+		// A source error may be transient, so don't report "not configured".
+		return Credential{}, fmt.Errorf("no credential resolved for provider %q (tried: %s)", provider, strings.Join(tried, ", "))
 	}
 	return Credential{}, fmt.Errorf(
 		"%w for provider %q (tried: %s)",

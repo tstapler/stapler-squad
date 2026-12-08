@@ -617,7 +617,7 @@ func (s *SessionService) GetProviderLimits(
 		EstimatedCostUsd:    limits.EstimatedCostUSD,
 		Available:           limits.Available,
 		LastErrorCode:       limits.LastErrorCode,
-		NotConfigured:       s.capacityMonitor != nil && s.capacityMonitor.IsNotConfigured(provider),
+		NotConfigured:       !found && s.capacityMonitor != nil && s.capacityMonitor.IsNotConfigured(provider),
 	}
 
 	if !limits.RequestsReset.IsZero() {

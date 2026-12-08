@@ -3,11 +3,13 @@ package capacity
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/tstapler/stapler-squad/server/services/credkit"
 )
@@ -91,4 +93,40 @@ func TestCapacityMonitor_should_KeepPolling_When_ErrorIsNotNoCredential(t *testi
 
 	assert.EqualValues(t, 2, client.calls.Load())
 	assert.False(t, m.IsNotConfigured("google"))
+}
+
+func TestCapacityMonitor_should_ClearNotConfigured_When_ResponseHeadersArrive(t *testing.T) {
+	t.Parallel()
+	clock := time.Now()
+	client := &countingLimitsClient{mockLimitsClient: mockLimitsClient{err: noCredErr()}}
+	m := newNotConfiguredMonitor(client, &clock)
+
+	m.poll(context.Background())
+	require.True(t, m.IsNotConfigured("google"))
+	m.UpdateFromResponseHeaders("google", http.Header{})
+
+	assert.False(t, m.IsNotConfigured("google"))
+}
+
+// resettingClient triggers a config-save reset while its query is in flight.
+type resettingClient struct {
+	countingLimitsClient
+	monitor *CapacityMonitor
+}
+
+func (c *resettingClient) QueryLimits(ctx context.Context) (credkit.ProviderLimits, error) {
+	c.monitor.ResetNotConfigured()
+	return c.countingLimitsClient.QueryLimits(ctx)
+}
+
+func TestCapacityMonitor_should_NotMarkNotConfigured_When_ResetRacesInFlightQuery(t *testing.T) {
+	t.Parallel()
+	clock := time.Now()
+	client := &resettingClient{countingLimitsClient: countingLimitsClient{mockLimitsClient: mockLimitsClient{err: noCredErr()}}}
+	m := newNotConfiguredMonitor(client, &clock)
+	client.monitor = m
+
+	m.poll(context.Background())
+
+	assert.False(t, m.IsNotConfigured("google"), "stale no-credential answer must not silence the provider")
 }

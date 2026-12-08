@@ -46,6 +46,7 @@ type CapacityMonitor struct {
 	handledOnce        map[string]bool                   // "<kind>:<session UUID>" one-shot guardrail actions
 	spendRateAlertedAt map[string]time.Time              // session UUID -> last spend-rate alert (cooldown)
 	notConfigured      map[string]time.Time              // provider -> next credential recheck time
+	resetGen           uint64                            // bumped by ResetNotConfigured; stale polls must not re-mark
 }
 
 // notConfiguredRecheckInterval is how long a provider with no credential is
@@ -177,6 +178,7 @@ func (m *CapacityMonitor) IsNotConfigured(provider string) bool {
 func (m *CapacityMonitor) ResetNotConfigured() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.resetGen++
 	for name := range m.notConfigured {
 		m.notConfigured[name] = time.Time{}
 	}
@@ -222,6 +224,7 @@ func (m *CapacityMonitor) UpdateFromResponseHeaders(provider string, headers htt
 	cur := m.current[provider]
 	updated := client.UpdateFromResponseHeaders(headers, cur)
 	m.current[provider] = updated
+	delete(m.notConfigured, provider) // live response headers prove the credential works
 }
 
 func (m *CapacityMonitor) poll(ctx context.Context) {
@@ -236,6 +239,7 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 		m.mu.Lock()
 		cur := m.current[name]
 		retryAt, skipped := m.notConfigured[name]
+		gen := m.resetGen
 		m.mu.Unlock()
 
 		if skipped && m.now().Before(retryAt) {
@@ -250,7 +254,9 @@ func (m *CapacityMonitor) poll(ctx context.Context) {
 		limits, err := client.QueryLimits(ctx)
 		if errors.Is(err, credkit.ErrNoCredential) {
 			m.mu.Lock()
-			m.notConfigured[name] = m.now().Add(notConfiguredRecheckInterval)
+			if m.resetGen == gen { // a config save mid-query means this answer may be stale
+				m.notConfigured[name] = m.now().Add(notConfiguredRecheckInterval)
+			}
 			m.mu.Unlock()
 			if !skipped {
 				log.Info("CapacityMonitor: provider not configured, skipping until a credential appears", "provider", name)

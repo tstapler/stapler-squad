@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 
 const mockGetProviderLimits = jest.fn();
 jest.mock("@connectrpc/connect", () => ({ createClient: () => ({ getProviderLimits: mockGetProviderLimits }) }));
@@ -15,8 +15,10 @@ describe("ProviderCapacityBadge", () => {
 
   it("badge_should_renderNothing_When_ProviderConfigured", async () => {
     mockGetProviderLimits.mockResolvedValue({ limits: { provider: "anthropic", notConfigured: false } });
+    mockGetProviderLimits.mockClear();
     render(<ProviderCapacityBadge sessionId="s1" />);
-    await Promise.resolve();
+    await waitFor(() => expect(mockGetProviderLimits).toHaveBeenCalledTimes(1));
+    await act(async () => {});
     expect(screen.queryByTestId("provider-capacity-not-configured")).toBeNull();
   });
 });
