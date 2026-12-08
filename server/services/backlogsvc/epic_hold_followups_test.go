@@ -2,6 +2,7 @@ package backlogsvc
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -79,16 +80,17 @@ func (c *gatedCreator) CreateWorktreeSession(ctx context.Context, repo, path str
 	return c.SessionCreator.CreateWorktreeSession(ctx, repo, path, opts)
 }
 
-func TestShutdown_should_LinkTheSpawnInFlight_And_StartNoOther_When_EpicDispatchIsCancelled(t *testing.T) {
-	t.Parallel()
-	f := newEpicDecompFixture(t)
-	ctx := context.Background()
-	ids := make([]string, 0, 2)
-	for _, title := range []string{"first", "second"} {
-		item, err := f.svc.storage.CreateBacklogItem(ctx, backlogdto.BacklogItemData{Title: title, RepoPath: f.repo, SkipPlanning: true, Status: string(domain.BacklogStatusQueued)})
-		require.NoError(t, err)
-		ids = append(ids, item.ID)
-	}
+func (f *epicDecompFixture) queuedItem(t *testing.T, title string) string {
+	t.Helper()
+	item, err := f.svc.storage.CreateBacklogItem(context.Background(), backlogdto.BacklogItemData{Title: title, RepoPath: f.repo, SkipPlanning: true, Status: string(domain.BacklogStatusQueued)})
+	require.NoError(t, err)
+	return item.ID
+}
+
+// shutdownMidSpawn runs an epic dispatch and shuts the service down while its first spawn is
+// still in the creator.
+func (f *epicDecompFixture) shutdownMidSpawn(t *testing.T) *gatedCreator {
+	t.Helper()
 	creator := &gatedCreator{SessionCreator: f.creator, started: make(chan struct{}), release: make(chan struct{})}
 	f.svc.sessionCreator = creator
 	open := sync.OnceFunc(func() { close(creator.release) })
@@ -116,15 +118,36 @@ func TestShutdown_should_LinkTheSpawnInFlight_And_StartNoOther_When_EpicDispatch
 	case <-time.After(e2eWait):
 		t.Fatal("Shutdown did not return")
 	}
+	return creator
+}
+
+func TestShutdown_should_LinkTheSpawnInFlight_And_StartNoOther_When_EpicDispatchIsCancelled(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	ids := []string{f.queuedItem(t, "first"), f.queuedItem(t, "second")}
+
+	creator := f.shutdownMidSpawn(t)
 
 	assert.EqualValues(t, 1, creator.spawns.Load(), "no spawn starts after Shutdown")
 	statuses := make([]string, 0, len(ids))
 	for _, id := range ids {
 		status := f.status(t, id)
 		statuses = append(statuses, status)
-		sessions, err := f.svc.storage.ListItemSessions(ctx, id)
+		sessions, err := f.svc.storage.ListItemSessions(context.Background(), id)
 		require.NoError(t, err)
 		assert.Equal(t, status == "in_progress", len(sessions) == 1, "a started agent stays linked to its claimed item")
 	}
 	assert.ElementsMatch(t, []string{"in_progress", "queued"}, statuses)
+}
+
+func TestShutdown_should_SpendNoRetryAttempt_When_TheSpawnInFlightFails(t *testing.T) {
+	t.Parallel()
+	f := newEpicDecompFixture(t)
+	id := f.queuedItem(t, "only")
+	f.creator.setErr(errors.New("tmux server is gone"))
+
+	f.shutdownMidSpawn(t)
+
+	assert.Equal(t, "queued", f.status(t, id))
+	assert.NotContains(t, f.stuckReasons(t, id), sessionv1.StuckReason_STUCK_REASON_SPAWN_FAILED)
 }

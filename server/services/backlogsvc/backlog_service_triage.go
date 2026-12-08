@@ -807,8 +807,6 @@ func (s *BacklogService) claimUnlessEpicHeld(ctx context.Context, item backlogdt
 	return s.claimAndSpawnCandidate(ctx, item, hasUnresolvedBlockers)
 }
 
-const dequeueSpawnTimeout = 5 * time.Minute
-
 // claimAndSpawnCandidate claims item (CAS to in_progress via transitionWithGuard)
 // and spawns its work session, rolling back to the pre-claim status if the spawn
 // fails. It reports whether a session was spawned. Callers hold dequeueMu.
@@ -817,9 +815,8 @@ func (s *BacklogService) claimAndSpawnCandidate(sweepCtx context.Context, item b
 		return false
 	}
 	// The session creator ignores cancellation, so a started claim runs to the end: failing the
-	// writes after it would leave a live agent unlinked and its item back in the queue.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(sweepCtx), dequeueSpawnTimeout)
-	defer cancel()
+	// writes after it would leave a live agent unlinked. No deadline for the same reason.
+	ctx := context.WithoutCancel(sweepCtx)
 	fromStatus := domain.BacklogStatus(item.Status)
 	claimed, claimErr := s.TransitionWithGuard(ctx, &item,
 		domain.BacklogStatusInProgress,
