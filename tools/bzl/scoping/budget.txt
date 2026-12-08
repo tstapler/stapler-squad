@@ -88,7 +88,7 @@ server/services/backlogsvc/triage files=9 loc=2569 imports=26
 server/services/backlogsvc/workflowcfg files=9 loc=1948 imports=13
 server/services/internal/svctest files=37 loc=1784 imports=27
 server/services/sessionbundle files=4 loc=862 imports=9
-server/services/devtools files=4 loc=501 imports=4
+server/services/devtools files=4 loc=523 imports=4
 server/services/antigravityexport files=2 loc=400 imports=3
 server/services/backlogflow files=4 loc=748 imports=8
 server/services/webhooktrigger files=9 loc=1615 imports=11
@@ -191,7 +191,7 @@ server/services/claimcheck files=2 loc=273 imports=6
 server/services/sessionports files=1 loc=95 imports=2
 server/services/itemsessions files=2 loc=75 imports=2
 server/services/backgroundmodels files=1 loc=119 imports=3
-server files=57 loc=9180 imports=154
+server files=57 loc=9184 imports=154
 server/actuator files=3 loc=570 imports=15
 server/prwatchhost files=8 loc=798 imports=16
 server/tlscert files=1 loc=382 imports=2
