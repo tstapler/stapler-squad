@@ -4,6 +4,7 @@ load("//tools/bzl:go_test.bzl", "go_test")
 go_library(
     name = "devtools",
     srcs = [
+        "cdp_retry_handler.go",
         "cdp_stream_handler.go",
         "inspect_element_handler.go",
         "vnc_proxy_handler.go",
@@ -27,6 +28,7 @@ alias(
 go_test(
     name = "devtools_test",
     srcs = [
+        "cdp_retry_handler_test.go",
         "cdp_stream_handler_test.go",
         "inspect_element_handler_test.go",
         "vnc_proxy_handler_test.go",
